@@ -1,0 +1,65 @@
+# Run outputs: keep only the summaries (AGENTS.md repo map)
+results/*
+!results/summary/
+!results/summary/**
+
+# Pinned tool binaries (hack/tools.sh) and private per-cluster kubeconfigs (testbed/lib.sh)
+bin/
+.cache/
+
+# Never commit credentials (AGENTS.md rule 4)
+*.kubeconfig
+kubeconfig
+kubeconfig.yaml
+.env
+.env.*
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+
+# Go
+agent/bin/
+agent/dist/
+*.test
+*.out
+
+# UI
+node_modules/
+ui/dist/
+ui/coverage/
+ui/playwright-report/
+ui/test-results/
+*.tsbuildinfo
+
+# Helm
+charts/*/charts/
+charts/*/*.tgz
+
+# Paper builds
+paper/**/*.aux
+paper/**/*.log
+paper/**/*.bbl
+paper/**/*.blg
+paper/**/*.pdf
+!paper/figures/**/*.pdf
+
+# Claude Code: personal settings stay local
+.claude/settings.local.json
+
+# Editors and OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db

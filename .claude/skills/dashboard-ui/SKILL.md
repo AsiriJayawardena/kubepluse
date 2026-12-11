@@ -1,0 +1,113 @@
+---
+name: dashboard-ui
+description: How to build KubePulse's dashboard - React + TypeScript + Vite on IBM Carbon with the g100 dark theme by default, a light theme and a system option, the blue-first palette and KubePulse tokens, borderless notification wrappers (notice, toast, banner, notification panel), severity and state labels, Carbon Charts settings, the seven views and their routes, the generated OpenAPI client with TanStack Query, SSE live updates, auth modes, accessibility, and the lint, contrast, computed-style and screenshot tests. Use when working in ui/.
+---
+
+# Dashboard
+
+- Visual contract: `docs/specs/ui-design.md`. Read it before any UI work.
+- API contract: `docs/specs/api.md`.
+- Decisions: ADR-0006 (stack) and ADR-0007 (name and design language).
+
+## Setup
+
+- Vite, React 18 and TypeScript in strict mode, managed with pnpm.
+- `@carbon/react`, `@carbon/styles`, `@carbon/icons-react`, `@carbon/colors` and `@carbon/charts-react`.
+- IBM Plex fonts from npm (`@ibm/plex`, or the split `@ibm/plex-sans` and `@ibm/plex-mono` packages, depending on version), bundled by Vite.
+- TanStack Query for data, React Router for routes.
+- **API types:** `pnpm gen:api` runs `openapi-typescript` on `/api/openapi.json` and writes `src/api/schema.d.ts`, with a thin fetch client around it. Never hand-write API types.
+- **Development:** `pnpm dev` proxies `/api` to `localhost:8080`, which is core port-forwarded from kind. **Production:** core serves `dist/` at `/`.
+
+## Source layout
+
+```
+ui/src/
+  theme/            ThemeProvider, themes.scss, tokens.ts (--kp-* from @carbon/colors), palette.ts, overrides.scss
+  components/
+    feedback/       Notice, Toast, ToastRegion, Banner, NotificationPanel, notify() store
+    status/         SeverityLabel, StateLabel (icon shape + text + colour)
+    charts/         CohortChart, RiskChart, SeriesChart (Carbon Charts with the palette applied)
+    shell/          AppHeader (HeaderName prefix=""), AppSideNav, ThemeMenu, LiveIndicator
+  views/            one folder per route
+  api/              schema.d.ts (generated), client.ts, hooks/
+  sse/              EventSource manager, event → query invalidation, event → notification rules
+```
+
+## Theme implementation
+
+- **Themes in SCSS.** Compile Carbon's `g100` as the default and `g10` behind a selector, then switch with an attribute on `<html>`:
+
+  ```scss
+  // themes.scss: check module paths and mixin names against the pinned @carbon/styles version
+  @use '@carbon/styles/scss/themes';
+  @use '@carbon/styles/scss/theme';
+  :root { @include theme.theme(themes.$g100); }
+  :root[data-kp-theme='light'] { @include theme.theme(themes.$g10); }
+  ```
+
+  Carbon's `Theme` and `GlobalTheme` React components are an alternative. Pick one approach and use only that.
+- **`ThemeProvider`:**
+  - Resolves Dark, Light or System (through `matchMedia('(prefers-color-scheme: dark)')`).
+  - Sets `data-kp-theme` and the matching `--kp-*` custom properties.
+  - Gives charts the Carbon theme name (`g100` or `g10`).
+  - Stores the choice in `localStorage` inside try/catch.
+- **Fonts.** Turn off Carbon's CDN font loading (find the `@carbon/styles` option for the pinned version) and declare the Plex `@font-face` rules from the bundled files. Verify in the network tab that the dashboard makes no external requests.
+- **Header.** `<HeaderName prefix="">KubePulse</HeaderName>`. Global actions: `LiveIndicator`, notifications (bell with the unread dot), `ThemeMenu`, token or user.
+
+## Notification wrappers (no borders)
+
+- **Wrap, don't restyle.** Views never import Carbon notifications directly (an ESLint rule enforces this). Each wrapper renders Carbon's component with `lowContrast` and adds the class `kp-notice kp-notice--<kind>`.
+- **`overrides.scss`:**
+  - Removes the start-side stripe and the outline on the element and on its `::before` and `::after`.
+  - Sets the background: `--kp-accent-subtle` for info and success; `$layer-01` or `$layer-02` for the rest.
+  - Keeps square corners and Carbon spacing.
+  - Every selector there carries a comment naming the Carbon class it targets. If Carbon renames classes, the computed-style test fails.
+- **`notify({kind, title, body, actions, surface})`.** One store feeds the toast region, banners and the panel. It applies the timing rules (6 s for info and success, with pause on hover and focus; persistent for warning and error) and caps visible toasts at 3.
+- **`sse/rules.ts`.** Encodes the "What raises what" table from the spec. Unit-test each row.
+
+## Charts
+
+- Set `options.theme` from `ThemeProvider` and `options.color.scale` from `palette.ts` (slots by series name).
+- Cohort chart: upgraded in slot 1, pending in the context colour. Step markers come from the rollout's steps, with the active step in `--kp-accent`.
+- Risk chart: an area in slot 1. Thresholds are labelled context lines.
+- Every chart has a title, a legend or direct labels, and a "View as table" toggle.
+- Use at most 4 series; split larger sets into small multiples.
+
+## Views and routes
+
+| Route | View | Content |
+|---|---|---|
+| `/` | Cluster overview | Tiles: version, node readiness, findings by severity, active rollouts with their recommendation, silent agents, last assessment. Primary action: Run assessment |
+| `/readiness` | Upgrade readiness | Pick the target version, then run or show the assessment. Findings table (severity, KB id, object, field, message) with filters (severity, category, namespace, kind). Coverage note: applicable KB entries and how many are `manual` |
+| `/rollouts/:id` | Rollout monitor | Recommendation banner (`continue` / `investigate` / `pause`, with risk and reasons). Step timeline (cordon, drain, upgrade, uncordon per node). Cohort chart for the selected feature, with step markers. Detections list |
+| `/nodes`, `/nodes/:name` | Nodes | Node table (version, cohort, ready, risk, facts summary, report freshness). Node detail: facts, probes, feature series, log-template trends (new and error templates), findings |
+| `/workloads/:ns/:kind/:name` | Workload detail | Risk, findings, log-template trends, restarts |
+| `/timeline` | Timeline | Events, config changes (snapshot diffs), findings, detections, steps and remediations on one time axis, with type filters and zoom |
+| `/findings/:id` | Finding detail | Evidence (selector before and after with the node sets; contributing signals). KB entry with source links and quotes. Suggestions with the validation report (step by step, using `StateLabel`), unsafe flags and the patch diff. Actions: Request suggestion; Open PR (when allowed) |
+| `/settings` | Settings | Detectors and thresholds; provider (model and base URL, never secrets); redaction rules; feature availability; overrides marked as such; audit log link; theme |
+| `/__design` (dev builds only) | Design reference | Tokens, palette, status labels and every notification surface, in both themes |
+
+## Data and state
+
+- Each view uses query hooks with a sensible `staleTime`. SSE events invalidate the matching queries: `finding.*` invalidates the findings lists and the overview; `recommendation.changed` and `rollout.updated` invalidate the rollout.
+- One `EventSource` per app, with reconnect, backoff and `Last-Event-ID`. `LiveIndicator` shows live, reconnecting or offline.
+- Every view handles loading (Carbon skeletons), empty (empty-state text), error (`Notice`) and stale (`Notice` warning with the last update time).
+
+## Auth
+
+- `GET /api/v1/overview` returns the auth mode and capabilities. Write controls render only when allowed.
+- `token` mode prompts for the token and keeps it in memory only, never in `localStorage`.
+- `oidc` mode relies on the proxy session.
+
+## Testing
+
+- **Unit:** Vitest and React Testing Library, with MSW mocks generated from OpenAPI examples. Includes the `sse/rules.ts` table tests and the contrast test for `tokens.ts` and `palette.ts`.
+- **e2e:** Playwright against the mocked API:
+  - a smoke test per route
+  - the computed-style test for every notification surface × kind × theme
+  - screenshots of every route in dark and light
+  - a header-text assertion ("KubePulse")
+
+  Plus one nightly run against core on kind.
+- **Lint:** ESLint (restricted notification imports) and Stylelint (no hex or `!important` outside `theme/`; no coloured start or top borders).
+- **Bundle budget:** CI fails on growth of more than 20%.

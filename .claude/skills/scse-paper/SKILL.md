@@ -1,0 +1,101 @@
+---
+name: scse-paper
+description: Venue rules and writing workflow for KubePulse's paper at the 10th IEEE SCSE 2027 (University of Kelaniya) - dates to confirm, format (4-6 pages, A4, IEEE conference template, Times 10 pt, 8 pt in figures and tables), double-blind anonymization, similarity limit, abstract and keyword limits, IEEE references and AI-use disclosure, a page budget that covers RQ1-RQ4, generated tables and figures, the pre-submission checklist, camera-ready and the talk. Use for anything in paper/ or slides for the presentation.
+---
+
+# SCSE 2027 paper
+
+## Venue facts (confirm each on the official site and in CMT before relying on it)
+
+| Item | Value | Source status |
+|---|---|---|
+| Conference | 10th IEEE International Research Conference on Smart Computing and Systems Engineering (SCSE 2027), University of Kelaniya, Sri Lanka; hybrid; 24 March 2027 | scse.kln.ac.lk |
+| Full paper deadline | 21 January 2027 | From a call-for-papers repost. **Confirm** in CMT and on the site |
+| Notification / camera-ready | 28 February 2027 / 15 March 2027 | Same repost; **confirm** |
+| Submission | CMT, double-blind | scse.kln.ac.lk/submissions |
+| Length | 4–6 pages | Same page. Check whether references count toward the limit |
+| Format | A4 PDF, Times New Roman 10 pt, 8 pt in figures and tables; IEEE referencing | Same page. Use their template if they provide one |
+| Abstract / keywords | Abstract at most 300 words; at most 5 keywords | Same page |
+| Similarity | At most 30%, excluding references | Same page |
+| Paper type | No review papers | Same page |
+| Track | Software Engineering (cloud-native systems, CI/CD and DevSecOps are listed) | Same page |
+| Proceedings | Past editions are in IEEE Xplore and indexed by Scopus | Recheck for 2027 |
+
+Re-check this table on the site in January 2027 and record the access date here.
+
+## Template and build
+
+- Use `\documentclass[conference,a4paper]{IEEEtran}`, unless SCSE supplies its own template, in which case use that.
+- References: `IEEEtran.bst`, from `paper/refs.bib` (`related-work-check` skill).
+- **Layout:**
+  - `paper/main.tex`
+  - `paper/sections/*.tex`
+  - `paper/figures/`: symlinks or copies of `results/summary/**/figures/*.pdf`
+  - `paper/tables/`: `\input` of `results/summary/**/*.tex`
+- `make paper` builds with latexmk. It fails on undefined references, overfull boxes above 1 pt, missing figures, or more than 6 pages.
+- **Anonymous mode** sets the author block and acknowledgments to placeholders. `\hypersetup{pdfauthor={}, pdftitle={...}}` keeps metadata clean.
+
+## Double-blind rules (AGENTS.md rule 12)
+
+- No names, affiliations, emails, funding or personal URLs anywhere, including PDF metadata, figure metadata, screenshots, file paths, cluster or user names in terminal captures, and Git remotes.
+- Cite your own earlier work in the third person.
+- Code and benchmark link: use an anonymized mirror, choosing the service at submission time and checking it hides the account, or write "will be released upon acceptance". Never link the real repository during review.
+- Check: `pdfinfo`, `exiftool` on the PDF and every figure, plus `pdftotext main.pdf - | grep -i -E '<your name>|<university>|<github user>'`.
+
+## Page budget for six pages (all four RQs)
+
+| Section | Pages | Content |
+|---|---|---|
+| Title, abstract, keywords | 0.3 | Abstract around 200 words: problem, approach, results per RQ with numbers. Keywords such as Kubernetes; upgrade risk; change management; anomaly detection; large language models |
+| I. Introduction | 0.6 | Upgrade-induced outages (the Reddit case, cited); gap; contributions C1–C5 (analyzer, rollout-aware detection, grounded and validated remediation, model sweep, open benchmark) |
+| II. Background and related work | 0.6 | The comparison table (`related-work-check` skill) plus one paragraph per RQ area |
+| III. Design | 1.2 | Architecture figure; counterfactual analysis with the KB check kinds; agent and canary data path; detection modes; grounding pack and validation chain |
+| IV. Method | 0.7 | Testbed tiers; compact scenario table; baselines; metrics; pre-registration and freezes |
+| V. Results | 1.8 | RQ1 table (per category vs scanners, plus the incident study); RQ2 table or figure (recall, time to detect, false positives per hour; the S1 step or S4 cohort chart); RQ3/RQ4 table (success, unsafe rate, model gap); overhead in one sentence or a small table |
+| VI. Discussion and threats | 0.4 | From the `experiment-run` threats table |
+| VII. Conclusion | 0.2 | |
+| References | about 0.6 | About 20–30 entries |
+
+- Use at most three figures and four tables, and merge where possible.
+- Hypotheses and RQs use the exact wording from `docs/design.md` §5.
+- Report every RQ that has results. An RQ whose runs are still in progress is stated as such, with no projected numbers. Planned work is never presented as a result.
+
+## Writing rules
+
+- The author writes the prose. Agents outline, check consistency, tighten, format and critique (AGENTS.md rule 11).
+- Every number comes from `results/summary` through `\input` or a macro file generated by `make summary`. Never type numbers by hand.
+- Claims stay within the CIs and are scoped to the tiers they were measured on (for example, "on kind with fault-equivalent injection").
+- Terms follow the AGENTS.md glossary: one name per concept.
+- Dashboard screenshots in the paper use the light theme, which prints better and stays legible at 8 pt. The talk uses the dark theme. Crop to the relevant panel and anonymize cluster names.
+- Similarity: write fresh text. Don't paste from `docs/` or vendor pages. Quote rarely and briefly.
+
+## AI-use disclosure (IEEE policy)
+
+IEEE requires authors to disclose AI-generated content (text, figures, images or code) in the acknowledgments, naming the system and the sections or tasks where it was used. Re-read the current IEEE author-guidelines page before submitting and record the URL and date here.
+
+- **Submission:** keep the disclosure, with no identifying details.
+- **Camera-ready:** keep the disclosure next to the restored acknowledgments.
+
+## Pre-submission checklist
+
+- [ ] Venue table re-confirmed (dates, page rule, template) and dated
+- [ ] At most 6 pages, A4, fonts embedded (`pdffonts`), 10 pt body and 8 pt figure and table text
+- [ ] Abstract at most 300 words; at most 5 keywords
+- [ ] Anonymity checks pass; no real repository links
+- [ ] No `??` or missing citations; every reference has a verified row in `related-work.md`
+- [ ] Every number traces to a `.provenance.json`
+- [ ] The `research-critic` agent has reviewed the latest draft; its required changes are done or rebutted in writing
+- [ ] AI-use disclosure present
+- [ ] Similarity check run if the university provides one; target well under 30%
+- [ ] Track selected in CMT and conflicts declared
+
+## After acceptance
+
+- De-anonymize; add acknowledgments and the AI disclosure.
+- Complete the IEEE copyright form, and PDF eXpress if the venue requires it. Meet the registration rules, including whether an author must present.
+- Prepare the talk (confirm the slot length):
+  - problem
+  - one slide per RQ with its main result
+  - the S1 demo (pre-change finding, then the runtime pause, then the validated fix), recorded in Phase 4 as a fallback for the hybrid format
+  - limitations
+- Keep the longer evaluation for the full paper or thesis chapter (roadmap Phase 4).

@@ -1,0 +1,100 @@
+---
+name: graph-model
+description: Semantics and implementation rules for KubePulse's pre-change analyzer - snapshot loading (files, fixtures, manifests, Helm releases), the context graph and its computed edges, Kubernetes and CRD selector semantics, the adapter registry (Calico, Cilium, MetalLB, workloads, webhooks), counterfactual evaluation of the 12 check kinds, readiness-rule logic, severity rules, finding identity and the CLI contract. Use when implementing or changing core/kubepulse/{snapshot,graph,kb,prechange} or interpreting analyzer output.
+---
+
+# Analyzer model
+
+- Contracts: `docs/specs/data-formats.md` §1 (snapshot), §2 (NodeFacts), §3 (KB), §4 (Finding)
+- Selector edge cases and required tests: `references/selector-semantics.md`
+
+## Loading
+
+- **Snapshot directory or fixture directory:** both load into the same in-memory model. The object key is `group/kind/namespace/name`, without the API version.
+- **Current version:** the minor from `meta.server_version`, or `meta.current_version` for fixtures. Node-level checks also use each node's kubelet minor.
+- **`--from-manifests DIR`:** every YAML or JSON document becomes an object. The API version comes from the manifest itself (for `api_removed`), and nodes come from an optional `--nodes-from <snapshot>`.
+- **Helm releases (opt-in):** `helm-releases.jsonl` adds manifest identities that only `api_removed` uses.
+
+## Graph
+
+- **Vertices:** objects and Nodes.
+- **Computed edges:**
+
+| Edge | Meaning |
+|---|---|
+| `selects(obj → node)` | Field path, selector text, adapter |
+| `schedulable_on(workload → node)` | nodeSelector ∧ required affinity ∧ every NoSchedule/NoExecute taint tolerated (DaemonSet default tolerations included) |
+| `owns` | ownerReferences |
+| `runs_on` | Pod → Node, via `spec.nodeName` |
+| `backs(service → pod)` | Service selector → Pods; used by the webhook and PDB rules |
+| `intercepts(webhook → resource)` | Webhook rules, namespace and object selectors, failure policy |
+
+**Index:** label key → `[(object, field, parsed selector)]`.
+
+## Counterfactual evaluation (the core algorithm)
+
+For each entry triggered by the current → target transition, or `any_upgrade`:
+
+1. Build the predicted post-change state on a copy-on-write view: remove a label, add a taint, mark node requirements, or (for readiness rules) simulate draining every node in turn.
+2. Re-evaluate the affected relation for each candidate object.
+3. Emit a finding only when the relation changes (a selection empties or shrinks, a workload loses schedulable nodes, a drain becomes impossible) or a predicate holds.
+
+**Regression must-pass.** A selector accepting the old **or** the new label produces no finding.
+
+## Check-kind notes
+
+| Kind | Implementation notes |
+|---|---|
+| `selector_depends_on_label` | Use the label index. Evaluate before and after node sets per selector field |
+| `toleration_missing_for_taint` | Only workloads that are `schedulable_on` affected nodes **now**. Report the nodes lost |
+| `api_removed` | Match the reduced managedFields apiVersions, the last-applied apiVersion, manifest apiVersions and Helm manifest identities. Report one finding per object per removed GVK |
+| `field_removed`, `default_changed` | Dot paths with `[]` for lists. `fires_when: absent` means the object relies on the default |
+| `flag_removed` | Node facts (`static_pods[].flags`, `kubelet.flags`) plus the kube-proxy ConfigMap. Without facts, emit an `errors[]` entry `missing_facts` per node instead of guessing |
+| `node_requirement` | Read Node status or node facts. With `parse: runtime_version`, filter by `runtime` |
+| `config_value` | Supports `data.<key>\|yaml.<path>` |
+| `component_version` | Detect workloads with `image_regex` (named group `version`). Missing target row: `info` "unknown compatibility" |
+| `pdb_blocks_drain` | Disruptions allowed = 0 under the PDB's current status or spec semantics, for pods on drainable nodes, ignoring `ignore_namespaces` |
+| `webhook_blocks_on_failure` | `failurePolicy: Fail`, intercepts pods or core resources in `namespaces_at_risk`, and the backing service has fewer than `min_ready_backends` ready endpoints or all of them on one node |
+| `manual` | Never fires; counted in coverage |
+
+## Adapter registry
+
+Each adapter declares its API groups (served and stored), kind, `(field path, selector language, selects: nodes|workloads)` entries, and a criticality.
+
+| Kind | Fields | Criticality |
+|---|---|---|
+| Calico `BGPPeer` | `spec.nodeSelector`, `spec.peerSelector` → nodes (Calico grammar) | network-control-plane |
+| Calico `IPPool` | `spec.nodeSelector` → nodes | network-control-plane |
+| Calico `GlobalNetworkPolicy` | `spec.selector` → workloads (later) | network |
+| Cilium node-selecting CRDs (for example BGP peering and cluster configs) | `nodeSelector` (Kubernetes LabelSelector); confirm the kinds and fields against the pinned Cilium version | network-control-plane |
+| MetalLB `L2Advertisement`, `BGPAdvertisement`, `BGPPeer` | `nodeSelectors` (list of LabelSelectors); confirm the semantics | network |
+| Core workloads | nodeSelector, required affinity, tolerations | workload; elevated in `kube-system` |
+
+Every adapter ships positive and negative fixtures.
+
+## Severity rules (implement exactly; document changes here)
+
+- Start from `entry.severity`.
+- `selector_depends_on_label`: if the selection becomes **empty** and the adapter is `network-control-plane`, use `critical`. If the selection shrinks but stays non-empty, go one level lower. If it grows (`NotIn` cases), use `info`.
+- `toleration_missing_for_taint`: `kube-system`, network or storage criticality goes up one level, capped at `high`.
+- Readiness rules: `high` when they block a drain of a control-plane node; otherwise the entry's severity.
+- Clamp between `info` and `critical`.
+
+## CLI contract
+
+```
+kubepulse analyze --snapshot DIR | --from-manifests DIR [--nodes-from DIR] --target 1.NN
+                 [--kb kb/] [--include-readiness] [--out findings.json] [--format json|md]
+kubepulse diff A B [--format json|md]
+kubepulse snapshot --context CTX --out DIR [--include-helm-releases]
+```
+
+Exit codes: 0 when there are no findings at `high` or above; 3 when there are; 2 for a usage or input error.
+
+## Tests
+
+- Every KB fixture runs as a parametrized case.
+- Every selector rule has unit tests.
+- Every adapter has fixtures.
+- A benchmark covers a 5,000-object synthetic snapshot.
+- A determinism test analyzes twice and compares hashes.

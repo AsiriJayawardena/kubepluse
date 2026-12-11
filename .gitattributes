@@ -1,0 +1,27 @@
+# Normalise to LF in the repository. Scripts must keep LF even on Windows
+# checkouts, because they run inside Linux containers, kind nodes and CI.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.bash text eol=lf
+Makefile text eol=lf
+*.py text eol=lf
+*.go text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.tpl text eol=lf
+.claude/sandbox-contexts text eol=lf
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.tgz binary
+*.zip binary

@@ -1,0 +1,162 @@
+# AGENTS.md: KubePulse
+
+Instructions for AI coding agents working in this repository: Claude Code, GitHub Copilot, Codex, Cursor and others. People should start with `README.md`.
+
+## What we are building
+
+KubePulse is an installable Kubernetes plugin. It models a cluster's configuration and runtime behaviour and warns about risk, especially risk introduced by version upgrades. **All five parts are in scope:**
+
+| Part | Research question | What it does |
+|---|---|---|
+| Pre-change analyzer | RQ1 | Predicts upgrade breakage from cluster configuration **before** the upgrade. Covers removed labels, new taints, removed APIs/fields/flags, changed defaults, node runtime requirements, add-on compatibility, and drain blockers |
+| Runtime detectors | RQ2 | Detects a failing rollout **while** it happens using rollout-step correlation, cohort comparison (upgraded vs not yet) and per-entity baselines. Recommends continue, pause or investigate |
+| Remediation engine | RQ3, RQ4 | LLM fixes grounded in KB entries, cluster state and release notes, validated before anyone sees them. Advise or pull-request mode only; works with local or hosted models |
+| Node agent and collection | supports RQ2 | A lightweight DaemonSet plus reused telemetry (OpenTelemetry Collector, kube-state-metrics, VictoriaMetrics or an existing Prometheus). Keeps reporting when the pod network fails |
+| Dashboard and API | presents everything | Cluster overview, upgrade readiness, rollout monitor, nodes and workloads, timeline, finding detail, settings |
+
+It installs with one Helm command on cloud or local clusters. Every research claim is evaluated on reproducible scenarios (experiments E1–E4).
+
+**Motivating incident.** In Reddit's March 2023 Pi-Day outage, Calico route reflectors were selected by the node label `node-role.kubernetes.io/master`. The 1.23 → 1.24 upgrade removed that label, BGP peering collapsed and pod networking failed cluster-wide for 314 minutes. Recovery needed a restore from backup. Scenario S1 replays it.
+
+## Sources of truth (in priority order)
+
+1. `docs/specs/` holds the contracts: data formats, CRDs, REST API, configuration, agent protocol, scenarios, cluster guard, UI design. Code must match them. To change behaviour, change the spec first in the same commit.
+2. `docs/adr/` holds the decisions. The newest ADR wins.
+3. `docs/roadmap.md` gives the phases, their order and their exit criteria.
+4. `docs/design.md` (v0.1), as amended by `docs/research/design-review.md`.
+
+## Architecture at a glance
+
+| Component | Runs as | Language | Talks to |
+|---|---|---|---|
+| `kubepulse-agent` (container `agent`) | DaemonSet, hostNetwork, on every node | Go | API server (heartbeat Lease, `NodeReport`, `NodeFacts`); serves local `/metrics`; local canary pod |
+| `kubepulse-agent` (container `otelcol`) | Sidecar in the agent pod | OpenTelemetry Collector | Scrapes the agent, host and kubelet stats; remote-writes to the metrics store through an on-disk queue |
+| `kubepulse-canary` | DaemonSet on the pod network | Go (tiny) | Probes other canary pods (pod-to-pod, DNS, large payload); scraped by the local agent |
+| `kubepulse-core` | Deployment, leader-elected, 1–2 replicas | Python (FastAPI) | API server (informers, CR status), metrics store (PromQL), findings store, LLM provider, Git host |
+| `kubepulse-ui` | Static bundle served by core | TypeScript (React) | Core REST and SSE API |
+| Metrics store | VictoriaMetrics single (bundled) or an existing Prometheus | n/a | Remote write in, PromQL out |
+| Findings store | SQLite on a PVC (default) or Postgres | n/a | Core |
+| kube-state-metrics | Deployment (bundled or existing) | n/a | Scraped by the metrics stack |
+
+Details: ADR-0004 (runtime data path) and ADR-0006 (technology stack).
+
+## Repository map
+
+| Path | Contents | Language |
+|---|---|---|
+| `core/kubepulse/snapshot/` | Snapshot model, file loader, informer-backed cluster cache, snapshot diff | Python |
+| `core/kubepulse/graph/` | Context graph, selector semantics, CRD adapters | Python |
+| `core/kubepulse/kb/` | KB loading and validation, version filtering | Python |
+| `core/kubepulse/prechange/` | Check kinds, counterfactual analyzer, readiness rules | Python |
+| `core/kubepulse/runtime/` | Feature extraction (PromQL), rollout context, detectors, modes, risk and recommendations | Python |
+| `core/kubepulse/remediation/` | Providers, grounding packs, validation chain, PR mode | Python |
+| `core/kubepulse/redaction/` | Redaction applied to anything leaving the cluster | Python |
+| `core/kubepulse/service/` | Leader election, informers, controllers (`UpgradeAssessment`, `RolloutMonitor`), scheduler, settings | Python |
+| `core/kubepulse/api/` | FastAPI app, SSE stream, OpenAPI | Python |
+| `core/kubepulse/store/` | SQLAlchemy models, Alembic migrations | Python |
+| `core/kubepulse/cli.py` | The `kubepulse` CLI (`analyze`, `snapshot`, `diff`, `serve`, `remediate`, `kb`) | Python |
+| `agent/` | Node agent and canary (`cmd/kubepulse-agent`, `cmd/kubepulse-canary`, `internal/...`) | Go |
+| `ui/` | Dashboard (Vite) | TypeScript, React |
+| `kb/` | KB entries (`k8s/`, `addons/`, `readiness/`), schema, fixtures, inventory | YAML |
+| `charts/kubepulse/` | Helm chart, CRDs, values schema | Helm |
+| `testbed/` | kind profiles and scripts, VM tier, snapshot tool | Bash, Python |
+| `scenarios/` | S1–S13, template, runner | Bash, YAML |
+| `experiments/` | E1–E4, overhead measurement, analysis scripts | Python |
+| `results/` | Run outputs (gitignored except `results/summary/`) | n/a |
+| `paper/` | Paper sources (IEEE template) | LaTeX |
+| `docs/` | Design, roadmap, ADRs, specs, research | Markdown |
+| `.claude/` | Subagents, skills, guard hook | Markdown, Python |
+
+Create directories as work lands, following this map.
+
+## Commands (targets; add each one when its component lands)
+
+| Task | Command |
+|---|---|
+| Prerequisites | `make doctor` |
+| Everything | `make test` |
+| Core | `cd core && uv run pytest -q && uv run ruff check . && uv run mypy kubepulse` |
+| Core service against kind | `cd core && uv run kubepulse serve --context kind-kubepulse-default --config ../charts/kubepulse/ci/dev-config.yaml` |
+| Analyze a snapshot | `uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md]` |
+| Agent and canary | `cd agent && go test ./... && go vet ./... && golangci-lint run` |
+| UI | `cd ui && pnpm install && pnpm lint && pnpm test && pnpm build` |
+| Chart | `helm lint charts/kubepulse && helm template t charts/kubepulse \| kubeconform -strict -summary` |
+| Install on kind | `make testbed-up PROFILE=default && make install CONTEXT=kind-kubepulse-default` |
+| Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
+| KB | `make kb-validate` |
+| Experiments | `make e1`, `make e2`, `make e3`, `make e4`, `make overhead` |
+| Guard hook tests | `make guard-test` |
+
+When you add a component, add its commands to the Makefile `test` target and to this table in the same change.
+
+## Hard rules
+
+### Cluster safety
+
+1. Mutating commands run **only** against sandbox contexts listed in `.claude/sandbox-contexts` (default `kind-kubepulse-*`). These include `kubectl apply/delete/patch/label/drain/…`, `helm install/upgrade/uninstall`, `calicoctl apply/patch/…` and `kind create/delete`. The guard hook (`docs/specs/cluster-guard.md`) enforces this in Claude Code. Other tools must follow the rule by hand.
+2. Before any mutating command, run `kubectl config current-context` and say which cluster you are about to change.
+3. Cloud clusters are read-only by default. An install or upgrade on a cloud cluster requires three things: the user's explicit go-ahead in the current conversation, a disposable cluster named `kubepulse-*`, and a teardown command written down before you start (the `upgrade-replay` skill).
+4. Never print, copy or commit kubeconfigs, tokens, cloud credentials or Secret contents.
+5. Scripts that mutate a cluster call `require_sandbox_context` first and pin their context.
+
+### Research integrity
+
+6. Never invent facts about Kubernetes versions, tools or papers. Every KB entry and every related-work claim carries a primary source URL and a short verbatim quote. If you can't find one, mark it `UNVERIFIED`.
+7. KB entries start as `review.status: draft`. Only the human author sets `verified`.
+8. Never tune on evaluation data:
+   - Freeze the KB (`git tag kb-vN`) before E1.
+   - Fit detector thresholds and models on control runs only (E2).
+   - Freeze prompts before E3 and E4.
+9. Give baselines a fair setup: official install, documented flags, the same inputs. Record exact commands and versions.
+10. Every run writes a manifest: git SHA, KB tag, tool versions, image digests, model ids, seeds.
+11. The author writes the papers. Agents outline, check, critique and format. AI-generated content must be disclosed under IEEE policy (the `scse-paper` skill).
+12. Papers under double-blind review must not identify the author anywhere: text, metadata, links or figures.
+
+### Security and privacy
+
+13. KubePulse never reads Secrets: no RBAC for them, and informers exclude them. The single exception is opt-in Helm-release decoding, which keeps manifest identities only (`docs/specs/data-formats.md`).
+14. Everything that leaves the cluster passes the redaction layer first. That covers LLM prompts, PR bodies and exported data.
+15. Nothing is applied to a cluster automatically. Remediation is advise or pull-request only.
+16. Every LLM call is written to the audit log (prompt hash, redacted prompt, response, model, cost).
+17. Least privilege everywhere. hostNetwork and read-only hostPath are allowed only for the agent, and the trade-off is documented in the chart README.
+
+### Engineering
+
+18. The analyzer is a pure function over snapshots: no cluster access inside `prechange/` (ADR-0002).
+19. KB entries are declarative YAML with typed checks. There is no executable code in the KB.
+20. Work test-first for analyzer and detector logic. Every check kind has fixture tests; every KB entry ships positive and negative fixtures; every detector has synthetic-signal tests.
+21. Specs first. API, CRD and format changes update `docs/specs/` in the same commit. The UI's API types are generated from OpenAPI, never hand-written.
+22. Keep diffs small, one concern per change. Update docs and ADRs when behaviour or a decision changes.
+23. Pin dependencies and justify new ones in the commit message. Python 3.12 typed with mypy; Go 1.23+ with golangci-lint; TypeScript strict mode.
+24. Observability of KubePulse itself: every component exposes health endpoints and its own metrics (`kubepulse_*`).
+
+## Definition of done
+
+- Tests and linters pass for every touched component.
+- New behaviour has tests: fixtures for checks, synthetic signals for detectors, recorded responses for providers.
+- Specs, ADRs, this file's tables and the relevant skill are updated.
+- For scenario or experiment work, a run directory with a manifest exists and you report its path.
+- You state what you verified and what you did not.
+
+## Handoff format (subagents → main session)
+
+```
+STATUS: done | partial | blocked
+CHANGED: <files>
+VERIFIED: <commands run and their results>
+NOT VERIFIED / RISKS: <...>
+NEXT: <one suggested next step>
+```
+
+## Glossary
+
+- **Snapshot:** a directory of cluster objects and node facts (`docs/specs/data-formats.md` §1), the analyzer's only input.
+- **KB entry:** a YAML description of one change, with a typed check (§3 of the same spec).
+- **Finding:** analyzer output, made of a KB id, the affected object, evidence, severity and sources.
+- **Readiness rule:** a KB entry that applies to any upgrade (for example, a PDB that blocks drains), not to a specific version change.
+- **Rollout context:** the steps of an in-progress upgrade (cordon, drain, upgrade, uncordon per node) plus cohort membership.
+- **Cohort:** nodes already upgraded vs nodes not yet upgraded.
+- **Step correlation:** detecting a cluster-level change aligned with the start of a rollout step.
+- **Grounding pack:** the evidence given to the LLM for one finding (F/K/G/R items).
+- **Fault-equivalent injection:** reproducing the state change an upgrade causes without running the upgrade. It must be validated against one real upgrade.
+- **T_inject / T_impact / T_detect:** timestamps in a run's `events.jsonl`. Lead time = T_impact − T_detect.

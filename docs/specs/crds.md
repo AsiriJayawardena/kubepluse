@@ -1,0 +1,117 @@
+# Spec: custom resources
+
+- **Group and version:** `kubepulse.example.io/v1alpha1`. Rename before publishing, and keep the group in one constant per language plus `charts/kubepulse/crds/`.
+- **Scope:** all four kinds are cluster-scoped.
+- **Validation:** CRDs carry OpenAPI v3 schemas with structural validation, and `status` is a subresource.
+
+| Kind | Purpose | Written by (`spec`) | Written by (`status`) |
+|---|---|---|---|
+| `UpgradeAssessment` | Run a pre-change analysis for a target version | User, UI, CLI | Core leader |
+| `RolloutMonitor` | Watch an in-progress upgrade and recommend continue, pause or investigate | User, UI, or core (`autoDetect`) | Core leader |
+| `NodeFacts` | Node-local facts (`docs/specs/data-formats.md` §2) | n/a | Agent on that node |
+| `NodeReport` | Agent health summary, upgrade window, probe results | n/a | Agent on that node |
+
+## UpgradeAssessment
+
+```yaml
+apiVersion: kubepulse.example.io/v1alpha1
+kind: UpgradeAssessment
+metadata:
+  name: to-1-24
+spec:
+  targetVersion: "1.24"         # required, ^1\.[0-9]{1,2}$
+  scope: cluster                # cluster | namespaces
+  namespaces: []                # required when scope=namespaces
+  includeReadiness: true        # also run any_upgrade readiness rules
+  kbRef: ""                     # "" = KB bundled in the image; or a git ref / ConfigMap name (config.md)
+  remediation: advise           # none | advise | pull-request
+status:
+  phase: Completed              # Pending | Running | Completed | Failed
+  observedGeneration: 1
+  snapshotId: 3f1c9a0b7d2e4f11
+  currentVersion: "1.23"
+  kbVersion: kb-v1
+  startedAt: "2026-12-11T10:00:00Z"
+  completedAt: "2026-12-11T10:00:04Z"
+  summary: {critical: 1, high: 0, medium: 2, low: 0, info: 1}
+  topFindings:                  # at most 20; the full list is served by the API
+    - {id: f_9c2e1a7b4d3f5a60, kbId: k8s-1.24-kubeadm-master-label-removed, severity: critical, object: BGPPeer/peer-with-route-reflectors}
+  conditions:
+    - {type: Ready, status: "True", reason: AnalysisComplete, message: "", lastTransitionTime: "…"}
+```
+
+- Changing `spec` re-runs the analysis (observedGeneration).
+- A `kubepulse.example.io/rerun: "<timestamp>"` annotation forces a re-run.
+- Short names: `ua`, `upgradeassessments`. Printer columns: Target, Phase, Critical, High, Age.
+
+## RolloutMonitor
+
+```yaml
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RolloutMonitor
+metadata:
+  name: r-2026-12-11-1-23-to-1-24
+spec:
+  fromVersion: "1.23"           # optional; auto-detected from node versions
+  toVersion: "1.24"             # optional; auto-detected
+  modes: [step, cohort, baseline]
+  detectors: [rules, holt-winters, isolation-forest, toto, chronos]
+  windowSeconds: 60
+status:
+  phase: Watching               # Watching | Completed | Aborted
+  rolloutKind: kubeadm          # kubeadm | managed-nodepool | cluster-api | manual
+  rolloutId: r_7d1e
+  cohorts: {upgraded: 1, pending: 3}
+  currentStep: {node: cp-1, kind: cp_upgrade, start: "…"}
+  recommendation:
+    action: pause               # continue | pause | investigate
+    risk: 0.87
+    since: "…"
+    reasons: [d_51aa, d_51ab]   # detection ids
+  conditions:
+    - {type: Healthy, status: "False", reason: CrossNodeConnectivityDrop, message: "…", lastTransitionTime: "…"}
+```
+
+- With `intelligence.runtime.autoDetect: true`, core creates a monitor when node kubelet versions start to diverge, or when control-plane static-pod images change, and marks it `Completed` once all nodes report `toVersion` and are Ready.
+- The recommendation is advisory. Pipelines and people read `status.recommendation`; KubePulse never pauses anything itself.
+
+## NodeFacts
+
+```yaml
+apiVersion: kubepulse.example.io/v1alpha1
+kind: NodeFacts
+metadata:
+  name: worker-1                # equals the node name
+  ownerReferences: [{apiVersion: v1, kind: Node, name: worker-1, uid: "…"}]   # GC with the node
+status: { …NodeFacts record without "node"… }
+```
+
+The agent updates it at start and every `agent.facts.intervalMinutes` (default 10), or immediately when `boot_id` or the kubelet version changes.
+
+## NodeReport
+
+```yaml
+apiVersion: kubepulse.example.io/v1alpha1
+kind: NodeReport
+metadata:
+  name: worker-1
+status:
+  agentVersion: 0.3.0
+  reportedAt: "…"
+  upgradeWindow: {active: true, since: "…", reasons: [cordoned, kubelet-version-changed]}
+  probes: {crossNodeSuccess: 0.98, dnsSuccess: 1.0, largePayloadSuccess: 1.0, apiServerLatencyMs: 12}
+  logTemplates: {newTemplates5m: 3, errorRate5m: 0.02}
+  dataChannel: {lastSuccess: "…", queueBytes: 0, droppedTotal: 0}
+  conditions:
+    - {type: Reporting, status: "True", reason: Ok, message: "", lastTransitionTime: "…"}
+```
+
+- Updated every `agent.reportSeconds` (default 60), or immediately when a probe ratio moves more than 0.2 or the upgrade window changes.
+- **Heartbeat** is separate and cheap: a Lease `kubepulse-agent-<node>` in namespace `kubepulse-agent`, renewed every `agent.heartbeatSeconds` (default 10).
+- Core marks a node **silent** when its Lease is older than 3× that interval. A silent node is itself a finding.
+
+## Hardening
+
+- Agents should only write the `NodeFacts` and `NodeReport` objects whose name equals their own node.
+- RBAC can't express that, so add a ValidatingAdmissionPolicy that compares `object.metadata.name` with the node name carried in the agent's bound service-account token.
+- The token's node-name claim and the policy API depend on the cluster version. Check both against current Kubernetes docs, and make the policy optional in the chart when unsupported.

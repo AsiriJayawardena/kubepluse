@@ -1,0 +1,135 @@
+# Spec: configuration (Helm values → core config)
+
+Helm `values.yaml` is the single user-facing configuration. The chart renders the core's part into a ConfigMap mounted at `/etc/kubepulse/config.yaml`, which core loads into a pydantic-settings model (`kubepulse.service.settings`). Secrets (API keys, Git tokens, the Postgres DSN, dashboard tokens) are referenced by Secret name and mounted as files, never inlined. `charts/kubepulse/values.schema.json` must cover every key below.
+
+```yaml
+global:
+  clusterName: ""                 # display name; hashed in exports
+  imageRegistry: ghcr.io/<org>
+  imagePullSecrets: []
+
+agent:
+  enabled: true                   # false = API-only mode (GKE Autopilot, EKS Fargate)
+  hostNetwork: true               # failure-aware reporting (ADR-0004); documented trade-off
+  tolerateControlPlane: true
+  priorityClass: {create: true, name: kubepulse-agent-critical, value: 1000000}
+  resources: {cpu: 100m, memory: 128Mi}         # requests = limits
+  heartbeatSeconds: 10
+  reportSeconds: 60
+  facts: {intervalMinutes: 10, readKubeletConfig: true, readStaticPods: true}
+  probes:
+    crossNode: {enabled: true, intervalSeconds: 15, timeoutMs: 2000}
+    dns: {enabled: true, names: [kubernetes.default.svc.cluster.local]}
+    largePayload: {enabled: true, bytes: 65536}
+  logTemplates:
+    enabled: true
+    paths: [/var/log/pods]
+    maxTemplatesPerContainer: 500
+    similarityThreshold: 0.5      # Drain sim_th
+    depth: 4                      # Drain parse-tree depth
+    redact: [ips, hostnames, uuids, numbers, emails, tokens]
+  otelcol:
+    enabled: true
+    image: otel/opentelemetry-collector-contrib:<pinned>
+    queueDir: /var/lib/kubepulse/otel-queue
+    queueSizeMiB: 256
+    resources: {cpu: 100m, memory: 128Mi}
+
+canary:
+  enabled: true
+  image: <registry>/kubepulse-canary:<tag>
+  port: 8080                      # /ok, /large, /metrics, PUT /peers
+  peersTokenSecret: ""            # only for CNIs that rewrite the agent's source IP (agent-protocol.md)
+  headlessService: false          # optional peer discovery before the agent's first PUT /peers
+  resources: {cpu: 10m, memory: 16Mi}
+
+collection:
+  mode: bundled                   # bundled | existing-prometheus
+  prometheusUrl: ""               # existing-prometheus: PromQL endpoint
+  remoteWriteUrl: ""              # existing-prometheus: needed for buffered push (replay after outages)
+  bundled:
+    victoriametrics: {retention: 15d, storage: 20Gi, resources: {cpu: 250m, memory: 512Mi}}
+    kubeStateMetrics: {enabled: true}
+  events: {retentionDays: 30}     # core stores Kubernetes Events
+
+core:
+  replicas: 2                     # leader-elected; one active
+  hostNetwork: false              # true keeps API watching alive during CNI failure (ADR-0004)
+  resources: {cpu: 500m, memory: 1Gi}
+  storage:
+    type: sqlite                  # sqlite | postgres
+    sqlite: {size: 5Gi, storageClass: ""}
+    postgres: {dsnSecret: ""}
+  snapshots: {intervalMinutes: 60, keep: 48, includeHelmReleases: false}
+  watch:
+    excludeResources: [secrets, events, leases.coordination.k8s.io, endpoints, endpointslices.discovery.k8s.io, controllerrevisions.apps]
+
+intelligence:
+  preChange:
+    enabled: true
+    targetVersion: ""             # optional default for the scheduled assessment
+    schedule: "0 */6 * * *"       # cron for automatic assessments; "" = off
+    includeReadiness: true
+    kb: {source: bundled, configMap: "", git: {url: "", ref: ""}}
+  runtime:
+    enabled: true
+    autoDetect: true              # create RolloutMonitor when versions diverge
+    modes: [step, cohort, baseline]
+    windowSeconds: 60
+    detectors:
+      - {name: rules}
+      - {name: holt-winters, params: {seasonal_periods: 1440}}
+      - {name: isolation-forest, params: {contamination: 0.01}}
+      - {name: toto, modelPath: /models/toto, device: cpu, enabled: false}
+      - {name: chronos, modelPath: /models/chronos, device: cpu, enabled: false}
+    thresholds: {investigate: 0.6, pause: 0.8}
+    hysteresis: {raiseWindows: 2, clearWindows: 5}
+
+remediation:
+  mode: advise                    # none | advise | pull-request
+  provider:
+    type: openai-compatible
+    baseUrl: http://ollama.kubepulse-system.svc:11434/v1
+    model: local-model-name
+    apiKeySecret: ""
+    temperature: 0.2
+    maxTokens: 1500
+    timeoutSeconds: 120
+  grounding:
+    releaseNotes: {enabled: true, source: bundled}   # bundled CHANGELOG index
+    maxContextTokens: 6000
+  validation:
+    kubeconform: true
+    dryRun: false                 # opt-in in-cluster server-side dry-run; adds create/patch RBAC on enumerated kinds plus a dry-run-only admission guard (security-privacy skill)
+    # sandbox apply-then-inject runs only in the E3/E4 harness (scenarios/remediate.sh), never in-cluster
+    policy: {engine: none, policies: []}             # none | kyverno | conftest
+  gitops:
+    provider: github              # github | gitlab
+    repo: ""
+    baseBranch: main
+    tokenSecret: ""
+    pathMapping: []               # [{match: {kind, namespace, name_regex}, path: "clusters/prod/{namespace}/{name}.yaml"}]
+  redaction:
+    enabled: true
+    mask: [ips, hostnames, tokens]                   # + namespaces, labels (optional)
+  limits: {concurrentJobs: 4, perFinding: 1}
+
+dashboard:
+  enabled: true
+  ingress: {enabled: false, className: "", host: "", tls: []}
+  auth: {mode: none, tokenSecret: "", oidc: {allowedGroups: []}}
+
+audit:
+  enabled: true
+  retentionDays: 90
+
+security:
+  networkPolicies: true           # restrict core/UI ingress; agent egress to API server + metrics store
+  admissionPolicy: true           # NodeFacts/NodeReport name == node (crds.md, where supported)
+```
+
+## Rules
+
+- Every value has a default that works on kind with `helm install kubepulse charts/kubepulse`.
+- Core validates its config at start-up and refuses to start on unknown keys (pydantic `extra="forbid"`).
+- Changing values through `/api/v1/settings` writes an override object in the findings store. It never edits the ConfigMap, and the UI marks overrides.

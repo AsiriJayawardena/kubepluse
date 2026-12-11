@@ -1,0 +1,99 @@
+# KubePulse developer entry points. Commands are documented in AGENTS.md ("Commands").
+# Requires GNU make and bash. On Windows use Git Bash (or run the underlying commands).
+#
+# Ownership: each target calls a script owned by one component, so this file rarely changes.
+#   guard-test        .claude/hooks/tests            (cluster guard)
+#   test-core         core/                          (graph-engineer, core-service-engineer, ...)
+#   test-agent        agent/                         (node-agent-engineer)
+#   test-ui           ui/                            (ui-engineer)
+#   test-chart        hack/check-chart.sh            (platform-engineer)
+#   test-testbed      testbed/tests/run.sh           (scenario-engineer)
+#   install/uninstall hack/install.sh                (platform-engineer)
+
+SHELL := bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := help
+MAKEFLAGS += --no-print-directory
+
+PROFILE ?= default
+CONTEXT ?=
+S ?=
+ARGS ?=
+OUT ?=
+BIN := $(CURDIR)/bin
+export PATH := $(BIN):$(PATH)
+
+# python3 may be the Microsoft Store stub on Windows; pick the first interpreter that works.
+PYTHON ?= $(shell for p in python3 python py; do $$p -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1 && { echo $$p; break; }; done)
+
+.PHONY: help
+help: ## List targets
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
+
+# ---------------------------------------------------------------- prerequisites
+.PHONY: doctor tools
+doctor: ## Check prerequisites for the testbed and the toolchains
+	bash testbed/doctor.sh
+
+tools: ## Install pinned helm, kubeconform, golangci-lint and kind v0.20.0 into bin/
+	bash hack/tools.sh
+
+# ---------------------------------------------------------------- tests
+.PHONY: test guard-test test-core test-agent test-ui test-chart test-testbed
+test: guard-test test-core test-agent test-ui test-chart test-testbed ## Run every component's tests and linters
+
+guard-test: ## Cluster guard hook tests
+	$(PYTHON) -m unittest discover -s .claude/hooks/tests -v
+
+test-core: ## Core: pytest, ruff, mypy
+	cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse
+
+test-agent: ## Agent and canary: go test, go vet, golangci-lint
+	cd agent && go test ./... && go vet ./...
+	@command -v golangci-lint >/dev/null || { echo "golangci-lint not found: run 'make tools'"; exit 1; }
+	cd agent && golangci-lint run
+
+test-ui: ## UI: lint, unit tests, build
+	cd ui && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build
+
+test-chart: ## Chart: helm lint, kubeconform, RBAC checks
+	bash hack/check-chart.sh
+
+test-testbed: ## Testbed and scenario scripts: syntax, shellcheck, lib.sh unit tests (no cluster)
+	bash testbed/tests/run.sh
+
+# ---------------------------------------------------------------- testbed and scenarios (sandbox clusters only)
+.PHONY: testbed-up testbed-down snapshot scenario
+testbed-up: ## Create or reuse the kind cluster for PROFILE (default|calico-rr|calico-rr-v1-23)
+	bash testbed/up.sh $(PROFILE)
+
+testbed-down: ## Delete the kind cluster for PROFILE
+	bash testbed/down.sh $(PROFILE)
+
+snapshot: ## Take a kubepulse-snapshot/v1 of PROFILE's cluster into OUT (default results/snapshots/...)
+	$(PYTHON) testbed/snapshot.py --context $(or $(CONTEXT),kind-kubepulse-$(PROFILE)) \
+	  --kind-cluster kubepulse-$(PROFILE) \
+	  --out $(or $(OUT),results/snapshots/kubepulse-$(PROFILE)-$(shell date -u +%Y%m%dT%H%M%SZ))
+
+scenario: ## Run a scenario: make scenario S=S1-reddit-rr [ARGS=--control]
+	@test -n "$(S)" || { echo "usage: make scenario S=<ID-slug> [ARGS=...]"; exit 2; }
+	bash scenarios/run.sh scenarios/$(S) $(ARGS)
+
+# ---------------------------------------------------------------- install (sandbox clusters only)
+.PHONY: install uninstall images
+install: ## helm upgrade --install on CONTEXT (must be a sandbox context)
+	bash hack/install.sh install "$(CONTEXT)"
+
+uninstall: ## helm uninstall from CONTEXT (must be a sandbox context)
+	bash hack/install.sh uninstall "$(CONTEXT)"
+
+images: ## Build images and load them into kind (Phase 2)
+	@echo "images: not available until Phase 2 (agent, canary, core images)"; exit 2
+
+# ---------------------------------------------------------------- knowledge base and experiments (later phases)
+.PHONY: kb-validate e1 e2 e3 e4 overhead
+kb-validate: ## Validate KB entries and fixtures (Phase 1)
+	@echo "kb-validate: not available until Phase 1"; exit 2
+
+e1 e2 e3 e4 overhead: ## Experiments (Phases 1-3)
+	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2

@@ -1,0 +1,86 @@
+---
+name: helm-chart
+description: Conventions for KubePulse's Helm chart - layout, components (core, UI, agent with otelcol sidecar, canary, VictoriaMetrics, kube-state-metrics), CRDs, enumerated least-privilege RBAC without Secrets, namespaces and Pod Security levels, PriorityClass, NetworkPolicies, admission policy, values schema, kind and cloud values, platform limits, upgrade and uninstall behaviour, and the lint, kubeconform and kind install checks. Use when creating or changing charts/kubepulse, CRDs, RBAC or install docs.
+---
+
+# Helm chart
+
+Every value comes from `docs/specs/config.md`. CRDs follow `docs/specs/crds.md`.
+
+## Layout
+
+```
+charts/kubepulse/
+  Chart.yaml  values.yaml  values.schema.json  README.md
+  crds/                         upgradeassessments, rolloutmonitors, nodefacts, nodereports
+  templates/
+    _helpers.tpl
+    namespaces.yaml             kubepulse-system (restricted PSA), kubepulse-agent (privileged PSA)
+    core-*.yaml                 Deployment, Service, ServiceAccount, ClusterRole(+Binding), Role (Lease), PVC, ConfigMap
+    agent-*.yaml                DaemonSet (agent + otelcol), ServiceAccount, ClusterRole, otelcol ConfigMap
+    canary-*.yaml               DaemonSet, Service (headless, optional)
+    vm-*.yaml                   VictoriaMetrics single (bundled), scrape ConfigMap
+    ksm-*.yaml                  kube-state-metrics (bundled)
+    priorityclass.yaml  networkpolicies.yaml  admissionpolicy.yaml  ingress.yaml  NOTES.txt
+  schemas/                      JSON schemas generated from our CRDs (for kubeconform)
+  ci/                           kind-values.yaml, existing-prometheus-values.yaml, gke-values.yaml, eks-values.yaml
+```
+
+## RBAC (enumerated, least privilege)
+
+| Identity | Grants |
+|---|---|
+| core | `get`, `list`, `watch` on an **enumerated** resource list: core and apps workloads, nodes, namespaces, services, configmaps, PDBs, webhooks, CRDs, plus adapter groups such as `crd.projectcalico.org` (enumerate kinds). Read Events. Full access to our CRDs and their status. Lease in its own namespace |
+| core, optional (`remediation.validation.dryRun`) | `create`/`patch` on the enumerated kinds that suggestions target, for server-side dry-run. RBAC cannot limit a verb to dry-run, so the chart also renders an admission policy that rejects non-dry-run writes from core's ServiceAccount (`security-privacy` skill) |
+| agent | `get`, `list`, `watch` nodes and canary pods (namespace `kubepulse-agent`). `get`/`create`/`update`/`patch` on `nodefacts`, `nodereports` and their status. Leases in `kubepulse-agent`. `get` on `nodes/stats` (kubeletstats) |
+| canary | No API access |
+
+- **Never** grant `secrets`, and never use a wildcard (`*`) over resources in a group that contains Secrets.
+- A CI test greps rendered RBAC for `secrets` and wildcards.
+
+## Pod security and scheduling
+
+- **`kubepulse-system`** runs the `restricted` level: non-root, read-only root filesystem, drop ALL capabilities, seccomp `RuntimeDefault`.
+- **`kubepulse-agent`** runs the `privileged` level because of hostNetwork and hostPath. The README explains why. Even so: no `privileged: true`, no added capabilities, read-only mounts except `/var/lib/kubepulse`.
+- **PriorityClass** `kubepulse-agent-critical` (value from config) for the agent and canary.
+- **Tolerations** for all taints on the agent and canary when `agent.tolerateControlPlane` is set.
+
+## NetworkPolicies (`security.networkPolicies`)
+
+- **Core and UI:** ingress from an ingress controller or port-forward only. Egress to the API server, the metrics store, the store, the provider URL and the Git host.
+- **VictoriaMetrics:** ingress from agents (node CIDRs, because they use hostNetwork) and from core.
+- **Canary:** ingress from other canaries and from node IPs.
+
+Document that some CNIs don't enforce NetworkPolicies for hostNetwork traffic.
+
+## Admission policy (`security.admissionPolicy`)
+
+A ValidatingAdmissionPolicy that restricts agents to their own node's `NodeFacts`/`NodeReport` (see `crds.md`). Render it only when the cluster version supports both the policy API and the node-name claim. Otherwise skip it and add a note in NOTES.txt.
+
+## Render guards (`fail` in templates, each with a test)
+
+- `dashboard.ingress.enabled` with `dashboard.auth.mode: none`.
+- `remediation.validation.dryRun` when `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` is not in `.Capabilities.APIVersions`, because the dry-run-only guard can't be enforced (`security-privacy` skill).
+- `remediation.mode: pull-request` without `gitops.repo` and `gitops.tokenSecret`.
+- `collection.mode: existing-prometheus` without `prometheusUrl`.
+
+## Platform values
+
+| Platform | Values |
+|---|---|
+| kind (`ci/kind-values.yaml`) | Small resources, SQLite, bundled metrics |
+| GKE Autopilot | `agent.enabled=false`, `canary.enabled=false` (hostNetwork and hostPath are rejected) |
+| GKE Standard, EKS, AKS | Defaults. EKS Fargate profiles get `agent.enabled=false` (no DaemonSets) |
+| OpenShift | Needs an SCC for the agent. Document it as untested |
+
+## Checks (CI)
+
+```bash
+helm lint charts/kubepulse
+for f in charts/kubepulse/ci/*.yaml; do
+  helm template t charts/kubepulse -f "$f" | kubeconform -strict -summary \
+    -schema-location default -schema-location 'charts/kubepulse/schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+done
+make testbed-up PROFILE=default && make install CONTEXT=kind-kubepulse-default   # then wait for /readyz, all NodeReports, an assessment Completed
+helm upgrade from the previous chart release (data preserved); helm uninstall (no orphans except the documented CRDs)
+```

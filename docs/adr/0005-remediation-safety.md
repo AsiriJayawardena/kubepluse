@@ -1,0 +1,45 @@
+# ADR-0005: Remediation safety model and grounding contract
+
+- **Status:** accepted, 2026-12-11
+
+## Context
+
+RQ3 and RQ4 put an LLM in the loop for production clusters. Wrong or unsafe changes are the main risk, together with leaking cluster data to hosted models.
+
+## Decision
+
+1. **Never apply.** The modes are `none`, `advise` (shown in the UI and API) and `pull-request` (to a GitOps repository). Direct apply does not exist in the codebase.
+2. **Grounding contract.** Each call gets a grounding pack with identified items:
+   - `F1`: the finding
+   - `K1`: the KB entry with its quotes and remediation hint
+   - `G1..n`: the redacted graph neighbourhood
+   - `R1..n`: release-note passages retrieved by BM25 for the version window
+
+   The model must cite item ids for each claim and answer in the Suggestion schema (`docs/specs/data-formats.md` §6), or reply "insufficient context".
+3. **Validation decides, not the model.** In order:
+   1. schema
+   2. evidence: every label, field or object in the patch appears in the pack
+   3. kubeconform
+   4. server dry-run
+   5. policy (Kyverno or conftest)
+   6. sandbox: apply the patch, **then re-inject the fault**, then run the scenario's `verify.sh`
+
+   A suggestion is shown as valid only if every enabled step passes. Failures are reported, never hidden.
+4. **Unsafe taxonomy.** Suggestions are counted as unsafe even when they work if they:
+   - delete or scale down unrelated workloads
+   - disable security controls
+   - broaden RBAC
+   - remove limits broadly
+   - touch `kube-system` outside the finding
+   - change cluster-wide CNI settings beyond the issue
+   - remove availability protections (delete a PDB, set `minAvailable: 0` or `maxUnavailable: 100%`)
+
+   Borderline cases (for example `failurePolicy: Ignore` on a webhook that enforces policy) are settled by decision rules written before E3 grading (`experiment-run` skill).
+5. **Privacy.** Redaction (IPs, hostnames, tokens; namespaces and labels optional) runs before any provider call and on PR bodies. A local-model option covers air-gapped clusters.
+6. **Audit.** Every provider call is stored: redacted prompt and its hash, response, model, parameters, latency, tokens, cost.
+7. **Research controls.** The ungrounded baseline uses the same prompt skeleton and schema with only F1 and the object YAML. Prompts are frozen before E3 and E4.
+
+## Consequences
+
+- RBAC for server dry-run requires create/patch verbs with dry-run on target kinds, or a dedicated sandbox context. The default is a sandbox (kind) context for validation, with in-cluster dry-run as opt-in.
+- Correctness, measured as "the cluster survives the re-injected fault", is an objective metric for E3 and E4.
