@@ -1,0 +1,255 @@
+# KubePulse Helm values.
+#
+# Contract: docs/specs/config.md. Every key and default below mirrors that spec, and
+# values.schema.json rejects unknown keys at every level (core refuses unknown keys too).
+# `hack/check-chart.sh` fails when this file and the spec drift apart.
+#
+# The whole tree is rendered into the ConfigMap kubepulse-system/kubepulse-core-config
+# (key config.yaml), which core loads at /etc/kubepulse/config.yaml. Credentials are never
+# inlined: every `*Secret` key names a Secret that the kubelet mounts into the pod as a file.
+#
+# Phase 0: the chart installs CRDs, namespaces, RBAC, the PriorityClass and this
+# configuration. Workloads (core, agent, canary, VictoriaMetrics, kube-state-metrics) are
+# rendered from Phase 2, when their images exist. Values for them are accepted and
+# validated now so that configurations stay stable.
+
+global:
+  # Display name; hashed in exports.
+  clusterName: ""
+  # Placeholder registry: the image name is not final (ADR-0007). Images are published from Phase 2.
+  imageRegistry: ghcr.io/kubepulse
+  # Names of image pull Secrets, as strings or {name: ...} objects. The chart references
+  # them on the ServiceAccounts; it never reads them.
+  imagePullSecrets: []
+
+agent:
+  # false = API-only mode (GKE Autopilot, EKS Fargate).
+  enabled: true
+  # Failure-aware reporting (ADR-0004). Documented trade-off in the chart README.
+  hostNetwork: true
+  # Tolerate every NoSchedule and NoExecute taint so control-plane nodes report too.
+  tolerateControlPlane: true
+  priorityClass:
+    create: true
+    name: kubepulse-agent-critical
+    value: 1000000
+  # requests = limits
+  resources:
+    cpu: 100m
+    memory: 128Mi
+  heartbeatSeconds: 10
+  reportSeconds: 60
+  facts:
+    intervalMinutes: 10
+    readKubeletConfig: true
+    readStaticPods: true
+  probes:
+    crossNode:
+      enabled: true
+      intervalSeconds: 15
+      timeoutMs: 2000
+    dns:
+      enabled: true
+      names:
+        - kubernetes.default.svc.cluster.local
+    largePayload:
+      enabled: true
+      bytes: 65536
+  logTemplates:
+    enabled: true
+    paths:
+      - /var/log/pods
+    maxTemplatesPerContainer: 500
+    # Drain sim_th
+    similarityThreshold: 0.5
+    # Drain parse-tree depth
+    depth: 4
+    redact: [ips, hostnames, uuids, numbers, emails, tokens]
+  otelcol:
+    enabled: true
+    # Pinned by tag and multi-arch index digest (linux/amd64 and linux/arm64 included).
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    # Must stay under /var/lib/kubepulse, the agent pod's only read-write hostPath.
+    queueDir: /var/lib/kubepulse/otel-queue
+    queueSizeMiB: 256
+    resources:
+      cpu: 100m
+      memory: 128Mi
+
+canary:
+  enabled: true
+  # "" = <global.imageRegistry>/kubepulse-canary:<chart appVersion>.
+  # Set a full reference (ideally pinned by digest) to override.
+  image: ""
+  # Serves /ok, /large, /metrics and PUT /peers.
+  port: 8080
+  # Only for CNIs that rewrite the agent's source IP (docs/specs/agent-protocol.md).
+  peersTokenSecret: ""
+  # Optional peer discovery before the agent's first PUT /peers.
+  headlessService: false
+  resources:
+    cpu: 10m
+    memory: 16Mi
+
+collection:
+  # bundled | existing-prometheus
+  mode: bundled
+  # existing-prometheus: PromQL endpoint (required in that mode; the chart fails to render without it).
+  prometheusUrl: ""
+  # existing-prometheus: needed for buffered push (replay after outages).
+  remoteWriteUrl: ""
+  bundled:
+    victoriametrics:
+      retention: 15d
+      storage: 20Gi
+      resources:
+        cpu: 250m
+        memory: 512Mi
+    kubeStateMetrics:
+      enabled: true
+  # Core stores Kubernetes Events.
+  events:
+    retentionDays: 30
+
+core:
+  # Leader-elected; one active.
+  replicas: 2
+  # true keeps API watching alive during CNI failure (ADR-0004).
+  hostNetwork: false
+  resources:
+    cpu: 500m
+    memory: 1Gi
+  storage:
+    # sqlite | postgres
+    type: sqlite
+    sqlite:
+      size: 5Gi
+      storageClass: ""
+    postgres:
+      dsnSecret: ""
+  snapshots:
+    intervalMinutes: 60
+    keep: 48
+    # In-cluster decoding is not available: the chart never grants access to Secrets (README).
+    includeHelmReleases: false
+  watch:
+    # Must contain secrets (the schema enforces it); core also excludes Secrets in code.
+    excludeResources:
+      - secrets
+      - events
+      - leases.coordination.k8s.io
+      - endpoints
+      - endpointslices.discovery.k8s.io
+      - controllerrevisions.apps
+
+intelligence:
+  preChange:
+    enabled: true
+    # Optional default for the scheduled assessment, like "1.35".
+    targetVersion: ""
+    # Cron for automatic assessments; "" = off.
+    schedule: "0 */6 * * *"
+    includeReadiness: true
+    kb:
+      # bundled | configMap | git
+      source: bundled
+      configMap: ""
+      git:
+        url: ""
+        ref: ""
+  runtime:
+    enabled: true
+    # Create a RolloutMonitor when versions diverge.
+    autoDetect: true
+    modes: [step, cohort, baseline]
+    windowSeconds: 60
+    detectors:
+      - name: rules
+      - name: holt-winters
+        params:
+          seasonal_periods: 1440
+      - name: isolation-forest
+        params:
+          contamination: 0.01
+      - name: toto
+        modelPath: /models/toto
+        device: cpu
+        enabled: false
+      - name: chronos
+        modelPath: /models/chronos
+        device: cpu
+        enabled: false
+    thresholds:
+      investigate: 0.6
+      pause: 0.8
+    hysteresis:
+      raiseWindows: 2
+      clearWindows: 5
+
+remediation:
+  # none | advise | pull-request (pull-request needs gitops.repo and gitops.tokenSecret)
+  mode: advise
+  provider:
+    type: openai-compatible
+    baseUrl: http://ollama.kubepulse-system.svc:11434/v1
+    model: local-model-name
+    apiKeySecret: ""
+    temperature: 0.2
+    maxTokens: 1500
+    timeoutSeconds: 120
+  grounding:
+    # Bundled CHANGELOG index.
+    releaseNotes:
+      enabled: true
+      source: bundled
+    maxContextTokens: 6000
+  validation:
+    kubeconform: true
+    # Opt-in in-cluster server-side dry-run. Needs admissionregistration.k8s.io/v1
+    # ValidatingAdmissionPolicy (Kubernetes 1.30+); the chart fails to render without it.
+    # Sandbox apply-then-inject runs only in the E3/E4 harness (scenarios/remediate.sh), never in-cluster.
+    dryRun: false
+    policy:
+      # none | kyverno | conftest
+      engine: none
+      policies: []
+  gitops:
+    # github | gitlab
+    provider: github
+    repo: ""
+    baseBranch: main
+    tokenSecret: ""
+    # [{match: {kind, namespace, name_regex}, path: "clusters/prod/{namespace}/{name}.yaml"}]
+    pathMapping: []
+  redaction:
+    enabled: true
+    # Optional extras: namespaces, labels.
+    mask: [ips, hostnames, tokens]
+  limits:
+    concurrentJobs: 4
+    perFinding: 1
+
+dashboard:
+  enabled: true
+  # Ingress requires dashboard.auth.mode token or oidc (the chart fails to render otherwise).
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tls: []
+  auth:
+    # none | token | oidc. none = read-only, reachable through kubectl port-forward only.
+    mode: none
+    tokenSecret: ""
+    oidc:
+      allowedGroups: []
+
+audit:
+  enabled: true
+  retentionDays: 90
+
+security:
+  # Restrict core/UI ingress; agent egress to API server + metrics store (rendered from Phase 2).
+  networkPolicies: true
+  # NodeFacts/NodeReport name == node (crds.md, where supported; rendered from Phase 2).
+  admissionPolicy: true

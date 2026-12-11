@@ -1,0 +1,512 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://kubepulse.invalid/charts/kubepulse/values.schema.json",
+  "title": "KubePulse Helm values (docs/specs/config.md)",
+  "description": "Every object rejects unknown keys. The only free-form map is intelligence.runtime.detectors[].params, whose keys are detector-specific and validated by core.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clusterName": {"type": "string", "maxLength": 253, "description": "Display name; hashed in exports."},
+        "imageRegistry": {"type": "string", "minLength": 1, "pattern": "^[^\\s/]+(/[^\\s/]+)*$", "description": "Registry and path prefix for KubePulse images, without a trailing slash."},
+        "imagePullSecrets": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {"$ref": "#/definitions/requiredName"},
+              {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"$ref": "#/definitions/requiredName"}}}
+            ]
+          }
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "hostNetwork": {"type": "boolean"},
+        "tolerateControlPlane": {"type": "boolean"},
+        "priorityClass": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": {"type": "boolean"},
+            "name": {"$ref": "#/definitions/requiredName"},
+            "value": {"type": "integer", "minimum": -2147483648, "maximum": 1000000000, "description": "User-defined priority classes may not exceed 1000000000."}
+          }
+        },
+        "resources": {"$ref": "#/definitions/resources"},
+        "heartbeatSeconds": {"type": "integer", "minimum": 1, "maximum": 300},
+        "reportSeconds": {"type": "integer", "minimum": 5, "maximum": 3600},
+        "facts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "intervalMinutes": {"type": "integer", "minimum": 1, "maximum": 1440},
+            "readKubeletConfig": {"type": "boolean"},
+            "readStaticPods": {"type": "boolean"}
+          }
+        },
+        "probes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "crossNode": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "intervalSeconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+                "timeoutMs": {"type": "integer", "minimum": 1, "maximum": 60000}
+              }
+            },
+            "dns": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "names": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 253}}
+              }
+            },
+            "largePayload": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "bytes": {"type": "integer", "minimum": 1, "maximum": 16777216}
+              }
+            }
+          }
+        },
+        "logTemplates": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "paths": {"type": "array", "items": {"$ref": "#/definitions/absolutePath"}},
+            "maxTemplatesPerContainer": {"type": "integer", "minimum": 1},
+            "similarityThreshold": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Drain sim_th."},
+            "depth": {"type": "integer", "minimum": 3, "maximum": 16, "description": "Drain parse-tree depth."},
+            "redact": {"type": "array", "uniqueItems": true, "items": {"enum": ["ips", "hostnames", "uuids", "numbers", "emails", "tokens"]}}
+          }
+        },
+        "otelcol": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "image": {"$ref": "#/definitions/imageRef"},
+            "queueDir": {"type": "string", "pattern": "^/var/lib/kubepulse(/[^/]+)*/?$", "description": "Must stay under /var/lib/kubepulse, the agent pod's only read-write hostPath."},
+            "queueSizeMiB": {"type": "integer", "minimum": 1, "maximum": 65536},
+            "resources": {"$ref": "#/definitions/resources"}
+          }
+        }
+      }
+    },
+    "canary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/imageRef"}], "description": "\"\" = <global.imageRegistry>/kubepulse-canary:<chart appVersion>."},
+        "port": {"$ref": "#/definitions/port"},
+        "peersTokenSecret": {"$ref": "#/definitions/optionalName"},
+        "headlessService": {"type": "boolean"},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["bundled", "existing-prometheus"]},
+        "prometheusUrl": {"$ref": "#/definitions/optionalUrl"},
+        "remoteWriteUrl": {"$ref": "#/definitions/optionalUrl"},
+        "bundled": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "victoriametrics": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "retention": {"type": "string", "pattern": "^[0-9]+[hdwy]?$", "description": "VictoriaMetrics -retentionPeriod, like 15d."},
+                "storage": {"$ref": "#/definitions/quantity"},
+                "resources": {"$ref": "#/definitions/resources"}
+              }
+            },
+            "kubeStateMetrics": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"}
+              }
+            }
+          }
+        },
+        "events": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "retentionDays": {"type": "integer", "minimum": 1, "maximum": 3650}
+          }
+        }
+      }
+    },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 1, "maximum": 5},
+        "hostNetwork": {"type": "boolean"},
+        "resources": {"$ref": "#/definitions/resources"},
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"enum": ["sqlite", "postgres"]},
+            "sqlite": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "size": {"$ref": "#/definitions/quantity"},
+                "storageClass": {"$ref": "#/definitions/optionalName"}
+              }
+            },
+            "postgres": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "dsnSecret": {"$ref": "#/definitions/optionalName"}
+              }
+            }
+          },
+          "if": {"required": ["type"], "properties": {"type": {"const": "postgres"}}},
+          "then": {
+            "required": ["postgres"],
+            "properties": {"postgres": {"required": ["dsnSecret"], "properties": {"dsnSecret": {"minLength": 1}}}}
+          }
+        },
+        "snapshots": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "intervalMinutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+            "keep": {"type": "integer", "minimum": 1},
+            "includeHelmReleases": {"type": "boolean"}
+          }
+        },
+        "watch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "excludeResources": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+              "contains": {"const": "secrets"},
+              "description": "Must contain secrets: KubePulse never reads Secrets (AGENTS.md rule 13)."
+            }
+          }
+        }
+      }
+    },
+    "intelligence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preChange": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "targetVersion": {"type": "string", "pattern": "^(1\\.[0-9]{1,2})?$", "description": "\"\" or a Kubernetes minor like 1.35."},
+            "schedule": {"type": "string", "pattern": "^$|^@(yearly|annually|monthly|weekly|daily|hourly)$|^(\\S+\\s+){4}\\S+$", "description": "Five-field cron expression; \"\" = off."},
+            "includeReadiness": {"type": "boolean"},
+            "kb": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "source": {"enum": ["bundled", "configMap", "git"]},
+                "configMap": {"$ref": "#/definitions/optionalName"},
+                "git": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "url": {"type": "string", "pattern": "^$|^(https://|ssh://|git@)"},
+                    "ref": {"type": "string", "maxLength": 255}
+                  }
+                }
+              },
+              "allOf": [
+                {
+                  "if": {"required": ["source"], "properties": {"source": {"const": "configMap"}}},
+                  "then": {"required": ["configMap"], "properties": {"configMap": {"minLength": 1}}}
+                },
+                {
+                  "if": {"required": ["source"], "properties": {"source": {"const": "git"}}},
+                  "then": {"required": ["git"], "properties": {"git": {"required": ["url"], "properties": {"url": {"minLength": 1}}}}}
+                }
+              ]
+            }
+          }
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "autoDetect": {"type": "boolean"},
+            "modes": {"type": "array", "uniqueItems": true, "items": {"enum": ["step", "cohort", "baseline"]}},
+            "windowSeconds": {"type": "integer", "minimum": 10, "maximum": 3600},
+            "detectors": {"type": "array", "items": {"$ref": "#/definitions/detector"}},
+            "thresholds": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "investigate": {"$ref": "#/definitions/ratio"},
+                "pause": {"$ref": "#/definitions/ratio"}
+              }
+            },
+            "hysteresis": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "raiseWindows": {"type": "integer", "minimum": 1},
+                "clearWindows": {"type": "integer", "minimum": 1}
+              }
+            }
+          }
+        }
+      }
+    },
+    "remediation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["none", "advise", "pull-request"]},
+        "provider": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "openai-compatible (Ollama, vLLM, LM Studio, hosted)."},
+            "baseUrl": {"type": "string", "pattern": "^https?://"},
+            "model": {"type": "string", "minLength": 1},
+            "apiKeySecret": {"$ref": "#/definitions/optionalName"},
+            "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+            "maxTokens": {"type": "integer", "minimum": 1},
+            "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 3600}
+          }
+        },
+        "grounding": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "releaseNotes": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "source": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "bundled = CHANGELOG index shipped in the image."}
+              }
+            },
+            "maxContextTokens": {"type": "integer", "minimum": 1}
+          }
+        },
+        "validation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kubeconform": {"type": "boolean"},
+            "dryRun": {"type": "boolean"},
+            "policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "engine": {"enum": ["none", "kyverno", "conftest"]},
+                "policies": {"type": "array", "items": {"type": "string", "minLength": 1}}
+              }
+            }
+          }
+        },
+        "gitops": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "provider": {"enum": ["github", "gitlab"]},
+            "repo": {"type": "string", "maxLength": 512},
+            "baseBranch": {"type": "string", "minLength": 1, "maxLength": 255},
+            "tokenSecret": {"$ref": "#/definitions/optionalName"},
+            "pathMapping": {"type": "array", "items": {"$ref": "#/definitions/pathMapping"}}
+          }
+        },
+        "redaction": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "mask": {"type": "array", "uniqueItems": true, "items": {"enum": ["ips", "hostnames", "uuids", "emails", "tokens", "namespaces", "labels"]}}
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "concurrentJobs": {"type": "integer", "minimum": 1, "maximum": 64},
+            "perFinding": {"type": "integer", "minimum": 1, "maximum": 16}
+          }
+        }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "className": {"$ref": "#/definitions/optionalName"},
+            "host": {"type": "string", "maxLength": 253},
+            "tls": {"type": "array", "items": {"$ref": "#/definitions/ingressTls"}}
+          }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {"enum": ["none", "token", "oidc"]},
+            "tokenSecret": {"$ref": "#/definitions/optionalName"},
+            "oidc": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowedGroups": {"type": "array", "items": {"type": "string", "minLength": 1}}
+              }
+            }
+          },
+          "if": {"required": ["mode"], "properties": {"mode": {"const": "token"}}},
+          "then": {"required": ["tokenSecret"], "properties": {"tokenSecret": {"minLength": 1}}}
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "retentionDays": {"type": "integer", "minimum": 1, "maximum": 3650}
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "networkPolicies": {"type": "boolean"},
+        "admissionPolicy": {"type": "boolean"}
+      }
+    }
+  },
+  "definitions": {
+    "quantity": {
+      "type": ["string", "number"],
+      "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$",
+      "description": "Kubernetes resource quantity, like 100m or 128Mi."
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "memory"],
+      "description": "Requests = limits.",
+      "properties": {
+        "cpu": {"$ref": "#/definitions/quantity"},
+        "memory": {"$ref": "#/definitions/quantity"}
+      }
+    },
+    "requiredName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+      "description": "Kubernetes object name (DNS subdomain)."
+    },
+    "optionalName": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+      "description": "\"\" or a Kubernetes object name (DNS subdomain)."
+    },
+    "optionalUrl": {
+      "type": "string",
+      "pattern": "^$|^https?://[^\\s]+$"
+    },
+    "absolutePath": {
+      "type": "string",
+      "pattern": "^/"
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "ratio": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "imageRef": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\s:@]+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$",
+      "description": "Container image reference: repository[:tag][@sha256:digest]."
+    },
+    "detector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+        "enabled": {"type": "boolean"},
+        "params": {
+          "type": "object",
+          "description": "Detector-specific parameters; keys are validated by core's detector registry.",
+          "additionalProperties": {"type": ["string", "number", "boolean"]}
+        },
+        "modelPath": {"$ref": "#/definitions/absolutePath"},
+        "device": {"enum": ["cpu", "cuda"]}
+      }
+    },
+    "pathMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["match", "path"],
+      "properties": {
+        "match": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "kind": {"type": "string", "minLength": 1},
+            "namespace": {"type": "string"},
+            "name_regex": {"type": "string"}
+          }
+        },
+        "path": {"type": "string", "minLength": 1}
+      }
+    },
+    "ingressTls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hosts": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "secretName": {"$ref": "#/definitions/optionalName"}
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+# Pinned sha256 sums for Calico artifacts used by the testbed (testbed/lib.sh, testbed/up.sh).
+# Format: "<sha256>  <name>". Names: calicoctl-<version>-<os>-<arch>[.exe] and
+# tigera-operator-<version>.yaml.
+#
+# calicoctl lines are copied from the SHA256SUMS file published with each Calico GitHub
+# release (fetched 2026-12-12):
+#   https://github.com/projectcalico/calico/releases/download/v3.25.2/SHA256SUMS
+#   https://github.com/projectcalico/calico/releases/download/v3.29.7/SHA256SUMS
+# tigera-operator lines are the sha256 of
+#   https://raw.githubusercontent.com/projectcalico/calico/<version>/manifests/tigera-operator.yaml
+# as downloaded on 2026-12-12 (not published by Calico; computed locally).
+b6f6017b1c9520d8eaea101442d82020123d1efc622964b20d97d3e08e198eed  calicoctl-v3.25.2-linux-amd64
+1cf28599dc1d52ef7c888731f508662a187129ff7bb3294f58319d79c517085c  calicoctl-v3.25.2-linux-arm64
+9658b34003d0042d0b6a484cb783e387ff36ac490d65aa2106cf13706c3e0885  calicoctl-v3.25.2-darwin-amd64
+4b3b1c1b6c24639e8edcc4dc7df5ef4ca60c90f211d17d888aeb2b547a9bd334  calicoctl-v3.25.2-darwin-arm64
+eb9e0e5293b589485db13669d37b65823baf8a237544c8196e67308ee1beef6f  calicoctl-v3.25.2-windows-amd64.exe
+c4e281a404d14da561c65838195b2a4bcf18aebca1bede5ef6b99e0bf78cb8a0  calicoctl-v3.29.7-linux-amd64
+484479aa441401adf0db2effb911562d25a4c9a3f022aa6a3b082d027108edec  calicoctl-v3.29.7-linux-arm64
+e0112f405f18b47857aeefc2d76ed4e2a308344beba5cbfd575e993a2ea55b1c  calicoctl-v3.29.7-darwin-amd64
+1bb6f966b538e6f442e05d6c6fdf492c18b2c314ae0ad3cb2d6e7062918bc3a2  calicoctl-v3.29.7-darwin-arm64
+ffb2fc314fc1918ebeb97066a0bda0bcf2a7211c16e87ad74a3892e04f6874dd  calicoctl-v3.29.7-windows-amd64.exe
+714107a861ae6d48d74c88681e5fa2a8946b6f6b309e26e81f0bdbecc1abc753  tigera-operator-v3.25.2.yaml
+a571ef21476c026618a7c7b092a3ab1744ec191e02492655d8c1468ac08f25f2  tigera-operator-v3.29.7.yaml

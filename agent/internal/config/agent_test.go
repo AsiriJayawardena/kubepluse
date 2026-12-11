@@ -1,0 +1,178 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"log/slog"
+	"strings"
+	"testing"
+)
+
+func fakeEnv(vars map[string]string) func(string) string {
+	return func(key string) string { return vars[key] }
+}
+
+func TestLoadAgent(t *testing.T) {
+	defaults := Agent{
+		NodeName:         "worker-1",
+		PodNamespace:     DefaultPodNamespace,
+		HeartbeatSeconds: DefaultHeartbeatSeconds,
+		ReportSeconds:    DefaultReportSeconds,
+		MetricsAddr:      DefaultMetricsAddr,
+		LogLevel:         slog.LevelInfo,
+	}
+	with := func(f func(*Agent)) Agent {
+		a := defaults
+		f(&a)
+		return a
+	}
+	node := map[string]string{"NODE_NAME": "worker-1"}
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		args    []string
+		want    Agent
+		wantErr []string // substrings that must all appear in the error
+	}{
+		{name: "defaults", env: node, want: defaults},
+		{
+			name: "environment",
+			env: map[string]string{
+				"NODE_NAME":                   "ip-10-0-0-5.ec2.internal",
+				"POD_NAMESPACE":               "monitoring",
+				"KUBEPULSE_HEARTBEAT_SECONDS": "5",
+				"KUBEPULSE_REPORT_SECONDS":    " 30 ",
+				"KUBEPULSE_METRICS_ADDR":      "[::1]:9470",
+				"KUBEPULSE_LOG_LEVEL":         "DEBUG",
+			},
+			want: Agent{
+				NodeName: "ip-10-0-0-5.ec2.internal", PodNamespace: "monitoring",
+				HeartbeatSeconds: 5, ReportSeconds: 30, MetricsAddr: "[::1]:9470", LogLevel: slog.LevelDebug,
+			},
+		},
+		{
+			name: "flags override environment",
+			env:  map[string]string{"NODE_NAME": "from-env", "KUBEPULSE_HEARTBEAT_SECONDS": "5"},
+			args: []string{"--node-name=from-flag", "--heartbeat-seconds", "20", "--log-level=warn"},
+			want: with(func(a *Agent) { a.NodeName, a.HeartbeatSeconds, a.LogLevel = "from-flag", 20, slog.LevelWarn }),
+		},
+		{
+			name: "a flag overrides an unparsable environment value",
+			env:  map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_HEARTBEAT_SECONDS": "ten"},
+			args: []string{"--heartbeat-seconds=15"},
+			want: with(func(a *Agent) { a.HeartbeatSeconds = 15 }),
+		},
+		{
+			name:    "unparsable environment value",
+			env:     map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_REPORT_SECONDS": "1m"},
+			wantErr: []string{`KUBEPULSE_REPORT_SECONDS="1m" is not an integer`},
+		},
+		{name: "node name missing", wantErr: []string{"node name is required", "NODE_NAME"}},
+		{name: "node name uppercase", env: map[string]string{"NODE_NAME": "Worker-1"}, wantErr: []string{"DNS-1123 subdomain"}},
+		{name: "node name with underscore", env: map[string]string{"NODE_NAME": "worker_1"}, wantErr: []string{"DNS-1123 subdomain"}},
+		{
+			name: "longest node name whose Lease name fits",
+			env:  map[string]string{"NODE_NAME": strings.Repeat("a", maxNodeNameLen)},
+			want: with(func(a *Agent) { a.NodeName = strings.Repeat("a", maxNodeNameLen) }),
+		},
+		{
+			name:    "node name too long for its Lease name",
+			env:     map[string]string{"NODE_NAME": strings.Repeat("a", maxNodeNameLen+1)},
+			wantErr: []string{"at most 237 characters"},
+		},
+		{name: "namespace invalid", env: node, args: []string{"--pod-namespace=kube.pulse"}, wantErr: []string{"DNS-1123 label"}},
+		{name: "namespace empty", env: node, args: []string{"--pod-namespace="}, wantErr: []string{"pod namespace"}},
+		{name: "heartbeat zero", env: node, args: []string{"--heartbeat-seconds=0"}, wantErr: []string{"heartbeat interval 0s"}},
+		{name: "heartbeat too long", env: node, args: []string{"--heartbeat-seconds=301", "--report-seconds=600"}, wantErr: []string{"heartbeat interval 301s"}},
+		{name: "report too short", env: node, args: []string{"--report-seconds=5"}, wantErr: []string{"report interval 5s is outside"}},
+		{name: "report too long", env: node, args: []string{"--report-seconds=3601"}, wantErr: []string{"report interval 3601s is outside"}},
+		{
+			name:    "report shorter than heartbeat",
+			env:     node,
+			args:    []string{"--heartbeat-seconds=30", "--report-seconds=20"},
+			wantErr: []string{"shorter than the heartbeat interval"},
+		},
+		{name: "metrics on all interfaces", env: node, args: []string{"--metrics-addr=:9469"}, want: with(func(a *Agent) { a.MetricsAddr = ":9469" })},
+		{name: "metrics on localhost", env: node, args: []string{"--metrics-addr=localhost:9469"}, want: with(func(a *Agent) { a.MetricsAddr = "localhost:9469" })},
+		{name: "metrics address without port", env: node, args: []string{"--metrics-addr=127.0.0.1"}, wantErr: []string{"metrics address"}},
+		{name: "metrics port zero", env: node, args: []string{"--metrics-addr=127.0.0.1:0"}, wantErr: []string{"outside 1-65535"}},
+		{name: "metrics port too high", env: node, args: []string{"--metrics-addr=127.0.0.1:70000"}, wantErr: []string{"outside 1-65535"}},
+		{name: "metrics port named", env: node, args: []string{"--metrics-addr=127.0.0.1:http"}, wantErr: []string{"not a number"}},
+		{name: "metrics host name", env: node, args: []string{"--metrics-addr=agent.example:9469"}, wantErr: []string{"IP literal"}},
+		{name: "log level unknown", env: node, args: []string{"--log-level=verbose"}, wantErr: []string{`log level "verbose"`}},
+		{name: "unknown flag", env: node, args: []string{"--nope"}, wantErr: []string{"flag provided but not defined"}},
+		{name: "positional argument", env: node, args: []string{"extra"}, wantErr: []string{"unexpected arguments"}},
+		{
+			name:    "every invalid setting is reported",
+			args:    []string{"--heartbeat-seconds=0", "--metrics-addr=nope", "--log-level=loud"},
+			wantErr: []string{"node name is required", "heartbeat interval 0s", "metrics address", "log level"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := LoadAgent(Source{Args: tc.args, Getenv: fakeEnv(tc.env)})
+			if len(tc.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("LoadAgent succeeded with %+v, want an error", got)
+				}
+				for _, want := range tc.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q does not contain %q", err, want)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadAgent: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("LoadAgent:\n got %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadAgentHelp(t *testing.T) {
+	var out bytes.Buffer
+	_, err := LoadAgent(Source{Args: []string{"-h"}, Output: &out})
+	if !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("err = %v, want flag.ErrHelp", err)
+	}
+	for _, want := range []string{"-node-name", "[env NODE_NAME]", "-heartbeat-seconds", "[env KUBEPULSE_HEARTBEAT_SECONDS]"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("usage does not mention %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestAgentDerivedValues(t *testing.T) {
+	a := Agent{NodeName: "worker-1", HeartbeatSeconds: 10, ReportSeconds: 60}
+	if got, want := a.LeaseName(), "kubepulse-agent-worker-1"; got != want {
+		t.Errorf("LeaseName = %q, want %q", got, want)
+	}
+	if got := a.HeartbeatInterval().Seconds(); got != 10 {
+		t.Errorf("HeartbeatInterval = %vs, want 10s", got)
+	}
+	if got := a.ReportInterval().Seconds(); got != 60 {
+		t.Errorf("ReportInterval = %vs, want 60s", got)
+	}
+}
+
+func TestIsLoopbackAddr(t *testing.T) {
+	tests := map[string]bool{
+		"127.0.0.1:9469": true,
+		"[::1]:9469":     true,
+		"localhost:9469": true,
+		":9469":          false,
+		"0.0.0.0:9469":   false,
+		"10.0.0.5:9469":  false,
+		"not-an-address": false,
+	}
+	for addr, want := range tests {
+		if got := IsLoopbackAddr(addr); got != want {
+			t.Errorf("IsLoopbackAddr(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

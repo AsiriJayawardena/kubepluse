@@ -1,0 +1,77 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kubepulse"
+dynamic = ["version"]
+description = "KubePulse core: snapshots, context graph, pre-change analyzer, runtime detectors, remediation and service"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+# Phase 0 runtime dependencies. PyYAML reads the KB fixture form (data-formats §1, "Fixture form").
+dependencies = [
+    "PyYAML==6.0.4",
+]
+
+[project.scripts]
+kubepulse = "kubepulse.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "ruff==0.17.7",
+    "types-PyYAML==6.0.12.20261206",
+]
+
+[tool.hatch.version]
+path = "kubepulse/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["kubepulse"]
+
+[tool.hatch.build.targets.sdist]
+include = ["kubepulse", "tests", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+xfail_strict = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["kubepulse", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "UP",   # pyupgrade
+    "S",    # flake8-bandit
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "PT",   # flake8-pytest-style
+    "PTH",  # prefer pathlib
+    "RUF",  # ruff-specific
+    "BLE",  # no blind except
+    "T20",  # no print() outside the CLI
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assert, drive subprocess-free fakes and print nothing to production logs.
+"tests/**" = ["S101"]
+# The CLI is the one place that writes to stdout.
+"kubepulse/cli.py" = ["T20"]
+
+[tool.ruff.format]
+line-ending = "lf"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["kubepulse"]

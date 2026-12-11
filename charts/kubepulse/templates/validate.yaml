@@ -1,0 +1,2 @@
+{{- /* Render guards: fail the render on unsafe or incomplete values. Renders nothing otherwise. */ -}}
+{{- include "kubepulse.validate" . -}}

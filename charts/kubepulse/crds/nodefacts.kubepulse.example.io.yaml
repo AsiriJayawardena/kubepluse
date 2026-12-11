@@ -1,0 +1,181 @@
+# Contract: docs/specs/crds.md (NodeFacts) and docs/specs/data-formats.md section 2. The status is
+# the NodeFacts record without "node"; unknown values are null (nullable). Helm installs files in
+# crds/ once and never upgrades or deletes them; see the chart README ("CRDs").
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nodefacts.kubepulse.example.io
+  labels:
+    app.kubernetes.io/name: kubepulse
+    app.kubernetes.io/part-of: kubepulse
+spec:
+  group: kubepulse.example.io
+  scope: Cluster
+  names:
+    kind: NodeFacts
+    listKind: NodeFactsList
+    plural: nodefacts
+    singular: nodefacts
+    shortNames:
+      - nf
+    categories:
+      - kubepulse
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Kubelet
+          type: string
+          jsonPath: .status.kubelet.version
+        - name: Runtime
+          type: string
+          jsonPath: .status.runtime.name
+        - name: Runtime-Version
+          type: string
+          jsonPath: .status.runtime.version
+        - name: Cgroup
+          type: string
+          jsonPath: .status.cgroup.version
+        - name: Kernel
+          type: string
+          priority: 1
+          jsonPath: .status.kernel
+        - name: Collected
+          type: date
+          jsonPath: .status.collected_at
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            Node-local facts published by the KubePulse agent on that node. The object name
+            equals the node name, and an ownerReference to the Node garbage-collects it with
+            the node.
+          type: object
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            status:
+              type: object
+              properties:
+                source:
+                  type: string
+                  enum:
+                    - agent
+                    - kind-docker-exec
+                    - vm-ssh
+                    - fixture
+                collected_at:
+                  type: string
+                  format: date-time
+                cgroup:
+                  type: object
+                  nullable: true
+                  properties:
+                    fs_type:
+                      description: For example cgroup2fs or tmpfs.
+                      type: string
+                      nullable: true
+                      maxLength: 64
+                    version:
+                      description: v1 or v2.
+                      type: string
+                      nullable: true
+                      pattern: '^v[12]$'
+                runtime:
+                  type: object
+                  nullable: true
+                  properties:
+                    name:
+                      type: string
+                      nullable: true
+                      maxLength: 64
+                    version:
+                      type: string
+                      nullable: true
+                      maxLength: 128
+                kernel:
+                  type: string
+                  nullable: true
+                  maxLength: 256
+                os_image:
+                  type: string
+                  nullable: true
+                  maxLength: 256
+                boot_id:
+                  type: string
+                  nullable: true
+                  maxLength: 64
+                kubelet:
+                  type: object
+                  nullable: true
+                  properties:
+                    version:
+                      type: string
+                      nullable: true
+                      maxLength: 64
+                    config:
+                      description: Selected kubelet configuration fields (free-form).
+                      type: object
+                      nullable: true
+                      x-kubernetes-preserve-unknown-fields: true
+                    flags:
+                      description: Kubelet flags; values that name key, cert or token files are "<redacted>".
+                      type: array
+                      nullable: true
+                      maxItems: 512
+                      items:
+                        type: string
+                        maxLength: 4096
+                static_pods:
+                  type: array
+                  nullable: true
+                  maxItems: 64
+                  items:
+                    type: object
+                    properties:
+                      component:
+                        type: string
+                        maxLength: 253
+                      image:
+                        type: string
+                        nullable: true
+                        maxLength: 512
+                      flags:
+                        description: Command flags; values that name key, cert or token files are "<redacted>".
+                        type: array
+                        nullable: true
+                        maxItems: 512
+                        items:
+                          type: string
+                          maxLength: 4096
+                cni:
+                  type: object
+                  nullable: true
+                  properties:
+                    config_files:
+                      type: array
+                      nullable: true
+                      maxItems: 64
+                      items:
+                        type: string
+                        maxLength: 253
+                    mtu:
+                      type: integer
+                      nullable: true
+                      minimum: 0
+                kernel_modules:
+                  type: array
+                  nullable: true
+                  maxItems: 1024
+                  items:
+                    type: string
+                    maxLength: 128

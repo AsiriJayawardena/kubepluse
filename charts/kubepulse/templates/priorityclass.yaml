@@ -1,0 +1,12 @@
+{{- if and .Values.agent.priorityClass.create (include "kubepulse.agentNamespaceEnabled" .) }}
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ .Values.agent.priorityClass.name }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+value: {{ .Values.agent.priorityClass.value | int64 }}
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "KubePulse agent and canary: keep node reporting alive under resource pressure (ADR-0004)."
+{{- end }}

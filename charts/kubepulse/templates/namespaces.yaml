@@ -1,0 +1,39 @@
+{{- /*
+The chart owns both namespaces (README, section Namespaces). The Helm release record lives in
+the release namespace, which must be a different, pre-existing namespace such as default.
+
+kubepulse-system runs core and the UI at the restricted Pod Security level. The one exception
+is the opt-in core.hostNetwork, which no level below privileged admits: enforcement then drops
+to privileged while audit and warn stay restricted, so violations remain visible.
+
+kubepulse-agent runs the agent (hostNetwork plus read-only hostPath) and the canary at the
+privileged level. The agent still never sets privileged: true or adds capabilities.
+*/ -}}
+{{- $systemEnforce := ternary "privileged" "restricted" .Values.core.hostNetwork -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "system") | nindent 4 }}
+    pod-security.kubernetes.io/enforce: {{ $systemEnforce }}
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+{{- if include "kubepulse.agentNamespaceEnabled" . }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: privileged
+    pod-security.kubernetes.io/warn-version: latest
+{{- end }}

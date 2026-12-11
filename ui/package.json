@@ -1,0 +1,61 @@
+{
+  "name": "kubepulse-ui",
+  "private": true,
+  "version": "0.0.0",
+  "description": "KubePulse dashboard (Carbon, dark by default). See docs/specs/ui-design.md.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@9.10.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build && node scripts/check-dist.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "lint": "eslint . --max-warnings=0",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "gen:api": "openapi-typescript http://localhost:8080/api/openapi.json --output src/api/schema.d.ts"
+  },
+  "dependencies": {
+    "@carbon/colors": "11.63.0",
+    "@carbon/icons-react": "11.93.0",
+    "@carbon/react": "1.122.1",
+    "@carbon/styles": "1.121.0",
+    "@ibm/plex-mono": "2.5.0",
+    "@ibm/plex-sans": "2.0.0",
+    "@tanstack/react-query": "5.108.7",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-is": "18.3.1",
+    "react-router": "7.18.7"
+  },
+  "devDependencies": {
+    "@carbon/themes": "11.87.0",
+    "@eslint/js": "10.0.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "24.19.5",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "6.3.1",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.15.0",
+    "jsdom": "29.1.1",
+    "openapi-typescript": "7.13.0",
+    "sass": "1.109.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": []
+  }
+}

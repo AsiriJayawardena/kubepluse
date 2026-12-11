@@ -1,0 +1,14 @@
+# Patterns to ignore when packaging the chart (helm package) and loading it (lint/template).
+.DS_Store
+.git/
+.gitignore
+.vscode/
+.idea/
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+# Development-only material: kubeconform schemas for our CRDs and test fixtures.
+schemas/
+tests/

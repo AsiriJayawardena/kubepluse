@@ -1,0 +1,130 @@
+package metrics
+
+import "fmt"
+
+// Desc declares a metric family: its name, type, label names (in order) and help text.
+type Desc struct {
+	Name   string
+	Type   Type
+	Labels []string
+	Help   string
+}
+
+// Family returns an empty family for d.
+func (d Desc) Family() Family {
+	return Family{Name: d.Name, Help: d.Help, Type: d.Type}
+}
+
+// Sample pairs d's label names with values, in order. It panics when the number of values
+// differs from the number of labels, which is a programming error.
+func (d Desc) Sample(value float64, labelValues ...string) Sample {
+	if len(labelValues) != len(d.Labels) {
+		panic(fmt.Sprintf("metrics: %s takes %d label values, got %d", d.Name, len(d.Labels), len(labelValues)))
+	}
+	s := Sample{Value: value}
+	if len(d.Labels) > 0 {
+		s.Labels = make([]Label, len(d.Labels))
+		for i, name := range d.Labels {
+			s.Labels[i] = Label{Name: name, Value: labelValues[i]}
+		}
+	}
+	return s
+}
+
+// The agent's metric families, exactly as in docs/specs/agent-protocol.md ("Metrics").
+// spec_test.go checks names, types and labels against the spec table. Phase 0 exposes only
+// AgentBuildInfo; the Phase 2 sub-systems expose the rest.
+var (
+	ProbeSuccessRatio = Desc{
+		Name: "kubepulse_probe_success_ratio", Type: TypeGauge,
+		Labels: []string{"node", "probe", "source"},
+		Help:   "Share of successful probes in the last probe interval.",
+	}
+	ProbeLatencySeconds = Desc{
+		Name: "kubepulse_probe_latency_seconds", Type: TypeHistogram,
+		Labels: []string{"node", "probe"},
+		Help:   "Probe round-trip latency in seconds.",
+	}
+	LogtplEventsTotal = Desc{
+		Name: "kubepulse_logtpl_events_total", Type: TypeCounter,
+		Labels: []string{"node", "namespace", "container", "template_id", "level"},
+		Help:   "Log lines matched to a log template.",
+	}
+	LogtplNewTemplatesTotal = Desc{
+		Name: "kubepulse_logtpl_new_templates_total", Type: TypeCounter,
+		Labels: []string{"node", "namespace", "container"},
+		Help:   "Log templates created.",
+	}
+	UpgradeWindow = Desc{
+		Name: "kubepulse_upgrade_window", Type: TypeGauge,
+		Labels: []string{"node", "reason"},
+		Help:   "1 while the node is in an upgrade window for the given reason, else 0.",
+	}
+	AgentQueueBytes = Desc{
+		Name: "kubepulse_agent_queue_bytes", Type: TypeGauge,
+		Labels: []string{"node"},
+		Help:   "Bytes waiting in the data-channel queue.",
+	}
+	AgentHeartbeatFailuresTotal = Desc{
+		Name: "kubepulse_agent_heartbeat_failures_total", Type: TypeCounter,
+		Labels: []string{"node"},
+		Help:   "Failed heartbeat Lease renewals.",
+	}
+	AgentDroppedLogLinesTotal = Desc{
+		Name: "kubepulse_agent_dropped_log_lines_total", Type: TypeCounter,
+		Labels: []string{"node", "reason"},
+		Help:   "Log lines dropped before mining, by reason.",
+	}
+	AgentBuildInfo = Desc{
+		Name: "kubepulse_agent_build_info", Type: TypeGauge,
+		Labels: []string{"version", "commit"},
+		Help:   "Constant 1, labelled with the agent build's version and commit.",
+	}
+)
+
+// Spec returns the agent's metric families in the order of the spec table.
+func Spec() []Desc {
+	return []Desc{
+		ProbeSuccessRatio,
+		ProbeLatencySeconds,
+		LogtplEventsTotal,
+		LogtplNewTemplatesTotal,
+		UpgradeWindow,
+		AgentQueueBytes,
+		AgentHeartbeatFailuresTotal,
+		AgentDroppedLogLinesTotal,
+		AgentBuildInfo,
+	}
+}
+
+// Canary metric families.
+//
+// TODO(spec): docs/specs/agent-protocol.md does not list kubepulse_canary_* families yet. Add
+// these three to its "Metrics" table (spec first, AGENTS.md rule 21), then move them into Spec.
+var (
+	CanaryBuildInfo = Desc{
+		Name: "kubepulse_canary_build_info", Type: TypeGauge,
+		Labels: []string{"version", "commit"},
+		Help:   "Constant 1, labelled with the canary build's version and commit.",
+	}
+	CanaryPeers = Desc{
+		Name: "kubepulse_canary_peers", Type: TypeGauge,
+		Help: "Peers in the list most recently accepted by PUT /peers.",
+	}
+	CanaryPeerUpdatesTotal = Desc{
+		Name: "kubepulse_canary_peer_updates_total", Type: TypeCounter,
+		Labels: []string{"result"},
+		Help:   "PUT /peers requests by result (accepted, unauthorized, forbidden, invalid).",
+	}
+)
+
+// BuildInfo returns the family d, which must have exactly the labels version and commit in that
+// order, holding the constant sample 1. It panics otherwise, which is a programming error.
+func BuildInfo(d Desc, version, commit string) Family {
+	if len(d.Labels) != 2 || d.Labels[0] != "version" || d.Labels[1] != "commit" {
+		panic(fmt.Sprintf("metrics: %s is not a build-info family (labels %v)", d.Name, d.Labels))
+	}
+	f := d.Family()
+	f.Samples = []Sample{d.Sample(1, version, commit)}
+	return f
+}

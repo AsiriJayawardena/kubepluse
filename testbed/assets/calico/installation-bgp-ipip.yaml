@@ -1,0 +1,23 @@
+# tigera-operator Installation: Calico BGP with an IPIP pool (S1, S4; testbed/vm/ reuses it).
+# IPIP keeps BGP-learned routes in the data path (routes via tunl0, `proto bird`), so
+# losing BGP peering breaks cross-node pod traffic. With VXLAN the S1 fault does not
+# reproduce (docs/specs/scenarios.md, S1).
+# Field names checked against the Installation CRD in tigera-operator v3.25.2 and v3.29.7.
+# The Calico API server (APIServer CR) is deliberately not installed: calicoctl talks to
+# the Kubernetes datastore directly, and snapshots see crd.projectcalico.org/v1 objects.
+apiVersion: operator.tigera.io/v1
+kind: Installation
+metadata:
+  name: default
+spec:
+  calicoNetwork:
+    bgp: Enabled
+    ipPools:
+      - cidr: 192.168.0.0/16
+        blockSize: 26
+        encapsulation: IPIP
+        natOutgoing: Enabled
+        nodeSelector: all()
+    # One NIC per node on kind (eth0) and on the Tier 2 VMs; firstFound skips tunl0, cali*, docker*.
+    nodeAddressAutodetectionV4:
+      firstFound: true
