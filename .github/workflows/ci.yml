@@ -59,6 +59,8 @@ jobs:
           cache-dependency-glob: core/uv.lock
       - name: make test-core
         run: make test-core
+      - name: make kb-validate
+        run: make kb-validate
 
   agent:
     name: agent and canary (go test, go vet, golangci-lint)

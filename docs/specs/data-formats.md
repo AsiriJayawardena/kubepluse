@@ -70,7 +70,7 @@ The managedFields and last-applied reductions keep the API versions that clients
 
 The object key is `group/kind/namespace/name`, with an empty group for core objects and an empty namespace for cluster-scoped ones. The API version is not part of the key, so one object read at two versions of the same group collides on purpose and is stored once.
 
-Objects in different groups never collide. In particular the Calico API server's `projectcalico.org/v3` view and the `crd.projectcalico.org/v1` CRD objects behind it get different keys, so a snapshot taken with the Calico API server installed can hold both. **Open (Phase 1, Calico adapter):** decide whether the adapter de-duplicates the two views or producers skip `projectcalico.org` when the CRD group is present. Record the decision here.
+Objects in different groups never collide. In particular the Calico API server's `projectcalico.org/v3` view and the `crd.projectcalico.org/v1` CRD objects behind it get different keys, so a snapshot taken with the Calico API server installed can hold both. **Decision (2026-12-12, Phase 1):** producers keep collecting both views. The analyzer's Calico adapter de-duplicates by (kind, namespace, name) and keeps the `crd.projectcalico.org` object when both are present; findings name that object.
 
 ### Fixture form (KB fixtures)
 

@@ -78,7 +78,8 @@ Create directories as work lands, following this map.
 | Everything | `make test` |
 | Core | `cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse` |
 | Core service against kind (Phase 1) | `cd core && uv run kubepulse serve --context kind-kubepulse-default --config <dev config>`; the config path is decided in Phase 1 and does not go under `charts/kubepulse/ci/`, which holds only values files |
-| Analyze a snapshot (Phase 1; a stub until then) | `uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md]` |
+| Analyze a snapshot | `cd core && uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md] [--out FILE]` (exit 3 when a finding is high or above) |
+| Diff two snapshots | `cd core && uv run kubepulse diff A B [--format json\|md]` |
 | Take a snapshot of a testbed cluster | `make snapshot PROFILE=calico-rr [OUT=DIR]` |
 | Validate a snapshot | `cd core && uv run kubepulse snapshot validate DIR [--output json]` |
 | Agent and canary | `cd agent && go test ./... && go vet ./... && golangci-lint run` |
@@ -88,7 +89,7 @@ Create directories as work lands, following this map.
 | Install on kind | `make testbed-up PROFILE=default && make install CONTEXT=kind-kubepulse-default` |
 | Chart smoke test on kind | `bash hack/smoke-chart.sh kind-kubepulse-default` |
 | Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
-| KB | `make kb-validate` |
+| KB | `make kb-validate` (runs `cd core && uv run kubepulse kb validate ../kb`) |
 | Experiments | `make e1`, `make e2`, `make e3`, `make e4`, `make overhead` |
 | Guard hook tests | `make guard-test` |
 

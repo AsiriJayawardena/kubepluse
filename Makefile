@@ -40,7 +40,7 @@ tools: ## Install pinned helm, kubeconform, golangci-lint and kind v0.20.0 into 
 
 # ---------------------------------------------------------------- tests
 .PHONY: test guard-test test-core test-agent test-ui test-chart test-testbed
-test: guard-test test-core test-agent test-ui test-chart test-testbed ## Run every component's tests and linters
+test: guard-test test-core kb-validate test-agent test-ui test-chart test-testbed ## Run every component's tests and linters
 
 guard-test: ## Cluster guard hook tests
 	$(PYTHON) -m unittest discover -s .claude/hooks/tests -v
@@ -92,8 +92,8 @@ images: ## Build images and load them into kind (Phase 2)
 
 # ---------------------------------------------------------------- knowledge base and experiments (later phases)
 .PHONY: kb-validate e1 e2 e3 e4 overhead
-kb-validate: ## Validate KB entries and fixtures (Phase 1)
-	@echo "kb-validate: not available until Phase 1"; exit 2
+kb-validate: ## Validate KB entries: schema, consistency, and positive/negative fixtures through the analyzer
+	cd core && uv run kubepulse kb validate ../kb
 
 e1 e2 e3 e4 overhead: ## Experiments (Phases 1-3)
 	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2

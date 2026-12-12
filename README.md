@@ -73,7 +73,7 @@ Nothing is parked; `docs/roadmap.md` orders the work into phases.
 ## Facts marked "verify" or "confirm"
 
 These were not settled from a primary source in this kit. Check each before relying on it:
-- SCSE 2027 dates (the full-paper date came from a call-for-papers repost) and whether references count toward the six pages
+- Whether references count toward SCSE 2027's six pages
 - Flags of Pluto, kubent, kubepug and K8sGPT at the versions you pin
 - Cilium and MetalLB node-selector fields for the adapter registry
 - `request.dryRun` in ValidatingAdmissionPolicy CEL, and the node-name claim used by the own-node policy

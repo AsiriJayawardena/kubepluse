@@ -19,7 +19,8 @@ fixtures/<id>/{positive,negative}/{meta.yaml, objects.yaml, nodefacts.yaml?, exp
 inventory/<minor>.csv          every upgrade note reviewed, checkable or not
 inventory/README.md            sweep method and columns
 schema/kb-entry.schema.json    from data-formats §3.3
-validate.py                    schema, id = file name, directory = version, fixtures, expect consistency
+(no validate.py)               `make kb-validate` = `cd core && uv run kubepulse kb validate ../kb` (core/kubepulse/kb/):
+                               schema, id = file name, directory = version, fixtures, expect consistency
 ```
 
 **Inventory columns:** `minor, component, summary, source_url, category, checkable (yes|partial|no), kb_id, notes`.

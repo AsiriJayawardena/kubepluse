@@ -13,14 +13,14 @@ The author decided to implement every part of design v0.1:
 - Helm packaging
 - the full evaluation (E1–E4)
 
-This holds regardless of the SCSE 2027 deadline (21 Jan 2027 per the call for papers).
+This holds regardless of any paper schedule. (Amended 2026-12-12: the author owns paper dates; they never set priorities or scope for the build.)
 
 ## Decision
 
 - All parts are in scope. No component is parked.
 - Delivery follows the design's phase order (0 → 4) in `docs/roadmap.md`. Each phase ends with a standalone, reportable result, so nothing is wasted if a later phase slips.
 - Within a phase, components follow the contracts in `docs/specs/`, so parallel work fits together.
-- The SCSE paper reports whatever results exist at its deadline. The complete evaluation goes into a longer paper or a thesis chapter.
+- The SCSE paper reports whatever results exist when the author writes it. The complete evaluation goes into a longer paper or a thesis chapter.
 
 ## Consequences
 

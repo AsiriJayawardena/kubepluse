@@ -59,6 +59,8 @@ For each entry triggered by the current → target transition, or `any_upgrade`:
 
 ## Adapter registry
 
+Calico objects can appear twice: as `projectcalico.org/v3` (Calico API server) and as `crd.projectcalico.org/v1` (CRD storage). The adapter de-duplicates by (kind, namespace, name) and keeps the CRD object (`docs/specs/data-formats.md` §1).
+
 Each adapter declares its API groups (served and stored), kind, `(field path, selector language, selects: nodes|workloads)` entries, and a criticality.
 
 | Kind | Fields | Criticality |

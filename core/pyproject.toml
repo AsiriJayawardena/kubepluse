@@ -8,8 +8,12 @@ dynamic = ["version"]
 description = "KubePulse core: snapshots, context graph, pre-change analyzer, runtime detectors, remediation and service"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
-# Phase 0 runtime dependencies. PyYAML reads the KB fixture form (data-formats §1, "Fixture form").
+# Runtime dependencies.
+# - PyYAML reads the KB fixture form (data-formats §1, "Fixture form") and KB entries (§3).
+# - jsonschema validates KB entries against the normative draft 2020-12 schema (§3.3); it is the
+#   reference implementation of JSON Schema for Python, so the schema is checked exactly as written.
 dependencies = [
+    "jsonschema==4.26.0",
     "PyYAML==6.0.4",
 ]
 
@@ -21,6 +25,7 @@ dev = [
     "mypy==2.4.1",
     "pytest==9.2.0",
     "ruff==0.17.7",
+    "types-jsonschema==4.26.0.20261006",
     "types-PyYAML==6.0.12.20261206",
 ]
 
@@ -36,6 +41,9 @@ include = ["kubepulse", "tests", "pyproject.toml"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
+markers = [
+    "benchmark: performance budget tests (run by default; deselect with -m 'not benchmark')",
+]
 xfail_strict = true
 
 [tool.ruff]

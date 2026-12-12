@@ -1,6 +1,6 @@
 ---
 name: scse-paper
-description: Venue rules and writing workflow for KubePulse's paper at the 10th IEEE SCSE 2027 (University of Kelaniya) - dates to confirm, format (4-6 pages, A4, IEEE conference template, Times 10 pt, 8 pt in figures and tables), double-blind anonymization, similarity limit, abstract and keyword limits, IEEE references and AI-use disclosure, a page budget that covers RQ1-RQ4, generated tables and figures, the pre-submission checklist, camera-ready and the talk. Use for anything in paper/ or slides for the presentation.
+description: Venue rules and writing workflow for KubePulse's paper at the 10th IEEE SCSE 2027 (University of Kelaniya) - format (4-6 pages, A4, IEEE conference template, Times 10 pt, 8 pt in figures and tables), double-blind anonymization, similarity limit, abstract and keyword limits, IEEE references and AI-use disclosure, a page budget that covers RQ1-RQ4, generated tables and figures, the pre-submission checklist, camera-ready and the talk. Use for anything in paper/ or slides for the presentation.
 ---
 
 # SCSE 2027 paper
@@ -9,9 +9,8 @@ description: Venue rules and writing workflow for KubePulse's paper at the 10th 
 
 | Item | Value | Source status |
 |---|---|---|
-| Conference | 10th IEEE International Research Conference on Smart Computing and Systems Engineering (SCSE 2027), University of Kelaniya, Sri Lanka; hybrid; 24 March 2027 | scse.kln.ac.lk |
-| Full paper deadline | 21 January 2027 | From a call-for-papers repost. **Confirm** in CMT and on the site |
-| Notification / camera-ready | 28 February 2027 / 15 March 2027 | Same repost; **confirm** |
+| Conference | 10th IEEE International Research Conference on Smart Computing and Systems Engineering (SCSE 2027), University of Kelaniya, Sri Lanka; hybrid | scse.kln.ac.lk |
+| Dates | The author tracks them. Agents never plan, prioritise or cut scope around paper dates | n/a |
 | Submission | CMT, double-blind | scse.kln.ac.lk/submissions |
 | Length | 4–6 pages | Same page. Check whether references count toward the limit |
 | Format | A4 PDF, Times New Roman 10 pt, 8 pt in figures and tables; IEEE referencing | Same page. Use their template if they provide one |
@@ -21,7 +20,7 @@ description: Venue rules and writing workflow for KubePulse's paper at the 10th 
 | Track | Software Engineering (cloud-native systems, CI/CD and DevSecOps are listed) | Same page |
 | Proceedings | Past editions are in IEEE Xplore and indexed by Scopus | Recheck for 2027 |
 
-Re-check this table on the site in January 2027 and record the access date here.
+Re-check this table on the site when the author asks, and record the access date here.
 
 ## Template and build
 
