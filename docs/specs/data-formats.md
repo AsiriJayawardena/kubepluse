@@ -81,6 +81,10 @@ A fixture is a directory with:
 - `objects.yaml`: multi-document objects
 - `nodefacts.yaml`: a list of §2 records
 - `expect.yaml` (§3.4)
+- optionally `manifests/`: `*.yaml` files of multi-document manifests, analysed exactly as `kubepulse analyze --from-manifests` would. Findings name the manifest object; `evidence` carries the file name relative to the fixture
+- optionally `helm-releases.yaml`: a list of `{name, namespace, chart, manifest}`, where `manifest` is the release's rendered manifest text. This is the already-decoded form of a Helm release, so fixtures never contain Secret payloads
+
+A fixture needs `meta.yaml` and `expect.yaml`. Each of `objects.yaml`, `nodefacts.yaml`, `manifests/` and `helm-releases.yaml` may be absent; absent means empty.
 
 ## 2. NodeFacts record (`kubepulse-nodefacts/v1`)
 
@@ -115,7 +119,7 @@ A fixture is a directory with:
 |---|---|---|
 | `id` | yes | `k8s-<minor>-<component>-<slug>`, `addon-<component>-<slug>` or `readiness-<slug>`. Equals the file name |
 | `title` | yes | One line |
-| `component` | yes | `kubernetes`, `kube-apiserver`, `kubelet`, `kube-proxy`, `kubeadm`, `containerd`, `cri-o`, `calico`, `cilium`, `coredns`, `ingress-nginx`, `metrics-server`, or `other` |
+| `component` | yes | Core: `kubernetes`, `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `kubelet`, `kube-proxy`, `kubeadm`, `etcd`, `containerd`, `cri-o`. Add-ons: `calico`, `cilium`, `flannel`, `metallb`, `coredns`, `ingress-nginx`, `metrics-server`, `kyverno`, `gatekeeper`, `longhorn`, `rook-ceph`, `aws-ebs-csi-driver`, `gcp-pd-csi-driver`, `nvidia-gpu-operator`. Otherwise `other` |
 | `change_type` | yes | `label_removed`, `label_renamed`, `taint_added`, `taint_removed`, `api_removed`, `field_removed`, `default_changed`, `flag_removed`, `node_requirement`, `behavior_changed`, `deprecation_warning`, `addon_compatibility`, or `readiness` |
 | `applies.trigger` | no | `upgrade_crosses_version` (default): current < version ≤ target. `target_at_least_version`: target ≥ version. `any_upgrade`: every upgrade (readiness rules) |
 | `applies.version` | unless `any_upgrade` | The Kubernetes minor in which the change takes effect, like `"1.24"` |
@@ -125,7 +129,7 @@ A fixture is a directory with:
 | `remediation_hint` | yes for anything above `low` | Fix guidance; also part of the grounding pack (RQ3) |
 | `sources[]` | yes | Each source has `url` (https), `kind`, `retrieved` (date) and an optional `quote` (≤ 300 characters, verbatim). At least one source needs a quote |
 | `review` | yes | `status: draft \| verified \| retired`. `verified` also needs `verified_by` (a human) and `verified_on` |
-| `fixtures` | yes | `{positive, negative}`: paths relative to `kb/` |
+| `fixtures` | yes, except for `manual` checks | `{positive, negative}`: paths relative to `kb/`. A `manual` entry never fires, so it may omit `fixtures`; if it has them, they are run |
 | `notes` | no | Free text, including `UNVERIFIED:` items |
 
 ### 3.2 Check kinds (the analyzer implements exactly these)
@@ -133,10 +137,10 @@ A fixture is a directory with:
 | Kind | Fires when | Params |
 |---|---|---|
 | `selector_depends_on_label` | An object's node selection changes when `label_key` is removed from the nodes matching `nodes_losing_label`. This covers nodeSelector, required node affinity and CRD selectors such as Calico `peerSelector` | `label_key`, `nodes_losing_label` (label selector), `replacement_label_key?` |
-| `toleration_missing_for_taint` | A workload that can schedule onto the nodes matching `nodes_gaining_taint` today does not tolerate the new taint | `taint{key, value?, effect}`, `nodes_gaining_taint`, `workload_kinds?` |
+| `toleration_missing_for_taint` | A workload that can schedule onto the nodes matching `nodes_gaining_taint` today does not tolerate the new taint | `taint{key, value?, effect}`, `nodes_gaining_taint`, `nodes_with_taint?{key, effect?}`, `workload_kinds?` |
 | `api_removed` | Objects were applied with, or manifests use, a removed group/version/kind. Detected via reduced managedFields, last-applied, Helm releases or manifests | `group`, `version`, `kind`, `replacement?` |
-| `field_removed` | Objects of `kinds` set a field at `path` that the target version removes or ignores | `kinds[]`, `path` (dot path; `[]` for lists), `replacement?` |
-| `default_changed` | Objects rely on a default that changes: the field at `path` is absent, or equals `value` | `kinds[]`, `path`, `fires_when: absent \| equals`, `value?` |
+| `field_removed` | Objects of `kinds` set a field at `path` that the target version removes or ignores | `kinds[]`, `path` (dot path; `[]` for lists), `path_mode?: object \| pod_spec`, `replacement?` |
+| `default_changed` | Objects rely on a default that changes: the field at `path` is absent, or equals `value` | `kinds[]`, `path`, `path_mode?: object \| pod_spec`, `fires_when: absent \| equals`, `value?` |
 | `flag_removed` | A component runs with a flag the target version removes. Uses node facts (static pods, kubelet flags) or component ConfigMaps | `component`, `flag` |
 | `node_requirement` | A node's status field or node fact satisfies `at_risk_when` | `source: node_status \| node_facts`, `field`, `parse?: raw \| runtime_version \| semver`, `at_risk_when{operator, value, runtime?}` |
 | `config_value` | A field in a config object satisfies `at_risk_when` | `object{kind, name, namespace?, apiVersion?}`, `path` (`data.<key>\|yaml.<path>` parses embedded YAML), `at_risk_when` |
@@ -149,16 +153,51 @@ Node-selecting params (`nodes_losing_label`, `nodes_gaining_taint`) use the Kube
 
 Dot paths: segments separated by `.`; `[]` iterates a list; a segment holding dots or slashes is quoted in brackets, as in `metadata.annotations["seccomp.security.alpha.kubernetes.io/pod"]`. In `config_value`, `data.<key>|yaml.<path>` takes everything between `data.` and `|` as the ConfigMap key, so keys such as `config.conf` work.
 
-**Open (slice 2):**
-- one `path` cannot reach the pod spec across Pod, Deployment, CronJob and others; a `pod_spec` path mode is proposed
-- `nodes_gaining_taint` cannot test for an existing taint
-- predicates need explicit boolean and string typing
-- §3.1's component enum lacks `kube-controller-manager` and `kube-scheduler` (entries use `kubernetes` for now)
-- the fixture form cannot carry manifests or Helm releases, so the 1.25 Event and EndpointSlice removals are withheld
-- `manual` entries are forced to carry fixtures
-- which object a `flag_removed` finding names
+**Path mode.** `path_mode: object` (the default) resolves `path` from the object root. `path_mode: pod_spec` resolves it relative to the pod spec:
+- `spec` of a Pod
+- `spec.template.spec` of a Deployment, StatefulSet, DaemonSet, ReplicaSet or Job
+- `spec.jobTemplate.spec.template.spec` of a CronJob
 
-Predicate operators: `eq`, `ne`, `in`, `not_in`, `semver_lt`, `semver_lte`, `semver_gt`, `semver_gte`, `regex`. With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containerd, version: 1.7.24}`, and `runtime` filters by name.
+One entry with `kinds: [Pod, Deployment, CronJob, …]` and `path: securityContext.seccompProfile` therefore covers every workload. The finding's `field` is the full path from the object root.
+
+**Existing taints.** `nodes_with_taint{key, effect?}` narrows `nodes_gaining_taint` to nodes that carry that taint today (any value; any effect when `effect` is omitted). Example: 1.24 adds the `node-role.kubernetes.io/control-plane` taint only to control-plane nodes that already carry the `node-role.kubernetes.io/master` taint.
+
+**Predicates.** Operators: `eq`, `ne`, `in`, `not_in`, `semver_lt`, `semver_lte`, `semver_gt`, `semver_gte`, `regex`. Typing rules:
+- **Rendering.** For `eq`, `ne`, `in`, `not_in` and `regex`, the target value is rendered as text first:
+  - strings as they are
+  - booleans as `true`/`false`
+  - numbers as their JSON form (`1`, `1.5`)
+
+  It is then compared with `value`, or with each item of a `value` array rendered the same way. So `value: "true"` matches both the YAML boolean `true` and the string `"true"`.
+- **Semver.** The `semver_*` operators parse both sides as versions. A leading `v` and any pre-release or build suffix are allowed. A target that does not parse makes the predicate false and records an `errors[]` entry.
+- **Missing values.** A target that is absent or `null` never satisfies a predicate:
+  - for `node_requirement` on node facts, it records `missing_facts`
+  - for `config_value`, an absent path is no finding
+
+With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containerd, version: 1.7.24}`, and `runtime` filters by name.
+
+**What a `flag_removed` finding names:**
+- `kubelet`: the Node; `field` is `kubelet.flags`.
+- Static-pod components (`kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `etcd`): the mirror Pod `kube-system/<component>-<node>` when the snapshot holds it, otherwise the Node, with `field` `static_pods[<component>].flags`.
+- `kube-proxy`: the `kube-system/kube-proxy` DaemonSet when its container args carry the flag. The `kube-proxy` ConfigMap holds a configuration file, not flags, so it is matched only when an entry uses `config_value`.
+
+Flags match on the name, so `--flag` and `--flag=value` both count. A node with `null` facts for the source being read records `missing_facts`, never a silent pass.
+
+**Readiness kinds.** These run only with `--include-readiness` (and always in the service).
+- **`pdb_blocks_drain`** simulates draining every node in turn. For each PDB outside `ignore_namespaces`:
+  - **Selected pods:** the pods in the PDB's namespace that match its selector and are not in a terminal phase.
+  - **Allowed disruptions:** `status.disruptionsAllowed` when present. Otherwise computed from `spec.minAvailable` or `spec.maxUnavailable` (integer or percentage, rounded up as the disruption controller does) against the number of Ready selected pods.
+  - **Firing:** when allowed disruptions are 0 and at least one selected pod runs on a node. Draining that node would then block.
+  - **The finding:** names the PDB; `evidence` lists the blocked nodes and the pods on them.
+  - **Severity:** `high` when a blocked node is a control-plane node (label `node-role.kubernetes.io/control-plane` or `node-role.kubernetes.io/master`); otherwise the entry's severity.
+- **`webhook_blocks_on_failure`** considers each webhook in Validating and Mutating webhook configurations with `failurePolicy: Fail` (the default when unset in `admissionregistration.k8s.io/v1`). It fires when three conditions all hold:
+  1. **What it intercepts.** A rule covers `CREATE` or `UPDATE` (or `*`) on `pods` or another core-group resource (group `""` or `*`), in at least one namespace of `namespaces_at_risk`. The `namespaceSelector` is evaluated against the Namespace object's labels, including the `kubernetes.io/metadata.name` label that the API server sets.
+  2. **Its backend.** `clientConfig.service` points at a Service in the snapshot. A webhook reached by `clientConfig.url` is outside the cluster, so it gets no finding but is counted in coverage.
+  3. **How few backends are Ready.** The Service selects fewer than `min_ready_backends` Pods whose `Ready` condition is `True`, or all of them run on one node. Ready backends come from Pod status, because Endpoints and EndpointSlices are excluded from snapshots.
+
+  The finding names the webhook configuration, with `field` `webhooks[<name>]`. Severity follows the same control-plane rule.
+
+These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 1.
 
 ### 3.3 JSON Schema (normative; save as `kb/schema/kb-entry.schema.json`)
 
@@ -169,11 +208,13 @@ Predicate operators: `eq`, `ne`, `in`, `not_in`, `semver_lt`, `semver_lte`, `sem
   "title": "KubePulse knowledge-base entry",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "title", "component", "change_type", "applies", "severity", "check", "message", "sources", "review", "fixtures"],
+  "required": ["id", "title", "component", "change_type", "applies", "severity", "check", "message", "sources", "review"],
+  "if": {"required": ["check"], "properties": {"check": {"required": ["kind"], "properties": {"kind": {"const": "manual"}}}}},
+  "else": {"required": ["fixtures"]},
   "properties": {
     "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{2,120}$"},
     "title": {"type": "string", "minLength": 10, "maxLength": 200},
-    "component": {"enum": ["kubernetes", "kube-apiserver", "kubelet", "kube-proxy", "kubeadm", "containerd", "cri-o", "calico", "cilium", "coredns", "ingress-nginx", "metrics-server", "other"]},
+    "component": {"enum": ["kubernetes", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kubelet", "kube-proxy", "kubeadm", "etcd", "containerd", "cri-o", "calico", "cilium", "flannel", "metallb", "coredns", "ingress-nginx", "metrics-server", "kyverno", "gatekeeper", "longhorn", "rook-ceph", "aws-ebs-csi-driver", "gcp-pd-csi-driver", "nvidia-gpu-operator", "other"]},
     "change_type": {"enum": ["label_removed", "label_renamed", "taint_added", "taint_removed", "api_removed", "field_removed", "default_changed", "flag_removed", "node_requirement", "behavior_changed", "deprecation_warning", "addon_compatibility", "readiness"]},
     "applies": {
       "type": "object", "additionalProperties": false,
@@ -217,6 +258,7 @@ Predicate operators: `eq`, `ne`, `in`, `not_in`, `semver_lt`, `semver_lte`, `sem
         "value": {"type": ["string", "array"]},
         "runtime": {"type": "string"}}},
     "kinds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "path_mode": {"enum": ["object", "pod_spec"], "default": "object"},
     "check": {"type": "object", "additionalProperties": false, "required": ["kind", "params"],
       "properties": {
         "kind": {"enum": ["selector_depends_on_label", "toleration_missing_for_taint", "api_removed", "field_removed", "default_changed", "flag_removed", "node_requirement", "config_value", "component_version", "pdb_blocks_drain", "webhook_blocks_on_failure", "manual"]},
@@ -228,13 +270,15 @@ Predicate operators: `eq`, `ne`, `in`, `not_in`, `semver_lt`, `semver_lte`, `sem
           "properties": {"taint": {"type": "object", "additionalProperties": false, "required": ["key", "effect"],
             "properties": {"key": {"type": "string"}, "value": {"type": "string"}, "effect": {"enum": ["NoSchedule", "PreferNoSchedule", "NoExecute"]}}},
             "nodes_gaining_taint": {"$ref": "#/$defs/selector"},
+            "nodes_with_taint": {"type": "object", "additionalProperties": false, "required": ["key"],
+              "properties": {"key": {"type": "string", "minLength": 1}, "effect": {"enum": ["NoSchedule", "PreferNoSchedule", "NoExecute"]}}},
             "workload_kinds": {"type": "array", "items": {"enum": ["DaemonSet", "Deployment", "StatefulSet", "ReplicaSet", "Job", "CronJob", "Pod"]}}}}}}},
         {"if": {"properties": {"kind": {"const": "api_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["group", "version", "kind"],
           "properties": {"group": {"type": "string"}, "version": {"type": "string"}, "kind": {"type": "string"}, "replacement": {"type": "string"}}}}}},
         {"if": {"properties": {"kind": {"const": "field_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["kinds", "path"],
-          "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "replacement": {"type": "string"}}}}}},
+          "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "path_mode": {"$ref": "#/$defs/path_mode"}, "replacement": {"type": "string"}}}}}},
         {"if": {"properties": {"kind": {"const": "default_changed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["kinds", "path", "fires_when"],
-          "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "fires_when": {"enum": ["absent", "equals"]}, "value": {}}}}}},
+          "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "path_mode": {"$ref": "#/$defs/path_mode"}, "fires_when": {"enum": ["absent", "equals"]}, "value": {}}}}}},
         {"if": {"properties": {"kind": {"const": "flag_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component", "flag"],
           "properties": {"component": {"enum": ["kubelet", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-proxy", "etcd"]}, "flag": {"type": "string", "pattern": "^--"}}}}}},
         {"if": {"properties": {"kind": {"const": "node_requirement"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["source", "field", "at_risk_when"],
@@ -295,7 +339,7 @@ findings:                      # [] for negative fixtures
   - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[]}`.
   - `generated_at` honours `SOURCE_DATE_EPOCH`, for reproducible output.
 - `kb_version` is the content of `kb/VERSION`, written when `kb-vN` is tagged. Without that file it is `unversioned+<first 12 hex of sha256 over the entry files>`.
-- `confidence` is a per-check constant (no learned scores): `selector_depends_on_label` 0.95; `toleration_missing_for_taint` 0.9; `api_removed` 0.95 when the object, a manifest or a Helm release uses the removed version directly, 0.8 when only managedFields or last-applied show it; `field_removed` 0.9; `default_changed` 0.7. Slice-2 kinds add theirs here.
+- `confidence` is a per-check constant (no learned scores): `selector_depends_on_label` 0.95; `toleration_missing_for_taint` 0.9; `api_removed` 0.95 when the object, a manifest or a Helm release uses the removed version directly, 0.8 when only managedFields or last-applied show it; `field_removed` 0.9; `default_changed` 0.7; `flag_removed` 0.95; `node_requirement` 0.9; `config_value` 0.9; `component_version` 0.85, or 0.5 for the `info` "unknown compatibility" finding; `pdb_blocks_drain` 0.9; `webhook_blocks_on_failure` 0.8.
 - Errors look like `{object, error: unparsed_selector | unknown_adapter | missing_facts, field?, kb_id?, detail}`. They are never dropped silently.
 - Sort findings by severity (descending), then `kb_id`, then object key.
 - Objects owned by a controller that is also in the snapshot are reported once, through the controller.
