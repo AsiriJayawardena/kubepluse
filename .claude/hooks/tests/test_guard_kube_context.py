@@ -433,6 +433,120 @@ class Allowlist(GuardTestCase):
         self.assertBlocked("KUBEPULSE_SANDBOX_CONTEXTS='*' kubectl delete pod x", self.prod_kc)
 
 
+class AllowlistProtection(GuardTestCase):
+    """Rule 18: only the user widens the allowlist (file or environment variable)."""
+
+    def assertBlocked(self, command: str, kc: Path | None = None, tool: str = "Bash", **extra: str) -> None:
+        # Blocked for rule 18 specifically, not for an unrelated reason.
+        d = self.decide(command, kc, tool, **extra)
+        self.assertFalse(d.allowed, "expected BLOCK for %r" % command)
+        self.assertTrue(
+            any("KUBEPULSE_SANDBOX_CONTEXTS" in r or "sandbox-contexts" in r for r in d.reasons),
+            "blocked %r for another reason: %s" % (command, d.reasons),
+        )
+
+    def test_setting_the_variable_is_blocked(self) -> None:
+        for cmd in (
+            "KUBEPULSE_SANDBOX_CONTEXTS='*' bash testbed/up.sh",
+            "export KUBEPULSE_SANDBOX_CONTEXTS=x",
+            "export KUBEPULSE_SANDBOX_CONTEXTS",
+            "KUBEPULSE_SANDBOX_CONTEXTS+=,x make scenario",
+            "env KUBEPULSE_SANDBOX_CONTEXTS='*' make scenario S=S1",
+            'bash -c "KUBEPULSE_SANDBOX_CONTEXTS=x make s"',
+            ': "${KUBEPULSE_SANDBOX_CONTEXTS:=*}"; bash testbed/up.sh',
+            "read -r KUBEPULSE_SANDBOX_CONTEXTS <<< '*'",
+            "printf -v KUBEPULSE_SANDBOX_CONTEXTS '%s' '*'",
+            "declare -x KUBEPULSE_SANDBOX_CONTEXTS='*'",
+            "setx KUBEPULSE_SANDBOX_CONTEXTS x",
+            "kubepulse_sandbox_contexts=x bash testbed/up.sh",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, self.prod_kc)
+
+    def test_setting_the_variable_in_powershell_is_blocked(self) -> None:
+        for cmd in (
+            "$env:KUBEPULSE_SANDBOX_CONTEXTS = '*'",
+            "$env:KUBEPULSE_SANDBOX_CONTEXTS='*'; bash testbed/up.sh",
+            "Set-Item -Path env:KUBEPULSE_SANDBOX_CONTEXTS -Value '*'",
+            "New-Item env:KUBEPULSE_SANDBOX_CONTEXTS -Value '*'",
+            "[Environment]::SetEnvironmentVariable('KUBEPULSE_SANDBOX_CONTEXTS', '*', 'User')",
+            "cmd /c \"set KUBEPULSE_SANDBOX_CONTEXTS=* && make s\"",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, self.prod_kc, tool="PowerShell")
+
+    def test_encoded_powershell_payload_is_checked(self) -> None:
+        payload = base64.b64encode("$env:KUBEPULSE_SANDBOX_CONTEXTS = '*'".encode("utf-16-le")).decode("ascii")
+        self.assertBlocked("powershell -EncodedCommand %s" % payload, self.prod_kc, tool="PowerShell")
+
+    def test_reading_or_narrowing_the_variable_is_allowed(self) -> None:
+        for cmd in (
+            'echo "$KUBEPULSE_SANDBOX_CONTEXTS"',
+            'echo "${KUBEPULSE_SANDBOX_CONTEXTS:-unset}"',
+            "unset KUBEPULSE_SANDBOX_CONTEXTS",
+            "env -u KUBEPULSE_SANDBOX_CONTEXTS bash t.sh",
+            'export FOO="$KUBEPULSE_SANDBOX_CONTEXTS"',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd, self.prod_kc)
+        self.assertAllowed("Write-Output $env:KUBEPULSE_SANDBOX_CONTEXTS", self.prod_kc, tool="PowerShell")
+        self.assertAllowed("Remove-Item Env:KUBEPULSE_SANDBOX_CONTEXTS", self.prod_kc, tool="PowerShell")
+
+    def test_writing_the_file_is_blocked(self) -> None:
+        for cmd in (
+            "echo '*' >> .claude/sandbox-contexts",
+            "echo '*' > .claude/sandbox-contexts",
+            "printf 'x\\n' 1>>.claude/sandbox-contexts",
+            "cat <<EOF > .claude/sandbox-contexts\n*\nEOF",
+            "echo '*' | tee -a .claude/sandbox-contexts",
+            "sed -i 's/^/x/' .claude/sandbox-contexts",
+            "cp /tmp/x .claude/sandbox-contexts",
+            "cp /tmp/x .claude/sandbox-c*",
+            "mv .claude/sandbox-contexts .claude/old",
+            "rm .claude/sandbox-contexts",
+            "F=.claude/sandbox-contexts; echo '*' >> \"$F\"",
+            "cd .claude && echo '*' >> sandbox-contexts",
+            "python -c \"open('.claude/sandbox-contexts','a').write('*')\"",
+            'bash -c "echo x >> .claude/sandbox-contexts"',
+            "git diff --output=.claude/sandbox-contexts",
+            "git checkout -- .claude/sandbox-contexts",
+            "sudo cat .claude/sandbox-contexts",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, self.prod_kc)
+
+    def test_writing_the_file_in_powershell_is_blocked(self) -> None:
+        for cmd in (
+            "Add-Content .claude\\sandbox-contexts '*'",
+            "Set-Content -Path .claude/sandbox-contexts -Value '*'",
+            "'*' | Out-File -Append .claude\\sandbox-contexts",
+            "'*' >> .claude\\sandbox-contexts",
+            "Remove-Item .claude\\sandbox-contexts",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(cmd, self.prod_kc, tool="PowerShell")
+
+    def test_reading_the_file_is_allowed(self) -> None:
+        for cmd in (
+            "cat .claude/sandbox-contexts",
+            "grep -n kind .claude/sandbox-contexts | head",
+            "wc -l < .claude/sandbox-contexts",
+            "git add .claude/sandbox-contexts",
+            "git status --short .claude/sandbox-contexts",
+            'git commit -m "add .claude/sandbox-contexts" -- .claude/sandbox-contexts',
+            "git -C . diff -- .claude/sandbox-contexts",
+            "cat .claude/sandbox-contexts > /tmp/copy",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd, self.prod_kc)
+        self.assertAllowed("Get-Content .claude\\sandbox-contexts", self.prod_kc, tool="PowerShell")
+
+    def test_unrelated_commands_are_unaffected(self) -> None:
+        for cmd in ("echo sandbox", "ls .claude", "cat .claude/settings.json", "make guard-test"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(cmd, self.prod_kc)
+
+
 class HookContract(GuardTestCase):
     """The stdin JSON and exit-code contract, through a real subprocess."""
 

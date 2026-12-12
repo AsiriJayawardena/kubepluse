@@ -74,14 +74,19 @@ Create directories as work lands, following this map.
 | Task | Command |
 |---|---|
 | Prerequisites | `make doctor` |
+| Pinned tools (helm, kubeconform, golangci-lint, kind v0.20.0 into `bin/`) | `make tools` |
 | Everything | `make test` |
-| Core | `cd core && uv run pytest -q && uv run ruff check . && uv run mypy kubepulse` |
-| Core service against kind | `cd core && uv run kubepulse serve --context kind-kubepulse-default --config ../charts/kubepulse/ci/dev-config.yaml` |
-| Analyze a snapshot | `uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md]` |
+| Core | `cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse` |
+| Core service against kind (Phase 1) | `cd core && uv run kubepulse serve --context kind-kubepulse-default --config <dev config>`; the config path is decided in Phase 1 and does not go under `charts/kubepulse/ci/`, which holds only values files |
+| Analyze a snapshot (Phase 1; a stub until then) | `uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md]` |
+| Take a snapshot of a testbed cluster | `make snapshot PROFILE=calico-rr [OUT=DIR]` |
+| Validate a snapshot | `cd core && uv run kubepulse snapshot validate DIR [--output json]` |
 | Agent and canary | `cd agent && go test ./... && go vet ./... && golangci-lint run` |
-| UI | `cd ui && pnpm install && pnpm lint && pnpm test && pnpm build` |
-| Chart | `helm lint charts/kubepulse && helm template t charts/kubepulse \| kubeconform -strict -summary` |
+| UI | `cd ui && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build` |
+| Chart (lint, kubeconform with CRD schemas, RBAC and schema checks) | `make test-chart` (runs `bash hack/check-chart.sh`) |
+| Testbed and scenario scripts (no cluster; shellcheck when installed) | `make test-testbed` (runs `bash testbed/tests/run.sh`) |
 | Install on kind | `make testbed-up PROFILE=default && make install CONTEXT=kind-kubepulse-default` |
+| Chart smoke test on kind | `bash hack/smoke-chart.sh kind-kubepulse-default` |
 | Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
 | KB | `make kb-validate` |
 | Experiments | `make e1`, `make e2`, `make e3`, `make e4`, `make overhead` |

@@ -1,0 +1,5 @@
+# KubePulse sandbox contexts: one glob pattern per line, # starts a comment.
+# Mutating cluster commands are allowed only against contexts that match.
+# ONLY THE USER EDITS THIS FILE. Agents never add contexts here (AGENTS.md, CLAUDE.md).
+# Spec: docs/specs/cluster-guard.md
+kind-kubepulse-*

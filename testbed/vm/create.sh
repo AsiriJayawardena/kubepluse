@@ -5,7 +5,7 @@ set -euo pipefail
 
 # shellcheck source=testbed/vm/lib-vm.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib-vm.sh"
-KP_LOG_TAG=vm-create
+KP_LOG_TAG='vm-create'
 load_vm_env
 require_cmd multipass
 # Fail fast: later steps change the cluster in context $T2_CONTEXT, which the user must allow.

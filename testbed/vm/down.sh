@@ -7,7 +7,7 @@ set -euo pipefail
 
 # shellcheck source=testbed/vm/lib-vm.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib-vm.sh"
-KP_LOG_TAG=vm-down
+KP_LOG_TAG='vm-down'
 load_vm_env
 require_cmd multipass
 

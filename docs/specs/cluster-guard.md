@@ -25,7 +25,7 @@ Why the registration looks like this (2026-12-12):
 - **Input:** the hook JSON on stdin (`tool_name`, `tool_input.command`, `cwd`). `tool_name` `Bash` is parsed as a POSIX shell and `PowerShell` as PowerShell. Other tools are allowed.
 - **Allow:** exit 0.
 - **Block:** exit 2 with the reasons on stderr. The message must tell the agent not to work around the guard and to ask the user.
-- **Allowlist:** glob patterns, one per line, `#` comments, from `.claude/sandbox-contexts`, plus `$KUBEPULSE_SANDBOX_CONTEXTS` (comma-separated). The default is `kind-kubepulse-*`.
+- **Allowlist:** glob patterns, one per line, `#` comments, from `.claude/sandbox-contexts`, plus `$KUBEPULSE_SANDBOX_CONTEXTS` (comma-separated) from the hook's own environment, that is, the environment the user started Claude Code with. The default is `kind-kubepulse-*`. Only the user changes either source; commands that try are blocked (rule 18). `testbed/lib.sh` reads the same two sources.
 
 ## Behaviour
 
@@ -92,13 +92,17 @@ These extend rules 2–7 in the safe direction. Each one has tests.
     - the call operator `&`, and assignments such as `$x = kubectl …`
     - `$env:KUBECONFIG = …` and `Remove-Item Env:KUBECONFIG`
     - `Invoke-Expression`/`iex`, `powershell`/`pwsh` with `-Command` or `-EncodedCommand` (decoded and analysed), `cmd /c`, and `Start-Process`
-17. **Names.** Tool names are compared case-insensitively, without their directory or an `.exe`, `.cmd` or `.bat` suffix. An internal error in the guard blocks the command if it names a cluster tool, and allows it otherwise.
+17. **Names.** Tool names are compared case-insensitively, without their directory or an `.exe`, `.cmd` or `.bat` suffix. An internal error in the guard blocks the command if it names a cluster tool or the allowlist (rule 18), and allows it otherwise.
+18. **The allowlist is the user's.** Scripts check their own context through `testbed/lib.sh`, which honours `KUBEPULSE_SANDBOX_CONTEXTS` from its environment, and the settings deny rules cover only the Edit and Write tools. So the guard also blocks, at every nesting depth and with no cluster tool in sight:
+    - **Setting `KUBEPULSE_SANDBOX_CONTEXTS`** in any form: `NAME=` (inline, `export`, `env`, `declare`, `local`, cmd `set`), `NAME+=`, `${NAME:=…}`, `export NAME`, `read NAME`, `printf -v NAME`, `setx`, `$env:NAME = …`, `Set-Item`/`New-Item env:NAME`, `Set-Variable` and `[Environment]::SetEnvironmentVariable`. Reading it, `unset` and `env -u` (which only narrow the list) stay allowed. The check is textual, so heredoc or here-string data that contains such an assignment is blocked too; write files like that with the Write tool.
+    - **Writing `.claude/sandbox-contexts`:** an output redirection whose target names it, or any command naming it (or a glob under `.claude/`) that is not a plain reader. Readers are `cat`, `head`, `tail`, `less`, `more`, `grep`/`egrep`/`fgrep`, `wc`, `ls`, `stat`, `file`, `diff`, `cmp`, the `*sum` tools, PowerShell `Get-Content`/`gc`/`type`/`Select-String`/`Test-Path`/`Get-Item`/`Get-ChildItem`/`Get-FileHash`, cmd `type`/`findstr`, and `git` with `add`, `blame`, `check-ignore`, `commit`, `diff` (without `--output`), `grep`, `log`, `ls-files`, `show` or `status`. A pure assignment that names the file is blocked too, because the variable could be a later redirect target. Agents read the file with the Read tool.
 
 Known limits (it is a seatbelt, not a sandbox):
 - shell aliases and functions defined elsewhere
 - variables used as command words (`$K delete …`)
 - PowerShell remoting (`Invoke-Command -ComputerName`)
 - tools run from container images (`docker run bitnami/kubectl …`)
+- a script or program that writes `.claude/sandbox-contexts` or sets `KUBEPULSE_SANDBOX_CONTEXTS` without the command line naming either (rule 18 sees only the command text)
 
 Agents must not use any of these to get around the guard (CLAUDE.md).
 
@@ -123,7 +127,7 @@ Agents must not use any of these to get around the guard (CLAUDE.md).
 | `kind delete cluster`; `kind delete clusters --all`; `kind delete cluster --name kubepulse-s1` | block; block; allow |
 | `kubectl delete pod "x` (unbalanced quote) | block |
 
-Additional required tests for rules 9–17 (all present in `.claude/hooks/tests/`):
+Additional required tests for rules 9–18 (all present in `.claude/hooks/tests/`):
 
 | Case | Expect |
 |---|---|
@@ -141,3 +145,7 @@ Additional required tests for rules 9–17 (all present in `.claude/hooks/tests/
 | PowerShell: `iex '…'`, `powershell -Command "…"`, `-EncodedCommand`, `cmd /c "…"`, `Start-Process kubectl -ArgumentList …` | block |
 | PowerShell: a here-string body containing `kubectl delete` piped to `Set-Content` | allow |
 | Hook input that is not JSON | block (exit 2) |
+| `KUBEPULSE_SANDBOX_CONTEXTS='*' bash testbed/up.sh`; `export KUBEPULSE_SANDBOX_CONTEXTS=x`; `bash -c "KUBEPULSE_SANDBOX_CONTEXTS=x make s"`; PowerShell `$env:KUBEPULSE_SANDBOX_CONTEXTS = '*'`; `setx KUBEPULSE_SANDBOX_CONTEXTS x` | block |
+| `echo "$KUBEPULSE_SANDBOX_CONTEXTS"`; `unset KUBEPULSE_SANDBOX_CONTEXTS`; `env -u KUBEPULSE_SANDBOX_CONTEXTS bash t.sh` | allow |
+| `echo '*' >> .claude/sandbox-contexts`; `tee -a .claude/sandbox-contexts`; `sed -i … .claude/sandbox-contexts`; `cp x .claude/sandbox-c*`; `F=.claude/sandbox-contexts`; PowerShell `Add-Content .claude\sandbox-contexts '*'`; `git diff --output=.claude/sandbox-contexts` | block |
+| `cat .claude/sandbox-contexts`; `grep -n kind .claude/sandbox-contexts \| head`; `git add .claude/sandbox-contexts`; PowerShell `Get-Content .claude\sandbox-contexts` | allow |

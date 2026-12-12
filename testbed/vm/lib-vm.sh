@@ -33,6 +33,7 @@ load_vm_env() {
   KCTX="$T2_CONTEXT"
   T2_CACHE="$KP_ROOT/.cache/vm/$T2_PREFIX"
   T2_KUBECONFIG="$T2_CACHE/kubeconfig"
+  # shellcheck disable=SC2034 # used by cluster-init.sh and upgrade.sh, which source this file
   S1_DIR="$KP_ROOT/scenarios/S1-reddit-rr"
   export KCTX
 }

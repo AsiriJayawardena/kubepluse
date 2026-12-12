@@ -6,7 +6,7 @@ set -euo pipefail
 
 # shellcheck source=testbed/vm/lib-vm.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib-vm.sh"
-KP_LOG_TAG=vm-init
+KP_LOG_TAG='vm-init'
 load_vm_env
 # shellcheck source=scenarios/S1-reddit-rr/scenario.env
 . "$S1_DIR/scenario.env"

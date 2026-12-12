@@ -42,6 +42,7 @@ s1_probe() {
     return 0
   fi
   tr -d '\r' <"$tmp/pods.raw" | awk 'NF == 4 && $4 == "Running" && $3 != "" {print $1, $2, $3}' >"$tmp/pods"
+  # shellcheck disable=SC2034 # an output of this function, read by verify.sh
   S1P_PODS="$(wc -l <"$tmp/pods" | tr -d ' ')"
   S1P_NODES="$(awk '{print $2}' "$tmp/pods" | sort -u | wc -l | tr -d ' ')"
   if [ "$S1P_NODES" -lt 2 ]; then
@@ -90,6 +91,7 @@ s1_probe() {
     j=$((j + 1))
   done
   if [ "$S1P_TOTAL" -eq 0 ]; then
+    # shellcheck disable=SC2034 # an output of this function, read by verify.sh
     S1P_ERROR="no probe results (exec errors: $S1P_EXEC_ERRORS of $i)"
   fi
   return 0

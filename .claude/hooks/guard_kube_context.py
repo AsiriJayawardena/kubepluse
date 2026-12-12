@@ -110,6 +110,39 @@ PS_ENV_PATH_RE = re.compile(r"(?i)^env:[\\/]?([A-Za-z_][A-Za-z0-9_]*)$")
 UNKNOWN = "\x00unknown"
 MAX_DEPTH = 12
 
+# Rule 18: only the user widens the allowlist. The variable is honoured from the hook's own
+# environment (and by testbed/lib.sh from the script's), so a command must never set it.
+SANDBOX_ENV_VAR = "KUBEPULSE_SANDBOX_CONTEXTS"
+SANDBOX_VAR_SET_RE = re.compile(
+    r"(?i)"
+    # NAME=, NAME+=, ${NAME:=…}, ${NAME=…} (inline, export, env, declare, local, cmd `set`)
+    r"(?<![$\w])KUBEPULSE_SANDBOX_CONTEXTS(?:\+|:)?=(?!=)"
+    # PowerShell $env:NAME = …, ${env:NAME} += …
+    r"|\$\{?env:KUBEPULSE_SANDBOX_CONTEXTS\}?\s*\+?=(?!=)"
+    # builtins that set or export a named variable: export NAME, read NAME, setx NAME …
+    r"|\b(?:export|declare|typeset|local|readonly|read|mapfile|readarray|setx)\b[^\n;&|]*?"
+    r"(?<![$\w:{])KUBEPULSE_SANDBOX_CONTEXTS\b"
+    r"|\bprintf\b[^\n;&|]*?-v\s*['\"]?KUBEPULSE_SANDBOX_CONTEXTS\b"
+    # PowerShell providers and .NET
+    r"|\b(?:set-item|si|new-item|ni|set-variable|sv|new-variable|nv)\b[^\n;|]*?\bKUBEPULSE_SANDBOX_CONTEXTS\b"
+    r"|SetEnvironmentVariable\s*\(\s*['\"]KUBEPULSE_SANDBOX_CONTEXTS\b"
+)
+# The allowlist file, or a glob that could reach it.
+ALLOWLIST_FILE_RE = re.compile(
+    r"(?i)sandbox-cont|\.claude[\\/]+[^\s'\"]*[*?\[]|sandbox[^\s'\"]*[*?\[]"
+)
+# Commands that only read a file they name (rule 18). Wrappers such as sudo are not readers.
+ALLOWLIST_READERS = frozenset({
+    "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "wc", "ls", "stat", "file",
+    "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "get-content", "gc", "type",
+    "select-string", "sls", "test-path", "get-item", "gi", "get-childitem", "gci", "dir",
+    "get-filehash", "findstr",
+})
+GIT_ALLOWLIST_SUBCOMMANDS = frozenset({
+    "add", "blame", "check-ignore", "commit", "diff", "grep", "log", "ls-files", "show", "status",
+})
+GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+
 BLOCK_FOOTER = (
     "Do not work around this guard: no bash -c, eval or PowerShell wrappers, no scripts "
     "written to get past it, no context switching. Stop and ask the user. Only the user "
@@ -138,6 +171,7 @@ class Segment:
     words: List[Word] = field(default_factory=list)
     substitutions: List[str] = field(default_factory=list)
     heredocs: List[str] = field(default_factory=list)
+    redirects: List[str] = field(default_factory=list)  # output redirection targets (rule 18)
     piped: bool = False  # stdin comes from a pipe
 
 
@@ -218,6 +252,7 @@ class Lexer:
         self.quoted = False
         self.expect_target = False
         self.target_is_herestring = False
+        self.target_is_output = False
         self.pending_heredocs: List[Tuple[str, bool, Segment]] = []
 
     # -- word and segment boundaries
@@ -227,8 +262,11 @@ class Lexer:
             if self.expect_target:
                 if self.target_is_herestring:  # `cmd <<< "text"` feeds text to stdin
                     self.seg.heredocs.append(word.text)
+                elif self.target_is_output:
+                    self.seg.redirects.append(word.text)
                 self.expect_target = False
                 self.target_is_herestring = False
+                self.target_is_output = False
             else:
                 self.seg.words.append(word)
         self.buf = []
@@ -240,6 +278,7 @@ class Lexer:
         self._end_word()
         self.expect_target = False
         self.target_is_herestring = False
+        self.target_is_output = False
         self.segments.append(self.seg)
         self.seg = Segment(piped=sep in ("|", "|&"))
 
@@ -353,6 +392,7 @@ class Lexer:
                 if self._peek(0) == ">":
                     self.i += 1
                 self.expect_target = True
+                self.target_is_output = True
             else:
                 self._end_segment("&")
                 self.i += 1
@@ -489,6 +529,7 @@ class Lexer:
                 self.i += 1
             self.pending_heredocs.append(("".join(delim), strip, self.seg))
             return
+        self.target_is_output = s[self.i] == ">"
         self.i += 1  # the first < or >
         if self.i < self.n and s[self.i] in "<>":
             self.i += 1
@@ -828,16 +869,52 @@ class Analyzer:
         if depth > MAX_DEPTH:
             self.block("the command nests too deeply to analyse")
             return
+        if SANDBOX_VAR_SET_RE.search(text):
+            self.block(
+                "the command sets %s, which widens the sandbox allowlist; only the user sets it, "
+                "in the environment Claude Code starts with" % SANDBOX_ENV_VAR
+            )
         try:
             segments = lex(text, dialect)
         except ParseError as exc:
-            if TOOL_MENTION_RE.search(text):
-                self.block("the command names a cluster tool but could not be parsed (%s)" % exc)
+            if TOOL_MENTION_RE.search(text) or ALLOWLIST_FILE_RE.search(text):
+                self.block("the command names a cluster tool or the allowlist but could not be parsed (%s)" % exc)
             return
+        if ALLOWLIST_FILE_RE.search(text):
+            for seg in segments:
+                self._protect_allowlist_file(seg)
         for seg in segments:
             for body in seg.substitutions:
                 self.analyze_text(body, dialect, state.child(), depth + 1)
             self.analyze_segment(seg, dialect, state, text, depth)
+
+    def _protect_allowlist_file(self, seg: Segment) -> None:
+        """Rule 18: a segment that names .claude/sandbox-contexts may only read it."""
+        reason = "only the user edits .claude/sandbox-contexts; read it with the Read tool"
+        if any(ALLOWLIST_FILE_RE.search(t) for t in seg.redirects):
+            self.block("the command redirects output into .claude/sandbox-contexts; " + reason)
+            return
+        texts = [w.text for w in seg.words]
+        if not any(ALLOWLIST_FILE_RE.search(t) for t in texts + seg.heredocs):
+            return
+        while texts and ASSIGN_RE.match(texts[0]):
+            if ALLOWLIST_FILE_RE.search(texts[0]):
+                self.block("the command stores the allowlist path in a variable; " + reason)
+                return
+            texts.pop(0)
+        if not texts:
+            return
+        name = tool_name(texts[0])
+        if name in ALLOWLIST_READERS:
+            return
+        if name == "git":
+            args = texts[1:]
+            while args and args[0].startswith("-"):
+                args = args[2:] if args[0] in GIT_VALUE_OPTIONS else args[1:]
+            if (args and args[0] in GIT_ALLOWLIST_SUBCOMMANDS
+                    and not any(t.startswith("--output") for t in args)):
+                return
+        self.block("`%s` names .claude/sandbox-contexts and is not a plain reader; %s" % (texts[0], reason))
 
     def analyze_segment(self, seg: Segment, dialect: str, state: State, raw: str, depth: int) -> None:
         words = list(seg.words)
@@ -1688,9 +1765,10 @@ def main() -> int:
         decision = evaluate(command, tool=tool, env=os.environ, cwd=cwd,
                             project_dir=os.environ.get("CLAUDE_PROJECT_DIR") or None)
     except Exception as exc:  # noqa: BLE001 - an internal error must not fail open
-        if TOOL_MENTION_RE.search(command):
+        if (TOOL_MENTION_RE.search(command) or ALLOWLIST_FILE_RE.search(command)
+                or SANDBOX_ENV_VAR.lower() in command.lower()):
             print("KubePulse cluster guard: internal error (%s: %s) on a command that names a "
-                  "cluster tool; failing closed.\n%s" % (type(exc).__name__, exc, BLOCK_FOOTER),
+                  "cluster tool or the allowlist; failing closed.\n%s" % (type(exc).__name__, exc, BLOCK_FOOTER),
                   file=sys.stderr)
             return 2
         return 0

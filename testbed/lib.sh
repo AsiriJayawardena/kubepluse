@@ -343,6 +343,7 @@ kind_nodes() {
 # cluster_kubeconfig [--refresh]: print the path of a private single-cluster kubeconfig
 # (.cache/kind/<cluster>/kubeconfig, mode 600; directory mode 700). Written from
 # `kind get kubeconfig`, never printed. up.sh refreshes it; down.sh removes it.
+# shellcheck disable=SC2120 # --refresh is optional; most callers pass nothing
 cluster_kubeconfig() {
   [ -n "${CLUSTER_NAME:-}" ] || die "cluster_kubeconfig: load_profile first"
   local dir="$KP_ROOT/.cache/kind/$CLUSTER_NAME" f

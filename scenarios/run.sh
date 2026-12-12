@@ -145,7 +145,6 @@ add_error() {
   warn "run error: $1"
 }
 FATAL=false
-SETUP_OK=false
 T_INJECT=""
 T_IMPACT=""
 IMPACT_LATENCY_S=""
@@ -224,7 +223,6 @@ run_logged() {
 emit_event "$EVENTS" setup_start "scenario=$SCENARIO_ID" "mode=$MODE" "run_id=$RUN_ID"
 setup_t0=$SECONDS
 run_logged setup bash "$SCN_DIR/setup.sh" || fatal setup_failed "setup.sh failed (logs/setup.log)"
-SETUP_OK=true
 emit_event "$EVENTS" setup_done "duration_s:=$((SECONDS - setup_t0))"
 
 # ------------------------------------------------------------------ 2. manifest
@@ -284,8 +282,10 @@ find_cli() {
 run_cli() { # args...
   case "$cli" in
     "uv run kubepulse (in core/)") (cd "$KP_ROOT/core" && uv run --quiet kubepulse "$@") ;;
-    # shellcheck disable=SC2086 # KUBEPULSE_CLI may be a multi-word command
-    *) $cli "$@" ;;
+    *)
+      # shellcheck disable=SC2086 # KUBEPULSE_CLI may be a multi-word command
+      $cli "$@"
+      ;;
   esac
 }
 if [ "$WITH_KP" = true ]; then
