@@ -32,7 +32,7 @@ from kubepulse.graph.paths import PathError, parse_path
 from kubepulse.graph.selectors import SelectorError, parse_label_selector
 from kubepulse.kb.expect import ExpectedFinding, ExpectError, load_expect
 from kubepulse.kb.model import MESSAGE_PLACEHOLDERS, KBEntry, severity_rank
-from kubepulse.kb.versions import ANY_UPGRADE, VersionError, applies
+from kubepulse.kb.versions import ANY_UPGRADE, VersionError
 from kubepulse.kb.yamlio import YamlError, load_one
 
 ENTRY_DIRS: Final = ("k8s", "addons", "readiness")
@@ -279,6 +279,7 @@ def load_kb(
 
     entries: list[KBEntry] = []
     seen: dict[str, str] = {}
+    referenced: set[Path] = set()
     for path in files:
         rel = _rel(root, path)
         try:
@@ -287,6 +288,9 @@ def load_kb(
             kb.problems.append(Problem(rel, "yaml", str(exc)))
             continue
         entry_id = doc.get("id") if isinstance(doc, Mapping) and isinstance(doc.get("id"), str) else None
+        fixtures_field = doc.get("fixtures") if isinstance(doc, Mapping) else None
+        if isinstance(fixtures_field, Mapping):
+            referenced.update((root / str(p)).resolve() for p in fixtures_field.values())
         schema_problems = _schema_problems(validator, doc, rel, entry_id)
         if schema_problems:
             kb.problems.extend(schema_problems)
@@ -306,9 +310,23 @@ def load_kb(
             kb.problems.extend(problems)
             continue
         entries.append(entry)
+    if check_fixtures:
+        kb.problems.extend(_orphan_fixtures(root, referenced))
     kb.entries = tuple(sorted(entries, key=lambda e: e.id))
     kb.problems.sort()
     return kb
+
+
+def _orphan_fixtures(root: Path, referenced: set[Path]) -> list[Problem]:
+    """`fixtures/<id>/<polarity>` directories that no entry file references."""
+    base = root / "fixtures"
+    if not base.is_dir():
+        return []
+    return [
+        Problem(_rel(root, d), "fixture_orphan", "no KB entry references this fixture directory")
+        for d in sorted(p for p in base.glob("*/*") if p.is_dir())
+        if d.resolve() not in referenced
+    ]
 
 
 def select_entries(
@@ -330,7 +348,3 @@ def select_entries(
         except VersionError:
             continue
     return out
-
-
-def entry_applies(entry: KBEntry, current: str, target: str) -> bool:
-    return applies(entry.trigger, entry.version, current, target)

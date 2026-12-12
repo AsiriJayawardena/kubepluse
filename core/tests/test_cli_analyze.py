@@ -216,7 +216,7 @@ class TestAnalyze:
     def test_scenario_runner_invocation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-"""scenarios/run.sh calls `analyze --snapshot DIR --target 1.24 --format json` with the default KB."""
+        """scenarios/run.sh calls `analyze --snapshot DIR --target 1.24 --format json`, default KB."""
         kb = tmp_path / "kb"
         shutil.copytree(TEST_KB, kb)
         (kb / "schema").mkdir()

@@ -82,13 +82,15 @@ class TestLabelSelectorStructured:
 
     def test_empty_selector_matches_everything(self) -> None:
         sel = label_selector_from_dict({})
-        assert sel.matches({}) and sel.matches(CP.labels)
+        assert sel.matches({})
+        assert sel.matches(CP.labels)
         assert sel == EVERYTHING
 
     def test_nil_selector_matches_nothing(self) -> None:
         sel = label_selector_from_dict(None)
         assert sel == NOTHING
-        assert not sel.matches({}) and not sel.matches(CP.labels)
+        assert not sel.matches({})
+        assert not sel.matches(CP.labels)
 
     def test_empty_string_value_and_prefixed_key(self) -> None:
         sel = label_selector_from_dict({"matchLabels": {MASTER: ""}})
@@ -235,7 +237,8 @@ class TestNodeAffinity:
         not_in = node_affinity_from_dict(
             _req(fields=[{"key": "metadata.name", "operator": "NotIn", "values": ["cp-1"]}])
         )
-        assert not not_in.matches_node(CP) and not_in.matches_node(WORKER)
+        assert not not_in.matches_node(CP)
+        assert not_in.matches_node(WORKER)
 
     @pytest.mark.parametrize(
         "fields",
@@ -251,7 +254,8 @@ class TestNodeAffinity:
 
     def test_empty_term_matches_nothing(self) -> None:
         aff = node_affinity_from_dict({"nodeSelectorTerms": [{}]})
-        assert not aff.matches_node(CP) and not aff.matches_node(WORKER)
+        assert not aff.matches_node(CP)
+        assert not aff.matches_node(WORKER)
 
     def test_preferred_affinity_never_restricts(self) -> None:
         spec = {
@@ -267,7 +271,8 @@ class TestNodeAffinity:
             }
         }
         placement = node_placement(spec)
-        assert placement.matches_node(WORKER) and placement.matches_node(CP_AFTER)
+        assert placement.matches_node(WORKER)
+        assert placement.matches_node(CP_AFTER)
         assert placement.keys() == frozenset()
 
     def test_node_selector_and_required_affinity_are_anded(self) -> None:
@@ -446,7 +451,8 @@ class TestCalico:
 
     def test_regression_2_master_or_control_plane_unchanged(self) -> None:
         sel = parse_calico_selector(f"has({MASTER}) || has({CONTROL_PLANE})")
-        assert sel.matches_node(CP) and sel.matches_node(CP_AFTER)
+        assert sel.matches_node(CP)
+        assert sel.matches_node(CP_AFTER)
 
 
 # ======================================================================= version ordering (regression 9)

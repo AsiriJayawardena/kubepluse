@@ -186,6 +186,16 @@ def test_fixture_problems(tmp_path: Path) -> None:
     assert codes(load(tmp_path)) == ["fixture_invalid"]
 
 
+def test_orphan_fixture(tmp_path: Path) -> None:
+    write_entry(tmp_path, "k8s/1.24/k8s-1.24-x-label.yaml", label_doc())
+    write_fixture(tmp_path, "k8s-1.24-forgotten", "positive")
+    kb = load(tmp_path)
+    assert [(p.code, p.path) for p in kb.problems] == [
+        ("fixture_orphan", "fixtures/k8s-1.24-forgotten/positive")
+    ]
+    assert [e.id for e in kb.entries] == ["k8s-1.24-x-label"]
+
+
 def test_duplicate_ids_and_bad_yaml(tmp_path: Path) -> None:
     write_entry(tmp_path, "k8s/1.24/k8s-1.24-x-label.yaml", label_doc())
     write_entry(tmp_path, "addons/kubernetes/k8s-1.24-x-label.yaml", label_doc())
