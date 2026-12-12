@@ -2,7 +2,7 @@
 name: graph-engineer
 description: Builds KubePulse's pre-change analysis library in core/kubepulse/{snapshot,graph,kb,prechange} - snapshot model, loaders and diff, context graph, Kubernetes and CRD selector semantics (Calico, Cilium, MetalLB), the 12 check kinds with counterfactual evaluation and severity rules, and the CLI commands analyze, diff and snapshot. Use for any change in those packages.
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: inherit
+model: sonnet
 skills:
   - graph-model
   - kb-entry

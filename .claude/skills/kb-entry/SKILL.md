@@ -15,7 +15,8 @@ description: Procedure for building KubePulse's knowledge base - sweeping Kubern
 k8s/<minor>/<id>.yaml          version changes (directory = applies.version)
 addons/<component>/<id>.yaml   add-on compatibility matrices (component_version)
 readiness/<id>.yaml            any_upgrade rules (pdb_blocks_drain, webhook_blocks_on_failure)
-fixtures/<id>/{positive,negative}/{meta.yaml, objects.yaml, nodefacts.yaml?, expect.yaml}
+fixtures/<id>/{positive,negative}/{meta.yaml, expect.yaml, objects.yaml?, nodefacts.yaml?, manifests/?, helm-releases.yaml?}
+                               (data-formats §1; `manual` entries may have no fixtures)
 inventory/<minor>.csv          every upgrade note reviewed, checkable or not
 inventory/README.md            sweep method and columns
 schema/kb-entry.schema.json    from data-formats §3.3
@@ -60,6 +61,10 @@ schema/kb-entry.schema.json    from data-formats §3.3
 
    The analyzer adjusts severity by documented rules (`graph-model`).
 6. Write the fixtures. The positive is the smallest cluster that triggers exactly this entry. The negative is the nearest safe variant. Versions must trigger `applies`.
+   - **Pod-spec fields:** use `path_mode: pod_spec`, so one entry covers Pod, the workload controllers and CronJob.
+   - **Removals seen only in manifests:** put the manifests in `manifests/`.
+   - **Predicate values:** write them as strings (`"true"`, `"1"`); data-formats §3.2 has the typing rules.
+   - **Component:** use the specific component (`kube-controller-manager`, `kube-scheduler`, `etcd`, or the add-on name), not `kubernetes`, when the change belongs to it.
 7. Run `make kb-validate`, then `cd core && uv run pytest -q -k <id>`.
 8. Hand over as `draft` with a checklist for the author: URLs opened, quote, version, check semantics.
 

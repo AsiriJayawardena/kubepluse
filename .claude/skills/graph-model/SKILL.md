@@ -46,16 +46,18 @@ For each entry triggered by the current → target transition, or `any_upgrade`:
 | Kind | Implementation notes |
 |---|---|
 | `selector_depends_on_label` | Use the label index. Evaluate before and after node sets per selector field |
-| `toleration_missing_for_taint` | Only workloads that are `schedulable_on` affected nodes **now**. Report the nodes lost |
+| `toleration_missing_for_taint` | Only workloads that are `schedulable_on` affected nodes **now**. `nodes_with_taint` narrows the affected nodes to those carrying that taint today. Report the nodes lost |
 | `api_removed` | Match the reduced managedFields apiVersions, the last-applied apiVersion, manifest apiVersions and Helm manifest identities. Report one finding per object per removed GVK |
-| `field_removed`, `default_changed` | Dot paths with `[]` for lists. `fires_when: absent` means the object relies on the default |
-| `flag_removed` | Node facts (`static_pods[].flags`, `kubelet.flags`) plus the kube-proxy ConfigMap. Without facts, emit an `errors[]` entry `missing_facts` per node instead of guessing |
-| `node_requirement` | Read Node status or node facts. With `parse: runtime_version`, filter by `runtime` |
-| `config_value` | Supports `data.<key>\|yaml.<path>` |
+| `field_removed`, `default_changed` | Dot paths with `[]` for lists. `path_mode: pod_spec` resolves the path under each kind's pod spec; the finding's `field` is the full path from the object root. `fires_when: absent` means the object relies on the default |
+| `flag_removed` | Node facts (`static_pods[].flags`, `kubelet.flags`) plus kube-proxy DaemonSet args; flags match by name. The finding names the Node (kubelet), the mirror Pod or else the Node (static pods), or the DaemonSet (kube-proxy). Without facts, emit an `errors[]` entry `missing_facts` per node instead of guessing |
+| `node_requirement` | Read Node status or node facts. With `parse: runtime_version`, filter by `runtime`. Predicate typing per data-formats §3.2 (render booleans and numbers as JSON text; `semver_*` parse both sides) |
+| `config_value` | Supports `data.<key>\|yaml.<path>`; an absent path is no finding |
 | `component_version` | Detect workloads with `image_regex` (named group `version`). Missing target row: `info` "unknown compatibility" |
-| `pdb_blocks_drain` | Disruptions allowed = 0 under the PDB's current status or spec semantics, for pods on drainable nodes, ignoring `ignore_namespaces` |
-| `webhook_blocks_on_failure` | `failurePolicy: Fail`, intercepts pods or core resources in `namespaces_at_risk`, and the backing service has fewer than `min_ready_backends` ready endpoints or all of them on one node |
-| `manual` | Never fires; counted in coverage |
+| `pdb_blocks_drain` | Disruptions allowed = 0 (`status.disruptionsAllowed`, else computed from `minAvailable`/`maxUnavailable` against Ready selected pods), for pods on drainable nodes, ignoring `ignore_namespaces`. The finding names the PDB and lists the blocked nodes |
+| `webhook_blocks_on_failure` | `failurePolicy: Fail` (the v1 default), intercepts CREATE/UPDATE on pods or core resources in `namespaces_at_risk` (namespaceSelector evaluated against Namespace labels), backed by an in-cluster Service with fewer than `min_ready_backends` Ready pods or all on one node. Ready state comes from Pod status, because Endpoints are not in snapshots. `clientConfig.url` webhooks are not evaluated |
+| `manual` | Never fires; counted in coverage. `fixtures` optional |
+
+Readiness kinds (`any_upgrade` entries) run only with `--include-readiness`, in the service, and always in `kb validate`. The exact rules are in `docs/specs/data-formats.md` §3.2.
 
 ## Adapter registry
 
