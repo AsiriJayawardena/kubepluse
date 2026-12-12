@@ -60,7 +60,8 @@ ui/src/
 - **`overrides.scss`:**
   - Removes the start-side stripe and the outline on the element and on its `::before` and `::after`.
   - Sets the background: `--kp-accent-subtle` for info and success; `$layer-01` or `$layer-02` for the rest.
-  - Keeps square corners and Carbon spacing.
+  - Keeps square corners. Spacing follows `docs/specs/ui-design.md`: padding `spacing-05`, a `spacing-04` gap between icon and text, and a 20 px icon (not yet implemented; Phase 4, checked by the computed-style test).
+  - Under `forced-colors: active` only, keeps Carbon's transparent outline (the spec's single exception).
   - Every selector there carries a comment naming the Carbon class it targets. If Carbon renames classes, the computed-style test fails.
 - **`notify({kind, title, body, actions, surface})`.** One store feeds the toast region, banners and the panel. It applies the timing rules (6 s for info and success, with pause on hover and focus; persistent for warning and error) and caps visible toasts at 3.
 - **`sse/rules.ts`.** Encodes the "What raises what" table from the spec. Unit-test each row.
@@ -79,10 +80,13 @@ ui/src/
 |---|---|---|
 | `/` | Cluster overview | Tiles: version, node readiness, findings by severity, active rollouts with their recommendation, silent agents, last assessment. Primary action: Run assessment |
 | `/readiness` | Upgrade readiness | Pick the target version, then run or show the assessment. Findings table (severity, KB id, object, field, message) with filters (severity, category, namespace, kind). Coverage note: applicable KB entries and how many are `manual` |
+| `/rollouts` | Rollouts | Rollout table (target version, state, current step, recommendation, risk, started); links to each monitor. Side-nav entry |
 | `/rollouts/:id` | Rollout monitor | Recommendation banner (`continue` / `investigate` / `pause`, with risk and reasons). Step timeline (cordon, drain, upgrade, uncordon per node). Cohort chart for the selected feature, with step markers. Detections list |
 | `/nodes`, `/nodes/:name` | Nodes | Node table (version, cohort, ready, risk, facts summary, report freshness). Node detail: facts, probes, feature series, log-template trends (new and error templates), findings |
+| `/workloads` | Workloads | Workload table (namespace, kind, name, risk, open findings, restarts) with namespace and kind filters. Side-nav entry |
 | `/workloads/:ns/:kind/:name` | Workload detail | Risk, findings, log-template trends, restarts |
 | `/timeline` | Timeline | Events, config changes (snapshot diffs), findings, detections, steps and remediations on one time axis, with type filters and zoom |
+| `/findings` | Findings | Findings table across assessments and detections (severity, source, KB id or detector, object, state) with filters. Side-nav entry |
 | `/findings/:id` | Finding detail | Evidence (selector before and after with the node sets; contributing signals). KB entry with source links and quotes. Suggestions with the validation report (step by step, using `StateLabel`), unsafe flags and the patch diff. Actions: Request suggestion; Open PR (when allowed) |
 | `/settings` | Settings | Detectors and thresholds; provider (model and base URL, never secrets); redaction rules; feature availability; overrides marked as such; audit log link; theme |
 | `/__design` (dev builds only) | Design reference | Tokens, palette, status labels and every notification surface, in both themes |

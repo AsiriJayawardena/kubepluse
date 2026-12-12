@@ -8,9 +8,10 @@ from typing import Any
 
 import pytest
 
-from conftest import CANARIES, b64
 from kubepulse.snapshot.formats import LAST_APPLIED_ANNOTATION, REDACTED, object_key
 from kubepulse.snapshot.reduce import flatten, reduce_last_applied, reduce_object, reduce_objects
+
+from conftest import CANARIES, b64
 
 
 def by_key(objs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -97,7 +98,11 @@ def test_typed_list_items_inherit_kind_and_are_excluded() -> None:
         "kind": "SecretList",
         "items": [{"metadata": {"name": "s", "namespace": "x"}, "data": {"k": "dg=="}}],
     }
-    raw_pod_list = {"apiVersion": "v1", "kind": "PodList", "items": [{"metadata": {"name": "p", "namespace": "x"}}]}
+    raw_pod_list = {
+        "apiVersion": "v1",
+        "kind": "PodList",
+        "items": [{"metadata": {"name": "p", "namespace": "x"}}],
+    }
     flat = list(flatten([raw_secret_list, raw_pod_list]))
     assert [(o["apiVersion"], o["kind"]) for o in flat] == [("v1", "Secret"), ("v1", "Pod")]
     result = reduce_objects([raw_secret_list, raw_pod_list])
@@ -110,7 +115,9 @@ def test_items_of_generic_list_without_kind_are_dropped_as_unidentified() -> Non
     assert result.dropped == {"unidentified": 1}
 
 
-@pytest.mark.parametrize("junk", [None, "text", 3, ["a"], {"kind": "Pod"}, {"apiVersion": "v1", "kind": "Pod"}])
+@pytest.mark.parametrize(
+    "junk", [None, "text", 3, ["a"], {"kind": "Pod"}, {"apiVersion": "v1", "kind": "Pod"}]
+)
 def test_unkeyable_input_is_dropped(junk: Any) -> None:
     result = reduce_objects([junk])
     assert result.objects == []
@@ -159,13 +166,20 @@ def test_binary_data_only_configmap_is_redacted() -> None:
 
 
 def test_empty_configmap_gets_empty_redacted_keys() -> None:
-    reduced = reduce_object({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "e", "namespace": "x"}})
+    reduced = reduce_object(
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "e", "namespace": "x"}}
+    )
     assert reduced is not None
     assert reduced["kubepulseRedactedKeys"] == []
 
 
 def test_configmap_immutable_flag_is_kept() -> None:
-    cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "i", "namespace": "x"}, "immutable": True}
+    cm = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "i", "namespace": "x"},
+        "immutable": True,
+    }
     reduced = reduce_object(cm)
     assert reduced is not None
     assert reduced["immutable"] is True
@@ -259,7 +273,10 @@ def test_crd_openapi_schema_with_env_property_is_untouched() -> None:
                     "name": "v1",
                     "schema": {
                         "openAPIV3Schema": {
-                            "properties": {"containers": {"type": "array"}, "env": {"type": "array", "items": {}}}
+                            "properties": {
+                                "containers": {"type": "array"},
+                                "env": {"type": "array", "items": {}},
+                            }
                         }
                     },
                 }
@@ -320,7 +337,10 @@ def test_last_applied_reduced_to_api_version_and_kind(raw_objects: list[dict[str
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ('{"apiVersion":"extensions/v1beta1","kind":"Ingress","spec":{"x":1}}', ["extensions/v1beta1", "Ingress"]),
+        (
+            '{"apiVersion":"extensions/v1beta1","kind":"Ingress","spec":{"x":1}}',
+            ["extensions/v1beta1", "Ingress"],
+        ),
         ("not json", [None, None]),
         ('["a"]', [None, None]),
         ('{"apiVersion": 3, "kind": "Pod"}', [None, "Pod"]),

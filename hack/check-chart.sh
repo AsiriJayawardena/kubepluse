@@ -15,8 +15,8 @@
 # 7. the values schema rejects unknown keys and bad values
 # 8. CR examples pass and broken CRs/CRDs fail against the generated schemas
 #
-# Tools: bin/helm and bin/kubeconform (bash hack/tools.sh helm kubeconform) or PATH; Python 3.8+
-# with PyYAML (falls back to `uv run --with pyyaml`).
+# Tools: bin/helm and bin/kubeconform (bash hack/tools.sh helm kubeconform) or PATH; Python 3.10+
+# with PyYAML (falls back to `uv run --python 3.12 --with pyyaml`).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,9 +25,10 @@ CHART="charts/kubepulse"
 RELEASE="kubepulse"
 RELEASE_NS="default"
 
-# kubeconform: Kubernetes versions to validate against (newest first). 1.37.0 matches the kind
-# node image used in CI; 1.23.0 is the chart's minimum (Chart.yaml kubeVersion).
-KUBE_VERSIONS="${KUBECONFORM_KUBERNETES_VERSIONS:-1.37.0 1.23.0}"
+# kubeconform: Kubernetes versions to validate against. 1.37.0 is the current stable release,
+# 1.31.0 the testbed's default node image (kind v0.25.0, also the CI smoke cluster), and 1.23.0
+# the chart's minimum (Chart.yaml kubeVersion; profile calico-rr-v1-23).
+KUBE_VERSIONS="${KUBECONFORM_KUBERNETES_VERSIONS:-1.37.0 1.31.0 1.23.0}"
 # The default kubeconform catalogue (yannh/kubernetes-json-schema), pinned to a commit.
 SCHEMA_COMMIT="8f3a9bddccbbf525cf0ec3580f752659011e1fa8"
 # (Assigned separately: a '}' inside ${VAR:-default} would end the expansion early.)
@@ -72,17 +73,17 @@ find_tool() { # name -> path (bin/ first, then PATH)
 HELM="$(find_tool helm)" || die "helm not found in bin/ or PATH: run 'bash hack/tools.sh helm kubeconform'"
 KUBECONFORM="$(find_tool kubeconform)" || die "kubeconform not found in bin/ or PATH: run 'bash hack/tools.sh helm kubeconform'"
 
-# Python with PyYAML.
+# Python 3.10+ with PyYAML (python3 may be the Microsoft Store stub on Windows; probe each).
 PY=()
 for p in python3 python py; do
-  if "$p" -c 'import sys, yaml; sys.exit(0 if sys.version_info >= (3, 8) else 1)' </dev/null >/dev/null 2>&1; then
+  if "$p" -c 'import sys, yaml; sys.exit(0 if sys.version_info >= (3, 10) else 1)' </dev/null >/dev/null 2>&1; then
     PY=("$p" -I)
     break
   fi
 done
 if [ ${#PY[@]} -eq 0 ]; then
-  command -v uv >/dev/null 2>&1 || die "need Python 3.8+ with PyYAML (pip install pyyaml==6.0.2) or uv"
-  PY=(uv run --quiet --no-project --with pyyaml==6.0.2 python -I)
+  command -v uv >/dev/null 2>&1 || die "need Python 3.10+ with PyYAML (pip install pyyaml==6.0.3) or uv"
+  PY=(uv run --quiet --no-project --python 3.12 --with pyyaml==6.0.3 python -I)
 fi
 
 TMP="$(mktemp -d)"

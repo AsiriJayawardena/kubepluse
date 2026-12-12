@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from conftest import assert_no_canaries, node, sample_raw_objects
 from kubepulse.snapshot.formats import (
     REDACTED,
     SnapshotFormatError,
@@ -24,6 +23,8 @@ from kubepulse.snapshot.nodefacts import KubeletFacts, NodeFacts
 from kubepulse.snapshot.reader import load_snapshot
 from kubepulse.snapshot.writer import write_snapshot
 
+from conftest import assert_no_canaries, node, sample_raw_objects
+
 FACTS = [
     NodeFacts(
         node="worker-1",
@@ -34,7 +35,9 @@ FACTS = [
 ]
 
 
-def write(tmp_path: Path, objects: list[Any], name: str = "snap", **kwargs: Any) -> tuple[Path, dict[str, Any]]:
+def write(
+    tmp_path: Path, objects: list[Any], name: str = "snap", **kwargs: Any
+) -> tuple[Path, dict[str, Any]]:
     out = tmp_path / name
     kwargs.setdefault("source", "kubectl")
     kwargs.setdefault("collected_at", "2026-12-11T10:00:00Z")
@@ -52,7 +55,9 @@ def test_writer_layout_and_meta(tmp_path: Path) -> None:
     on_disk = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     assert on_disk == meta
     assert meta["format"] == "kubepulse-snapshot/v1"
-    assert meta["id"] == snapshot_id((out / "objects.jsonl").read_bytes(), (out / "nodefacts.jsonl").read_bytes())
+    assert meta["id"] == snapshot_id(
+        (out / "objects.jsonl").read_bytes(), (out / "nodefacts.jsonl").read_bytes()
+    )
     assert meta["source"] == "kubectl"
     assert meta["server_version"] == "v1.23.17"
     assert meta["node_versions"] == {"cp-1": "v1.23.17", "worker-1": "v1.23.17"}
@@ -75,7 +80,7 @@ def test_objects_jsonl_is_sorted_canonical_lf(tmp_path: Path) -> None:
     lines = data.decode("utf-8").splitlines()
     objs = [json.loads(line) for line in lines]
     assert [object_sort_key(o) for o in objs] == sorted(object_sort_key(o) for o in objs)
-    for line, obj in zip(lines, objs):
+    for line, obj in zip(lines, objs, strict=True):
         assert line == json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -125,7 +130,7 @@ def test_duplicate_keys_are_collapsed_with_a_warning(tmp_path: Path) -> None:
     a = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "w", "namespace": "x"}}
     b = {"apiVersion": "apps/v1beta2", "kind": "Deployment", "metadata": {"name": "w", "namespace": "x"}}
     out1, meta1 = write(tmp_path, [a, b], name="one")
-    out2, meta2 = write(tmp_path, [b, a], name="two")
+    _, meta2 = write(tmp_path, [b, a], name="two")
     assert meta1["id"] == meta2["id"]
     assert len(load_snapshot(out1).objects) == 1
     assert any("duplicate object key apps/Deployment/x/w" in w for w in meta1["warnings"])
@@ -155,7 +160,9 @@ def test_same_objects_in_shuffled_order_give_the_same_id(tmp_path: Path) -> None
         facts = list(FACTS)
         random.Random(seed).shuffle(objects)
         random.Random(seed).shuffle(facts)
-        out, meta = write(tmp_path, objects, name=f"s{seed}", nodefacts=facts, collected_at=f"2026-12-1{seed}T00:00:00Z")
+        out, meta = write(
+            tmp_path, objects, name=f"s{seed}", nodefacts=facts, collected_at=f"2026-12-1{seed}T00:00:00Z"
+        )
         ids.add(meta["id"])
         contents.add((out / "objects.jsonl").read_bytes() + (out / "nodefacts.jsonl").read_bytes())
     assert len(ids) == 1
@@ -267,10 +274,16 @@ def rewrite_objects(out: Path, data: bytes) -> None:
 @pytest.mark.parametrize(
     ("data", "message"),
     [
-        (b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"b"}}\n'
-         b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}\n', "out of order"),
-        (b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}\n'
-         b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}\n', "duplicate"),
+        (
+            b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"b"}}\n'
+            b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}\n',
+            "out of order",
+        ),
+        (
+            b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}\n'
+            b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}\n',
+            "duplicate",
+        ),
         (b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}', "newline"),
         (b'{"apiVersion":"v1","kind":"Node","metadata":{"name":"a"}}\n\n', "empty line"),
         (b"[1]\n", "not a JSON object"),
@@ -448,7 +461,8 @@ def test_fixture_with_unknown_major_is_rejected(tmp_path: Path) -> None:
         ("- a\n- b\n", None, "not a mapping"),
         ("a: [\n", None, "invalid YAML"),
         (
-            "apiVersion: v1\nkind: Node\nmetadata: {name: a}\n---\napiVersion: v1\nkind: Node\nmetadata: {name: a}\n",
+            "apiVersion: v1\nkind: Node\nmetadata: {name: a}\n---\n"
+            "apiVersion: v1\nkind: Node\nmetadata: {name: a}\n",
             None,
             "duplicate",
         ),
@@ -456,7 +470,9 @@ def test_fixture_with_unknown_major_is_rejected(tmp_path: Path) -> None:
         (None, "- {source: fixture}\n", "without node"),
     ],
 )
-def test_malformed_fixture_content(tmp_path: Path, objects: str | None, nodefacts: str | None, message: str) -> None:
+def test_malformed_fixture_content(
+    tmp_path: Path, objects: str | None, nodefacts: str | None, message: str
+) -> None:
     root = write_fixture(tmp_path / "fx", S1_META, objects, nodefacts)
     with pytest.raises(SnapshotFormatError, match=message):
         load_snapshot(root)

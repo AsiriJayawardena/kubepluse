@@ -221,13 +221,17 @@ def test_check_format_accepts_v1(value: str) -> None:
     assert check_format(value, "kubepulse-snapshot", 1) == value
 
 
-@pytest.mark.parametrize("value", ["kubepulse-snapshot/v2", "kubepulse-snapshot/v0", "kubepulse-snapshot/v10"])
+@pytest.mark.parametrize(
+    "value", ["kubepulse-snapshot/v2", "kubepulse-snapshot/v0", "kubepulse-snapshot/v10"]
+)
 def test_check_format_rejects_unknown_major(value: str) -> None:
     with pytest.raises(UnsupportedFormatError):
         check_format(value, "kubepulse-snapshot", 1)
 
 
-@pytest.mark.parametrize("value", [None, 1, "", "kubepulse-snapshot", "other-format/v1", "kubepulse-snapshot/1"])
+@pytest.mark.parametrize(
+    "value", [None, 1, "", "kubepulse-snapshot", "other-format/v1", "kubepulse-snapshot/1"]
+)
 def test_check_format_rejects_malformed(value: object) -> None:
     with pytest.raises(SnapshotFormatError):
         check_format(value, "kubepulse-snapshot", 1)

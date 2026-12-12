@@ -82,7 +82,8 @@ var (
 	}
 )
 
-// Spec returns the agent's metric families in the order of the spec table.
+// Spec returns the agent's and the canary's metric families in the order of the "Metrics" table
+// of docs/specs/agent-protocol.md.
 func Spec() []Desc {
 	return []Desc{
 		ProbeSuccessRatio,
@@ -94,13 +95,13 @@ func Spec() []Desc {
 		AgentHeartbeatFailuresTotal,
 		AgentDroppedLogLinesTotal,
 		AgentBuildInfo,
+		CanaryBuildInfo,
+		CanaryPeers,
+		CanaryPeerUpdatesTotal,
 	}
 }
 
 // Canary metric families.
-//
-// TODO(spec): docs/specs/agent-protocol.md does not list kubepulse_canary_* families yet. Add
-// these three to its "Metrics" table (spec first, AGENTS.md rule 21), then move them into Spec.
 var (
 	CanaryBuildInfo = Desc{
 		Name: "kubepulse_canary_build_info", Type: TypeGauge,

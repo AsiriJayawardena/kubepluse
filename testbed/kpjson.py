@@ -12,7 +12,7 @@ Commands:
   manifest [PAIR ...]                   a run manifest (docs/specs/data-formats.md section 7), pretty
   get FILE|- KEY [DEFAULT]              print a dotted key from a JSON document (strings raw)
   fields FILE|- KEY [KEY ...]           tab-separated values of several keys (null when missing)
-  check-jsonl FILE [--require K1,K2]    exit 1 unless every non-empty line is a JSON object with those keys
+  check-jsonl FILE|- [--require K1,K2]  exit 1 unless every non-empty line is a JSON object with those keys
   check-json FILE [--require K1,K2]     exit 1 unless FILE is a JSON object with those keys
   host-memory                           {"total_bytes", "available_bytes", "source"} of this host (doctor.sh)
 
@@ -240,24 +240,28 @@ def check_object(obj: Any, required: List[str], where: str) -> Optional[str]:
 
 def cmd_check_jsonl(args: List[str]) -> int:
     if not args:
-        raise UsageError("check-jsonl FILE [--require K1,K2]")
+        raise UsageError("check-jsonl FILE|- [--require K1,K2]")
     required = parse_require(args[1:])
     errors = []
     count = 0
-    with open(args[0], "rb") as fh:
-        for n, raw in enumerate(fh, 1):
-            if b"\r" in raw:
-                errors.append("line %d: carriage return" % n)
-            line = raw.decode("utf-8").strip()
-            if not line:
-                continue
-            count += 1
-            try:
-                err = check_object(json.loads(line), required, "line %d" % n)
-            except ValueError as exc:
-                err = "line %d: invalid JSON: %s" % (n, exc)
-            if err:
-                errors.append(err)
+    if args[0] == "-":
+        raw_lines = sys.stdin.buffer.read().splitlines(keepends=True)
+    else:
+        with open(args[0], "rb") as fh:
+            raw_lines = fh.readlines()
+    for n, raw in enumerate(raw_lines, 1):
+        if b"\r" in raw:
+            errors.append("line %d: carriage return" % n)
+        line = raw.decode("utf-8").strip()
+        if not line:
+            continue
+        count += 1
+        try:
+            err = check_object(json.loads(line), required, "line %d" % n)
+        except ValueError as exc:
+            err = "line %d: invalid JSON: %s" % (n, exc)
+        if err:
+            errors.append(err)
     for e in errors:
         sys.stderr.write("kpjson: %s: %s\n" % (args[0], e))
     if not errors and count == 0:

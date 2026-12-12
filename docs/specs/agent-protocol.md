@@ -6,7 +6,7 @@ The decision record is ADR-0004. This file is the contract the Go code and the c
 
 | Container | Image | Role | Ports |
 |---|---|---|---|
-| `agent` | `kubepulse-agent` (Go, distroless, static) | Node facts, probes of the local canary and remote canaries, log-template mining, heartbeat, `NodeReport` and `NodeFacts` | `127.0.0.1:9469` serves `/metrics`, `/healthz` |
+| `agent` | `kubepulse-agent` (Go, distroless, static) | Node facts, probes of the local canary and remote canaries, log-template mining, heartbeat, `NodeReport` and `NodeFacts` | `127.0.0.1:9469` serves `/metrics`, `/healthz` (liveness), `/readyz` (readiness: configuration valid, listener up, not shutting down) |
 | `otelcol` | OpenTelemetry Collector contrib (pinned) or a slim OCB build | Scrapes the agent; host and kubelet stats; remote write with a persistent queue | `127.0.0.1:13133` health |
 
 Pod settings:

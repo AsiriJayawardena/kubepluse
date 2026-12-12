@@ -61,9 +61,13 @@ select = [
     "T20",  # no print() outside the CLI
 ]
 
+[tool.ruff.lint.isort]
+known-first-party = ["kubepulse"]
+known-local-folder = ["conftest"]
+
 [tool.ruff.lint.per-file-ignores]
-# Tests use assert, drive subprocess-free fakes and print nothing to production logs.
-"tests/**" = ["S101"]
+# Tests use assert and seeded random shuffles (not cryptography).
+"tests/**" = ["S101", "S311"]
 # The CLI is the one place that writes to stdout.
 "kubepulse/cli.py" = ["T20"]
 

@@ -83,7 +83,7 @@ kind: NodeFacts
 metadata:
   name: worker-1                # equals the node name
   ownerReferences: [{apiVersion: v1, kind: Node, name: worker-1, uid: "…"}]   # GC with the node
-status: { …NodeFacts record without "node"… }
+status: { …NodeFacts record without "node" and "format"… }   # the object name gives the node; apiVersion versions the shape
 ```
 
 The agent updates it at start and every `agent.facts.intervalMinutes` (default 10), or immediately when `boot_id` or the kubelet version changes.
@@ -107,6 +107,7 @@ status:
 ```
 
 - Updated every `agent.reportSeconds` (default 60), or immediately when a probe ratio moves more than 0.2 or the upgrade window changes.
+- **Open (Phase 2, before the log-template work):** `docs/specs/agent-protocol.md` says this status carries up to 50 new redacted templates per period, but the shape above has no field for them, so the structural schema would prune them. Add the field here first, then to the CRD in `charts/kubepulse/crds/`.
 - **Heartbeat** is separate and cheap: a Lease `kubepulse-agent-<node>` in namespace `kubepulse-agent`, renewed every `agent.heartbeatSeconds` (default 10).
 - Core marks a node **silent** when its Lease is older than 3× that interval. A silent node is itself a finding.
 

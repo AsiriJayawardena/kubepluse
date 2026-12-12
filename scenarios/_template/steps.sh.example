@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Template steps (rename to steps.sh for runtime scenarios that model a rollout). The runner
+# starts it in the background, concurrently with inject.sh or control.sh, and passes the
+# events file as $1 (also $KP_EVENTS; $KP_MODE is fault or control).
+# Emit step_start and step_end around every step: step-mode detection (E2) aligns with them.
+# Step kinds (docs/specs/data-formats.md section 5): cp_upgrade, node_cordon, node_drain,
+# node_upgrade, node_uncordon, node_replace.
+set -euo pipefail
+
+SCENARIO_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=testbed/lib.sh
+. "$SCENARIO_DIR/../../testbed/lib.sh"
+# shellcheck source=scenarios/_template/scenario.env
+. "$SCENARIO_DIR/scenario.env"
+KP_LOG_TAG="$SCENARIO_ID-steps"
+load_profile "$PROFILE"
+require_sandbox_context "$KCTX"
+
+EVENTS="${1:-${KP_EVENTS:-}}"
+[ -n "$EVENTS" ] || die "usage: steps.sh <events.jsonl>"
+
+step() { # kind node cmd...
+  local kind="$1" node="$2" rc
+  shift 2
+  emit_event "$EVENTS" step_start "step=$kind" "node=$node"
+  if "$@"; then rc=0; else rc=$?; fi
+  emit_event "$EVENTS" step_end "step=$kind" "node=$node" "exit_code:=$rc"
+  return "$rc"
+}
+
+for node in $(kc get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); do
+  step node_cordon "$node" kc cordon "$node"
+  step node_drain "$node" kc drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout=300s
+  # step node_upgrade "$node" <upgrade-equivalent action>
+  step node_uncordon "$node" kc uncordon "$node"
+done

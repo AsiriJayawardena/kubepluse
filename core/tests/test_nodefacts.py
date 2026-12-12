@@ -69,7 +69,9 @@ def test_unknown_values_are_null() -> None:
 
 
 def test_known_empty_differs_from_unknown() -> None:
-    facts = NodeFacts.from_dict({"node": "w", "source": "fixture", "static_pods": [], "kubelet": {"flags": []}})
+    facts = NodeFacts.from_dict(
+        {"node": "w", "source": "fixture", "static_pods": [], "kubelet": {"flags": []}}
+    )
     assert facts.static_pods == ()
     assert facts.kubelet.flags == ()
     assert NodeFacts.from_dict({"node": "w", "source": "fixture"}).static_pods is None
@@ -180,7 +182,11 @@ def test_harmless_flags_are_kept(flag: str) -> None:
 
 
 def test_flag_names_always_survive() -> None:
-    flags = ["--tls-private-key-file=/k.key", "--oidc-username-claim=email", "--enable-bootstrap-token-auth=true"]
+    flags = [
+        "--tls-private-key-file=/k.key",
+        "--oidc-username-claim=email",
+        "--enable-bootstrap-token-auth=true",
+    ]
     redacted = redact_flags(flags)
     assert [f.split("=")[0] for f in redacted] == [f.split("=")[0] for f in flags]
     assert all(f.endswith(REDACTED) for f in redacted)
@@ -253,7 +259,10 @@ def test_kubelet_config_redaction() -> None:
         "rotateCertificates": True,
         "tlsCertFile": REDACTED,
         "tlsPrivateKeyFile": REDACTED,
-        "authentication": {"x509": {"clientCAFile": REDACTED}, "webhook": {"enabled": True, "cacheTTL": "0s"}},
+        "authentication": {
+            "x509": {"clientCAFile": REDACTED},
+            "webhook": {"enabled": True, "cacheTTL": "0s"},
+        },
         "authorization": {"mode": "Webhook"},
         "staticPodURLHeader": {"Authorization": [REDACTED]},
         "staticPodPath": "/etc/kubernetes/manifests",

@@ -15,13 +15,14 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 try:
     import yaml
 except ImportError:  # pragma: no cover - environment check
-    sys.exit("chart_checks: PyYAML is required (pip install pyyaml==6.0.2)")
+    sys.exit("chart_checks: PyYAML is required (pip install pyyaml==6.0.3)")
 
 # RBAC rules that would break the security model (security-privacy skill, AGENTS.md rules 13 and 17).
 FORBIDDEN_RESOURCES = {
@@ -62,7 +63,9 @@ def check_rbac(paths: list[str]) -> list[str]:
     roles_checked = 0
     for path in paths:
         docs = load_docs(path)
-        defined = {(d["kind"], (d.get("metadata") or {}).get("name")) for d in docs if d.get("kind") in ("Role", "ClusterRole")}
+        defined = {
+            (d["kind"], (d.get("metadata") or {}).get("name")) for d in docs if d.get("kind") in ("Role", "ClusterRole")
+        }
         for doc in docs:
             kind = doc.get("kind")
             where = f"{Path(path).name}: {ident(doc)}"
@@ -95,7 +98,8 @@ def check_rbac(paths: list[str]) -> list[str]:
                 if ref.get("name") in BUILTIN_ROLES:
                     problems.append(f"{where}: binds built-in role {ref.get('name')!r}; enumerate rules instead")
                 elif (ref.get("kind"), ref.get("name")) not in defined:
-                    problems.append(f"{where}: roleRef {ref.get('kind')}/{ref.get('name')} is not rendered by the chart")
+                    target = f"{ref.get('kind')}/{ref.get('name')}"
+                    problems.append(f"{where}: roleRef {target} is not rendered by the chart")
     if roles_checked == 0:
         problems.append("no Role or ClusterRole found in the rendered output (wrong input?)")
     else:
@@ -131,7 +135,7 @@ def walk_compare(spec: Any, values: Any, path: str, problems: list[str]) -> None
         if not isinstance(values, list) or len(spec) != len(values):
             problems.append(f"{path.rstrip('.')}: default differs: spec {spec!r}, values {values!r}")
             return
-        for i, (s, v) in enumerate(zip(spec, values)):
+        for i, (s, v) in enumerate(zip(spec, values, strict=True)):
             walk_compare(s, v, f"{path.rstrip('.')}[{i}].", problems)
         return
     if isinstance(spec, str) and PLACEHOLDER.search(spec):
@@ -245,7 +249,9 @@ def check_config_contract(rendered: str, values_path: str) -> list[str]:
     config = yaml.safe_load(data["config.yaml"])
     values = load_yaml(values_path)
     if config != values:
-        problems.append("config.yaml in kubepulse-core-config differs from values.yaml (contract: the full values tree)")
+        problems.append(
+            "config.yaml in kubepulse-core-config differs from values.yaml (contract: the full values tree)"
+        )
     else:
         print("chart_checks: config-contract: config.yaml equals the values tree")
     return problems

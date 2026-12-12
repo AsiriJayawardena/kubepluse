@@ -410,6 +410,36 @@ ensure_calicoctl() {
   export KP_CALICOCTL
 }
 
+# calico_operator_manifest VERSION: print the path of tigera-operator.yaml for VERSION,
+# downloaded once into .cache/calico/VERSION/ and verified against
+# testbed/assets/calico/checksums.sha256 ("<sha256>  tigera-operator-VERSION.yaml").
+# Unpinned manifests are refused unless KP_ALLOW_UNPINNED=1.
+calico_operator_manifest() {
+  local v="${1:-}" dir f got want sums
+  case "$v" in v[0-9]*) ;; *) die "calico_operator_manifest: bad version '$v'" ;; esac
+  dir="$KP_ROOT/.cache/calico/$v"
+  f="$dir/tigera-operator.yaml"
+  sums="$KP_ROOT/testbed/assets/calico/checksums.sha256"
+  want="$(awk -v n="tigera-operator-$v.yaml" '$2 == n {print $1; exit}' "$sums" 2>/dev/null)" || want=""
+  if [ ! -s "$f" ]; then
+    require_cmd curl
+    mkdir -p "$dir"
+    log "downloading tigera-operator.yaml for Calico $v"
+    kp_curl -o "$f.part" "https://raw.githubusercontent.com/projectcalico/calico/$v/manifests/tigera-operator.yaml" ||
+      { rm -f "$f.part"; die "download of tigera-operator.yaml ($v) failed"; }
+    mv -f "$f.part" "$f"
+  fi
+  got="$(kp_sha256 "$f")"
+  if [ -n "$want" ]; then
+    [ "$got" = "$want" ] || { rm -f "$f"; die "tigera-operator.yaml ($v) checksum mismatch: want $want, got $got"; }
+  elif [ "${KP_ALLOW_UNPINNED:-0}" = 1 ]; then
+    warn "tigera-operator.yaml ($v) is not pinned (sha256 $got); add '$got  tigera-operator-$v.yaml' to testbed/assets/calico/checksums.sha256"
+  else
+    die "no pinned checksum for tigera-operator-$v.yaml in testbed/assets/calico/checksums.sha256 (sha256 $got). Add it after checking, or rerun with KP_ALLOW_UNPINNED=1."
+  fi
+  printf '%s\n' "$f"
+}
+
 # calicoctl_k ARGS...: calicoctl (Kubernetes datastore) against the profile's cluster,
 # through the private kubeconfig. Call require_sandbox_context first.
 calicoctl_k() {
@@ -494,45 +524,34 @@ write_manifest() {
     default) cni_version="kindnet (bundled with the node image)" ;;
   esac
   kindb="$(kind_bin 2>/dev/null)" || kindb=kind
-  # Build the argument list in a newline-separated string (no arrays: bash 3.2 + set -u).
-  local args_file
-  args_file="$(mktemp "${TMPDIR:-/tmp}/kp-manifest.XXXXXX")"
-  {
-    printf '%s\n' "$auto" "git_dirty:=$dirty"
-    if [ -n "$tag" ]; then printf 'kb_tag=%s\n' "$tag"; fi
-    if [ -n "${PROFILE:-}" ]; then printf 'profile=%s\n' "$PROFILE"; fi
-    if [ -n "${CLUSTER_NAME:-}" ]; then printf 'cluster=%s\n' "$CLUSTER_NAME"; fi
-    if [ -n "${KCTX:-}" ]; then printf 'context=%s\n' "$KCTX"; fi
-    if [ -n "${KIND_IMAGE:-}" ]; then printf 'node_image=%s\n' "$KIND_IMAGE"; fi
-    if [ -n "${CNI:-}" ]; then printf 'cni=%s\n' "$CNI"; fi
-    if [ -n "$cni_version" ]; then printf 'cni_version=%s\n' "$cni_version"; fi
-    if [ -n "${REQUIRED_KIND_VERSION:-}" ]; then printf 'required_kind_version=%s\n' "$REQUIRED_KIND_VERSION"; fi
-    line="$("$kindb" version 2>/dev/null | tr -d '\r' | awk '{print $2; exit}')" || line=""
-    if [ -n "$line" ]; then printf 'kind_version=%s\n' "$line"; fi
-    _kp_tool_version kind "$kindb" version
-    _kp_tool_version kubectl kubectl version --client
-    _kp_tool_version docker_client docker version --format '{{.Client.Version}}'
-    _kp_tool_version docker_server docker version --format '{{.Server.Version}}'
-    _kp_tool_version helm helm version --short
-    _kp_tool_version python "$KP_PY" --version
-    _kp_tool_version git git --version
-    _kp_tool_version bash printf '%s' "$BASH_VERSION"
-    _kp_tool_version os uname -srm
-    if [ -n "${KP_CALICOCTL:-}" ]; then printf 'tool_versions.calicoctl=%s\n' "$(basename "$KP_CALICOCTL")"; fi
-    for line in "$@"; do printf '%s\n' "$line"; done
-  } >"$args_file"
-  local out
+  # Automatic values are PREPENDED to the caller's arguments with `set --` (no arrays under
+  # bash 3.2 + set -u), so the caller's KEY=VALUE pairs come later and win. Values may span
+  # lines (for example an embedded JSON document).
+  local out v
   out="$(
-    set --
-    while IFS= read -r line; do
-      [ -n "$line" ] && set -- "$@" "$line"
-    done <"$args_file"
+    v="$(_kp_tool_version os uname -srm)" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version bash printf '%s' "$BASH_VERSION")" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version git git --version)" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version python "$KP_PY" --version)" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version helm helm version --short)" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version docker_server docker version --format '{{.Server.Version}}')" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version docker_client docker version --format '{{.Client.Version}}')" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version kubectl kubectl version --client)" && [ -n "$v" ] && set -- "$v" "$@"
+    v="$(_kp_tool_version kind "$kindb" version)" && [ -n "$v" ] && set -- "$v" "$@"
+    if [ -n "${KP_CALICOCTL:-}" ]; then set -- "tool_versions.calicoctl=$(basename "$KP_CALICOCTL")" "$@"; fi
+    line="$("$kindb" version 2>/dev/null | tr -d '\r' | awk '{print $2; exit}')" || line=""
+    if [ -n "$line" ]; then set -- "kind_version=$line" "$@"; fi
+    if [ -n "${REQUIRED_KIND_VERSION:-}" ]; then set -- "required_kind_version=$REQUIRED_KIND_VERSION" "$@"; fi
+    if [ -n "$cni_version" ]; then set -- "cni_version=$cni_version" "$@"; fi
+    if [ -n "${CNI:-}" ]; then set -- "cni=$CNI" "$@"; fi
+    if [ -n "${KIND_IMAGE:-}" ]; then set -- "node_image=$KIND_IMAGE" "$@"; fi
+    if [ -n "${KCTX:-}" ]; then set -- "context=$KCTX" "$@"; fi
+    if [ -n "${CLUSTER_NAME:-}" ]; then set -- "cluster=$CLUSTER_NAME" "$@"; fi
+    if [ -n "${PROFILE:-}" ]; then set -- "profile=$PROFILE" "$@"; fi
+    if [ -n "$tag" ]; then set -- "kb_tag=$tag" "$@"; fi
+    set -- "$auto" "git_dirty:=$dirty" "$@"
     kp_py "$KP_JSON_PY" manifest "$@"
-  )" || {
-    rm -f "$args_file"
-    die "write_manifest: cannot encode the manifest"
-  }
-  rm -f "$args_file"
+  )" || die "write_manifest: cannot encode the manifest"
   mkdir -p "$(dirname "$file")"
   printf '%s\n' "$out" >"$file.tmp"
   mv -f "$file.tmp" "$file"

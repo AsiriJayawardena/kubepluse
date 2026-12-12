@@ -32,27 +32,33 @@ Producers:
   "node_versions": {"cp-1": "v1.23.17", "worker-1": "v1.23.17"},
   "context_sha256_12": "3f1c9a0b7d2e",
   "resource_counts": {"pods": 42, "bgppeers.crd.projectcalico.org": 1},
-  "excluded_resources": ["secrets", "events", "events.events.k8s.io", "leases.coordination.k8s.io", "endpoints", "endpointslices.discovery.k8s.io", "controllerrevisions.apps", "componentstatuses"],
-  "redaction": {"env_values": true, "configmap_data": "allowlist", "managed_fields": "reduced"},
+  "excluded_resources": ["secrets", "events", "events.events.k8s.io", "leases.coordination.k8s.io", "endpoints", "endpointslices.discovery.k8s.io", "controllerrevisions.apps", "componentstatuses", "*.metrics.k8s.io"],
+  "redaction": {"env_values": true, "configmap_data": "allowlist", "managed_fields": "reduced", "last_applied": "reduced", "nodefacts_flags": "redacted"},
   "warnings": ["bgpfilters.crd.projectcalico.org: forbidden"]
 }
 ```
 
+- `id` hashes `nodefacts.jsonl` too, and NodeFacts carry `collected_at` (§2). An id therefore identifies one collection, not just the cluster state: two collections of an unchanged cluster get different ids when node facts exist. Objects carry `resourceVersion` and `status`, so they rarely match across collections anyway.
+- `resource_counts` is keyed by plural resource name (`pods`, `bgppeers.crd.projectcalico.org`) when the producer used discovery. A producer without discovery data keys it by lower-case `kind[.group]` instead.
+- `objects.jsonl` holds no duplicate keys. A writer that receives two objects with the same key keeps one and adds a `warnings` entry. Readers reject duplicate keys and unsorted lines.
+
 ### Privacy and reduction rules (never weaken without an ADR)
 
-- **Never collected:** Secrets, Events (core stores Events separately), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, and anything in `metrics.k8s.io`.
+- **Never collected:** Secrets, Events (core stores Events separately), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, and anything in `metrics.k8s.io` or its subgroups (`custom.metrics.k8s.io`, `external.metrics.k8s.io`). As defence in depth, a resource whose plural is `secrets` is never requested in any API group, and an object of kind `Secret` in any group is dropped during reduction.
 - **Helm releases (opt-in):** decoded in memory from release Secrets. Only manifest identities are kept; values and manifest bodies are dropped.
 - **ConfigMaps:** data is kept only for the allowlist below. Every other ConfigMap keeps its metadata plus `kubepulseRedactedKeys: [key names]`.
   - `kube-system/kube-proxy`
   - `kube-system/kubeadm-config`
   - `kube-system/coredns`
   - `kube-system/kubelet-config*`
-  - CNI configs: `calico-config`, `cilium-config`
-- **Env values:** literal `env[].value` anywhere in a pod spec or template becomes `"<redacted>"`. `valueFrom` references are kept.
+  - CNI configs: `calico-config` and `cilium-config`, only in the namespaces `kube-system`, `calico-system` and `cilium`. A ConfigMap with one of these names elsewhere is treated like any other, so a workload author can't get its data collected by choosing the name.
+- **Env values:** the literal `value` of every `env` list of `{name, value}` entries anywhere in an object becomes `"<redacted>"`. That covers pod specs, every pod template (including CronJob and CRD templates) and all three container lists, and also CRD shapes such as Tekton `steps[].env`. `valueFrom` references are kept.
 - **`metadata.managedFields`:** reduced to `[{manager, operation, apiVersion, time}]`, with `fieldsV1` dropped.
 - **`kubectl.kubernetes.io/last-applied-configuration`:** reduced to `{"apiVersion": …, "kind": …}`.
 
 The managedFields and last-applied reductions keep the API versions that clients used. The `api_removed` check needs them.
+
+**Known gap (open, Phase 1):** container `command` and `args` are not reduced, so a literal credential passed as a flag (`--password=…`) survives into a snapshot. Closing it means applying the NodeFacts flag-value redaction (§2) to `command` and `args` as well. That strengthens the rules, so it needs no ADR.
 
 ### Diff (`kubepulse diff A B`)
 
@@ -62,12 +68,14 @@ The managedFields and last-applied reductions keep the API versions that clients
  "changed": [{"key": "crd.projectcalico.org/BGPPeer//peer-with-route-reflectors", "patch": [{"op": "replace", "path": "/spec/peerSelector", "value": "…"}]}]}
 ```
 
-The object key is `group/kind/namespace/name`, with an empty group for core objects and an empty namespace for cluster-scoped ones. The API version is not part of the key, so `projectcalico.org/v3` and `crd.projectcalico.org/v1` objects with the same name collide on purpose.
+The object key is `group/kind/namespace/name`, with an empty group for core objects and an empty namespace for cluster-scoped ones. The API version is not part of the key, so one object read at two versions of the same group collides on purpose and is stored once.
+
+Objects in different groups never collide. In particular the Calico API server's `projectcalico.org/v3` view and the `crd.projectcalico.org/v1` CRD objects behind it get different keys, so a snapshot taken with the Calico API server installed can hold both. **Open (Phase 1, Calico adapter):** decide whether the adapter de-duplicates the two views or producers skip `projectcalico.org` when the CRD group is present. Record the decision here.
 
 ### Fixture form (KB fixtures)
 
 A fixture is a directory with:
-- `meta.yaml`: `description`, `current_version`, `target_version`
+- `meta.yaml`: `description`, `current_version`, `target_version`, and optionally `server_version` and `node_versions`. Versions are quoted strings, because YAML reads an unquoted `1.10` as the number 1.1. Readers reject unknown keys.
 - `objects.yaml`: multi-document objects
 - `nodefacts.yaml`: a list of §2 records
 - `expect.yaml` (§3.4)
@@ -76,6 +84,7 @@ A fixture is a directory with:
 
 ```json
 {
+  "format": "kubepulse-nodefacts/v1",
   "node": "worker-1",
   "source": "agent | kind-docker-exec | vm-ssh | fixture",
   "collected_at": "2026-12-11T10:00:00Z",
@@ -91,9 +100,10 @@ A fixture is a directory with:
 }
 ```
 
-- Unknown values are `null`.
-- Flag values that look like paths to keys or tokens are replaced by `"<redacted>"`.
-- The agent publishes this record as the `status` of a `NodeFacts` object (`docs/specs/crds.md`).
+- Unknown values are `null`. An empty list `[]` means known to be empty. If any static-pod manifest can't be parsed, `static_pods` is `null`, not a partial list, so the analyzer reports `missing_facts` and not a false negative.
+- Flag values that look like paths to keys or tokens are replaced by `"<redacted>"`. Flag names are always kept. The rule errs towards over-redaction: some harmless values (for example under `--requestheader-*-headers`) are redacted too.
+- On kind, every node reports the host's `boot_id`, because kind nodes are containers sharing one kernel. Upgrade-window detection from boot-id changes needs the VM tier.
+- The agent publishes this record as the `status` of a `NodeFacts` object (`docs/specs/crds.md`), without `node` and `format`: the object name gives the node and the object's `apiVersion` versions the shape. Readers that turn a `NodeFacts` object back into a record add both fields.
 
 ## 3. Knowledge-base entry (`kb/**.yaml`)
 

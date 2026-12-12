@@ -38,7 +38,8 @@ PROBE = textwrap.dedent(
     from kubepulse.snapshot.writer import write_snapshot
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        write_snapshot(tmp, [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "x"}}], source="kubectl")
+        namespace = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "x"}}
+        write_snapshot(tmp, [namespace], source="kubectl")
         assert load_snapshot(tmp).objects[0]["metadata"]["name"] == "x"
     print("ok")
     """

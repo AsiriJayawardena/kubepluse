@@ -29,10 +29,14 @@ describe('routes', () => {
     expect(document.title).toBe(`${heading} · KubePulse`);
   });
 
-  it('renders /__design in dev builds, with every notice kind in both themes', async () => {
+  // /__design is a lazy route. On a cold cache, transforming its chunk under a parallel test run
+  // can take several seconds, longer than findBy's 1 s default.
+  it('renders /__design in dev builds, with every notice kind in both themes', { timeout: 30_000 }, async () => {
     renderRoute('/__design');
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Design reference' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Design reference' }, { timeout: 20_000 }),
+    ).toBeInTheDocument();
     const dark = screen.getByRole('region', { name: 'Dark (g100)' });
     const light = screen.getByRole('region', { name: 'Light (g10)' });
     expect(dark).toHaveAttribute('data-kp-theme', 'dark');

@@ -10,8 +10,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from conftest import DATA_DIR, assert_no_canaries, sample_raw_objects
 from kubepulse.snapshot.writer import write_snapshot
+
+from conftest import DATA_DIR, assert_no_canaries, sample_raw_objects
 
 GOLDEN = DATA_DIR / "golden" / "sample-objects.jsonl"
 

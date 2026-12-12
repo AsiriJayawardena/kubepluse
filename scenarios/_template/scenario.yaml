@@ -1,0 +1,72 @@
+# Scenario template. Copy the directory to scenarios/S<N>-<slug>/ and fill this file in
+# BEFORE writing the scripts: ground truth comes before code (fault-scenario skill).
+# What each scenario reproduces is defined in docs/specs/scenarios.md.
+# `bash scenarios/run.sh scenarios/<dir> --check` validates the shape of this file.
+id: SX                                # S1..S13
+slug: SX-template
+name: "TODO: short name"
+summary: >-
+  TODO: what breaks, why, and which upgrade change it models.
+category: TODO                        # label_removed | api_removed | readiness | runtime | node_requirement | none ...
+detection_modes:
+  pre_change: false                   # true when a KB entry or readiness rule should fire
+  runtime: []                         # any of: step, cohort, baseline
+
+testbed:
+  tier: 1                             # ADR-0003
+  profile: default                    # testbed/profiles/<profile>.env
+  kind_version: v0.25.0
+  node_image: TODO (copy from the profile, with digest)
+  nodes: {control_plane: 1, workers: 2}
+  cni: {name: kindnet}
+
+versions:
+  current: "1.NN"
+  target: "1.NN+1"
+
+precondition:                         # what setup.sh builds, in order
+  - TODO
+
+fault:
+  method: fault-equivalent            # fault-equivalent | real-upgrade | not-injectable | none
+  action: "TODO: the exact command inject.sh runs"
+  script: inject.sh
+  equivalence:
+    claim: >-
+      TODO: why this state change is what the real upgrade does (or "n/a" for method none).
+    sources:                          # primary sources with a short verbatim quote; UNVERIFIED if none found
+      - url: https://example.invalid/TODO
+        quote: UNVERIFIED
+        retrieved: YYYY-MM-DD
+    not_reproduced:
+      - TODO: what the real upgrade does that the injection does not
+  real_upgrade_validation:
+    status: pending                   # pending | validated | failed | not-needed
+    tier: 2
+    recipe: testbed/vm/
+
+ground_truth:
+  pre_change:
+    expected_findings: []             # same shape as KB fixture expect.yaml (docs/specs/data-formats.md 3.4)
+    # - kb_id: k8s-1.NN-...
+    #   object: {apiVersion: ..., kind: ..., namespace: ..., name: ...}
+    #   field: spec....
+    #   min_severity: high
+  runtime:
+    impact:
+      metric: TODO                    # what verify.sh measures
+      within_s: 300                   # IMPACT_TIMEOUT_S
+      expected: true
+    expected_detections: []           # Phase 2: [{mode: step|cohort|baseline, aligned_with: ..., features: [...]}]
+
+control:
+  action: "TODO: a benign action of the same shape (same objects, same API calls)"
+  script: control.sh
+  expected:
+    impact: false
+
+references:
+  - TODO
+
+notes:
+  - TODO: deviations from reality (also listed in README.md)

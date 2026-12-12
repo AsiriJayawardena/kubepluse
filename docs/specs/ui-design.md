@@ -112,6 +112,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 ### Visual rules (every surface)
 
 - **No border on any side and no outline.** Carbon's low-contrast notifications draw a 3 px start-side stripe and a 1 px outline (through borders or pseudo-elements, depending on the version); both are removed. No accent bar of any kind replaces them.
+  - **The one exception, forced colours only:** under `@media (forced-colors: active)` (Windows High Contrast), notifications keep Carbon's `1px solid transparent` outline. The system drops backgrounds in that mode and paints the transparent outline in a system colour, so it is the only visible boundary. It has no effect in normal rendering, where the computed-style test still requires `outline-style: none`.
 - **Backgrounds:** info and success use `--kp-accent-subtle`. Warning, caution and error use `$layer-01`, or `$layer-02` when the surface already sits on a layer.
 - **Content:**
   - leading status icon, 20 px, in the status colour
@@ -171,7 +172,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 |---|---|
 | No borders or outlines on notification surfaces | A Playwright test reads computed styles for every surface × kind × theme. Border widths on all four sides of the element and of its `::before` and `::after` are 0 px, and `outline-style` is `none` |
 | Contrast | A unit test computes WCAG contrast for every `--kp-*` token and palette slot against `$background`, `$layer-01` and `--kp-accent-subtle` where it is used |
-| Carbon notifications used only in wrappers | ESLint `no-restricted-imports` blocks `InlineNotification`, `ToastNotification`, `ActionableNotification` and `Callout` outside `ui/src/components/feedback/` |
+| Carbon notifications used only in wrappers | ESLint `no-restricted-imports` blocks `InlineNotification`, `ToastNotification`, `ActionableNotification` and `Callout` outside `ui/src/components/feedback/`, plus `StaticNotification` (Carbon's deprecated alias for `Callout`), `NotificationActionButton`, `NotificationButton`, and any deep `@carbon/react/*` import that could reach them |
 | No stray colours | Stylelint blocks hex colours and `!important` outside `ui/src/theme/`, and blocks `border-left`, `border-inline-start` and `border-top` with a colour value in component styles |
 | No IBM branding | A test asserts that the rendered header text is exactly "KubePulse" |
 | Visual regressions | Playwright screenshots of every route, dark and light, against the mocked API; reviewed on change |

@@ -102,7 +102,9 @@ def sample_raw_objects() -> list[dict[str, Any]]:
                     {
                         "apiVersion": "v1",
                         "kind": "Pod",
-                        "spec": {"containers": [{"name": "web", "env": [{"name": "X", "value": CANARIES[9]}]}]},
+                        "spec": {
+                            "containers": [{"name": "web", "env": [{"name": "X", "value": CANARIES[9]}]}]
+                        },
                     }
                 ),
                 "team": "shop",
@@ -110,18 +112,25 @@ def sample_raw_objects() -> list[dict[str, Any]]:
         },
         "spec": {
             "nodeName": "worker-1",
-            "initContainers": [{"name": "init", "image": "busybox", "env": [{"name": "I", "value": CANARIES[5]}]}],
+            "initContainers": [
+                {"name": "init", "image": "busybox", "env": [{"name": "I", "value": CANARIES[5]}]}
+            ],
             "containers": [
                 {
                     "name": "web",
                     "image": "nginx:1.27",
                     "env": [
                         {"name": "PLAIN", "value": CANARIES[2]},
-                        {"name": "FROM_SECRET", "valueFrom": {"secretKeyRef": {"name": "db", "key": "password"}}},
+                        {
+                            "name": "FROM_SECRET",
+                            "valueFrom": {"secretKeyRef": {"name": "db", "key": "password"}},
+                        },
                     ],
                 }
             ],
-            "ephemeralContainers": [{"name": "debug", "image": "busybox", "env": [{"name": "E", "value": CANARIES[6]}]}],
+            "ephemeralContainers": [
+                {"name": "debug", "image": "busybox", "env": [{"name": "E", "value": CANARIES[6]}]}
+            ],
         },
     }
     cronjob = {
@@ -136,7 +145,11 @@ def sample_raw_objects() -> list[dict[str, Any]]:
                         "spec": {
                             "restartPolicy": "Never",
                             "containers": [
-                                {"name": "report", "image": "report:1", "env": [{"name": "K", "value": CANARIES[3]}]}
+                                {
+                                    "name": "report",
+                                    "image": "report:1",
+                                    "env": [{"name": "K", "value": CANARIES[3]}],
+                                }
                             ],
                         }
                     }
@@ -150,7 +163,11 @@ def sample_raw_objects() -> list[dict[str, Any]]:
         "metadata": {"name": "canary", "namespace": "shop"},
         "spec": {
             "template": {
-                "spec": {"containers": [{"name": "app", "image": "app:2", "env": [{"name": "C", "value": CANARIES[4]}]}]}
+                "spec": {
+                    "containers": [
+                        {"name": "app", "image": "app:2", "env": [{"name": "C", "value": CANARIES[4]}]}
+                    ]
+                }
             }
         },
     }

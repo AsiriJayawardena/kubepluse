@@ -12,8 +12,12 @@ The contract is `docs/specs/agent-protocol.md`, with formats in `docs/specs/crds
 ```
 agent/
   cmd/kubepulse-agent/main.go     flags/env → config; start sub-systems; signal handling
-  cmd/kubepulse-canary/main.go    /ok, /large, /peers (PUT), /metrics; peer, DNS and large-payload probing
-  internal/config/               env + flags (NODE_NAME, POD_NAMESPACE from the downward API)
+  cmd/kubepulse-canary/main.go    flags/env → canary server; signal handling
+  internal/canary/               /ok, /large, PUT /peers (source-IP or token rule), /metrics; peer, DNS and large-payload probing
+  internal/config/               env + flags (NODE_NAME, POD_NAMESPACE from the downward API; names and bounds in the spec's "Process configuration")
+  internal/health/               liveness (/healthz) and readiness (/readyz) handlers shared by both binaries
+  internal/httpserv/             hardened http.Server (timeouts, header limits, graceful shutdown)
+  internal/version/              version and commit set by -ldflags, exported as *_build_info
   internal/heartbeat/            Lease kubepulse-agent-<node>
   internal/facts/                NodeFacts collectors
   internal/report/               NodeReport status writer (server-side apply, field manager "kubepulse-agent")
@@ -21,7 +25,7 @@ agent/
   internal/peers/                canary pod informer (local vs remote), PUT /peers to the local canary
   internal/logtpl/               tailer, masker, Drain, persistence, counters
   internal/window/               upgrade-window state machine
-  internal/metrics/              Prometheus registry (names exactly as in the spec)
+  internal/metrics/              stdlib text exposition; Spec() must equal the spec's Metrics table (spec_test.go enforces it)
   internal/kube/                 client-go setup, rate limits, retries
 ```
 

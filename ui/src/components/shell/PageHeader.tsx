@@ -16,11 +16,12 @@ export function PageHeader({ title, description, actions }: PageHeaderProps) {
     document.title = `${title} · KubePulse`;
   }, [title]);
 
+  // A div, not <header>: the UI shell Header is the page's only banner landmark.
   return (
-    <header className="kp-page__header">
+    <div className="kp-page__header">
       <h1 className="kp-page__title">{title}</h1>
       {description ? <p className="kp-page__description">{description}</p> : null}
       {actions}
-    </header>
+    </div>
   );
 }

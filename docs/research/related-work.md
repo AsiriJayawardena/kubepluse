@@ -18,6 +18,17 @@ Rules are in the `related-work-check` skill. "Verified" means a source was opene
 | KEP-2067 | Upstream design | Rename the kubeadm `master` label and taint to `control-plane` | github.com/kubernetes/enhancements (keps/sig-cluster-lifecycle/kubeadm/2067-rename-master-label-taint) | KB source | n/a |
 | Kubernetes failure stories | Curated list | Public Kubernetes incident reports, including the Reddit outage | codeberg.org/hjacobs/kubernetes-failure-stories | Held-out incident study source | n/a |
 
+## Verified (sources opened 2026-12-12)
+
+Each row gives the URL, where in the source the quote sits, and a verbatim quote of under 25 words.
+
+| Name | Type | What it does | Evidence | Overlap with KubePulse | Difference |
+|---|---|---|---|---|---|
+| ctest: Sun et al., "Testing Configuration Changes in Context to Prevent Production Failures" (OSDI '20) | Paper | Connects production configuration values to existing software tests ("ctests") so a configuration change is tested against the code it affects; generated from tests in five cloud systems | usenix.org/conference/osdi20/presentation/sun, abstract ¶2 s1: "We present ctests, a new type of tests for detecting failure-inducing configuration changes to prevent production failures." | RQ1 prior art (configuration-change risk before deployment) | Tests application configuration through unit tests of the system's own code. KubePulse analyses cluster-object configuration against version changes, with no test suite |
+| Sieve: Sun et al., "Automatic Reliability Testing For Cluster Management Controllers" (OSDI '22) | Paper and tool | Perturbs a controller's view of cluster state and compares state evolution with and without perturbation to find safety and liveness bugs in Kubernetes controllers and operators | usenix.org/conference/osdi22/presentation/sun, abstract ¶2 s1: "We present Sieve, the first automatic reliability-testing tool for cluster-management controllers." | Low to medium (Kubernetes reliability; testing technique) | Finds bugs in controller code during development. KubePulse predicts and detects upgrade breakage in a running cluster's configuration |
+| Chronos: Ansari et al., "Chronos: Learning the Language of Time Series" | Model and paper (arXiv 2403.07815, read v3 of 4 Nov 2024; no venue shown on the page) | Pretrained probabilistic forecasting: scales and quantizes values into tokens and trains T5-family language models on them | arxiv.org/abs/2403.07815v3, abstract s1: "We introduce Chronos, a simple yet effective framework for pretrained probabilistic time series models." | Optional RQ2 detector (forecast-residual anomaly scoring) | n/a (component, not a competing system) |
+| ITBench: Jha et al., "ITBench: Evaluating AI Agents across Diverse Real-World IT Automation Tasks" | Framework and paper (arXiv 2502.05352, read v1 of 7 Feb 2025; no venue shown on the page) | Benchmarking framework for AI agents on SRE, CISO and FinOps tasks, with 94 initial real-world scenarios | arxiv.org/abs/2502.05352v1, abstract s3: "ITBench includes an initial set of 94 real-world scenarios, which can be easily extended by community contributions." | RQ3/RQ4 evaluation design (agent benchmarks on injected faults) | General IT automation, not upgrade risk. KubePulse validates fixes by re-injecting the scenario's fault |
+
 ## UNVERIFIED (from memory; open before citing)
 
 - **API scanners:** Pluto (FairwindsOps), kubent (kube-no-trouble), kubepug. Open each README and confirm its flags and scope.
@@ -25,12 +36,10 @@ Rules are in the `related-work-check` skill. "Verified" means a source was opene
 - **Commercial AIOps:** Datadog Watchdog, Dynatrace Davis, Komodor, Causely.
 - Netdata on-node machine-learning anomaly detection.
 - Zhang et al., "Understanding and Detecting Software Upgrade Failures in Distributed Systems", SOSP 2021.
-- Sun et al., "Testing Configuration Changes in Context to Prevent Production Failures", OSDI 2020.
 - Chen et al., "Understanding and Discovering Software Configuration Dependencies in Cloud and Datacenter Systems", ESEC/FSE 2020.
-- Sieve (OSDI 2022) and Acto (SOSP 2023): reliability testing of Kubernetes controllers and operators.
+- Acto (SOSP 2023): reliability testing of Kubernetes operators.
 - Automated canary analysis (Kayenta) and FUNNEL (assessing software changes).
-- ITBench (IBM): a benchmark for IT-automation agents.
-- Log analysis: Drain, DeepLog, LogBERT, LogHub. Time-series models: Chronos.
+- Log analysis: Drain, DeepLog, LogBERT, LogHub.
 
 ## Search log
 

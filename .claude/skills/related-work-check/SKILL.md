@@ -66,16 +66,16 @@ The living document is `docs/research/related-work.md`, with its "Verified" tabl
 - **Commercial AIOps:** Datadog Watchdog, Dynatrace Davis, Komodor, Causely. Also Netdata machine-learning anomaly detection.
 - **Systems papers:**
   - Zhang et al., software upgrade failures in distributed systems (SOSP 2021)
-  - Sun et al., testing configuration changes in context (OSDI 2020)
   - Chen et al., configuration dependencies (ESEC/FSE 2020)
-  - Sieve (OSDI 2022) and Acto (SOSP 2023)
+  - Acto (SOSP 2023)
   - Kayenta and FUNNEL
-  - ITBench
 - **LLM incident papers:**
   - Ahmed et al., LLMs for root cause and mitigation of cloud incidents (ICSE 2023)
   - Chen et al., RCACopilot (EuroSys 2024)
   - newer LLM-agent operations benchmarks found by search
-- **Logs and time series:** Drain (ICWS 2017), DeepLog, LogBERT, LogHub, the Chronos paper.
+- **Logs:** Drain (ICWS 2017), DeepLog, LogBERT, LogHub.
+
+Verified on 2026-12-12 and moved to the table: ctest (OSDI 2020), Sieve (OSDI 2022), Chronos (arXiv v3) and ITBench (arXiv v1).
 
 ## BibTeX rules (`paper/refs.bib`)
 

@@ -16,7 +16,7 @@ Contracts: `docs/specs/api.md`, `docs/specs/crds.md`, `docs/specs/config.md`, `d
 
 ## Leader election
 
-- Use a `coordination.k8s.io/v1` Lease, `kubepulse-core-leader`, in the release namespace.
+- Use a `coordination.k8s.io/v1` Lease, `kubepulse-core-leader`, in core's own namespace (`kubepulse-system`). Read the namespace from `POD_NAMESPACE` (downward API); never assume it. It is not the Helm release namespace: the release record lives in an existing namespace such as `default` (`charts/kubepulse/README.md`), and the chart's RBAC grants Lease access only in `kubepulse-system`.
 - Acquire and renew with optimistic concurrency (`resourceVersion`). Lease duration 15 s, renew deadline 10 s, retry period 2 s.
 - Use the Python client's leader-election module if your pinned version supports Lease locks; otherwise implement it yourself in about 100 lines, with tests.
 - On losing the Lease: cancel controller tasks within 2 s and stay serving reads.

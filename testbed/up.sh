@@ -62,32 +62,6 @@ cluster_kubeconfig --refresh >/dev/null
 # ------------------------------------------------------------------ CNI
 operator_manifest_sha=""
 
-# calico_operator_manifest VERSION: print the path of a verified tigera-operator.yaml.
-calico_operator_manifest() {
-  local v="$1" dir f got want sums
-  dir="$KP_ROOT/.cache/calico/$v"
-  f="$dir/tigera-operator.yaml"
-  sums="$KP_ROOT/testbed/assets/calico/checksums.sha256"
-  want="$(awk -v n="tigera-operator-$v.yaml" '$2 == n {print $1; exit}' "$sums" 2>/dev/null)" || want=""
-  if [ ! -s "$f" ]; then
-    mkdir -p "$dir"
-    log "downloading tigera-operator.yaml for Calico $v"
-    kp_curl -o "$f.part" "https://raw.githubusercontent.com/projectcalico/calico/$v/manifests/tigera-operator.yaml" ||
-      { rm -f "$f.part"; die "download of tigera-operator.yaml ($v) failed"; }
-    mv -f "$f.part" "$f"
-  fi
-  got="$(kp_sha256 "$f")"
-  if [ -n "$want" ]; then
-    [ "$got" = "$want" ] || { rm -f "$f"; die "tigera-operator.yaml ($v) checksum mismatch: want $want, got $got"; }
-  elif [ "${KP_ALLOW_UNPINNED:-0}" = 1 ]; then
-    warn "tigera-operator.yaml ($v) is not pinned (sha256 $got); add '$got  tigera-operator-$v.yaml' to testbed/assets/calico/checksums.sha256"
-  else
-    die "no pinned checksum for tigera-operator-$v.yaml in testbed/assets/calico/checksums.sha256 (sha256 $got). Add it after checking, or rerun with KP_ALLOW_UNPINNED=1."
-  fi
-  operator_manifest_sha="$got"
-  printf '%s\n' "$f"
-}
-
 calico_available() {
   local s
   s="$(kc get tigerastatus calico -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" || return 1

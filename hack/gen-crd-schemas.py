@@ -39,7 +39,7 @@ from typing import Any
 try:
     import yaml
 except ImportError:  # pragma: no cover - environment check
-    sys.exit("gen-crd-schemas: PyYAML is required (pip install pyyaml==6.0.2)")
+    sys.exit("gen-crd-schemas: PyYAML is required (pip install pyyaml==6.0.3)")
 
 ROOT = Path(__file__).resolve().parent.parent
 CHART = ROOT / "charts" / "kubepulse"

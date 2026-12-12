@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from conftest import node
 from kubepulse import __version__
 from kubepulse.cli import main
 from kubepulse.snapshot.writer import write_snapshot
+
+from conftest import node
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -87,7 +88,9 @@ def test_stubs_exit_2_with_phase(argv: list[str], phase: int, capsys: pytest.Cap
     assert f"not implemented until Phase {phase}" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [[], ["bogus"], ["version", "--extra"], ["snapshot"], ["snapshot", "validate"]])
+@pytest.mark.parametrize(
+    "argv", [[], ["bogus"], ["version", "--extra"], ["snapshot"], ["snapshot", "validate"]]
+)
 def test_usage_errors_exit_2(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as excinfo:
         main(argv)

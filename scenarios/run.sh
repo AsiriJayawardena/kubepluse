@@ -105,6 +105,9 @@ if [ "$CHECK_ONLY" = true ]; then
   log "$SLUG: scenario directory meets the contract (no cluster touched)"
   exit 0
 fi
+case "$SLUG" in
+  _*) die "$SLUG is a template; copy it to scenarios/S<N>-<slug>/ first" ;;
+esac
 
 # ------------------------------------------------------------------ load
 # shellcheck source=/dev/null
@@ -154,13 +157,16 @@ RESULT_WRITTEN=false
 STEPS_PID=""
 
 write_result() {
-  local pass=false json
+  local pass=false json t_inject=t_inject:=null t_impact=t_impact:=null final_state=final_state:=null
   if [ "$FATAL" = false ] && [ "$IMPACT_OBSERVED" = "$IMPACT_EXPECTED" ]; then pass=true; fi
+  [ -z "$T_INJECT" ] || t_inject="t_inject=$T_INJECT"
+  [ -z "$T_IMPACT" ] || t_impact="t_impact=$T_IMPACT"
+  [ -z "$FINAL_STATE" ] || final_state="final_state=$FINAL_STATE"
   json="$(kp_py "$KP_JSON_PY" object --pretty \
     "scenario=$SCENARIO_ID" "slug=$SLUG" "mode=$MODE" "run_id=$RUN_ID" \
     "impact_observed:=$IMPACT_OBSERVED" "impact_expected:=$IMPACT_EXPECTED" "pass:=$pass" \
-    "t_inject=$T_INJECT" "t_impact=$T_IMPACT" "impact_latency_s:=${IMPACT_LATENCY_S:-null}" \
-    "impact_timeout_s:=$IMPACT_TIMEOUT_S" "final_state=$FINAL_STATE" "probes:=$PROBES" \
+    "$t_inject" "$t_impact" "impact_latency_s:=${IMPACT_LATENCY_S:-null}" \
+    "impact_timeout_s:=$IMPACT_TIMEOUT_S" "$final_state" "probes:=$PROBES" \
     "prechange:=$PRECHANGE" "errors:=[$ERRORS]" "fresh_cluster:=$FRESH" \
     "reportable:=$([ "$FRESH" = true ] && echo true || echo false)" \
     "cluster_kept:=$KEEP" "written_at=$(utc_now)")" || json=""

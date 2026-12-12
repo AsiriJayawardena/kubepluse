@@ -374,6 +374,7 @@ class NodeProbe:
         return dict(config) if isinstance(config, Mapping) else None
 
     def static_pods(self) -> tuple[StaticPodFacts, ...] | None:
+        """Static pods; () if there are none; None (unknown) if any manifest could not be read."""
         names = self.list_dir(STATIC_POD_DIR)
         if names is None:
             return None
@@ -384,8 +385,9 @@ class NodeProbe:
             text = self.read(f"{STATIC_POD_DIR}/{name}")
             pod = parse_static_pod(_load_yaml(text)) if text is not None else None
             if pod is None:
-                self.notes.append(f"static pod {name} not parsed")
-                continue
+                # A partial list would hide flags from flag_removed; report the facts as unknown.
+                self.notes.append(f"static pod {name} not parsed (needs PyYAML); static_pods unknown")
+                return None
             pods.append(pod)
         return tuple(sorted(pods, key=lambda p: (p.component or "", p.image or "")))
 
@@ -458,14 +460,20 @@ def collect_nodefacts(
 # ---------------------------------------------------------------- orchestration
 
 
-def take_snapshot(options: Options, runner: Runner = subprocess_runner) -> dict[str, Any]:
-    """Collect, reduce and write a snapshot. Returns meta.json. Raises CollectionError, FileExistsError."""
+def take_snapshot(
+    options: Options, runner: Runner = subprocess_runner, clock: Callable[[], str] = formats.utc_now
+) -> dict[str, Any]:
+    """Collect, reduce and write a snapshot. Returns meta.json. Raises CollectionError, FileExistsError.
+
+    `clock` gives `collected_at`. NodeFacts records carry it (data-formats §2) and the snapshot id
+    hashes nodefacts.jsonl, so two snapshots with node facts taken at different times differ in id.
+    """
     if options.kind_cluster is not None and not _KIND_CLUSTER_NAME.match(options.kind_cluster):
         raise CollectionError(f"invalid kind cluster name {options.kind_cluster!r}")
     if (options.out / formats.META_FILE).exists() or (options.out / formats.OBJECTS_FILE).exists():
         raise FileExistsError(f"{options.out} already contains a snapshot")
     tools = Tools(options, runner)
-    collected_at = formats.utc_now()
+    collected_at = clock()
     version = server_version(tools)
     resources, warnings = discover(tools)
     collected = collect_objects(tools, resources)
@@ -515,7 +523,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return args
 
 
-def main(argv: Sequence[str] | None = None, runner: Runner = subprocess_runner) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    runner: Runner = subprocess_runner,
+    clock: Callable[[], str] = formats.utc_now,
+) -> int:
     args = parse_args(argv)
     options = Options(
         context=args.context,
@@ -527,7 +539,7 @@ def main(argv: Sequence[str] | None = None, runner: Runner = subprocess_runner) 
         request_timeout_s=args.request_timeout,
     )
     try:
-        meta = take_snapshot(options, runner)
+        meta = take_snapshot(options, runner, clock)
     except FileExistsError as exc:
         print(f"snapshot.py: {exc}", file=sys.stderr)  # noqa: T201
         return EXIT_USAGE
