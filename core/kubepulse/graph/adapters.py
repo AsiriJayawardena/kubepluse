@@ -1,14 +1,14 @@
-"""Adapter registry: which fields of which kinds select nodes, in which selector language, and how critical.
+"""Adapter registry: which fields of which kinds select nodes, in which selector language, how critical.
 
 Each adapter declares its API groups (served and stored), kind, criticality and an extractor that
 returns `FieldSelection`s (field path, parsed selector). A field that cannot be parsed yields a
 `SelectorError`, which the graph records as an `unparsed_selector` error.
 
-| Adapter | Fields | Criticality |
-|---|---|---|
-| Calico BGPPeer | `spec.nodeSelector` (absent: `spec.node`, else all nodes), `spec.peerSelector` | network-control-plane |
-| Calico IPPool | `spec.nodeSelector` (absent: `all()`) | network-control-plane |
-| Core workloads | pod spec `nodeSelector`, required node affinity; tolerations | workload (elevated in kube-system) |
+- Calico BGPPeer (network-control-plane): `spec.nodeSelector` (absent: `spec.node`, else all
+  nodes) and `spec.peerSelector`.
+- Calico IPPool (network-control-plane): `spec.nodeSelector` (absent: `all()`).
+- Core workloads (workload; severity rules elevate kube-system): pod spec `nodeSelector` and
+  required node affinity; tolerations feed `schedulable_on`.
 
 Calico semantics: the BGPPeer and IPPool field docs in the Calico CRDs (`crd.projectcalico.org/v1`,
 `libcalico-go/lib/apis/v3/bgppeer.go` and `ippool.go`): "If this is not set, and no nodeSelector is
@@ -105,14 +105,18 @@ def _bgppeer(obj: Mapping[str, Any]) -> list[FieldSelection]:
     if isinstance(node_selector, str) and node_selector.strip():
         out.append(_calico_field("spec.nodeSelector", node_selector))
     elif isinstance(spec.get("node"), str) and spec["node"]:
-        out.append(FieldSelection("spec.node", "node-name", "nodes", spec["node"], NameSelection(spec["node"])))
+        out.append(
+            FieldSelection("spec.node", "node-name", "nodes", spec["node"], NameSelection(spec["node"]))
+        )
     else:
         out.append(_calico_field("spec.nodeSelector", "all()"))
     peer_selector = spec.get("peerSelector")
     if isinstance(peer_selector, str) and peer_selector.strip():
         out.append(_calico_field("spec.peerSelector", peer_selector))
     elif peer_selector is not None and not isinstance(peer_selector, str):
-        out.append(FieldSelection("spec.peerSelector", "calico", "nodes", peer_selector, None, "not a string"))
+        out.append(
+            FieldSelection("spec.peerSelector", "calico", "nodes", peer_selector, None, "not a string")
+        )
     return out
 
 
@@ -159,7 +163,9 @@ def _workload_extractor(path: str) -> Extractor:
             field = f"{path}.nodeSelector"
             try:
                 out.append(
-                    FieldSelection(field, "kubernetes-map", "nodes", raw_selector, label_selector_from_map(raw_selector))
+                    FieldSelection(
+                        field, "kubernetes-map", "nodes", raw_selector, label_selector_from_map(raw_selector)
+                    )
                 )
             except SelectorError as exc:
                 out.append(FieldSelection(field, "kubernetes-map", "nodes", raw_selector, None, str(exc)))
@@ -169,11 +175,17 @@ def _workload_extractor(path: str) -> Extractor:
             try:
                 out.append(
                     FieldSelection(
-                        field, "kubernetes-node-affinity", "nodes", required, node_affinity_from_dict(required)
+                        field,
+                        "kubernetes-node-affinity",
+                        "nodes",
+                        required,
+                        node_affinity_from_dict(required),
                     )
                 )
             except SelectorError as exc:
-                out.append(FieldSelection(field, "kubernetes-node-affinity", "nodes", required, None, str(exc)))
+                out.append(
+                    FieldSelection(field, "kubernetes-node-affinity", "nodes", required, None, str(exc))
+                )
         return out
 
     return extract
@@ -188,7 +200,9 @@ def _build_registry() -> dict[tuple[str, str], Adapter]:
         adapters.append(Adapter("calico-bgppeer", (group,), "BGPPeer", "network-control-plane", _bgppeer))
         adapters.append(Adapter("calico-ippool", (group,), "IPPool", "network-control-plane", _ippool))
     for (group, kind), path in POD_SPEC_PATHS.items():
-        adapters.append(Adapter(f"workload-{kind.lower()}", (group,), kind, "workload", _workload_extractor(path), path))
+        adapters.append(
+            Adapter(f"workload-{kind.lower()}", (group,), kind, "workload", _workload_extractor(path), path)
+        )
     return {(group, a.kind): a for a in adapters for group in a.groups}
 
 

@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.25-kube-apiserver-runtimeclass-node-v1beta1-removed
+  object:
+    apiVersion: node.k8s.io/v1
+    kind: RuntimeClass
+    name: gvisor
+  min_severity: medium

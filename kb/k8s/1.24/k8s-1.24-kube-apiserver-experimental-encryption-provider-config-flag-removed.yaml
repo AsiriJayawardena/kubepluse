@@ -1,0 +1,26 @@
+id: k8s-1.24-kube-apiserver-experimental-encryption-provider-config-flag-removed
+title: kube-apiserver 1.24 removes the --experimental-encryption-provider-config flag
+component: kube-apiserver
+change_type: flag_removed
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --experimental-encryption-provider-config
+message: The kube-apiserver on {node} runs with --experimental-encryption-provider-config, which is removed in Kubernetes {version}.
+remediation_hint: Remove --experimental-encryption-provider-config from the kube-apiserver static Pod manifest and from any installer configuration that generates it (for kubeadm, the ClusterConfiguration in kube-system/kubeadm-config) (use --encryption-provider-config instead) before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: API server's deprecated `--experimental-encryption-provider-config` flag is now removed. Adapt your machinery to use the `--encryption-provider-config` flag that is available since v1.13.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kube-apiserver-experimental-encryption-provider-config-flag-removed/positive
+  negative: fixtures/k8s-1.24-kube-apiserver-experimental-encryption-provider-config-flag-removed/negative
+notes: 'Other (Cleanup) section, PR #108423. The fixture value is ''<redacted>'' because node facts redact flag values that look like paths to key material (§2). Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The fixture expects the finding on the Node whose facts carry the flag; §3.4 does not yet say which object a flag_removed finding names (open question).'

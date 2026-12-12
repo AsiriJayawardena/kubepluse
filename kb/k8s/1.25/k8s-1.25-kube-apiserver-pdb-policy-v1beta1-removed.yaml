@@ -1,0 +1,32 @@
+id: k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed
+title: kube-apiserver 1.25 stops serving policy/v1beta1 PodDisruptionBudget
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: policy
+    version: v1beta1
+    kind: PodDisruptionBudget
+    replacement: policy/v1
+message: '{object} was applied or updated through policy/v1beta1 PodDisruptionBudget, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through policy/v1.'
+remediation_hint: Migrate manifests and API clients to policy/v1 (available since v1.21). An empty spec.selector ({}) written to policy/v1 selects all pods in the namespace, whereas in policy/v1beta1 it selected none; check manifests that rely on the old meaning.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#poddisruptionbudget-v125
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The policy/v1beta1 API version of PodDisruptionBudget is no longer served as of v1.25.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: Deprecated beta APIs scheduled for removal in 1.25 are no longer served.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed/positive
+  negative: fixtures/k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed/negative
+notes: The empty-selector semantic change is reported in the hint only; a separate default_changed entry is a candidate (open question). Pluto versions.yaml agrees (removed-in v1.25.0, replacement policy/v1).

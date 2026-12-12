@@ -1,0 +1,32 @@
+id: k8s-1.25-kube-apiserver-runtimeclass-node-v1beta1-removed
+title: kube-apiserver 1.25 stops serving node.k8s.io/v1beta1 RuntimeClass
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: node.k8s.io
+    version: v1beta1
+    kind: RuntimeClass
+    replacement: node.k8s.io/v1
+message: '{object} was applied or updated through node.k8s.io/v1beta1 RuntimeClass, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through node.k8s.io/v1.'
+remediation_hint: Migrate manifests and API clients to node.k8s.io/v1 (available since v1.20). The migration guide lists no notable changes for this kind.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#runtimeclass-v125
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: RuntimeClass in the node.k8s.io/v1beta1 API version is no longer served as of v1.25.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: Deprecated beta APIs scheduled for removal in 1.25 are no longer served.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kube-apiserver-runtimeclass-node-v1beta1-removed/positive
+  negative: fixtures/k8s-1.25-kube-apiserver-runtimeclass-node-v1beta1-removed/negative
+notes: Pluto versions.yaml agrees (removed-in v1.25.0, replacement node.k8s.io/v1).

@@ -1,0 +1,7 @@
+description: DaemonSet tolerates only node-role.kubernetes.io/master:NoSchedule, so it runs on the control-plane node today and loses it when kubeadm 1.24 adds the control-plane taint (scenario S11).
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"
+node_versions:
+  cp-1: "v1.23.17"
+  worker-1: "v1.23.17"

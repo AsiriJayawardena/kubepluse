@@ -35,7 +35,7 @@ def load_documents(path: Path) -> list[Any]:
     """All non-empty documents of a YAML file."""
     try:
         with path.open(encoding="utf-8") as stream:
-            return [doc for doc in yaml.load_all(stream, Loader=_loader()) if doc is not None]  # noqa: S506 - SafeLoader subclass
+            return [doc for doc in yaml.load_all(stream, Loader=_loader()) if doc is not None]
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise YamlError(f"{path.name}: cannot read YAML ({exc.__class__.__name__}: {exc})") from exc
 

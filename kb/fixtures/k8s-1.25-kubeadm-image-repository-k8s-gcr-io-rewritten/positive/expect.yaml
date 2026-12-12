@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kubeadm-image-repository-k8s-gcr-io-rewritten
+  object:
+    apiVersion: v1
+    kind: ConfigMap
+    namespace: kube-system
+    name: kubeadm-config
+  min_severity: medium

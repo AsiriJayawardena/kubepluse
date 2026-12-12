@@ -35,7 +35,9 @@ ALL_KINDS: Final = frozenset(
     }
 )
 
-MESSAGE_PLACEHOLDERS: Final = frozenset({"object", "node", "value", "version", "label_key", "taint", "detail"})
+MESSAGE_PLACEHOLDERS: Final = frozenset(
+    {"object", "node", "value", "version", "label_key", "taint", "detail"}
+)
 
 
 def severity_rank(severity: str) -> int:

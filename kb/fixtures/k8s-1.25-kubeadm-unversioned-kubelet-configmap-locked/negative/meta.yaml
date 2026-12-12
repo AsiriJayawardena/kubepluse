@@ -1,0 +1,4 @@
+description: kubeadm-config without the feature-gate override.
+current_version: "1.24"
+target_version: "1.25"
+server_version: "v1.24.17"

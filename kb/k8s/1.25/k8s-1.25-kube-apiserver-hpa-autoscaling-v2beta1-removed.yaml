@@ -1,0 +1,32 @@
+id: k8s-1.25-kube-apiserver-hpa-autoscaling-v2beta1-removed
+title: kube-apiserver 1.25 stops serving autoscaling/v2beta1 HorizontalPodAutoscaler
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: autoscaling
+    version: v2beta1
+    kind: HorizontalPodAutoscaler
+    replacement: autoscaling/v2
+message: '{object} was applied or updated through autoscaling/v2beta1 HorizontalPodAutoscaler, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through autoscaling/v2.'
+remediation_hint: 'Migrate manifests and API clients to autoscaling/v2 (available since v1.23). targetAverageUtilization becomes target.averageUtilization with target.type: Utilization.'
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#horizontalpodautoscaler-v125
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The autoscaling/v2beta1 API version of HorizontalPodAutoscaler is no longer served as of v1.25.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: Deprecated beta APIs scheduled for removal in 1.25 are no longer served.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kube-apiserver-hpa-autoscaling-v2beta1-removed/positive
+  negative: fixtures/k8s-1.25-kube-apiserver-hpa-autoscaling-v2beta1-removed/negative
+notes: Pluto versions.yaml agrees (removed-in v1.25.0, replacement autoscaling/v2).

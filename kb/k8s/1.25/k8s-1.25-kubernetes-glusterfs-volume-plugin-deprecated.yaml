@@ -1,0 +1,35 @@
+id: k8s-1.25-kubernetes-glusterfs-volume-plugin-deprecated
+title: Kubernetes 1.25 deprecates the in-tree GlusterFS volume plugin
+component: kubernetes
+change_type: deprecation_warning
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.glusterfs
+message: '{object} uses the in-tree GlusterFS volume plugin (spec.glusterfs), which is deprecated in Kubernetes {version}.'
+remediation_hint: Plan a move to a maintained storage provider; the 1.25 removals blog notes that the GlusterFS CSI driver was not maintained.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: GlusterFS provisioner (`kubernetes.io/glusterfs`) has been deprecated in this release.
+- url: https://kubernetes.io/blog/2022/08/04/upcoming-changes-in-kubernetes-1-25/
+  kind: blog
+  retrieved: "2026-12-12"
+  quote: GlusterFS will be deprecated in v1.25.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: "2026-12-12"
+  quote: Glusterfs *GlusterfsPersistentVolumeSource `json:"glusterfs,omitempty" protobuf:"bytes,4,opt,name=glusterfs"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kubernetes-glusterfs-volume-plugin-deprecated/positive
+  negative: fixtures/k8s-1.25-kubernetes-glusterfs-volume-plugin-deprecated/negative
+notes: 'Deprecation only: field_removed is the matcher with change_type deprecation_warning and severity low. PR #111485. Inline pod glusterfs volumes are not covered (one path per entry).'

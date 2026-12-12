@@ -1,0 +1,4 @@
+description: LoadBalancer Service pinning its address with spec.loadBalancerIP.
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"

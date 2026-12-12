@@ -2,13 +2,12 @@
 
 Vertices are the snapshot's objects and Nodes. Computed edges:
 
-| Edge | Meaning |
-|---|---|
-| `selects(obj -> node)` | an adapter field (path, selector text) matches the node |
-| `schedulable_on(workload -> node)` | placement (nodeSelector AND required affinity) holds and every NoSchedule/NoExecute taint is tolerated (DaemonSet default tolerations included) |
-| `owns(owner -> obj)` | ownerReferences |
-| `runs_on(pod -> node)` | `spec.nodeName` |
-| `backs(service -> pod)` | Service `spec.selector` over Pods in its namespace |
+- `selects(obj -> node)`: an adapter field (path, selector text) matches the node.
+- `schedulable_on(workload -> node)`: placement (nodeSelector AND required affinity) holds and every
+  NoSchedule/NoExecute taint is tolerated (DaemonSet default tolerations included).
+- `owns(owner -> obj)`: ownerReferences.
+- `runs_on(pod -> node)`: `spec.nodeName`.
+- `backs(service -> pod)`: Service `spec.selector` over Pods in its namespace.
 
 Plus an index from label key to the selector fields that reference it. Calico objects are
 de-duplicated by (kind, namespace, name), keeping the `crd.projectcalico.org` object
@@ -39,6 +38,7 @@ from kubepulse.graph.model import GraphError, NodeState, NodeView, ObjectRef
 from kubepulse.graph.paths import get_path
 from kubepulse.graph.selectors import (
     NodePlacement,
+    NodeSelection,
     SelectorError,
     Toleration,
     daemonset_default_tolerations,
@@ -58,6 +58,7 @@ class SelectorBinding:
     ref: ObjectRef
     adapter: Adapter
     field: FieldSelection
+    selection: NodeSelection
     root: bool  # False when a controller that owns the object is in the snapshot
 
     @property
@@ -176,10 +177,11 @@ class ContextGraph:
                 continue
             root = self._is_root(obj, ref)
             for field in adapter.extract(obj):
-                if field.error is not None:
-                    self.errors.append(GraphError(ref, "unparsed_selector", field.error, field.field))
+                if field.selection is None:
+                    detail = field.error or "cannot parse"
+                    self.errors.append(GraphError(ref, "unparsed_selector", detail, field.field))
                     continue
-                self.bindings.append(SelectorBinding(ref, adapter, field, root))
+                self.bindings.append(SelectorBinding(ref, adapter, field, field.selection, root))
             if adapter.pod_spec_path is not None:
                 workload = self._workload(ref, obj, adapter, adapter.pod_spec_path, root)
                 if workload is not None:
@@ -199,7 +201,12 @@ class ContextGraph:
         for path in PENDING_NODE_SELECTOR_FIELDS:
             if get_path(obj, path) is not None:
                 self.errors.append(
-                    GraphError(ref, "unknown_adapter", f"{path} is not evaluated: no adapter for {ref.group}/{ref.kind}", path)
+                    GraphError(
+                        ref,
+                        "unknown_adapter",
+                        f"{path} is not evaluated: no adapter for {ref.group}/{ref.kind}",
+                        path,
+                    )
                 )
 
     def _workload(
@@ -225,8 +232,7 @@ class ContextGraph:
     # ------------------------------------------------------------ edges
 
     def selected_nodes(self, binding: SelectorBinding, view: NodeView | None = None) -> tuple[str, ...]:
-        assert binding.field.selection is not None
-        return (view or self.nodes).select(binding.field.selection)
+        return (view or self.nodes).select(binding.selection)
 
     def selects(self, view: NodeView | None = None) -> list[SelectsEdge]:
         """`selects(obj -> node)` edges under a node view (the snapshot by default)."""
@@ -234,7 +240,9 @@ class ContextGraph:
         for binding in self.bindings:
             for node in self.selected_nodes(binding, view):
                 edges.append(
-                    SelectsEdge(binding.ref, node, binding.field.field, binding.field.text, binding.adapter.name)
+                    SelectsEdge(
+                        binding.ref, node, binding.field.field, binding.field.text, binding.adapter.name
+                    )
                 )
         return edges
 
@@ -257,6 +265,29 @@ class ContextGraph:
         return sorted(edges)
 
     @cached_property
+    def controllers(self) -> dict[str, str]:
+        """Owned key -> key of its controller (`ownerReferences[].controller: true`), when in the snapshot."""
+        out = {}
+        for key, obj in self.by_key.items():
+            owner = _controller_owner(obj)
+            if owner is None:
+                continue
+            for owner_key, ref in _owner_keys(obj, self.refs[key].namespace):
+                if ref is owner and owner_key in self.by_key:
+                    out[key] = owner_key
+                    break
+        return out
+
+    def controller_chain(self, key: str) -> list[str]:
+        """Keys of the controllers above `key`, nearest first (cycle-safe)."""
+        chain: list[str] = []
+        current = self.controllers.get(key)
+        while current is not None and current not in chain and current != key:
+            chain.append(current)
+            current = self.controllers.get(current)
+        return chain
+
+    @cached_property
     def runs_on(self) -> dict[str, str]:
         """Pod key -> node name (`spec.nodeName`), for nodes in the snapshot."""
         out = {}
@@ -276,7 +307,7 @@ class ContextGraph:
             ref = self.refs[key]
             if ref.group == "" and ref.kind == "Pod":
                 pods_by_ns[ref.namespace].append((key, (obj.get("metadata") or {}).get("labels") or {}))
-        edges = []
+        edges: list[tuple[str, str]] = []
         for key, obj in self.by_key.items():
             ref = self.refs[key]
             if ref.group != "" or ref.kind != "Service":
@@ -297,8 +328,7 @@ class ContextGraph:
         """Label key -> selector fields that reference it, in object-key order."""
         index: dict[str, list[SelectorBinding]] = defaultdict(list)
         for binding in self.bindings:
-            assert binding.field.selection is not None
-            for key in binding.field.selection.keys():
+            for key in sorted(binding.selection.keys()):
                 index[key].append(binding)
         return {k: tuple(v) for k, v in sorted(index.items())}
 

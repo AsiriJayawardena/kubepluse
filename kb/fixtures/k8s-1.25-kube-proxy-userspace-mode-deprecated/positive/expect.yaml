@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kube-proxy-userspace-mode-deprecated
+  object:
+    apiVersion: v1
+    kind: ConfigMap
+    namespace: kube-system
+    name: kube-proxy
+  min_severity: low

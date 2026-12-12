@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kube-apiserver-hpa-autoscaling-v2beta1-removed
+  object:
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    namespace: shop
+    name: web
+  min_severity: medium

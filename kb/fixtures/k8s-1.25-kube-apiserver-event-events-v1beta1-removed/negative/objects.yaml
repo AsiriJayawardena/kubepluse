@@ -1,0 +1,23 @@
+---
+apiVersion: events.k8s.io/v1
+kind: Event
+metadata:
+  name: web.17a2b3c4d5e6f708
+  namespace: shop
+  managedFields:
+  - manager: kubectl-client-side-apply
+    operation: Update
+    apiVersion: events.k8s.io/v1
+    time: '2022-06-01T10:00:00Z'
+eventTime: '2022-06-01T10:00:00.000000Z'
+reportingController: example.com/legacy-operator
+reportingInstance: legacy-operator-0
+action: Reconcile
+reason: Synced
+type: Normal
+regarding:
+  apiVersion: apps/v1
+  kind: Deployment
+  namespace: shop
+  name: web
+note: reconciled

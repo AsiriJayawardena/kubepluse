@@ -1,0 +1,9 @@
+findings:
+- kb_id: k8s-1.24-kubernetes-service-loadbalancerip-deprecated
+  object:
+    apiVersion: v1
+    kind: Service
+    namespace: shop
+    name: web
+  field: spec.loadBalancerIP
+  min_severity: low

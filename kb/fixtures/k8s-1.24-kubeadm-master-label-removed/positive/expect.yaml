@@ -1,0 +1,11 @@
+findings:
+- kb_id: k8s-1.24-kubeadm-master-label-removed
+  object:
+    apiVersion: crd.projectcalico.org/v1
+    kind: BGPPeer
+    name: peer-with-route-reflectors
+  field: spec.peerSelector
+  selection_before:
+  - cp-1
+  selection_after: []
+  min_severity: high

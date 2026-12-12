@@ -68,11 +68,15 @@ class TestLabelSelectorStructured:
         ],
     )
     def test_operators(self, op: str, values: list[str], labels: dict[str, str], expected: bool) -> None:
-        sel = label_selector_from_dict({"matchExpressions": [{"key": "zone", "operator": op, "values": values}]})
+        sel = label_selector_from_dict(
+            {"matchExpressions": [{"key": "zone", "operator": op, "values": values}]}
+        )
         assert sel.matches(labels) is expected
 
     def test_notin_matches_objects_lacking_the_key(self) -> None:
-        sel = label_selector_from_dict({"matchExpressions": [{"key": MASTER, "operator": "NotIn", "values": [""]}]})
+        sel = label_selector_from_dict(
+            {"matchExpressions": [{"key": MASTER, "operator": "NotIn", "values": [""]}]}
+        )
         assert sel.matches(WORKER.labels)
         assert not sel.matches(CP.labels)
 
@@ -145,7 +149,9 @@ class TestLabelSelectorString:
     def test_empty_string_is_everything(self) -> None:
         assert parse_label_selector("  ") == EVERYTHING
 
-    @pytest.mark.parametrize("text", ["zone in a", "=a", "zone=a,", "zone = = a", "zone in (a", "!", "a b", "gpu>x"])
+    @pytest.mark.parametrize(
+        "text", ["zone in a", "=a", "zone=a,", "zone = = a", "zone in (a", "!", "a b", "gpu>x"]
+    )
     def test_invalid_strings_raise(self, text: str) -> None:
         with pytest.raises(SelectorError):
             parse_label_selector(text)
@@ -193,7 +199,12 @@ class TestNodeAffinity:
 
     def test_expressions_within_a_term_are_anded(self) -> None:
         aff = node_affinity_from_dict(
-            _req([{"key": CONTROL_PLANE, "operator": "Exists"}, {"key": "zone", "operator": "In", "values": ["b"]}])
+            _req(
+                [
+                    {"key": CONTROL_PLANE, "operator": "Exists"},
+                    {"key": "zone", "operator": "In", "values": ["b"]},
+                ]
+            )
         )
         assert not aff.matches_node(CP)
 
@@ -216,7 +227,9 @@ class TestNodeAffinity:
             node_affinity_from_dict(_req([{"key": "gpu", "operator": "Gt", "values": values}]))
 
     def test_match_fields_metadata_name(self) -> None:
-        aff = node_affinity_from_dict(_req(fields=[{"key": "metadata.name", "operator": "In", "values": ["cp-1"]}]))
+        aff = node_affinity_from_dict(
+            _req(fields=[{"key": "metadata.name", "operator": "In", "values": ["cp-1"]}])
+        )
         assert aff.matches_node(CP)
         assert not aff.matches_node(WORKER)
         not_in = node_affinity_from_dict(
@@ -245,7 +258,10 @@ class TestNodeAffinity:
             "affinity": {
                 "nodeAffinity": {
                     "preferredDuringSchedulingIgnoredDuringExecution": [
-                        {"weight": 1, "preference": {"matchExpressions": [{"key": MASTER, "operator": "Exists"}]}}
+                        {
+                            "weight": 1,
+                            "preference": {"matchExpressions": [{"key": MASTER, "operator": "Exists"}]},
+                        }
                     ]
                 }
             }
@@ -257,9 +273,13 @@ class TestNodeAffinity:
     def test_node_selector_and_required_affinity_are_anded(self) -> None:
         spec = {
             "nodeSelector": {"zone": "a"},
-            "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": _req(
-                [{"key": MASTER, "operator": "Exists"}]
-            )}},
+            "affinity": {
+                "nodeAffinity": {
+                    "requiredDuringSchedulingIgnoredDuringExecution": _req(
+                        [{"key": MASTER, "operator": "Exists"}]
+                    )
+                }
+            },
         }
         placement = node_placement(spec)
         assert placement.matches_node(CP)
@@ -335,7 +355,9 @@ class TestTolerations:
         assert untolerated_taints(tols, [NEW_CP_TAINT]) == []
 
     def test_regression_7_noexecute_only_master_toleration(self) -> None:
-        tols = tolerations_from_spec({"tolerations": [{"key": MASTER, "operator": "Exists", "effect": "NoExecute"}]})
+        tols = tolerations_from_spec(
+            {"tolerations": [{"key": MASTER, "operator": "Exists", "effect": "NoExecute"}]}
+        )
         assert untolerated_taints(tols, [Taint(MASTER, "NoSchedule")]) == [Taint(MASTER, "NoSchedule")]
         assert untolerated_taints(tols, [NEW_CP_TAINT]) == [NEW_CP_TAINT]
 

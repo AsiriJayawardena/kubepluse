@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed
+  object:
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    namespace: shop
+    name: web
+  min_severity: medium

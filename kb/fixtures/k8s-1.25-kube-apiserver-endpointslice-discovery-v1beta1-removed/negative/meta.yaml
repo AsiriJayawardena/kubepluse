@@ -1,0 +1,4 @@
+description: Same EndpointSlice, with managedFields recording discovery.k8s.io/v1.
+current_version: "1.24"
+target_version: "1.25"
+server_version: "v1.24.17"

@@ -1,0 +1,31 @@
+id: k8s-1.25-kubernetes-portworx-volume-plugin-deprecated
+title: Kubernetes 1.25 deprecates the in-tree Portworx volume plugin
+component: kubernetes
+change_type: deprecation_warning
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.portworxVolume
+message: '{object} uses the in-tree Portworx volume plugin (spec.portworxVolume), which is deprecated in Kubernetes {version}.'
+remediation_hint: Plan the move to the Portworx CSI driver; CHANGELOG-1.25 promotes the CSIMigrationPortworx feature gate to beta.
+sources:
+- url: https://kubernetes.io/blog/2022/08/04/upcoming-changes-in-kubernetes-1-25/
+  kind: blog
+  retrieved: "2026-12-12"
+  quote: The Portworx in-tree volume plugin is also being deprecated with this release.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: "2026-12-12"
+  quote: PortworxVolume *PortworxVolumeSource `json:"portworxVolume,omitempty" protobuf:"bytes,18,opt,name=portworxVolume"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kubernetes-portworx-volume-plugin-deprecated/positive
+  negative: fixtures/k8s-1.25-kubernetes-portworx-volume-plugin-deprecated/negative
+notes: 'Deprecation only: field_removed is the matcher with change_type deprecation_warning and severity low. Only the 1.25 removals blog states the deprecation; no CHANGELOG-1.25 line says it (the changelog mentions Portworx only for CSI migration: ''CSI Migration for Portworx moved to Beta (but is off-by-default)''). Inline pod portworxVolume volumes are not covered (one path per entry).'

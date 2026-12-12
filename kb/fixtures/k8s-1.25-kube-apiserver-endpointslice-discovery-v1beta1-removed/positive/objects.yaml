@@ -1,0 +1,21 @@
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: legacy-backend-abc12
+  namespace: shop
+  labels:
+    kubernetes.io/service-name: legacy-backend
+  managedFields:
+  - manager: kubectl-client-side-apply
+    operation: Update
+    apiVersion: discovery.k8s.io/v1beta1
+    time: '2022-06-01T10:00:00Z'
+addressType: IPv4
+endpoints:
+- addresses:
+  - 10.244.1.5
+ports:
+- name: http
+  port: 8080
+  protocol: TCP

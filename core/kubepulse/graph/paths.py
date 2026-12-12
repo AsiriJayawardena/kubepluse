@@ -37,12 +37,12 @@ def parse_path(path: str) -> tuple[Segment, ...]:
         match = _SEGMENT_RE.match(path, pos)
         if match is None:
             raise PathError(f"{path!r}: unexpected {path[pos]!r} at {pos}")
-        token = match.group(0)
-        if token == ".":
+        piece = match.group(0)
+        if piece == ".":
             if expect_key:
                 raise PathError(f"{path!r}: empty segment at {pos}")
             expect_key = True
-        elif token == "[]":
+        elif piece == "[]":
             if not segments or expect_key:
                 raise PathError(f"{path!r}: '[]' must follow a key")
             segments.append(("list", ""))
@@ -52,7 +52,7 @@ def parse_path(path: str) -> tuple[Segment, ...]:
             expect_key = False
         else:
             if not expect_key:
-                raise PathError(f"{path!r}: missing '.' before {token!r}")
+                raise PathError(f"{path!r}: missing '.' before {piece!r}")
             segments.append(("key", match.group("key")))
             expect_key = False
         pos = match.end()

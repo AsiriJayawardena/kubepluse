@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kube-apiserver-endpointslice-discovery-v1beta1-removed
+  object:
+    apiVersion: discovery.k8s.io/v1
+    kind: EndpointSlice
+    namespace: shop
+    name: legacy-backend-abc12
+  min_severity: medium

@@ -1,0 +1,6 @@
+description: Node facts show --pod-infra-container-image=k8s.gcr.io/pause:3.6 in the kubelet flags.
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"
+node_versions:
+  worker-1: "v1.23.17"

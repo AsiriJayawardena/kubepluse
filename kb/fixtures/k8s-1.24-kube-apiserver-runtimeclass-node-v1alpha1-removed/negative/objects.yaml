@@ -1,0 +1,8 @@
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"node.k8s.io/v1","kind":"RuntimeClass"}'
+handler: runsc

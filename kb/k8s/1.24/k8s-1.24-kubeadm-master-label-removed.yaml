@@ -1,0 +1,35 @@
+id: k8s-1.24-kubeadm-master-label-removed
+title: kubeadm 1.24 removes the node-role.kubernetes.io/master label from control-plane nodes
+component: kubeadm
+change_type: label_removed
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: selector_depends_on_label
+  params:
+    label_key: node-role.kubernetes.io/master
+    nodes_losing_label: node-role.kubernetes.io/control-plane
+    replacement_label_key: node-role.kubernetes.io/control-plane
+message: '{object} selects nodes by the label {label_key}. kubeadm {version} removes this label from existing control-plane nodes during `kubeadm upgrade apply`, so the selection changes: {detail}'
+remediation_hint: Before upgrading, make the selector accept the new label as well, for example `has(node-role.kubernetes.io/master) || has(node-role.kubernetes.io/control-plane)` for a Calico selector, or an additional node-affinity term on node-role.kubernetes.io/control-plane. Apply it, confirm the selected nodes are unchanged, then upgrade. Drop the old key once no node carries it.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: For clusters that are being upgraded to 1.24 with `kubeadm upgrade apply`, the command will remove the label `node-role.kubernetes.io/master` from existing control plane nodes.
+- url: https://raw.githubusercontent.com/kubernetes/enhancements/master/keps/sig-cluster-lifecycle/kubeadm/2067-rename-master-label-taint/README.md
+  kind: kep
+  retrieved: "2026-12-12"
+  quote: During the second stage the "master" label will be removed from new Nodes. User infrastructure must only manage the "control-plane" label at that point.
+- url: https://kubernetes.io/blog/2022/04/07/upcoming-changes-in-kubernetes-1-24/
+  kind: blog
+  retrieved: "2026-12-12"
+  quote: For new clusters, the label 'node-role.kubernetes.io/master' will no longer be added to control plane nodes, only the label 'node-role.kubernetes.io/control-plane' will be added.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kubeadm-master-label-removed/positive
+  negative: fixtures/k8s-1.24-kubeadm-master-label-removed/negative
+notes: KEP-2067 stage one (1.20) added node-role.kubernetes.io/control-plane next to the master label, so kubeadm control-plane nodes on 1.20-1.23 normally carry both; nodes_losing_label therefore selects by the control-plane label. A node labelled master by hand but lacking the control-plane label is not modelled. The changelog describes `kubeadm upgrade apply` only; kOps, managed providers and other installers are out of scope for this entry. Scenario S1 (Reddit Pi-Day replay) ground truth.

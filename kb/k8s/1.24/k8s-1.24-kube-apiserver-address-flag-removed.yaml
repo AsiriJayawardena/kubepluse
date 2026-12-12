@@ -1,0 +1,26 @@
+id: k8s-1.24-kube-apiserver-address-flag-removed
+title: kube-apiserver 1.24 removes the --address flag
+component: kube-apiserver
+change_type: flag_removed
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --address
+message: The kube-apiserver on {node} runs with --address, which is removed in Kubernetes {version}.
+remediation_hint: Remove --address from the kube-apiserver static Pod manifest and from any installer configuration that generates it (for kubeadm, the ClusterConfiguration in kube-system/kubeadm-config) before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: 'Kube-apiserver: the insecure address flags `--address`, `--insecure-bind-address`, `--port` and `--insecure-port` (inert since 1.20) are removed'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kube-apiserver-address-flag-removed/positive
+  negative: fixtures/k8s-1.24-kube-apiserver-address-flag-removed/negative
+notes: 'Deprecation section, PR #106859. The negative fixture keeps --secure-port and --advertise-address so a substring match on the flag name would be caught. Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The fixture expects the finding on the Node whose facts carry the flag; §3.4 does not yet say which object a flag_removed finding names (open question).'

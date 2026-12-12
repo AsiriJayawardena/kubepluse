@@ -1,0 +1,38 @@
+id: k8s-1.24-kubelet-dockershim-removed
+title: kubelet 1.24 removes dockershim; nodes running Docker Engine through dockershim cannot run pods
+component: kubelet
+change_type: node_requirement
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: critical
+check:
+  kind: node_requirement
+  params:
+    source: node_status
+    field: status.nodeInfo.containerRuntimeVersion
+    parse: raw
+    at_risk_when:
+      operator: regex
+      value: ^docker://
+message: Node {node} reports container runtime {value}. The kubelet in {version} no longer contains dockershim, so if this node reaches Docker Engine through dockershim it cannot run pods once its kubelet is upgraded.
+remediation_hint: Before upgrading the node, check which runtime endpoint its kubelet uses. If it is dockershim, move the node to a CRI runtime such as containerd or CRI-O, or to Docker Engine through cri-dockerd.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: Docker runtime support using dockershim in the kubelet is now completely removed in 1.24.
+- url: https://kubernetes.io/docs/tasks/administer-cluster/migrating-from-dockershim/find-out-runtime-you-use/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: If your runtime shows as Docker Engine, you still might not be affected by the removal of dockershim in Kubernetes v1.24.
+- url: https://kubernetes.io/docs/tasks/administer-cluster/migrating-from-dockershim/check-if-dockershim-removal-affects-you/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes' built-in dockershim component was removed in release v1.24.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kubelet-dockershim-removed/positive
+  negative: fixtures/k8s-1.24-kubelet-dockershim-removed/negative
+notes: 'partial: nodes that use Docker Engine through cri-dockerd also report a docker:// runtime and keep working, so this check can over-report; the docs say to check the runtime endpoint. A later node_facts variant could read the kubelet''s --container-runtime-endpoint. The dockershim-only kubelet flags removed in 1.24 have their own flag_removed entries.'

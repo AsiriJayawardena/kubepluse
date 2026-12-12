@@ -1,0 +1,26 @@
+id: k8s-1.24-kubelet-network-plugin-flag-removed
+title: kubelet 1.24 removes the --network-plugin flag
+component: kubelet
+change_type: flag_removed
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kubelet
+    flag: --network-plugin
+message: The kubelet on {node} runs with --network-plugin, which is removed in Kubernetes {version}.
+remediation_hint: Remove --network-plugin from the kubelet's command line and environment files (on kubeadm nodes, /var/lib/kubelet/kubeadm-flags.env) before upgrading the kubelet.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: 'Kubelet: the following dockershim related flags are also removed along with dockershim `--experimental-dockershim-root-directory`, `--docker-endpoint`, `--image-pull-progress-deadline`, `--network-plugin`, `--cni-conf-dir`, `--cni-bin-dir`, `--cni-cache-dir`, `--network-plugin-mtu`.'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kubelet-network-plugin-flag-removed/positive
+  negative: fixtures/k8s-1.24-kubelet-network-plugin-flag-removed/negative
+notes: 'One of eight dockershim-related kubelet flags removed together (PR #106907). Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The fixture expects the finding on the Node whose facts carry the flag; §3.4 does not yet say which object a flag_removed finding names (open question).'

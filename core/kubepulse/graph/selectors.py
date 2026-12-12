@@ -255,7 +255,8 @@ def _expression(expr: Any, allowed: frozenset[str]) -> Requirement:
 # ---------------------------------------------------------------- string form
 
 
-_SPECIAL = "=!(),<>"
+# Operator tokens (never keys or values).
+_SPECIAL: Final = frozenset({"=", "==", "!=", "!", "(", ")", ",", "<", ">"})
 _TOKEN_RE: Final = re.compile(r"\s*(==|!=|=|!|\(|\)|,|<|>|[^\s=!(),<>]+)")
 
 
@@ -290,19 +291,19 @@ def parse_label_selector(text: str) -> LabelSelector:
         return tokens[i + offset] if i + offset < len(tokens) else None
 
     while True:
-        token = peek()
-        if token is None:
+        first = peek()
+        if first is None:
             raise SelectorError(f"{text!r}: expected a requirement")
-        if token == "!":
+        if first == "!":
             key = peek(1)
-            if key is None or key in _SPECIAL or key in {"==", "!="}:
+            if key is None or key in _SPECIAL:
                 raise SelectorError(f"{text!r}: expected a key after '!'")
             requirements.append(_requirement(key, DOES_NOT_EXIST, [], allowed=allowed))
             i += 2
         else:
-            if token in _SPECIAL or token in {"==", "!="}:
-                raise SelectorError(f"{text!r}: unexpected {token!r}")
-            key = token
+            if first in _SPECIAL:
+                raise SelectorError(f"{text!r}: unexpected {first!r}")
+            key = first
             op = peek(1)
             if op is None or op == ",":
                 requirements.append(_requirement(key, EXISTS, [], allowed=allowed))
@@ -311,13 +312,11 @@ def parse_label_selector(text: str) -> LabelSelector:
                 value = peek(2)
                 if value is None or value == ",":
                     value, consumed = "", 2  # `a=` means the empty value
-                elif value in _SPECIAL or value in {"==", "!="}:
+                elif value in _SPECIAL:
                     raise SelectorError(f"{text!r}: unexpected {value!r} after {op}")
                 else:
                     consumed = 3
-                requirements.append(
-                    _requirement(key, IN if op != "!=" else NOT_IN, [value], allowed=allowed)
-                )
+                requirements.append(_requirement(key, IN if op != "!=" else NOT_IN, [value], allowed=allowed))
                 i += consumed
             elif op in (">", "<"):
                 value = peek(2)
@@ -355,9 +354,7 @@ def parse_label_selector(text: str) -> LabelSelector:
                     i += 1
                 if not values:
                     values = [""]  # `a in ()` is the set with the empty value upstream
-                requirements.append(
-                    _requirement(key, IN if op == "in" else NOT_IN, values, allowed=allowed)
-                )
+                requirements.append(_requirement(key, IN if op == "in" else NOT_IN, values, allowed=allowed))
             else:
                 raise SelectorError(f"{text!r}: unexpected {op!r} after key {key!r}")
         nxt = peek()
@@ -454,7 +451,9 @@ def node_affinity_from_dict(required: Mapping[str, Any]) -> NodeAffinity:
     for raw in raw_terms:
         if not isinstance(raw, Mapping):
             raise SelectorError("nodeSelectorTerm must be an object")
-        expressions = tuple(_expression(e, NODE_SELECTOR_OPERATORS) for e in raw.get("matchExpressions") or [])
+        expressions = tuple(
+            _expression(e, NODE_SELECTOR_OPERATORS) for e in raw.get("matchExpressions") or []
+        )
         fields = tuple(_field_requirement(f) for f in raw.get("matchFields") or [])
         terms.append(NodeSelectorTerm(expressions, fields))
     return NodeAffinity(tuple(terms))

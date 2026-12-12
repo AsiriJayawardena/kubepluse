@@ -1,40 +1,97 @@
 """The `kubepulse` command-line interface.
 
-Phase 0 implements `version` and `snapshot validate`. The other commands are registered so that
-`kubepulse --help` shows the full surface, and exit with code 2 until their phase lands.
+Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`. The other commands
+are registered so that `kubepulse --help` shows the full surface, and exit with code 2 until their
+phase lands.
 
-Exit codes: 0 success; 2 usage or input error (including "not implemented yet").
+```
+kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --target 1.NN
+                  [--current 1.NN] [--kb DIR] [--schema FILE] [--include-readiness]
+                  [--format json|md] [--out FILE]
+kubepulse diff A B [--format json|md] [--include-status]
+kubepulse kb validate DIR [--schema FILE] [--output text|json]
+```
+
+Exit codes:
+- `analyze`: 0 when no finding is `high` or above, 3 when one is, 2 on a usage or input error.
+- `kb validate`: 0 when the KB is clean, 1 when it has problems, 2 on a usage or input error.
+- everything else: 0 on success, 2 on a usage or input error (including "not implemented yet").
+
+`generated_at` is the current UTC time, or `SOURCE_DATE_EPOCH` when that is set (reproducible runs).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from kubepulse import __version__
+from kubepulse.graph.diff import diff_snapshots
+from kubepulse.kb.loader import KBError, load_kb
+from kubepulse.kb.model import severity_rank
+from kubepulse.prechange.analyzer import AnalysisInputError, analyze
+from kubepulse.prechange.fixtures import run_all
+from kubepulse.prechange.inputs import load_helm_releases, load_manifests
+from kubepulse.prechange.report import diff_markdown, findings_markdown
 from kubepulse.snapshot.formats import FORMAT, NODEFACTS_FORMAT, SnapshotError
 from kubepulse.snapshot.reader import load_snapshot
 
 EXIT_OK = 0
+EXIT_PROBLEMS = 1
 EXIT_USAGE = 2
+EXIT_HIGH_RISK = 3
+
+# The repository's kb/, resolved from this file (core/kubepulse/cli.py -> <repo>/kb), not the cwd.
+DEFAULT_KB = Path(__file__).resolve().parents[2] / "kb"
 
 # Commands that exist in the CLI contract but land in a later phase (docs/roadmap.md).
 _NOT_YET: dict[str, tuple[int, str]] = {
-    "analyze": (1, "Analyze a snapshot against a target Kubernetes version"),
-    "diff": (1, "Diff two snapshots"),
-    "kb": (1, "Knowledge-base tools"),
     "serve": (2, "Run the kubepulse-core service"),
     "remediate": (3, "Suggest remediations for findings"),
 }
+
+
+def _err(message: str) -> None:
+    print(f"kubepulse: {message}", file=sys.stderr)
+
+
+def _generated_at() -> str | None:
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch is None:
+        return None
+    try:
+        return datetime.fromtimestamp(int(epoch), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError, OSError):
+        _err(f"ignoring invalid SOURCE_DATE_EPOCH {epoch!r}")
+        return None
+
+
+def _emit(text: str, out: str | None) -> None:
+    if out is None:
+        sys.stdout.write(text)
+        return
+    path = Path(out)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    tmp.replace(path)
+
+
+# ---------------------------------------------------------------- version
 
 
 def _cmd_version(_: argparse.Namespace) -> int:
     print(f"kubepulse {__version__}")
     print(f"formats: {FORMAT}, {NODEFACTS_FORMAT}")
     return EXIT_OK
+
+
+# ---------------------------------------------------------------- snapshot validate
 
 
 def _summary(snapshot_dir: str) -> dict[str, Any]:
@@ -86,6 +143,121 @@ def _cmd_snapshot_validate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# ---------------------------------------------------------------- analyze
+
+
+def _cmd_analyze(args: argparse.Namespace) -> int:
+    if args.nodes_from and not args.from_manifests:
+        _err("--nodes-from needs --from-manifests")
+        return EXIT_USAGE
+    try:
+        if args.snapshot:
+            snapshot = load_snapshot(args.snapshot)
+            helm = load_helm_releases(args.snapshot)
+        else:
+            snapshot = load_manifests(args.from_manifests, args.nodes_from)
+            helm = ()
+    except (SnapshotError, OSError) as exc:
+        _err(f"cannot load input: {exc}")
+        return EXIT_USAGE
+    try:
+        kb = load_kb(args.kb, schema_path=args.schema, check_fixtures=False)
+    except KBError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    if kb.problems:
+        bad = sorted({p.entry_id or p.path for p in kb.problems})
+        _err(f"{len(bad)} KB entries have problems and are skipped (run `kubepulse kb validate {kb.root}`)")
+    try:
+        result = analyze(
+            snapshot,
+            kb.entries,
+            target=args.target,
+            current=args.current,
+            include_readiness=args.include_readiness,
+            kb_version=kb.version,
+            generated_at=_generated_at(),
+            helm_releases=helm,
+        )
+    except AnalysisInputError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    document = result.to_dict()
+    if args.format == "md":
+        text = findings_markdown(document)
+    else:
+        text = json.dumps(document, indent=2, sort_keys=False, ensure_ascii=False) + "\n"
+    try:
+        _emit(text, args.out)
+    except OSError as exc:
+        _err(f"cannot write {args.out}: {exc}")
+        return EXIT_USAGE
+    top = result.max_severity
+    if args.out:
+        _err(f"{len(result.findings)} findings (highest: {top or 'none'}) written to {args.out}")
+    return EXIT_HIGH_RISK if top is not None and severity_rank(top) >= severity_rank("high") else EXIT_OK
+
+
+# ---------------------------------------------------------------- diff
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    try:
+        a, b = load_snapshot(args.a), load_snapshot(args.b)
+    except (SnapshotError, OSError) as exc:
+        _err(f"cannot load snapshot: {exc}")
+        return EXIT_USAGE
+    document = diff_snapshots(a, b, include_status=args.include_status)
+    if args.format == "md":
+        sys.stdout.write(diff_markdown(document))
+    else:
+        sys.stdout.write(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- kb validate
+
+
+def _cmd_kb_validate(args: argparse.Namespace) -> int:
+    try:
+        kb = load_kb(args.dir, schema_path=args.schema, check_fixtures=True)
+    except KBError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    fixtures = run_all(kb)
+    failed = [r for r in fixtures if r.status == "fail"]
+    skipped = [r for r in fixtures if r.status == "skipped"]
+    ok = not kb.problems and not failed
+    if args.output == "json":
+        report = {
+            "kb": str(kb.root),
+            "kb_version": kb.version,
+            "schema": str(kb.schema_path),
+            "ok": ok,
+            "entries": len(kb.entries),
+            "problems": [p.to_dict() for p in kb.problems],
+            "fixtures": [r.to_dict() for r in fixtures],
+        }
+        print(json.dumps(report, indent=2))
+    else:
+        for problem in kb.problems:
+            print(f"{problem.path}: [{problem.code}] {problem.message}")
+        for result in failed:
+            for text in result.problems:
+                print(f"{result.path}: [fixture_{result.polarity}] {text}")
+        passed = len(fixtures) - len(failed) - len(skipped)
+        verdict = "KB OK" if ok else "KB has problems"
+        print(
+            f"{verdict}: {len(kb.entries)} valid entries, {len(kb.problems)} problems; "
+            f"fixtures {passed} passed, {len(failed)} failed, "
+            f"{len(skipped)} skipped (kinds not evaluated yet)"
+        )
+    return EXIT_OK if ok else EXIT_PROBLEMS
+
+
+# ---------------------------------------------------------------- parser
+
+
 def _not_yet(command: str) -> Any:
     phase = _NOT_YET[command][0]
 
@@ -116,6 +288,56 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("dir", metavar="DIR")
     validate.add_argument("--output", choices=("text", "json"), default="text", help="Summary format")
     validate.set_defaults(func=_cmd_snapshot_validate)
+
+    analyze_p = commands.add_parser(
+        "analyze",
+        help="Analyze a snapshot against a target Kubernetes version",
+        description=(
+            "Pre-change analysis. Exit 0: nothing high or above; 3: a high or critical finding; "
+            "2: usage or input error."
+        ),
+    )
+    source = analyze_p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", metavar="DIR", help="Snapshot or KB fixture directory")
+    source.add_argument("--from-manifests", metavar="DIR", help="Directory of YAML/JSON manifests")
+    analyze_p.add_argument(
+        "--nodes-from", metavar="DIR", help="Snapshot whose Nodes and version accompany --from-manifests"
+    )
+    analyze_p.add_argument("--target", required=True, metavar="1.NN", help="Target Kubernetes minor")
+    analyze_p.add_argument("--current", metavar="1.NN", help="Current minor (default: from the snapshot)")
+    analyze_p.add_argument(
+        "--kb", default=str(DEFAULT_KB), metavar="DIR", help="KB directory (default: the repo's kb/)"
+    )
+    analyze_p.add_argument(
+        "--schema", metavar="FILE", help="KB schema (default: <kb>/schema/kb-entry.schema.json)"
+    )
+    analyze_p.add_argument(
+        "--include-readiness", action="store_true", help="Also evaluate any_upgrade readiness rules"
+    )
+    analyze_p.add_argument("--format", choices=("json", "md"), default="json")
+    analyze_p.add_argument("--out", metavar="FILE", help="Write the report here instead of stdout")
+    analyze_p.set_defaults(func=_cmd_analyze)
+
+    diff = commands.add_parser("diff", help="Diff two snapshots")
+    diff.add_argument("a", metavar="A")
+    diff.add_argument("b", metavar="B")
+    diff.add_argument("--format", choices=("json", "md"), default="json")
+    diff.add_argument("--include-status", action="store_true", help="Also compare .status")
+    diff.set_defaults(func=_cmd_diff)
+
+    kb = commands.add_parser("kb", help="Knowledge-base tools")
+    kb_commands = kb.add_subparsers(dest="kb_command", metavar="SUBCOMMAND")
+    kb_commands.required = True
+    kb_validate = kb_commands.add_parser(
+        "validate",
+        help="Validate KB entries (schema, consistency) and run their fixtures through the analyzer",
+    )
+    kb_validate.add_argument("dir", metavar="DIR")
+    kb_validate.add_argument(
+        "--schema", metavar="FILE", help="Schema (default: DIR/schema/kb-entry.schema.json)"
+    )
+    kb_validate.add_argument("--output", choices=("text", "json"), default="text")
+    kb_validate.set_defaults(func=_cmd_kb_validate)
 
     for name, (phase, help_text) in _NOT_YET.items():
         # add_help=False and parse_known_args: any arguments reach the "not implemented" message.

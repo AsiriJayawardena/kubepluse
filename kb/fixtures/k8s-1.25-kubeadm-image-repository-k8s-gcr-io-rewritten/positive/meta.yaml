@@ -1,0 +1,4 @@
+description: kubeadm-config still points imageRepository at k8s.gcr.io.
+current_version: "1.24"
+target_version: "1.25"
+server_version: "v1.24.17"

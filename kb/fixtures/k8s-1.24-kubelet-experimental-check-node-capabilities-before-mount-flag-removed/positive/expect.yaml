@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.24-kubelet-experimental-check-node-capabilities-before-mount-flag-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: high

@@ -1,0 +1,32 @@
+id: k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed
+title: kube-apiserver 1.25 stops serving batch/v1beta1 CronJob
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: batch
+    version: v1beta1
+    kind: CronJob
+    replacement: batch/v1
+message: '{object} was applied or updated through batch/v1beta1 CronJob, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through batch/v1.'
+remediation_hint: Migrate manifests and API clients to batch/v1 (available since v1.21) before upgrading. The migration guide lists no notable changes for this kind.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#cronjob-v125
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The batch/v1beta1 API version of CronJob is no longer served as of v1.25.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: Deprecated beta APIs scheduled for removal in 1.25 are no longer served.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed/positive
+  negative: fixtures/k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed/negative
+notes: Pluto versions.yaml agrees (removed-in v1.25.0, replacement batch/v1).

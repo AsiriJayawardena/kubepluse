@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed
+  object:
+    apiVersion: policy/v1beta1
+    kind: PodSecurityPolicy
+    name: restricted
+  min_severity: high

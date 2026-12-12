@@ -48,7 +48,10 @@ class ObjectRef:
 
 @dataclass(frozen=True)
 class GraphError:
-    """`{object, error, detail}` (data-formats §4). `error` is unparsed_selector, unknown_adapter or missing_facts."""
+    """`{object, error, detail}` (data-formats §4).
+
+    `error` is unparsed_selector, unknown_adapter or missing_facts.
+    """
 
     object: ObjectRef | None
     error: str
@@ -94,6 +97,12 @@ class NodeState:
         labels = {k: v for k, v in self.labels.items() if k != key}
         return NodeState(self.name, MappingProxyType(labels), self.taints)
 
+    def with_label(self, key: str, value: str) -> NodeState:
+        """Add a label if the node does not have it (an existing value is kept)."""
+        if key in self.labels:
+            return self
+        return NodeState(self.name, MappingProxyType({**self.labels, key: value}), self.taints)
+
     def with_taint(self, taint: Taint) -> NodeState:
         # A node holds at most one taint per (key, effect); adding replaces the value.
         kept = tuple(t for t in self.taints if (t.key, t.effect) != (taint.key, taint.effect))
@@ -107,7 +116,9 @@ class NodeView:
     parent; the snapshot itself is never modified. `changed` names the nodes that differ from the base.
     """
 
-    def __init__(self, base: Mapping[str, NodeState], overrides: Mapping[str, NodeState] | None = None) -> None:
+    def __init__(
+        self, base: Mapping[str, NodeState], overrides: Mapping[str, NodeState] | None = None
+    ) -> None:
         self._base = base
         self._overrides: Mapping[str, NodeState] = MappingProxyType(dict(overrides or {}))
 
@@ -149,6 +160,15 @@ class NodeView:
             node = self.get(name)
             if node is not None:
                 updates[name] = node.without_label(key)
+        return self._with(updates)
+
+    def with_label(self, key: str, value: str, names: Iterable[str]) -> NodeView:
+        """The view after adding label `key` (where absent) to the named nodes."""
+        updates = {}
+        for name in names:
+            node = self.get(name)
+            if node is not None:
+                updates[name] = node.with_label(key, value)
         return self._with(updates)
 
     def with_taint(self, taint: Taint, names: Iterable[str]) -> NodeView:

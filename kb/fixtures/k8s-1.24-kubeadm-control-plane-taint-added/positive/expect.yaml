@@ -1,0 +1,10 @@
+findings:
+- kb_id: k8s-1.24-kubeadm-control-plane-taint-added
+  object:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    namespace: s11
+    name: s11-agent
+  nodes_lost:
+  - cp-1
+  min_severity: medium

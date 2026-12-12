@@ -1,0 +1,26 @@
+id: k8s-1.24-kubelet-container-runtime-flag-deprecated
+title: kubelet 1.24 deprecates the --container-runtime flag
+component: kubelet
+change_type: deprecation_warning
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: flag_removed
+  params:
+    component: kubelet
+    flag: --container-runtime
+message: The kubelet on {node} runs with --container-runtime, which is deprecated in Kubernetes {version} and will be removed in a later release.
+remediation_hint: Plan to stop using --container-runtime; it still works in 1.24.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: The `--container-runtime` kubelet flag is deprecated and will be removed in future releases.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kubelet-container-runtime-flag-deprecated/positive
+  negative: fixtures/k8s-1.24-kubelet-container-runtime-flag-deprecated/negative
+notes: 'Other (Cleanup) section, PR #107094. CHANGELOG-1.25 (PR #110022) says kubeadm 1.25 itself passes --container-runtime=remote, so on kubeadm clusters this warning is expected and not actionable by the user until the removal release. Deprecation only: the flag is still accepted in 1.24. flag_removed is used as the matcher with change_type deprecation_warning and severity low. The fixture expects the finding on the Node whose facts carry the flag; §3.4 does not yet say which object a flag_removed finding names (open question).'

@@ -1,0 +1,6 @@
+description: Node facts show --insecure-bind-address=127.0.0.1 in the kube-apiserver static Pod flags.
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"
+node_versions:
+  cp-1: "v1.23.17"

@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed
+  object:
+    apiVersion: batch/v1
+    kind: CronJob
+    namespace: shop
+    name: nightly-report
+  min_severity: medium

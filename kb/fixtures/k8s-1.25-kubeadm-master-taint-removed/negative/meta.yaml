@@ -1,0 +1,6 @@
+description: Control-plane node already carries only the control-plane taint.
+current_version: "1.24"
+target_version: "1.25"
+server_version: "v1.24.17"
+node_versions:
+  cp-1: "v1.24.17"

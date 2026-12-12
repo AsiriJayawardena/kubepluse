@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kubernetes-storageos-volume-plugin-removed
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: pg-data
+  field: spec.storageos
+  min_severity: high

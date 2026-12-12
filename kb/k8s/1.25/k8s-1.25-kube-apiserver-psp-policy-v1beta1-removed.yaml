@@ -1,0 +1,35 @@
+id: k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed
+title: kube-apiserver 1.25 removes PodSecurityPolicy (policy/v1beta1) and its admission plugin
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: api_removed
+  params:
+    group: policy
+    version: v1beta1
+    kind: PodSecurityPolicy
+message: '{object} is a PodSecurityPolicy. kube-apiserver {version} no longer serves policy/v1beta1 PodSecurityPolicy and removes the PodSecurityPolicy admission plugin, so this policy is no longer enforced after the upgrade.'
+remediation_hint: Before upgrading, migrate to Pod Security Admission (graduated to stable in 1.25) or a third-party admission webhook, following the kubernetes.io task 'Migrate from PodSecurityPolicy to the Built-In PodSecurity Admission Controller', and stop enabling the PodSecurityPolicy admission plugin.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#psp-v125
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: PodSecurityPolicy in the policy/v1beta1 API version is no longer served as of v1.25, and the PodSecurityPolicy admission controller will be removed.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: The beta `PodSecurityPolicy` admission plugin, deprecated since 1.21, is removed.
+- url: https://kubernetes.io/blog/2022/08/04/upcoming-changes-in-kubernetes-1-25/
+  kind: blog
+  retrieved: "2026-12-12"
+  quote: In Kubernetes v1.25, we will be removing PodSecurityPolicy after its deprecation in v1.21.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed/positive
+  negative: fixtures/k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed/negative
+notes: 'There is no replacement API version, so params.replacement is omitted and the negative fixture is a namespace using Pod Security Admission labels instead of a PSP. Partial: a kube-apiserver whose --enable-admission-plugins value still lists PodSecurityPolicy is not detectable (flag_removed matches flag names, not values). Pluto versions.yaml agrees (removed-in v1.25.0, no replacement).'

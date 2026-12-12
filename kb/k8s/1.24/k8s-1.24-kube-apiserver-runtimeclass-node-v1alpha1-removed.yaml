@@ -1,0 +1,28 @@
+id: k8s-1.24-kube-apiserver-runtimeclass-node-v1alpha1-removed
+title: kube-apiserver 1.24 stops serving node.k8s.io/v1alpha1 RuntimeClass
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: node.k8s.io
+    version: v1alpha1
+    kind: RuntimeClass
+    replacement: node.k8s.io/v1
+message: '{object} was applied or updated through node.k8s.io/v1alpha1 RuntimeClass, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through node.k8s.io/v1.'
+remediation_hint: Migrate manifests and API clients to node.k8s.io/v1 (available since v1.20) before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: The `node.k8s.io/v1alpha1` RuntimeClass API is no longer served. Use the `node.k8s.io/v1` API version, available since v1.20
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kube-apiserver-runtimeclass-node-v1alpha1-removed/positive
+  negative: fixtures/k8s-1.24-kube-apiserver-runtimeclass-node-v1alpha1-removed/negative
+notes: 'Listed under Deprecation in CHANGELOG-1.24 (PR #103061). Not in the Deprecated API Migration Guide, which has no v1.24 section, and not in Pluto versions.yaml; recorded as a difference. Only clusters that served node.k8s.io/v1alpha1 can have such objects.'

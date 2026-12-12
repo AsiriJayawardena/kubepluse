@@ -30,7 +30,8 @@ def parse_minor(version: str) -> Minor:
     if minor is None:
         raise VersionError(f"{version!r} is not a Kubernetes version like 1.24")
     match = _MINOR_RE.match(minor)
-    assert match is not None  # minor_of always returns MAJOR.MINOR
+    if match is None:  # pragma: no cover - minor_of always returns MAJOR.MINOR
+        raise VersionError(f"{version!r} is not a Kubernetes version like 1.24")
     return int(match.group("major")), int(match.group("minor"))
 
 

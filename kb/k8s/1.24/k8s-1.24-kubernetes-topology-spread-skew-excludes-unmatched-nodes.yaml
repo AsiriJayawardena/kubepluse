@@ -1,0 +1,24 @@
+id: k8s-1.24-kubernetes-topology-spread-skew-excludes-unmatched-nodes
+title: Pod topology spread skew ignores nodes that fail the pod's node affinity or selector (1.24)
+component: kubernetes
+change_type: behavior_changed
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: manual
+  params: {}
+message: From Kubernetes {version} the scheduler excludes nodes that don't match a pod's node affinity or selector when computing topology spread skew. Workloads that combine topologySpreadConstraints with node selection can become unschedulable.
+remediation_hint: Review workloads that combine topologySpreadConstraints (especially with a topologyKey that is not node-level) with a nodeSelector or required node affinity, and adjust the node affinity or the pod selector in the constraints, as the 1.24 release note advises.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: The calculations for Pod topology spread skew now exclude nodes that don't match the node affinity/selector. This may lead to unschedulable pods if you previously had pods matching the spreading selector on those excluded nodes
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kubernetes-topology-spread-skew-excludes-unmatched-nodes/positive
+  negative: fixtures/k8s-1.24-kubernetes-topology-spread-skew-excludes-unmatched-nodes/negative
+notes: 'manual: whether pods become unschedulable depends on where matching pods currently run relative to the node selection, which no check kind models. Urgent Upgrade Note, PR #107009. Fixtures assert that a manual entry never fires.'

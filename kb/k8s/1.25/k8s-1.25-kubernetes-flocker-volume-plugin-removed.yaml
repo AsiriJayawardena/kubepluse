@@ -1,0 +1,36 @@
+id: k8s-1.25-kubernetes-flocker-volume-plugin-removed
+title: Kubernetes 1.25 removes the in-tree flocker volume plugin
+component: kubernetes
+change_type: field_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.flocker
+    replacement: spec.csi (an equivalent CSI driver)
+message: '{object} uses the in-tree flocker volume plugin (spec.flocker). Kubernetes {version} removes support for this plugin, so the volume cannot be used after the upgrade.'
+remediation_hint: Before upgrading, move the data to a volume served by an equivalent CSI driver or another storage provider, and switch the claims that bind this PersistentVolume.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: The intree volume plugin flocker support was completely removed from Kubernetes.
+- url: https://kubernetes.io/blog/2022/08/04/upcoming-changes-in-kubernetes-1-25/
+  kind: blog
+  retrieved: "2026-12-12"
+  quote: Flocker, Quobyte, and StorageOS in-tree volume plugins will be removed in v1.25. Users of these plugins need to switch to an equivalent CSI driver or an alternate storage provider.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: "2026-12-12"
+  quote: Flocker *FlockerVolumeSource `json:"flocker,omitempty" protobuf:"bytes,11,opt,name=flocker"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kubernetes-flocker-volume-plugin-removed/positive
+  negative: fixtures/k8s-1.25-kubernetes-flocker-volume-plugin-removed/negative
+notes: 'Urgent Upgrade Note, PR #111618. The API field still exists in core/v1 at v1.25.0 (source-code quote), so the field is ignored rather than rejected. Partial: covers PersistentVolumes only; inline pod volumes (spec.volumes[].flocker in Pods and pod templates) need sibling entries because an entry has one path (open question).'

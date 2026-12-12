@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kubernetes-portworx-volume-plugin-deprecated
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: pg-data
+  field: spec.portworxVolume
+  min_severity: low

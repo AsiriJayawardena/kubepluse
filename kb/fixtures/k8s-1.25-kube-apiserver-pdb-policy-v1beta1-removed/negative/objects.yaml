@@ -1,0 +1,16 @@
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+  namespace: shop
+  managedFields:
+  - manager: kubectl-client-side-apply
+    operation: Update
+    apiVersion: policy/v1
+    time: '2022-06-01T10:00:00Z'
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: web

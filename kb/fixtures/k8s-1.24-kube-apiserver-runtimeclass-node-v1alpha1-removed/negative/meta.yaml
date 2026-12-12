@@ -1,0 +1,4 @@
+description: Same RuntimeClass, with last-applied recording node.k8s.io/v1.
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"

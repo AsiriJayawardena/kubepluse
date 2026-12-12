@@ -1,0 +1,4 @@
+description: ServiceAccount without token Secret references.
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"

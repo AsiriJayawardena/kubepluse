@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kubernetes-glusterfs-volume-plugin-deprecated
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: pg-data
+  field: spec.glusterfs
+  min_severity: low
