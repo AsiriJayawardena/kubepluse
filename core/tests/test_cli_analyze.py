@@ -331,8 +331,16 @@ class TestKbValidate:
         entry = yaml.safe_load((kb / "k8s" / "1.24" / f"{S1_ID}.yaml").read_text(encoding="utf-8"))
         entry["id"] = "k8s-1.24-flag"
         entry["check"] = {
-            "kind": "flag_removed",
-            "params": {"component": "kubelet", "flag": "--network-plugin"},
+            "kind": "component_version",
+            "params": {
+                "component": "calico",
+                "detect": {
+                    "kind": "DaemonSet",
+                    "container": "calico-node",
+                    "image_regex": ":v(?P<version>.+)$",
+                },
+                "supported": [{"k8s": "1.24", "versions": ">=3.20"}],
+            },
         }
         shutil.copytree(kb / "fixtures" / S1_ID, kb / "fixtures" / "k8s-1.24-flag")
         expect = kb / "fixtures" / "k8s-1.24-flag" / "positive" / "expect.yaml"

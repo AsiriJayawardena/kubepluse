@@ -1,0 +1,20 @@
+---
+apiVersion: discovery.k8s.io/v1beta1
+kind: EndpointSlice
+metadata:
+  name: legacy-db-1
+  namespace: shop
+  labels:
+    kubernetes.io/service-name: legacy-db
+addressType: IPv4
+ports:
+- name: pg
+  protocol: TCP
+  port: 5432
+endpoints:
+- addresses:
+  - 10.20.30.40
+  conditions:
+    ready: true
+  topology:
+    kubernetes.io/hostname: db-host-1

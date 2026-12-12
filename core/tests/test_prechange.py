@@ -513,16 +513,27 @@ class TestCoverageAndFormat:
         assert result["coverage"]["applicable_entries"] == 1
         assert result["coverage"]["evaluated_entries"] == 0
 
-    def test_slice2_kinds_are_listed_not_silent(self) -> None:
-        flag = make_entry(
-            "k8s-1.24-test-flag", "flag_removed", {"component": "kubelet", "flag": "--network-plugin"}
+    def test_unevaluated_kinds_are_listed_not_silent(self) -> None:
+        # component_version and the readiness kinds have no evaluator yet (Phase 1 slice 2, part 2).
+        version = make_entry(
+            "k8s-1.24-test-version",
+            "component_version",
+            {
+                "component": "calico",
+                "detect": {
+                    "kind": "DaemonSet",
+                    "container": "calico-node",
+                    "image_regex": ":v(?P<version>.+)$",
+                },
+                "supported": [{"k8s": "1.24", "versions": ">=3.20"}],
+            },
         )
         pdb = make_entry("readiness-test-pdb", "pdb_blocks_drain", {}, version=None, trigger="any_upgrade")
-        result = run([cp_node()], flag, pdb).to_dict()
-        assert result["skipped_kinds"] == {"flag_removed": ["k8s-1.24-test-flag"]}
-        with_readiness = run([cp_node()], flag, pdb, include_readiness=True).to_dict()
+        result = run([cp_node()], version, pdb).to_dict()
+        assert result["skipped_kinds"] == {"component_version": ["k8s-1.24-test-version"]}
+        with_readiness = run([cp_node()], version, pdb, include_readiness=True).to_dict()
         assert with_readiness["skipped_kinds"] == {
-            "flag_removed": ["k8s-1.24-test-flag"],
+            "component_version": ["k8s-1.24-test-version"],
             "pdb_blocks_drain": ["readiness-test-pdb"],
         }
         assert with_readiness["coverage"]["skipped_entries"] == 2

@@ -1,0 +1,7 @@
+findings:
+- kb_id: addon-calico-kernel-minimum
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: medium

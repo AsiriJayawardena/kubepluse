@@ -1,0 +1,4 @@
+description: A manifest file uses events.k8s.io/v1beta1 Event, which 1.25 no longer serves. The fixture has no objects.yaml, so the finding comes from manifests/ only.
+current_version: "1.24"
+target_version: "1.25"
+server_version: "v1.24.17"

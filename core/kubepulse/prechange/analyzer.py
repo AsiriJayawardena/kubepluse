@@ -5,17 +5,24 @@ content hashes, findings are sorted by severity (descending), kb_id, object key 
 errors by object key.
 
 `findings.json` (data-formats §4) is `{format, generated_at, snapshot, current_version,
-target_version, kb_version, findings[], errors[]}`, plus two fields this slice adds:
-- `skipped_kinds`: `{check kind: [entry ids]}` for applicable entries whose kind the analyzer does
-  not evaluate yet (never silent);
-- `coverage`: applicable, evaluated, fired, manual and skipped entry counts.
+target_version, kb_version, findings[], errors[], skipped_kinds, coverage}`:
+- `skipped_kinds`: `{check kind: [entry ids]}` for applicable entries whose kind has no evaluator.
+  Every kind of the schema has one, so this stays `{}` for schema-valid entries; it is a guard for
+  entries built in code, never silent;
+- `coverage`: applicable, evaluated, fired, manual and skipped entry counts, plus `not_evaluated`:
+  objects a check saw but does not evaluate by design (a webhook reached by `clientConfig.url`),
+  as `[{kb_id, object, field, reason}]`.
+
+Readiness entries (`applies.trigger: any_upgrade`) are applicable only with `include_readiness`;
+without it they are neither evaluated nor counted as skipped.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,7 +33,7 @@ from kubepulse.kb.model import KBEntry
 from kubepulse.kb.versions import VersionError, format_minor, parse_minor
 from kubepulse.prechange.checks import CHECKS, COVERAGE_ONLY_KINDS
 from kubepulse.prechange.context import AnalysisContext, HelmRelease
-from kubepulse.prechange.findings import FINDING_FORMAT, Finding
+from kubepulse.prechange.findings import FINDING_FORMAT, Finding, NotEvaluated
 from kubepulse.prechange.severity import max_severity
 from kubepulse.snapshot.formats import canonical_json, utc_now
 from kubepulse.snapshot.model import Snapshot
@@ -50,6 +57,7 @@ class AnalysisResult:
     evaluated: list[str] = field(default_factory=list)
     manual: list[str] = field(default_factory=list)
     skipped: dict[str, list[str]] = field(default_factory=dict)
+    not_evaluated: list[tuple[str, NotEvaluated]] = field(default_factory=list)
 
     @property
     def max_severity(self) -> str | None:
@@ -68,6 +76,7 @@ class AnalysisResult:
             "skipped_entries": sum(len(v) for v in self.skipped.values()),
             "fired": self.fired,
             "manual": sorted(self.manual),
+            "not_evaluated": [item.to_dict(kb_id) for kb_id, item in self.not_evaluated],
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -127,6 +136,14 @@ def resolve_versions(snapshot: Snapshot, target: str, current: str | None = None
     return cur, tgt
 
 
+def _with_file(finding: Finding, files: Mapping[str, str]) -> Finding:
+    """Add `evidence.file` (the manifest file, relative to the manifests directory) for manifest objects."""
+    path = files.get(finding.ref.key)
+    if path is None or "file" in finding.evidence:
+        return finding
+    return dataclasses.replace(finding, evidence={**finding.evidence, "file": path})
+
+
 def analyze(
     snapshot: Snapshot,
     entries: Sequence[KBEntry],
@@ -152,6 +169,7 @@ def analyze(
     errors: dict[GraphError, str | None] = dict.fromkeys(graph.errors)
     skipped: dict[str, list[str]] = defaultdict(list)
     findings: dict[str, Finding] = {}
+    not_evaluated: set[tuple[str, NotEvaluated]] = set()
     for entry in sorted(
         select_entries(entries, cur, tgt, include_readiness=include_readiness), key=lambda e: e.id
     ):
@@ -166,11 +184,13 @@ def analyze(
         result.evaluated.append(entry.id)
         outcome = check(entry, ctx)
         for finding in outcome.findings:
-            findings.setdefault(finding.id, finding)
+            findings.setdefault(finding.id, _with_file(finding, snapshot.object_files))
         for error in outcome.errors:
             errors.setdefault(error, entry.id)
+        not_evaluated.update((entry.id, item) for item in outcome.not_evaluated)
     result.findings = sorted(findings.values(), key=Finding.sort_key)
     result.errors = sorted(errors, key=GraphError.sort_key)
     result.error_entries = errors
     result.skipped = dict(skipped)
+    result.not_evaluated = sorted(not_evaluated, key=lambda pair: (pair[0], *pair[1].sort_key()))
     return result

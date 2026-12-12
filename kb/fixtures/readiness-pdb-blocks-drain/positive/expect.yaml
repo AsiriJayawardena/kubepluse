@@ -1,0 +1,15 @@
+findings:
+- kb_id: readiness-pdb-blocks-drain
+  object:
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    namespace: shop
+    name: web
+  min_severity: medium
+- kb_id: readiness-pdb-blocks-drain
+  object:
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    namespace: infra
+    name: gateway
+  min_severity: high

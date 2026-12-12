@@ -13,7 +13,10 @@ check:
       key: node-role.kubernetes.io/control-plane
       effect: NoSchedule
     nodes_gaining_taint: node-role.kubernetes.io/control-plane
-message: '{object} can schedule onto control-plane nodes today but does not tolerate {taint}, which kubeadm {version} adds to existing control-plane nodes during `kubeadm upgrade apply`. New pods of {object} will not schedule on: {detail}'
+    nodes_with_taint:
+      key: node-role.kubernetes.io/master
+      effect: NoSchedule
+message: '{object} can schedule onto control-plane nodes today but does not tolerate {taint}, which kubeadm {version} adds to existing control-plane nodes that still carry the legacy master taint during `kubeadm upgrade apply`. New pods of {object} will not schedule on: {detail}'
 remediation_hint: 'Add a toleration {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule} next to the existing node-role.kubernetes.io/master toleration before upgrading, and keep both until no node carries the master taint.'
 sources:
 - url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
@@ -33,4 +36,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.24-kubeadm-control-plane-taint-added/positive
   negative: fixtures/k8s-1.24-kubeadm-control-plane-taint-added/negative
-notes: 'NoSchedule does not evict running pods; the impact appears when pods are recreated (rollout, drain, node restart). The third source is from the v1.24.1 section (PR #109841): from kubeadm 1.24.1 the upgrade adds the new taint only to control-plane nodes that still carry the legacy master taint. nodes_gaining_taint is a label selector and cannot test for a taint, so this entry over-approximates for control-plane nodes whose master taint was removed by the operator. KEP-2067 stage one (1.20) asked users to tolerate the new taint early. Scenario S11 ground truth.'
+notes: 'NoSchedule does not evict running pods; the impact appears when pods are recreated (rollout, drain, node restart). The third source is from the v1.24.1 section (PR #109841): from kubeadm 1.24.1 the upgrade adds the new taint only to control-plane nodes that still carry the legacy master taint. nodes_with_taint (data-formats 3.2) narrows the nodes to those that still carry the legacy master taint, so a control-plane node whose master taint the operator removed is not reported. The effect NoSchedule matches the KEP-2067 text ("node-role.kubernetes.io/master:NoSchedule" taint); the 1.24.1 note itself names no effect. Since kubeadm 1.24.0 tainted every control-plane node, upgrading with exactly 1.24.0 is not covered. KEP-2067 stage one (1.20) asked users to tolerate the new taint early. Scenario S11 ground truth.'

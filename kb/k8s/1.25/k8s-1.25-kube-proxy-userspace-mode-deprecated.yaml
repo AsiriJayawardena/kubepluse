@@ -34,4 +34,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.25-kube-proxy-userspace-mode-deprecated/positive
   negative: fixtures/k8s-1.25-kube-proxy-userspace-mode-deprecated/negative
-notes: 'Deprecation only (Other section, PR #110762). Only an explicit mode: userspace fires; Windows nodes that rely on the default mode are affected too but are not detected. The ConfigMap key config.conf (kubeadm constants.go v1.25.0) contains a dot, so the path parser must treat everything between ''data.'' and ''|'' as the key (open question).'
+notes: 'Deprecation only (Other section, PR #110762). Only an explicit mode: userspace fires; Windows nodes that rely on the default mode are affected too but are not detected. The ConfigMap key config.conf (kubeadm constants.go v1.25.0) contains a dot, and data-formats 3.2 defines that everything between ''data.'' and ''|'' is the key.'

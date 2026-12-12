@@ -1,0 +1,22 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kyverno-admission-controller
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/component: admission-controller
+    app.kubernetes.io/part-of: kyverno
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: admission-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: admission-controller
+    spec:
+      containers:
+      - name: kyverno
+        image: ghcr.io/kyverno/kyverno:v1.14.0

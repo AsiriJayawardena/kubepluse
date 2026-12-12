@@ -1,0 +1,54 @@
+id: readiness-webhook-fail-closed
+title: A fail-closed admission webhook on kube-system pods has fewer than two ready backends, or all of them on one node
+component: kubernetes
+change_type: readiness
+applies:
+  trigger: any_upgrade
+severity: medium
+check:
+  kind: webhook_blocks_on_failure
+  params:
+    min_ready_backends: 2
+    namespaces_at_risk:
+    - kube-system
+message: '{object} has a webhook with failurePolicy Fail that intercepts pod operations in kube-system, and its backend has fewer than two ready pods or all of them on one node. Draining that node makes the API server reject pod creation and update requests in kube-system until the backend is back. Detail: {detail}'
+remediation_hint: 'Before upgrading, run at least two ready backend pods for the webhook, spread over different nodes (anti-affinity or topology spread), behind its Service. Also exclude kube-system and the namespace of the webhook itself with a namespaceSelector, or set failurePolicy to Ignore where the webhook is not a hard security control. If the cluster is already stuck, the documented break-glass step in Kyverno and Gatekeeper is to delete the validating and mutating webhook configurations.'
+sources:
+- url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Fail means that an error calling the webhook causes the admission to fail and the API request to be rejected.
+- url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The default failurePolicy for an admission webhooks is Fail.
+- url: https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Avoid matching objects in the kube-system namespace.
+- url: https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: If a webhook is running within the cluster, you can run multiple webhook backends behind a Service of type ClusterIP.
+- url: https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Exclude the namespace where your webhook is running with a namespaceSelector.
+- url: https://kyverno.io/docs/troubleshooting/
+  kind: vendor-docs
+  retrieved: "2026-12-12"
+  quote: This can happen if all Kyverno Pods are down, due typically to a cluster outage or improper scaling/killing of full node groups, and policies were configured to fail-closed while matching on Pods.
+- url: https://kyverno.io/docs/troubleshooting/
+  kind: vendor-docs
+  retrieved: "2026-12-12"
+  quote: The Kyverno Namespace is excluded by default. And if running Kyverno on certain PaaS platforms, additional Namespaces may need to be excluded as well, for example kube-system.
+- url: https://open-policy-agent.github.io/gatekeeper/website/docs/failing-closed
+  kind: vendor-docs
+  retrieved: "2026-12-12"
+  quote: Exempting kube-system namespace is a good starting place, but what about cluster-scoped resources, like nodes?
+review:
+  status: draft
+fixtures:
+  positive: fixtures/readiness-webhook-fail-closed/positive
+  negative: fixtures/readiness-webhook-fail-closed/negative
+notes: 'Semantics follow data-formats 3.2 (Readiness kinds): a webhook with failurePolicy Fail (the default) whose rules cover CREATE or UPDATE on pods or another core resource in kube-system, backed by a Service in the snapshot, fires when fewer than min_ready_backends selected pods are Ready or all Ready pods run on one node. Webhooks reached by clientConfig.url are outside the cluster and are not reported. The parameters are written out although they equal the defaults. Entry severity medium; the analyzer raises it to high when a blocked node is a control-plane node. Gatekeeper: its failing-closed page states that the default is failurePolicy Ignore, so a Gatekeeper install fires this rule only after someone set Fail; the page documents the admission deadlock when all Nodes are gone and recommends exempting kube-system only as a starting place. Kyverno: the troubleshooting page says the Kyverno Namespace is excluded by default and kube-system may need excluding; it does not say kube-system is excluded by default (a search summary and old release docs disagree, so check the version in use). The hint step about deleting the webhook configurations is stated in both vendors docs (Kyverno troubleshooting: delete the validating and mutating webhook configurations; Gatekeeper: delete the ValidatingWebhookConfiguration, emergency procedure); only the Kyverno and Kubernetes quotes above were copied.'

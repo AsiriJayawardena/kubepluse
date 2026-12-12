@@ -1,0 +1,88 @@
+id: addon-rook-ceph-kubernetes-version-compatibility
+title: Rook Ceph operator version is outside the range supported for the target Kubernetes minor
+component: rook-ceph
+change_type: addon_compatibility
+applies:
+  version: "1.23"
+  trigger: target_at_least_version
+severity: medium
+check:
+  kind: component_version
+  params:
+    component: rook-ceph
+    detect:
+      kind: Deployment
+      namespace: rook-ceph
+      name: rook-ceph-operator
+      container: rook-ceph-operator
+      image_regex: 'rook/ceph:v?(?P<version>\d+\.\d+\.\d+)'
+    supported:
+    - {k8s: "1.23", versions: ">=1.12.0, <1.14.0"}
+    - {k8s: "1.24", versions: ">=1.12.0, <1.14.0"}
+    - {k8s: "1.25", versions: ">=1.12.0, <1.15.0"}
+    - {k8s: "1.26", versions: ">=1.12.0, <1.16.0"}
+    - {k8s: "1.27", versions: ">=1.12.0, <1.17.0"}
+    - {k8s: "1.28", versions: ">=1.12.0, <1.18.0"}
+    - {k8s: "1.29", versions: ">=1.13.0, <1.19.0"}
+    - {k8s: "1.30", versions: ">=1.14.0, <1.20.0"}
+    - {k8s: "1.31", versions: ">=1.15.0, <1.21.0"}
+    - {k8s: "1.32", versions: ">=1.16.0, <1.22.0"}
+    - {k8s: "1.33", versions: ">=1.17.0, <1.22.0"}
+    - {k8s: "1.34", versions: ">=1.18.0, <1.22.0"}
+    - {k8s: "1.35", versions: ">=1.19.0, <1.22.0"}
+    - {k8s: "1.36", versions: ">=1.20.0, <1.22.0"}
+    - {k8s: "1.37", versions: ">=1.20.0, <1.22.0"}
+message: '{object} runs Rook {value}, which is outside the range supported for Kubernetes {version} ({detail}).'
+remediation_hint: Before upgrading to the target Kubernetes minor, upgrade the Rook operator one minor at a time to a release whose prerequisites page lists that minor, following the Rook upgrade guide, and wait for the Ceph cluster to report healthy between steps.
+sources:
+- url: https://raw.githubusercontent.com/rook/rook/release-1.12/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.22** through **v1.28** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.13/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.23** through **v1.29** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.14/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.25** through **v1.30** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.15/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.26** through **v1.31** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.16/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.27** through **v1.32** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.17/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.28** through **v1.33** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.18/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.29** through **v1.34** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.19/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.30** through **v1.35** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.20/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.31** through **v1.37** are supported.
+- url: https://raw.githubusercontent.com/rook/rook/release-1.21/Documentation/Getting-Started/Prerequisites/prerequisites.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kubernetes versions **v1.32** through **v1.37** are supported.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-rook-ceph-kubernetes-version-compatibility/positive
+  negative: fixtures/addon-rook-ceph-kubernetes-version-compatibility/negative
+notes: |-
+  How the rows were derived: the Prerequisites page of each Rook release branch (line 10, "Kubernetes Version" section; retrieved 2026-12-12) states the Kubernetes range for that Rook minor: 1.12: 1.22-1.28; 1.13: 1.23-1.29; 1.14: 1.25-1.30; 1.15: 1.26-1.31; 1.16: 1.27-1.32; 1.17: 1.28-1.33; 1.18: 1.29-1.34; 1.19: 1.30-1.35; 1.20: 1.31-1.37; 1.21: 1.32-1.37. A row's range is every Rook minor whose range includes the row's minor. The release-1.21 branch is the newest the API listed; the master page also says v1.32 through v1.37.
+  OPEN: Rook 1.9 to 1.11 state only a lower bound ("Kubernetes v1.17 or higher", "v1.19 or higher", "v1.21 or higher" are supported), which would put them in range for every row. They are left out so that every row is contiguous with the two-sided pages; Rook 1.9 to 1.11 on a target of 1.23 or later are therefore reported as outside, which contradicts those pages' open-ended wording. The author decides.
+  Limits: ranges are per Rook minor; patch releases are treated alike. Rook 1.22 and later are reported as outside until a page lists them. Rook 1.8 and older were not read.
+  detect: Deployment rook-ceph-operator in namespace rook-ceph, container rook-ceph-operator, image rook/ceph:vX.Y.Z (docker.io/rook/ceph:vX.Y.Z on release-1.21), read from deploy/examples/operator.yaml on branches release-1.12, release-1.14 and release-1.21. Helm chart installs were not opened.
+  Severity medium: the pages say which Kubernetes versions are supported but not what fails otherwise; an unsupported operator can affect storage, so the author may want it higher.

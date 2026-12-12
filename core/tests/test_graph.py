@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 
 from kubepulse.graph.adapters import NameSelection, adapter_for
-from kubepulse.graph.diff import diff_snapshots, json_patch
 from kubepulse.graph.graph import ContextGraph
 from kubepulse.graph.model import NodeState, NodeView
 from kubepulse.graph.paths import PathError, get_path, parse_path, resolve
 from kubepulse.graph.selectors import Taint
+from kubepulse.snapshot.diff import diff_snapshots, json_patch
 
 from conftest import CONTROL_PLANE, MASTER, bgppeer, cp_node, k8s_node, snapshot_of, workload
 

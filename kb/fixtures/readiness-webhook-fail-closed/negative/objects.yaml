@@ -1,0 +1,246 @@
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: cp-1
+  labels:
+    kubernetes.io/hostname: cp-1
+    kubernetes.io/os: linux
+    node-role.kubernetes.io/control-plane: ''
+status:
+  nodeInfo:
+    kubeletVersion: v1.30.4
+    containerRuntimeVersion: containerd://1.7.20
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: worker-1
+  labels:
+    kubernetes.io/hostname: worker-1
+    kubernetes.io/os: linux
+status:
+  nodeInfo:
+    kubeletVersion: v1.30.4
+    containerRuntimeVersion: containerd://1.7.20
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: worker-2
+  labels:
+    kubernetes.io/hostname: worker-2
+    kubernetes.io/os: linux
+status:
+  nodeInfo:
+    kubeletVersion: v1.30.4
+    containerRuntimeVersion: containerd://1.7.20
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kube-system
+  labels:
+    kubernetes.io/metadata.name: kube-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: webhooks
+  labels:
+    kubernetes.io/metadata.name: webhooks
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: ignore-guard
+webhooks:
+- name: pods.ignore.example.com
+  rules:
+  - operations:
+    - CREATE
+    - UPDATE
+    apiGroups:
+    - ''
+    apiVersions:
+    - v1
+    resources:
+    - pods
+  clientConfig:
+    service:
+      namespace: webhooks
+      name: ignore-webhook
+      path: /admit
+      port: 443
+  admissionReviewVersions:
+  - v1
+  sideEffects: None
+  failurePolicy: Ignore
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ignore-webhook
+  namespace: webhooks
+spec:
+  selector:
+    app: ignore-webhook
+  ports:
+  - port: 443
+    targetPort: 8443
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ignore-webhook-0
+  namespace: webhooks
+  labels:
+    app: ignore-webhook
+spec:
+  nodeName: worker-1
+  containers:
+  - name: webhook
+    image: registry.example.com/webhook:1.0
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: spread-guard
+webhooks:
+- name: pods.spread.example.com
+  rules:
+  - operations:
+    - CREATE
+    - UPDATE
+    apiGroups:
+    - ''
+    apiVersions:
+    - v1
+    resources:
+    - pods
+  clientConfig:
+    service:
+      namespace: webhooks
+      name: spread-webhook
+      path: /admit
+      port: 443
+  admissionReviewVersions:
+  - v1
+  sideEffects: None
+  failurePolicy: Fail
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spread-webhook
+  namespace: webhooks
+spec:
+  selector:
+    app: spread-webhook
+  ports:
+  - port: 443
+    targetPort: 8443
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: spread-webhook-0
+  namespace: webhooks
+  labels:
+    app: spread-webhook
+spec:
+  nodeName: worker-1
+  containers:
+  - name: webhook
+    image: registry.example.com/webhook:1.0
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: spread-webhook-1
+  namespace: webhooks
+  labels:
+    app: spread-webhook
+spec:
+  nodeName: worker-2
+  containers:
+  - name: webhook
+    image: registry.example.com/webhook:1.0
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: scoped-guard
+webhooks:
+- name: pods.scoped.example.com
+  rules:
+  - operations:
+    - CREATE
+    - UPDATE
+    apiGroups:
+    - ''
+    apiVersions:
+    - v1
+    resources:
+    - pods
+  clientConfig:
+    service:
+      namespace: webhooks
+      name: scoped-webhook
+      path: /admit
+      port: 443
+  admissionReviewVersions:
+  - v1
+  sideEffects: None
+  failurePolicy: Fail
+  namespaceSelector:
+    matchExpressions:
+    - key: kubernetes.io/metadata.name
+      operator: NotIn
+      values:
+      - kube-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: scoped-webhook
+  namespace: webhooks
+spec:
+  selector:
+    app: scoped-webhook
+  ports:
+  - port: 443
+    targetPort: 8443
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: scoped-webhook-0
+  namespace: webhooks
+  labels:
+    app: scoped-webhook
+spec:
+  nodeName: worker-1
+  containers:
+  - name: webhook
+    image: registry.example.com/webhook:1.0
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'

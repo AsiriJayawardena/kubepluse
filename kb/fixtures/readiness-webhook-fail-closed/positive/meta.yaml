@@ -1,0 +1,8 @@
+description: Two fail-closed webhooks on pods with no namespaceSelector, so they intercept kube-system. policy-guard (Fail set explicitly) has two backend pods but only policy-webhook-0 is Ready, so one ready backend. pod-defaults (failurePolicy unset, which means Fail) has two ready backends that both run on worker-2.
+current_version: '1.30'
+target_version: '1.31'
+server_version: v1.30.4
+node_versions:
+  cp-1: v1.30.4
+  worker-1: v1.30.4
+  worker-2: v1.30.4

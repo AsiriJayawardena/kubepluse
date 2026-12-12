@@ -1,0 +1,54 @@
+id: addon-ingress-nginx-kubernetes-version-compatibility
+title: ingress-nginx version is outside the range E2E-tested against the target Kubernetes minor
+component: ingress-nginx
+change_type: addon_compatibility
+applies:
+  version: "1.23"
+  trigger: target_at_least_version
+severity: medium
+check:
+  kind: component_version
+  params:
+    component: ingress-nginx
+    detect:
+      kind: Deployment
+      namespace: ingress-nginx
+      name: ingress-nginx-controller
+      container: controller
+      image_regex: 'ingress-nginx/controller:v?(?P<version>\d+\.\d+\.\d+)'
+    supported:
+    - {k8s: "1.23", versions: ">=1.3.1, <1.7.0"}
+    - {k8s: "1.24", versions: ">=1.3.1, <1.9.0"}
+    - {k8s: "1.25", versions: ">=1.4.0, <1.10.0"}
+    - {k8s: "1.26", versions: ">=1.6.4, <1.12.0"}
+    - {k8s: "1.27", versions: ">=1.7.1, <1.12.0"}
+    - {k8s: "1.28", versions: ">=1.9.0, <1.13.0"}
+    - {k8s: "1.29", versions: ">=1.9.6, <1.14.0"}
+    - {k8s: "1.30", versions: ">=1.10.1, <1.15.0"}
+    - {k8s: "1.31", versions: ">=1.12.0, <1.16.0"}
+    - {k8s: "1.32", versions: ">=1.12.0, <1.16.0"}
+    - {k8s: "1.33", versions: ">=1.13.0, <1.16.0"}
+    - {k8s: "1.34", versions: ">=1.14.0, <1.16.0"}
+    - {k8s: "1.35", versions: ">=1.15.0, <1.16.0"}
+message: '{object} runs ingress-nginx {value}, which is outside the range E2E-tested with Kubernetes {version} ({detail}).'
+remediation_hint: Before upgrading to the target Kubernetes minor, move ingress-nginx to a release whose supported-versions table lists that minor, or plan a migration to another ingress controller, because the project is retired. Test Ingress behaviour (IngressClass, admission webhook, TLS) after the change.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/README.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Supported versions for the ingress-nginx project mean that we have completed E2E tests, and they are passing for the versions listed.
+- url: https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/README.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Ingress-Nginx versions **may** work on older versions, but the project does not make that guarantee.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-ingress-nginx-kubernetes-version-compatibility/positive
+  negative: fixtures/addon-ingress-nginx-kubernetes-version-compatibility/negative
+notes: |-
+  How the rows were derived: the "Supported Versions table" in the README on the main branch (retrieved 2026-12-12) lists, per ingress-nginx release, the Kubernetes minors E2E-tested. A row's range is the releases whose line lists that minor. Per-minor lists: v1.3.1: 1.20-1.24; v1.4.0: 1.22-1.25; v1.5.1: 1.23-1.25; v1.6.4: 1.23-1.26; v1.7.1 and v1.8.4: 1.24-1.27; v1.9.0 to v1.9.5: 1.25-1.28; v1.9.6: 1.25-1.29; v1.10.0: 1.26-1.29; v1.10.1 to v1.10.6 and v1.11.x: 1.26-1.30; v1.12.x: 1.28-1.32; v1.13.x: 1.29-1.33; v1.14.x: 1.30-1.34; v1.15.x: 1.31-1.35.
+  The table lists one or a few patch releases for older minors (v1.3.1, v1.4.0, v1.5.1, v1.6.4, v1.7.1, v1.8.4; no v1.9.2), so lower bounds such as >=1.6.4 and the treatment of unlisted patches as in range are assumptions about patches the table does not list. Lower bounds on 1.29 (>=1.9.6) and 1.30 (>=1.10.1) are exact because those patches are listed with different Kubernetes ranges.
+  RETIRED: the same README begins with "Ingress NGINX Retirement": best-effort maintenance until March 2026, then no further releases. The table therefore ends at 1.35 (v1.15.x), and 1.36 and 1.37 have no row, so the analyzer reports unknown compatibility there.
+  detect: Deployment ingress-nginx-controller in namespace ingress-nginx, container controller, image registry.k8s.io/ingress-nginx/controller:vX.Y.Z@sha256:..., read from the static install manifest deploy/static/provider/cloud/deploy.yaml at tags controller-v1.11.2 and controller-v1.12.0. UNVERIFIED: Helm installs were not checked (the chart was not opened), so a Deployment with another name, or a DaemonSet controller, may not be matched.
+  Severity medium assumes an out-of-range controller breaks Ingress handling only partially; the README does not say what fails.

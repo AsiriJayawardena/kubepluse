@@ -1,4 +1,4 @@
-description: Node facts show --insecure-port=0 in the kube-apiserver static Pod flags.
+description: Node facts and the kube-apiserver mirror Pod kube-system/kube-apiserver-cp-1 show --insecure-port=0.
 current_version: "1.23"
 target_version: "1.24"
 server_version: "v1.23.17"

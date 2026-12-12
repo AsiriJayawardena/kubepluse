@@ -1,0 +1,52 @@
+id: addon-kyverno-kubernetes-version-compatibility
+title: Kyverno version is outside the range tested against the target Kubernetes minor
+component: kyverno
+change_type: addon_compatibility
+applies:
+  version: "1.26"
+  trigger: target_at_least_version
+severity: medium
+check:
+  kind: component_version
+  params:
+    component: kyverno
+    detect:
+      kind: Deployment
+      namespace: kyverno
+      name: kyverno-admission-controller
+      container: kyverno
+      image_regex: 'kyverno/kyverno:v?(?P<version>\d+\.\d+\.\d+)'
+    supported:
+    - {k8s: "1.26", versions: ">=1.12.0, <1.13.0"}
+    - {k8s: "1.27", versions: ">=1.12.0, <1.13.0"}
+    - {k8s: "1.28", versions: ">=1.12.0, <1.14.0"}
+    - {k8s: "1.29", versions: ">=1.12.0, <1.15.0"}
+    - {k8s: "1.30", versions: ">=1.13.0, <1.16.0"}
+    - {k8s: "1.31", versions: ">=1.13.0, <1.17.0"}
+message: '{object} runs Kyverno {value}, which is outside the range tested with Kubernetes {version} ({detail}).'
+remediation_hint: Before upgrading to the target Kubernetes minor, upgrade Kyverno (Helm chart or install manifest) to a release whose compatibility matrix lists that minor. Kyverno registers admission webhooks, so upgrade it while the cluster is healthy and confirm its admission-controller pods are Ready before and after the control-plane upgrade.
+sources:
+- url: https://release-1-16-0.kyverno.io/docs/installation/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The below table shows the compatibility matrix.
+- url: https://release-1-17-0.kyverno.io/docs/installation/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The below table shows the compatibility matrix.
+- url: https://release-1-16-0.kyverno.io/docs/installation/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Kyverno follows the same support policy as the Kubernetes project (N-2 policy) in which the current release and the previous two minor versions are maintained.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-kyverno-kubernetes-version-compatibility/positive
+  negative: fixtures/addon-kyverno-kubernetes-version-compatibility/negative
+notes: |-
+  How the rows were derived: the "Compatibility Matrix" table (Kyverno Version, Kubernetes Min, Kubernetes Max) on the Kyverno 1.16 docs (rows 1.12.x: 1.26-1.29; 1.13.x: 1.28-1.31; 1.14.x: 1.29-1.32; 1.15.x: 1.30-1.33) and the 1.17 docs (rows 1.14.x, 1.15.x and 1.16.x: 1.31-1.34), retrieved 2026-12-12. The rows cover Kubernetes 1.26 to 1.31 only.
+  GAP, why rows stop at 1.31: Kyverno 1.17 supports 1.32-1.35 (the "Kubernetes Versions Supported" line on the releases page served by release-1-18-0.kyverno.io, which then described v1.17 as the latest release), 1.19 supports 1.33-1.35 and 1.20 supports 1.34-1.37 (kyverno.io/docs/releases, retrieved 2026-12-12), but no page read states Kyverno 1.18's range (the 1.19 docs only point to the releases page). A row for 1.32 or later would either include or exclude 1.18 without a source, so none is written and the analyzer reports unknown compatibility. The 1.31 row's upper bound <1.17.0 rests on the 1.17 page saying 1.32 as its minimum; 1.18 is assumed not older than that, which no page states.
+  No rows for 1.23 to 1.25: the docs for Kyverno 1.11 and older (release-1-8-0 to release-1-15-0 hosts) did not resolve when opened, and the 1.12 row is the oldest stated. Kyverno 1.11 and older therefore count as outside the range, which is not what any page says.
+  Policy: the pages say that prior versions "may work" but are not tested. The pages call the lower and upper columns min and max Kubernetes; patch releases are treated alike.
+  detect: Deployment kyverno-admission-controller in namespace kyverno, container kyverno, image ghcr.io/kyverno/kyverno:vX.Y.Z, read from the Helm chart at branch release-1.12 (templates/admission-controller/deployment.yaml, _helpers.tpl: "<name>-admission-controller"; values.yaml registry ghcr.io, repository kyverno/kyverno) and the current main branch (container kyverno, repository kyverno/kyverno). The namespace comes from the install page's "helm install kyverno kyverno/kyverno --version 3.10.0 -n kyverno --create-namespace". image_regex does not match the kyvernopre or kyverno-cli images. UNVERIFIED: the default image registry on current charts (older ones use ghcr.io; the regex ignores the registry).
+  Severity medium: Kyverno's admission webhooks can block requests when it is unhealthy, but the pages do not say an out-of-range version fails.

@@ -1,0 +1,38 @@
+id: k8s-1.25-kubernetes-portworx-inline-volume-deprecated
+title: Kubernetes 1.25 deprecates the in-tree portworx volume plugin for inline pod volumes
+component: kubernetes
+change_type: deprecation_warning
+applies:
+  version: '1.25'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Pod
+    - Deployment
+    - StatefulSet
+    - DaemonSet
+    - ReplicaSet
+    - Job
+    - CronJob
+    path: volumes[].portworxVolume
+    path_mode: pod_spec
+message: '{object} has an inline portworx volume (volumes[].portworxVolume) in its pod spec. The plugin is deprecated in Kubernetes {version}.'
+remediation_hint: Plan the move to the Portworx CSI driver; CHANGELOG-1.25 promotes the CSIMigrationPortworx feature gate to beta.
+sources:
+- url: https://kubernetes.io/blog/2022/08/04/upcoming-changes-in-kubernetes-1-25/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The Portworx in-tree volume plugin is also being deprecated with this release.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: PortworxVolume *PortworxVolumeSource `json:"portworxVolume,omitempty" protobuf:"bytes,24,opt,name=portworxVolume"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kubernetes-portworx-inline-volume-deprecated/positive
+  negative: fixtures/k8s-1.25-kubernetes-portworx-inline-volume-deprecated/negative
+notes: 'Sibling of k8s-1.25-kubernetes-portworx-volume-plugin-deprecated, which covers the PersistentVolume field spec.portworxVolume. This entry covers the inline volume source in a pod spec (VolumeSource in core/v1 at v1.25.0, source-code quote) for every workload kind through path_mode: pod_spec (data-formats 3.2). The release note text is shared with the sibling (PR and section as recorded there). Deprecation only: field_removed is the matcher with change_type deprecation_warning and severity low.'

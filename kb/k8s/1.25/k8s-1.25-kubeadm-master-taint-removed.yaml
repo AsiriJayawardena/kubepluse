@@ -26,7 +26,4 @@ sources:
   quote: During the third stage, new Nodes will only have the "node-role.kubernetes.io/control-plane:NoSchedule" taint and the "node-role.kubernetes.io/master:NoSchedule" taint will not be present.
 review:
   status: draft
-fixtures:
-  positive: fixtures/k8s-1.25-kubeadm-master-taint-removed/positive
-  negative: fixtures/k8s-1.25-kubeadm-master-taint-removed/negative
-notes: 'manual: no check kind models a taint removal (toleration_missing_for_taint covers additions), and removing a taint only widens where pods may schedule, so nothing that schedules on 1.24 stops scheduling. The schema requires fixture paths even for manual entries; both fixtures assert that a manual entry never fires.'
+notes: 'manual: no check kind models a taint removal (toleration_missing_for_taint covers additions), and removing a taint only widens where pods may schedule, so nothing that schedules on 1.24 stops scheduling. The entry carries no fixtures (data-formats 3.1: a manual entry never fires).'

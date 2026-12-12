@@ -33,4 +33,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.25-kubernetes-quobyte-volume-plugin-removed/positive
   negative: fixtures/k8s-1.25-kubernetes-quobyte-volume-plugin-removed/negative
-notes: 'Urgent Upgrade Note, PR #111619. The API field still exists in core/v1 at v1.25.0 (source-code quote), so the field is ignored rather than rejected. Partial: covers PersistentVolumes only; inline pod volumes (spec.volumes[].quobyte in Pods and pod templates) need sibling entries because an entry has one path (open question).'
+notes: 'Urgent Upgrade Note, PR #111619. The API field still exists in core/v1 at v1.25.0 (source-code quote), so the field is ignored rather than rejected. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.25-kubernetes-quobyte-inline-volume-removed (path_mode: pod_spec).'

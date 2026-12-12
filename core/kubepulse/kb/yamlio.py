@@ -40,9 +40,25 @@ def load_documents(path: Path) -> list[Any]:
         raise YamlError(f"{path.name}: cannot read YAML ({exc.__class__.__name__}: {exc})") from exc
 
 
+def load_text(text: str) -> Any:
+    """The single document in `text` (None when empty); timestamps stay strings. Raises YamlError."""
+    try:
+        return yaml.load(text, Loader=_loader())  # noqa: S506 - a SafeLoader subclass, see _loader
+    except yaml.YAMLError as exc:
+        raise YamlError(f"cannot parse YAML ({exc.__class__.__name__})") from exc
+
+
 def load_one(path: Path) -> Any:
     """The single document of a YAML file (None when the file is empty)."""
     documents = load_documents(path)
     if len(documents) > 1:
         raise YamlError(f"{path.name}: expected one YAML document, found {len(documents)}")
     return documents[0] if documents else None
+
+
+def load_text_documents(text: str) -> list[Any]:
+    """All non-empty documents in `text`; timestamps stay strings. Raises YamlError."""
+    try:
+        return [doc for doc in yaml.load_all(text, Loader=_loader()) if doc is not None]
+    except yaml.YAMLError as exc:
+        raise YamlError(f"cannot parse YAML ({exc.__class__.__name__})") from exc

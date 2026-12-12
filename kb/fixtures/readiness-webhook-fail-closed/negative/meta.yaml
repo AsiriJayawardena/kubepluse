@@ -1,0 +1,8 @@
+description: 'Three safe webhooks. ignore-guard: failurePolicy Ignore with one ready backend. spread-guard: Fail with two ready backends on different nodes. scoped-guard: Fail with one ready backend, but its namespaceSelector excludes kube-system by the kubernetes.io/metadata.name label.'
+current_version: '1.30'
+target_version: '1.31'
+server_version: v1.30.4
+node_versions:
+  cp-1: v1.30.4
+  worker-1: v1.30.4
+  worker-2: v1.30.4

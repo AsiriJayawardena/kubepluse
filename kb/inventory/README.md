@@ -9,12 +9,12 @@ All rows are drafts (2026-12-12). The author verifies them along with the entrie
 | Column | Meaning |
 |---|---|
 | `minor` | Kubernetes minor in which the change takes effect, as a string (`1.24`) |
-| `component` | Whose behaviour changes. Uses the KB `component` vocabulary (`docs/specs/data-formats.md` §3.1); kube-controller-manager and kube-scheduler notes use `kubernetes`, because that enum has no value for them |
+| `component` | Whose behaviour changes. Uses the KB `component` vocabulary (`docs/specs/data-formats.md` §3.1), which has `kube-controller-manager`, `kube-scheduler` and `etcd` values since the 2026-12-12 slice 2 contract change. Rows written before then used `kubernetes` for those components; they were changed together with the entry ids |
 | `summary` | One-line paraphrase by the curator. **Not a quote**: quotes live only in KB entries |
 | `source_url` | The primary source the row was taken from (opened 2026-12-12) |
 | `category` | A §3.1 `change_type` (`label_removed`, `taint_added`, `taint_removed`, `api_removed`, `field_removed`, `default_changed`, `flag_removed`, `node_requirement`, `config_value`, `behavior_changed`, `deprecation_warning`, `addon_compatibility`), or one of three inventory-only values: `feature_gate` (a gate removed, locked or renamed), `client_side` (kubectl, client-go or kubeconfig only) and `informational` (no cluster impact expected, such as metric renames or test tooling). `config_value` also covers config files that snapshots do not hold; those rows are `no` or `partial` |
 | `checkable` | `yes`: a check kind detects the at-risk state from a snapshot. `partial`: some aspect is detectable, or detection needs data or a check kind we lack (reason in `notes`). `no`: not detectable from cluster state |
-| `kb_id` | The KB entry that covers the row, if any. Several rows may share one entry |
+| `kb_id` | The KB entry that covers the row, if any. Several rows may share one entry, and one row may list several entries separated by `;` (for example a PersistentVolume entry and an inline pod-volume entry for the same release note) |
 | `notes` | Changelog section and PR number (as printed in the changelog; the PR pages were not opened), plus limits, open questions and `UNVERIFIED:` items |
 
 ## Sweep method
@@ -59,6 +59,12 @@ Quotes in entries were copied from these downloads and then machine-checked as v
 | core/v1 `types.go` at v1.25.0 | https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/api/core/v1/types.go | opened; confirms field names (`flocker`, `quobyte`, `storageos`, `glusterfs`, `portworxVolume`, `loadBalancerIP`) |
 | kubeadm `constants.go` and the kube-proxy manifest at v1.25.0 | https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/cmd/kubeadm/app/constants/constants.go | opened; confirms the ConfigMap data keys `ClusterConfiguration` and `config.conf` |
 | Pluto `versions.yaml` (cross-check only, not a KB source) | https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml | opened |
+| kube-scheduler `deprecated.go` at v1.23.0 and v1.24.0 | https://raw.githubusercontent.com/kubernetes/kubernetes/v1.23.0/cmd/kube-scheduler/app/options/deprecated.go | opened (slice 2); v1.23.0 defines `--address` and `--port`, v1.24.0 does not |
+| Configure a PodDisruptionBudget; Safely drain a node | https://kubernetes.io/docs/tasks/run-application/configure-pdb/ and https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/ | opened (slice 2) |
+| Dynamic admission control; Admission webhook good practices | https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/ and https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/ | opened (slice 2) |
+| Longhorn (concepts 1.13.0; maintenance, settings, important notes: latest) | https://longhorn.io/docs/1.13.0/concepts/ and https://longhorn.io/docs/latest/maintenance/maintenance/ | opened (slice 2); vendor docs |
+| Rook-Ceph (Cluster CRD, node maintenance) | https://rook.io/docs/rook/latest-release/CRDs/Cluster/ceph-cluster-crd/ and https://rook.io/docs/rook/latest-release/Upgrade/node-maintenance/ | opened (slice 2); vendor docs |
+| Kyverno troubleshooting; Gatekeeper failing closed and exempt namespaces | https://kyverno.io/docs/troubleshooting/ and https://open-policy-agent.github.io/gatekeeper/website/docs/failing-closed | opened (slice 2); vendor docs |
 
 **Not opened:** the linked GitHub PR pages, the kubernetes-dev mailing-list announcement, and github.com `blob` pages (the raw files were used instead). No row depends on them.
 
@@ -71,15 +77,35 @@ Quotes in entries were copied from these downloads and then machine-checked as v
 
 ## Open questions for the author
 
-1. **Manual entries and fixtures.** The §3.3 schema requires `fixtures` on every entry, but `manual` never fires. The three manual entries ship fixtures whose positive and negative both expect `findings: []`. Should the schema make `fixtures` optional for `manual`?
-2. **Deprecations through removal check kinds.** Deprecations use `field_removed`, `flag_removed`, `api_removed` or `config_value` as matchers, with `change_type: deprecation_warning` and severity `low`. Is that the intended pattern?
-3. **CSIStorageCapacity v1beta1** (deprecated in 1.24, removal in 1.27) has no 1.24 entry yet; see its row.
-4. **Selector, path and predicate limits** for graph-engineer:
-   - `nodes_gaining_taint` cannot require an existing taint (the kubeadm 1.24.1 narrowing).
-   - Dot paths cannot address annotation keys that contain dots.
-   - The `config_value` path `data.config.conf|yaml.mode` has a dotted data key.
-   - A predicate `value` of `"false"` must match a YAML boolean.
-   - `field_removed` takes one path, so inline pod volumes are not covered.
-5. **Finding object for `flag_removed`.** The fixtures expect the Node.
-6. **Event and EndpointSlice removals in 1.25 are withheld.** The fixture loader drops these kinds, as §1 requires, so a positive fixture cannot fire, and the fixture form has no way to carry `--from-manifests` input or `helm-releases`. Both rows are `partial` with no `kb_id`. To add the entries, the fixture form (§1) needs an optional manifests directory or `helm-releases.yaml`.
-7. **`kube-scheduler` and `kube-controller-manager` have no value in the §3.1 `component` enum**, so their entries use `kubernetes` and ids of the form `k8s-<minor>-kubernetes-kube-controller-manager-…`.
+Open:
+
+1. **Deprecations through removal check kinds.** Deprecations use `field_removed`, `flag_removed`, `api_removed` or `config_value` as matchers, with `change_type: deprecation_warning` and severity `low`. Is that the intended pattern?
+2. **CSIStorageCapacity v1beta1** (deprecated in 1.24, removal in 1.27) has no 1.24 entry yet; see its row.
+3. **Rows unblocked by the slice 2 contract, not yet re-evaluated.** Dot paths now quote annotation keys (`metadata.annotations["…"]`, §3.2), so these rows could become entries: the 1.25 alpha seccomp annotations row, and the 1.24 `tolerate-unready-endpoints` row (still `UNVERIFIED`: the changelog does not give the full annotation key). Each needs its key confirmed from a primary source first.
+4. **Event and EndpointSlice removals** are detectable only from manifests or Helm releases, never from a live cluster snapshot. Their rows are `partial` for that reason.
+5. **`kube-scheduler` flags.** The changelog names no flags. The two entries rest on `deprecated.go` at v1.23.0 and v1.24.0 (an absence at v1.24.0 cannot be quoted); the author should confirm.
+
+Resolved in slice 2 (2026-12-12): `fixtures` optional for `manual` entries; the finding object for `flag_removed` (§3.2); the component enum values for kube-controller-manager, kube-scheduler and etcd; `nodes_with_taint`; `path_mode: pod_spec` for inline pod volumes; string typing for predicates; `manifests/` in the fixture form.
+
+## Readiness rules
+
+`kb/readiness/` holds rules that apply to every upgrade (`applies.trigger: any_upgrade`). They are not tied to a release note, so they have no inventory rows and do not enter the coverage denominator.
+
+## Author review checklist (slice 2, Track B1)
+
+Entries are `draft`. Quotes were machine-checked as verbatim substrings (whitespace-normalised) of pages downloaded on 2026-12-12, for all entries in `kb/k8s/` and `kb/readiness/`.
+
+**New entries**
+- [ ] `k8s-1.25-kube-apiserver-event-events-v1beta1-removed`, `k8s-1.25-kube-apiserver-endpointslice-discovery-v1beta1-removed`: severity `medium`; migration-guide quotes; fixtures use `manifests/` (the analyzer cannot run them until manifest fixtures land).
+- [ ] `k8s-1.24-kube-scheduler-address-flag-removed`, `k8s-1.24-kube-scheduler-port-flag-removed`: flag names confirmed from source at two tags, not from the changelog; severity `high` rests on the unconfirmed failure mode, as for the other flag entries.
+- [ ] `k8s-1.25-kubernetes-{flocker,quobyte,storageos}-inline-volume-removed` and `k8s-1.25-kubernetes-{glusterfs,portworx}-inline-volume-deprecated`: inline pod-volume siblings of the PersistentVolume entries (`path_mode: pod_spec`, `volumes[].<plugin>`). The release-note sentence is shared with the sibling; the `types.go` quote is the `VolumeSource` line. Positive fixtures hold a Deployment and a CronJob; expectations carry no `field`, because the format of a `[]` path in a finding is not specified.
+- [ ] `readiness-pdb-blocks-drain`: severity `medium` (the analyzer raises it to `high` on control-plane nodes); `ignore_namespaces` deliberately unset (Longhorn and Rook-Ceph PDBs are what stall drains). Check the Longhorn quote: it comes from the version-pinned 1.13.0 concepts page, because the `latest` pages do not use the word PodDisruptionBudget.
+- [ ] `readiness-webhook-fail-closed`: severity `medium`; parameters written out although they equal the defaults. Kyverno and Gatekeeper quotes are vendor docs, secondary to the Kubernetes pages. Neither vendor documents kube-system as excluded by default: Kyverno excludes its own Namespace by default, and Gatekeeper's default is `Ignore`.
+
+**Changed entries**
+- [ ] `k8s-1.24-kubeadm-control-plane-taint-added`: added `nodes_with_taint {key: node-role.kubernetes.io/master, effect: NoSchedule}`. The effect comes from KEP-2067; the 1.24.1 changelog note names none. Check that kubeadm 1.24.1 matches the taint by key and effect, not by key alone (source not opened). The negative fixture is now a control-plane-labelled node without the master taint; the earlier negative (workload tolerating both taints) was dropped.
+- [ ] Eight kube-controller-manager entries: `component` is now `kube-controller-manager` and the ids changed from `k8s-<minor>-kubernetes-kube-controller-manager-…` to `k8s-<minor>-kube-controller-manager-…` (files, fixture directories and inventory rows renamed together; no other file in the repo referenced the old ids, except historical outputs under `results/`).
+- [ ] Every `flag_removed` entry: `expect.yaml` now names the object §3.2 requires. `k8s-1.24-kube-apiserver-insecure-port-flag-removed` has a mirror Pod and expects the Pod; all others expect the Node with `kubelet.flags` or `static_pods[<component>].flags`.
+- [ ] Three `manual` entries (`k8s-1.24-kubernetes-sa-token-secrets-not-autogenerated`, `k8s-1.24-kubernetes-topology-spread-skew-excludes-unmatched-nodes`, `k8s-1.25-kubeadm-master-taint-removed`): `fixtures` and their directories removed.
+- [ ] `k8s-1.25-kubeadm-unversioned-kubelet-configmap-locked`, `k8s-1.25-kube-proxy-userspace-mode-deprecated`, the five PersistentVolume plugin entries: notes only (open questions now answered by the spec).
+- [ ] No existing entry held a pod-spec field in object mode, so none changed to `path_mode: pod_spec`; the pod-spec coverage is in the new inline-volume entries.

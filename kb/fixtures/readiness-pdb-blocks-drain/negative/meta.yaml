@@ -1,0 +1,8 @@
+description: 'The shop/web Deployment has two ready pods on different workers and minAvailable 1, so one disruption is allowed (status.disruptionsAllowed 1). The infra/report PDB has maxUnavailable 0 but selects only a pod in the Succeeded phase, which counts as a terminal pod, so no node is blocked.'
+current_version: "1.30"
+target_version: "1.31"
+server_version: "v1.30.4"
+node_versions:
+  cp-1: "v1.30.4"
+  worker-1: "v1.30.4"
+  worker-2: "v1.30.4"

@@ -4,10 +4,19 @@ Counterfactual: add `taint` to every node matching `nodes_gaining_taint` on a co
 Only workloads that are `schedulable_on` at least one affected node now are candidates; a finding
 reports the affected nodes they lose. DaemonSet default tolerations are included (graph). Objects
 owned by a controller in the snapshot are reported through the controller.
+
+`nodes_with_taint{key, effect?}` narrows the affected nodes to those that carry a taint with that
+key today (any value; any effect when `effect` is omitted). For example 1.24 adds the
+`node-role.kubernetes.io/control-plane` taint only to nodes that already carry the
+`node-role.kubernetes.io/master` taint.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
+from kubepulse.graph.model import NodeState
 from kubepulse.graph.selectors import SelectorError, Taint, parse_label_selector
 from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.context import AnalysisContext
@@ -15,6 +24,12 @@ from kubepulse.prechange.findings import CheckResult, Finding
 from kubepulse.prechange.severity import toleration_severity
 
 CONFIDENCE = 0.9
+
+
+def _carries(node: NodeState, spec: Mapping[str, Any]) -> bool:
+    """`nodes_with_taint{key, effect?}`: the node has a taint with that key (any value) and effect."""
+    key, effect = str(spec["key"]), spec.get("effect")
+    return any(t.key == key and (effect is None or t.effect == effect) for t in node.taints)
 
 
 def check_toleration_missing_for_taint(entry: KBEntry, ctx: AnalysisContext) -> CheckResult:
@@ -28,7 +43,10 @@ def check_toleration_missing_for_taint(entry: KBEntry, ctx: AnalysisContext) -> 
         gaining = parse_label_selector(str(entry.params["nodes_gaining_taint"]))
     except SelectorError:
         return result  # rejected by KB validation; never reached for a loaded entry
-    affected = [n.name for n in graph.nodes if gaining.matches_node(n)]
+    existing = entry.params.get("nodes_with_taint")
+    affected = [
+        n.name for n in graph.nodes if gaining.matches_node(n) and (existing is None or _carries(n, existing))
+    ]
     if not affected:
         return result
     after_view = graph.nodes.with_taint(taint, affected)
@@ -49,7 +67,7 @@ def check_toleration_missing_for_taint(entry: KBEntry, ctx: AnalysisContext) -> 
         detail = f"loses {len(lost)} of {len(before)} schedulable nodes" + (
             " and can no longer schedule anywhere" if not after else ""
         )
-        evidence = {
+        evidence: dict[str, Any] = {
             "taint": taint.text,
             "nodes_gaining_taint": affected,
             "effective_tolerations": [
@@ -62,6 +80,8 @@ def check_toleration_missing_for_taint(entry: KBEntry, ctx: AnalysisContext) -> 
             "criticality": workload.adapter.criticality,
             "detail": detail,
         }
+        if existing is not None:
+            evidence["nodes_with_taint"] = dict(existing)
         result.findings.append(
             Finding(
                 entry=entry,

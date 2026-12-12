@@ -1,0 +1,15 @@
+findings:
+- kb_id: readiness-webhook-fail-closed
+  object:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+    name: policy-guard
+  field: webhooks[pods.policy.example.com]
+  min_severity: medium
+- kb_id: readiness-webhook-fail-closed
+  object:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingWebhookConfiguration
+    name: pod-defaults
+  field: webhooks[defaults.pods.example.com]
+  min_severity: medium

@@ -1,7 +1,0 @@
-findings:
-- kb_id: k8s-1.25-kubernetes-kube-controller-manager-deleting-pods-qps-flag-removed
-  object:
-    apiVersion: v1
-    kind: Node
-    name: cp-1
-  min_severity: high

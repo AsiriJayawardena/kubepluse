@@ -5,3 +5,4 @@ findings:
     kind: Node
     name: worker-1
   min_severity: low
+  field: kubelet.flags

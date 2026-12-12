@@ -1,0 +1,30 @@
+id: k8s-1.24-kube-scheduler-address-flag-removed
+title: kube-scheduler 1.24 removes the --address flag
+component: kube-scheduler
+change_type: flag_removed
+applies:
+  version: "1.24"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-scheduler
+    flag: --address
+message: The kube-scheduler on {node} runs with --address, which is removed in Kubernetes {version}.
+remediation_hint: Remove --address from the kube-scheduler static Pod manifest and from any installer configuration that generates it (use --bind-address instead) before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: Removed kube-scheduler insecure flags. You can use `--bind-address` and `--secure-port` instead.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.23.0/cmd/kube-scheduler/app/options/deprecated.go
+  kind: source-code
+  retrieved: "2026-12-12"
+  quote: 'fs.MarkDeprecated("address", "This flag has no effect now and will be removed in v1.24. You can use --bind-address instead.")'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kube-scheduler-address-flag-removed/positive
+  negative: fixtures/k8s-1.24-kube-scheduler-address-flag-removed/negative
+notes: 'Feature section, PR #106865. The changelog does not name the flags. The names come from cmd/kube-scheduler/app/options/deprecated.go at v1.23.0 (addDummyInsecureFlags defines only address and port, both marked deprecated with removal in v1.24); the same file at v1.24.0 no longer defines them (opened 2026-12-12; an absence cannot be quoted). This resolves the UNVERIFIED row in the 1.24 inventory. Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical). The fixtures hold no mirror Pod, so the finding names the Node, field static_pods[kube-scheduler].flags (data-formats 3.2).'

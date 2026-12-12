@@ -1,6 +1,0 @@
-description: Control-plane node carries both the master and control-plane NoSchedule taints, the state this note changes. Manual entries never fire.
-current_version: "1.24"
-target_version: "1.25"
-server_version: "v1.24.17"
-node_versions:
-  cp-1: "v1.24.17"

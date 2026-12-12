@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-kyverno-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: kyverno
+    name: kyverno-admission-controller
+  min_severity: medium

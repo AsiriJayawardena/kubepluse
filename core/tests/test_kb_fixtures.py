@@ -44,7 +44,11 @@ def test_kb_fixture(fixture_dir: Path) -> None:
     assert polarity in ("positive", "negative"), f"{_case_id(fixture_dir)}: expected positive/ or negative/"
     kb = repo_kb()
     entry_id = fixture_dir.parent.name
-    owners = [e for e in kb.entries if (kb.root / e.fixtures[polarity]).resolve() == fixture_dir.resolve()]
+    owners = [
+        e
+        for e in kb.entries
+        if e.fixtures and (kb.root / e.fixtures[polarity]).resolve() == fixture_dir.resolve()
+    ]
     if not owners:
         problems = [f"{p.path}: [{p.code}] {p.message}" for p in kb.problems if p.entry_id == entry_id]
         pytest.fail(
@@ -55,5 +59,5 @@ def test_kb_fixture(fixture_dir: Path) -> None:
     fixture = kb.fixtures[entry.id][polarity]
     result = run_fixture(entry, fixture)
     if result.status == "skipped":
-        pytest.skip(f"{entry.check_kind} is evaluated in Phase 1 slice 2")
+        pytest.skip(f"{entry.check_kind} is not evaluated yet")
     assert result.status == "pass", "\n".join(result.problems)

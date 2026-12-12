@@ -1,0 +1,52 @@
+id: addon-metrics-server-kubernetes-version-compatibility
+title: metrics-server version is outside the range supported by the target Kubernetes minor
+component: metrics-server
+change_type: addon_compatibility
+applies:
+  version: "1.23"
+  trigger: target_at_least_version
+severity: medium
+check:
+  kind: component_version
+  params:
+    component: metrics-server
+    detect:
+      kind: Deployment
+      namespace: kube-system
+      name: metrics-server
+      container: metrics-server
+      image_regex: 'metrics-server(?:-[a-z0-9]+)?:v?(?P<version>\d+\.\d+\.\d+)'
+    supported:
+    - {k8s: "1.23", versions: ">=0.4.0, <0.6.0"}
+    - {k8s: "1.24", versions: ">=0.4.0, <0.6.0"}
+    - {k8s: "1.25", versions: ">=0.4.0, <0.7.0"}
+    - {k8s: "1.26", versions: ">=0.4.0, <0.7.0"}
+    - {k8s: "1.27", versions: ">=0.4.0, <0.8.0"}
+    - {k8s: "1.28", versions: ">=0.4.0, <0.8.0"}
+    - {k8s: "1.29", versions: ">=0.4.0, <0.8.0"}
+    - {k8s: "1.30", versions: ">=0.4.0, <0.8.0"}
+    - {k8s: "1.31", versions: ">=0.4.0, <0.9.0"}
+    - {k8s: "1.32", versions: ">=0.4.0, <0.9.0"}
+    - {k8s: "1.33", versions: ">=0.4.0, <0.9.0"}
+    - {k8s: "1.34", versions: ">=0.4.0, <0.10.0"}
+    - {k8s: "1.35", versions: ">=0.4.0, <0.10.0"}
+    - {k8s: "1.36", versions: ">=0.4.0, <0.10.0"}
+    - {k8s: "1.37", versions: ">=0.4.0, <0.10.0"}
+message: '{object} runs metrics-server {value}, which is outside the range supported for Kubernetes {version} ({detail}).'
+remediation_hint: Before upgrading to the target Kubernetes minor, upgrade metrics-server to a release whose compatibility-matrix row covers that minor, using the install method already in use (manifest or Helm chart). Check afterwards that the metrics.k8s.io APIService is Available and that HPAs still read metrics.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes-sigs/metrics-server/master/README.md
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The kube-apiserver version must be within the supported Kubernetes version range listed in the Compatibility Matrix above.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-metrics-server-kubernetes-version-compatibility/positive
+  negative: fixtures/addon-metrics-server-kubernetes-version-compatibility/negative
+notes: |-
+  How the rows were derived: the README "Compatibility Matrix" on master (retrieved 2026-12-12) gives, per metrics-server minor, the supported Kubernetes versions: 0.9.x: 1.34+; 0.8.x: 1.31+; 0.7.x: 1.27+; 0.6.x: 1.25+; 0.5.x and 0.4.x: 1.8+ (starred: below 1.16 needs --authorization-always-allow-paths=/livez,/readyz); 0.3.x: 1.8-1.21. A row's range is every minor whose Kubernetes range includes the row's minor.
+  Most rows are open-ended ("1.25+"), so the lower bound is 0.4.0 everywhere (0.3.x ends at 1.21, which is what this entry can flag for a target of 1.23 or later) and the upper bound excludes minors that need a newer Kubernetes. The matrix names no upper Kubernetes limit, so reading 0.4.x as supported on 1.37 is literal; it may overstate what is tested. The ">=0.4.0, <0.10.0" bound on 1.34 and later exists only because 0.9.x is the newest row; a newer metrics-server would be reported as outside until the matrix lists it.
+  The README states no support policy beyond the matrix. The table gives minors only, so patch releases are treated alike.
+  detect: Deployment metrics-server in kube-system, container metrics-server, image registry.k8s.io/metrics-server/metrics-server:vX.Y.Z, read from the release manifest components.yaml (v0.7.1 and latest) and the Helm chart values at v0.7.1 (image.repository registry.k8s.io/metrics-server/metrics-server; template container name metrics-server). The optional suffix in image_regex is meant for the older "metrics-server-amd64" image name. UNVERIFIED: that old image name was not opened in this session, and no metrics-server 0.3.x or 0.4.x manifest was read, so the regex is untested against those releases.
+  Severity medium assumes a metrics-server outside the supported range breaks resource metrics (kubectl top, HPA) partially; the README does not say what fails.

@@ -1,0 +1,4 @@
+description: Kyverno v1.14.0 runs when the target is 1.31; it is inside the row >=1.13.0, <1.17.0.
+current_version: "1.30"
+target_version: "1.31"
+server_version: "v1.30.6"

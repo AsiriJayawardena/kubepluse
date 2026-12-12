@@ -11,8 +11,8 @@ from kubepulse.kb.versions import ANY_UPGRADE, UPGRADE_CROSSES_VERSION, applies
 
 SEVERITIES: Final = ("info", "low", "medium", "high", "critical")
 
-# Check kinds the analyzer evaluates in Phase 1 slice 1; the rest load and validate but are listed
-# under `skipped_kinds` in analysis output until slice 2.
+# Check kinds as of Phase 1 slice 1 (the evaluator registry is `kubepulse.prechange.checks.CHECKS`; kinds
+# without an evaluator load and validate but are listed under `skipped_kinds` in analysis output).
 SLICE1_KINDS: Final = frozenset(
     {
         "selector_depends_on_label",
@@ -95,7 +95,7 @@ class KBEntry:
                 Source(s["url"], s["kind"], s["retrieved"], s.get("quote")) for s in raw.get("sources") or []
             ),
             review_status=raw["review"]["status"],
-            fixtures=dict(raw["fixtures"]),
+            fixtures=dict(raw.get("fixtures") or {}),
             notes=raw.get("notes"),
             path=path,
             raw=raw,

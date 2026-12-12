@@ -23,4 +23,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.24-kube-apiserver-deserialization-cache-size-flag-removed/positive
   negative: fixtures/k8s-1.24-kube-apiserver-deserialization-cache-size-flag-removed/negative
-notes: 'Other (Cleanup) section, PR #108448. Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The fixture expects the finding on the Node whose facts carry the flag; §3.4 does not yet say which object a flag_removed finding names (open question).'
+notes: 'Other (Cleanup) section, PR #108448. Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The fixtures hold no mirror Pod, so the finding names the Node, field static_pods[kube-apiserver].flags (data-formats §3.2).'

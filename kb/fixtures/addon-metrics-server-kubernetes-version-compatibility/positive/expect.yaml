@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-metrics-server-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: kube-system
+    name: metrics-server
+  min_severity: medium

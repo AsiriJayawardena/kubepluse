@@ -6,7 +6,8 @@ Layout (kb-entry skill):
 k8s/<minor>/<id>.yaml          version changes (directory = applies.version)
 addons/<component>/<id>.yaml   add-on compatibility matrices (directory = component)
 readiness/<id>.yaml            any_upgrade rules
-fixtures/<id>/{positive,negative}/{meta.yaml, objects.yaml, nodefacts.yaml?, expect.yaml}
+fixtures/<id>/{positive,negative}/   meta.yaml, expect.yaml; optional objects.yaml, nodefacts.yaml,
+                               manifests/, helm-releases.yaml
 schema/kb-entry.schema.json    data-formats §3.3
 ```
 
@@ -28,12 +29,13 @@ from typing import Any, Final
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
 
-from kubepulse.graph.paths import PathError, parse_path
+from kubepulse.graph.paths import PathError, parse_config_path, parse_path
 from kubepulse.graph.selectors import SelectorError, parse_label_selector
 from kubepulse.kb.expect import ExpectedFinding, ExpectError, load_expect
 from kubepulse.kb.model import MESSAGE_PLACEHOLDERS, KBEntry, severity_rank
 from kubepulse.kb.versions import ANY_UPGRADE, VersionError
 from kubepulse.kb.yamlio import YamlError, load_one
+from kubepulse.prechange.predicates import Predicate, PredicateError
 
 ENTRY_DIRS: Final = ("k8s", "addons", "readiness")
 SCHEMA_RELPATH: Final = Path("schema") / "kb-entry.schema.json"
@@ -211,12 +213,31 @@ def _content_problems(entry: KBEntry, rel: str) -> list[Problem]:
             parse_path(str(params["path"]))
         except PathError as exc:
             problems.append(Problem(rel, "params", f"path: {exc}", entry.id))
+    if entry.check_kind == "node_requirement" and "field" in params:
+        try:
+            parse_path(str(params["field"]))
+        except PathError as exc:
+            problems.append(Problem(rel, "params", f"field: {exc}", entry.id))
+    if entry.check_kind == "config_value" and "path" in params:
+        try:
+            parse_config_path(str(params["path"]))
+        except PathError as exc:
+            problems.append(Problem(rel, "params", f"path: {exc}", entry.id))
+    if entry.check_kind in ("node_requirement", "config_value") and isinstance(
+        params.get("at_risk_when"), Mapping
+    ):
+        try:
+            Predicate.from_params(params["at_risk_when"])
+        except PredicateError as exc:
+            problems.append(Problem(rel, "params", f"at_risk_when: {exc}", entry.id))
     return problems
 
 
 def _fixture_problems(root: Path, entry: KBEntry, rel: str) -> tuple[list[Problem], dict[str, Fixture]]:
     problems: list[Problem] = []
     fixtures: dict[str, Fixture] = {}
+    if not entry.fixtures:
+        return problems, fixtures  # the schema lets only a `manual` entry omit its fixtures
     for polarity in ("positive", "negative"):
         relpath = entry.fixtures[polarity]
         path = (root / relpath).resolve()

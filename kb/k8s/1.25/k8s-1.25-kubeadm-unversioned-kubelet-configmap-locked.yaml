@@ -38,4 +38,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.25-kubeadm-unversioned-kubelet-configmap-locked/positive
   negative: fixtures/k8s-1.25-kubeadm-unversioned-kubelet-configmap-locked/negative
-notes: 'Deprecation section of CHANGELOG-1.25, PR #110327. The predicate compares the YAML boolean false with the string "false" (the schema allows only string or array values), so the analyzer must compare scalars as strings (open question). The data key ClusterConfiguration is confirmed in kubeadm constants.go at v1.25.0.'
+notes: 'Deprecation section of CHANGELOG-1.25, PR #110327. The predicate value is the string "false"; per data-formats 3.2 (Rendering) it matches both the YAML boolean false and the string "false". The data key ClusterConfiguration is confirmed in kubeadm constants.go at v1.25.0.'

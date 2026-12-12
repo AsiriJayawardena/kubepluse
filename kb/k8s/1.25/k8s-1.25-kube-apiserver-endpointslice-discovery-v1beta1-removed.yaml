@@ -1,0 +1,36 @@
+id: k8s-1.25-kube-apiserver-endpointslice-discovery-v1beta1-removed
+title: kube-apiserver 1.25 stops serving discovery.k8s.io/v1beta1 EndpointSlice
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: discovery.k8s.io
+    version: v1beta1
+    kind: EndpointSlice
+    replacement: discovery.k8s.io/v1
+message: '{object} uses discovery.k8s.io/v1beta1 EndpointSlice, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through discovery.k8s.io/v1.'
+remediation_hint: 'Migrate manifests and API clients to discovery.k8s.io/v1 (available since v1.21) before upgrading. Notable changes in v1: use the per-endpoint nodeName field instead of the deprecated topology["kubernetes.io/hostname"]; use the per-endpoint zone field instead of topology["topology.kubernetes.io/zone"]; topology is replaced by the read-only deprecatedTopology field.'
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#endpointslice-v125
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: The discovery.k8s.io/v1beta1 API version of EndpointSlice is no longer served as of v1.25.
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#endpointslice-v125
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Migrate manifests and API clients to use the discovery.k8s.io/v1 API version, available since v1.21.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: Deprecated beta APIs scheduled for removal in 1.25 are no longer served.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kube-apiserver-endpointslice-discovery-v1beta1-removed/positive
+  negative: fixtures/k8s-1.25-kube-apiserver-endpointslice-discovery-v1beta1-removed/negative
+notes: 'Pluto versions.yaml agrees (removed-in v1.25.0). EndpointSlices are never collected into snapshots (data-formats 1), so this entry can fire only from manifests (kubepulse analyze --from-manifests) or from Helm releases; EndpointSlices that the control plane mirrors for Services are not visible. The fixtures carry a manifests/ file (data-formats 1, Fixture form). Previously withheld in the inventory; re-added after the fixture form gained manifests/.'

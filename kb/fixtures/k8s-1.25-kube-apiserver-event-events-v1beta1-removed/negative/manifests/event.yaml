@@ -1,0 +1,18 @@
+---
+apiVersion: events.k8s.io/v1
+kind: Event
+metadata:
+  name: web-0.started
+  namespace: shop
+eventTime: '2026-12-01T10:00:00.000000Z'
+type: Normal
+reason: Started
+action: Starting
+note: web container started
+regarding:
+  apiVersion: v1
+  kind: Pod
+  name: web-0
+  namespace: shop
+reportingController: example.com/shop-controller
+reportingInstance: shop-controller-0

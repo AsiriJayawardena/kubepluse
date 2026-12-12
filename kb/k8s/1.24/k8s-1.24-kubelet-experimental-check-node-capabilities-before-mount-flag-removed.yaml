@@ -23,4 +23,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.24-kubelet-experimental-check-node-capabilities-before-mount-flag-removed/positive
   negative: fixtures/k8s-1.24-kubelet-experimental-check-node-capabilities-before-mount-flag-removed/negative
-notes: 'Urgent Upgrade Note, PR #104732. Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The fixture expects the finding on the Node whose facts carry the flag; §3.4 does not yet say which object a flag_removed finding names (open question).'
+notes: 'Urgent Upgrade Note, PR #104732. Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The finding names the Node, field kubelet.flags (data-formats §3.2).'

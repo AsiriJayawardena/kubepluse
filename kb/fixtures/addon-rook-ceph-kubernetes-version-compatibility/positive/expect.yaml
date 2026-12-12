@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-rook-ceph-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: rook-ceph
+    name: rook-ceph-operator
+  min_severity: medium

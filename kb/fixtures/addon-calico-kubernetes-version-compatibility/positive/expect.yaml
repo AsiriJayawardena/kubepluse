@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-calico-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    namespace: kube-system
+    name: calico-node
+  min_severity: high

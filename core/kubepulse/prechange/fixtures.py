@@ -18,8 +18,8 @@ from kubepulse.kb.model import KBEntry
 from kubepulse.kb.versions import VersionError
 from kubepulse.prechange.analyzer import AnalysisInputError, analyze
 from kubepulse.prechange.checks import CHECKS, COVERAGE_ONLY_KINDS
+from kubepulse.prechange.inputs import load_analysis_input
 from kubepulse.snapshot.formats import SnapshotError
-from kubepulse.snapshot.reader import load_snapshot
 
 FIXTURE_TIME: Final = "1970-01-01T00:00:00Z"
 
@@ -50,19 +50,27 @@ def run_fixture(entry: KBEntry, fixture: Fixture, *, rel_path: str | None = None
     out = FixtureResult(entry.id, fixture.polarity, rel_path or fixture.path.as_posix(), "pass")
     if entry.check_kind not in CHECKS and entry.check_kind not in COVERAGE_ONLY_KINDS:
         out.status = "skipped"
-        out.problems.append(f"check kind {entry.check_kind} is not evaluated yet (Phase 1 slice 2)")
+        out.problems.append(f"check kind {entry.check_kind} is not evaluated yet")
         return out
     try:
-        snapshot = load_snapshot(fixture.path)
+        loaded = load_analysis_input(fixture.path)
     except (SnapshotError, OSError) as exc:
         return _fail(out, f"cannot load fixture: {exc}")
+    snapshot = loaded.snapshot
     current, target = snapshot.meta.current_version, snapshot.meta.target_version
     if current is None or target is None:
         return _fail(out, "meta.yaml needs current_version and target_version")
     try:
         if not entry.applies_to(current, target):
             return _fail(out, f"fixture versions {current} -> {target} do not trigger the entry's applies")
-        result = analyze(snapshot, [entry], target=target, include_readiness=True, generated_at=FIXTURE_TIME)
+        result = analyze(
+            snapshot,
+            [entry],
+            target=target,
+            include_readiness=True,
+            generated_at=FIXTURE_TIME,
+            helm_releases=loaded.helm_releases,
+        )
     except (AnalysisInputError, VersionError) as exc:
         return _fail(out, str(exc))
     document = result.to_dict()

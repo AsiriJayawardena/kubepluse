@@ -105,6 +105,53 @@ def entries() -> list[Any]:
             "default_changed",
             {"kinds": ["Service"], "path": "spec.ipFamilyPolicy", "fires_when": "absent"},
         ),
+        make_entry(
+            "k8s-1.24-bench-podspec",
+            "default_changed",
+            {
+                "kinds": ["Pod", "Deployment", "ReplicaSet"],
+                "path": "securityContext.seccompProfile",
+                "path_mode": "pod_spec",
+                "fires_when": "absent",
+            },
+        ),
+        make_entry(
+            "k8s-1.24-bench-narrowed-taint",
+            "toleration_missing_for_taint",
+            {
+                "taint": {"key": CONTROL_PLANE, "effect": "NoSchedule"},
+                "nodes_gaining_taint": CONTROL_PLANE,
+                "nodes_with_taint": {"key": MASTER},
+            },
+        ),
+        # Every node lacks NodeFacts here, so these report one missing_facts error per node.
+        make_entry(
+            "k8s-1.24-bench-flag", "flag_removed", {"component": "kubelet", "flag": "--network-plugin"}
+        ),
+        make_entry(
+            "k8s-1.24-bench-static-flag",
+            "flag_removed",
+            {"component": "kube-apiserver", "flag": "--insecure-port"},
+        ),
+        make_entry(
+            "k8s-1.24-bench-runtime",
+            "node_requirement",
+            {
+                "source": "node_status",
+                "field": "status.nodeInfo.kubeletVersion",
+                "parse": "semver",
+                "at_risk_when": {"operator": "semver_lt", "value": "1.24.0"},
+            },
+        ),
+        make_entry(
+            "k8s-1.24-bench-config",
+            "config_value",
+            {
+                "object": {"kind": "ConfigMap", "name": "kube-proxy", "namespace": "kube-system"},
+                "path": "data.config.conf|yaml.mode",
+                "at_risk_when": {"operator": "eq", "value": "userspace"},
+            },
+        ),
         make_entry("k8s-1.24-bench-manual", "manual", {}),
     ]
 
@@ -133,6 +180,8 @@ def test_time_budget(snapshot_dir: Path) -> None:
         "k8s-1.24-bench-taint",
         "k8s-1.24-bench-api",
         "k8s-1.24-bench-field",
+        "k8s-1.24-bench-podspec",
+        "k8s-1.24-bench-narrowed-taint",
     }
     assert elapsed < TIME_BUDGET_S, f"{OBJECTS} objects took {elapsed:.2f}s (budget {TIME_BUDGET_S}s)"
 

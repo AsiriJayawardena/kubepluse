@@ -1,0 +1,97 @@
+id: addon-calico-kubernetes-version-compatibility
+title: Calico version is outside the range tested against the target Kubernetes minor
+component: calico
+change_type: addon_compatibility
+applies:
+  version: "1.23"
+  trigger: target_at_least_version
+severity: high
+check:
+  kind: component_version
+  params:
+    component: calico
+    detect:
+      kind: DaemonSet
+      name: calico-node
+      container: calico-node
+      image_regex: 'calico/node:v?(?P<version>\d+\.\d+\.\d+)'
+    supported:
+    - {k8s: "1.23", versions: ">=3.22.0, <3.26.0"}
+    - {k8s: "1.24", versions: ">=3.24.0, <3.27.0"}
+    - {k8s: "1.25", versions: ">=3.24.0, <3.27.0"}
+    - {k8s: "1.26", versions: ">=3.26.0, <3.27.0"}
+    - {k8s: "1.27", versions: ">=3.26.0, <3.29.0"}
+    - {k8s: "1.28", versions: ">=3.26.0, <3.29.0"}
+    - {k8s: "1.29", versions: ">=3.27.0, <3.30.0"}
+    - {k8s: "1.30", versions: ">=3.28.0, <3.30.0"}
+    - {k8s: "1.31", versions: ">=3.29.0, <3.31.0"}
+    - {k8s: "1.32", versions: ">=3.29.0, <3.32.0"}
+    - {k8s: "1.33", versions: ">=3.30.0, <3.32.0"}
+    - {k8s: "1.34", versions: ">=3.30.0, <3.33.0"}
+    - {k8s: "1.35", versions: ">=3.30.0, <3.34.0"}
+    - {k8s: "1.36", versions: ">=3.32.0, <3.34.0"}
+    - {k8s: "1.37", versions: ">=3.33.0, <3.34.0"}
+message: '{object} runs Calico {value}, which is outside the range tested with Kubernetes {version} ({detail}).'
+remediation_hint: Before upgrading to the target Kubernetes minor, upgrade Calico to a release whose requirements page lists that minor, following the Calico upgrade guide for your install method (operator or manifest). Check the Calico release you choose against the target minor again after upgrading Calico.
+sources:
+- url: https://docs.tigera.io/archive/v3.22/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.22 against the following Kubernetes versions.
+- url: https://docs.tigera.io/archive/v3.23/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.23 against the following Kubernetes versions.
+- url: https://docs.tigera.io/archive/v3.24/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.24 against the following Kubernetes versions.
+- url: https://docs.tigera.io/archive/v3.25/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.25 against the following Kubernetes versions.
+- url: https://docs.tigera.io/calico/3.26/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.26 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+- url: https://docs.tigera.io/calico/3.27/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.27 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+- url: https://docs.tigera.io/calico/3.28/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.28 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+- url: https://docs.tigera.io/calico/3.29/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.29 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+- url: https://docs.tigera.io/calico/3.30/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.30 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+- url: https://docs.tigera.io/calico/3.31/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.31 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+- url: https://docs.tigera.io/calico/3.32/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.32 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+- url: https://docs.tigera.io/calico/3.33/getting-started/kubernetes/requirements
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: We test Calico v3.33 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-calico-kubernetes-version-compatibility/positive
+  negative: fixtures/addon-calico-kubernetes-version-compatibility/negative
+notes: |-
+  How the rows were derived: each Calico minor's requirements page lists the Kubernetes minors it is tested against (retrieved 2026-12-12). A row's range is the Calico minors whose page lists that Kubernetes minor, written as >=<lowest>.0, <<highest+1>.0. Pages read: v3.22 to v3.25 (docs.tigera.io/archive) and 3.26 to 3.33. Lists per page: 3.22 and 3.23: 1.21-1.23; 3.24: 1.22-1.25; 3.25: 1.22-1.24; 3.26: 1.24-1.28; 3.27: 1.27-1.29; 3.28: 1.27-1.30; 3.29: 1.29-1.32; 3.30: 1.31-1.35; 3.31: 1.32-1.35; 3.32: 1.34-1.36; 3.33: 1.35-1.37.
+  Wording: the pages say "tested", not "supported". The row treats a tested minor as supported, and a minor a page does not list as outside the range.
+  OPEN: the 1.25 row is a hull. v3.24 and v3.26 list 1.25 but v3.25's page lists only 1.22-1.24, so 3.25 is not stated for 1.25 even though the range includes it. The page may simply be stale; the author decides whether to split the row.
+  Limits: ranges are per Calico minor, so every patch of a listed minor is treated alike. The newest row (1.37) ends at <3.34.0 only because 3.33 is the newest page read; a later Calico minor would be reported as outside until a page lists it. Calico before 3.22 is not covered (3.20 and 3.21 pages were read but their lists end at 1.22).
+  detect: DaemonSet calico-node, container calico-node, image docker.io/calico/node:vX.Y.Z, read from the manifest install (manifests/calico.yaml at tag v3.28.0, DaemonSet in kube-system; v3.25.0 has the same image form). The operator install puts the same DaemonSet in the calico-system namespace (Calico docs: "The Tigera Operator installs resources in the calico-system namespace"), so namespace is left unset to match both. The operator's image registry was not checked; image_regex ignores the registry.
+  Hosting: the pages are the Calico project's documentation but are hosted by the vendor (Tigera); the author may want an upstream source. No copy of the page was found in the projectcalico/calico repo at the paths tried.
+  Severity high assumes a CNI outside its tested range is a networking risk; the pages do not say what fails.

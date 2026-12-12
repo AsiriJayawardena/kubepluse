@@ -1,0 +1,6 @@
+description: One worker reports kernel 4.19.0-25-amd64 (Debian 10) while the target is 1.33.
+current_version: "1.32"
+target_version: "1.33"
+server_version: "v1.32.4"
+node_versions:
+  worker-1: "v1.32.4"

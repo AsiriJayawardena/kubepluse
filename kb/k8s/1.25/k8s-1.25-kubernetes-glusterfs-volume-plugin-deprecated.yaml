@@ -32,4 +32,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.25-kubernetes-glusterfs-volume-plugin-deprecated/positive
   negative: fixtures/k8s-1.25-kubernetes-glusterfs-volume-plugin-deprecated/negative
-notes: 'Deprecation only: field_removed is the matcher with change_type deprecation_warning and severity low. PR #111485. Inline pod glusterfs volumes are not covered (one path per entry).'
+notes: 'Deprecation only: field_removed is the matcher with change_type deprecation_warning and severity low. PR #111485. Inline pod glusterfs volumes are covered by the sibling entry k8s-1.25-kubernetes-glusterfs-inline-volume-deprecated (path_mode: pod_spec).'

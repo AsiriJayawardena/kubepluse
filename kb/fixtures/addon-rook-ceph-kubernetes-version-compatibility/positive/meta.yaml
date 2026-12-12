@@ -1,0 +1,4 @@
+description: Rook v1.12.11 (supports Kubernetes 1.22 to 1.28) runs when the target is 1.30, whose row is >=1.14.0, <1.20.0.
+current_version: "1.29"
+target_version: "1.30"
+server_version: "v1.29.10"

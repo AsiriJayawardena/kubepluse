@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-ingress-nginx-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: ingress-nginx
+    name: ingress-nginx-controller
+  min_severity: medium

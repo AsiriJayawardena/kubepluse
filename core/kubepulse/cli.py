@@ -32,13 +32,13 @@ from pathlib import Path
 from typing import Any
 
 from kubepulse import __version__
-from kubepulse.graph.diff import diff_snapshots
 from kubepulse.kb.loader import KBError, load_kb
 from kubepulse.kb.model import severity_rank
 from kubepulse.prechange.analyzer import AnalysisInputError, analyze
 from kubepulse.prechange.fixtures import run_all
-from kubepulse.prechange.inputs import load_helm_releases, load_manifests
+from kubepulse.prechange.inputs import load_analysis_input, load_manifests
 from kubepulse.prechange.report import diff_markdown, findings_markdown
+from kubepulse.snapshot.diff import diff_snapshots
 from kubepulse.snapshot.formats import FORMAT, NODEFACTS_FORMAT, SnapshotError
 from kubepulse.snapshot.reader import load_snapshot
 
@@ -152,8 +152,8 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     try:
         if args.snapshot:
-            snapshot = load_snapshot(args.snapshot)
-            helm = load_helm_releases(args.snapshot)
+            loaded = load_analysis_input(args.snapshot)
+            snapshot, helm = loaded.snapshot, loaded.helm_releases
         else:
             snapshot = load_manifests(args.from_manifests, args.nodes_from)
             helm = ()

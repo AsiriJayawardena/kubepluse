@@ -49,6 +49,9 @@ class Snapshot:
     nodefacts: tuple[NodeFacts, ...]
     form: SnapshotForm
     path: Path | None = None
+    # Object key -> the manifest file (relative to the manifests directory) the object came from.
+    # Only manifest-based inputs (`--from-manifests`, a fixture's `manifests/`) fill it.
+    object_files: Mapping[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def id(self) -> str:

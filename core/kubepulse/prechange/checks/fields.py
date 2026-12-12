@@ -3,6 +3,10 @@
 - `kinds[]` entries are `Kind` (any API group) or `group/Kind` (`""/Pod` is not needed: use `Pod`).
 - `path` uses the dot-path grammar of `kubepulse.graph.paths` (`[]` iterates lists; `["a.b/c"]` quotes a
   key containing dots or slashes).
+- `path_mode: pod_spec` resolves `path` relative to the kind's pod spec (`spec` of a Pod,
+  `spec.template.spec` of a Deployment, ..., `spec.jobTemplate.spec.template.spec` of a CronJob; see
+  `kubepulse.graph.adapters.POD_SPEC_PATHS`). The finding's `field` and `evidence.path` are then the
+  full path from the object root. A listed kind without a pod spec is never matched in this mode.
 - `field_removed` fires when the field is set (present and not null) at any location.
 - `default_changed` with `fires_when: absent` fires when the field is absent at any location (the
   object relies on the default); with `fires_when: equals` when it equals `value`.
@@ -17,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from kubepulse.graph.adapters import POD_SPEC_PATHS
 from kubepulse.graph.model import ObjectRef
 from kubepulse.graph.paths import PathError, Slot, parse_path, resolve
 from kubepulse.kb.model import KBEntry
@@ -46,30 +51,47 @@ def _kind_matcher(kinds: list[str]) -> Callable[[ObjectRef], bool]:
     return matches
 
 
+def full_path(path: str, ref: ObjectRef, path_mode: str) -> str | None:
+    """`path` resolved from the object root: `pod_spec` mode prefixes the kind's pod spec path.
+
+    None when the mode is `pod_spec` and the kind has no pod spec (nothing to resolve there).
+    """
+    if path_mode != "pod_spec":
+        return path
+    prefix = POD_SPEC_PATHS.get((ref.group, ref.kind))
+    if prefix is None:
+        return None
+    return prefix + path if path.startswith("[") else f"{prefix}.{path}"
+
+
 def _run(
     entry: KBEntry, ctx: AnalysisContext, predicate: Predicate, confidence: float, detail: str
 ) -> CheckResult:
     result = CheckResult()
     path = str(entry.params["path"])
-    try:
-        segments = parse_path(path)
-    except PathError:
-        return result  # rejected by KB validation; never reached for a loaded entry
+    path_mode = str(entry.params.get("path_mode") or "object")
     matches_kind = _kind_matcher([str(k) for k in entry.params["kinds"]])
     graph = ctx.graph
-    candidates: dict[str, tuple[ObjectRef, list[Slot]]] = {}
+    candidates: dict[str, tuple[ObjectRef, str, list[Slot]]] = {}
     for key, obj in graph.by_key.items():
         ref = graph.refs[key]
         if not matches_kind(ref):
             continue
+        where = full_path(path, ref, path_mode)
+        if where is None:
+            continue
+        try:
+            segments = parse_path(where)
+        except PathError:
+            return result  # rejected by KB validation; never reached for a loaded entry
         hits = [slot for slot in resolve(obj, segments) if predicate(slot)]
         if hits:
-            candidates[key] = (ref, hits)
-    for key, (ref, hits) in candidates.items():
+            candidates[key] = (ref, where, hits)
+    for key, (ref, where, hits) in candidates.items():
         if any(owner in candidates for owner in graph.controller_chain(key)):
             continue
         evidence: dict[str, Any] = {
-            "path": path,
+            "path": where,
             "locations": [slot.path for slot in hits],
             "value": hits[0].value,
             "detail": f"{detail} at {', '.join(slot.path for slot in hits)}",
@@ -81,7 +103,7 @@ def _run(
             Finding(
                 entry=entry,
                 ref=ref,
-                field=path,
+                field=where,
                 severity=entry.severity,
                 confidence=confidence,
                 evidence=evidence,

@@ -28,4 +28,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.25-kubernetes-portworx-volume-plugin-deprecated/positive
   negative: fixtures/k8s-1.25-kubernetes-portworx-volume-plugin-deprecated/negative
-notes: 'Deprecation only: field_removed is the matcher with change_type deprecation_warning and severity low. Only the 1.25 removals blog states the deprecation; no CHANGELOG-1.25 line says it (the changelog mentions Portworx only for CSI migration: ''CSI Migration for Portworx moved to Beta (but is off-by-default)''). Inline pod portworxVolume volumes are not covered (one path per entry).'
+notes: 'Deprecation only: field_removed is the matcher with change_type deprecation_warning and severity low. Only the 1.25 removals blog states the deprecation; no CHANGELOG-1.25 line says it (the changelog mentions Portworx only for CSI migration: ''CSI Migration for Portworx moved to Beta (but is off-by-default)''). Inline pod portworxVolume volumes are covered by the sibling entry k8s-1.25-kubernetes-portworx-inline-volume-deprecated (path_mode: pod_spec).'

@@ -1,0 +1,43 @@
+id: k8s-1.25-kubernetes-quobyte-inline-volume-removed
+title: Kubernetes 1.25 removes the in-tree quobyte volume plugin for inline pod volumes
+component: kubernetes
+change_type: field_removed
+applies:
+  version: '1.25'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Pod
+    - Deployment
+    - StatefulSet
+    - DaemonSet
+    - ReplicaSet
+    - Job
+    - CronJob
+    path: volumes[].quobyte
+    path_mode: pod_spec
+    replacement: a PersistentVolumeClaim backed by an equivalent CSI driver
+message: '{object} has an inline quobyte volume (volumes[].quobyte) in its pod spec. Kubernetes {version} removes support for this plugin, so the pod cannot use the volume after the upgrade.'
+remediation_hint: Before upgrading, move the data to a volume served by an equivalent CSI driver or another storage provider, and replace the inline quobyte volume in the pod template with a PersistentVolumeClaim.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The intree volume plugin quobyte support has been completely removed from Kubernetes.
+- url: https://kubernetes.io/blog/2022/08/04/upcoming-changes-in-kubernetes-1-25/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: Flocker, Quobyte, and StorageOS in-tree volume plugins will be removed in v1.25. Users of these plugins need to switch to an equivalent CSI driver or an alternate storage provider.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: Quobyte *QuobyteVolumeSource `json:"quobyte,omitempty" protobuf:"bytes,21,opt,name=quobyte"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kubernetes-quobyte-inline-volume-removed/positive
+  negative: fixtures/k8s-1.25-kubernetes-quobyte-inline-volume-removed/negative
+notes: 'Sibling of k8s-1.25-kubernetes-quobyte-volume-plugin-removed, which covers the PersistentVolume field spec.quobyte. This entry covers the inline volume source in a pod spec (VolumeSource in core/v1 at v1.25.0, source-code quote) for every workload kind through path_mode: pod_spec (data-formats 3.2). The release note text is shared with the sibling (PR and section as recorded there). The API field still exists in core/v1 at v1.25.0, so the field is ignored rather than rejected.'

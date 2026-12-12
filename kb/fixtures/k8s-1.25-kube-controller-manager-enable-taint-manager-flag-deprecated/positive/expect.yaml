@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.25-kube-controller-manager-enable-taint-manager-flag-deprecated
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: low
+  field: static_pods[kube-controller-manager].flags

@@ -1,0 +1,26 @@
+id: k8s-1.25-kube-controller-manager-register-retry-count-flag-removed
+title: kube-controller-manager 1.25 removes the --register-retry-count flag
+component: kube-controller-manager
+change_type: flag_removed
+applies:
+  version: "1.25"
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-controller-manager
+    flag: --register-retry-count
+message: The kube-controller-manager on {node} runs with --register-retry-count, which is removed in Kubernetes {version}.
+remediation_hint: Remove --register-retry-count from the kube-controller-manager static Pod manifest and from any installer configuration that generates it (for kubeadm, the ClusterConfiguration in kube-system/kubeadm-config) before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: "2026-12-12"
+  quote: 'Kube-controller-manager: Removed flags  `deleting-pods-qps`, `deleting-pods-burst`, and `register-retry-count`.'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.25-kube-controller-manager-register-retry-count-flag-removed/positive
+  negative: fixtures/k8s-1.25-kube-controller-manager-register-retry-count-flag-removed/negative
+notes: 'Deprecation section, PR #109612. The release note writes the name without leading dashes; the command-line form --register-retry-count is assumed. Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm; could be critical for kubelet and kube-apiserver). The fixtures hold no mirror Pod, so the finding names the Node, field static_pods[kube-controller-manager].flags (data-formats §3.2).'

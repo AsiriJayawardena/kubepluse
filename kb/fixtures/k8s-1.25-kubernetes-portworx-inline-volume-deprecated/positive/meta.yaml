@@ -1,0 +1,4 @@
+description: A Deployment and a CronJob mount an inline portworx volume in their pod templates.
+current_version: '1.24'
+target_version: '1.25'
+server_version: v1.24.17

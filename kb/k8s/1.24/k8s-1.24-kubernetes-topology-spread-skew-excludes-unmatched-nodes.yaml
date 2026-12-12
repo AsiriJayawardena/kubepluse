@@ -18,7 +18,4 @@ sources:
   quote: The calculations for Pod topology spread skew now exclude nodes that don't match the node affinity/selector. This may lead to unschedulable pods if you previously had pods matching the spreading selector on those excluded nodes
 review:
   status: draft
-fixtures:
-  positive: fixtures/k8s-1.24-kubernetes-topology-spread-skew-excludes-unmatched-nodes/positive
-  negative: fixtures/k8s-1.24-kubernetes-topology-spread-skew-excludes-unmatched-nodes/negative
-notes: 'manual: whether pods become unschedulable depends on where matching pods currently run relative to the node selection, which no check kind models. Urgent Upgrade Note, PR #107009. Fixtures assert that a manual entry never fires.'
+notes: 'manual: whether pods become unschedulable depends on where matching pods currently run relative to the node selection, which no check kind models. Urgent Upgrade Note, PR #107009.'

@@ -169,19 +169,38 @@ One entry with `kinds: [Pod, Deployment, CronJob, …]` and `path: securityConte
   - numbers as their JSON form (`1`, `1.5`)
 
   It is then compared with `value`, or with each item of a `value` array rendered the same way. So `value: "true"` matches both the YAML boolean `true` and the string `"true"`.
-- **Semver.** The `semver_*` operators parse both sides as versions. A leading `v` and any pre-release or build suffix are allowed. A target that does not parse makes the predicate false and records an `errors[]` entry.
+  - `regex` is an unanchored search.
+  - For `in` and `not_in`, a string `value` is a one-item list. An array `value` on any other operator is a KB problem.
+- **Semver.** The `semver_*` operators parse both sides as versions: an optional leading `v`, one to three numeric components (missing ones are 0, so `1.7` is `1.7.0` and the kernel `6.8.0-45-generic` parses), then an optional pre-release and build suffix. Build metadata does not affect ordering.
+- **Unparsed targets.** A target that cannot be compared never satisfies the predicate and records an `errors[]` entry `unparsed_value`. Examples: a semver target that does not parse, a list or map where a scalar is expected, or embedded YAML that does not parse.
 - **Missing values.** A target that is absent or `null` never satisfies a predicate:
-  - for `node_requirement` on node facts, it records `missing_facts`
-  - for `config_value`, an absent path is no finding
+  - for `node_requirement` on node facts, it records `missing_facts` (a `null` parent such as `kubelet.config: null` counts as missing)
+  - for `node_requirement` on node status, and for `config_value`, an absent path is no finding and no error
 
-With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containerd, version: 1.7.24}`, and `runtime` filters by name.
+With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containerd, version: 1.7.24}`, and `runtime` filters by name, case-insensitively. A bare version, such as NodeFacts `runtime.version`, takes the runtime name from its sibling `name` field. Without `runtime`, any runtime matches.
+
+`config_value` object matching: without `namespace`, the kind and name match in every namespace; `apiVersion`, when given, must match exactly. A path without `|` is a plain dot path, so a key with dots is written `data["config.conf"]`. `<path>|yaml.<path>` works on any string field, not only `data.<key>`; multi-document embedded YAML counts as unparsed.
 
 **What a `flag_removed` finding names:**
 - `kubelet`: the Node; `field` is `kubelet.flags`.
-- Static-pod components (`kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `etcd`): the mirror Pod `kube-system/<component>-<node>` when the snapshot holds it, otherwise the Node, with `field` `static_pods[<component>].flags`.
-- `kube-proxy`: the `kube-system/kube-proxy` DaemonSet when its container args carry the flag. The `kube-proxy` ConfigMap holds a configuration file, not flags, so it is matched only when an entry uses `config_value`.
+- Static-pod components (`kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `etcd`): the mirror Pod `kube-system/<component>-<node>` when the snapshot holds it, otherwise the Node. In both cases `field` is `static_pods[<component>].flags`, and the flags come from node facts; the mirror Pod's command is not read.
+- `kube-proxy`: the `kube-system/kube-proxy` DaemonSet when a container's `command` or `args` carries the flag (kubeadm puts them in `command`). Flags inside `sh -c` strings are not split out. The `kube-proxy` ConfigMap holds a configuration file, not flags, so it is matched only when an entry uses `config_value`.
 
-Flags match on the name, so `--flag` and `--flag=value` both count. A node with `null` facts for the source being read records `missing_facts`, never a silent pass.
+Flags match on the name, so `--flag` and `--flag=value` both count; single-dash `-flag` does not. Missing facts:
+- A node with no NodeFacts record, `static_pods: null`, or a matching static pod with `flags: null` records `missing_facts`, never a silent pass. Identical gaps found by several entries are reported once.
+- A static-pod component absent from a known `static_pods` list is no finding: a worker does not run it.
+
+**`component_version` ranges.** `supported[].versions` uses this grammar. Versions parse as in the predicate rules:
+- comparators `>=`, `>`, `<=`, `<`, `=` or a bare version (exact)
+- comma- or space-separated comparators are ANDed
+- `a - b` is inclusive on both ends
+- `1.2.*` and `1.2.x` mean `>=1.2.0, <1.3.0`
+- `||` separates alternatives
+
+Pre-release versions compare by semver precedence; nothing is excluded specially. Detection and firing:
+- **Detected version.** The detected version is the `version` group of `image_regex`, matched against each container named `container` in matching workloads. An image the regex doesn't match, or a version that doesn't parse, records `unparsed_value`. A digest-only image (`@sha256:` with no tag) is one such case.
+- **When it fires.** When the target minor has a `supported` row and the detected version is outside it, the finding names the workload, with `field` `spec.template.spec.containers[<container>].image`. When the target minor has no row, the finding is `info` "unknown compatibility", with confidence 0.5.
+- **When nothing is detected.** If no workload matches `detect`, the add-on is not installed: no finding.
 
 **Readiness kinds.** These run only with `--include-readiness` (and always in the service).
 - **`pdb_blocks_drain`** simulates draining every node in turn. For each PDB outside `ignore_namespaces`:
@@ -340,7 +359,7 @@ findings:                      # [] for negative fixtures
   - `generated_at` honours `SOURCE_DATE_EPOCH`, for reproducible output.
 - `kb_version` is the content of `kb/VERSION`, written when `kb-vN` is tagged. Without that file it is `unversioned+<first 12 hex of sha256 over the entry files>`.
 - `confidence` is a per-check constant (no learned scores): `selector_depends_on_label` 0.95; `toleration_missing_for_taint` 0.9; `api_removed` 0.95 when the object, a manifest or a Helm release uses the removed version directly, 0.8 when only managedFields or last-applied show it; `field_removed` 0.9; `default_changed` 0.7; `flag_removed` 0.95; `node_requirement` 0.9; `config_value` 0.9; `component_version` 0.85, or 0.5 for the `info` "unknown compatibility" finding; `pdb_blocks_drain` 0.9; `webhook_blocks_on_failure` 0.8.
-- Errors look like `{object, error: unparsed_selector | unknown_adapter | missing_facts, field?, kb_id?, detail}`. They are never dropped silently.
+- Errors look like `{object, error: unparsed_selector | unparsed_value | unknown_adapter | missing_facts, field?, kb_id?, detail}`. They are never dropped silently.
 - Sort findings by severity (descending), then `kb_id`, then object key.
 - Objects owned by a controller that is also in the snapshot are reported once, through the controller.
 

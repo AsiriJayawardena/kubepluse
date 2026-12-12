@@ -50,6 +50,9 @@ class Finding:
     confidence: float
     evidence: Mapping[str, Any]
     message_values: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+    # A template used instead of the entry's `message`, for findings the entry's text does not
+    # describe (the `component_version` "unknown compatibility" finding). Same placeholders.
+    message: str | None = None
 
     @property
     def id(self) -> str:
@@ -77,7 +80,7 @@ class Finding:
             "object": self.ref.to_dict(),
             "field": self.field,
             "evidence": dict(self.evidence),
-            "message": render_message(self.entry.message, values),
+            "message": render_message(self.message or self.entry.message, values),
             "remediation_hint": self.entry.remediation_hint,
             "sources": self.entry.source_urls,
             "snapshot_id": snapshot_id,
@@ -88,7 +91,27 @@ class Finding:
         }
 
 
+@dataclass(frozen=True)
+class NotEvaluated:
+    """An object a check saw but does not evaluate by design, counted in `coverage.not_evaluated`.
+
+    Example: a webhook reached by `clientConfig.url` is outside the cluster (data-formats §3.2), so it
+    gets no finding, but it is listed so the gap is never silent.
+    """
+
+    ref: ObjectRef
+    field: str | None
+    reason: str
+
+    def sort_key(self) -> tuple[str, str, str]:
+        return (self.ref.key, self.field or "", self.reason)
+
+    def to_dict(self, kb_id: str) -> dict[str, Any]:
+        return {"kb_id": kb_id, "object": self.ref.to_dict(), "field": self.field, "reason": self.reason}
+
+
 @dataclass
 class CheckResult:
     findings: list[Finding] = dataclasses.field(default_factory=list)
     errors: list[GraphError] = dataclasses.field(default_factory=list)
+    not_evaluated: list[NotEvaluated] = dataclasses.field(default_factory=list)

@@ -53,3 +53,25 @@ spec:
         command:
         - sleep
         - infinity
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s11-web
+  namespace: s11
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: s11-web
+  template:
+    metadata:
+      labels:
+        app: s11-web
+    spec:
+      containers:
+      - name: web
+        image: busybox:1.36
+        command:
+        - sleep
+        - infinity

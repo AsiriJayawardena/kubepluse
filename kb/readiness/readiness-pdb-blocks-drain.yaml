@@ -1,0 +1,51 @@
+id: readiness-pdb-blocks-drain
+title: A PodDisruptionBudget allows zero disruptions, so draining a node that runs its pods blocks
+component: kubernetes
+change_type: readiness
+applies:
+  trigger: any_upgrade
+severity: medium
+check:
+  kind: pdb_blocks_drain
+  params: {}
+message: '{object} allows 0 disruptions. Draining a node that runs one of its pods will not complete, which stalls a rolling node upgrade. Blocked nodes and pods: {detail}'
+remediation_hint: 'Before upgrading, make the budget allow at least one disruption: run more replicas than minAvailable, or set maxUnavailable to 1 or more. For a single-replica workload that must not be interrupted, the Kubernetes docs suggest keeping the PDB at maxUnavailable=0, consulting the cluster operator, and deleting the PDB to signal readiness for disruption, then recreating it afterwards. For Longhorn and Rook-Ceph, follow the project maintenance procedure instead of deleting its PDBs: Longhorn blocks the drain through its Node Drain Policy until a healthy replica exists elsewhere (or you evict the replicas first), and Rook-Ceph manages OSD PDBs dynamically and recommends updating nodes one failure domain at a time.'
+sources:
+- url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: If you set maxUnavailable to 0% or 0, or you set minAvailable to 100% or the number of replicas, you are requiring zero voluntary evictions.
+- url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: If you try to drain a Node where an unevictable Pod is running, the drain never completes.
+- url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: When the cluster operator contacts you, prepare for downtime, and then delete the PDB to indicate readiness for disruption. Recreate afterwards.
+- url: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+  kind: docs
+  retrieved: "2026-12-12"
+  quote: Any drains that would cause the number of healthy replicas to fall below the specified budget are blocked.
+- url: https://longhorn.io/docs/1.13.0/concepts/
+  kind: vendor-docs
+  retrieved: "2026-12-12"
+  quote: Longhorn protects the Instance Manager pod from accidental eviction or drain with a PodDisruptionBudget, whose behavior is controlled by the Node Drain Policy setting.
+- url: https://longhorn.io/docs/latest/maintenance/maintenance/
+  kind: vendor-docs
+  retrieved: "2026-12-12"
+  quote: You can control this behavior with the setting Node Drain Policy, or evict the replica to other nodes before draining.
+- url: https://rook.io/docs/rook/latest-release/CRDs/Cluster/ceph-cluster-crd/
+  kind: vendor-docs
+  retrieved: "2026-12-12"
+  quote: The operator will block eviction of OSDs by default and unblock them safely when drains are detected.
+- url: https://rook.io/docs/rook/latest-release/Upgrade/node-maintenance/
+  kind: vendor-docs
+  retrieved: "2026-12-12"
+  quote: updating nodes by failure domain (such as zones or racks) is preferred to minimize downtime
+review:
+  status: draft
+fixtures:
+  positive: fixtures/readiness-pdb-blocks-drain/positive
+  negative: fixtures/readiness-pdb-blocks-drain/negative
+notes: 'Semantics follow data-formats 3.2 (Readiness kinds): the analyzer simulates draining each node; a PDB with 0 allowed disruptions and at least one non-terminal selected pod on a node blocks that node; severity is raised to high when a blocked node is a control-plane node. ignore_namespaces is left unset on purpose: the Longhorn and Rook-Ceph PDBs live in their own namespaces and do stall drains, so ignoring them would hide the case this rule exists for. The positive fixture covers a status-present PDB on a worker (medium) and a status-less maxUnavailable: 0 PDB with a pod on a control-plane node (high); the negative covers a PDB that allows a disruption and a maxUnavailable: 0 PDB whose only selected pod is in a terminal phase. The Longhorn quote is from the version-pinned 1.13.0 concepts page; the latest maintenance page describes the blocked drain through the instance-manager pod but does not itself use the word PodDisruptionBudget, and a latest/ settings page opened the same day did not either. Rook sources: the Cluster CRD page documents managePodBudgets; the node-maintenance page is a full-shutdown guide, and only its failure-domain remark is used. Neither vendor page was checked for what it recommends when a drain is already stuck beyond the quotes above (UNVERIFIED beyond them).'

@@ -4,6 +4,8 @@ Grammar: segments separated by `.`; `name[]` iterates a list; a quoted segment `
 `['a.b/c']`) is a map key that contains dots or slashes, such as an annotation key:
 `metadata.annotations["seccomp.security.alpha.kubernetes.io/pod"]`.
 
+`parse_config_path` handles the `data.<key>|yaml.<path>` form of `config_value`.
+
 `resolve` returns one `Slot` per concrete location. A missing map key gives an absent slot (so
 `default_changed` with `fires_when: absent` can see it); a missing or empty list gives no slots
 (nothing in it relies on a default).
@@ -59,6 +61,37 @@ def parse_path(path: str) -> tuple[Segment, ...]:
     if expect_key:
         raise PathError(f"{path!r}: ends with '.'")
     return tuple(segments)
+
+
+@dataclass(frozen=True)
+class ConfigPath:
+    """A `config_value` path: `container` locates a value; `embedded` is the path inside it as YAML."""
+
+    container: tuple[Segment, ...]
+    embedded: tuple[Segment, ...] | None = None
+
+
+def parse_config_path(path: str) -> ConfigPath:
+    """Parse `config_value` paths: a plain dot path, or `<where>|yaml.<path>` for embedded YAML.
+
+    `data.<key>|yaml.<path>` takes everything between `data.` and `|` as the ConfigMap key, so a key
+    such as `config.conf` works: `data.config.conf|yaml.mode`. For another `<where>` (a dot path) the
+    value found there is parsed as YAML. A plain path has no `|`.
+    """
+    if not isinstance(path, str) or not path.strip():
+        raise PathError("empty path")
+    where, pipe, inner = path.partition("|")
+    if not pipe:
+        return ConfigPath(parse_path(path))
+    if not inner.startswith("yaml."):
+        raise PathError(f"{path!r}: expected 'yaml.<path>' after '|'")
+    embedded = parse_path(inner[len("yaml.") :])
+    if where.startswith("data."):
+        key = where[len("data.") :]
+        if not key:
+            raise PathError(f"{path!r}: empty ConfigMap key after 'data.'")
+        return ConfigPath((("key", "data"), ("key", key)), embedded)
+    return ConfigPath(parse_path(where), embedded)
 
 
 @dataclass(frozen=True)

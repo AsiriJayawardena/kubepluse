@@ -1,0 +1,4 @@
+description: Rook v1.14.12 runs when the target is 1.30; it is inside the row >=1.14.0, <1.20.0.
+current_version: "1.29"
+target_version: "1.30"
+server_version: "v1.29.10"

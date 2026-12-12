@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-cilium-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    namespace: kube-system
+    name: cilium
+  min_severity: high

@@ -18,6 +18,7 @@ STDLIB_MODULES = (
     "kubepulse.snapshot.writer",
     "kubepulse.snapshot.model",
     "kubepulse.snapshot.reader",
+    "kubepulse.snapshot.diff",
 )
 
 PROBE = textwrap.dedent(

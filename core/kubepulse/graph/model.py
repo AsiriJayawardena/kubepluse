@@ -50,7 +50,9 @@ class ObjectRef:
 class GraphError:
     """`{object, error, detail}` (data-formats §4).
 
-    `error` is unparsed_selector, unknown_adapter or missing_facts.
+    `error` is unparsed_selector (a selector that does not parse), unparsed_value (any other value
+    that cannot be compared: a version, a non-scalar, embedded YAML, an image tag), unknown_adapter
+    or missing_facts.
     """
 
     object: ObjectRef | None

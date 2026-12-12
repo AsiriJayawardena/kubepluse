@@ -23,4 +23,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.24-kubelet-pod-infra-container-image-flag-deprecated/positive
   negative: fixtures/k8s-1.24-kubelet-pod-infra-container-image-flag-deprecated/negative
-notes: 'Deprecation section, PR #108045. Deprecation only: the flag is still accepted in 1.24. flag_removed is used as the matcher with change_type deprecation_warning and severity low. The fixture expects the finding on the Node whose facts carry the flag; §3.4 does not yet say which object a flag_removed finding names (open question).'
+notes: 'Deprecation section, PR #108045. Deprecation only: the flag is still accepted in 1.24. flag_removed is used as the matcher with change_type deprecation_warning and severity low. The finding names the Node, field kubelet.flags (data-formats §3.2).'
