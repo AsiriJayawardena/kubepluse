@@ -1,0 +1,29 @@
+# kind (testbed profiles default, calico-rr, calico-rr-v1-23): small resources, SQLite,
+# bundled metrics. Used by `make install` (hack/install.sh) and the CI smoke install.
+global:
+  clusterName: kind
+core:
+  # SQLite lives on a ReadWriteOnce PVC; one replica on kind.
+  replicas: 1
+  resources:
+    cpu: 250m
+    memory: 512Mi
+  storage:
+    type: sqlite
+    sqlite:
+      size: 1Gi
+collection:
+  mode: bundled
+  bundled:
+    victoriametrics:
+      retention: 3d
+      storage: 2Gi
+      resources:
+        cpu: 100m
+        memory: 256Mi
+    kubeStateMetrics:
+      enabled: true
+intelligence:
+  preChange:
+    # Assessments are created on demand in scenarios; no background schedule.
+    schedule: ""

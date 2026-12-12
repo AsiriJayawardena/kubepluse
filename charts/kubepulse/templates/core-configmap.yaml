@@ -1,0 +1,16 @@
+{{- /*
+Core configuration (docs/specs/config.md). Contract: config.yaml is the complete values tree,
+which values.schema.json limits to exactly the keys in config.md, so core's pydantic model
+(extra="forbid") can mirror config.md one to one. Only Secret *names* appear here; core reads
+credentials from files the kubelet mounts.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubepulse-core-config
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml .Values | nindent 4 }}

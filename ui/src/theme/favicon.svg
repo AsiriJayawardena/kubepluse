@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- docs/specs/ui-design.md, "Identity": one pulse line in Blue 50 on Gray 100. -->
+  <rect width="32" height="32" fill="#161616"/>
+  <path d="M3 17h7l3-8 5 15 3-7h8" fill="none" stroke="#4589ff" stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>

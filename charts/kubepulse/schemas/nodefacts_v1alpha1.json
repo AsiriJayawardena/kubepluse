@@ -1,0 +1,222 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Node-local facts published by the KubePulse agent on that node. The object name equals the node name, and an ownerReference to the Node garbage-collects it with the node.",
+  "properties": {
+    "apiVersion": {
+      "enum": [
+        "kubepulse.example.io/v1alpha1"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "NodeFacts"
+      ],
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "status": {
+      "additionalProperties": false,
+      "properties": {
+        "boot_id": {
+          "maxLength": 64,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cgroup": {
+          "additionalProperties": false,
+          "properties": {
+            "fs_type": {
+              "description": "For example cgroup2fs or tmpfs.",
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "description": "v1 or v2.",
+              "pattern": "^v[12]$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "cni": {
+          "additionalProperties": false,
+          "properties": {
+            "config_files": {
+              "items": {
+                "maxLength": 253,
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "mtu": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "collected_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kernel": {
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kernel_modules": {
+          "items": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kubelet": {
+          "additionalProperties": false,
+          "properties": {
+            "config": {
+              "description": "Selected kubelet configuration fields (free-form).",
+              "type": [
+                "object",
+                "null"
+              ],
+              "x-kubernetes-preserve-unknown-fields": true
+            },
+            "flags": {
+              "description": "Kubelet flags; values that name key, cert or token files are \"<redacted>\".",
+              "items": {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              "maxItems": 512,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "version": {
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "os_image": {
+          "maxLength": 256,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runtime": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "maxLength": 128,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "source": {
+          "enum": [
+            "agent",
+            "kind-docker-exec",
+            "vm-ssh",
+            "fixture"
+          ],
+          "type": "string"
+        },
+        "static_pods": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "component": {
+                "maxLength": 253,
+                "type": "string"
+              },
+              "flags": {
+                "description": "Command flags; values that name key, cert or token files are \"<redacted>\".",
+                "items": {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                "maxItems": 512,
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "image": {
+                "maxLength": 512,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "NodeFacts (kubepulse.example.io/v1alpha1)",
+  "type": "object"
+}

@@ -1,0 +1,27 @@
+// Carbon themes (docs/specs/ui-design.md, "Themes"). Module paths checked against
+// @carbon/styles 1.121.0: scss/_themes.scss forwards $g10 and $g100 from @carbon/themes, and
+// scss/_theme.scss provides the theme() mixin, which emits every token as a --cds-* custom
+// property plus color-scheme.
+//
+// ThemeProvider switches themes by setting data-kp-theme on <html>. The attribute also works on
+// any element, which makes a theme zone (used by /__design to show both themes side by side).
+@use '@carbon/styles/scss/themes';
+@use '@carbon/styles/scss/theme';
+
+// Dark (g100) is the default for the whole app, UI shell included.
+:root,
+[data-kp-theme='dark'] {
+  @include theme.theme(themes.$g100);
+}
+
+// Light (g10).
+:root[data-kp-theme='light'],
+[data-kp-theme='light'] {
+  @include theme.theme(themes.$g10);
+}
+
+// A nested zone repaints its own surface; <html> gets this from Carbon's body styles.
+.kp-theme-zone {
+  background-color: theme.$background;
+  color: theme.$text-primary;
+}

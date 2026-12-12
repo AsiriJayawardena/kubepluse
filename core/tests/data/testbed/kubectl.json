@@ -1,0 +1,156 @@
+{
+  "_comment": "Synthetic responses shaped like kubectl output for a kind cluster with Calico (kubepulse-calico-rr). Used by tests/test_testbed_snapshot.py; not taken from a real cluster.",
+  "version": {
+    "clientVersion": {"major": "1", "minor": "31", "gitVersion": "v1.31.2", "platform": "windows/amd64"},
+    "kustomizeVersion": "v5.4.2",
+    "serverVersion": {"major": "1", "minor": "23", "gitVersion": "v1.23.17", "platform": "linux/amd64"}
+  },
+  "api_resources": [
+    "apiservices.apiregistration.k8s.io",
+    "bgpfilters.crd.projectcalico.org",
+    "bgppeers.crd.projectcalico.org",
+    "componentstatuses",
+    "configmaps",
+    "controllerrevisions.apps",
+    "cronjobs.batch",
+    "daemonsets.apps",
+    "deployments.apps",
+    "endpoints",
+    "endpointslices.discovery.k8s.io",
+    "events",
+    "events.events.k8s.io",
+    "leases.coordination.k8s.io",
+    "namespaces",
+    "nodes",
+    "nodes.metrics.k8s.io",
+    "pods",
+    "pods.metrics.k8s.io",
+    "secrets",
+    "serviceaccounts"
+  ],
+  "forbidden": ["bgpfilters.crd.projectcalico.org"],
+  "get": {
+    "nodes": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "metadata": {"resourceVersion": ""},
+      "items": [
+        {
+          "apiVersion": "v1",
+          "kind": "Node",
+          "metadata": {
+            "name": "kubepulse-calico-rr-control-plane",
+            "labels": {
+              "kubernetes.io/hostname": "kubepulse-calico-rr-control-plane",
+              "node-role.kubernetes.io/control-plane": "",
+              "node-role.kubernetes.io/master": ""
+            },
+            "managedFields": [
+              {"manager": "kubeadm", "operation": "Update", "apiVersion": "v1", "time": "2026-12-11T10:00:00Z", "fieldsType": "FieldsV1", "fieldsV1": {"f:metadata": {"f:labels": {}}}}
+            ]
+          },
+          "spec": {"taints": [{"key": "node-role.kubernetes.io/master", "effect": "NoSchedule"}]},
+          "status": {
+            "nodeInfo": {
+              "kubeletVersion": "v1.23.17",
+              "containerRuntimeVersion": "containerd://1.6.19",
+              "kernelVersion": "6.8.0-45-generic",
+              "osImage": "Ubuntu 22.04.2 LTS"
+            }
+          }
+        },
+        {
+          "apiVersion": "v1",
+          "kind": "Node",
+          "metadata": {"name": "kubepulse-calico-rr-worker", "labels": {"kubernetes.io/hostname": "kubepulse-calico-rr-worker"}},
+          "spec": {},
+          "status": {
+            "nodeInfo": {
+              "kubeletVersion": "v1.23.17",
+              "containerRuntimeVersion": "containerd://1.6.19",
+              "kernelVersion": "6.8.0-45-generic",
+              "osImage": "Ubuntu 22.04.2 LTS"
+            }
+          }
+        }
+      ]
+    },
+    "namespaces": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "default"}},
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "kube-system"}},
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "shop"}}
+      ]
+    },
+    "configmaps": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "kube-proxy", "namespace": "kube-system"}, "data": {"config.conf": "mode: iptables\n"}},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "kubeadm-config", "namespace": "kube-system"}, "data": {"ClusterConfiguration": "kubernetesVersion: v1.23.17\n"}},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "kube-root-ca.crt", "namespace": "shop"}, "data": {"ca.crt": "CANARY-tb-configmap-cert-1111"}},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "app", "namespace": "shop"}, "data": {"db-url": "CANARY-tb-configmap-data-2222"}}
+      ]
+    },
+    "pods": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [
+        {
+          "apiVersion": "v1",
+          "kind": "Pod",
+          "metadata": {
+            "name": "web-0",
+            "namespace": "shop",
+            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"spec\":{\"containers\":[{\"env\":[{\"name\":\"A\",\"value\":\"CANARY-tb-last-applied-3333\"}]}]}}"}
+          },
+          "spec": {
+            "nodeName": "kubepulse-calico-rr-worker",
+            "containers": [{"name": "web", "image": "nginx:1.27", "env": [{"name": "API_TOKEN", "value": "CANARY-tb-env-4444"}]}]
+          }
+        }
+      ]
+    },
+    "cronjobs.batch": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [
+        {
+          "apiVersion": "batch/v1",
+          "kind": "CronJob",
+          "metadata": {"name": "report", "namespace": "shop"},
+          "spec": {"schedule": "0 * * * *", "jobTemplate": {"spec": {"template": {"spec": {"containers": [{"name": "r", "image": "r:1", "env": [{"name": "P", "value": "CANARY-tb-cron-env-5555"}]}]}}}}}
+        }
+      ]
+    },
+    "bgppeers.crd.projectcalico.org": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [
+        {
+          "apiVersion": "crd.projectcalico.org/v1",
+          "kind": "BGPPeer",
+          "metadata": {"name": "peer-with-route-reflectors"},
+          "spec": {"nodeSelector": "all()", "peerSelector": "has(node-role.kubernetes.io/master)"}
+        }
+      ]
+    },
+    "secrets": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "db", "namespace": "shop"}, "data": {"password": "CANARY-tb-secret-6666"}}]
+    },
+    "events": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [{"apiVersion": "v1", "kind": "Event", "metadata": {"name": "e", "namespace": "shop"}, "message": "CANARY-tb-event-7777"}]
+    },
+    "endpoints": {
+      "apiVersion": "v1",
+      "kind": "List",
+      "items": [{"apiVersion": "v1", "kind": "Endpoints", "metadata": {"name": "web", "namespace": "shop"}, "subsets": [{"addresses": [{"ip": "CANARY-tb-endpoint-8888"}]}]}]
+    }
+  }
+}

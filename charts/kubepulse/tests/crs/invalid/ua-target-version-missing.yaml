@@ -1,0 +1,7 @@
+# spec.targetVersion is required.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: UpgradeAssessment
+metadata:
+  name: no-target
+spec:
+  scope: cluster

@@ -1,0 +1,213 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Watches an in-progress upgrade and recommends continue, pause or investigate. The recommendation is advisory: KubePulse never pauses anything itself.",
+  "properties": {
+    "apiVersion": {
+      "enum": [
+        "kubepulse.example.io/v1alpha1"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "RolloutMonitor"
+      ],
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "detectors": {
+          "items": {
+            "maxLength": 63,
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array",
+          "x-kubernetes-list-type": "set"
+        },
+        "fromVersion": {
+          "description": "Optional; auto-detected from node versions.",
+          "pattern": "^(1\\.[0-9]{1,2})?$",
+          "type": "string"
+        },
+        "modes": {
+          "items": {
+            "enum": [
+              "step",
+              "cohort",
+              "baseline"
+            ],
+            "type": "string"
+          },
+          "maxItems": 3,
+          "type": "array",
+          "x-kubernetes-list-type": "set"
+        },
+        "toVersion": {
+          "description": "Optional; auto-detected.",
+          "pattern": "^(1\\.[0-9]{1,2})?$",
+          "type": "string"
+        },
+        "windowSeconds": {
+          "maximum": 3600,
+          "minimum": 10,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "status": {
+      "additionalProperties": false,
+      "properties": {
+        "cohorts": {
+          "additionalProperties": false,
+          "description": "Nodes already upgraded and nodes not yet upgraded.",
+          "properties": {
+            "pending": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "upgraded": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "lastTransitionTime": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "message": {
+                "maxLength": 32768,
+                "type": "string"
+              },
+              "observedGeneration": {
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "True",
+                  "False",
+                  "Unknown"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "maxLength": 316,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "status"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "currentStep": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "maxLength": 63,
+              "type": "string"
+            },
+            "node": {
+              "maxLength": 253,
+              "type": "string"
+            },
+            "start": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "observedGeneration": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phase": {
+          "enum": [
+            "Watching",
+            "Completed",
+            "Aborted"
+          ],
+          "type": "string"
+        },
+        "recommendation": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "continue",
+                "pause",
+                "investigate"
+              ],
+              "type": "string"
+            },
+            "reasons": {
+              "description": "Detection ids.",
+              "items": {
+                "maxLength": 64,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "type": "array"
+            },
+            "risk": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "since": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "rolloutId": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "rolloutKind": {
+          "enum": [
+            "kubeadm",
+            "managed-nodepool",
+            "cluster-api",
+            "manual"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "RolloutMonitor (kubepulse.example.io/v1alpha1)",
+  "type": "object"
+}

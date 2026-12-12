@@ -1,0 +1,191 @@
+{{- /*
+kubepulse-core RBAC: enumerated and read-only over cluster state (helm-chart and security-privacy
+skills). Never Secrets, never wildcards; hack/check-chart.sh fails the build if either appears.
+
+Core builds informers through discovery for every listable resource not in
+core.watch.excludeResources. Anything not granted here is forbidden, and core records that as a
+snapshot warning; it never needs more than read access to analyze.
+
+Adapter groups (Calico, Tigera operator, Cilium, MetalLB) are the selector adapters planned in
+docs/roadmap.md, Phase 1; keep them in step with core/kubepulse/graph. A rule for a group that
+the cluster does not serve is harmless.
+*/ -}}
+{{- $read := list "get" "list" "watch" -}}
+{{- $calico := list "bgpconfigurations" "bgpfilters" "bgppeers" "clusterinformations" "felixconfigurations" "globalnetworkpolicies" "hostendpoints" "ippools" "kubecontrollersconfigurations" "networkpolicies" -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubepulse-core
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+rules:
+  # Cluster state for snapshots and the context graph.
+  - apiGroups: [""]
+    resources:
+      - configmaps
+      - limitranges
+      - namespaces
+      - nodes
+      - persistentvolumeclaims
+      - persistentvolumes
+      - pods
+      - replicationcontrollers
+      - resourcequotas
+      - serviceaccounts
+      - services
+    verbs: {{ toJson $read }}
+  - apiGroups: ["apps"]
+    resources: ["daemonsets", "deployments", "replicasets", "statefulsets"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["batch"]
+    resources: ["cronjobs", "jobs"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingressclasses", "ingresses", "networkpolicies"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csidrivers", "storageclasses"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["scheduling.k8s.io"]
+    resources: ["priorityclasses"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["node.k8s.io"]
+    resources: ["runtimeclasses"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources:
+      - mutatingwebhookconfigurations
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
+      - validatingwebhookconfigurations
+    verbs: {{ toJson $read }}
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    verbs: {{ toJson $read }}
+  # Events: core stores them because they expire quickly in the API server.
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: {{ toJson $read }}
+  # CRD adapters (selectors and CNI configuration).
+  - apiGroups: ["crd.projectcalico.org", "projectcalico.org"]
+    resources: {{ toJson $calico }}
+    verbs: {{ toJson $read }}
+  - apiGroups: ["operator.tigera.io"]
+    resources: ["installations", "tigerastatuses"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["cilium.io"]
+    resources:
+      - ciliumbgpadvertisements
+      - ciliumbgpclusterconfigs
+      - ciliumbgppeerconfigs
+      - ciliumbgppeeringpolicies
+      - ciliumclusterwidenetworkpolicies
+      - ciliumloadbalancerippools
+      - ciliumnetworkpolicies
+      - ciliumnodeconfigs
+      - ciliumnodes
+    verbs: {{ toJson $read }}
+  - apiGroups: ["metallb.io"]
+    resources: ["bgpadvertisements", "bgppeers", "ipaddresspools", "l2advertisements"]
+    verbs: {{ toJson $read }}
+  # KubePulse CRDs. Core owns assessments and monitors (it creates monitors in autoDetect mode
+  # and enforces retention); agents own NodeFacts and NodeReport, which core only reads.
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["rolloutmonitors", "upgradeassessments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["rolloutmonitors/status", "upgradeassessments/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["nodefacts", "nodereports"]
+    verbs: {{ toJson $read }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubepulse-core
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubepulse-core
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-core
+    namespace: {{ include "kubepulse.systemNamespace" . }}
+---
+# Leader election: Lease kubepulse-core-leader in core's own namespace (core-service skill).
+# RBAC cannot restrict create by name, so create is granted separately.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubepulse-core-leader-election
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["kubepulse-core-leader"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubepulse-core-leader-election
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubepulse-core-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-core
+    namespace: {{ include "kubepulse.systemNamespace" . }}
+{{- if .Values.agent.enabled }}
+---
+# Agent heartbeats: Leases kubepulse-agent-<node>. A Lease older than 3x agent.heartbeatSeconds
+# marks the node silent (docs/specs/crds.md). Leases are excluded from core's generic informers.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubepulse-core-heartbeats
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: {{ toJson $read }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubepulse-core-heartbeats
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubepulse-core-heartbeats
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-core
+    namespace: {{ include "kubepulse.systemNamespace" . }}
+{{- end }}

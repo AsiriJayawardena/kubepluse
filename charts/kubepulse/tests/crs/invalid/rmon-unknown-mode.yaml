@@ -1,0 +1,7 @@
+# modes are step | cohort | baseline.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RolloutMonitor
+metadata:
+  name: bad-mode
+spec:
+  modes: [canary]

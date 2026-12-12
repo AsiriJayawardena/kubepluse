@@ -1,0 +1,15 @@
+# GKE Standard. The managed control plane hides control-plane nodes, so agents run on workers
+# only. For GKE Autopilot, also set agent.enabled=false and canary.enabled=false: Autopilot
+# rejects hostNetwork and allows hostPath only under /var/log/ (chart README, Platform limits).
+# Cloud installs need the user's explicit approval and a disposable kubepulse-* cluster
+# (AGENTS.md, Cluster safety; upgrade-replay skill).
+global:
+  clusterName: gke-standard
+core:
+  # SQLite lives on a ReadWriteOnce PVC; use postgres for two active-standby replicas across nodes.
+  replicas: 1
+  storage:
+    type: sqlite
+    sqlite:
+      # GKE's default balanced persistent disk class (Compute Engine PD CSI driver).
+      storageClass: standard-rwo

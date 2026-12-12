@@ -1,0 +1,19 @@
+// IBM Plex, bundled from npm (docs/specs/ui-design.md, "Identity"): no font or CDN requests.
+//
+// Reuses Carbon's font-face mixins (@carbon/styles/scss/fonts/_sans.scss and _mono.scss). With
+// the config in main.scss, each src is "@ibm/plex-<family>/fonts/split/woff2/<file>.woff2",
+// split by unicode range so browsers fetch only the ranges a page uses. Versions are pinned to
+// match @carbon/styles 1.121.0's own dependencies (@ibm/plex-sans 2.0.0, @ibm/plex-mono 2.5.0).
+// scripts/check-dist.mjs fails the build if any url() in the CSS points off-origin.
+@use '@carbon/styles/scss/fonts/sans';
+@use '@carbon/styles/scss/fonts/mono';
+
+// Plex Sans: Light (300) for large values, Regular (400) and SemiBold (600) as in Carbon's type
+// tokens; italic only at Regular.
+@include sans.light($styles: (normal));
+@include sans.regular();
+@include sans.semibold($styles: (normal));
+
+// Plex Mono: ids, YAML, flags and metric names (code-01, code-02).
+@include mono.regular($styles: (normal));
+@include mono.semibold($styles: (normal));

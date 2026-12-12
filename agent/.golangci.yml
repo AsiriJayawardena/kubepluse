@@ -1,0 +1,83 @@
+# golangci-lint v2 configuration for the agent module. The version is pinned in hack/tools.sh
+# (v2.1.6); run it from agent/ with `golangci-lint run` (Makefile target test-agent).
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  modules-download-mode: readonly
+
+linters:
+  # standard = errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - bodyclose      # unclosed HTTP response bodies
+    - copyloopvar    # needless loop-variable copies (Go 1.22+ semantics)
+    - errname        # error type and sentinel naming
+    - errorlint      # errors.Is/As and %w instead of comparisons and %v
+    - gocritic
+    - gosec          # security: timeouts, file inclusion, credentials, integer conversions
+    - misspell
+    - noctx          # network calls without a context
+    - nolintlint     # every //nolint is specific and explained
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    errcheck:
+      check-type-assertions: true
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: use-any
+        - name: var-declaration
+        - name: var-naming
+    staticcheck:
+      checks: ["all"]
+  exclusions:
+    generated: lax
+    presets:
+      # Unchecked errors from Close, Flush, fmt.Print* and similar, and gosec's duplicate of errcheck.
+      - std-error-handling
+    rules:
+      # Test fixtures hold fake tokens on purpose (for example the canary's peers token).
+      - path: _test\.go
+        linters: [gosec]
+        text: "G101:"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - kubepulse.example.io/agent
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

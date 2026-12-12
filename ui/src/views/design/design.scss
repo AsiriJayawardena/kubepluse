@@ -1,0 +1,38 @@
+// /__design only (dev builds). Imported by DesignView, so it never reaches production CSS.
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+
+.kp-design__zone {
+  padding: $spacing-06;
+  margin-block-end: $spacing-06;
+}
+
+.kp-design__heading {
+  @include type.type-style('label-01');
+
+  margin-block: $spacing-06 $spacing-03;
+  color: $text-secondary;
+}
+
+.kp-design__swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-04;
+}
+
+.kp-design__swatch-item {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.kp-design__swatch {
+  display: block;
+  block-size: $spacing-09;
+  inline-size: $spacing-09;
+}
+
+.kp-design__stack > * + * {
+  margin-block-start: $spacing-05;
+}

@@ -4,15 +4,15 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// specPath is docs/specs/agent-protocol.md relative to this package directory.
-var specPath = filepath.Join("..", "..", "..", "docs", "specs", "agent-protocol.md")
+// specPath is docs/specs/agent-protocol.md relative to this package directory. Forward slashes
+// work on every platform os.ReadFile supports.
+const specPath = "../../../docs/specs/agent-protocol.md"
 
 var (
 	backticked  = regexp.MustCompile("`([^`]+)`")

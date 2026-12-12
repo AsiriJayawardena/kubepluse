@@ -1,0 +1,11 @@
+# Existing-Prometheus mode: core queries prometheusUrl, agents remote-write to remoteWriteUrl
+# (Prometheus needs its remote-write receiver enabled). kube-state-metrics is assumed present.
+# Without remoteWriteUrl, buffering and replay after outages are lost (collection-stack skill).
+# The URLs match a kube-prometheus-stack install in namespace monitoring; adjust them to yours.
+collection:
+  mode: existing-prometheus
+  prometheusUrl: http://prometheus-operated.monitoring.svc:9090
+  remoteWriteUrl: http://prometheus-operated.monitoring.svc:9090/api/v1/write
+  bundled:
+    kubeStateMetrics:
+      enabled: false

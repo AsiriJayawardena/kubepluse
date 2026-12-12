@@ -1,0 +1,240 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Runs a pre-change analysis of the cluster for a target Kubernetes version. Changing spec re-runs the analysis (observedGeneration); the annotation kubepulse.example.io/rerun forces a re-run.",
+  "properties": {
+    "apiVersion": {
+      "enum": [
+        "kubepulse.example.io/v1alpha1"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "UpgradeAssessment"
+      ],
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "includeReadiness": {
+          "default": true,
+          "description": "Also run the any_upgrade readiness rules.",
+          "type": "boolean"
+        },
+        "kbRef": {
+          "description": "\"\" = the KB bundled in the image; otherwise a git ref or a ConfigMap name (config.md).",
+          "maxLength": 253,
+          "type": "string"
+        },
+        "namespaces": {
+          "description": "Namespaces to analyze when scope is namespaces.",
+          "items": {
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "type": "array",
+          "x-kubernetes-list-type": "set"
+        },
+        "remediation": {
+          "description": "Remediation mode for this assessment's findings. Absent = remediation.mode from the configuration.",
+          "enum": [
+            "none",
+            "advise",
+            "pull-request"
+          ],
+          "type": "string"
+        },
+        "scope": {
+          "default": "cluster",
+          "description": "cluster analyzes everything; namespaces limits namespaced objects to spec.namespaces.",
+          "enum": [
+            "cluster",
+            "namespaces"
+          ],
+          "type": "string"
+        },
+        "targetVersion": {
+          "description": "Target Kubernetes minor version, like \"1.24\".",
+          "pattern": "^1\\.[0-9]{1,2}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "targetVersion"
+      ],
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "namespaces is required when scope is namespaces",
+          "rule": "!has(self.scope) || self.scope != 'namespaces' || (has(self.namespaces) && size(self.namespaces) > 0)"
+        }
+      ]
+    },
+    "status": {
+      "additionalProperties": false,
+      "properties": {
+        "completedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "lastTransitionTime": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "message": {
+                "maxLength": 32768,
+                "type": "string"
+              },
+              "observedGeneration": {
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "True",
+                  "False",
+                  "Unknown"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "maxLength": 316,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "status"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "currentVersion": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "kbVersion": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "observedGeneration": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phase": {
+          "enum": [
+            "Pending",
+            "Running",
+            "Completed",
+            "Failed"
+          ],
+          "type": "string"
+        },
+        "snapshotId": {
+          "description": "Id of the snapshot the analysis ran on (data-formats.md section 1).",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": false,
+          "description": "Finding counts by severity.",
+          "properties": {
+            "critical": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "high": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "info": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "low": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "medium": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "topFindings": {
+          "description": "At most 20; the full list is served by the API.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "maxLength": 64,
+                "type": "string"
+              },
+              "kbId": {
+                "maxLength": 128,
+                "type": "string"
+              },
+              "object": {
+                "description": "Kind/name of the affected object.",
+                "maxLength": 512,
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "info",
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 20,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "title": "UpgradeAssessment (kubepulse.example.io/v1alpha1)",
+  "type": "object"
+}

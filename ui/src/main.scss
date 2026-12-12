@@ -1,0 +1,25 @@
+// Style entry. Everything compiles in this one Sass compilation, so the Carbon configuration
+// below applies to every module. Checked against @carbon/styles 1.121.0 (scss/_config.scss).
+//
+// - $css--font-face: false turns off Carbon's own @font-face output; theme/fonts.scss declares
+//   the Plex subset we bundle.
+// - $use-akamai-cdn: false keeps Plex off IBM's CDN (clusters may be air-gapped). It is already
+//   the default in 1.121.0; pinned here so a Carbon upgrade cannot flip it.
+// - $use-per-family-plex and $font-path make Carbon's font mixins point at the per-family npm
+//   packages (@ibm/plex-sans, @ibm/plex-mono), which Vite resolves and fingerprints.
+@use '@carbon/styles/scss/config' with (
+  $css--font-face: false,
+  $use-akamai-cdn: false,
+  $use-per-family-plex: true,
+  $font-path: '@ibm/plex'
+);
+
+// Carbon: reset, type, grid, layer and every component's styles.
+@use '@carbon/styles';
+
+@use 'theme/fonts';
+@use 'theme/themes';
+@use 'components/shell/shell';
+
+// Last, so the borderless rules follow Carbon's notification styles.
+@use 'theme/overrides';

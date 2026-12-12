@@ -1,0 +1,8 @@
+# NodeFacts status is the record *without* "node" (docs/specs/crds.md); the name carries it.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: NodeFacts
+metadata:
+  name: worker-1
+status:
+  node: worker-1
+  source: agent

@@ -1,0 +1,7 @@
+# Probe success ratios are in [0, 1].
+apiVersion: kubepulse.example.io/v1alpha1
+kind: NodeReport
+metadata:
+  name: worker-1
+status:
+  probes: {crossNodeSuccess: 1.5}

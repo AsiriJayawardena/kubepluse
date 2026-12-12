@@ -1,0 +1,120 @@
+// Borderless notification surfaces (docs/specs/ui-design.md, "Notifications", "Visual rules").
+//
+// Every surface rendered by src/components/feedback/ is Carbon's low-contrast variant with
+// .kp-notice and .kp-notice--<kind> (info, success, warning, error) on Carbon's root element.
+// Each selector names the Carbon class it targets, checked against @carbon/styles 1.121.0
+// (scss/components/notification/). If Carbon renames a class, the Playwright computed-style test
+// (Phase 4) fails: for every surface x kind x theme, the border width on all four sides of the
+// element and of its ::before and ::after must be 0px, and outline-style must be none.
+//
+// Each selector repeats Carbon's root and low-contrast classes, giving specificity (0,3,0). That
+// beats Carbon's own `.cds--<surface>--low-contrast.cds--<surface>--<kind>` (0,2,0) rules
+// without !important.
+//
+// Phase 4 (not yet done): padding spacing-05 and an icon-to-text gap of spacing-04, the 20px icon,
+// and the toast stack layout.
+
+@use '@carbon/styles/scss/theme' as *;
+
+// Removes Carbon's 3px start-side stripe (border-inline-start, set by the notification--experimental
+// mixin in scss/components/notification/_mixins.scss) and any outline. No accent bar replaces it.
+// Corners stay square.
+@mixin -borderless {
+  border: 0;
+  border-radius: 0;
+  outline: none;
+
+  // Removes the 1px outline Carbon draws as a border on ::before (border-width: 1px 1px 1px 0) for
+  // low-contrast inline and actionable notifications. ::after is cleared too, in case a later Carbon
+  // version moves the outline there.
+  &::before,
+  &::after {
+    border: 0;
+    outline: none;
+  }
+}
+
+// Backgrounds: --kp-accent-subtle for info and success; $layer-01 for warning and error, or
+// $layer-02 when the surface already sits on a layer (.kp-notice--on-layer).
+@mixin -backgrounds {
+  &.kp-notice--info,
+  &.kp-notice--success {
+    background: var(--kp-accent-subtle);
+  }
+
+  &.kp-notice--warning,
+  &.kp-notice--error {
+    background: $layer-01;
+  }
+
+  &.kp-notice--on-layer.kp-notice--warning,
+  &.kp-notice--on-layer.kp-notice--error {
+    background: $layer-02;
+  }
+}
+
+// InlineNotification root: .cds--inline-notification with .cds--inline-notification--low-contrast.
+.cds--inline-notification.cds--inline-notification--low-contrast.kp-notice {
+  @include -borderless;
+  @include -backgrounds;
+
+  // Body text: .cds--inline-notification__subtitle.
+  .cds--inline-notification__subtitle {
+    color: $text-secondary;
+  }
+
+  // Status icon: .cds--inline-notification__icon. Carbon fills success with $support-success;
+  // the UI uses no green.
+  &.kp-notice--success .cds--inline-notification__icon {
+    fill: var(--kp-accent);
+  }
+}
+
+// ToastNotification root: .cds--toast-notification with .cds--toast-notification--low-contrast.
+// Toasts keep Carbon's overlay elevation (box-shadow), which is not a border.
+.cds--toast-notification.cds--toast-notification--low-contrast.kp-notice {
+  @include -borderless;
+  @include -backgrounds;
+
+  // Body text: .cds--toast-notification__subtitle.
+  .cds--toast-notification__subtitle {
+    color: $text-secondary;
+  }
+
+  // Status icon: .cds--toast-notification__icon.
+  &.kp-notice--success .cds--toast-notification__icon {
+    fill: var(--kp-accent);
+  }
+}
+
+// ActionableNotification root: .cds--actionable-notification with
+// .cds--actionable-notification--low-contrast. Callout renders the same root plus
+// .cds--actionable-notification--callout.
+.cds--actionable-notification.cds--actionable-notification--low-contrast.kp-notice {
+  @include -borderless;
+  @include -backgrounds;
+
+  // Body text: .cds--actionable-notification__subtitle.
+  .cds--actionable-notification__subtitle {
+    color: $text-secondary;
+  }
+
+  // Status icon: .cds--actionable-notification__icon.
+  &.kp-notice--success .cds--actionable-notification__icon {
+    fill: var(--kp-accent);
+  }
+}
+
+// Forced colours (Windows High Contrast): the system drops backgrounds, so keep Carbon's transparent
+// outline (its high-contrast-mode('outline') mixin), which the system paints as the only visible
+// boundary. This applies only under forced colours, an accessibility exception to the no-outline rule.
+@media (forced-colors: active) {
+  // .cds--inline-notification
+  .cds--inline-notification.cds--inline-notification--low-contrast.kp-notice,
+  // .cds--toast-notification
+  .cds--toast-notification.cds--toast-notification--low-contrast.kp-notice,
+  // .cds--actionable-notification
+  .cds--actionable-notification.cds--actionable-notification--low-contrast.kp-notice {
+    outline: 1px solid transparent;
+  }
+}

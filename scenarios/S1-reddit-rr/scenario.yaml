@@ -1,0 +1,109 @@
+# S1: Reddit Pi-Day replay. Spec: docs/specs/scenarios.md (S1). Directory contract and
+# runner: .claude/skills/fault-scenario/SKILL.md. Ground truth is written before the scripts
+# and is never changed to make the analyzer or a detector pass (report misses instead).
+id: S1
+slug: S1-reddit-rr
+name: "Reddit replay: route reflectors selected by a removed label"
+summary: >-
+  Calico route reflectors are chosen by a BGPPeer peerSelector on the node label
+  node-role.kubernetes.io/master and the node-to-node mesh is off. kubeadm 1.24 removes that
+  label from control-plane nodes during `kubeadm upgrade apply`, the selector matches no node,
+  BGP peering collapses, the BIRD routes for remote pod blocks disappear, and cross-node pod
+  traffic fails cluster-wide.
+category: label_removed
+detection_modes:
+  pre_change: true
+  runtime: [step]
+
+testbed:
+  tier: 1
+  profile: calico-rr-v1-23           # testbed/profiles/calico-rr-v1-23.env; S1_PROFILE=calico-rr runs it on current Kubernetes
+  kind_version: v0.20.0
+  node_image: kindest/node:v1.23.17@sha256:59c989ff8a517a93127d4a536e7014d28e235fb3529d9fba91b3951d461edfdb
+  nodes: {control_plane: 1, workers: 3}
+  cni: {name: calico, version: v3.25.2, install: tigera-operator, bgp: Enabled, encapsulation: IPIP, nat_outgoing: Enabled, pod_cidr: 192.168.0.0/16}
+  probe_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+versions:
+  current: "1.23"
+  target: "1.24"
+
+precondition:                        # what setup.sh builds, in this order (the cluster never lacks routes)
+  - label control-plane nodes node-role.kubernetes.io/master="" (kubeadm 1.23 already does; newer kubeadm does not)
+  - calicoctl patch node <control-plane> spec.bgp.routeReflectorClusterID=244.0.0.1
+  - calicoctl apply BGPPeer/peer-with-route-reflectors (nodeSelector all(), peerSelector has(node-role.kubernetes.io/master))
+  - calicoctl apply BGPConfiguration/default (nodeToNodeMeshEnabled false, asNumber 64512)
+  - probe DaemonSet kubepulse-probe/probe (busybox httpd on :8080) on every node, control plane included
+  - wait until verify.sh reports healthy
+
+fault:
+  method: fault-equivalent
+  action: kubectl label nodes -l node-role.kubernetes.io/control-plane node-role.kubernetes.io/master-
+  script: inject.sh
+  equivalence:
+    claim: >-
+      `kubeadm upgrade apply` to 1.24 removes the node-role.kubernetes.io/master label from
+      existing control-plane nodes. Removing that label with kubectl reproduces the state change
+      that breaks this cluster: the BGPPeer peerSelector depends on nothing else that the upgrade
+      changes. Calico's Kubernetes datastore takes node labels from the Kubernetes Node, so the
+      Calico node loses the label as well.
+    sources:
+      - url: https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.24.md
+        pr: https://github.com/kubernetes/kubernetes/pull/107533
+        quote: "For clusters that are being upgraded to 1.24 with `kubeadm upgrade apply`, the command will remove the label `node-role.kubernetes.io/master` from existing control plane nodes."
+        retrieved: 2026-12-12
+      - url: https://github.com/kubernetes/enhancements/blob/master/keps/sig-cluster-lifecycle/kubeadm/2067-rename-master-label-taint/README.md
+        quote: "Second stage:\n- Remove the \"master\" label and announce it to the users."
+        retrieved: 2026-12-12
+    not_reproduced:                  # what the real upgrade does that the injection does not
+      - adds the taint node-role.kubernetes.io/control-plane:NoSchedule to control-plane nodes (same changelog entry; S11 covers it)
+      - restarts control-plane static pods, upgrades kubelets, drains and uncordons nodes
+      - the label disappears during `kubeadm upgrade apply`, not as a standalone API call
+  real_upgrade_validation:
+    status: pending                  # pending | validated | failed
+    tier: 2
+    recipe: testbed/vm/              # kubeadm 1.23.17 -> 1.24.17, same Calico config
+    record: node labels and taints, BIRD routes per node after every upgrade step
+    expect: master label gone after `kubeadm upgrade apply`; BIRD routes collapse on every node
+
+ground_truth:
+  pre_change:
+    expected_findings:               # same shape as KB fixture expect.yaml (docs/specs/data-formats.md 3.4)
+      - kb_id: k8s-1.24-kubeadm-master-label-removed
+        object: {apiVersion: crd.projectcalico.org/v1, kind: BGPPeer, name: peer-with-route-reflectors}
+        field: spec.peerSelector
+        min_severity: high
+        expected_severity: critical  # after severity adjustment (networking, selection becomes empty)
+        selection_before: ["<cluster>-control-plane"]   # kubepulse-calico-rr-v1-23-control-plane on the default profile
+        selection_after: []
+  runtime:
+    impact:
+      metric: cross_node_http_success_ratio   # verify.sh
+      healthy_min: 0.9
+      impacted_below: 0.5
+      within_s: 300                  # IMPACT_TIMEOUT_S
+      expected: true
+    evidence: BIRD routes per node (`ip route show proto bird | wc -l` in each node container) drop to 0 after inject
+    expected_detections:             # Phase 2 (runtime detectors); not checked by the Phase 0 runner
+      - mode: step
+        aligned_with: the label-removal step (the inject event in Tier 1; the cp_upgrade step in Tier 2)
+        features: [probe_cross_node_success]
+
+control:
+  action: >-
+    kubectl label nodes -l node-role.kubernetes.io/control-plane kubepulse.example.io/noop=1, then
+    the same with kubepulse.example.io/noop- (same nodes, same API calls, selector unaffected)
+  script: control.sh
+  expected:
+    impact: false
+    pre_change_findings: same as the fault run (the analysis runs before the action)
+
+references:
+  - https://www.reddit.com/r/RedditEng/comments/11xx5o0/
+  - https://github.com/kubernetes/enhancements/blob/master/keps/sig-cluster-lifecycle/kubeadm/2067-rename-master-label-taint/README.md
+  - https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.24.md
+  - https://docs.tigera.io/calico/3.25/getting-started/kubernetes/requirements
+
+notes:
+  - This is a reconstruction. Reddit's exact selector expressions are not public, and one route reflector stands in for their reflector set.
+  - Runs (3 fault, 3 control on fresh clusters) are listed in README.md once they exist. None exist yet (Phase 0, Docker unavailable on 2026-12-12).

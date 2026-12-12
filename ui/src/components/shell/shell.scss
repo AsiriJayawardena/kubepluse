@@ -1,0 +1,63 @@
+// UI shell and page layout (docs/specs/ui-design.md, "Layout"). Carbon tokens only.
+@use '@carbon/styles/scss/breakpoint' as *;
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+@use '@carbon/styles/scss/utilities/convert';
+
+// Carbon's SideNav is 256px wide (mini-units(32)) and always shown from lg up (.cds--side-nav--ux).
+// .cds--content offsets only for a SideNav that is its sibling; ours sits inside the Header, as in
+// Carbon's UI shell examples, so the offset is applied here.
+.kp-shell__content {
+  min-block-size: 100vh;
+
+  @include breakpoint(lg) {
+    margin-inline-start: convert.to-rem(256px);
+  }
+}
+
+.kp-page__header {
+  margin-block-end: $spacing-07;
+}
+
+.kp-page__title {
+  @include type.type-style('productive-heading-04');
+
+  color: $text-primary;
+}
+
+.kp-page__description {
+  @include type.type-style('body-01');
+
+  margin-block-start: $spacing-03;
+  color: $text-secondary;
+  max-inline-size: 40rem;
+}
+
+.kp-page__section + .kp-page__section {
+  margin-block-start: $spacing-07;
+}
+
+.kp-page__section-title {
+  @include type.type-style('heading-compact-01');
+
+  margin-block-end: $spacing-03;
+  color: $text-primary;
+}
+
+.kp-placeholder__list {
+  @include type.type-style('body-01');
+
+  padding-inline-start: $spacing-05;
+  color: $text-secondary;
+  list-style: square;
+
+  > li + li {
+    margin-block-start: $spacing-02;
+  }
+}
+
+// Ids, YAML, flags and metric names: Plex Mono.
+.kp-code {
+  @include type.type-style('code-02');
+}

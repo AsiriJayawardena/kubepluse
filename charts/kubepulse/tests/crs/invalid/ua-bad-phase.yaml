@@ -1,0 +1,9 @@
+# status.phase is Pending | Running | Completed | Failed.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: UpgradeAssessment
+metadata:
+  name: bad-phase
+spec:
+  targetVersion: "1.35"
+status:
+  phase: Done

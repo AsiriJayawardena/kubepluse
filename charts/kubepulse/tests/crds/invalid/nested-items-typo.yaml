@@ -1,0 +1,29 @@
+# Negative fixture: "maxLenght" is a typo nested under items. The generated meta-schema tightens
+# JSONSchemaPropsOrArray so typos below items are caught too.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: gadgets.test.example.io
+spec:
+  group: test.example.io
+  scope: Cluster
+  names: {kind: Gadget, listKind: GadgetList, plural: gadgets, singular: gadget}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                tags:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                        maxLenght: 63

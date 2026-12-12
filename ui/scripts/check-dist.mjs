@@ -1,0 +1,118 @@
+// Post-build checks on dist/, run by `pnpm build`.
+//
+// 1. The built app makes no external requests: every url() and @import in CSS and every src/href
+//    in HTML stays on the same origin (docs/specs/ui-design.md, "Identity": clusters may be air-gapped).
+// 2. IBM Plex Sans and Mono are bundled: @font-face rules exist and each points at a file in dist/.
+// 3. JS mentions no known font or CDN host, and the dev-only /__design route is not shipped.
+// 4. Prints bundle sizes (raw and gzip) for the bundle budget.
+//
+// JS can still build URLs at runtime; the Playwright network check in Phase 4 covers that.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+if (!existsSync(dist)) {
+  console.error('check-dist: dist/ not found; run vite build first');
+  process.exit(1);
+}
+
+/** @param {string} dir @returns {string[]} */
+function walk(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const full = path.join(dir, name);
+    return statSync(full).isDirectory() ? walk(full) : [full];
+  });
+}
+
+const files = walk(dist);
+const rel = (/** @type {string} */ file) => path.relative(dist, file).split(path.sep).join('/');
+/** @type {string[]} */
+const failures = [];
+
+// Scheme-qualified (http:, https:, ...) or protocol-relative (//host) URLs leave the origin.
+const OFF_ORIGIN = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i;
+
+const cssFiles = files.filter((f) => f.endsWith('.css'));
+const htmlFiles = files.filter((f) => f.endsWith('.html'));
+const jsFiles = files.filter((f) => f.endsWith('.js'));
+
+// 1. CSS url() and @import, HTML src and href.
+for (const file of cssFiles) {
+  const css = readFileSync(file, 'utf8');
+  for (const [, , url] of css.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
+    if (url && OFF_ORIGIN.test(url)) failures.push(`${rel(file)}: off-origin url(${url})`);
+  }
+  for (const [, url] of css.matchAll(/@import\s+(?:url\(\s*)?['"]?([^'");\s]+)/g)) {
+    if (url && OFF_ORIGIN.test(url)) failures.push(`${rel(file)}: off-origin @import ${url}`);
+  }
+}
+for (const file of htmlFiles) {
+  const html = readFileSync(file, 'utf8');
+  for (const [, url] of html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/g)) {
+    if (url && OFF_ORIGIN.test(url)) failures.push(`${rel(file)}: off-origin ${url}`);
+  }
+}
+
+// 2. Bundled fonts.
+const css = cssFiles.map((f) => readFileSync(f, 'utf8')).join('\n');
+const fontFaces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
+let fontFiles = 0;
+for (const face of fontFaces) {
+  for (const [, , url] of face.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
+    if (!url || url.startsWith('data:')) continue;
+    const target = path.join(dist, url.replace(/^\.?\//, ''));
+    if (!existsSync(target)) failures.push(`@font-face src ${url} is not a file in dist/`);
+    else fontFiles += 1;
+  }
+}
+for (const family of ['IBM Plex Sans', 'IBM Plex Mono']) {
+  const declared = fontFaces.some((face) => face.includes(family));
+  if (!declared) failures.push(`no @font-face for ${family}: IBM Plex must be bundled`);
+}
+
+// 3. JS: font or CDN hosts, and the dev-only route.
+const FORBIDDEN_IN_JS = [
+  ['s81c.com', "IBM's CDN"],
+  ['fonts.googleapis.com', 'Google Fonts'],
+  ['fonts.gstatic.com', 'Google Fonts'],
+  ['__design', 'the dev-only /__design route'],
+];
+for (const file of jsFiles) {
+  const js = readFileSync(file, 'utf8');
+  for (const [needle, what] of FORBIDDEN_IN_JS) {
+    if (js.includes(needle)) failures.push(`${rel(file)}: contains "${needle}" (${what})`);
+  }
+}
+
+// 4. Sizes.
+/** @type {Record<string, { raw: number; gzip: number; count: number }>} */
+const totals = {};
+const kindOf = (/** @type {string} */ f) =>
+  f.endsWith('.js') ? 'js' : f.endsWith('.css') ? 'css' : /\.(woff2?|ttf|otf)$/.test(f) ? 'fonts' : 'other';
+const rows = files.map((file) => {
+  const buf = readFileSync(file);
+  const row = { file: rel(file), kind: kindOf(file), raw: buf.length, gzip: gzipSync(buf).length };
+  const total = (totals[row.kind] ??= { raw: 0, gzip: 0, count: 0 });
+  total.raw += row.raw;
+  total.gzip += row.gzip;
+  total.count += 1;
+  return row;
+});
+const kb = (/** @type {number} */ n) => `${(n / 1024).toFixed(1)} KiB`;
+console.log('\ncheck-dist: bundle sizes (raw / gzip)');
+for (const row of rows.filter((r) => r.kind === 'js' || r.kind === 'css').sort((a, b) => b.raw - a.raw)) {
+  console.log(`  ${row.file.padEnd(48)} ${kb(row.raw).padStart(11)} / ${kb(row.gzip).padStart(10)}`);
+}
+for (const [kind, total] of Object.entries(totals)) {
+  console.log(`  total ${kind.padEnd(6)} (${String(total.count).padStart(2)} files) ${kb(total.raw).padStart(11)} / ${kb(total.gzip).padStart(10)}`);
+}
+console.log(`  @font-face rules: ${fontFaces.length}, bundled font files referenced: ${fontFiles}`);
+
+if (failures.length > 0) {
+  console.error(`\ncheck-dist: ${failures.length} problem(s):`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+console.log('check-dist: OK (no off-origin URLs in CSS or HTML; Plex bundled; no /__design in JS)');

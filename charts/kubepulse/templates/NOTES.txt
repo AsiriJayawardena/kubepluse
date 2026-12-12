@@ -1,0 +1,41 @@
+KubePulse {{ .Chart.Version }} (app {{ .Chart.AppVersion }}) is installed as release "{{ .Release.Name }}".
+The Helm release record is in namespace "{{ .Release.Namespace }}"; KubePulse itself runs in
+{{ include "kubepulse.systemNamespace" . }}{{ if include "kubepulse.agentNamespaceEnabled" . }} and {{ include "kubepulse.agentNamespace" . }}{{ end }}.
+
+PHASE 0 SKELETON
+This chart version installs the foundations only:
+  - CRDs: upgradeassessments, rolloutmonitors, nodefacts, nodereports (group kubepulse.example.io)
+  - namespaces with Pod Security labels, ServiceAccounts, enumerated read-only RBAC (never Secrets)
+{{- if and .Values.agent.priorityClass.create (include "kubepulse.agentNamespaceEnabled" .) }}
+  - PriorityClass {{ .Values.agent.priorityClass.name }}
+{{- end }}
+  - the core configuration: ConfigMap {{ include "kubepulse.systemNamespace" . }}/kubepulse-core-config
+
+Workloads are rendered from Phase 2, when their images exist: the core Deployment (API, UI,
+/readyz), the agent and canary DaemonSets, VictoriaMetrics and kube-state-metrics. The
+NetworkPolicies (security.networkPolicies) and the NodeFacts/NodeReport admission policy
+(security.admissionPolicy) arrive with them. Nothing listens yet, so there is no URL to open.
+
+Check the installation:
+  kubectl get crd -l app.kubernetes.io/part-of=kubepulse
+  kubectl get namespace -l app.kubernetes.io/part-of=kubepulse --show-labels
+  kubectl get clusterrole,clusterrolebinding -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- if not .Values.agent.enabled }}
+
+API-only mode: agent.enabled=false. Node-level checks report "unknown" (GKE Autopilot, EKS Fargate).
+{{- end }}
+{{- if .Values.core.hostNetwork }}
+
+core.hostNetwork=true: {{ include "kubepulse.systemNamespace" . }} enforces the privileged Pod Security
+level (audit and warn stay restricted). See the chart README for the trade-off.
+{{- end }}
+{{- if .Values.core.snapshots.includeHelmReleases }}
+
+core.snapshots.includeHelmReleases=true: the chart never grants access to Secrets, so in-cluster
+core cannot decode Helm releases and will record a warning. Decode them with the CLI and your own
+credentials instead (chart README, section RBAC).
+{{- end }}
+
+Uninstall: helm uninstall {{ .Release.Name }} --namespace {{ .Release.Namespace }}
+This deletes both KubePulse namespaces and everything in them. The CRDs (and any
+UpgradeAssessment or RolloutMonitor objects) stay; the chart README explains how to remove them.

@@ -8,11 +8,13 @@ embedded in code, because Git Bash only converts paths in arguments.
 Commands:
   now                                   UTC timestamp with milliseconds, e.g. 2026-12-12T10:00:00.123Z
   event EVENT [PAIR ...]                one events.jsonl line: {"ts", "event", ...}
-  object [--pretty] [PAIR ...]          a JSON object (one line unless --pretty)
+  object [--pretty] [--ts] [PAIR ...]   a JSON object (one line unless --pretty; --ts adds "ts" first)
   manifest [PAIR ...]                   a run manifest (docs/specs/data-formats.md section 7), pretty
   get FILE|- KEY [DEFAULT]              print a dotted key from a JSON document (strings raw)
+  fields FILE|- KEY [KEY ...]           tab-separated values of several keys (null when missing)
   check-jsonl FILE [--require K1,K2]    exit 1 unless every non-empty line is a JSON object with those keys
   check-json FILE [--require K1,K2]     exit 1 unless FILE is a JSON object with those keys
+  host-memory                           {"total_bytes", "available_bytes", "source"} of this host (doctor.sh)
 
 PAIR is KEY=VALUE (string) or KEY:=JSON (typed: numbers, true/false, null, lists, objects).
 Dotted keys nest: tool_versions.kind=v0.20.0 -> {"tool_versions": {"kind": "v0.20.0"}}.
@@ -163,10 +165,14 @@ def cmd_event(args: List[str]) -> int:
 
 def cmd_object(args: List[str]) -> int:
     pretty = False
-    if args and args[0] == "--pretty":
-        pretty = True
+    obj: Dict[str, Any] = {}
+    while args and args[0] in ("--pretty", "--ts"):
+        if args[0] == "--pretty":
+            pretty = True
+        else:
+            obj["ts"] = now()
         args = args[1:]
-    emit(dumps(parse_pairs(args), pretty))
+    emit(dumps(parse_pairs(args, obj), pretty))
     return 0
 
 
@@ -195,6 +201,31 @@ def cmd_get(args: List[str]) -> int:
         emit(value + "\n")
     else:
         emit(json.dumps(value, separators=(",", ":"), ensure_ascii=False) + "\n")
+    return 0
+
+
+def cmd_fields(args: List[str]) -> int:
+    """fields FILE|- K1 [K2 ...]: tab-separated values of dotted keys.
+
+    Missing keys and empty strings print as null, so no field is empty (shell `read` with a
+    tab IFS collapses empty fields).
+    """
+    if len(args) < 2:
+        raise UsageError("fields FILE|- KEY [KEY ...]")
+    try:
+        doc = load_json(args[0])
+    except (OSError, ValueError):
+        doc = {}
+    values = []
+    for key in args[1:]:
+        try:
+            value = lookup(doc, key)
+        except KeyError:
+            value = None
+        if not isinstance(value, str):
+            value = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        values.append(value.replace("\t", " ").replace("\n", " ") or "null")
+    emit("\t".join(values) + "\n")
     return 0
 
 
@@ -249,11 +280,74 @@ def cmd_check_json(args: List[str]) -> int:
     return 0
 
 
+def host_memory() -> Dict[str, Any]:
+    """Total and available physical memory of this host, or nulls when unknown."""
+    result: Dict[str, Any] = {"total_bytes": None, "available_bytes": None, "source": None}
+    if sys.platform.startswith("win"):
+        import ctypes
+
+        class MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+            result.update(
+                total_bytes=int(status.ullTotalPhys),
+                available_bytes=int(status.ullAvailPhys),
+                source="GlobalMemoryStatusEx",
+            )
+    elif sys.platform == "darwin":
+        import subprocess
+
+        try:
+            total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout)
+            vm = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+            page = int(re.search(r"page size of (\d+) bytes", vm).group(1))  # type: ignore[union-attr]
+            pages = 0
+            for key in ("Pages free", "Pages inactive", "Pages speculative"):
+                m = re.search(key + r":\s+(\d+)", vm)
+                if m:
+                    pages += int(m.group(1))
+            result.update(total_bytes=total, available_bytes=pages * page, source="vm_stat")
+        except (OSError, ValueError, AttributeError):
+            pass
+    else:
+        try:
+            with open("/proc/meminfo", "r", encoding="ascii") as fh:
+                info = dict(line.split(":", 1) for line in fh if ":" in line)
+            result.update(
+                total_bytes=int(info["MemTotal"].split()[0]) * 1024,
+                available_bytes=int(info["MemAvailable"].split()[0]) * 1024,
+                source="/proc/meminfo",
+            )
+        except (OSError, KeyError, ValueError):
+            pass
+    return result
+
+
+def cmd_host_memory(args: List[str]) -> int:
+    emit(dumps(host_memory(), pretty=False))
+    return 0
+
+
 COMMANDS = {
+    "host-memory": cmd_host_memory,
     "event": cmd_event,
     "object": cmd_object,
     "manifest": cmd_manifest,
     "get": cmd_get,
+    "fields": cmd_fields,
     "check-jsonl": cmd_check_jsonl,
     "check-json": cmd_check_json,
 }

@@ -1,0 +1,15 @@
+import { PlaceholderPage } from '../../components/shell/PlaceholderPage';
+
+/**
+ * Route `/rollouts`. Provisional: the side nav needs a Rollouts target, but the dashboard-ui
+ * route table only defines `/rollouts/:id`.
+ */
+export function RolloutsView() {
+  return (
+    <PlaceholderPage
+      title="Rollouts"
+      description="Rollout monitors and their current recommendation."
+      planned={['List of rollout monitors, each linking to its rollout monitor view']}
+    />
+  );
+}

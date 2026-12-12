@@ -1,0 +1,40 @@
+{
+  "_comment": "Synthetic read-only docker exec results for two kind node containers. Used by tests/test_testbed_snapshot.py; not taken from a real cluster.",
+  "containers": {
+    "kubepulse-calico-rr-control-plane": {
+      "cgroup_fs": "cgroup2fs",
+      "dirs": {
+        "/etc/kubernetes/manifests": ["etcd.yaml", "kube-apiserver.yaml", "kube-controller-manager.yaml", "kube-scheduler.yaml"],
+        "/etc/cni/net.d": ["10-calico.conflist", "calico-kubeconfig"]
+      },
+      "files": {
+        "/proc/sys/kernel/random/boot_id": "0f1e2d3c-4b5a-4968-8776-655443322110\n",
+        "/proc/modules": "overlay 151552 3 - Live 0x0000000000000000\nbr_netfilter 32768 0 - Live 0x0000000000000000\nip_tables 32768 0 - Live 0x0000000000000000\n",
+        "/var/lib/kubelet/kubeadm-flags.env": "KUBELET_KUBEADM_ARGS=\"--container-runtime=remote --container-runtime-endpoint=unix:///run/containerd/containerd.sock --node-ip=172.18.0.3 --node-labels= --pod-infra-container-image=registry.k8s.io/pause:3.6 --provider-id=kind://docker/kubepulse-calico-rr/kubepulse-calico-rr-control-plane --fail-swap-on=false --cgroup-root=/kubelet\"\n",
+        "/var/lib/kubelet/config.yaml": "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\ncgroupDriver: systemd\nrotateCertificates: true\nstaticPodPath: /etc/kubernetes/manifests\nauthentication:\n  x509:\n    clientCAFile: /etc/kubernetes/pki/ca.crt\n  webhook:\n    enabled: true\nauthorization:\n  mode: Webhook\ntlsPrivateKeyFile: /var/lib/kubelet/pki/CANARY-tb-kubelet-key-9999.key\n",
+        "/etc/kubernetes/manifests/kube-apiserver.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: kube-apiserver\n  namespace: kube-system\n  labels:\n    component: kube-apiserver\n    tier: control-plane\nspec:\n  containers:\n  - name: kube-apiserver\n    image: registry.k8s.io/kube-apiserver:v1.23.17\n    command:\n    - kube-apiserver\n    - --advertise-address=172.18.0.3\n    - --authorization-mode=Node,RBAC\n    - --client-ca-file=/etc/kubernetes/pki/ca.crt\n    - --etcd-keyfile=/etc/kubernetes/pki/CANARY-tb-etcd-key-aaaa.key\n    - --service-account-key-file=/etc/kubernetes/pki/sa.pub\n    - --tls-private-key-file=/etc/kubernetes/pki/apiserver.key\n    - --oidc-client-id=CANARY-tb-oidc-bbbb\n    - --secure-port=6443\n    - --feature-gates=EphemeralContainers=true\n    env:\n    - name: SOMETHING\n      value: CANARY-tb-static-env-cccc\n",
+        "/etc/kubernetes/manifests/etcd.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: etcd\n  namespace: kube-system\n  labels:\n    component: etcd\nspec:\n  containers:\n  - name: etcd\n    image: registry.k8s.io/etcd:3.5.6-0\n    command:\n    - etcd\n    - --data-dir=/var/lib/etcd\n    - --key-file=/etc/kubernetes/pki/etcd/server.key\n    - --listen-client-urls=https://127.0.0.1:2379\n",
+        "/etc/kubernetes/manifests/kube-controller-manager.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: kube-controller-manager\n  labels:\n    component: kube-controller-manager\nspec:\n  containers:\n  - name: kube-controller-manager\n    image: registry.k8s.io/kube-controller-manager:v1.23.17\n    command: [kube-controller-manager, --kubeconfig=/etc/kubernetes/controller-manager.conf, --leader-elect=true]\n",
+        "/etc/kubernetes/manifests/kube-scheduler.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: kube-scheduler\n  labels:\n    component: kube-scheduler\nspec:\n  containers:\n  - name: kube-scheduler\n    image: registry.k8s.io/kube-scheduler:v1.23.17\n    command: [kube-scheduler]\n    args: [--bind-address, 127.0.0.1, --kubeconfig, /etc/kubernetes/scheduler.conf]\n",
+        "/etc/cni/net.d/10-calico.conflist": "{\"name\": \"k8s-pod-network\", \"cniVersion\": \"0.3.1\", \"plugins\": [{\"type\": \"calico\", \"mtu\": 1440, \"ipam\": {\"type\": \"calico-ipam\"}}, {\"type\": \"portmap\", \"capabilities\": {\"portMappings\": true}}]}\n",
+        "/etc/cni/net.d/calico-kubeconfig": "apiVersion: v1\nkind: Config\nusers:\n- name: calico\n  user:\n    token: CANARY-tb-cni-token-dddd\n"
+      }
+    },
+    "kubepulse-calico-rr-worker": {
+      "cgroup_fs": "cgroup2fs",
+      "dirs": {
+        "/etc/kubernetes/manifests": [],
+        "/etc/cni/net.d": ["10-calico.conflist", "calico-kubeconfig"]
+      },
+      "files": {
+        "/proc/sys/kernel/random/boot_id": "0f1e2d3c-4b5a-4968-8776-655443322110\n",
+        "/proc/modules": "overlay 151552 3 - Live 0x0000000000000000\n",
+        "/var/lib/kubelet/kubeadm-flags.env": "KUBELET_KUBEADM_ARGS=\"--container-runtime-endpoint=unix:///run/containerd/containerd.sock --node-ip=172.18.0.4\"\n",
+        "/etc/default/kubelet": "KUBELET_EXTRA_ARGS=--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf\n",
+        "/var/lib/kubelet/config.yaml": "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\ncgroupDriver: systemd\n",
+        "/etc/cni/net.d/10-calico.conflist": "{\"name\": \"k8s-pod-network\", \"cniVersion\": \"0.3.1\", \"plugins\": [{\"type\": \"calico\", \"mtu\": 1440}]}\n",
+        "/etc/cni/net.d/calico-kubeconfig": "token: CANARY-tb-cni-token-dddd\n"
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 """Snapshot v1 format constants, object keys, canonical JSON lines and ids (docs/specs/data-formats.md §1).
 
-Standard library only: `testbed/snapshot.py` imports this module with a plain Python interpreter.
+Standard library only, and importable on Python 3.9+ (like `formats`, `reduce`, `nodefacts` and
+`writer`): `testbed/snapshot.py` imports these modules with whatever `python3` the host has.
 Never weaken the exclusion or allowlist constants without an ADR (data-formats §1, privacy rules).
 """
 
@@ -10,7 +11,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any, Final
 
 # ---------------------------------------------------------------- format strings
@@ -276,4 +277,5 @@ def minor_of(version: str | None) -> str | None:
 
 def utc_now() -> str:
     """Current UTC time as `YYYY-MM-DDTHH:MM:SSZ`."""
-    return datetime.now(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # timezone.utc, not datetime.UTC (3.11+): this module must import on Python 3.9.
+    return datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: UP017

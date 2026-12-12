@@ -1,0 +1,8 @@
+# Unknown fields are rejected (the API server would prune them silently).
+apiVersion: kubepulse.example.io/v1alpha1
+kind: UpgradeAssessment
+metadata:
+  name: typo
+spec:
+  targetVersion: "1.35"
+  includeReadyness: true

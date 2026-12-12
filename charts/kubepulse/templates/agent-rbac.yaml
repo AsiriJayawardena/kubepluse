@@ -1,0 +1,85 @@
+{{- /*
+kubepulse-agent RBAC (helm-chart skill): enumerated, no Secrets, no wildcards.
+
+RBAC cannot limit an agent to the NodeFacts and NodeReport objects named after its own node.
+The ValidatingAdmissionPolicy that does (docs/specs/crds.md, Hardening; security.admissionPolicy)
+is rendered from Phase 2 together with the agent DaemonSet; until then no pod runs as this
+ServiceAccount.
+
+The canary has no API access: its ServiceAccount has no bindings.
+*/ -}}
+{{- if .Values.agent.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubepulse-agent
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+rules:
+  # Its own Node: cordon and kubelet-version changes mark the upgrade window.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  {{- if .Values.agent.otelcol.enabled }}
+  # otelcol kubeletstats receiver (auth_type serviceAccount) reads /stats/summary on its kubelet.
+  - apiGroups: [""]
+    resources: ["nodes/stats"]
+    verbs: ["get"]
+  {{- end }}
+  # NodeFacts and NodeReport for its node (server-side apply, field manager kubepulse-agent).
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["nodefacts", "nodereports"]
+    verbs: ["get", "create", "update", "patch"]
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["nodefacts/status", "nodereports/status"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubepulse-agent
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubepulse-agent
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-agent
+    namespace: {{ include "kubepulse.agentNamespace" . }}
+---
+# Heartbeat Leases kubepulse-agent-<node> and canary pod discovery, in the agent namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubepulse-agent
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update", "patch"]
+  {{- if .Values.canary.enabled }}
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubepulse-agent
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubepulse-agent
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-agent
+    namespace: {{ include "kubepulse.agentNamespace" . }}
+{{- end }}

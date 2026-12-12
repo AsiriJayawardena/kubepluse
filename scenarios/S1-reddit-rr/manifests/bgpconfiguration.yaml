@@ -1,0 +1,9 @@
+# S1: switch off the node-to-node mesh (docs/specs/scenarios.md, S1 setup step 3).
+# Apply only after bgppeer.yaml, so the cluster never lacks routes.
+apiVersion: projectcalico.org/v3
+kind: BGPConfiguration
+metadata:
+  name: default
+spec:
+  nodeToNodeMeshEnabled: false
+  asNumber: 64512

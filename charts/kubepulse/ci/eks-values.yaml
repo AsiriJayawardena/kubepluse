@@ -1,0 +1,15 @@
+# EKS with managed or self-managed node groups. Fargate profiles do not run DaemonSets: set
+# agent.enabled=false and canary.enabled=false there (chart README, Platform limits).
+# Cloud installs need the user's explicit approval and a disposable kubepulse-* cluster
+# (AGENTS.md, Cluster safety; upgrade-replay skill).
+global:
+  clusterName: eks
+core:
+  # SQLite lives on a ReadWriteOnce PVC; use postgres for two active-standby replicas across nodes.
+  replicas: 1
+  storage:
+    type: sqlite
+    sqlite:
+      # Assumes the Amazon EBS CSI driver and a gp3 StorageClass named gp3; check which default
+      # StorageClass your cluster has (README, Platform limits).
+      storageClass: gp3

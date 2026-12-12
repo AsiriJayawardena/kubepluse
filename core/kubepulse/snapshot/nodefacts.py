@@ -1,7 +1,9 @@
 """NodeFacts record `kubepulse-nodefacts/v1` (docs/specs/data-formats.md §2) and flag redaction.
 
-Standard library only. Unknown values are None (`null` in JSON). An empty list means "known to be
-empty" (for example a worker node with no static pods); None means "not collected".
+Standard library only and importable on Python 3.9+ (no `slots=True` dataclasses), because
+`testbed/snapshot.py` imports it with the host's `python3`. Unknown values are None (`null` in
+JSON). An empty list means "known to be empty" (for example a worker node with no static pods);
+None means "not collected".
 
 Flag redaction keeps every flag **name** (`flag_removed` needs them) and replaces the **value** with
 "<redacted>" when either:
@@ -226,39 +228,39 @@ def _opt_mapping(data: Mapping[str, Any], key: str, where: str) -> Mapping[str, 
     raise SnapshotFormatError(f"{where}.{key}: expected an object or null")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CgroupFacts:
     fs_type: str | None = None
     version: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class RuntimeFacts:
     name: str | None = None
     version: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class KubeletFacts:
     version: str | None = None
     config: dict[str, Any] | None = None
     flags: tuple[str, ...] | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class StaticPodFacts:
     component: str | None = None
     image: str | None = None
     flags: tuple[str, ...] | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CniFacts:
     config_files: tuple[str, ...] | None = None
     mtu: int | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class NodeFacts:
     """One node's facts (data-formats §2)."""
 

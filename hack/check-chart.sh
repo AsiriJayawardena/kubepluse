@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# Offline checks for charts/kubepulse (make test-chart). No cluster access: helm lint, helm
+# template and kubeconform only, with an empty KUBECONFIG so nothing can reach a cluster.
+#
+#   bash hack/check-chart.sh
+#
+# 1. CRD structural lint and freshness of charts/kubepulse/schemas/ (hack/gen-crd-schemas.py)
+# 2. values.yaml mirrors docs/specs/config.md; values.schema.json covers every key and rejects
+#    unknown keys at every level (hack/chart_checks.py)
+# 3. helm lint --strict with the defaults and with every ci/*.yaml
+# 4. helm template (defaults, every ci/*.yaml, extra variants) | kubeconform -strict, with the
+#    default schemas (pinned commit) and our CRD schemas; CRDs included
+# 5. rendered RBAC: no secrets, no wildcards, no escalation; core config contract
+# 6. every render guard fails as intended (negative tests) and passes when satisfied
+# 7. the values schema rejects unknown keys and bad values
+# 8. CR examples pass and broken CRs/CRDs fail against the generated schemas
+#
+# Tools: bin/helm and bin/kubeconform (bash hack/tools.sh helm kubeconform) or PATH; Python 3.8+
+# with PyYAML (falls back to `uv run --with pyyaml`).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+CHART="charts/kubepulse"
+RELEASE="kubepulse"
+RELEASE_NS="default"
+
+# kubeconform: Kubernetes versions to validate against (newest first). 1.37.0 matches the kind
+# node image used in CI; 1.23.0 is the chart's minimum (Chart.yaml kubeVersion).
+KUBE_VERSIONS="${KUBECONFORM_KUBERNETES_VERSIONS:-1.37.0 1.23.0}"
+# The default kubeconform catalogue (yannh/kubernetes-json-schema), pinned to a commit.
+SCHEMA_COMMIT="8f3a9bddccbbf525cf0ec3580f752659011e1fa8"
+# (Assigned separately: a '}' inside ${VAR:-default} would end the expansion early.)
+PINNED_LOCATION="https://raw.githubusercontent.com/yannh/kubernetes-json-schema/$SCHEMA_COMMIT/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"
+DEFAULT_LOCATION="${KUBECONFORM_DEFAULT_LOCATION:-$PINNED_LOCATION}"
+CRD_LOCATION="$CHART/schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+VAP_API="admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy"
+
+passes=0
+failures=0
+pass() {
+  passes=$((passes + 1))
+  printf '  ok    %s\n' "$*"
+}
+fail() {
+  failures=$((failures + 1))
+  printf '  FAIL  %s\n' "$*"
+}
+section() { printf '\n== %s\n' "$*"; }
+die() {
+  printf 'check-chart: ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+EXE=""
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) EXE=".exe" ;; esac
+
+# native PATH: a path native Windows programs understand; unchanged elsewhere.
+native() {
+  if [ -n "$EXE" ] && command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1"; else printf '%s\n' "$1"; fi
+}
+
+find_tool() { # name -> path (bin/ first, then PATH)
+  if [ -x "$ROOT/bin/$1$EXE" ]; then
+    printf '%s\n' "$ROOT/bin/$1$EXE"
+  elif command -v "$1" >/dev/null 2>&1; then
+    command -v "$1"
+  else
+    return 1
+  fi
+}
+HELM="$(find_tool helm)" || die "helm not found in bin/ or PATH: run 'bash hack/tools.sh helm kubeconform'"
+KUBECONFORM="$(find_tool kubeconform)" || die "kubeconform not found in bin/ or PATH: run 'bash hack/tools.sh helm kubeconform'"
+
+# Python with PyYAML.
+PY=()
+for p in python3 python py; do
+  if "$p" -c 'import sys, yaml; sys.exit(0 if sys.version_info >= (3, 8) else 1)' </dev/null >/dev/null 2>&1; then
+    PY=("$p" -I)
+    break
+  fi
+done
+if [ ${#PY[@]} -eq 0 ]; then
+  command -v uv >/dev/null 2>&1 || die "need Python 3.8+ with PyYAML (pip install pyyaml==6.0.2) or uv"
+  PY=(uv run --quiet --no-project --with pyyaml==6.0.2 python -I)
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+# Hermetic: no kubeconfig, no context or API server overrides, no namespace from the environment.
+: >"$TMP/kubeconfig"
+export KUBECONFIG
+KUBECONFIG="$(native "$TMP/kubeconfig")"
+unset HELM_KUBECONTEXT HELM_KUBEAPISERVER HELM_KUBETOKEN HELM_KUBEASUSER HELM_KUBEASGROUPS \
+  HELM_KUBECAFILE HELM_KUBEINSECURE_SKIP_TLS_VERIFY HELM_KUBETLS_SERVER_NAME HELM_NAMESPACE
+mkdir -p .cache/kubeconform
+
+render() { # out-file helm-template-args... ; returns helm's exit status, stderr in out-file.err
+  local out="$1"
+  shift
+  "$HELM" template "$RELEASE" "$CHART" --namespace "$RELEASE_NS" "$@" >"$out" 2>"$out.err"
+}
+
+kubeconform_run() { # label kube-version files...
+  local label="$1" kv="$2" out
+  shift 2
+  if out="$("$KUBECONFORM" -strict -summary -output text -cache .cache/kubeconform \
+    -kubernetes-version "$kv" -schema-location "$DEFAULT_LOCATION" -schema-location "$CRD_LOCATION" "$@" 2>&1)"; then
+    pass "kubeconform $label (Kubernetes $kv): $(printf '%s\n' "$out" | tail -n 1)"
+  else
+    fail "kubeconform $label (Kubernetes $kv)"
+    printf '%s\n' "$out" | sed 's/^/        /'
+  fi
+}
+
+py_check() { # label args...
+  local label="$1" out
+  shift
+  if out="$("${PY[@]}" "$@" 2>&1)"; then
+    pass "$label"
+  else
+    fail "$label"
+    printf '%s\n' "$out" | sed 's/^/        /'
+  fi
+}
+
+printf 'check-chart: %s; kubeconform %s; python: %s\n' "$("$HELM" version --short)" "$("$KUBECONFORM" -v)" "${PY[*]}"
+
+# ------------------------------------------------------------------ 1. CRDs and their schemas
+section "CRDs: structural lint and generated schemas (hack/gen-crd-schemas.py --check)"
+py_check "CRD lint and charts/kubepulse/schemas up to date" hack/gen-crd-schemas.py --check
+
+# ------------------------------------------------------------------ 2. values vs spec and schema
+section "values.yaml vs docs/specs/config.md, values.schema.json coverage"
+py_check "values.yaml mirrors every key and default in docs/specs/config.md" \
+  hack/chart_checks.py values-spec docs/specs/config.md "$CHART/values.yaml"
+py_check "values.schema.json types every key and sets additionalProperties: false everywhere" \
+  hack/chart_checks.py schema-coverage "$CHART/values.schema.json" "$CHART/values.yaml"
+
+# ------------------------------------------------------------------ 3. helm lint
+section "helm lint --strict"
+lint() { # label args...
+  local label="$1" out
+  shift
+  if out="$("$HELM" lint --strict "$CHART" --namespace "$RELEASE_NS" "$@" 2>&1)"; then
+    pass "helm lint $label"
+  else
+    fail "helm lint $label"
+    printf '%s\n' "$out" | sed 's/^/        /'
+  fi
+}
+lint "defaults"
+for f in "$CHART"/ci/*.yaml; do
+  lint "-f $f" -f "$f"
+done
+
+# ------------------------------------------------------------------ 4 + 5. render, kubeconform, RBAC
+section "helm template | kubeconform -strict; rendered RBAC; core config contract"
+RENDERS=()
+render_and_validate() { # label file helm-args...
+  local label="$1" file="$2"
+  shift 2
+  if render "$file" "$@"; then
+    pass "helm template $label"
+    RENDERS+=("$file")
+  else
+    fail "helm template $label"
+    sed 's/^/        /' "$file.err"
+    return 0
+  fi
+  local kv
+  for kv in $KUBE_VERSIONS; do
+    kubeconform_run "$label" "$kv" "$file"
+  done
+}
+render_and_validate "defaults" "$TMP/defaults.yaml" --include-crds
+i=0
+for f in "$CHART"/ci/*.yaml; do
+  i=$((i + 1))
+  render_and_validate "-f $f" "$TMP/ci-$i.yaml" --include-crds -f "$f"
+done
+# Variants that switch templates on or off.
+render_and_validate "API-only (agent and canary disabled)" "$TMP/api-only.yaml" \
+  --set agent.enabled=false --set canary.enabled=false
+render_and_validate "agent without otelcol, canary disabled" "$TMP/agent-only.yaml" \
+  --set agent.otelcol.enabled=false --set canary.enabled=false
+render_and_validate "core.hostNetwork=true" "$TMP/core-hostnet.yaml" --set core.hostNetwork=true
+render_and_validate "dryRun with ValidatingAdmissionPolicy served" "$TMP/dryrun.yaml" \
+  --set remediation.validation.dryRun=true --api-versions "$VAP_API"
+render_and_validate "ingress with token auth, pull-request mode, postgres, pull secrets" "$TMP/full.yaml" \
+  --set dashboard.ingress.enabled=true --set dashboard.auth.mode=token --set dashboard.auth.tokenSecret=kubepulse-dashboard \
+  --set remediation.mode=pull-request --set remediation.gitops.repo=example/gitops --set remediation.gitops.tokenSecret=kubepulse-git \
+  --set core.storage.type=postgres --set core.storage.postgres.dsnSecret=kubepulse-pg \
+  --set-json 'global.imagePullSecrets=["regcred",{"name":"other"}]'
+
+native_renders=()
+for r in "${RENDERS[@]}"; do native_renders+=("$(native "$r")"); done
+py_check "rendered RBAC in ${#RENDERS[@]} renders: no secrets, no wildcards, no escalation, no built-in roles" \
+  hack/chart_checks.py rbac "${native_renders[@]}"
+py_check "core config contract: kubepulse-core-config/config.yaml equals the values tree" \
+  hack/chart_checks.py config-contract "$(native "$TMP/defaults.yaml")" "$CHART/values.yaml"
+
+expect_absent() { # label file regex
+  if grep -Eq -- "$3" "$2"; then fail "$1"; else pass "$1"; fi
+}
+expect_present() { # label file regex
+  if grep -Eq -- "$3" "$2"; then pass "$1"; else fail "$1"; fi
+}
+expect_absent "API-only render has no kubepulse-agent namespace" "$TMP/api-only.yaml" '^  name: kubepulse-agent$'
+expect_absent "API-only render has no PriorityClass" "$TMP/api-only.yaml" '^kind: PriorityClass$'
+expect_absent "agent without otelcol gets no nodes/stats" "$TMP/agent-only.yaml" 'nodes/stats'
+expect_absent "agent without canary gets no pod access" "$TMP/agent-only.yaml" '"pods"'
+expect_present "core.hostNetwork=true sets kubepulse-system enforce to privileged" "$TMP/core-hostnet.yaml" \
+  'pod-security.kubernetes.io/enforce: privileged'
+expect_present "defaults: kubepulse-system enforces restricted" "$TMP/defaults.yaml" \
+  'pod-security.kubernetes.io/enforce: restricted'
+expect_present "imagePullSecrets accept strings and {name} objects" "$TMP/full.yaml" '- name: other'
+
+# ------------------------------------------------------------------ 6. render guards
+section "render guards: each one fails as intended"
+expect_render_failure() { # label expected-message-substring helm-args...
+  local label="$1" want="$2"
+  shift 2
+  if render "$TMP/guard.yaml" "$@"; then
+    fail "$label: rendered, expected failure"
+  elif grep -qF -- "$want" "$TMP/guard.yaml.err"; then
+    pass "$label"
+  else
+    fail "$label: failed for another reason"
+    sed 's/^/        /' "$TMP/guard.yaml.err"
+  fi
+}
+expect_render_failure "ingress with auth mode none" \
+  "kubepulse: dashboard.ingress.enabled=true requires dashboard.auth.mode token or oidc" \
+  --set dashboard.ingress.enabled=true
+expect_render_failure "dryRun without ValidatingAdmissionPolicy" \
+  "kubepulse: remediation.validation.dryRun=true needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy" \
+  --set remediation.validation.dryRun=true
+expect_render_failure "dryRun with only the v1beta1 policy API" \
+  "kubepulse: remediation.validation.dryRun=true needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy" \
+  --set remediation.validation.dryRun=true --api-versions admissionregistration.k8s.io/v1beta1/ValidatingAdmissionPolicy
+expect_render_failure "pull-request mode without repo and tokenSecret" \
+  "kubepulse: remediation.mode=pull-request requires remediation.gitops.repo and remediation.gitops.tokenSecret" \
+  --set remediation.mode=pull-request
+expect_render_failure "pull-request mode without tokenSecret" \
+  "kubepulse: remediation.mode=pull-request requires" \
+  --set remediation.mode=pull-request --set remediation.gitops.repo=example/gitops
+expect_render_failure "pull-request mode without repo" \
+  "kubepulse: remediation.mode=pull-request requires" \
+  --set remediation.mode=pull-request --set remediation.gitops.tokenSecret=kubepulse-git
+expect_render_failure "existing-prometheus without prometheusUrl" \
+  "kubepulse: collection.mode=existing-prometheus requires collection.prometheusUrl" \
+  --set collection.mode=existing-prometheus
+expect_render_failure "release namespace kubepulse-system (chart-managed)" \
+  'kubepulse: release namespace "kubepulse-system" is managed by the chart' \
+  --namespace kubepulse-system
+expect_render_failure "release namespace kubepulse-agent (chart-managed)" \
+  'kubepulse: release namespace "kubepulse-agent" is managed by the chart' \
+  --namespace kubepulse-agent
+
+# ------------------------------------------------------------------ 7. values schema
+section "values.schema.json rejects unknown keys and bad values"
+SCHEMA_MSG="values don't meet the specifications of the schema"
+expect_render_failure "unknown top-level key" "$SCHEMA_MSG" --set bogus=true
+expect_render_failure "unknown nested key (agent.probes.dns.bogus)" "$SCHEMA_MSG" --set agent.probes.dns.bogus=1
+expect_render_failure "unknown key in a list item (detectors[0].bogus)" "$SCHEMA_MSG" \
+  --set-json 'intelligence.runtime.detectors=[{"name":"rules","bogus":1}]'
+expect_render_failure "wrong type (agent.heartbeatSeconds=fast)" "$SCHEMA_MSG" --set agent.heartbeatSeconds=fast
+expect_render_failure "unknown enum value (collection.mode=pushgateway)" "$SCHEMA_MSG" --set collection.mode=pushgateway
+expect_render_failure "bad targetVersion pattern (v1.35)" "$SCHEMA_MSG" --set intelligence.preChange.targetVersion=v1.35
+expect_render_failure "core.watch.excludeResources without secrets" "$SCHEMA_MSG" \
+  --set-json 'core.watch.excludeResources=["events"]'
+expect_render_failure "otelcol queueDir outside /var/lib/kubepulse" "$SCHEMA_MSG" --set agent.otelcol.queueDir=/tmp/queue
+expect_render_failure "auth mode token without tokenSecret" "$SCHEMA_MSG" --set dashboard.auth.mode=token
+expect_render_failure "postgres without dsnSecret" "$SCHEMA_MSG" --set core.storage.type=postgres
+if render "$TMP/ok.yaml" --set intelligence.preChange.targetVersion=1.35; then
+  pass "valid targetVersion 1.35 accepted"
+else
+  fail "valid targetVersion 1.35 rejected"
+  sed 's/^/        /' "$TMP/ok.yaml.err"
+fi
+
+# ------------------------------------------------------------------ 8. CR and CRD fixtures
+section "custom resources and CRDs against the generated schemas"
+kubeconform_run "valid custom resources (tests/crs/valid)" "1.37.0" "$CHART"/tests/crs/valid/*.yaml
+for f in "$CHART"/tests/crs/invalid/*.yaml "$CHART"/tests/crds/invalid/*.yaml; do
+  if out="$("$KUBECONFORM" -strict -output text -cache .cache/kubeconform -kubernetes-version 1.37.0 \
+    -schema-location "$DEFAULT_LOCATION" -schema-location "$CRD_LOCATION" "$f" 2>&1)"; then
+    fail "$f: accepted, expected rejection"
+  elif printf '%s\n' "$out" | grep -q ' is invalid: '; then
+    pass "rejected: ${f#"$CHART"/tests/}"
+  else
+    fail "$f: failed for another reason"
+    printf '%s\n' "$out" | sed 's/^/        /'
+  fi
+done
+
+# ------------------------------------------------------------------ summary
+printf '\ncheck-chart: %d passed, %d failed\n' "$passes" "$failures"
+[ "$failures" -eq 0 ]

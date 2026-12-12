@@ -1,0 +1,7 @@
+# targetVersion must match ^1\.[0-9]{1,2}$ ("v1.24" is rejected).
+apiVersion: kubepulse.example.io/v1alpha1
+kind: UpgradeAssessment
+metadata:
+  name: bad-target
+spec:
+  targetVersion: v1.24

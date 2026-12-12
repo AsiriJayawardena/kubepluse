@@ -46,6 +46,12 @@ The otelcol exporter must use `sending_queue` with persistent storage (the `file
   - IP literals only, at most 5,000, and the list is replaced atomically.
   - Accepted only from its own node's host IP (`status.hostIP` through the downward API). Check this on every CNI in the matrix. Where a CNI rewrites the source address, set `canary.peersTokenSecret`: the canary then requires that bearer token instead, and the Secret is mounted into both pods.
   - Until the first PUT, the canary uses the headless Service when `canary.headlessService` is set, and otherwise probes nothing.
+  - **`PUT /peers` contract** (implemented in Phase 0, `agent/internal/canary`):
+    - Body: `Content-Type: application/json` only. Unknown fields and trailing data are rejected, and the body is capped at 512 KiB.
+    - Peers: IP literals only. Unspecified, loopback and multicast addresses, and IPv6 addresses with a zone, are rejected. The list is deduplicated and sorted, then swapped in atomically.
+    - With no token configured, the TCP source must equal `HOST_IP`; `X-Forwarded-For` is ignored.
+    - With `canary.peersTokenSecret` set, `Authorization: Bearer <token>` is required **instead of** the source check. The comparison is constant-time. Tokens have at least 16 visible ASCII characters.
+    - Responses: `204` accepted; `401` missing or wrong token; `403` wrong source address; `415` not JSON; `400` invalid content; `413` body too large. Error bodies never echo request content.
 - Every `crossNode.intervalSeconds`, it probes every peer, runs a DNS lookup of `dns.names`, and fetches `/large` from one random peer.
 - It exposes the results on `/metrics` on its pod IP. Only the **local** agent scrapes it, through the node-local veth, which keeps working when cross-node routes are gone.
 
@@ -64,6 +70,28 @@ The agent also probes **remote canary pod IPs from the host network**. That test
 | `kubepulse_agent_heartbeat_failures_total` | counter | `node` |
 | `kubepulse_agent_dropped_log_lines_total` | counter | `node`, `reason` (`rate_cap`, `parse_error`) |
 | `kubepulse_agent_build_info` | gauge | `version`, `commit` |
+| `kubepulse_canary_build_info` | gauge | `version`, `commit` |
+| `kubepulse_canary_peers` | gauge | none (number of peers in the current list) |
+| `kubepulse_canary_peer_updates_total` | counter | `result` (`accepted`, `unauthorized`, `forbidden`, `invalid`) |
+
+## Process configuration (flags and environment)
+
+Flags win over environment variables, which win over defaults. An invalid configuration exits with code 2 and lists every error. The chart sets these variables, and `NODE_NAME`, `POD_NAMESPACE` and `HOST_IP` come from the downward API.
+
+| Binary | Variable | Default | Bounds |
+|---|---|---|---|
+| agent | `NODE_NAME` | required | at most 237 characters, so `kubepulse-agent-<node>` fits a 253-character name |
+| agent | `POD_NAMESPACE` | `kubepulse-agent` | |
+| agent | `KUBEPULSE_HEARTBEAT_SECONDS` | 10 (`agent.heartbeatSeconds`) | 1–300 |
+| agent | `KUBEPULSE_REPORT_SECONDS` | 60 (`agent.reportSeconds`) | 10–3600, and at least the heartbeat |
+| agent | `KUBEPULSE_METRICS_ADDR` | `127.0.0.1:9469` | |
+| canary | `KUBEPULSE_CANARY_PORT` | 8080 (`canary.port`) | |
+| canary | `KUBEPULSE_LARGE_PAYLOAD_BYTES` | 65536 (`agent.probes.largePayload.bytes`) | 1 B – 1 MiB |
+| canary | `HOST_IP` | from `status.hostIP` | required unless a token file is set |
+| canary | `KUBEPULSE_PEERS_TOKEN_FILE` | unset | the Secret from `canary.peersTokenSecret`, mounted as a file |
+| both | `KUBEPULSE_LOG_LEVEL` | `info` | |
+
+The agent listens on `127.0.0.1` on the host network, so its kubelet probes need `httpGet.host: 127.0.0.1`.
 
 Template text is exported separately and redacted: core fetches it through the `NodeReport` status, which carries at most 50 new templates per period. Raw log lines never leave the node.
 

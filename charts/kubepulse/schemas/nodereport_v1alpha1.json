@@ -1,0 +1,186 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "Agent health summary, upgrade window and probe results for one node, published by the KubePulse agent on that node. The object name equals the node name. The heartbeat is a separate Lease (kubepulse-agent-<node> in namespace kubepulse-agent).",
+  "properties": {
+    "apiVersion": {
+      "enum": [
+        "kubepulse.example.io/v1alpha1"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "NodeReport"
+      ],
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "status": {
+      "additionalProperties": false,
+      "properties": {
+        "agentVersion": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "lastTransitionTime": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "message": {
+                "maxLength": 32768,
+                "type": "string"
+              },
+              "observedGeneration": {
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "True",
+                  "False",
+                  "Unknown"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "maxLength": 316,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "status"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "dataChannel": {
+          "additionalProperties": false,
+          "properties": {
+            "droppedTotal": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lastSuccess": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "queueBytes": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "logTemplates": {
+          "additionalProperties": false,
+          "properties": {
+            "errorRate5m": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "newTemplates5m": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "probes": {
+          "additionalProperties": false,
+          "description": "Success ratios in [0, 1]; null when a probe is disabled or has no data.",
+          "properties": {
+            "apiServerLatencyMs": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "crossNodeSuccess": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "dnsSuccess": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "largePayloadSuccess": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "reportedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "upgradeWindow": {
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "type": "boolean"
+            },
+            "reasons": {
+              "description": "For example cordoned or kubelet-version-changed.",
+              "items": {
+                "maxLength": 63,
+                "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            "since": {
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "NodeReport (kubepulse.example.io/v1alpha1)",
+  "type": "object"
+}

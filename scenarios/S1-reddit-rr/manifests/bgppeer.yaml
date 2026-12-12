@@ -1,0 +1,12 @@
+# S1 route-reflector peering (docs/specs/scenarios.md, S1 setup step 3). Applied with
+# calicoctl (projectcalico.org/v3); stored by the Kubernetes datastore as
+# crd.projectcalico.org/v1 BGPPeer, which is what snapshots and findings reference.
+# Every node peers with the nodes that carry the legacy kubeadm label; with the mesh off,
+# those nodes (the control plane, routeReflectorClusterID 244.0.0.1) are the only route source.
+apiVersion: projectcalico.org/v3
+kind: BGPPeer
+metadata:
+  name: peer-with-route-reflectors
+spec:
+  nodeSelector: all()
+  peerSelector: has(node-role.kubernetes.io/master)
