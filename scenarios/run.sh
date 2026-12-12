@@ -300,7 +300,9 @@ elif cli="$(find_cli)"; then
   run_cli analyze --snapshot "$RUN_DIR/snapshot-pre" --target "$TARGET_VERSION" --format json \
     >"$RUN_DIR/findings.json.tmp" 2>"$RUN_DIR/logs/analyze.log"
   arc=$?
-  if [ "$arc" -eq 0 ] && kp_py "$KP_JSON_PY" check-json "$RUN_DIR/findings.json.tmp" --require findings 2>>"$RUN_DIR/logs/analyze.log"; then
+  # analyze exits 0 (nothing high or above) or 3 (a high or critical finding); both are successful runs.
+  if { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } &&
+    kp_py "$KP_JSON_PY" check-json "$RUN_DIR/findings.json.tmp" --require findings 2>>"$RUN_DIR/logs/analyze.log"; then
     mv -f "$RUN_DIR/findings.json.tmp" "$RUN_DIR/findings.json"
     nfind="$(kp_py "$KP_JSON_PY" get "$RUN_DIR/findings.json" findings | kp_py -c 'import json,sys; print(len(json.load(sys.stdin)))' | tr -d '\r')"
     emit_event "$EVENTS" analyze_done "findings:=${nfind:-null}"
@@ -311,7 +313,7 @@ elif cli="$(find_cli)"; then
     rm -f "$RUN_DIR/findings.json.tmp"
     emit_event "$EVENTS" analyze_failed "exit_code:=$arc" "log=logs/analyze.log"
     PRECHANGE="{\"status\":\"analyze_failed\",\"exit_code\":$arc}"
-    log "kubepulse analyze exited $arc (Phase 0: the CLI is a stub); recorded analyze_failed and continuing"
+    log "kubepulse analyze exited $arc (see logs/analyze.log); recorded analyze_failed and continuing"
   fi
 else
   emit_event "$EVENTS" analyze_failed "reason=cli_not_found"

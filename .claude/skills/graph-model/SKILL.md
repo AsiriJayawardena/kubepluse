@@ -86,8 +86,10 @@ Every adapter ships positive and negative fixtures.
 
 ```
 kubepulse analyze --snapshot DIR | --from-manifests DIR [--nodes-from DIR] --target 1.NN
-                 [--kb kb/] [--include-readiness] [--out findings.json] [--format json|md]
-kubepulse diff A B [--format json|md]
+                 [--current 1.NN] [--kb kb/] [--schema FILE] [--include-readiness]
+                 [--out findings.json] [--format json|md]
+kubepulse diff A B [--format json|md] [--include-status]
+kubepulse kb validate DIR [--schema FILE] [--output text|json]   # 0 ok, 1 problems, 2 usage
 kubepulse snapshot --context CTX --out DIR [--include-helm-releases]
 ```
 

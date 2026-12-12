@@ -68,6 +68,8 @@ The managedFields and last-applied reductions keep the API versions that clients
  "changed": [{"key": "crd.projectcalico.org/BGPPeer//peer-with-route-reflectors", "patch": [{"op": "replace", "path": "/spec/peerSelector", "value": "…"}]}]}
 ```
 
+By default the diff ignores `status`, `metadata.resourceVersion` and `metadata.managedFields`; `--include-status` keeps `status`.
+
 The object key is `group/kind/namespace/name`, with an empty group for core objects and an empty namespace for cluster-scoped ones. The API version is not part of the key, so one object read at two versions of the same group collides on purpose and is stored once.
 
 Objects in different groups never collide. In particular the Calico API server's `projectcalico.org/v3` view and the `crd.projectcalico.org/v1` CRD objects behind it get different keys, so a snapshot taken with the Calico API server installed can hold both. **Decision (2026-12-12, Phase 1):** producers keep collecting both views. The analyzer's Calico adapter de-duplicates by (kind, namespace, name) and keeps the `crd.projectcalico.org` object when both are present; findings name that object.
@@ -142,6 +144,19 @@ A fixture is a directory with:
 | `pdb_blocks_drain` | A PDB allows zero disruptions for pods running on nodes that the upgrade will drain | `ignore_namespaces?` |
 | `webhook_blocks_on_failure` | A webhook with `failurePolicy: Fail` intercepts pod or core-resource operations in the at-risk namespaces, and its backend has fewer ready endpoints than `min_ready_backends`, or all of them on one node | `min_ready_backends` (default 2), `namespaces_at_risk` (default `[kube-system]`) |
 | `manual` | Never fires. The note is real but not machine-checkable; counted in coverage | `{}` |
+
+Node-selecting params (`nodes_losing_label`, `nodes_gaining_taint`) use the Kubernetes label-selector **string** syntax (`a=b`, `a in (x,y)`, `a`, `!a`, comma for AND). The schema requires a non-empty string, so "every node" is written as `kubernetes.io/hostname`.
+
+Dot paths: segments separated by `.`; `[]` iterates a list; a segment holding dots or slashes is quoted in brackets, as in `metadata.annotations["seccomp.security.alpha.kubernetes.io/pod"]`. In `config_value`, `data.<key>|yaml.<path>` takes everything between `data.` and `|` as the ConfigMap key, so keys such as `config.conf` work.
+
+**Open (slice 2):**
+- one `path` cannot reach the pod spec across Pod, Deployment, CronJob and others; a `pod_spec` path mode is proposed
+- `nodes_gaining_taint` cannot test for an existing taint
+- predicates need explicit boolean and string typing
+- §3.1's component enum lacks `kube-controller-manager` and `kube-scheduler` (entries use `kubernetes` for now)
+- the fixture form cannot carry manifests or Helm releases, so the 1.25 Event and EndpointSlice removals are withheld
+- `manual` entries are forced to carry fixtures
+- which object a `flag_removed` finding names
 
 Predicate operators: `eq`, `ne`, `in`, `not_in`, `semver_lt`, `semver_lte`, `semver_gt`, `semver_gte`, `regex`. With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containerd, version: 1.7.24}`, and `runtime` filters by name.
 
@@ -275,9 +290,15 @@ findings:                      # [] for negative fixtures
 ```
 
 - `id` is the first 16 hex characters of sha256(kb_id + object key + field), so it is stable across runs.
-- `findings.json` wraps findings as `{format, generated_at, snapshot, current_version, target_version, kb_version, findings[], errors[]}`.
-- Errors look like `{object, error: unparsed_selector | unknown_adapter | missing_facts, detail}`. They are never dropped silently.
+- `findings.json` wraps findings as `{format: "kubepulse-finding/v1", generated_at, snapshot: {id, source, server_version, collected_at}, current_version, target_version, kb_version, findings[], errors[], skipped_kinds, coverage}`.
+  - `skipped_kinds`: `{check kind: [kb ids]}` for applicable entries whose kind the analyzer does not evaluate yet. Never silent.
+  - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[]}`.
+  - `generated_at` honours `SOURCE_DATE_EPOCH`, for reproducible output.
+- `kb_version` is the content of `kb/VERSION`, written when `kb-vN` is tagged. Without that file it is `unversioned+<first 12 hex of sha256 over the entry files>`.
+- `confidence` is a per-check constant (no learned scores): `selector_depends_on_label` 0.95; `toleration_missing_for_taint` 0.9; `api_removed` 0.95 when the object, a manifest or a Helm release uses the removed version directly, 0.8 when only managedFields or last-applied show it; `field_removed` 0.9; `default_changed` 0.7. Slice-2 kinds add theirs here.
+- Errors look like `{object, error: unparsed_selector | unknown_adapter | missing_facts, field?, kb_id?, detail}`. They are never dropped silently.
 - Sort findings by severity (descending), then `kb_id`, then object key.
+- Objects owned by a controller that is also in the snapshot are reported once, through the controller.
 
 ## 5. Runtime formats
 
