@@ -2,7 +2,9 @@
 
 Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the design's order, and each one ships a standalone result. The durations are the design's rough estimates.
 
-**Active phase:** `ACTIVE: Phase 0` (started 2026-12-12).
+**Active phase:** `ACTIVE: Phase 1` (started 2026-12-12).
+
+**Phase 0: complete (2026-12-12).** S1 fault and control runs passed on kind (`results/scenarios/S1-reddit-rr/20261212T123448Z-fault`, `…/20261212T124808Z-control`, git `f628fe9`); CI green on `f628fe9`; first kind snapshot `results/snapshots/kubepulse-calico-rr-v1-23-20261212T123341Z`; 15 verified related-work entries; 71 guard tests pass. Open from Phase 0: the S1 fault-equivalence check on Tier 2 VMs (scheduled in Phase 1).
 
 ## Phase 0: Foundations (2–3 weeks)
 
