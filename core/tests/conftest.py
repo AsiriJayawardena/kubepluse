@@ -439,12 +439,20 @@ def workload(
     if owner is not None:
         api_version, owner_kind, owner_name = owner
         obj["metadata"]["ownerReferences"] = [
-            {"apiVersion": api_version, "kind": owner_kind, "name": owner_name, "controller": True, "uid": "u"}
+            {
+                "apiVersion": api_version,
+                "kind": owner_kind,
+                "name": owner_name,
+                "controller": True,
+                "uid": "u",
+            }
         ]
     return obj
 
 
-def bgppeer(name: str, peer_selector: str | None, *, group: str = "crd.projectcalico.org/v1") -> dict[str, Any]:
+def bgppeer(
+    name: str, peer_selector: str | None, *, group: str = "crd.projectcalico.org/v1"
+) -> dict[str, Any]:
     spec: dict[str, Any] = {"nodeSelector": "all()"}
     if peer_selector is not None:
         spec["peerSelector"] = peer_selector

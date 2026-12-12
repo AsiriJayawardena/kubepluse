@@ -1,0 +1,72 @@
+{
+  "format": "kubepulse-finding/v1",
+  "generated_at": "1970-01-01T00:00:00Z",
+  "snapshot": {
+    "id": "bd0fbdabb2c88015",
+    "source": "fixture",
+    "server_version": "v1.23.17",
+    "collected_at": null
+  },
+  "current_version": "1.23",
+  "target_version": "1.24",
+  "kb_version": "kb-test-local",
+  "findings": [
+    {
+      "id": "f_6022f649b35e7ade",
+      "kb_id": "k8s-1.24-kubeadm-master-label-removed",
+      "phase": "pre-change",
+      "category": "label_removed",
+      "severity": "critical",
+      "confidence": 0.95,
+      "object": {
+        "apiVersion": "crd.projectcalico.org/v1",
+        "kind": "BGPPeer",
+        "namespace": null,
+        "name": "peer-with-route-reflectors"
+      },
+      "field": "spec.peerSelector",
+      "evidence": {
+        "selector": "has(node-role.kubernetes.io/master)",
+        "selector_language": "calico",
+        "label_key": "node-role.kubernetes.io/master",
+        "nodes_losing_label": [
+          "cp-1"
+        ],
+        "before": [
+          "cp-1"
+        ],
+        "after": [],
+        "nodes_lost": [
+          "cp-1"
+        ],
+        "nodes_gained": [],
+        "adapter": "calico-bgppeer",
+        "criticality": "network-control-plane",
+        "detail": "selection becomes empty"
+      },
+      "message": "BGPPeer/peer-with-route-reflectors selects nodes by node-role.kubernetes.io/master, which kubeadm 1.24 removes: selection becomes empty.",
+      "remediation_hint": "Select control-plane nodes by node-role.kubernetes.io/control-plane (or accept both labels) before upgrading.",
+      "sources": [
+        "https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.24.md"
+      ],
+      "snapshot_id": "bd0fbdabb2c88015",
+      "current_version": "1.23",
+      "target_version": "1.24",
+      "kb_version": "kb-test-local",
+      "created_at": "1970-01-01T00:00:00Z"
+    }
+  ],
+  "errors": [],
+  "skipped_kinds": {},
+  "coverage": {
+    "applicable_entries": 1,
+    "evaluated_entries": 1,
+    "fired_entries": 1,
+    "manual_entries": 0,
+    "skipped_entries": 0,
+    "fired": [
+      "k8s-1.24-kubeadm-master-label-removed"
+    ],
+    "manual": []
+  }
+}

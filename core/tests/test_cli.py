@@ -74,13 +74,9 @@ def test_snapshot_validate_missing_dir(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("argv", "phase"),
     [
-        (["analyze", "--snapshot", "x", "--target", "1.24"], 1),
-        (["analyze"], 1),
-        (["diff", "a", "b", "--format", "md"], 1),
-        (["kb", "validate"], 1),
         (["serve", "--context", "kind-kubepulse-default"], 2),
         (["remediate", "--finding", "f_1"], 3),
-        (["analyze", "--help"], 1),
+        (["remediate", "--help"], 3),
     ],
 )
 def test_stubs_exit_2_with_phase(argv: list[str], phase: int, capsys: pytest.CaptureFixture[str]) -> None:
@@ -89,7 +85,18 @@ def test_stubs_exit_2_with_phase(argv: list[str], phase: int, capsys: pytest.Cap
 
 
 @pytest.mark.parametrize(
-    "argv", [[], ["bogus"], ["version", "--extra"], ["snapshot"], ["snapshot", "validate"]]
+    "argv",
+    [
+        [],
+        ["bogus"],
+        ["version", "--extra"],
+        ["snapshot"],
+        ["snapshot", "validate"],
+        ["analyze"],
+        ["kb"],
+        ["kb", "validate"],
+        ["diff", "a"],
+    ],
 )
 def test_usage_errors_exit_2(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as excinfo:

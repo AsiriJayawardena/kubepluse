@@ -1,8 +1,0 @@
-findings:
-- kb_id: k8s-1.25-kube-apiserver-event-events-v1beta1-removed
-  object:
-    apiVersion: events.k8s.io/v1
-    kind: Event
-    namespace: shop
-    name: web.17a2b3c4d5e6f708
-  min_severity: medium

@@ -19,7 +19,7 @@ check:
       operator: eq
       value: 'false'
 message: '{object} sets featureGates.UnversionedKubeletConfigMap to {value}. kubeadm {version} locks this gate to true and uses only kube-system/kubelet-config, so the legacy kube-system/kubelet-config-x.yy ConfigMap must be copied before the upgrade.'
-remediation_hint: Before upgrading to 1.25, copy kube-system/kubelet-config-x.yy (x.yy is the current control-plane version) to kube-system/kubelet-config, as the 1.25 release note instructs, then remove the gate from the ClusterConfiguration.
+remediation_hint: Before upgrading to 1.25, copy kube-system/kubelet-config-x.yy (x.yy is the current control-plane version) to kube-system/kubelet-config, as the 1.25 release note instructs.
 sources:
 - url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
   kind: changelog

@@ -32,7 +32,9 @@ T = "2026-12-12T00:00:00Z"
 
 def label_entry(severity: str = "high", **params: Any) -> KBEntry:
     base = {"label_key": MASTER, "nodes_losing_label": MASTER}
-    return make_entry("k8s-1.24-test-master-label", "selector_depends_on_label", {**base, **params}, severity=severity)
+    return make_entry(
+        "k8s-1.24-test-master-label", "selector_depends_on_label", {**base, **params}, severity=severity
+    )
 
 
 def taint_entry(severity: str = "medium", effect: str = "NoSchedule", **params: Any) -> KBEntry:
@@ -105,7 +107,9 @@ class TestSelectorDependsOnLabel:
         affinity = {
             "nodeAffinity": {
                 "requiredDuringSchedulingIgnoredDuringExecution": {
-                    "nodeSelectorTerms": [{"matchExpressions": [{"key": MASTER, "operator": "NotIn", "values": [""]}]}]
+                    "nodeSelectorTerms": [
+                        {"matchExpressions": [{"key": MASTER, "operator": "NotIn", "values": [""]}]}
+                    ]
                 }
             }
         }
@@ -174,7 +178,9 @@ class TestSelectorDependsOnLabel:
     def test_unparsed_selector_is_an_error_not_silence(self) -> None:
         result = run([cp_node(), bgppeer("rr", "has(master")], label_entry()).to_dict()
         assert result["findings"] == []
-        assert [(e["error"], e["field"]) for e in result["errors"]] == [("unparsed_selector", "spec.peerSelector")]
+        assert [(e["error"], e["field"]) for e in result["errors"]] == [
+            ("unparsed_selector", "spec.peerSelector")
+        ]
         assert result["errors"][0]["object"]["name"] == "rr"
 
     def test_no_nodes_lose_the_label(self) -> None:
@@ -188,7 +194,9 @@ class TestSelectorDependsOnLabel:
             "spec": {"nodeSelector": {"matchLabels": {MASTER: ""}}},
         }
         errors = run([cp_node(), cilium], label_entry()).to_dict()["errors"]
-        assert [(e["error"], e["object"]["kind"]) for e in errors] == [("unknown_adapter", "CiliumBGPPeeringPolicy")]
+        assert [(e["error"], e["object"]["kind"]) for e in errors] == [
+            ("unknown_adapter", "CiliumBGPPeeringPolicy")
+        ]
 
 
 # ======================================================================= toleration_missing_for_taint
@@ -254,11 +262,19 @@ class TestTolerationMissingForTaint:
                 "nodes_gaining_taint": "kubernetes.io/hostname",
             },
         )
-        objects = [k8s_node("worker-1"), workload("DaemonSet", "host", {"hostNetwork": True}), workload("DaemonSet", "pod", {})]
+        objects = [
+            k8s_node("worker-1"),
+            workload("DaemonSet", "host", {"hostNetwork": True}),
+            workload("DaemonSet", "pod", {}),
+        ]
         assert [f["object"]["name"] for f in findings(objects, entry)] == ["pod"]
 
     def test_workload_kinds_filter(self) -> None:
-        objects = [cp_node(taint_master=False), workload("DaemonSet", "ds", {}), workload("Deployment", "dep", {})]
+        objects = [
+            cp_node(taint_master=False),
+            workload("DaemonSet", "ds", {}),
+            workload("Deployment", "dep", {}),
+        ]
         out = findings(objects, taint_entry(workload_kinds=["DaemonSet"]))
         assert [f["object"]["kind"] for f in out] == ["DaemonSet"]
 
@@ -293,7 +309,9 @@ def ingress(api_version: str = "networking.k8s.io/v1", **metadata: Any) -> dict[
 
 
 def run_api(objects: list[dict[str, Any]], entry: KBEntry, **kwargs: Any) -> list[dict[str, Any]]:
-    doc = analyze(snapshot_of(objects, current="1.21"), [entry], target="1.22", generated_at=T, **kwargs).to_dict()
+    doc = analyze(
+        snapshot_of(objects, current="1.21"), [entry], target="1.22", generated_at=T, **kwargs
+    ).to_dict()
     result: list[dict[str, Any]] = doc["findings"]
     return result
 
@@ -308,7 +326,13 @@ class TestApiRemoved:
         assert out[0]["field"] is None
 
     def test_managed_fields(self) -> None:
-        mf = [{"manager": "kubectl-client-side-apply", "operation": "Update", "apiVersion": "extensions/v1beta1"}]
+        mf = [
+            {
+                "manager": "kubectl-client-side-apply",
+                "operation": "Update",
+                "apiVersion": "extensions/v1beta1",
+            }
+        ]
         out = run_api([ingress(managedFields=mf)], api_entry())
         assert out[0]["evidence"]["via"] == ["managedFields:kubectl-client-side-apply"]
         assert out[0]["object"]["apiVersion"] == "networking.k8s.io/v1"
@@ -331,8 +355,18 @@ class TestApiRemoved:
                 "namespace": "shop",
                 "chart": "web",
                 "manifests": [
-                    {"apiVersion": "extensions/v1beta1", "kind": "Ingress", "namespace": "shop", "name": "web"},
-                    {"apiVersion": "extensions/v1beta1", "kind": "Ingress", "namespace": "shop", "name": "old"},
+                    {
+                        "apiVersion": "extensions/v1beta1",
+                        "kind": "Ingress",
+                        "namespace": "shop",
+                        "name": "web",
+                    },
+                    {
+                        "apiVersion": "extensions/v1beta1",
+                        "kind": "Ingress",
+                        "namespace": "shop",
+                        "name": "old",
+                    },
                     {"apiVersion": "apps/v1", "kind": "Deployment", "namespace": "shop", "name": "web"},
                 ],
             }
@@ -350,7 +384,12 @@ class TestApiRemoved:
         assert run_api([ingress(managedFields=mf)], api_entry()) == []
 
     def test_core_group(self) -> None:
-        entry = make_entry("k8s-1.22-test-core", "api_removed", {"group": "", "version": "v1", "kind": "Thing"}, version="1.22")
+        entry = make_entry(
+            "k8s-1.22-test-core",
+            "api_removed",
+            {"group": "", "version": "v1", "kind": "Thing"},
+            version="1.22",
+        )
         obj = {"apiVersion": "v1", "kind": "Thing", "metadata": {"name": "t"}}
         assert len(run_api([obj], entry)) == 1
 
@@ -365,8 +404,14 @@ class TestFieldChecks:
             "field_removed",
             {"kinds": ["Deployment"], "path": "spec.template.spec.containers[].ports[].hostIP"},
         )
-        dep = workload("Deployment", "web", {"containers": [{"name": "a", "ports": [{"containerPort": 80, "hostIP": "1.2.3.4"}]}]})
-        safe = workload("Deployment", "safe", {"containers": [{"name": "a", "ports": [{"containerPort": 80}]}]})
+        dep = workload(
+            "Deployment",
+            "web",
+            {"containers": [{"name": "a", "ports": [{"containerPort": 80, "hostIP": "1.2.3.4"}]}]},
+        )
+        safe = workload(
+            "Deployment", "safe", {"containers": [{"name": "a", "ports": [{"containerPort": 80}]}]}
+        )
         out = findings([dep, safe], entry)
         assert len(out) == 1
         assert out[0]["object"]["name"] == "web"
@@ -384,7 +429,9 @@ class TestFieldChecks:
         )
         pod = workload("Pod", "p", {})
         pod["metadata"]["annotations"] = {key: "runtime/default"}
-        out = analyze(snapshot_of([pod], current="1.26"), [entry], target="1.27", generated_at=T).to_dict()["findings"]
+        out = analyze(snapshot_of([pod], current="1.26"), [entry], target="1.27", generated_at=T).to_dict()[
+            "findings"
+        ]
         assert out[0]["evidence"]["value"] == "runtime/default"
 
     def test_controller_listed_too_reports_only_controller(self) -> None:
@@ -401,10 +448,17 @@ class TestFieldChecks:
         assert [f["object"]["kind"] for f in findings(objects, entry)] == ["Deployment"]
 
     def test_kind_with_group(self) -> None:
-        entry = make_entry("k8s-1.24-test-group", "field_removed", {"kinds": ["apps/Deployment"], "path": "spec.paused"})
+        entry = make_entry(
+            "k8s-1.24-test-group", "field_removed", {"kinds": ["apps/Deployment"], "path": "spec.paused"}
+        )
         dep = workload("Deployment", "web", {})
         dep["spec"]["paused"] = True
-        other = {"apiVersion": "example.com/v1", "kind": "Deployment", "metadata": {"name": "x"}, "spec": {"paused": True}}
+        other = {
+            "apiVersion": "example.com/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "x"},
+            "spec": {"paused": True},
+        }
         assert [f["object"]["apiVersion"] for f in findings([dep, other], entry)] == ["apps/v1"]
 
     def test_default_changed_absent(self) -> None:
@@ -413,7 +467,12 @@ class TestFieldChecks:
             "default_changed",
             {"kinds": ["Service"], "path": "spec.ipFamilyPolicy", "fires_when": "absent"},
         )
-        relies = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "a", "namespace": "d"}, "spec": {}}
+        relies = {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": "a", "namespace": "d"},
+            "spec": {},
+        }
         explicit = {
             "apiVersion": "v1",
             "kind": "Service",
@@ -431,7 +490,12 @@ class TestFieldChecks:
             {"kinds": ["ConfigMap"], "path": "data.flag", "fires_when": "equals", "value": True},
         )
         objects = [
-            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": n, "namespace": "kube-system"}, "data": {"flag": v}}
+            {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {"name": n, "namespace": "kube-system"},
+                "data": {"flag": v},
+            }
             for n, v in (("kube-proxy", True), ("coredns", 1))
         ]
         assert [f["object"]["name"] for f in findings(objects, entry)] == ["kube-proxy"]
@@ -450,7 +514,9 @@ class TestCoverageAndFormat:
         assert result["coverage"]["evaluated_entries"] == 0
 
     def test_slice2_kinds_are_listed_not_silent(self) -> None:
-        flag = make_entry("k8s-1.24-test-flag", "flag_removed", {"component": "kubelet", "flag": "--network-plugin"})
+        flag = make_entry(
+            "k8s-1.24-test-flag", "flag_removed", {"component": "kubelet", "flag": "--network-plugin"}
+        )
         pdb = make_entry("readiness-test-pdb", "pdb_blocks_drain", {}, version=None, trigger="any_upgrade")
         result = run([cp_node()], flag, pdb).to_dict()
         assert result["skipped_kinds"] == {"flag_removed": ["k8s-1.24-test-flag"]}
@@ -462,7 +528,12 @@ class TestCoverageAndFormat:
         assert with_readiness["coverage"]["skipped_entries"] == 2
 
     def test_version_filtering(self) -> None:
-        later = make_entry("k8s-1.25-test", "selector_depends_on_label", {"label_key": MASTER, "nodes_losing_label": MASTER}, version="1.25")
+        later = make_entry(
+            "k8s-1.25-test",
+            "selector_depends_on_label",
+            {"label_key": MASTER, "nodes_losing_label": MASTER},
+            version="1.25",
+        )
         objects = [cp_node(), bgppeer("rr", f"has({MASTER})")]
         assert run(objects, later).applicable == []
         far = analyze(snapshot_of(objects), [later], target="1.26", generated_at=T)
@@ -471,10 +542,21 @@ class TestCoverageAndFormat:
     def test_finding_fields_and_id(self) -> None:
         doc = run([cp_node(), bgppeer("rr", f"has({MASTER})")], label_entry()).to_dict()
         f = doc["findings"][0]
-        expected = "f_" + hashlib.sha256(
-            ("k8s-1.24-test-master-label" + "crd.projectcalico.org/BGPPeer//rr" + "spec.peerSelector").encode()
-        ).hexdigest()[:16]
-        assert f["id"] == expected == finding_id("k8s-1.24-test-master-label", "crd.projectcalico.org/BGPPeer//rr", "spec.peerSelector")
+        expected = (
+            "f_"
+            + hashlib.sha256(
+                (
+                    "k8s-1.24-test-master-label" + "crd.projectcalico.org/BGPPeer//rr" + "spec.peerSelector"
+                ).encode()
+            ).hexdigest()[:16]
+        )
+        assert (
+            f["id"]
+            == expected
+            == finding_id(
+                "k8s-1.24-test-master-label", "crd.projectcalico.org/BGPPeer//rr", "spec.peerSelector"
+            )
+        )
         assert f["phase"] == "pre-change"
         assert f["category"] == "behavior_changed"
         assert f["sources"] == ["https://example.invalid/changelog"]
@@ -482,7 +564,16 @@ class TestCoverageAndFormat:
         assert f["current_version"] == "1.23"
         assert f["target_version"] == "1.24"
         assert f["message"] == "BGPPeer/rr: selection becomes empty"
-        assert set(doc) >= {"format", "generated_at", "snapshot", "current_version", "target_version", "kb_version", "findings", "errors"}
+        assert set(doc) >= {
+            "format",
+            "generated_at",
+            "snapshot",
+            "current_version",
+            "target_version",
+            "kb_version",
+            "findings",
+            "errors",
+        }
 
     def test_sorting(self) -> None:
         objects = [
@@ -500,7 +591,9 @@ class TestCoverageAndFormat:
         ]
 
     def test_message_placeholders(self) -> None:
-        assert render_message("{object} {unknown} {detail}", {"object": "A", "detail": "d"}) == "A {unknown} d"
+        assert (
+            render_message("{object} {unknown} {detail}", {"object": "A", "detail": "d"}) == "A {unknown} d"
+        )
         assert render_message("bad {", {}) == "bad {"
 
     def test_input_errors(self) -> None:
@@ -526,7 +619,9 @@ class TestCoverageAndFormat:
         ("critical", ["a"], ["a", "b"], "network-control-plane", "info"),
     ],
 )
-def test_selector_severity(entry: str, before: list[str], after: list[str], criticality: str, expected: str) -> None:
+def test_selector_severity(
+    entry: str, before: list[str], after: list[str], criticality: str, expected: str
+) -> None:
     assert selector_severity(entry, before, after, criticality) == expected
 
 
@@ -557,7 +652,12 @@ def test_determinism_same_input_same_hash() -> None:
         *WORKERS,
         bgppeer("rr", f"has({MASTER})"),
         workload("DaemonSet", "a", {"nodeSelector": {MASTER: ""}}),
-        workload("DaemonSet", "b", {"tolerations": [{"key": MASTER, "effect": "NoSchedule"}]}, namespace="kube-system"),
+        workload(
+            "DaemonSet",
+            "b",
+            {"tolerations": [{"key": MASTER, "effect": "NoSchedule"}]},
+            namespace="kube-system",
+        ),
         ingress("extensions/v1beta1"),
     ]
     entries = [label_entry(), taint_entry(), api_entry()]

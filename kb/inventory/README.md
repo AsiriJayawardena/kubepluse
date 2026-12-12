@@ -81,3 +81,5 @@ Quotes in entries were copied from these downloads and then machine-checked as v
    - A predicate `value` of `"false"` must match a YAML boolean.
    - `field_removed` takes one path, so inline pod volumes are not covered.
 5. **Finding object for `flag_removed`.** The fixtures expect the Node.
+6. **Event and EndpointSlice removals in 1.25 are withheld.** The fixture loader drops these kinds, as §1 requires, so a positive fixture cannot fire, and the fixture form has no way to carry `--from-manifests` input or `helm-releases`. Both rows are `partial` with no `kb_id`. To add the entries, the fixture form (§1) needs an optional manifests directory or `helm-releases.yaml`.
+7. **`kube-scheduler` and `kube-controller-manager` have no value in the §3.1 `component` enum**, so their entries use `kubernetes` and ids of the form `k8s-<minor>-kubernetes-kube-controller-manager-…`.

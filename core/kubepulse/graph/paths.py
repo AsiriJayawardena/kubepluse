@@ -21,7 +21,7 @@ class PathError(ValueError):
     """A malformed dot path."""
 
 
-_SEGMENT_RE: Final = re.compile(r"""\[\]|\[(?P<q>['"])(?P<qkey>.*?)(?P=q)\]|(?P<key>[^.\[\]'"]+)|\.""")
+_SEGMENT_RE: Final = re.compile(r"""\[\]|\[(?P<q>['"])(?P<qkey>.*?)(?P=q)\]|(?P<key>[^.\[\]'"\s]+)|\.""")
 
 # A parsed segment: ("key", name) or ("list", "").
 Segment = tuple[str, str]

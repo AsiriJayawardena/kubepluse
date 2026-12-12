@@ -35,4 +35,4 @@ review:
 fixtures:
   positive: fixtures/k8s-1.24-kubelet-dockershim-removed/positive
   negative: fixtures/k8s-1.24-kubelet-dockershim-removed/negative
-notes: 'partial: nodes that use Docker Engine through cri-dockerd also report a docker:// runtime and keep working, so this check can over-report; the docs say to check the runtime endpoint. A later node_facts variant could read the kubelet''s --container-runtime-endpoint. The dockershim-only kubelet flags removed in 1.24 have their own flag_removed entries.'
+notes: 'partial: the docs say a node whose runtime shows as Docker Engine might not be affected and that the runtime endpoint decides, so this check can over-report (for example, nodes using Docker Engine without dockershim). The CHANGELOG-1.24 Major Themes name cri-dockerd as the way to keep Docker Engine. A later node_facts variant could read the kubelet''s --container-runtime-endpoint. The dockershim-only kubelet flags removed in 1.24 have their own flag_removed entries.'
