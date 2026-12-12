@@ -1,0 +1,30 @@
+# Test-local entry for core/tests (S1 golden test). It is NOT the knowledge base: the real entry
+# lives in kb/ and is owned by kb-curator. Only the shape matters here.
+id: k8s-1.24-kubeadm-master-label-removed
+title: kubeadm removes the node-role.kubernetes.io/master label from control-plane nodes
+component: kubeadm
+change_type: label_removed
+applies:
+  version: "1.24"
+severity: high
+check:
+  kind: selector_depends_on_label
+  params:
+    label_key: node-role.kubernetes.io/master
+    nodes_losing_label: node-role.kubernetes.io/master
+    replacement_label_key: node-role.kubernetes.io/control-plane
+message: "{object} selects nodes by {label_key}, which kubeadm {version} removes: {detail}."
+remediation_hint: >-
+  Select control-plane nodes by node-role.kubernetes.io/control-plane (or accept both labels)
+  before upgrading.
+sources:
+  - url: https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.24.md
+    kind: changelog
+    quote: "For clusters that are being upgraded to 1.24 with `kubeadm upgrade apply`, the command will remove the label `node-role.kubernetes.io/master` from existing control plane nodes."
+    retrieved: 2026-12-12
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.24-kubeadm-master-label-removed/positive
+  negative: fixtures/k8s-1.24-kubeadm-master-label-removed/negative
+notes: Test-local copy used by core/tests only.

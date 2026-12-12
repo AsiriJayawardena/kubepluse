@@ -1,0 +1,6 @@
+description: >-
+  Nearest safe variant of the positive fixture: the route-reflector peerSelector accepts the old OR
+  the new control-plane label, so removing the master label changes nothing.
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"

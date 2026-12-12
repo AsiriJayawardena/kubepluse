@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import json
 from pathlib import Path
 from typing import Any
@@ -312,6 +313,153 @@ def sample_raw_objects() -> list[dict[str, Any]]:
         generic_list,
         typed_secret_list,
     ]
+
+
+# ---------------------------------------------------------------- analyzer helpers (Phase 1)
+
+SCHEMA_PATH = DATA_DIR / "kb-entry.schema.json"
+TEST_KB = DATA_DIR / "kb"
+S1_ID = "k8s-1.24-kubeadm-master-label-removed"
+S1_POSITIVE = TEST_KB / "fixtures" / S1_ID / "positive"
+S1_NEGATIVE = TEST_KB / "fixtures" / S1_ID / "negative"
+MASTER = "node-role.kubernetes.io/master"
+CONTROL_PLANE = "node-role.kubernetes.io/control-plane"
+
+
+def kb_entry_dict(
+    entry_id: str,
+    kind: str,
+    params: dict[str, Any],
+    *,
+    severity: str = "high",
+    version: str | None = "1.24",
+    trigger: str | None = None,
+    change_type: str = "behavior_changed",
+    component: str = "kubernetes",
+    message: str = "{object}: {detail}",
+) -> dict[str, Any]:
+    """A schema-valid KB entry mapping (fixtures paths point at the test-local S1 fixtures)."""
+    applies: dict[str, Any] = {}
+    if version is not None:
+        applies["version"] = version
+    if trigger is not None:
+        applies["trigger"] = trigger
+    return {
+        "id": entry_id,
+        "title": f"Test entry {entry_id}",
+        "component": component,
+        "change_type": change_type,
+        "applies": applies,
+        "severity": severity,
+        "check": {"kind": kind, "params": params},
+        "message": message,
+        "remediation_hint": "Test remediation hint.",
+        "sources": [
+            {
+                "url": "https://example.invalid/changelog",
+                "kind": "changelog",
+                "quote": "A quote of at least ten characters.",
+                "retrieved": "2026-12-12",
+            }
+        ],
+        "review": {"status": "draft"},
+        "fixtures": {
+            "positive": f"fixtures/{S1_ID}/positive",
+            "negative": f"fixtures/{S1_ID}/negative",
+        },
+    }
+
+
+@functools.cache
+def _validator() -> Any:
+    from kubepulse.kb.loader import load_schema
+
+    return load_schema(SCHEMA_PATH)
+
+
+def make_entry(entry_id: str, kind: str, params: dict[str, Any], **kwargs: Any) -> Any:
+    """A `KBEntry`, validated against the test copy of the schema first."""
+    from kubepulse.kb.model import KBEntry
+
+    raw = kb_entry_dict(entry_id, kind, params, **kwargs)
+    errors = [e.message for e in _validator().iter_errors(raw)]
+    assert not errors, errors
+    return KBEntry.from_dict(raw)
+
+
+def k8s_node(
+    name: str, labels: dict[str, str] | None = None, taints: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
+    obj: dict[str, Any] = {
+        "apiVersion": "v1",
+        "kind": "Node",
+        "metadata": {"name": name, "labels": {"kubernetes.io/hostname": name, **(labels or {})}},
+        "spec": {},
+    }
+    if taints:
+        obj["spec"]["taints"] = taints
+    return obj
+
+
+def cp_node(name: str = "cp-1", *, taint_master: bool = True) -> dict[str, Any]:
+    taints = [{"key": MASTER, "effect": "NoSchedule"}] if taint_master else None
+    return k8s_node(name, {MASTER: "", CONTROL_PLANE: ""}, taints)
+
+
+def workload(
+    kind: str,
+    name: str,
+    pod_spec: dict[str, Any],
+    *,
+    namespace: str = "default",
+    owner: tuple[str, str, str] | None = None,
+) -> dict[str, Any]:
+    """A workload object of `kind` with `pod_spec`; `owner` is (apiVersion, kind, name) of its controller."""
+    groups = {
+        "Pod": "v1",
+        "Deployment": "apps/v1",
+        "DaemonSet": "apps/v1",
+        "StatefulSet": "apps/v1",
+        "ReplicaSet": "apps/v1",
+        "Job": "batch/v1",
+        "CronJob": "batch/v1",
+    }
+    spec = {"containers": [{"name": "c", "image": "busybox:1.36"}], **pod_spec}
+    obj: dict[str, Any] = {
+        "apiVersion": groups[kind],
+        "kind": kind,
+        "metadata": {"name": name, "namespace": namespace},
+    }
+    if kind == "Pod":
+        obj["spec"] = spec
+    elif kind == "CronJob":
+        obj["spec"] = {"schedule": "* * * * *", "jobTemplate": {"spec": {"template": {"spec": spec}}}}
+    else:
+        obj["spec"] = {"template": {"spec": spec}}
+    if owner is not None:
+        api_version, owner_kind, owner_name = owner
+        obj["metadata"]["ownerReferences"] = [
+            {"apiVersion": api_version, "kind": owner_kind, "name": owner_name, "controller": True, "uid": "u"}
+        ]
+    return obj
+
+
+def bgppeer(name: str, peer_selector: str | None, *, group: str = "crd.projectcalico.org/v1") -> dict[str, Any]:
+    spec: dict[str, Any] = {"nodeSelector": "all()"}
+    if peer_selector is not None:
+        spec["peerSelector"] = peer_selector
+    return {"apiVersion": group, "kind": "BGPPeer", "metadata": {"name": name}, "spec": spec}
+
+
+def snapshot_of(objects: list[dict[str, Any]], *, current: str = "1.23") -> Any:
+    """An in-memory fixture-form snapshot of `objects` (reduced and sorted like a real one)."""
+    from kubepulse.snapshot.formats import FORMAT
+    from kubepulse.snapshot.model import Snapshot, SnapshotMeta
+    from kubepulse.snapshot.writer import build_payload
+
+    payload = build_payload(objects)
+    meta = SnapshotMeta(format=FORMAT, id=payload.id, source="fixture", current_version=current)
+    return Snapshot(meta=meta, objects=tuple(payload.objects), nodefacts=(), form="fixture")
 
 
 def assert_no_canaries(directory: Path) -> None:

@@ -1,0 +1,7 @@
+description: >-
+  S1-shaped cluster: one control plane labelled node-role.kubernetes.io/master, three workers,
+  Calico route reflectors chosen by peerSelector has(node-role.kubernetes.io/master). The Calico
+  API server view (projectcalico.org/v3) of the same BGPPeer is present too and must be de-duplicated.
+current_version: "1.23"
+target_version: "1.24"
+server_version: "v1.23.17"

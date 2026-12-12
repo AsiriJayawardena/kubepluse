@@ -36,10 +36,9 @@ def findings_markdown(doc: Mapping[str, Any]) -> str:
     if findings:
         lines += ["| Severity | KB entry | Object | Field | Detail |", "|---|---|---|---|---|"]
         for f in findings:
-            lines.append(
-                f"| {f['severity']} | `{f['kb_id']}` | {_cell(_object(f['object']))} | {_cell(f['field'] or '')} "
-                f"| {_cell(f['evidence'].get('detail', ''))} |"
-            )
+            obj, field = _cell(_object(f["object"])), _cell(f["field"] or "")
+            detail = _cell(f["evidence"].get("detail", ""))
+            lines.append(f"| {f['severity']} | `{f['kb_id']}` | {obj} | {field} | {detail} |")
         for f in findings:
             lines += [
                 "",
