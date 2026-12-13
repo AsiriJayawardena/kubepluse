@@ -1,8 +1,8 @@
 """The `kubepulse` command-line interface.
 
-Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`. The other commands
-are registered so that `kubepulse --help` shows the full surface, and exit with code 2 until their
-phase lands.
+Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`, `serve`. The other
+commands are registered so that `kubepulse --help` shows the full surface, and exit with code 2
+until their phase lands.
 
 ```
 kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --target 1.NN
@@ -10,6 +10,8 @@ kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --t
                   [--format json|md] [--out FILE]
 kubepulse diff A B [--format json|md] [--include-status]
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
+kubepulse serve [--config FILE] [--context CTX] [--namespace NS] [--data-dir DIR] [--kb DIR]
+                [--token-file FILE] [--host ADDR] [--port 8080] [--metrics-port 8081] [--no-leader-elect]
 ```
 
 Exit codes:
@@ -52,7 +54,6 @@ DEFAULT_KB = Path(__file__).resolve().parents[2] / "kb"
 
 # Commands that exist in the CLI contract but land in a later phase (docs/roadmap.md).
 _NOT_YET: dict[str, tuple[int, str]] = {
-    "serve": (2, "Run the kubepulse-core service"),
     "remediate": (3, "Suggest remediations for findings"),
 }
 
@@ -253,6 +254,89 @@ def _cmd_kb_validate(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_PROBLEMS
 
 
+# ---------------------------------------------------------------- serve
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    # Imported here: the service stack (FastAPI, SQLAlchemy, the Kubernetes client) is not needed by
+    # the offline commands.
+    from kubepulse.service.serve import ServeArgs, ServeError, serve
+
+    serve_args = ServeArgs(
+        config=Path(args.config),
+        context=args.context,
+        kubeconfig=args.kubeconfig,
+        namespace=args.namespace,
+        data_dir=Path(args.data_dir),
+        kb_dir=Path(args.kb),
+        kb_schema=Path(args.kb_schema) if args.kb_schema else None,
+        token_file=Path(args.token_file) if args.token_file else None,
+        host=args.host,
+        port=args.port,
+        metrics_port=args.metrics_port,
+        leader_elect=args.leader_elect,
+        log_level=args.log_level,
+    )
+    try:
+        return serve(serve_args)
+    except ServeError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+
+
+def _add_serve_parser(commands: Any) -> None:
+    from kubepulse.service.defaults import (
+        API_PORT,
+        DEFAULT_CONFIG,
+        DEFAULT_DATA_DIR,
+        DEFAULT_KB_DIR,
+        DEFAULT_TOKEN_FILE,
+        METRICS_PORT,
+    )
+
+    serve = commands.add_parser(
+        "serve",
+        help="Run the kubepulse-core service (API :8080, metrics :8081)",
+        description=(
+            "Run kubepulse-core. Out of cluster, --context is required (the current context is never "
+            "used); in a pod, in-cluster config is used. Exit 2 when start-up is refused."
+        ),
+    )
+    serve.add_argument(
+        "--config", default=str(DEFAULT_CONFIG), metavar="FILE", help="Core config (config.md)"
+    )
+    serve.add_argument("--context", metavar="CTX", help="Kube context (required out of cluster)")
+    serve.add_argument(
+        "--kubeconfig", metavar="FILE", help="Kubeconfig file (default: $KUBECONFIG or ~/.kube/config)"
+    )
+    serve.add_argument(
+        "--namespace", metavar="NS", help="Core's namespace for the leader Lease (default: $POD_NAMESPACE)"
+    )
+    serve.add_argument(
+        "--data-dir", default=str(DEFAULT_DATA_DIR), metavar="DIR", help="Store and snapshots (the PVC)"
+    )
+    serve.add_argument("--kb", default=str(DEFAULT_KB_DIR), metavar="DIR", help="Bundled KB directory")
+    serve.add_argument(
+        "--kb-schema", metavar="FILE", help="KB schema (default: <kb>/schema/kb-entry.schema.json)"
+    )
+    serve.add_argument(
+        "--token-file",
+        metavar="FILE",
+        help=f"Dashboard token file for auth mode token (default: {DEFAULT_TOKEN_FILE})",
+    )
+    serve.add_argument("--host", help="Listen address (default: 0.0.0.0 in a pod, 127.0.0.1 outside)")
+    serve.add_argument("--port", type=int, default=API_PORT, help="API port")
+    serve.add_argument("--metrics-port", type=int, default=METRICS_PORT, help="Metrics port")
+    serve.add_argument(
+        "--no-leader-elect",
+        dest="leader_elect",
+        action="store_false",
+        help="Run the controllers without a leader Lease (single replica, development)",
+    )
+    serve.add_argument("--log-level", default="info", choices=("debug", "info", "warning", "error"))
+    serve.set_defaults(func=_cmd_serve)
+
+
 # ---------------------------------------------------------------- parser
 
 
@@ -342,6 +426,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     kb_validate.add_argument("--output", choices=("text", "json"), default="text")
     kb_validate.set_defaults(func=_cmd_kb_validate)
+
+    _add_serve_parser(commands)
 
     for name, (phase, help_text) in _NOT_YET.items():
         # add_help=False and parse_known_args: any arguments reach the "not implemented" message.

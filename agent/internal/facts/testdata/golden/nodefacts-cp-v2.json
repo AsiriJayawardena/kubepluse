@@ -1,0 +1,123 @@
+{
+  "format": "kubepulse-nodefacts/v1",
+  "node": "kp-control-plane",
+  "source": "agent",
+  "collected_at": "2026-12-11T10:00:00Z",
+  "cgroup": {
+    "fs_type": "cgroup2fs",
+    "version": "v2"
+  },
+  "runtime": {
+    "name": "containerd",
+    "version": "2.1.4"
+  },
+  "kernel": "6.8.0-45-generic",
+  "os_image": "Debian GNU/Linux 12 (bookworm)",
+  "boot_id": "0f1e2d3c-1111-4aaa-8bbb-000000000001",
+  "kubelet": {
+    "version": "v1.31.4",
+    "config": {
+      "apiVersion": "kubelet.config.k8s.io/v1beta1",
+      "authentication": {
+        "anonymous": {
+          "enabled": false
+        },
+        "webhook": {
+          "cacheTTL": "0s",
+          "enabled": true
+        },
+        "x509": {
+          "clientCAFile": "<redacted>"
+        }
+      },
+      "authorization": {
+        "mode": "Webhook"
+      },
+      "cgroupDriver": "systemd",
+      "clusterDNS": [
+        "10.96.0.10"
+      ],
+      "clusterDomain": "cluster.local",
+      "evictionHard": {
+        "memory.available": "100Mi"
+      },
+      "imageGCHighThresholdPercent": 85,
+      "kind": "KubeletConfiguration",
+      "maxPods": 110,
+      "rotateCertificates": true,
+      "staticPodPath": "/etc/kubernetes/manifests",
+      "staticPodURLHeader": {
+        "Authorization": [
+          "<redacted>"
+        ]
+      },
+      "tlsCertFile": "<redacted>",
+      "tlsPrivateKeyFile": "<redacted>"
+    },
+    "flags": [
+      "--container-runtime-endpoint=unix:///run/containerd/containerd.sock",
+      "--node-ip=172.18.0.3",
+      "--node-labels=",
+      "--pod-infra-container-image=registry.k8s.io/pause:3.10",
+      "--provider-id=kind://docker/kp/kp-control-plane",
+      "--bootstrap-kubeconfig=<redacted>",
+      "--kubeconfig=<redacted>"
+    ]
+  },
+  "static_pods": [
+    {
+      "component": "etcd",
+      "image": "registry.k8s.io/etcd:3.5.16-0",
+      "flags": [
+        "--advertise-client-urls=https://172.18.0.3:2379",
+        "--cert-file=<redacted>",
+        "--data-dir=/var/lib/etcd",
+        "--key-file=<redacted>",
+        "--peer-trusted-ca-file=<redacted>",
+        "--snapshot-count=10000"
+      ]
+    },
+    {
+      "component": "kube-apiserver",
+      "image": "registry.k8s.io/kube-apiserver:v1.31.4",
+      "flags": [
+        "--advertise-address=172.18.0.3",
+        "--authorization-mode=Node,RBAC",
+        "--client-ca-file=<redacted>",
+        "--enable-admission-plugins=NodeRestriction",
+        "--etcd-certfile=<redacted>",
+        "--etcd-keyfile=<redacted>",
+        "--etcd-servers=https://127.0.0.1:2379",
+        "--oidc-issuer-url=<redacted>",
+        "--secure-port=6443",
+        "--service-account-key-file=<redacted>",
+        "--service-account-signing-key-file=<redacted>",
+        "--tls-cert-file=<redacted>",
+        "--tls-private-key-file=<redacted>",
+        "--token-auth-file=<redacted>"
+      ]
+    },
+    {
+      "component": "kube-scheduler",
+      "image": "registry.k8s.io/kube-scheduler:v1.31.4",
+      "flags": [
+        "--authentication-kubeconfig=<redacted>",
+        "--bind-address=127.0.0.1",
+        "--leader-elect=true",
+        "--v=2"
+      ]
+    }
+  ],
+  "cni": {
+    "config_files": [
+      "10-calico.conflist",
+      "99-loopback.conf"
+    ],
+    "mtu": 1440
+  },
+  "kernel_modules": [
+    "br_netfilter",
+    "bridge",
+    "overlay"
+  ]
+}

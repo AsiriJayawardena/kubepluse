@@ -1,0 +1,28 @@
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+authentication:
+  anonymous:
+    enabled: false
+  webhook:
+    cacheTTL: 0s
+    enabled: true
+  x509:
+    clientCAFile: /etc/kubernetes/pki/ca.crt
+authorization:
+  mode: Webhook
+cgroupDriver: systemd
+clusterDNS:
+- 10.96.0.10
+clusterDomain: cluster.local
+evictionHard:
+  memory.available: 100Mi
+imageGCHighThresholdPercent: 85
+maxPods: 110
+rotateCertificates: true
+staticPodPath: /etc/kubernetes/manifests
+# A header map can carry credentials; every string under it is redacted.
+staticPodURLHeader:
+  Authorization:
+  - Bearer FIXTURE-SECRET-header-value
+tlsCertFile: /var/lib/kubelet/pki/kubelet.crt
+tlsPrivateKeyFile: /var/lib/kubelet/pki/kubelet.key

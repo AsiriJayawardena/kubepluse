@@ -1,0 +1,125 @@
+"""SQLAlchemy 2 models of the findings store (core-service skill, "Store").
+
+Timestamps are RFC 3339 UTC strings (`2026-12-11T10:00:00Z`): they sort correctly as text and read
+the same on SQLite and Postgres. JSON columns hold the spec documents as written.
+
+Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit`. Later tracks add
+their own tables (changes, incidents, rollouts, detections, ...) in new Alembic revisions; nothing
+here assumes they are absent.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+from sqlalchemy import JSON, Boolean, Float, Index, Integer, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    type_annotation_map: ClassVar[dict[Any, Any]] = {dict[str, Any]: JSON, list[Any]: JSON}
+
+
+TS = String(32)
+
+
+class Assessment(Base):
+    """One UpgradeAssessment custom resource and its latest run. `id` is the resource's name."""
+
+    __tablename__ = "assessments"
+
+    id: Mapped[str] = mapped_column(String(253), primary_key=True)
+    uid: Mapped[str | None] = mapped_column(String(64))
+    target_version: Mapped[str] = mapped_column(String(16))
+    scope: Mapped[str] = mapped_column(String(16), default="cluster")
+    namespaces: Mapped[list[Any]] = mapped_column(default=list)
+    include_readiness: Mapped[bool] = mapped_column(Boolean, default=True)
+    phase: Mapped[str] = mapped_column(String(16), default="Pending")
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+    observed_generation: Mapped[int | None] = mapped_column(Integer)
+    rerun_token: Mapped[str | None] = mapped_column(String(256))
+    runs: Mapped[int] = mapped_column(Integer, default=0)
+    snapshot_id: Mapped[str | None] = mapped_column(String(64))
+    current_version: Mapped[str | None] = mapped_column(String(32))
+    kb_version: Mapped[str | None] = mapped_column(String(128))
+    summary: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    coverage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    errors: Mapped[list[Any]] = mapped_column(default=list)
+    finding_ids: Mapped[list[Any]] = mapped_column(default=list)
+    message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+    started_at: Mapped[str | None] = mapped_column(TS)
+    completed_at: Mapped[str | None] = mapped_column(TS)
+
+    __table_args__ = (Index("ix_assessments_created", "created_at", "id"),)
+
+
+class Finding(Base):
+    """A pre-change finding (data-formats §4) with its lifecycle. `id` is the stable §4 id."""
+
+    __tablename__ = "findings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kb_id: Mapped[str] = mapped_column(String(128), index=True)
+    phase: Mapped[str] = mapped_column(String(16))
+    category: Mapped[str | None] = mapped_column(String(64))
+    severity: Mapped[str] = mapped_column(String(16))
+    severity_rank: Mapped[int] = mapped_column(Integer)
+    confidence: Mapped[float | None] = mapped_column(Float)
+    object_api_version: Mapped[str] = mapped_column(String(253))
+    object_kind: Mapped[str] = mapped_column(String(253))
+    object_namespace: Mapped[str] = mapped_column(String(253), default="")
+    object_name: Mapped[str] = mapped_column(String(253))
+    object_key: Mapped[str] = mapped_column(String(1024), index=True)
+    field: Mapped[str | None] = mapped_column(String(512))
+    evidence: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    message: Mapped[str] = mapped_column(Text, default="")
+    remediation_hint: Mapped[str | None] = mapped_column(Text)
+    sources: Mapped[list[Any]] = mapped_column(default=list)
+    snapshot_id: Mapped[str | None] = mapped_column(String(64))
+    current_version: Mapped[str | None] = mapped_column(String(32))
+    target_version: Mapped[str | None] = mapped_column(String(32))
+    kb_version: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    assessment_id: Mapped[str | None] = mapped_column(String(253), index=True)
+    created_at: Mapped[str] = mapped_column(TS)
+    first_seen: Mapped[str] = mapped_column(TS)
+    last_seen: Mapped[str] = mapped_column(TS)
+    resolved_at: Mapped[str | None] = mapped_column(TS)
+    history: Mapped[list[Any]] = mapped_column(default=list)
+
+    __table_args__ = (Index("ix_findings_listing", "status", "severity_rank", "kb_id", "object_key", "id"),)
+
+
+class SnapshotRecord(Base):
+    """Metadata of a snapshot kept on the PVC; the files live under `<data dir>/<path>`."""
+
+    __tablename__ = "snapshots"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source: Mapped[str] = mapped_column(String(16))
+    trigger: Mapped[str] = mapped_column(String(32))
+    collected_at: Mapped[str] = mapped_column(TS, index=True)
+    path: Mapped[str] = mapped_column(String(512))
+    server_version: Mapped[str | None] = mapped_column(String(64))
+    object_count: Mapped[int] = mapped_column(Integer, default=0)
+    nodefacts_count: Mapped[int] = mapped_column(Integer, default=0)
+    resource_counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    node_versions: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    warnings: Mapped[list[Any]] = mapped_column(default=list)
+    created_at: Mapped[str] = mapped_column(TS)
+
+
+class AuditRecord(Base):
+    """Audited actions: API writes now, settings changes and provider calls later (security-privacy)."""
+
+    __tablename__ = "audit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[str] = mapped_column(TS, index=True)
+    actor: Mapped[str] = mapped_column(String(256))
+    action: Mapped[str] = mapped_column(String(128))
+    target: Mapped[str | None] = mapped_column(String(512))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    detail: Mapped[dict[str, Any]] = mapped_column(default=dict)

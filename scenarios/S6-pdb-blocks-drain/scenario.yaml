@@ -16,7 +16,7 @@ detection_modes:
 
 testbed:
   tier: 1
-  profile: default                    # testbed/profiles/default.env
+  profile: scn-default                # testbed/profiles/scn-default.env
   kind_version: v0.25.0
   node_image: kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e
   nodes: {control_plane: 1, workers: 2}

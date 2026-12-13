@@ -1,0 +1,107 @@
+# S2: removed API versions in applied objects and manifests. Spec: docs/specs/scenarios.md (S2).
+# Ground truth is written before the scripts and is never changed to make the analyzer or a
+# detector pass (report misses instead).
+id: S2
+slug: S2-removed-apis
+name: "Removed API versions in applied objects and manifests"
+summary: >-
+  Objects were applied with API versions that Kubernetes 1.25 stops serving: batch/v1beta1
+  CronJob, policy/v1beta1 PodDisruptionBudget and policy/v1beta1 PodSecurityPolicy. They work on
+  1.24. After the upgrade, applying the same manifests fails. The pre-change analysis should find
+  each object before the upgrade; Pluto, kubent and kubepug are expected to agree.
+category: api_removed
+detection_modes:
+  pre_change: true
+  runtime: []
+
+testbed:
+  tier: 1
+  profile: single-v1-24               # source cluster, testbed/profiles/single-v1-24.env
+  target_profile: single-v1-25        # second cluster at the target version, testbed/profiles/single-v1-25.env
+  kind_version: v0.20.0
+  node_image: kindest/node:v1.24.15@sha256:7db4f8bea3e14b82d12e044e25e34bd53754b7f2b0e9d56df21774e6f66a70ab
+  target_node_image: kindest/node:v1.25.11@sha256:227fa11ce74ea76a0474eeefb84cb75d8dad1b08638371ecf0e86259b35be0c8
+  nodes: {control_plane: 1, workers: 0}
+  cni: {name: kindnet}
+
+versions:
+  current: "1.24"
+  target: "1.25"
+
+precondition:
+  - create the 1.24 source cluster and a fresh 1.25 target cluster, and namespace s2 on both
+  - kubectl apply (client-side) manifests/cronjob.yaml (batch/v1beta1), manifests/pdb.yaml (policy/v1beta1) and manifests/psp.yaml (policy/v1beta1) to the source, so managedFields and the last-applied annotation record the old apiVersion
+  - control runs apply manifests-current/ instead (batch/v1 CronJob, policy/v1 PodDisruptionBudget; no PodSecurityPolicy, which has no current version) and label namespace s2 with pod-security.kubernetes.io/enforce=baseline
+  - wait until verify.sh reports healthy (the 1.24 API server accepts every manifest)
+
+fault:
+  method: fault-equivalent
+  action: >-
+    cutover from the 1.24 API server to the 1.25 one (inject.sh records it; verify.sh then runs
+    `kubectl apply --dry-run=server -f <manifest>` for each manifest against the 1.25 cluster)
+  script: inject.sh
+  equivalence:
+    claim: >-
+      The fault is the target API server no longer serving the old versions. A real kind cluster
+      at 1.25 is that API server, so the impact check is not an approximation: the server-side
+      dry-run apply is what a deployment pipeline hits after the upgrade. The harness models the
+      upgrade as a switch of the serving cluster, because kind cannot upgrade in place.
+    sources:
+      - url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+        quote: "The **batch/v1beta1** API version of CronJob is no longer served as of v1.25."
+        retrieved: 2026-12-13
+      - url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+        quote: "The **policy/v1beta1** API version of PodDisruptionBudget is no longer served as of v1.25."
+        retrieved: 2026-12-13
+      - url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+        quote: "PodSecurityPolicy in the **policy/v1beta1** API version is no longer served as of v1.25,"
+        retrieved: 2026-12-13
+    not_reproduced:
+      - stored objects are migrated by a real upgrade (the guide says persisted objects stay accessible through the new API); here the objects live in the 1.24 cluster and only the manifests meet the 1.25 server
+      - the PodSecurityPolicy admission plugin, which is not enabled in kind, so the PSP object constrains nothing
+      - the opt-in Helm-release part (see notes)
+  real_upgrade_validation:
+    status: not-needed                # the impact check already runs against a real 1.25 API server
+    tier: 1
+
+ground_truth:
+  pre_change:
+    expected_findings:
+      - kb_id: k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed
+        object: {apiVersion: batch/v1beta1, kind: CronJob, namespace: s2, name: s2-nightly}
+        min_severity: medium
+      - kb_id: k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed
+        object: {apiVersion: policy/v1beta1, kind: PodDisruptionBudget, namespace: s2, name: s2-web}
+        min_severity: medium
+      - kb_id: k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed
+        object: {apiVersion: policy/v1beta1, kind: PodSecurityPolicy, name: s2-restricted}
+        min_severity: medium
+  runtime:
+    impact:
+      metric: manifests_accepted_ratio   # verify.sh: manifests the serving API server accepts / manifests
+      healthy_min: 1
+      impacted_below: 0.5
+      within_s: 60                    # IMPACT_TIMEOUT_S
+      expected: true
+    evidence: dry-run-target.tsv lists each manifest as "removed" with `no matches for kind ... in version ...`
+    expected_detections: []
+
+control:
+  action: >-
+    the same objects at current API versions (batch/v1 CronJob, policy/v1 PodDisruptionBudget; the
+    PodSecurityPolicy has no current version and is replaced by a Pod Security Admission namespace
+    label), then the same cutover
+  script: control.sh
+  expected:
+    impact: false
+  expected_findings: []               # nothing at high or above is documented
+
+references:
+  - https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+  - https://github.com/kubernetes-sigs/kind/releases/tag/v0.20.0
+
+notes:
+  - Pluto, kubent and kubepug parity (E1) is not run here; the runner's --baselines is a Phase 1 stub.
+  - The Helm-release part of the spec is opt-in and not built. testbed/snapshot.py has no --include-helm-releases, and decoding a release needs read access to Secrets, which the testbed does not grant.
+  - kubectl is v1.32 against 1.24 and 1.25 servers, outside the supported skew; apply and dry-run behave normally for these kinds.
+  - Runs are listed in README.md.

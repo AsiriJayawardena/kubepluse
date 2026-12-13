@@ -12,16 +12,35 @@ license = "Apache-2.0"
 # - PyYAML reads the KB fixture form (data-formats §1, "Fixture form") and KB entries (§3).
 # - jsonschema validates KB entries against the normative draft 2020-12 schema (§3.3); it is the
 #   reference implementation of JSON Schema for Python, so the schema is checked exactly as written.
+#
+# kubepulse-core service (ADR-0006 technology stack; Phase 2, `kubepulse serve`):
+# - FastAPI serves the REST and SSE API and generates the OpenAPI document (docs/specs/api.md).
+# - uvicorn is the ASGI server that runs the FastAPI app (no [standard] extras: no C build deps).
+# - pydantic v2 types the core config (extra="forbid", docs/specs/config.md) and API models; FastAPI
+#   needs it anyway, pinned here because core imports it directly.
+# - SQLAlchemy 2 and Alembic hold the findings store and its migrations (SQLite default, Postgres option).
+# - kubernetes (the official client) provides kubeconfig/in-cluster auth and the REST transport for
+#   discovery, list and watch; core never uses its typed models for cluster objects.
+# - prometheus-client exposes core's own kubepulse_core_* metrics on :8081 (AGENTS.md rule 24).
 dependencies = [
+    "alembic==1.20.1",
+    "fastapi==0.168.0",
     "jsonschema==4.26.0",
+    "kubernetes==37.0.3",
+    "prometheus-client==0.26.0",
+    "pydantic==2.14.4",
     "PyYAML==6.0.4",
+    "SQLAlchemy==2.1.10",
+    "uvicorn==0.56.0",
 ]
 
 [project.scripts]
 kubepulse = "kubepulse.cli:main"
 
 [dependency-groups]
+# httpx backs FastAPI's TestClient in the API tests.
 dev = [
+    "httpx==0.29.0",
     "mypy==2.4.1",
     "pytest==9.2.0",
     "ruff==0.17.7",

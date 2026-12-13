@@ -23,7 +23,7 @@ Every scenario needs:
 | S9 | Removed kubelet flag | flag removed | pre-change | 2 | 1 |
 | S10 | Clean upgrade (false-positive control) | none | all | 1 + 2 | 1–3 |
 | S11 | Control-plane taint added in 1.24 | taint added | pre-change + runtime | 1 | 1 |
-| S12 | containerd < 2.0 before 1.36 | node requirement | pre-change | 1 (old node image), 2 to validate | 1 |
+| S12 | containerd < 2.0 before 1.38 (blocked on the 1.38 sweep) | node requirement | pre-change | 1 (old node image), 2 to validate | 1 |
 | S13 | cgroup v1 before 1.35 | node requirement | pre-change | 2 | 1 |
 | S14 | Bad image: a missing tag (A) and an image that crashes at start (B) | everyday incident | incident (`image_pull`, `crash_loop`) linked to the triggering change | 1 | 2–3 |
 | S15 | Node outage: a worker stops | everyday incident | incident (`node_down`) with its affected pods | 1 | 2–3 |
@@ -170,11 +170,12 @@ S10 feeds the false-positive rates in E1 and E2.
 - **Verify:** impacted when the DaemonSet's scheduled count is below desired-including-control-plane, with control-plane pods missing.
 - **Ground truth:** `k8s-1.24-kubeadm-control-plane-taint-added` on `DaemonSet/s11-agent`.
 
-## S12: containerd < 2.0 before 1.36
+## S12: containerd < 2.0 before 1.38
 
+- **Retargeted from 1.36 to 1.38 (author decision, 2026-12-13); blocked until 1.38 is released and swept.** The 1.35 release blog asks for containerd 2.0 "before upgrading to the next Kubernetes version". However, CHANGELOG-1.36 (PR #136846) defers the removal of the kubelet's legacy configuration fallback to 1.37, and CHANGELOG-1.37 (PR #139121) defers it again to 1.38, "to align with containerd `v1.7` support". The v1.38 sneak-peek blog says that in 1.38 the legacy mechanism is "both deprecated and unavailable unless explicitly re-activated". The 1.38 KB sweep must confirm this against CHANGELOG-1.38 before the entry exists. If 1.38 defers again, S12 follows the release that enforces it. Sources and quotes: `kb/inventory/README.md`, section "Slice 3d".
 - **Testbed:** a kind node image whose bundled containerd is 1.7.x. Check `kubectl get nodes -o wide` (CONTAINER-RUNTIME) and pick the image from kind release notes.
-- **Ground truth:** `k8s-1.36-containerd-v2-required` on every such node, with target version 1.36.
-- **Validation:** Tier 2, kubelet 1.36 on a containerd 1.7 node, recording exactly what fails.
+- **Ground truth:** `k8s-1.38-containerd-v2-required` on every such node, with target version 1.38. The id is provisional until the 1.38 sweep writes the entry.
+- **Validation:** Tier 2, kubelet 1.38 on a containerd 1.7 node, recording exactly what fails, including whether re-activating the legacy mechanism avoids the failure.
 
 ## S13: cgroup v1 before 1.35 (Tier 2)
 

@@ -1,0 +1,158 @@
+"""`kubepulse serve`: build kubepulse-core from its config and run it (uvicorn on :8080, metrics on :8081).
+
+Cluster access:
+- out of cluster, `--context` is required: core never falls back to the kubeconfig's current
+  context, so it cannot silently watch the wrong cluster;
+- in a pod (service-account token mounted and `KUBERNETES_SERVICE_HOST` set), in-cluster config
+  is used when no `--context` is given.
+
+Process options that are not Helm values come from flags and the downward API (see
+docs/specs/config.md, "Runtime options"): `--data-dir` (the PVC), `--kb`, `--token-file`,
+`--namespace`/`POD_NAMESPACE`, `POD_NAME`.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from kubepulse.api.app import create_app
+from kubepulse.api.auth import Authenticator
+from kubepulse.kb.loader import KBError, load_kb
+from kubepulse.service import logs
+from kubepulse.service.core import CoreService, RuntimeOptions, default_identity
+from kubepulse.service.defaults import (
+    API_PORT,
+    DEFAULT_DATA_DIR,
+    DEFAULT_KB_DIR,
+    DEFAULT_TOKEN_FILE,
+    METRICS_PORT,
+)
+from kubepulse.service.kube import KubeClient, RestKubeClient, in_cluster
+from kubepulse.service.settings import ConfigError, Settings, load_settings
+from kubepulse.store.db import DB_FILE, sqlite_engine, upgrade
+from kubepulse.store.repo import Store
+
+log = logging.getLogger("kubepulse.serve")
+
+ALL_INTERFACES: Final = "0.0.0.0"  # noqa: S104 - in a pod core must accept traffic from the Service
+
+
+class ServeError(Exception):
+    """Start-up refused; the message says why (exit code 2)."""
+
+
+@dataclass
+class ServeArgs:
+    config: Path
+    context: str | None = None
+    kubeconfig: str | None = None
+    namespace: str | None = None
+    data_dir: Path = DEFAULT_DATA_DIR
+    kb_dir: Path = DEFAULT_KB_DIR
+    kb_schema: Path | None = None
+    token_file: Path | None = None
+    host: str | None = None
+    port: int = API_PORT
+    metrics_port: int = METRICS_PORT
+    leader_elect: bool = True
+    log_level: str = "info"
+
+
+def kube_client(args: ServeArgs) -> tuple[KubeClient, bool]:
+    """(client, in_cluster). Raises ServeError when out of cluster without --context."""
+    if args.context:
+        try:
+            return RestKubeClient.from_kubeconfig(args.context, args.kubeconfig), False
+        except Exception as exc:  # noqa: BLE001 - the loader raises several types; report the class only
+            raise ServeError(
+                f"cannot load kube context {args.context!r} ({exc.__class__.__name__})"
+            ) from None
+    if in_cluster():
+        return RestKubeClient.in_cluster(), True
+    raise ServeError(
+        "running outside a cluster: pass --context CONTEXT (the current context is never assumed)"
+    )
+
+
+def check_settings(settings: Settings) -> None:
+    if settings.core.storage.type != "sqlite":
+        raise ServeError("core.storage.type postgres is not available yet; use sqlite")
+    if settings.intelligence.pre_change.kb.source != "bundled":
+        raise ServeError(
+            "intelligence.preChange.kb.source configMap and git are not available yet; use bundled"
+        )
+
+
+def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
+    try:
+        settings = load_settings(args.config)
+    except ConfigError as exc:
+        raise ServeError(str(exc)) from None
+    check_settings(settings)
+
+    namespace = args.namespace or os.environ.get("POD_NAMESPACE") or None
+    if args.leader_elect and not namespace:
+        raise ServeError("leader election needs core's namespace: set POD_NAMESPACE or pass --namespace")
+
+    auth_mode = settings.dashboard.auth.mode
+    token_file = args.token_file or (DEFAULT_TOKEN_FILE if auth_mode == "token" else None)
+    if auth_mode == "token" and (token_file is None or not token_file.is_file()):
+        raise ServeError("dashboard.auth.mode is token but the token file is not mounted (see --token-file)")
+
+    kube, pod = kube_client(args)
+    try:
+        kb = load_kb(args.kb_dir, schema_path=args.kb_schema, check_fixtures=False)
+    except KBError as exc:
+        raise ServeError(str(exc)) from None
+    if kb.problems:
+        log.warning(
+            "KB: %d entries have problems and are skipped", len({p.entry_id or p.path for p in kb.problems})
+        )
+
+    args.data_dir.mkdir(parents=True, exist_ok=True)
+    engine = sqlite_engine(args.data_dir / DB_FILE)
+    upgrade(engine)
+    store = Store(engine)
+    options = RuntimeOptions(
+        data_dir=args.data_dir,
+        namespace=namespace,
+        identity=default_identity(os.environ.get("POD_NAME") or socket.gethostname()),
+        context=args.context,
+        leader_elect=args.leader_elect,
+    )
+    core = CoreService(settings, options, kube, store, kb)
+    return core, Authenticator(auth_mode, token_file), pod
+
+
+def serve(args: ServeArgs) -> int:
+    """Run until SIGTERM/SIGINT. Raises ServeError on a refused start-up."""
+    import uvicorn
+    from prometheus_client import start_http_server
+
+    logs.configure(args.log_level)
+    core, auth, pod = build(args)
+    host = args.host or (ALL_INTERFACES if pod else "127.0.0.1")
+    metrics_server, metrics_thread = start_http_server(args.metrics_port, addr=host)
+    app = create_app(core, auth)
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=args.port,
+        log_config=None,
+        server_header=False,
+        proxy_headers=False,
+        timeout_graceful_shutdown=20,
+    )
+    log.info("kubepulse-core serving on %s:%d (metrics :%d)", host, args.port, args.metrics_port)
+    try:
+        uvicorn.Server(config).run()
+    finally:
+        metrics_server.shutdown()
+        metrics_thread.join(timeout=2)
+        core.store.close()
+    return 0

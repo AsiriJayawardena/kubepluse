@@ -1,0 +1,72 @@
+"""The FastAPI application of kubepulse-core (docs/specs/api.md).
+
+`create_app` wires the routers, problem+json handlers, auth and a request-id middleware around a
+`CoreService`. With `manage_lifecycle=True` (the default; `kubepulse serve`), the app's lifespan
+starts and stops the service, so uvicorn's SIGTERM handling gives a graceful shutdown.
+
+Endpoints of later phases (rollouts, remediations, settings PUT, audit, workloads, timeline,
+changes, incidents) are not registered at all, so they are absent from the OpenAPI document.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Final
+
+from fastapi import FastAPI, Request, Response
+
+from kubepulse import __version__
+from kubepulse.api import problems
+from kubepulse.api.auth import Authenticator
+from kubepulse.api.routes import assessments, findings, health, kb, nodes, overview, snapshots, stream
+from kubepulse.service.core import CoreService
+
+OPENAPI_URL: Final = "/api/openapi.json"
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def create_app(
+    core: CoreService,
+    auth: Authenticator,
+    *,
+    manage_lifecycle: bool = True,
+    sse_heartbeat: float = 15.0,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if manage_lifecycle:
+            await core.start()
+        try:
+            yield
+        finally:
+            if manage_lifecycle:
+                await core.stop()
+
+    app = FastAPI(
+        title="KubePulse core API",
+        version=__version__,
+        openapi_url=OPENAPI_URL,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    app.state.core = core
+    app.state.auth = auth
+    app.state.sse_heartbeat = sse_heartbeat
+    problems.install(app)
+
+    @app.middleware("http")
+    async def request_id(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        presented = request.headers.get("x-request-id", "")
+        rid = presented if _REQUEST_ID.match(presented) else uuid.uuid4().hex
+        request.state.request_id = rid
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = rid
+        return response
+
+    for module in (health, overview, findings, assessments, kb, snapshots, nodes, stream):
+        app.include_router(module.router)
+    return app

@@ -275,7 +275,7 @@ Applicability detail:
 - **Fixtures.** A positive fixture whose entry is not applicable fails, with the reason.
 
 **Scenario ground truth the KB must provide:**
-- `k8s-1.36-containerd-v2-required`, a `node_requirement` on the containerd runtime version (S12)
+- `k8s-1.38-containerd-v2-required`, a `node_requirement` on the containerd runtime version (S12). Provisional: it is written by the 1.38 sweep once 1.38 is released, because the sources defer enforcement from 1.36 to 1.38 (`docs/specs/scenarios.md` S12).
 - `k8s-1.35-cgroup-v1-unsupported`, a `node_requirement` on the cgroup version from node facts (S13)
 
 If the primary sources do not support these as named, the KB sweep records why, and `docs/specs/scenarios.md` is changed to match. The entries are not bent to fit the scenarios.

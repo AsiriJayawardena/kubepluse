@@ -1,0 +1,293 @@
+"""Response and request models of `/api/v1` (docs/specs/api.md). FastAPI turns them into the
+OpenAPI document at `/api/openapi.json`, from which the UI generates its types.
+
+Fields are snake_case. Objects copied from Kubernetes or from data-formats documents keep their
+own field names (`object.apiVersion` in a Finding, as data-formats §4 writes it).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Severity = Literal["critical", "high", "medium", "low", "info"]
+
+
+class _Out(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+
+# ---------------------------------------------------------------- health
+
+
+class Health(_Out):
+    status: Literal["ok"] = "ok"
+
+
+class Readiness(_Out):
+    ready: bool
+    checks: dict[str, Any]
+
+
+# ---------------------------------------------------------------- findings
+
+
+class ObjectRef(_Out):
+    api_version: str = Field(alias="apiVersion")
+    kind: str
+    namespace: str | None = None
+    name: str
+
+
+class Finding(_Out):
+    """data-formats §4, plus lifecycle fields: status, assessment_id, first_seen, last_seen, resolved_at."""
+
+    id: str
+    kb_id: str
+    phase: str
+    category: str | None = None
+    severity: Severity
+    confidence: float | None = None
+    object: ObjectRef
+    field: str | None = None
+    evidence: dict[str, Any]
+    message: str
+    remediation_hint: str | None = None
+    sources: list[str]
+    snapshot_id: str | None = None
+    current_version: str | None = None
+    target_version: str | None = None
+    kb_version: str | None = None
+    created_at: str
+    status: Literal["open", "resolved"]
+    assessment_id: str | None = None
+    first_seen: str
+    last_seen: str
+    resolved_at: str | None = None
+
+
+class FindingHistoryItem(_Out):
+    ts: str
+    event: Literal["created", "reopened", "resolved"]
+    assessment_id: str | None = None
+
+
+class KbSource(_Out):
+    url: str
+    kind: str
+    retrieved: str
+    quote: str | None = None
+
+
+class KbEntrySummary(_Out):
+    id: str
+    title: str
+    component: str
+    change_type: str
+    severity: Severity
+    trigger: str
+    version: str | None = None
+    check_kind: str
+    review_status: str
+
+
+class KbEntry(KbEntrySummary):
+    message: str
+    remediation_hint: str | None = None
+    sources: list[KbSource]
+    params: dict[str, Any]
+    notes: str | None = None
+    when_detected: dict[str, Any] | None = None
+    unless_detected: dict[str, Any] | None = None
+
+
+class FindingDetail(Finding):
+    kb_entry: KbEntry | None = None
+    remediations: list[dict[str, Any]] = Field(
+        default_factory=list, description="Remediation suggestions (Phase 3); empty until then."
+    )
+    history: list[FindingHistoryItem]
+
+
+class FindingList(_Out):
+    items: list[Finding]
+    next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------- assessments
+
+
+class SeverityCounts(_Out):
+    critical: int = 0
+    high: int = 0
+    medium: int = 0
+    low: int = 0
+    info: int = 0
+
+
+class AssessmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_version: str = Field(pattern=r"^1\.[0-9]{1,2}$", examples=["1.24"])
+    scope: Literal["cluster", "namespaces"] = "cluster"
+    namespaces: list[str] = Field(default_factory=list, max_length=1000)
+    include_readiness: bool | None = Field(
+        default=None, description="Default: intelligence.preChange.includeReadiness from the configuration."
+    )
+
+
+class AssessmentCreated(_Out):
+    id: str = Field(description="The UpgradeAssessment name.")
+
+
+class Assessment(_Out):
+    id: str = Field(description="The UpgradeAssessment name.")
+    target_version: str
+    scope: str
+    namespaces: list[str]
+    include_readiness: bool
+    phase: Literal["Pending", "Running", "Completed", "Failed"]
+    generation: int
+    observed_generation: int | None = None
+    runs: int
+    snapshot_id: str | None = None
+    current_version: str | None = None
+    kb_version: str | None = None
+    summary: SeverityCounts | None = None
+    coverage: dict[str, Any] | None = None
+    errors: list[dict[str, Any]]
+    message: str | None = None
+    created_at: str
+    updated_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
+
+
+class AssessmentDetail(Assessment):
+    findings: list[Finding] = Field(description="Findings this assessment reported last (open and resolved).")
+
+
+class AssessmentList(_Out):
+    items: list[Assessment]
+    next_cursor: str | None = None
+
+
+class LastAssessment(_Out):
+    id: str
+    target_version: str
+    phase: str
+    completed_at: str | None = None
+    summary: SeverityCounts | None = None
+
+
+# ---------------------------------------------------------------- overview
+
+
+class ClusterOverview(_Out):
+    version: str | None = None
+    nodes: int
+    nodes_ready: int
+
+
+class IncidentCounts(_Out):
+    open: int = 0
+    critical: int = 0
+
+
+class RolloutCounts(_Out):
+    active: int = 0
+
+
+class AgentCounts(_Out):
+    reporting: int
+    silent: int
+    missing: int = Field(description="Nodes without an agent heartbeat Lease.")
+
+
+class Overview(_Out):
+    cluster: ClusterOverview
+    findings: SeverityCounts
+    incidents: IncidentCounts
+    rollouts: RolloutCounts
+    agents: AgentCounts
+    last_assessment: LastAssessment | None = None
+
+
+# ---------------------------------------------------------------- KB
+
+
+class KbList(_Out):
+    kb_version: str
+    items: list[KbEntrySummary]
+    next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------- snapshots
+
+
+class SnapshotInfo(_Out):
+    id: str
+    source: str
+    trigger: str = Field(description="scheduled, assessment or on_demand.")
+    collected_at: str
+    server_version: str | None = None
+    object_count: int
+    nodefacts_count: int
+    resource_counts: dict[str, int]
+    node_versions: dict[str, str]
+    warnings: list[str]
+
+
+class SnapshotList(_Out):
+    items: list[SnapshotInfo]
+    next_cursor: str | None = None
+
+
+class SnapshotChange(_Out):
+    key: str
+    patch: list[dict[str, Any]]
+
+
+class SnapshotDiff(_Out):
+    from_: str = Field(alias="from")
+    to: str
+    added: list[str]
+    removed: list[str]
+    changed: list[SnapshotChange]
+
+
+# ---------------------------------------------------------------- nodes
+
+
+class AgentStatus(_Out):
+    state: Literal["reporting", "silent", "missing"]
+    renewed_at: str | None = None
+    lease_age_seconds: float | None = None
+
+
+class Node(_Out):
+    name: str
+    ready: bool | None = None
+    roles: list[str]
+    kubelet_version: str | None = None
+    unschedulable: bool
+    taints: list[dict[str, Any]]
+    facts: dict[str, Any] | None = Field(
+        default=None, description="NodeFacts record (data-formats §2), redacted."
+    )
+    report: dict[str, Any] | None = Field(default=None, description="NodeReport status (crds.md).")
+    agent: AgentStatus
+    open_findings: int
+    risk: float | None = Field(
+        default=None, description="Runtime risk (Phase 2 runtime track); null until then."
+    )
+
+
+class NodeDetail(Node):
+    findings: list[Finding]
+
+
+class NodeList(_Out):
+    items: list[Node]
+    next_cursor: str | None = None

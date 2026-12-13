@@ -421,6 +421,21 @@ eq "match-findings: medium is a miss" missed "$(match "$(mk_findings medium)")"
 printf '{"findings":[]}\n' >"$TMP/findings-empty.json"
 eq "match-findings: no findings is a miss" missed "$(match "$(kp_native_path "$TMP/findings-empty.json")")"
 
+# control runs: no high-or-above finding besides control.expected_findings
+cat >"$TMP/ctl.yaml" <<'YEOF'
+control:
+  expected_findings:
+    - {kb_id: readiness-x, object: {kind: PodDisruptionBudget, name: allowed}}
+YEOF
+mk_ctl() { # severity kb_id name -> findings path
+  printf '{"findings":[{"kb_id":"%s","severity":"%s","object":{"kind":"PodDisruptionBudget","name":"%s"}}]}\n' "$2" "$1" "$3" >"$TMP/ctl-$1-$3.json"
+  kp_native_path "$TMP/ctl-$1-$3.json"
+}
+ctl() { "$KP_PY" "$ROOT/scenarios/lib/scenario_tool.py" match-findings "$1" "$(kp_native_path "$TMP/ctl.yaml")" --control | kp_py "$KP_JSON_PY" get - status | tr -d '\r'; }
+eq "match-findings --control: documented high finding is clean" clean "$(ctl "$(mk_ctl high readiness-x allowed)")"
+eq "match-findings --control: undocumented high finding" unexpected_high "$(ctl "$(mk_ctl high readiness-x other)")"
+eq "match-findings --control: undocumented medium finding is clean" clean "$(ctl "$(mk_ctl medium readiness-y other)")"
+
 # ------------------------------------------------------------------ summary
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then

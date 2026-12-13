@@ -1,0 +1,67 @@
+"""Core's own metrics, `kubepulse_core_*`, served on :8081/metrics (AGENTS.md rule 24).
+
+Defined once at import on the default registry. Labels never carry object names or content: only
+resource names (`pods`, `bgppeers.crd.projectcalico.org`), verbs, codes and controller names.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from prometheus_client import Counter, Gauge, Histogram
+
+INFORMER_EVENTS: Final = Counter(
+    "kubepulse_core_informer_events_total",
+    "Watch and list events applied to the cluster cache.",
+    ["resource", "type"],
+)
+INFORMER_SYNCED: Final = Gauge(
+    "kubepulse_core_informer_synced",
+    "1 when the informer for a resource finished its initial list (or ended with a recorded warning).",
+    ["resource"],
+)
+INFORMER_RELISTS: Final = Counter(
+    "kubepulse_core_informer_relists_total",
+    "Relists after a watch ended with 410 Gone or an error.",
+    ["resource", "reason"],
+)
+INFORMER_COUNT: Final = Gauge(
+    "kubepulse_core_informers",
+    "Informers by state.",
+    ["state"],
+)
+KUBE_REQUESTS: Final = Counter(
+    "kubepulse_core_kube_requests_total",
+    "Requests to the Kubernetes API server.",
+    ["verb", "code"],
+)
+KUBE_REQUEST_SECONDS: Final = Histogram(
+    "kubepulse_core_kube_request_seconds",
+    "Latency of Kubernetes API requests (time to response headers for watches).",
+    ["verb"],
+)
+RECONCILE_SECONDS: Final = Histogram(
+    "kubepulse_core_reconcile_seconds",
+    "Controller reconcile duration.",
+    ["controller"],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120),
+)
+RECONCILE_TOTAL: Final = Counter(
+    "kubepulse_core_reconcile_total",
+    "Controller reconciles by result.",
+    ["controller", "result"],
+)
+LEADER: Final = Gauge("kubepulse_core_leader", "1 when this replica holds the leader Lease.")
+STORE_SECONDS: Final = Histogram(
+    "kubepulse_core_store_seconds",
+    "Findings-store operation duration.",
+    ["op"],
+)
+SNAPSHOTS: Final = Counter(
+    "kubepulse_core_snapshots_total",
+    "Snapshots taken from the cluster cache.",
+    ["trigger", "result"],
+)
+SSE_SUBSCRIBERS: Final = Gauge("kubepulse_core_sse_subscribers", "Connected SSE clients.")
+SSE_EVENTS: Final = Counter("kubepulse_core_sse_events_total", "Events published to SSE clients.", ["type"])
+AGENTS: Final = Gauge("kubepulse_core_agents", "Nodes by agent heartbeat state.", ["state"])

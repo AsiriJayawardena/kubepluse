@@ -38,7 +38,7 @@ Reviewed 2026-12-11. The scope is unchanged: everything in v0.1 is built (ADR-00
    - Use fault-equivalent injection on kind, validated once per scenario by a real kubeadm upgrade on VMs.
    - 1.23 node images need kind v0.20.0.
    - Community packages (pkgs.k8s.io) start at 1.24, so 1.23 VMs need release binaries. Check this before relying on it.
-9. **§11 scenarios: add current semantic changes.** S11 (the control-plane taint added in 1.24), S12 (kubelet 1.36 needs containerd ≥ 2.0; 1.35 is the last release supporting 1.x), S13 (1.35 drops cgroup v1 by default). This keeps the evaluation current beyond the 2023 incident.
+9. **§11 scenarios: add current semantic changes.** S11 (the control-plane taint added in 1.24), S12 (the kubelet needs containerd ≥ 2.0; first planned for 1.36, enforcement deferred to 1.38 by CHANGELOG-1.36 and CHANGELOG-1.37, so S12 now targets 1.38), S13 (1.35 drops cgroup v1 by default). This keeps the evaluation current beyond the 2023 incident.
 10. **§12 evaluation validity.**
     - E1: build the inventory before the scenarios, freeze the KB, add a held-out incident study, compare per category (API scanners target APIs by design), and check determinism.
     - E2: fit on control runs only; report false positives per hour and overhead.

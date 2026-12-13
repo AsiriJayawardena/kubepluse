@@ -1,0 +1,4 @@
+# Extra arguments set by the provisioner.
+export KUBELET_EXTRA_ARGS='--node-ip=10.0.0.7 --bootstrap-token FIXTURE-SECRET.0123456789abcdef'
+OTHER_VAR="--ignored=true"
+KUBELET_EXTRA_ARGS="--unterminated

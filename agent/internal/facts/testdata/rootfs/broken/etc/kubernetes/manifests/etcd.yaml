@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: etcd
+spec:
+  containers:
+  - name: etcd
+    image: registry.k8s.io/etcd:3.5.16-0
+    command: [etcd, --data-dir=/var/lib/etcd]

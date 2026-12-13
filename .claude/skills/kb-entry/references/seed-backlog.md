@@ -24,7 +24,7 @@ These candidates come from general knowledge, not from opened sources. Confirm e
 | 1.35 | kubelet | cgroup v1 unsupported by default (KEP-5573; S13) | `node_requirement` (node_facts) |
 | 1.35 | kube-proxy | IPVS mode deprecated (KEP-5495) | `config_value` on the kube-proxy ConfigMap `mode` |
 | 1.35 | kubelet | Last release supporting containerd 1.x (early warning) | `node_requirement`, `low` |
-| 1.36 | kubelet | containerd ≥ 2.0 required (S12) | `node_requirement` (containerRuntimeVersion) |
+| 1.38 (was 1.36; deferred in CHANGELOG-1.36 and 1.37) | kubelet | containerd ≥ 2.0 required (S12) | `node_requirement` (containerRuntimeVersion) |
 | various | kubelet | Removed kubelet flags (S9). Pick from each CHANGELOG | `flag_removed` |
 
 Sources already located (2026-12-11) for the 1.24 label and taint, 1.35 cgroup v1 and 1.36 containerd entries:
