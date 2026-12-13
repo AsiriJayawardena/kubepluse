@@ -12,8 +12,7 @@ check:
     component: metrics-server
     detect:
       kind: Deployment
-      namespace: kube-system
-      name: metrics-server
+      name_regex: 'metrics-server$'
       container: metrics-server
       image_regex: 'metrics-server(?:-[a-z0-9]+)?:v?(?P<version>\d+\.\d+\.\d+)'
     supported:
@@ -32,7 +31,7 @@ check:
     - {k8s: "1.35", versions: ">=0.4.0, <0.10.0"}
     - {k8s: "1.36", versions: ">=0.4.0, <0.10.0"}
     - {k8s: "1.37", versions: ">=0.4.0, <0.10.0"}
-message: '{object} runs metrics-server {value}, which is outside the range supported for Kubernetes {version} ({detail}).'
+message: '{object} runs metrics-server {value}. metrics-server versions supported for Kubernetes {version}: {detail}.'
 remediation_hint: Before upgrading to the target Kubernetes minor, upgrade metrics-server to a release whose compatibility-matrix row covers that minor, using the install method already in use (manifest or Helm chart). Check afterwards that the metrics.k8s.io APIService is Available and that HPAs still read metrics.
 sources:
 - url: https://raw.githubusercontent.com/kubernetes-sigs/metrics-server/master/README.md

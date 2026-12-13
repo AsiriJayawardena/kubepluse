@@ -226,7 +226,6 @@ def _cmd_kb_validate(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     fixtures = run_all(kb)
     failed = [r for r in fixtures if r.status == "fail"]
-    skipped = [r for r in fixtures if r.status == "skipped"]
     ok = not kb.problems and not failed
     if args.output == "json":
         report = {
@@ -245,12 +244,11 @@ def _cmd_kb_validate(args: argparse.Namespace) -> int:
         for result in failed:
             for text in result.problems:
                 print(f"{result.path}: [fixture_{result.polarity}] {text}")
-        passed = len(fixtures) - len(failed) - len(skipped)
+        passed = len(fixtures) - len(failed)
         verdict = "KB OK" if ok else "KB has problems"
         print(
             f"{verdict}: {len(kb.entries)} valid entries, {len(kb.problems)} problems; "
-            f"fixtures {passed} passed, {len(failed)} failed, "
-            f"{len(skipped)} skipped (kinds not evaluated yet)"
+            f"fixtures {passed} passed, {len(failed)} failed"
         )
     return EXIT_OK if ok else EXIT_PROBLEMS
 
@@ -312,7 +310,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--schema", metavar="FILE", help="KB schema (default: <kb>/schema/kb-entry.schema.json)"
     )
     analyze_p.add_argument(
-        "--include-readiness", action="store_true", help="Also evaluate any_upgrade readiness rules"
+        "--include-readiness",
+        action="store_true",
+        help=(
+            "Also evaluate the readiness rules (applies.trigger: any_upgrade): pdb_blocks_drain and "
+            "webhook_blocks_on_failure, which apply to every upgrade. Without this flag they are not "
+            "applicable and are not counted as skipped. kb validate always evaluates them."
+        ),
     )
     analyze_p.add_argument("--format", choices=("json", "md"), default="json")
     analyze_p.add_argument("--out", metavar="FILE", help="Write the report here instead of stdout")

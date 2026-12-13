@@ -1,0 +1,43 @@
+id: k8s-1.26-kubelet-cri-v1alpha2-containerd-1-5-unsupported
+title: kubelet 1.26 drops CRI v1alpha2; nodes running containerd older than 1.6.0 will not register
+component: kubelet
+change_type: node_requirement
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: critical
+check:
+  kind: node_requirement
+  params:
+    source: node_status
+    field: status.nodeInfo.containerRuntimeVersion
+    parse: runtime_version
+    at_risk_when:
+      operator: semver_lt
+      value: 1.6.0
+      runtime: containerd
+message: Node {node} reports container runtime {value}. The kubelet in {version} supports only CRI v1, which containerd 1.5 and older do not provide, so the node will not register after its kubelet is upgraded.
+remediation_hint: Upgrade containerd to 1.6.0 or later on the node before upgrading its kubelet to 1.26. The supported version skew lets a node keep a 1.25 kubelet while the control plane moves to 1.26. Runtimes other than containerd that only implement CRI v1alpha2 are equally affected; this check cannot see them.
+sources:
+- url: https://kubernetes.io/blog/2022/11/18/upcoming-changes-in-kubernetes-1-26/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: Kubernetes v1.26 will not support CRI v1alpha2. That removal will result in the kubelet not registering the node if the container runtime doesn't support CRI v1.
+- url: https://kubernetes.io/blog/2022/11/18/upcoming-changes-in-kubernetes-1-26/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: if you use containerd, you will need to upgrade to containerd version 1.6.0 or later before you upgrade that node to Kubernetes v1.26.
+- url: https://kubernetes.io/blog/2022/12/09/kubernetes-v1-26-release/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: containerd minor version 1.5 and older are not supported in Kubernetes 1.26
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Dropped support for the Container Runtime Interface (CRI) version `v1alpha2`, which means that container runtimes just have to implement `v1`.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kubelet-cri-v1alpha2-containerd-1-5-unsupported/positive
+  negative: fixtures/k8s-1.26-kubelet-cri-v1alpha2-containerd-1-5-unsupported/negative
+notes: 'partial: only containerd is detected, from Node status.nodeInfo.containerRuntimeVersion. Other runtimes that implement only v1alpha2 (the blog says they are ''equally affected'') are not named, so no check can cover them. The changelog line is in Other (Cleanup or Flake), PR #110618. The node_status string is the runtime''s own version, so a containerd 1.6.x build that still lacks CRI v1 is not expected but is not verified here.'

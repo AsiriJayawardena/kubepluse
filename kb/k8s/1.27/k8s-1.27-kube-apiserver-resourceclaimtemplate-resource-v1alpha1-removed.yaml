@@ -1,0 +1,32 @@
+id: k8s-1.27-kube-apiserver-resourceclaimtemplate-resource-v1alpha1-removed
+title: Kubernetes 1.27 replaces resource.k8s.io/v1alpha1 ResourceClaimTemplate with resource.k8s.io/v1alpha2
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: resource.k8s.io
+    version: v1alpha1
+    kind: ResourceClaimTemplate
+    replacement: resource.k8s.io/v1alpha2
+message: '{object} is a resource.k8s.io/v1alpha1 ResourceClaimTemplate. Kubernetes {version} replaces the group version with resource.k8s.io/v1alpha2, and the release note says all v1alpha1 objects must be deleted before upgrading.'
+remediation_hint: Delete every resource.k8s.io/v1alpha1 object (ResourceClaim, ResourceClaimTemplate, ResourceClass, PodScheduling) before upgrading, then recreate them with apiVersion resource.k8s.io/v1alpha2. The release note says YAML files need no change except the apiVersion.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Before upgrading a cluster, all objects in resource.k8s.io/v1alpha1 (ResourceClaim, ResourceClaimTemplate, ResourceClass, PodScheduling) must be deleted.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: '`resource.k8s.io/v1alpha1` was replaced with `resource.k8s.io/v1alpha2`.'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kube-apiserver-resourceclaimtemplate-resource-v1alpha1-removed/positive
+  negative: fixtures/k8s-1.27-kube-apiserver-resourceclaimtemplate-resource-v1alpha1-removed/negative
+notes: 'Urgent: API Change section, PR #116299 (and #116556 for the PodScheduling rename). Alpha API behind the DynamicResourceAllocation gate and an explicit runtime-config; off by default. One entry per kind, as the note lists four. The note says the objects ''must be deleted''; it does not state what happens if they are not (author may want a lower severity). The fixtures use the object''s own apiVersion (a snapshot read at the removed version). The ResourceClass and PodScheduling bodies are minimal and were not validated against the alpha schema.'

@@ -12,8 +12,7 @@ check:
     component: kyverno
     detect:
       kind: Deployment
-      namespace: kyverno
-      name: kyverno-admission-controller
+      name_regex: 'admission-controller$'
       container: kyverno
       image_regex: 'kyverno/kyverno:v?(?P<version>\d+\.\d+\.\d+)'
     supported:
@@ -23,7 +22,7 @@ check:
     - {k8s: "1.29", versions: ">=1.12.0, <1.15.0"}
     - {k8s: "1.30", versions: ">=1.13.0, <1.16.0"}
     - {k8s: "1.31", versions: ">=1.13.0, <1.17.0"}
-message: '{object} runs Kyverno {value}, which is outside the range tested with Kubernetes {version} ({detail}).'
+message: '{object} runs Kyverno {value}. Kyverno versions tested with Kubernetes {version}: {detail}.'
 remediation_hint: Before upgrading to the target Kubernetes minor, upgrade Kyverno (Helm chart or install manifest) to a release whose compatibility matrix lists that minor. Kyverno registers admission webhooks, so upgrade it while the cluster is healthy and confirm its admission-controller pods are Ready before and after the control-plane upgrade.
 sources:
 - url: https://release-1-16-0.kyverno.io/docs/installation/

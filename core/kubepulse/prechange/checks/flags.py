@@ -10,7 +10,11 @@ Where the flags come from, and what the finding names:
   snapshot holds it, otherwise the Node; `field` is `static_pods[<component>].flags` either way
   (the flags come from the facts, not from the Pod).
 - `kube-proxy`: `command` and `args` of the containers of the `kube-system/kube-proxy` DaemonSet. The
-  finding names the DaemonSet; `field` is the matching container's `command` or `args` path.
+  finding names the DaemonSet; `field` is the matching container's `command` or `args` path. Where kube-proxy
+  runs as a static pod (kops), NodeFacts `static_pods[kube-proxy].flags` are read too and the finding follows
+  the static-pod rule. A node with no kube-proxy static pod, no NodeFacts record or no `static_pods` list is
+  no finding and no error (the DaemonSet is the usual deployment); a kube-proxy static pod with `flags: null`
+  is `missing_facts`.
 
 The `kube-proxy` ConfigMap holds a configuration file, not flags, so it is matched only by entries that
 use `config_value`. A cluster without the kube-proxy DaemonSet (for example Cilium's replacement)
@@ -92,16 +96,25 @@ def _kubelet(entry: KBEntry, subjects: Iterable[NodeSubject], result: CheckResul
 
 
 def _static_pod(
-    entry: KBEntry, ctx: AnalysisContext, subjects: Iterable[NodeSubject], result: CheckResult
+    entry: KBEntry,
+    ctx: AnalysisContext,
+    subjects: Iterable[NodeSubject],
+    result: CheckResult,
+    *,
+    report_gaps: bool = True,
 ) -> None:
+    """Static-pod flags from NodeFacts. `report_gaps=False` (kube-proxy, usually a DaemonSet) makes a node
+    with no record or no `static_pods` list silent; a matching pod with `flags: null` is always an error."""
     component, flag = str(entry.params["component"]), str(entry.params["flag"])
     field = f"static_pods[{component}].flags"
     for subject in subjects:
         if subject.facts is None:
-            result.errors.append(missing_facts(subject, "static_pods", "no NodeFacts record"))
+            if report_gaps:
+                result.errors.append(missing_facts(subject, "static_pods", "no NodeFacts record"))
             continue
         if subject.facts.static_pods is None:
-            result.errors.append(missing_facts(subject, "static_pods", "static pods were not collected"))
+            if report_gaps:
+                result.errors.append(missing_facts(subject, "static_pods", "static pods were not collected"))
             continue
         for pod in subject.facts.static_pods:
             if pod.component != component:
@@ -147,6 +160,7 @@ def check_flag_removed(entry: KBEntry, ctx: AnalysisContext) -> CheckResult:
     component = str(entry.params["component"])
     if component == "kube-proxy":
         _kube_proxy(entry, ctx, result)
+        _static_pod(entry, ctx, node_subjects(ctx), result, report_gaps=False)
     elif component == "kubelet":
         _kubelet(entry, node_subjects(ctx), result)
     else:

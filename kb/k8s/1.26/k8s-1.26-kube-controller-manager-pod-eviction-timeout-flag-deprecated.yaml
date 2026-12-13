@@ -1,0 +1,26 @@
+id: k8s-1.26-kube-controller-manager-pod-eviction-timeout-flag-deprecated
+title: kube-controller-manager 1.26 deprecates the --pod-eviction-timeout flag
+component: kube-controller-manager
+change_type: deprecation_warning
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: flag_removed
+  params:
+    component: kube-controller-manager
+    flag: --pod-eviction-timeout
+message: The kube-controller-manager on {node} runs with --pod-eviction-timeout, which is deprecated in Kubernetes {version} and removed in 1.27 together with --enable-taint-manager.
+remediation_hint: Plan to stop using --pod-eviction-timeout; it still works in 1.26. Taint-based eviction is configured through tolerationSeconds on pods and the default tolerations.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: CLI flag `pod-eviction-timeout` is deprecated and will be removed together with `enable-taint-manager` in v1.27.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kube-controller-manager-pod-eviction-timeout-flag-deprecated/positive
+  negative: fixtures/k8s-1.26-kube-controller-manager-pod-eviction-timeout-flag-deprecated/negative
+notes: 'Deprecation section, PR #113710. The release note writes the name without leading dashes; the command-line form is assumed. The remediation hint''s tolerationSeconds sentence is the curator''s gloss and has no quote: UNVERIFIED. Deprecation only; matcher and severity as for the other deprecation entries.'

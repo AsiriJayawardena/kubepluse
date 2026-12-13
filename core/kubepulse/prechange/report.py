@@ -60,8 +60,15 @@ def findings_markdown(doc: Mapping[str, Any]) -> str:
         for e in doc["errors"]:
             where = _object(e["object"]) if e["object"] else "-"
             lines.append(f"- `{e['error']}` {where} {e.get('field') or ''}: {e['detail']}")
+    not_evaluated = coverage.get("not_evaluated") or []
+    if not_evaluated:
+        lines += ["", f"## Not evaluated ({len(not_evaluated)})", ""]
+        for item in not_evaluated:
+            lines.append(
+                f"- `{item['kb_id']}` {_object(item['object'])} {item.get('field') or ''}: {item['reason']}"
+            )
     if doc["skipped_kinds"]:
-        lines += ["", "## Skipped check kinds (not evaluated yet)", ""]
+        lines += ["", "## Skipped check kinds (no evaluator)", ""]
         for kind, ids in doc["skipped_kinds"].items():
             lines.append(f"- `{kind}`: {', '.join(ids)}")
     return "\n".join(lines) + "\n"

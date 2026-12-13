@@ -1,0 +1,8 @@
+---
+apiVersion: resource.k8s.io/v1alpha1
+kind: PodScheduling
+metadata:
+  name: podscheduling-1
+  namespace: shop
+spec:
+  selectedNode: worker-1

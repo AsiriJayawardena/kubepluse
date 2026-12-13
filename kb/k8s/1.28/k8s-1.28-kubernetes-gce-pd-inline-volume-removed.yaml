@@ -1,0 +1,43 @@
+id: k8s-1.28-kubernetes-gce-pd-inline-volume-removed
+title: Kubernetes 1.28 removes the in-tree gce-pd volume plugin for inline pod volumes
+component: kubernetes
+change_type: field_removed
+applies:
+  version: '1.28'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Pod
+    - Deployment
+    - StatefulSet
+    - DaemonSet
+    - ReplicaSet
+    - Job
+    - CronJob
+    path: volumes[].gcePersistentDisk
+    path_mode: pod_spec
+    replacement: a PersistentVolumeClaim backed by an equivalent CSI driver
+message: '{object} has an inline gce-pd volume (volumes[].gcePersistentDisk) in its pod spec. Kubernetes {version} removes the in-tree plugin, so this volume depends on an equivalent out-of-tree CSI driver being installed.'
+remediation_hint: Before upgrading, install the GCE PD CSI driver and confirm the volumes are served by it, then replace the inline volume in the pod template with a PersistentVolumeClaim to the CSI-backed volume if they are not migrated automatically.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.28.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The feature gates `CSIMigrationGCE` is graduated to GA and were unconditionally enabled have been removed in `v1.25`, and the entire `gcepd` package has been removed.
+- url: https://kubernetes.io/blog/2023/08/15/kubernetes-v1-28-release/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: Removal of CSI Migration for GCE PD
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.28.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: GCEPersistentDisk *GCEPersistentDiskVolumeSource `json:"gcePersistentDisk,omitempty" protobuf:"bytes,3,opt,name=gcePersistentDisk"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.28-kubernetes-gce-pd-inline-volume-removed/positive
+  negative: fixtures/k8s-1.28-kubernetes-gce-pd-inline-volume-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #117055; the release blog lists ''Removal of CSI Migration for GCE PD'' under Removals. The changelog sentence is garbled (''have been removed in v1.25'' for a 1.28 change). Sibling of k8s-1.28-kubernetes-gce-pd-volume-plugin-removed, which covers the PersistentVolume field. This entry covers the inline volume source in a pod spec for every workload kind through path_mode: pod_spec (data-formats 3.2); expectations carry no field, because the format of a [] path in a finding is not specified. The API field still exists in core/v1 at v1.28.0, so the field is ignored rather than rejected. The note names no replacement; the ''equivalent CSI driver'' wording is the curator''s inference (the gcepd package removal means in-tree GCE PD code no longer exists): UNVERIFIED. Author to confirm severity.'

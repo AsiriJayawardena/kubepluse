@@ -1,0 +1,34 @@
+id: k8s-1.27-kube-controller-manager-enable-taint-manager-flag-removed
+title: kube-controller-manager 1.27 removes the --enable-taint-manager flag
+component: kube-controller-manager
+change_type: flag_removed
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-controller-manager
+    flag: --enable-taint-manager
+message: The kube-controller-manager on {node} runs with --enable-taint-manager, which is removed in Kubernetes {version}.
+remediation_hint: Remove --enable-taint-manager from the kube-controller-manager static Pod manifest and from any installer configuration that generates it before upgrading. Taint-based eviction stays enabled.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Remove deprecated `--enable-taint-manager` and `--pod-eviction-timeout` CLI
+- url: https://kubernetes.io/blog/2023/03/17/upcoming-changes-in-kubernetes-v1-27/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The kube-controller-manager command line argument --enable-taint-manager is deprecated, and will be removed in Kubernetes v1.27.
+- url: https://kubernetes.io/blog/2023/03/17/upcoming-changes-in-kubernetes-v1-27/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: is already enabled by default and will continue to be implicitly enabled when the flag is removed.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kube-controller-manager-enable-taint-manager-flag-removed/positive
+  negative: fixtures/k8s-1.27-kube-controller-manager-enable-taint-manager-flag-removed/negative
+notes: 'API Change section, PR #115840 (one note covers this flag and --pod-eviction-timeout; each has its own entry). Deprecated in 1.25 (k8s-1.25-kube-controller-manager-enable-taint-manager-flag-deprecated). Severity high assumes a component refuses to start with an unknown flag; the release note does not state the failure mode (author to confirm). Static-pod fixtures hold no mirror Pod, so the finding names the Node (data-formats 3.2).'

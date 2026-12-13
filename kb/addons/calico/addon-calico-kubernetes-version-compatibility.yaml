@@ -31,7 +31,7 @@ check:
     - {k8s: "1.35", versions: ">=3.30.0, <3.34.0"}
     - {k8s: "1.36", versions: ">=3.32.0, <3.34.0"}
     - {k8s: "1.37", versions: ">=3.33.0, <3.34.0"}
-message: '{object} runs Calico {value}, which is outside the range tested with Kubernetes {version} ({detail}).'
+message: '{object} runs Calico {value}. Calico versions tested with Kubernetes {version}: {detail}.'
 remediation_hint: Before upgrading to the target Kubernetes minor, upgrade Calico to a release whose requirements page lists that minor, following the Calico upgrade guide for your install method (operator or manifest). Check the Calico release you choose against the target minor again after upgrading Calico.
 sources:
 - url: https://docs.tigera.io/archive/v3.22/getting-started/kubernetes/requirements

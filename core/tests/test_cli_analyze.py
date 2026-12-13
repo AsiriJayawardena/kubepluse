@@ -276,10 +276,7 @@ class TestDiffCli:
 class TestKbValidate:
     def test_ok(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(["kb", "validate", str(TEST_KB), "--schema", str(SCHEMA_PATH)]) == 0
-        assert (
-            "KB OK: 1 valid entries, 0 problems; fixtures 2 passed, 0 failed, 0 skipped"
-            in capsys.readouterr().out
-        )
+        assert "KB OK: 1 valid entries, 0 problems; fixtures 2 passed, 0 failed\n" in capsys.readouterr().out
 
     def test_json(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(["kb", "validate", str(TEST_KB), "--schema", str(SCHEMA_PATH), "--output", "json"]) == 0
@@ -325,7 +322,11 @@ class TestKbValidate:
         assert main(["kb", "validate", str(tmp_path)]) == 2
         assert main(["kb", "validate", str(tmp_path / "missing")]) == 2
 
-    def test_skipped_kind_fixture(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_every_kind_is_evaluated_never_skipped(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A component_version entry pointed at the S1 fixtures is evaluated: its positive fixture
+        # expects a BGPPeer finding the check cannot produce, so it fails instead of being skipped.
         kb = tmp_path / "kb"
         shutil.copytree(TEST_KB, kb)
         entry = yaml.safe_load((kb / "k8s" / "1.24" / f"{S1_ID}.yaml").read_text(encoding="utf-8"))
@@ -352,5 +353,8 @@ class TestKbValidate:
             "negative": "fixtures/k8s-1.24-flag/negative",
         }
         (kb / "k8s" / "1.24" / "k8s-1.24-flag.yaml").write_text(yaml.safe_dump(entry), encoding="utf-8")
-        assert main(["kb", "validate", str(kb), "--schema", str(SCHEMA_PATH)]) == 0
-        assert "fixtures 2 passed, 0 failed, 2 skipped" in capsys.readouterr().out
+        assert main(["kb", "validate", str(kb), "--schema", str(SCHEMA_PATH)]) == 1
+        out = capsys.readouterr().out
+        assert "fixtures 3 passed, 1 failed\n" in out
+        assert "[fixture_positive] expected finding not produced" in out
+        assert "skipped" not in out

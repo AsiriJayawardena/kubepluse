@@ -275,6 +275,51 @@ class TestFlagRemovedKubeProxy:
         ds = workload("DaemonSet", "kube-proxy", {"containers": [{"name": "k", "args": ["--cleanup-ipvs"]}]})
         assert run(self.ENTRY, [ds])["findings"] == []
 
+    # kube-proxy as a static pod (for example kops): NodeFacts static_pods[kube-proxy].flags.
+    @staticmethod
+    def proxy_facts(node: str, flags: list[str] | None) -> dict[str, Any]:
+        return facts(node, static_pods=[{"component": "kube-proxy", "image": "x", "flags": flags}])
+
+    def test_static_pod_flags_name_the_node(self) -> None:
+        doc = run(self.ENTRY, [k8s_node("w-1")], [self.proxy_facts("w-1", ["--cleanup-ipvs=true"])])
+        [f] = doc["findings"]
+        assert (f["object"]["kind"], f["object"]["name"]) == ("Node", "w-1")
+        assert f["field"] == "static_pods[kube-proxy].flags"
+        assert f["evidence"]["matched"] == ["--cleanup-ipvs=true"]
+        assert f["evidence"]["node"] == "w-1"
+        assert doc["errors"] == []
+
+    def test_static_pod_flags_name_the_mirror_pod_when_present(self) -> None:
+        mirror = workload("Pod", "kube-proxy-w-1", {}, namespace="kube-system")
+        doc = run(self.ENTRY, [k8s_node("w-1"), mirror], [self.proxy_facts("w-1", ["--cleanup-ipvs"])])
+        [f] = doc["findings"]
+        assert (f["object"]["kind"], f["object"]["namespace"], f["object"]["name"]) == (
+            "Pod",
+            "kube-system",
+            "kube-proxy-w-1",
+        )
+        assert f["field"] == "static_pods[kube-proxy].flags"
+
+    def test_node_without_a_kube_proxy_static_pod_is_no_finding_and_no_error(self) -> None:
+        doc = run(self.ENTRY, [k8s_node("w-1")], [facts("w-1", static_pods=[])])
+        assert (doc["findings"], doc["errors"]) == ([], [])
+
+    def test_node_facts_without_static_pods_data_is_no_error_for_kube_proxy(self) -> None:
+        # The DaemonSet is the usual deployment; a node whose facts say nothing is not an error.
+        doc = run(self.ENTRY, [k8s_node("w-1"), k8s_node("w-2")], [facts("w-1", static_pods=None)])
+        assert (doc["findings"], doc["errors"]) == ([], [])
+
+    def test_static_pod_with_null_flags_is_missing_facts(self) -> None:
+        doc = run(self.ENTRY, [k8s_node("w-1")], [self.proxy_facts("w-1", None)])
+        assert doc["findings"] == []
+        [error] = errors_of(doc)
+        assert error["field"] == "static_pods[kube-proxy].flags"
+
+    def test_static_pod_and_daemonset_paths_both_report(self) -> None:
+        ds = self.proxy(args=["--cleanup-ipvs=true"])
+        doc = run(self.ENTRY, [ds, k8s_node("w-1")], [self.proxy_facts("w-1", ["--cleanup-ipvs=true"])])
+        assert sorted(f["object"]["kind"] for f in doc["findings"]) == ["DaemonSet", "Node"]
+
 
 # ======================================================================= node_requirement
 

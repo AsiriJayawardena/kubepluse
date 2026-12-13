@@ -82,6 +82,11 @@ EXCLUDED_KINDS: Final[frozenset[tuple[str, str]]] = frozenset(
 EXCLUDED_KINDS_ANY_GROUP: Final = frozenset({"Secret"})
 
 
+def is_secret_kind(kind: str) -> bool:
+    """Kinds dropped from every input, manifest files included (ADR-0008 keeps them excluded)."""
+    return kind in EXCLUDED_KINDS_ANY_GROUP
+
+
 def excluded_resources_for_meta() -> list[str]:
     """The `excluded_resources` value written to meta.json: the spec list plus the metrics groups."""
     return [*EXCLUDED_RESOURCES, EXCLUDED_API_GROUPS_PATTERN]
@@ -147,6 +152,8 @@ REDACTION_RECORD: Final[Mapping[str, Any]] = {
     "last_applied": "reduced",
     "nodefacts_flags": "redacted",
 }
+# Set in `meta.redaction` when manifest input kept never-collected objects as identities (ADR-0008).
+MANIFEST_IDENTITIES_KEY: Final = "manifest_identities"
 
 # ---------------------------------------------------------------- errors
 

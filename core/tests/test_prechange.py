@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import random
@@ -11,14 +12,17 @@ import pytest
 
 from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.analyzer import AnalysisInputError, AnalysisResult, analyze
+from kubepulse.prechange.checks import CHECKS, COVERAGE_ONLY_KINDS
 from kubepulse.prechange.context import HelmRelease
 from kubepulse.prechange.findings import finding_id, render_message
+from kubepulse.prechange.report import findings_markdown
 from kubepulse.prechange.severity import selector_severity, toleration_severity
 from kubepulse.snapshot.formats import canonical_json
 
 from conftest import (
     CONTROL_PLANE,
     MASTER,
+    SCHEMA_PATH,
     bgppeer,
     cp_node,
     k8s_node,
@@ -513,30 +517,32 @@ class TestCoverageAndFormat:
         assert result["coverage"]["applicable_entries"] == 1
         assert result["coverage"]["evaluated_entries"] == 0
 
-    def test_unevaluated_kinds_are_listed_not_silent(self) -> None:
-        # component_version and the readiness kinds have no evaluator yet (Phase 1 slice 2, part 2).
-        version = make_entry(
-            "k8s-1.24-test-version",
-            "component_version",
-            {
-                "component": "calico",
-                "detect": {
-                    "kind": "DaemonSet",
-                    "container": "calico-node",
-                    "image_regex": ":v(?P<version>.+)$",
-                },
-                "supported": [{"k8s": "1.24", "versions": ">=3.20"}],
-            },
+    def test_a_kind_without_evaluator_is_listed_not_silent(self) -> None:
+        # Every schema kind has an evaluator; the guard covers entries built in code.
+        fake = dataclasses.replace(
+            make_entry("k8s-1.24-test-fake", "manual", {}), check_kind="not_a_real_kind"
         )
+        result = run([cp_node()], fake).to_dict()
+        assert result["skipped_kinds"] == {"not_a_real_kind": ["k8s-1.24-test-fake"]}
+        assert result["coverage"]["skipped_entries"] == 1
+        assert result["coverage"]["evaluated_entries"] == 0
+        assert "## Skipped check kinds (no evaluator)" in findings_markdown(result)
+
+    def test_readiness_entries_need_include_readiness(self) -> None:
         pdb = make_entry("readiness-test-pdb", "pdb_blocks_drain", {}, version=None, trigger="any_upgrade")
-        result = run([cp_node()], version, pdb).to_dict()
-        assert result["skipped_kinds"] == {"component_version": ["k8s-1.24-test-version"]}
-        with_readiness = run([cp_node()], version, pdb, include_readiness=True).to_dict()
-        assert with_readiness["skipped_kinds"] == {
-            "component_version": ["k8s-1.24-test-version"],
-            "pdb_blocks_drain": ["readiness-test-pdb"],
-        }
-        assert with_readiness["coverage"]["skipped_entries"] == 2
+        without = run([cp_node()], pdb).to_dict()
+        assert without["coverage"]["applicable_entries"] == 0
+        assert without["coverage"]["skipped_entries"] == 0
+        assert without["skipped_kinds"] == {}
+        with_readiness = run([cp_node()], pdb, include_readiness=True).to_dict()
+        assert with_readiness["coverage"]["applicable_entries"] == 1
+        assert with_readiness["coverage"]["evaluated_entries"] == 1
+        assert with_readiness["skipped_kinds"] == {}
+
+    def test_every_schema_kind_has_an_evaluator(self) -> None:
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        kinds = set(schema["$defs"]["check"]["properties"]["kind"]["enum"])
+        assert kinds == set(CHECKS) | set(COVERAGE_ONLY_KINDS)
 
     def test_version_filtering(self) -> None:
         later = make_entry(

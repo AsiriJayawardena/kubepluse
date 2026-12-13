@@ -1,0 +1,40 @@
+id: k8s-1.27-kube-apiserver-csistoragecapacity-storage-v1beta1-removed
+title: kube-apiserver 1.27 stops serving storage.k8s.io/v1beta1 CSIStorageCapacity
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: storage.k8s.io
+    version: v1beta1
+    kind: CSIStorageCapacity
+    replacement: storage.k8s.io/v1
+message: '{object} was applied or updated through storage.k8s.io/v1beta1 CSIStorageCapacity, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through storage.k8s.io/v1.'
+remediation_hint: Migrate manifests and API clients to storage.k8s.io/v1 (available since v1.24). CSI drivers and external-provisioner sidecars that publish CSIStorageCapacity objects must be recent enough to use v1.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#csistoragecapacity-v127
+  kind: docs
+  retrieved: '2026-12-12'
+  quote: The storage.k8s.io/v1beta1 API version of CSIStorageCapacity is no longer served as of v1.27.
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#csistoragecapacity-v127
+  kind: docs
+  retrieved: '2026-12-12'
+  quote: Migrate manifests and API clients to use the storage.k8s.io/v1 API version, available since v1.24.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Storage.k8s.io/v1beta1 API version of CSIStorageCapacity will no longer be served
+- url: https://kubernetes.io/blog/2023/03/17/upcoming-changes-in-kubernetes-v1-27/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The storage.k8s.io/v1beta1 API version of CSIStorageCapacity was deprecated in v1.24, and it will no longer be served in v1.27.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kube-apiserver-csistoragecapacity-storage-v1beta1-removed/positive
+  negative: fixtures/k8s-1.27-kube-apiserver-csistoragecapacity-storage-v1beta1-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #116523. Pluto versions.yaml agrees (removed-in v1.27.0). The 1.27 blog dates the deprecation to v1.24; inventory README open question 2 (no 1.24 deprecation entry) stays open, because the 1.24 files are outside this slice. The sentence about CSI drivers and sidecars in the hint is the curator''s gloss and has no quote: UNVERIFIED.'

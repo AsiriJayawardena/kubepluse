@@ -1,0 +1,30 @@
+id: k8s-1.26-kube-apiserver-master-service-namespace-flag-deprecated
+title: kube-apiserver 1.26 deprecates the unused --master-service-namespace flag
+component: kube-apiserver
+change_type: deprecation_warning
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --master-service-namespace
+message: The kube-apiserver on {node} runs with --master-service-namespace, which is deprecated in Kubernetes {version} and removed in 1.27.
+remediation_hint: Remove --master-service-namespace from the kube-apiserver static Pod manifest; the flag has no effect and is removed in 1.27 (see k8s-1.27-kube-apiserver-master-service-namespace-flag-removed).
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: 'Kube-apiserver: the unused `--master-service-namespace` flag was deprecated and will be removed in v1.27.'
+- url: https://kubernetes.io/blog/2022/11/18/upcoming-changes-in-kubernetes-1-26/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The --master-service-namespace command line argument to the kube-apiserver doesn't have any effect, and was already informally deprecated.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kube-apiserver-master-service-namespace-flag-deprecated/positive
+  negative: fixtures/k8s-1.26-kube-apiserver-master-service-namespace-flag-deprecated/negative
+notes: 'Deprecation section, PR #112797. Deprecation only: flag_removed is used as the matcher with change_type deprecation_warning and severity low (inventory README open question 1). The fixtures hold no mirror Pod, so the finding names the Node, field static_pods[kube-apiserver].flags (data-formats 3.2).'

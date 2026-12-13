@@ -1,0 +1,4 @@
+description: Same PersistentVolume served by a CSI driver.
+current_version: '1.27'
+target_version: '1.28'
+server_version: v1.27.0

@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.27-kube-apiserver-csistoragecapacity-storage-v1beta1-removed
+  object:
+    apiVersion: storage.k8s.io/v1
+    kind: CSIStorageCapacity
+    name: fast-capacity
+    namespace: csi
+  min_severity: medium

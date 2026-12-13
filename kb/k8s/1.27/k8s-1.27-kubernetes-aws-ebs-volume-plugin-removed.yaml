@@ -1,0 +1,32 @@
+id: k8s-1.27-kubernetes-aws-ebs-volume-plugin-removed
+title: Kubernetes 1.27 removes the in-tree aws-ebs volume plugin
+component: kubernetes
+change_type: field_removed
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.awsElasticBlockStore
+    replacement: spec.csi (an equivalent CSI driver)
+message: '{object} uses the in-tree aws-ebs volume plugin (spec.awsElasticBlockStore). Kubernetes {version} removes the in-tree plugin, so this volume depends on an equivalent out-of-tree CSI driver being installed.'
+remediation_hint: Before upgrading, install the AWS EBS CSI driver (cloud-provider-aws names the external provider and CSI driver) and confirm the volumes are served by it, then switch the claims that bind this PersistentVolume to the CSI-backed volume if they are not migrated automatically.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The in-tree cloud provider for AWS (and the EBS storage plugin) has now been removed. Please use the external cloud provider and CSI driver from https://github.com/kubernetes/cloud-provider-aws instead.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.27.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: AWSElasticBlockStore *AWSElasticBlockStoreVolumeSource `json:"awsElasticBlockStore,omitempty" protobuf:"bytes,2,opt,name=awsElasticBlockStore"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kubernetes-aws-ebs-volume-plugin-removed/positive
+  negative: fixtures/k8s-1.27-kubernetes-aws-ebs-volume-plugin-removed/negative
+notes: 'Urgent Upgrade Note, PR #115838. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.27-kubernetes-aws-ebs-inline-volume-removed (path_mode: pod_spec). The cloud-provider half of the same note (--cloud-provider=aws) is a flag value and is not checkable; see the inventory row. The API field still exists in core/v1 at v1.27.0, so the field is ignored rather than rejected. CHANGELOG-1.25 records CSIMigrationAWS as GA and locked (inventory 1.25 row), so existing in-tree EBS objects may keep working through CSI migration once the EBS CSI driver is installed; the 1.27 note does not say so and does not name the object-level impact: UNVERIFIED, author to confirm severity. The check fires whether or not the aws-ebs-csi-driver is installed (see addon-aws-ebs-csi-driver in a later slice).'

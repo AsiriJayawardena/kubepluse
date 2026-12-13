@@ -1,0 +1,36 @@
+id: k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed
+title: Kubernetes 1.27 removes the alpha seccomp pod annotation; Pods using it lose their profile
+component: kubelet
+change_type: field_removed
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Pod
+    path: metadata.annotations["seccomp.security.alpha.kubernetes.io/pod"]
+    replacement: spec.securityContext.seccompProfile
+message: '{object} sets the alpha annotation seccomp.security.alpha.kubernetes.io/pod, which Kubernetes {version} no longer turns into a seccomp profile.'
+remediation_hint: Replace the annotation with spec.securityContext.seccompProfile (pod level) or the container's securityContext.seccompProfile before upgrading, so the pod keeps its seccomp restrictions.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Support for the alpha seccomp annotations `seccomp.security.alpha.kubernetes.io/pod` and `container.seccomp.security.alpha.kubernetes.io` were deprecated since v1.19, now have been completely removed.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The seccomp fields are no longer auto-populated when pods with seccomp annotations are created.
+- url: https://kubernetes.io/blog/2023/03/17/upcoming-changes-in-kubernetes-v1-27/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The seccomp fields are no longer auto-populated when pods
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed/positive
+  negative: fixtures/k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed/negative
+notes: 'Deprecation section, PR #114947; the 1.25 row (alpha annotations partially removed, PR #109819) named removal of auto-population for 1.27. Only the pod-level key is covered: the container-level key is `container.seccomp.security.alpha.kubernetes.io/<container name>`, whose suffix a dot path cannot wildcard. Severity medium: the note does not say what happens to the pod, but the consequence of ''no longer auto-populated'' is that the pod runs without the seccomp profile the annotation requested (curator inference: UNVERIFIED; author to confirm and to consider high). This entry covers Pod objects (annotation on the Pod); workload templates are covered by k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed-in-templates.'

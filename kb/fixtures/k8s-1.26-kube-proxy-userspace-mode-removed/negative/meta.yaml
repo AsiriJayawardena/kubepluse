@@ -1,0 +1,4 @@
+description: kube-proxy ConfigMap selects the iptables mode.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0

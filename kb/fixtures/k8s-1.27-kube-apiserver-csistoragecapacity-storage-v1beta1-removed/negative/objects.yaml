@@ -1,0 +1,13 @@
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIStorageCapacity
+metadata:
+  name: fast-capacity
+  namespace: csi
+  managedFields:
+  - manager: kubectl-client-side-apply
+    operation: Update
+    apiVersion: storage.k8s.io/v1
+    time: '2022-06-01T10:00:00Z'
+storageClassName: fast
+capacity: 100Gi

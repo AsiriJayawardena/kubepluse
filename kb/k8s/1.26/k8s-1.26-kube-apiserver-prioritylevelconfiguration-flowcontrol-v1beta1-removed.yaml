@@ -1,0 +1,40 @@
+id: k8s-1.26-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta1-removed
+title: kube-apiserver 1.26 stops serving flowcontrol.apiserver.k8s.io/v1beta1 PriorityLevelConfiguration
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: flowcontrol.apiserver.k8s.io
+    version: v1beta1
+    kind: PriorityLevelConfiguration
+    replacement: flowcontrol.apiserver.k8s.io/v1beta2
+message: '{object} was applied or updated through flowcontrol.apiserver.k8s.io/v1beta1 PriorityLevelConfiguration, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through the newer version.'
+remediation_hint: Migrate manifests and API clients to flowcontrol.apiserver.k8s.io/v1beta2 (the version named by the migration guide for 1.26), or to v1beta3 (available since v1.26). v1beta2 is itself no longer served from v1.29.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#flowcontrol-resources-v126
+  kind: docs
+  retrieved: '2026-12-12'
+  quote: The flowcontrol.apiserver.k8s.io/v1beta1 API version of FlowSchema and PriorityLevelConfiguration is no longer served as of v1.26.
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#flowcontrol-resources-v126
+  kind: docs
+  retrieved: '2026-12-12'
+  quote: Migrate manifests and API clients to use the flowcontrol.apiserver.k8s.io/v1beta2 API version.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Deprecated beta APIs scheduled for removal in `v1.26` are no longer served.
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#flowcontrol-resources-v129
+  kind: docs
+  retrieved: '2026-12-12'
+  quote: or the flowcontrol.apiserver.k8s.io/v1beta3 API version, available since v1.26.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta1-removed/positive
+  negative: fixtures/k8s-1.26-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta1-removed/negative
+notes: 'One entry per kind; the guide covers FlowSchema and PriorityLevelConfiguration together. Urgent Upgrade Note, PR #111973. Pluto versions.yaml disagrees: it lists flowcontrol.apiserver.k8s.io/v1beta1 FlowSchema and PriorityLevelConfiguration as removed-in v1.29.0 (replacement v1beta3), which contradicts the migration guide and the 1.26 changelog; the guide and changelog are followed here (see inventory README). A generic ''FlowControl'' v1beta1 line in Pluto does say removed-in v1.26.0. '

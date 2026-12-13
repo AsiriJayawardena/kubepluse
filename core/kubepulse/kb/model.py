@@ -11,30 +11,6 @@ from kubepulse.kb.versions import ANY_UPGRADE, UPGRADE_CROSSES_VERSION, applies
 
 SEVERITIES: Final = ("info", "low", "medium", "high", "critical")
 
-# Check kinds as of Phase 1 slice 1 (the evaluator registry is `kubepulse.prechange.checks.CHECKS`; kinds
-# without an evaluator load and validate but are listed under `skipped_kinds` in analysis output).
-SLICE1_KINDS: Final = frozenset(
-    {
-        "selector_depends_on_label",
-        "toleration_missing_for_taint",
-        "api_removed",
-        "field_removed",
-        "default_changed",
-        "manual",
-    }
-)
-ALL_KINDS: Final = frozenset(
-    SLICE1_KINDS
-    | {
-        "flag_removed",
-        "node_requirement",
-        "config_value",
-        "component_version",
-        "pdb_blocks_drain",
-        "webhook_blocks_on_failure",
-    }
-)
-
 MESSAGE_PLACEHOLDERS: Final = frozenset(
     {"object", "node", "value", "version", "label_key", "taint", "detail"}
 )

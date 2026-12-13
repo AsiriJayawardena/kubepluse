@@ -1,0 +1,6 @@
+description: Same node without --master-service-namespace; the remaining kube-apiserver flags must not be mistaken for it.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0
+node_versions:
+  cp-1: v1.25.0

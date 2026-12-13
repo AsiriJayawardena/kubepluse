@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.27-kubernetes-node-externalid-field-deprecated
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: low
+  field: spec.externalID

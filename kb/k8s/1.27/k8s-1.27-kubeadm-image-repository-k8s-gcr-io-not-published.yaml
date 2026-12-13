@@ -1,0 +1,45 @@
+id: k8s-1.27-kubeadm-image-repository-k8s-gcr-io-not-published
+title: kubeadm 1.27 images are not published to k8s.gcr.io; an imageRepository of k8s.gcr.io fails
+component: kubeadm
+change_type: behavior_changed
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: config_value
+  params:
+    object:
+      apiVersion: v1
+      kind: ConfigMap
+      namespace: kube-system
+      name: kubeadm-config
+    path: data.ClusterConfiguration|yaml.imageRepository
+    at_risk_when:
+      operator: eq
+      value: k8s.gcr.io
+message: '{object} sets imageRepository to {value}. Kubernetes {version} images are not published to that registry, so pulling the control-plane images for {version} will fail.'
+remediation_hint: Set imageRepository to registry.k8s.io (or a mirror that holds the 1.27 images) in the kubeadm ClusterConfiguration before running kubeadm upgrade, and update kubelet's pod-infra/sandbox image setting if it points at k8s.gcr.io.
+sources:
+- url: https://kubernetes.io/blog/2023/04/11/kubernetes-v1-27-release/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: Kubernetes v1.27 release will not be published to the k8s.gcr.io registry.
+- url: https://kubernetes.io/blog/2023/04/11/kubernetes-v1-27-release/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: This value is overridable in kubeadm and kubelet but setting it to k8s.gcr.io will fail for new releases after April as they won’t be present in the old registry.
+- url: https://kubernetes.io/blog/2023/03/17/upcoming-changes-in-kubernetes-v1-27/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The v1.27 Kubernetes release will not be published to the old registry.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.27.0/cmd/kubeadm/app/constants/constants.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: ClusterConfigurationConfigMapKey = "ClusterConfiguration"
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kubeadm-image-repository-k8s-gcr-io-not-published/positive
+  negative: fixtures/k8s-1.27-kubeadm-image-repository-k8s-gcr-io-not-published/negative
+notes: 'No changelog line: the primary sources are the 1.27 release and removals blog posts. Complements k8s-1.25-kubeadm-image-repository-k8s-gcr-io-rewritten: kubeadm 1.25 rewrote a stored k8s.gcr.io value during `upgrade apply`, so this fires for clusters whose stored value was set (or re-set) to k8s.gcr.io afterwards. The hint''s sandbox-image clause is the curator''s gloss (the blog says only ''kubeadm and kubelet''): UNVERIFIED. Other manifests that pull from k8s.gcr.io keep working through the redirect and are not matched.'

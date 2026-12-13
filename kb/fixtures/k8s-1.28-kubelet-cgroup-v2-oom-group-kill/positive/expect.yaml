@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.28-kubelet-cgroup-v2-oom-group-kill
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: low

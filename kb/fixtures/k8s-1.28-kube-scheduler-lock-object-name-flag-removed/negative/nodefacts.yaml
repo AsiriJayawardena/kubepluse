@@ -1,0 +1,41 @@
+- format: kubepulse-nodefacts/v1
+  node: cp-1
+  source: fixture
+  collected_at: '2026-12-12T00:00:00Z'
+  cgroup:
+    fs_type: cgroup2fs
+    version: v2
+  runtime:
+    name: containerd
+    version: 1.6.21
+  kernel: null
+  os_image: null
+  boot_id: null
+  kubelet:
+    version: v1.27.0
+    config: null
+    flags:
+    - --container-runtime-endpoint=unix:///run/containerd/containerd.sock
+    - --node-ip=172.18.0.3
+  static_pods:
+  - component: kube-apiserver
+    image: registry.k8s.io/kube-apiserver:v1.27.0
+    flags:
+    - --advertise-address=172.18.0.2
+    - --secure-port=6443
+    - --etcd-servers=https://127.0.0.1:2379
+    - --service-cluster-ip-range=10.96.0.0/16
+    - --authorization-mode=Node,RBAC
+  - component: kube-controller-manager
+    image: registry.k8s.io/kube-controller-manager:v1.27.0
+    flags:
+    - --bind-address=127.0.0.1
+    - --leader-elect=true
+    - --use-service-account-credentials=true
+  - component: kube-scheduler
+    image: registry.k8s.io/kube-scheduler:v1.27.0
+    flags:
+    - --bind-address=127.0.0.1
+    - --leader-elect=true
+  cni: null
+  kernel_modules: null

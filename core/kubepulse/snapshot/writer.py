@@ -45,6 +45,7 @@ class Payload:
     objects_bytes: bytes
     nodefacts_bytes: bytes
     warnings: list[str]
+    identities: int = 0  # manifest objects kept as identities only (ADR-0008)
 
     @property
     def id(self) -> str:
@@ -67,9 +68,15 @@ def _sorted_unique(objects: Iterable[dict[str, Any]], warnings: list[str]) -> li
 def build_payload(
     objects: Iterable[Any],
     nodefacts: Iterable[NodeFacts | Mapping[str, Any]] | None = None,
+    *,
+    manifest_identities: bool = False,
 ) -> Payload:
-    """Reduce, sort, de-duplicate and serialize. Pure: the same input in any order gives the same bytes."""
-    reduction = reduce_objects(objects)
+    """Reduce, sort, de-duplicate and serialize. Pure: the same input in any order gives the same bytes.
+
+    `manifest_identities` is for objects read from manifest files only (ADR-0008); snapshot writers
+    and readers never set it.
+    """
+    reduction = reduce_objects(objects, manifest_identities=manifest_identities)
     warnings = reduction.warnings()
     sorted_objects = _sorted_unique(reduction.objects, warnings)
     objects_bytes = b"".join(dumps_line(o) for o in sorted_objects)
@@ -86,7 +93,9 @@ def build_payload(
             continue
         unique_facts.append(record)
     nodefacts_bytes = b"".join(dumps_line(f.to_dict()) for f in unique_facts)
-    return Payload(sorted_objects, unique_facts, objects_bytes, nodefacts_bytes, warnings)
+    return Payload(
+        sorted_objects, unique_facts, objects_bytes, nodefacts_bytes, warnings, reduction.identities
+    )
 
 
 def node_versions_from(objects: Iterable[Mapping[str, Any]]) -> dict[str, str]:

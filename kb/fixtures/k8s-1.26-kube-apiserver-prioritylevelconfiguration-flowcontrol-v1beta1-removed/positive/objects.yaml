@@ -1,0 +1,16 @@
+---
+apiVersion: flowcontrol.apiserver.k8s.io/v1beta2
+kind: PriorityLevelConfiguration
+metadata:
+  name: workload-low
+  managedFields:
+  - manager: kubectl-client-side-apply
+    operation: Update
+    apiVersion: flowcontrol.apiserver.k8s.io/v1beta1
+    time: '2022-06-01T10:00:00Z'
+spec:
+  type: Limited
+  limited:
+    assuredConcurrencyShares: 10
+    limitResponse:
+      type: Reject

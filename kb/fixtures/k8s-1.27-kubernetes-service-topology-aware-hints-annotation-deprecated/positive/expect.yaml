@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.27-kubernetes-service-topology-aware-hints-annotation-deprecated
+  object:
+    apiVersion: v1
+    kind: Service
+    namespace: shop
+    name: web
+  min_severity: low

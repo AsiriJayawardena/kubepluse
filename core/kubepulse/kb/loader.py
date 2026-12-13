@@ -35,6 +35,7 @@ from kubepulse.kb.expect import ExpectedFinding, ExpectError, load_expect
 from kubepulse.kb.model import MESSAGE_PLACEHOLDERS, KBEntry, severity_rank
 from kubepulse.kb.versions import ANY_UPGRADE, VersionError
 from kubepulse.kb.yamlio import YamlError, load_one
+from kubepulse.prechange.addons import ComponentParamsError, ComponentSpec
 from kubepulse.prechange.predicates import Predicate, PredicateError
 
 ENTRY_DIRS: Final = ("k8s", "addons", "readiness")
@@ -230,6 +231,11 @@ def _content_problems(entry: KBEntry, rel: str) -> list[Problem]:
             Predicate.from_params(params["at_risk_when"])
         except PredicateError as exc:
             problems.append(Problem(rel, "params", f"at_risk_when: {exc}", entry.id))
+    if entry.check_kind == "component_version":
+        try:
+            ComponentSpec.from_params(params)
+        except ComponentParamsError as exc:
+            problems.append(Problem(rel, "params", str(exc), entry.id))
     return problems
 
 

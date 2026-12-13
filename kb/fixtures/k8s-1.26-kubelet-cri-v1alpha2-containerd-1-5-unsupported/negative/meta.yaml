@@ -1,0 +1,6 @@
+description: Same worker with containerd 1.6.0, the lowest version the blog names as sufficient.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0
+node_versions:
+  worker-1: v1.25.0

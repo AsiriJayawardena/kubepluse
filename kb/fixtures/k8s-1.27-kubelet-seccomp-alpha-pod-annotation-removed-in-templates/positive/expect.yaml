@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed-in-templates
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: shop
+    name: web
+  min_severity: medium

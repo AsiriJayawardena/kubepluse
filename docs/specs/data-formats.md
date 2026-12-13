@@ -33,7 +33,7 @@ Producers:
   "context_sha256_12": "3f1c9a0b7d2e",
   "resource_counts": {"pods": 42, "bgppeers.crd.projectcalico.org": 1},
   "excluded_resources": ["secrets", "events", "events.events.k8s.io", "leases.coordination.k8s.io", "endpoints", "endpointslices.discovery.k8s.io", "controllerrevisions.apps", "componentstatuses", "*.metrics.k8s.io"],
-  "redaction": {"env_values": true, "configmap_data": "allowlist", "managed_fields": "reduced", "last_applied": "reduced", "nodefacts_flags": "redacted"},
+  "redaction": {"env_values": true, "configmap_data": "allowlist", "managed_fields": "reduced", "last_applied": "reduced", "nodefacts_flags": "redacted", "manifest_identities": false},
   "warnings": ["bgpfilters.crd.projectcalico.org: forbidden"]
 }
 ```
@@ -45,6 +45,7 @@ Producers:
 ### Privacy and reduction rules (never weaken without an ADR)
 
 - **Never collected:** Secrets, Events (core stores Events separately), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, and anything in `metrics.k8s.io` or its subgroups (`custom.metrics.k8s.io`, `external.metrics.k8s.io`). As defence in depth, a resource whose plural is `secrets` is never requested in any API group, and an object of kind `Secret` in any group is dropped during reduction.
+  - **Manifest input (ADR-0008):** when objects come from manifest files (`--from-manifests`, a fixture's `manifests/`), an object of a never-collected kind other than Secret is kept as its identity only, `{apiVersion, kind, metadata: {name, namespace}}`, and `meta.redaction.manifest_identities` is `true` (otherwise it is `false` or absent). Secrets are still dropped. Live collection never requests these kinds.
 - **Helm releases (opt-in):** decoded in memory from release Secrets. Only manifest identities are kept; values and manifest bodies are dropped.
 - **ConfigMaps:** data is kept only for the allowlist below. Every other ConfigMap keeps its metadata plus `kubepulseRedactedKeys: [key names]`.
   - `kube-system/kube-proxy`
@@ -81,7 +82,7 @@ A fixture is a directory with:
 - `objects.yaml`: multi-document objects
 - `nodefacts.yaml`: a list of §2 records
 - `expect.yaml` (§3.4)
-- optionally `manifests/`: `*.yaml` files of multi-document manifests, analysed exactly as `kubepulse analyze --from-manifests` would. Findings name the manifest object; `evidence` carries the file name relative to the fixture
+- optionally `manifests/`: `*.yaml` files of multi-document manifests, analysed exactly as `kubepulse analyze --from-manifests` would. Findings name the manifest object; `evidence.file` carries the file name relative to the manifests root (the fixture's `manifests/`, or the `--from-manifests` directory)
 - optionally `helm-releases.yaml`: a list of `{name, namespace, chart, manifest}`, where `manifest` is the release's rendered manifest text. This is the already-decoded form of a Helm release, so fixtures never contain Secret payloads
 
 A fixture needs `meta.yaml` and `expect.yaml`. Each of `objects.yaml`, `nodefacts.yaml`, `manifests/` and `helm-releases.yaml` may be absent; absent means empty.
@@ -155,7 +156,7 @@ Dot paths: segments separated by `.`; `[]` iterates a list; a segment holding do
 
 **Path mode.** `path_mode: object` (the default) resolves `path` from the object root. `path_mode: pod_spec` resolves it relative to the pod spec:
 - `spec` of a Pod
-- `spec.template.spec` of a Deployment, StatefulSet, DaemonSet, ReplicaSet or Job
+- `spec.template.spec` of a Deployment, StatefulSet, DaemonSet, ReplicaSet, ReplicationController or Job
 - `spec.jobTemplate.spec.template.spec` of a CronJob
 
 One entry with `kinds: [Pod, Deployment, CronJob, …]` and `path: securityContext.seccompProfile` therefore covers every workload. The finding's `field` is the full path from the object root.
@@ -177,6 +178,8 @@ One entry with `kinds: [Pod, Deployment, CronJob, …]` and `path: securityConte
   - for `node_requirement` on node facts, it records `missing_facts` (a `null` parent such as `kubelet.config: null` counts as missing)
   - for `node_requirement` on node status, and for `config_value`, an absent path is no finding and no error
 
+With `parse: kernel`, a kernel release is reduced to its leading numeric version `^v?\d+(\.\d+){0,2}` before comparison. Everything after it, the distro suffix, is dropped, so `5.10.0-21-amd64`, `5.15.133+`, `5.10.205-195.807.amzn2.x86_64`, `4.18.0-553.el8_10.x86_64` and `6.8.0-45-generic` become `5.10.0`, `5.15.133`, `5.10.205`, `4.18.0` and `6.8.0`. Use it for every kernel threshold: plain `semver` reads the distro suffix as a pre-release, so `5.10.0-21-amd64` would sort below `5.10.0`. A kernel string with no leading numeric version records `unparsed_value`.
+
 With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containerd, version: 1.7.24}`, and `runtime` filters by name, case-insensitively. A bare version, such as NodeFacts `runtime.version`, takes the runtime name from its sibling `name` field. Without `runtime`, any runtime matches.
 
 `config_value` object matching: without `namespace`, the kind and name match in every namespace; `apiVersion`, when given, must match exactly. A path without `|` is a plain dot path, so a key with dots is written `data["config.conf"]`. `<path>|yaml.<path>` works on any string field, not only `data.<key>`; multi-document embedded YAML counts as unparsed.
@@ -184,7 +187,7 @@ With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containe
 **What a `flag_removed` finding names:**
 - `kubelet`: the Node; `field` is `kubelet.flags`.
 - Static-pod components (`kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `etcd`): the mirror Pod `kube-system/<component>-<node>` when the snapshot holds it, otherwise the Node. In both cases `field` is `static_pods[<component>].flags`, and the flags come from node facts; the mirror Pod's command is not read.
-- `kube-proxy`: the `kube-system/kube-proxy` DaemonSet when a container's `command` or `args` carries the flag (kubeadm puts them in `command`). Flags inside `sh -c` strings are not split out. The `kube-proxy` ConfigMap holds a configuration file, not flags, so it is matched only when an entry uses `config_value`.
+- `kube-proxy`: the `kube-system/kube-proxy` DaemonSet when a container's `command` or `args` carries the flag (kubeadm puts them in `command`). Flags inside `sh -c` strings are not split out. Where kube-proxy runs as a static pod (for example kops), NodeFacts `static_pods[kube-proxy].flags` are read too, and the finding follows the static-pod rule. A node without a kube-proxy static pod is no finding, as for other static-pod components. The `kube-proxy` ConfigMap holds a configuration file, not flags, so it is matched only when an entry uses `config_value`.
 
 Flags match on the name, so `--flag` and `--flag=value` both count; single-dash `-flag` does not. Missing facts:
 - A node with no NodeFacts record, `static_pods: null`, or a matching static pod with `flags: null` records `missing_facts`, never a silent pass. Identical gaps found by several entries are reported once.
@@ -198,7 +201,8 @@ Flags match on the name, so `--flag` and `--flag=value` both count; single-dash 
 - `||` separates alternatives
 
 Pre-release versions compare by semver precedence; nothing is excluded specially. Detection and firing:
-- **Detected version.** The detected version is the `version` group of `image_regex`, matched against each container named `container` in matching workloads. An image the regex doesn't match, or a version that doesn't parse, records `unparsed_value`. A digest-only image (`@sha256:` with no tag) is one such case.
+- **Message placeholders.** `{value}` is the detected add-on version, `{version}` the target minor and `{detail}` the supported range for that minor (or `unknown`). The finding's `evidence.value` is the detected version.
+- **Detected version.** `image_regex` is a Python `re` pattern applied with `re.search` (unanchored) to the full image reference. The detected version is its `version` group, matched against each container named `container` in matching workloads. An image the regex doesn't match, or a version that doesn't parse, records `unparsed_value`. A digest-only image (`@sha256:` with no tag) is one such case.
 - **When it fires.** When the target minor has a `supported` row and the detected version is outside it, the finding names the workload, with `field` `spec.template.spec.containers[<container>].image`. When the target minor has no row, the finding is `info` "unknown compatibility", with confidence 0.5.
 - **When nothing is detected.** If no workload matches `detect`, the add-on is not installed: no finding.
 
@@ -206,17 +210,41 @@ Pre-release versions compare by semver precedence; nothing is excluded specially
 - **`pdb_blocks_drain`** simulates draining every node in turn. For each PDB outside `ignore_namespaces`:
   - **Selected pods:** the pods in the PDB's namespace that match its selector and are not in a terminal phase.
   - **Allowed disruptions:** `status.disruptionsAllowed` when present. Otherwise computed from `spec.minAvailable` or `spec.maxUnavailable` (integer or percentage, rounded up as the disruption controller does) against the number of Ready selected pods.
-  - **Firing:** when allowed disruptions are 0 and at least one selected pod runs on a node. Draining that node would then block.
+  - **Firing:** when allowed disruptions are 0 and at least one selected pod that a drain would evict runs on a node. Draining that node would then block. Pods a drain never sends through the PDB do not block:
+    - DaemonSet-owned pods (`kubectl drain --ignore-daemonsets`)
+    - mirror pods (annotation `kubernetes.io/config.mirror`)
+    - `Pending` pods and pods with a `deletionTimestamp`, which the eviction API admits without consulting the PDB (confirm this in `pkg/registry/core/pod/storage/eviction.go` and cite it in the code)
+
+    These pods still count in the allowed-disruptions arithmetic as before.
   - **The finding:** names the PDB; `evidence` lists the blocked nodes and the pods on them.
   - **Severity:** `high` when a blocked node is a control-plane node (label `node-role.kubernetes.io/control-plane` or `node-role.kubernetes.io/master`); otherwise the entry's severity.
 - **`webhook_blocks_on_failure`** considers each webhook in Validating and Mutating webhook configurations with `failurePolicy: Fail` (the default when unset in `admissionregistration.k8s.io/v1`). It fires when three conditions all hold:
   1. **What it intercepts.** A rule covers `CREATE` or `UPDATE` (or `*`) on `pods` or another core-group resource (group `""` or `*`), in at least one namespace of `namespaces_at_risk`. The `namespaceSelector` is evaluated against the Namespace object's labels, including the `kubernetes.io/metadata.name` label that the API server sets.
   2. **Its backend.** `clientConfig.service` points at a Service in the snapshot. A webhook reached by `clientConfig.url` is outside the cluster, so it gets no finding but is counted in coverage.
-  3. **How few backends are Ready.** The Service selects fewer than `min_ready_backends` Pods whose `Ready` condition is `True`, or all of them run on one node. Ready backends come from Pod status, because Endpoints and EndpointSlices are excluded from snapshots.
+  3. **How few backends are Ready.** The Service selects fewer than `min_ready_backends` Pods whose `Ready` condition is `True` and that are not being deleted (no `deletionTimestamp`, as Endpoints treat terminating pods), or all of them run on one node. Ready backends come from Pod status, because Endpoints and EndpointSlices are excluded from snapshots.
 
-  The finding names the webhook configuration, with `field` `webhooks[<name>]`. Severity follows the same control-plane rule.
+  The finding names the webhook configuration, with `field` `webhooks[<name>]`. Severity follows the same control-plane rule, where a "blocked node" is a node running a Ready backend; with no Ready backends, the entry's severity applies.
+
+Readiness details:
+- **Severity.** The control-plane rule raises severity to at least `high` and never lowers it.
+- **PDB arithmetic.**
+  - Ready selected pods are the healthy count. Pods with a `deletionTimestamp` are not healthy.
+  - For percentages and `maxUnavailable`, the expected count is all selected non-terminal pods. Percentages round up, as in the disruption controller.
+  - With neither field set, the allowance is 0.
+  - A `policy/v1beta1` PDB with an empty selector selects nothing.
+  - The finding's `field` is `null`.
+- **Webhook rules.**
+  - Rules with `scope: Cluster` match nothing inside a namespace.
+  - `failurePolicy` defaults to `Ignore` in `admissionregistration.k8s.io/v1beta1`.
+  - `objectSelector` and `matchConditions` are not evaluated: they appear in the evidence and the check fires anyway.
+  - A webhook with neither `service` nor `url`, or whose Service is missing or has no selector, goes to `coverage.not_evaluated`.
+- **Range grammar.** Only the forms listed in "`component_version` ranges" are accepted. `~`, `^`, `1.*`, `*` and `1.2.X` are malformed and are a KB `params` problem at load time. A bare `1.11` means exactly `1.11.0`. By precedence, `1.2.*` includes `1.3.0-rc.1` and excludes `1.2.0-rc.1`.
 
 These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 1.
+
+**Open (slice 3):** `node_requirement` cannot be conditioned on an add-on being installed. For example, `addon-calico-kernel-minimum` and `addon-cilium-kernel-minimum` fire on old kernels even without that CNI. The proposal is an optional `requires_detect` param with the same shape as `component_version.detect`: when no workload matches, the entry is not applicable. The same mechanism, inverted as `unless_detect`, would let in-tree volume removals (1.26–1.28) skip clusters where the CSI driver is installed and migration handles the volumes.
+
+**Open (slice 3):** `flag_removed` takes one flag. The 1.26 klog flag removals (`--log-dir`, `--log-file`, `--logtostderr` and others, across every component) would need about 60 entries. The proposal is an optional `flags[]` alternative to `flag`, so one entry covers a family of flags, and the finding names the flag that matched.
 
 ### 3.3 JSON Schema (normative; save as `kb/schema/kb-entry.schema.json`)
 
@@ -301,7 +329,7 @@ These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 
         {"if": {"properties": {"kind": {"const": "flag_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component", "flag"],
           "properties": {"component": {"enum": ["kubelet", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-proxy", "etcd"]}, "flag": {"type": "string", "pattern": "^--"}}}}}},
         {"if": {"properties": {"kind": {"const": "node_requirement"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["source", "field", "at_risk_when"],
-          "properties": {"source": {"enum": ["node_status", "node_facts"]}, "field": {"type": "string"}, "parse": {"enum": ["raw", "runtime_version", "semver"]}, "at_risk_when": {"$ref": "#/$defs/predicate"}}}}}},
+          "properties": {"source": {"enum": ["node_status", "node_facts"]}, "field": {"type": "string"}, "parse": {"enum": ["raw", "runtime_version", "semver", "kernel"]}, "at_risk_when": {"$ref": "#/$defs/predicate"}}}}}},
         {"if": {"properties": {"kind": {"const": "config_value"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["object", "path", "at_risk_when"],
           "properties": {"object": {"type": "object", "additionalProperties": false, "required": ["kind", "name"],
             "properties": {"apiVersion": {"type": "string"}, "kind": {"type": "string"}, "namespace": {"type": "string"}, "name": {"type": "string"}}},
@@ -355,7 +383,8 @@ findings:                      # [] for negative fixtures
 - `id` is the first 16 hex characters of sha256(kb_id + object key + field), so it is stable across runs.
 - `findings.json` wraps findings as `{format: "kubepulse-finding/v1", generated_at, snapshot: {id, source, server_version, collected_at}, current_version, target_version, kb_version, findings[], errors[], skipped_kinds, coverage}`.
   - `skipped_kinds`: `{check kind: [kb ids]}` for applicable entries whose kind the analyzer does not evaluate yet. Never silent.
-  - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[]}`.
+  - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[], not_evaluated[]}`. `not_evaluated` lists `{kb_id, object, field, reason}` for objects an applicable check saw but could not judge. Examples: a webhook reached by `clientConfig.url`, a webhook Service missing from the snapshot or without a selector. Always present, possibly empty.
+  - `skipped_kinds` stays as a guard. Since slice 2 every check kind is implemented, so it is empty for any valid KB. The KB fixture runner fails, rather than skips, a fixture whose kind has no evaluator.
   - `generated_at` honours `SOURCE_DATE_EPOCH`, for reproducible output.
 - `kb_version` is the content of `kb/VERSION`, written when `kb-vN` is tagged. Without that file it is `unversioned+<first 12 hex of sha256 over the entry files>`.
 - `confidence` is a per-check constant (no learned scores): `selector_depends_on_label` 0.95; `toleration_missing_for_taint` 0.9; `api_removed` 0.95 when the object, a manifest or a Helm release uses the removed version directly, 0.8 when only managedFields or last-applied show it; `field_removed` 0.9; `default_changed` 0.7; `flag_removed` 0.95; `node_requirement` 0.9; `config_value` 0.9; `component_version` 0.85, or 0.5 for the `info` "unknown compatibility" finding; `pdb_blocks_drain` 0.9; `webhook_blocks_on_failure` 0.8.

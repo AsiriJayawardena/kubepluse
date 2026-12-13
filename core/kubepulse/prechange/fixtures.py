@@ -5,7 +5,8 @@ Each fixture is analyzed against its own entry only, at the fixture's `current_v
 - positive: every expectation in `expect.yaml` must match a distinct finding of the entry;
 - negative: the entry must produce no finding;
 - analyzer errors (for example `unparsed_selector`) fail the fixture: fixtures must be clean;
-- entries of a kind the analyzer does not evaluate yet are reported as `skipped`, not passed.
+- readiness (`any_upgrade`) entries are always evaluated;
+- an entry whose kind has no evaluator fails (a guard: every schema kind has one).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from kubepulse.snapshot.formats import SnapshotError
 
 FIXTURE_TIME: Final = "1970-01-01T00:00:00Z"
 
-Status = Literal["pass", "fail", "skipped"]
+Status = Literal["pass", "fail"]
 
 
 @dataclass
@@ -49,9 +50,7 @@ class FixtureResult:
 def run_fixture(entry: KBEntry, fixture: Fixture, *, rel_path: str | None = None) -> FixtureResult:
     out = FixtureResult(entry.id, fixture.polarity, rel_path or fixture.path.as_posix(), "pass")
     if entry.check_kind not in CHECKS and entry.check_kind not in COVERAGE_ONLY_KINDS:
-        out.status = "skipped"
-        out.problems.append(f"check kind {entry.check_kind} is not evaluated yet")
-        return out
+        return _fail(out, f"check kind {entry.check_kind} has no evaluator")
     try:
         loaded = load_analysis_input(fixture.path)
     except (SnapshotError, OSError) as exc:

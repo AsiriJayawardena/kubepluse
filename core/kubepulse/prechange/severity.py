@@ -7,7 +7,9 @@
 - `toleration_missing_for_taint`: `kube-system`, network or storage criticality -> one level up,
   capped at `high` (an entry already above `high` keeps its severity: the cap limits the bump, it
   never lowers the entry).
-- Readiness rules (slice 2): `high` when they block a drain of a control-plane node.
+- Readiness rules: `high` when they block a drain of a control-plane node; otherwise the entry's
+  severity. Like the toleration cap, the rule raises to `high` but never lowers an entry that is
+  already `critical`.
 - Clamp between `info` and `critical`.
 """
 
@@ -45,6 +47,13 @@ def selector_severity(
     if not after:
         return "critical" if criticality == NETWORK_CONTROL_PLANE else clamp(severity_rank(entry_severity))
     return shift(entry_severity, -1)
+
+
+def readiness_severity(entry_severity: str, blocks_control_plane: bool) -> str:
+    """Severity of a `pdb_blocks_drain` or `webhook_blocks_on_failure` finding."""
+    if blocks_control_plane:
+        return clamp(max(severity_rank(entry_severity), severity_rank("high")))
+    return clamp(severity_rank(entry_severity))
 
 
 def toleration_severity(entry_severity: str, namespace: str, criticality: str) -> str:

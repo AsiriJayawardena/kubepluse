@@ -1,0 +1,4 @@
+description: A Deployment and a CronJob mount an inline azureFile volume in their pod templates.
+current_version: '1.27'
+target_version: '1.28'
+server_version: v1.27.0

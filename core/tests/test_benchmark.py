@@ -37,6 +37,47 @@ def synthetic_cluster(total: int = OBJECTS) -> list[dict[str, Any]]:
         workload("DaemonSet", f"ds-{i}", {"tolerations": ds_tolerations}, namespace="kube-system")
         for i in range(40)
     ]
+    # component_version: an old Calico; readiness: PDBs selecting every pod of a namespace with no
+    # disruption allowed, and fail-closed webhooks backed by Services whose pods are not Ready.
+    objects.append(
+        workload(
+            "DaemonSet",
+            "calico-node",
+            {"containers": [{"name": "calico-node", "image": "docker.io/calico/node:v3.20.0"}]},
+            namespace="kube-system",
+        )
+    )
+    objects += [
+        {
+            "apiVersion": "policy/v1",
+            "kind": "PodDisruptionBudget",
+            "metadata": {"name": f"all-{n}", "namespace": f"ns-{n}"},
+            "spec": {"selector": {}, "maxUnavailable": 0},
+        }
+        for n in range(20)
+    ]
+    objects += [
+        {
+            "apiVersion": "admissionregistration.k8s.io/v1",
+            "kind": "ValidatingWebhookConfiguration",
+            "metadata": {"name": f"guard-{n}"},
+            "webhooks": [
+                {
+                    "name": f"pods-{n}.example.com",
+                    "rules": [
+                        {
+                            "operations": ["CREATE"],
+                            "apiGroups": [""],
+                            "apiVersions": ["v1"],
+                            "resources": ["pods"],
+                        }
+                    ],
+                    "clientConfig": {"service": {"namespace": f"ns-{n}", "name": f"web-{n}"}},
+                }
+            ],
+        }
+        for n in range(10)
+    ]
     i = 0
     while len(objects) < total:
         ns = f"ns-{i % 20}"
@@ -153,6 +194,25 @@ def entries() -> list[Any]:
             },
         ),
         make_entry("k8s-1.24-bench-manual", "manual", {}),
+        make_entry(
+            "addon-calico-bench",
+            "component_version",
+            {
+                "component": "calico",
+                "detect": {
+                    "kind": "DaemonSet",
+                    "name": "calico-node",
+                    "container": "calico-node",
+                    "image_regex": r"calico/node:v?(?P<version>\d+\.\d+\.\d+)",
+                },
+                "supported": [{"k8s": "1.24", "versions": ">=3.23, <3.30 || 3.30.*"}],
+            },
+            component="calico",
+        ),
+        make_entry("readiness-bench-pdb", "pdb_blocks_drain", {}, version=None, trigger="any_upgrade"),
+        make_entry(
+            "readiness-bench-webhook", "webhook_blocks_on_failure", {}, version=None, trigger="any_upgrade"
+        ),
     ]
 
 
@@ -166,7 +226,9 @@ def snapshot_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _load_and_analyze(snapshot_dir: Path) -> Any:
     snapshot = load_snapshot(snapshot_dir)
     assert len(snapshot.objects) == OBJECTS
-    return analyze(snapshot, entries(), target="1.24", generated_at="2026-12-12T00:00:00Z")
+    return analyze(
+        snapshot, entries(), target="1.24", include_readiness=True, generated_at="2026-12-12T00:00:00Z"
+    )
 
 
 @pytest.mark.benchmark
@@ -182,6 +244,9 @@ def test_time_budget(snapshot_dir: Path) -> None:
         "k8s-1.24-bench-field",
         "k8s-1.24-bench-podspec",
         "k8s-1.24-bench-narrowed-taint",
+        "addon-calico-bench",
+        "readiness-bench-pdb",
+        "readiness-bench-webhook",
     }
     assert elapsed < TIME_BUDGET_S, f"{OBJECTS} objects took {elapsed:.2f}s (budget {TIME_BUDGET_S}s)"
 

@@ -1,0 +1,29 @@
+---
+apiVersion: flowcontrol.apiserver.k8s.io/v1beta2
+kind: FlowSchema
+metadata:
+  name: team-a-workloads
+  managedFields:
+  - manager: kubectl-client-side-apply
+    operation: Update
+    apiVersion: flowcontrol.apiserver.k8s.io/v1beta1
+    time: '2022-06-01T10:00:00Z'
+spec:
+  priorityLevelConfiguration:
+    name: workload-low
+  matchingPrecedence: 1000
+  rules:
+  - subjects:
+    - kind: ServiceAccount
+      serviceAccount:
+        name: team-a
+        namespace: team-a
+    resourceRules:
+    - verbs:
+      - '*'
+      apiGroups:
+      - '*'
+      resources:
+      - '*'
+      namespaces:
+      - '*'

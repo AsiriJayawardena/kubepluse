@@ -1,0 +1,6 @@
+description: One worker reports containerd 1.5.11.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0
+node_versions:
+  worker-1: v1.25.0

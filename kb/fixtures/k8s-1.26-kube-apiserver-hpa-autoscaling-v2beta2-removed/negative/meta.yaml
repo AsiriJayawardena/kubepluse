@@ -1,0 +1,4 @@
+description: Same HorizontalPodAutoscaler, where its reduced managedFields record autoscaling/v2.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0

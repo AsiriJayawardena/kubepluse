@@ -1,0 +1,6 @@
+description: Node facts show --lock-object-namespace=kube-system in the kube-scheduler flags.
+current_version: '1.27'
+target_version: '1.28'
+server_version: v1.27.0
+node_versions:
+  cp-1: v1.27.0

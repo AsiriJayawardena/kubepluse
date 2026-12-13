@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.27-kube-apiserver-resourceclaimtemplate-resource-v1alpha1-removed
+  object:
+    apiVersion: resource.k8s.io/v1alpha1
+    kind: ResourceClaimTemplate
+    name: resourceclaimtemplate-1
+    namespace: shop
+  min_severity: medium

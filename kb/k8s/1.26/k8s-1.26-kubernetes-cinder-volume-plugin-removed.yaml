@@ -1,0 +1,40 @@
+id: k8s-1.26-kubernetes-cinder-volume-plugin-removed
+title: Kubernetes 1.26 removes the in-tree cinder volume plugin
+component: kubernetes
+change_type: field_removed
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.cinder
+    replacement: spec.csi (an equivalent CSI driver)
+message: '{object} uses the in-tree cinder volume plugin (spec.cinder). Kubernetes {version} removes support for this plugin, so the volume cannot be used after the upgrade.'
+remediation_hint: Before upgrading, install the Cinder CSI driver from cloud-provider-openstack and move the data to a volume it serves, then switch the claims that bind this PersistentVolume.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The in-tree cloud provider for OpenStack (and the cinder volume provider) has been removed.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Please use the external cloud provider and csi driver from [cloud-provider-openstack](https://github.com/kubernetes/cloud-provider-openstack) instead.
+- url: https://kubernetes.io/blog/2022/11/18/upcoming-changes-in-kubernetes-1-26/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: Kubernetes v1.26 will remove the deprecated in-tree storage integration for OpenStack (the cinder volume type).
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.26.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: Cinder *CinderPersistentVolumeSource `json:"cinder,omitempty" protobuf:"bytes,8,opt,name=cinder"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kubernetes-cinder-volume-plugin-removed/positive
+  negative: fixtures/k8s-1.26-kubernetes-cinder-volume-plugin-removed/negative
+notes: 'Urgent Upgrade Note, PR #67782. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.26-kubernetes-cinder-inline-volume-removed (path_mode: pod_spec). The cloud-provider half of the same note (kubelet, kube-apiserver and kube-controller-manager --cloud-provider=openstack) is a flag value and is not checkable; see the inventory row. The API field still exists in core/v1 at v1.26.0, so the field is ignored rather than rejected; whether volumes keep working through CSI migration is not stated by the note (author to confirm).'

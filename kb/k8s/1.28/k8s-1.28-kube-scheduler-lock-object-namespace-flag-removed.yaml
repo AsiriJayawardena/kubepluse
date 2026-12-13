@@ -1,0 +1,26 @@
+id: k8s-1.28-kube-scheduler-lock-object-namespace-flag-removed
+title: kube-scheduler 1.28 removes the --lock-object-namespace flag
+component: kube-scheduler
+change_type: flag_removed
+applies:
+  version: '1.28'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-scheduler
+    flag: --lock-object-namespace
+message: The kube-scheduler on {node} runs with --lock-object-namespace, which is removed in Kubernetes {version}.
+remediation_hint: Replace --lock-object-namespace with --leader-elect-resource-namespace (or the leaderElection section of the ComponentConfig) in the kube-scheduler static Pod manifest before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.28.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The deprecated flag `--lock-object-namespace` and `--lock-object-name` have been removed from kube-scheduler.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.28-kube-scheduler-lock-object-namespace-flag-removed/positive
+  negative: fixtures/k8s-1.28-kube-scheduler-lock-object-namespace-flag-removed/negative
+notes: 'Deprecation section, PR #119130 (one note covers both flags; each has its own entry). The replacement flag names come from the same note. Severity high assumes a component refuses to start with an unknown flag; the note does not state the failure mode (author to confirm).'

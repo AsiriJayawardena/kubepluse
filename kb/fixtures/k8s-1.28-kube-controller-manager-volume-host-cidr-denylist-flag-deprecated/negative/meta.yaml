@@ -1,0 +1,6 @@
+description: Same node without --volume-host-cidr-denylist; the remaining kube-controller-manager flags must not be mistaken for it.
+current_version: '1.27'
+target_version: '1.28'
+server_version: v1.27.0
+node_versions:
+  cp-1: v1.27.0

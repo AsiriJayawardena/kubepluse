@@ -362,3 +362,15 @@ def test_schema_copy_matches_spec() -> None:
 def test_repo_schema_matches_spec() -> None:
     repo_schema = REPO_ROOT / "kb" / "schema" / "kb-entry.schema.json"
     assert json.loads(repo_schema.read_text(encoding="utf-8")) == _spec_schema()
+
+
+def test_fixture_runner_fails_a_kind_without_evaluator() -> None:
+    # Guard: every schema kind has an evaluator, so only an entry built in code can reach this.
+    import dataclasses
+
+    from kubepulse.prechange.fixtures import run_fixture
+
+    kb = load(TEST_KB)
+    entry = dataclasses.replace(kb.entries[0], check_kind="not_a_real_kind")
+    result = run_fixture(entry, kb.fixtures[S1_ID]["negative"])
+    assert (result.status, result.problems) == ("fail", ["check kind not_a_real_kind has no evaluator"])

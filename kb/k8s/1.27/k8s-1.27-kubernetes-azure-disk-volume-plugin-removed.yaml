@@ -1,0 +1,32 @@
+id: k8s-1.27-kubernetes-azure-disk-volume-plugin-removed
+title: Kubernetes 1.27 removes the in-tree azure-disk volume plugin
+component: kubernetes
+change_type: field_removed
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.azureDisk
+    replacement: spec.csi (an equivalent CSI driver)
+message: '{object} uses the in-tree azure-disk volume plugin (spec.azureDisk). Kubernetes {version} removes the in-tree plugin, so this volume depends on an equivalent out-of-tree CSI driver being installed.'
+remediation_hint: Before upgrading, install the Azure Disk CSI driver and confirm the volumes are served by it, then switch the claims that bind this PersistentVolume to the CSI-backed volume if they are not migrated automatically.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Removed Azure disk in-tree storage plugin
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.27.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: AzureDisk *AzureDiskVolumeSource `json:"azureDisk,omitempty" protobuf:"bytes,16,opt,name=azureDisk"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kubernetes-azure-disk-volume-plugin-removed/positive
+  negative: fixtures/k8s-1.27-kubernetes-azure-disk-volume-plugin-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #116301. The note is one line and names no replacement. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.27-kubernetes-azure-disk-inline-volume-removed (path_mode: pod_spec). The API field still exists in core/v1 at v1.27.0, so the field is ignored rather than rejected. The note names no replacement and does not mention CSI migration; the ''equivalent CSI driver'' wording is the curator''s inference from the pattern of the neighbouring in-tree removals: UNVERIFIED. Author to confirm severity.'

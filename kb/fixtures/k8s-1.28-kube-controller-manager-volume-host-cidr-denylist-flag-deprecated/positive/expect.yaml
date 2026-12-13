@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.28-kube-controller-manager-volume-host-cidr-denylist-flag-deprecated
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: low
+  field: static_pods[kube-controller-manager].flags

@@ -1,0 +1,4 @@
+description: A Pod requests seccomp through the alpha annotation.
+current_version: '1.26'
+target_version: '1.27'
+server_version: v1.26.0

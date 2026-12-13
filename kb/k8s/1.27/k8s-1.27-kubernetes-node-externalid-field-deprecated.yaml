@@ -1,0 +1,27 @@
+id: k8s-1.27-kubernetes-node-externalid-field-deprecated
+title: Kubernetes 1.27 warns when a Node sets the deprecated spec.externalID field
+component: kubernetes
+change_type: deprecation_warning
+applies:
+  version: '1.27'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Node
+    path: spec.externalID
+message: '{object} sets the deprecated spec.externalID field. Kubernetes {version} returns a warning for requests that set it.'
+remediation_hint: Stop setting spec.externalID on Node objects; use spec.providerID where a cloud identity is needed.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: response when handling requests that set the deprecated `spec.externalID` field for a Node.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.27-kubernetes-node-externalid-field-deprecated/positive
+  negative: fixtures/k8s-1.27-kubernetes-node-externalid-field-deprecated/negative
+notes: 'Deprecation section, PR #115944. Warning only: the note says nothing about removal. The spec.providerID suggestion in the hint is the curator''s gloss: UNVERIFIED. field_removed is used as the matcher with change_type deprecation_warning and severity low (inventory README open question 1).'

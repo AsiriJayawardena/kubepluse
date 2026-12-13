@@ -1,8 +1,8 @@
 """Every fixture directory under the repo's kb/fixtures/ is a parametrized case (kb-entry skill).
 
 A fixture `kb/fixtures/<id>/<positive|negative>` runs through the analyzer against the entry that
-references it: positive fixtures must produce their expected findings, negative ones none. Entries
-of check kinds the analyzer does not evaluate yet are skipped, with the kind in the reason.
+references it: positive fixtures must produce their expected findings, negative ones none.
+Readiness entries are always evaluated; nothing is skipped.
 The schema is `kb/schema/kb-entry.schema.json`, or the test copy of data-formats §3.3 while kb/schema
 does not exist.
 """
@@ -58,6 +58,4 @@ def test_kb_fixture(fixture_dir: Path) -> None:
     entry = owners[0]
     fixture = kb.fixtures[entry.id][polarity]
     result = run_fixture(entry, fixture)
-    if result.status == "skipped":
-        pytest.skip(f"{entry.check_kind} is not evaluated yet")
     assert result.status == "pass", "\n".join(result.problems)

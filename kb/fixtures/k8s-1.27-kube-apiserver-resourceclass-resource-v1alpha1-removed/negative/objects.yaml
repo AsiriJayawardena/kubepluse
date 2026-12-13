@@ -1,0 +1,6 @@
+---
+apiVersion: resource.k8s.io/v1alpha2
+kind: ResourceClass
+metadata:
+  name: resourceclass-1
+driverName: gpu.example.com

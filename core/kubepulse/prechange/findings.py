@@ -50,9 +50,6 @@ class Finding:
     confidence: float
     evidence: Mapping[str, Any]
     message_values: Mapping[str, Any] = dataclasses.field(default_factory=dict)
-    # A template used instead of the entry's `message`, for findings the entry's text does not
-    # describe (the `component_version` "unknown compatibility" finding). Same placeholders.
-    message: str | None = None
 
     @property
     def id(self) -> str:
@@ -80,7 +77,7 @@ class Finding:
             "object": self.ref.to_dict(),
             "field": self.field,
             "evidence": dict(self.evidence),
-            "message": render_message(self.message or self.entry.message, values),
+            "message": render_message(self.entry.message, values),
             "remediation_hint": self.entry.remediation_hint,
             "sources": self.entry.source_urls,
             "snapshot_id": snapshot_id,

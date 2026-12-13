@@ -1,0 +1,15 @@
+findings:
+- kb_id: k8s-1.27-kubernetes-aws-ebs-inline-volume-removed
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: shop
+    name: web
+  min_severity: high
+- kb_id: k8s-1.27-kubernetes-aws-ebs-inline-volume-removed
+  object:
+    apiVersion: batch/v1
+    kind: CronJob
+    namespace: shop
+    name: nightly
+  min_severity: high

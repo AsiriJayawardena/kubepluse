@@ -1,0 +1,40 @@
+id: k8s-1.26-kubernetes-glusterfs-volume-plugin-removed
+title: Kubernetes 1.26 removes the in-tree glusterfs volume plugin
+component: kubernetes
+change_type: field_removed
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.glusterfs
+    replacement: spec.csi (an equivalent CSI driver)
+message: '{object} uses the in-tree glusterfs volume plugin (spec.glusterfs). Kubernetes {version} removes support for this plugin, so the volume cannot be used after the upgrade.'
+remediation_hint: Before upgrading, move the data to a volume served by an alternate storage solution (for example a CSI driver) and switch the claims that bind this PersistentVolume.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: '`GlusterFS` in-tree storage driver which was deprecated in kubernetes 1.25 release is now removed entirely in `v1.26`.'
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Volumes must be migrated to an alternate storage solution before upgrading to `v1.26`.
+- url: https://kubernetes.io/blog/2022/11/18/upcoming-changes-in-kubernetes-1-26/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The in-tree GlusterFS driver was deprecated in v1.25, and will be removed from Kubernetes v1.26.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.26.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: Glusterfs *GlusterfsPersistentVolumeSource `json:"glusterfs,omitempty" protobuf:"bytes,4,opt,name=glusterfs"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kubernetes-glusterfs-volume-plugin-removed/positive
+  negative: fixtures/k8s-1.26-kubernetes-glusterfs-volume-plugin-removed/negative
+notes: 'Urgent Upgrade Note, PR #112015 (also in Other). The 1.25 deprecation entries are k8s-1.25-kubernetes-glusterfs-*. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.26-kubernetes-glusterfs-inline-volume-removed (path_mode: pod_spec). The API field still exists in core/v1 at v1.26.0 (source-code quote), so the field is ignored rather than rejected.'

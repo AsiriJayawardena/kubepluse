@@ -59,6 +59,20 @@ For each entry triggered by the current → target transition, or `any_upgrade`:
 
 Readiness kinds (`any_upgrade` entries) run only with `--include-readiness`, in the service, and always in `kb validate`. The exact rules are in `docs/specs/data-formats.md` §3.2.
 
+**Never fail silently.** Each case has its own place in the output:
+
+| Case | Where it goes |
+|---|---|
+| A selector or taint that doesn't parse | `errors[]` with `unparsed_selector` |
+| A value that can't be compared (bad semver, a non-scalar, bad embedded YAML, an image the regex doesn't match, a digest-only image) | `errors[]` with `unparsed_value` |
+| Absent node facts | `errors[]` with `missing_facts` |
+| An object the check saw but can't judge (a webhook reached by URL, or with a missing or selector-less Service) | `coverage.not_evaluated[]` |
+
+**Where things live:**
+- **Check registry:** `prechange/checks/__init__.py` `CHECKS`. A new kind is one module plus one line there, and a test asserts that `CHECKS` ∪ `manual` equals the schema's kind enum.
+- **Shared code:** `prechange/semver.py` (versions and ranges) and `prechange/predicates.py`.
+- **Manifest input (ADR-0008):** never-collected kinds other than Secret are kept as their identity only.
+
 ## Adapter registry
 
 Calico objects can appear twice: as `projectcalico.org/v3` (Calico API server) and as `crd.projectcalico.org/v1` (CRD storage). The adapter de-duplicates by (kind, namespace, name) and keeps the CRD object (`docs/specs/data-formats.md` §1).

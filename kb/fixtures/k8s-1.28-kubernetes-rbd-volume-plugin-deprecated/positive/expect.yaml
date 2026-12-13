@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.28-kubernetes-rbd-volume-plugin-deprecated
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: pg-data
+  field: spec.rbd
+  min_severity: low

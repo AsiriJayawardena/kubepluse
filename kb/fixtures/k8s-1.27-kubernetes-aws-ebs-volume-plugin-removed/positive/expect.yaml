@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.27-kubernetes-aws-ebs-volume-plugin-removed
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: pg-data
+  field: spec.awsElasticBlockStore
+  min_severity: high

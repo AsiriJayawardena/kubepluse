@@ -1,0 +1,4 @@
+description: A Service carries the deprecated topology-aware-hints annotation.
+current_version: '1.26'
+target_version: '1.27'
+server_version: v1.26.0

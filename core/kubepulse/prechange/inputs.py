@@ -2,7 +2,9 @@
 
 - `load_manifests(DIR, nodes_from=SNAPSHOT)`: every `.yaml`, `.yml` and `.json` file under DIR (sorted,
   recursive) becomes objects; `List` objects are flattened and the snapshot reduction rules apply
-  (Secrets are dropped, env values redacted). The API version comes from each manifest. Nodes,
+  (Secrets are dropped, env values redacted), except that other never-collected kinds (Events,
+  EndpointSlices, ...) are kept as identities only and `meta.redaction.manifest_identities` is set
+  (ADR-0008). The API version comes from each manifest. Nodes,
   NodeFacts and the current version come from the optional `--nodes-from` snapshot. The snapshot's
   `object_files` maps each object to the file it came from.
 - `load_helm_releases(SNAPSHOT_DIR)`: `helm-releases.jsonl` when present (data-formats §1).
@@ -31,6 +33,7 @@ from kubepulse.snapshot.formats import (
     FIXTURE_META_FILE,
     FORMAT,
     HELM_RELEASES_FILE,
+    MANIFEST_IDENTITIES_KEY,
     SnapshotFormatError,
     api_group,
     object_key,
@@ -103,7 +106,7 @@ def load_manifests(directory: str | Path, nodes_from: str | Path | None = None) 
         node_versions = dict(nodes_snapshot.meta.node_versions)
         objects = [o for o in objects if not _is_node(o)]  # nodes come from the snapshot only
 
-    payload = build_payload([*objects, *node_objects], nodefacts)
+    payload = build_payload([*objects, *node_objects], nodefacts, manifest_identities=True)
     warnings = list(payload.warnings)
     if skipped:
         warnings.append(f"{skipped} documents without apiVersion and kind were ignored")
@@ -113,6 +116,7 @@ def load_manifests(directory: str | Path, nodes_from: str | Path | None = None) 
         source="manifests",
         server_version=server_version,
         node_versions=node_versions,
+        redaction={MANIFEST_IDENTITIES_KEY: True} if payload.identities else {},
         warnings=tuple(sorted(warnings)),
         current_version=current_version,
     )
@@ -207,12 +211,19 @@ def _merge_fixture_manifests(base: Snapshot, manifests_dir: Path) -> Snapshot:
             f"{base.path.name if base.path else 'fixture'}: {clash[0]} is in both objects.yaml and "
             f"{FIXTURE_MANIFESTS_DIR}/{files.get(clash[0], '?')}"
         )
-    payload = build_payload([*base.objects, *objects], base.nodefacts)
+    # base.objects were reduced when the fixture loaded, so no never-collected object is among them:
+    # every identity-only object here comes from manifests/ (ADR-0008).
+    payload = build_payload([*base.objects, *objects], base.nodefacts, manifest_identities=True)
     warnings = [*base.meta.warnings, *payload.warnings]
     if skipped:
         warnings.append(f"{skipped} documents without apiVersion and kind were ignored")
     kept = {object_key(o) for o in payload.objects}
-    meta = dataclasses.replace(base.meta, id=payload.id, warnings=tuple(sorted(set(warnings))))
+    redaction = dict(base.meta.redaction)
+    if payload.identities:
+        redaction[MANIFEST_IDENTITIES_KEY] = True
+    meta = dataclasses.replace(
+        base.meta, id=payload.id, redaction=redaction, warnings=tuple(sorted(set(warnings)))
+    )
     return Snapshot(
         meta=meta,
         objects=tuple(payload.objects),

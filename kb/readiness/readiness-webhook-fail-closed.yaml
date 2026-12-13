@@ -11,7 +11,7 @@ check:
     min_ready_backends: 2
     namespaces_at_risk:
     - kube-system
-message: '{object} has a webhook with failurePolicy Fail that intercepts pod operations in kube-system, and its backend has fewer than two ready pods or all of them on one node. Draining that node makes the API server reject pod creation and update requests in kube-system until the backend is back. Detail: {detail}'
+message: '{object} has a webhook with failurePolicy Fail that intercepts pod or other core-resource operations in kube-system, and its backend has fewer than two ready pods or all of them on one node. Draining that node makes the API server reject those create and update requests in kube-system until the backend is back. Detail: {detail}'
 remediation_hint: 'Before upgrading, run at least two ready backend pods for the webhook, spread over different nodes (anti-affinity or topology spread), behind its Service. Also exclude kube-system and the namespace of the webhook itself with a namespaceSelector, or set failurePolicy to Ignore where the webhook is not a hard security control. If the cluster is already stuck, the documented break-glass step in Kyverno and Gatekeeper is to delete the validating and mutating webhook configurations.'
 sources:
 - url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/

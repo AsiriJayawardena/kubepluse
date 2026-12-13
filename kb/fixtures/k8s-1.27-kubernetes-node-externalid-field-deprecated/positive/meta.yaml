@@ -1,0 +1,6 @@
+description: A Node sets spec.externalID.
+current_version: '1.26'
+target_version: '1.27'
+server_version: v1.26.0
+node_versions:
+  worker-1: v1.26.0

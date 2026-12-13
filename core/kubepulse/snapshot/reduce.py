@@ -14,6 +14,11 @@ written to disk, and the writer runs it again (it is idempotent), so a producer 
 - `metadata.managedFields` keeps only `{manager, operation, apiVersion, time}` per entry.
 - `kubectl.kubernetes.io/last-applied-configuration` becomes the JSON string `{"apiVersion","kind"}`.
 
+Manifest input (ADR-0008): with `manifest_identities=True`, used only for objects read from manifest
+files (`--from-manifests`, a fixture's `manifests/`), an object of a never-collected kind other than
+Secret is kept as its identity `{apiVersion, kind, metadata: {name, namespace}}` instead of being
+dropped. Secrets in any group are still dropped. Live collection and snapshot directories never set it.
+
 Never weaken these rules without an ADR.
 """
 
@@ -34,6 +39,7 @@ from kubepulse.snapshot.formats import (
     canonical_json,
     configmap_data_allowed,
     is_excluded_kind,
+    is_secret_kind,
 )
 
 UNIDENTIFIED = "unidentified"
@@ -45,6 +51,7 @@ class ReductionResult:
 
     objects: list[dict[str, Any]] = field(default_factory=list)
     dropped: dict[str, int] = field(default_factory=dict)
+    identities: int = 0  # never-collected manifest objects kept as identities only (ADR-0008)
 
     def warnings(self) -> list[str]:
         """Human-readable, deterministic warnings about dropped input."""
@@ -161,16 +168,38 @@ def redact_env(value: Any) -> None:
             redact_env(child)
 
 
-def reduce_object(obj: Mapping[str, Any]) -> dict[str, Any] | None:
+def identity_only(obj: Mapping[str, Any]) -> dict[str, Any]:
+    """`{apiVersion, kind, metadata: {name, namespace}}` of a keyable object (ADR-0008)."""
+    metadata = obj["metadata"]
+    kept: dict[str, Any] = {"name": metadata["name"]}
+    namespace = metadata.get("namespace")
+    if isinstance(namespace, str) and namespace:
+        kept["namespace"] = namespace
+    return {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "metadata": kept}
+
+
+def is_identity_only(obj: Mapping[str, Any]) -> bool:
+    """An object of a never-collected kind (other than Secret) that manifest input keeps as identity."""
+    identity = _identity(obj)
+    if identity is None:
+        return False
+    group, kind = identity
+    return is_excluded_kind(group, kind) and not is_secret_kind(kind)
+
+
+def reduce_object(obj: Mapping[str, Any], *, manifest_identities: bool = False) -> dict[str, Any] | None:
     """Reduce one (non-List) object. Returns None if it must not be collected or cannot be keyed.
 
-    The input is not modified.
+    With `manifest_identities` (manifest input only, ADR-0008), a never-collected kind other than
+    Secret becomes its identity instead of None. The input is not modified.
     """
     identity = _identity(obj)
     if identity is None:
         return None
     group, kind = identity
     if is_excluded_kind(group, kind):
+        if manifest_identities and not is_secret_kind(kind):
+            return identity_only(obj)
         return None
     reduced: dict[str, Any] = copy.deepcopy(dict(obj))
     metadata: dict[str, Any] = reduced["metadata"]
@@ -183,15 +212,22 @@ def reduce_object(obj: Mapping[str, Any]) -> dict[str, Any] | None:
     return reduced
 
 
-def reduce_objects(objs: Iterable[Any]) -> ReductionResult:
-    """Flatten Lists and reduce every object, recording what was dropped. Idempotent."""
+def reduce_objects(objs: Iterable[Any], *, manifest_identities: bool = False) -> ReductionResult:
+    """Flatten Lists and reduce every object, recording what was dropped. Idempotent.
+
+    `manifest_identities` is for manifest input only (ADR-0008); see `reduce_object`.
+    """
     result = ReductionResult()
     for obj in flatten(objs):
         identity = _identity(obj) if isinstance(obj, Mapping) else None
-        reduced = reduce_object(obj) if isinstance(obj, Mapping) else None
+        reduced = (
+            reduce_object(obj, manifest_identities=manifest_identities) if isinstance(obj, Mapping) else None
+        )
         if reduced is None:
             what = f"{identity[0]}/{identity[1]}" if identity else UNIDENTIFIED
             result.dropped[what] = result.dropped.get(what, 0) + 1
             continue
+        if manifest_identities and is_identity_only(reduced):
+            result.identities += 1
         result.objects.append(reduced)
     return result

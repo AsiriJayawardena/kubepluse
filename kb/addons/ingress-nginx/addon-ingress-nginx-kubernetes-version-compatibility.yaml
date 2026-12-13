@@ -12,8 +12,7 @@ check:
     component: ingress-nginx
     detect:
       kind: Deployment
-      namespace: ingress-nginx
-      name: ingress-nginx-controller
+      name_regex: 'ingress-nginx-controller$'
       container: controller
       image_regex: 'ingress-nginx/controller:v?(?P<version>\d+\.\d+\.\d+)'
     supported:
@@ -30,7 +29,7 @@ check:
     - {k8s: "1.33", versions: ">=1.13.0, <1.16.0"}
     - {k8s: "1.34", versions: ">=1.14.0, <1.16.0"}
     - {k8s: "1.35", versions: ">=1.15.0, <1.16.0"}
-message: '{object} runs ingress-nginx {value}, which is outside the range E2E-tested with Kubernetes {version} ({detail}).'
+message: '{object} runs ingress-nginx {value}. ingress-nginx versions E2E-tested with Kubernetes {version}: {detail}.'
 remediation_hint: Before upgrading to the target Kubernetes minor, move ingress-nginx to a release whose supported-versions table lists that minor, or plan a migration to another ingress controller, because the project is retired. Test Ingress behaviour (IngressClass, admission webhook, TLS) after the change.
 sources:
 - url: https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/README.md

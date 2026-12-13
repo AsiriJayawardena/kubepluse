@@ -12,8 +12,7 @@ check:
     component: rook-ceph
     detect:
       kind: Deployment
-      namespace: rook-ceph
-      name: rook-ceph-operator
+      name_regex: 'rook-ceph-operator$'
       container: rook-ceph-operator
       image_regex: 'rook/ceph:v?(?P<version>\d+\.\d+\.\d+)'
     supported:
@@ -32,7 +31,7 @@ check:
     - {k8s: "1.35", versions: ">=1.19.0, <1.22.0"}
     - {k8s: "1.36", versions: ">=1.20.0, <1.22.0"}
     - {k8s: "1.37", versions: ">=1.20.0, <1.22.0"}
-message: '{object} runs Rook {value}, which is outside the range supported for Kubernetes {version} ({detail}).'
+message: '{object} runs Rook {value}. Rook versions supported for Kubernetes {version}: {detail}.'
 remediation_hint: Before upgrading to the target Kubernetes minor, upgrade the Rook operator one minor at a time to a release whose prerequisites page lists that minor, following the Rook upgrade guide, and wait for the Ceph cluster to report healthy between steps.
 sources:
 - url: https://raw.githubusercontent.com/rook/rook/release-1.12/Documentation/Getting-Started/Prerequisites/prerequisites.md

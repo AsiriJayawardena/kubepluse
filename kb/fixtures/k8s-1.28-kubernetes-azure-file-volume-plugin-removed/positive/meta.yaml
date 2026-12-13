@@ -1,0 +1,4 @@
+description: PersistentVolume backed by the in-tree azureFile plugin.
+current_version: '1.27'
+target_version: '1.28'
+server_version: v1.27.0

@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.26-kubernetes-cinder-volume-plugin-removed
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: pg-data
+  field: spec.cinder
+  min_severity: high

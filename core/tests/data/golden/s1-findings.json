@@ -67,6 +67,7 @@
     "fired": [
       "k8s-1.24-kubeadm-master-label-removed"
     ],
-    "manual": []
+    "manual": [],
+    "not_evaluated": []
   }
 }
