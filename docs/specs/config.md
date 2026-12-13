@@ -63,6 +63,18 @@ core:
   snapshots: {intervalMinutes: 60, keep: 48, includeHelmReleases: false}
   watch:
     excludeResources: [secrets, events, leases.coordination.k8s.io, endpoints, endpointslices.discovery.k8s.io, controllerrevisions.apps]
+  changes:                        # change journal (data-formats §8, ADR-0009)
+    enabled: true
+    retentionDays: 30
+    ignoreAnnotations: [deployment.kubernetes.io/revision]
+    controllerManagers: [kube-controller-manager, kube-scheduler, kubelet]   # actor = controller
+
+incidents:                        # incident detection and analysis (data-formats §9, ADR-0009)
+  enabled: true
+  openAfterSeconds: 120           # a rule signal must hold this long before an incident opens
+  resolveAfterMinutes: 10
+  changeLookbackMinutes: 30
+  explain: on_demand              # off | on_demand | auto (auto: LLM analysis when a high or critical incident opens)
 
 intelligence:
   preChange:

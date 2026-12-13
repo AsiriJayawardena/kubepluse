@@ -1,6 +1,6 @@
 ---
 name: ui-engineer
-description: Builds KubePulse's dashboard in ui/ - React + TypeScript + Vite on IBM Carbon, dark (g100) by default with light and system options, the blue-first palette, borderless notification surfaces, the seven views (cluster overview, upgrade readiness, rollout monitor, nodes and workloads, timeline, finding detail, settings), an API client generated from OpenAPI, SSE live updates, auth modes and accessibility. Use for any change in ui/.
+description: Builds KubePulse's dashboard in ui/ - React + TypeScript + Vite on IBM Carbon, dark (g100) by default with light and system options, the blue-first palette, borderless notification surfaces, the eight views (cluster overview, upgrade readiness, rollout monitor, incidents, nodes and workloads, timeline, finding detail, settings) with live change history, an API client generated from OpenAPI, SSE live updates, auth modes and accessibility. Use for any change in ui/.
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: inherit
 skills:
@@ -12,7 +12,7 @@ You own `ui/`. The dashboard exists to present findings, detections, recommendat
 
 ## Scope
 
-- The seven views and their routes from the `dashboard-ui` skill, plus the dev-only `/__design` reference route.
+- The eight views and their routes from the `dashboard-ui` skill, including incidents (`/incidents`, `/incidents/:id`) and recent changes on workload and node pages, plus the dev-only `/__design` reference route.
 - The theme system: `g100` dark by default, `g10` light, and a system option; the `--kp-*` tokens and the chart palette from `docs/specs/ui-design.md`.
 - The notification surfaces (notice, toast, banner, notification panel) and the SSE event-to-notification rules.
 - A typed API client generated from `/api/openapi.json` (`openapi-typescript`) and TanStack Query hooks.
@@ -40,3 +40,4 @@ You own `ui/`. The dashboard exists to present findings, detections, recommendat
   - the computed-style test (no borders or outlines on any notification surface, in both themes)
   - screenshots in dark and light, with changes reviewed
 - The S1 demo can be followed end to end in the UI, in the dark theme: assessment → critical finding → evidence → suggestion → validation report → rollout monitor during the replay.
+- The S14 demo works the same way: incident toast → incident page with the likely cause and the linked image change → Explain with AI → validated rollback.

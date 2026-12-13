@@ -140,6 +140,25 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
 - **Hypothesis H4:** the large-minus-small success gap is smaller under grounding. Estimate the difference-in-differences with a cluster bootstrap over findings and report it whatever the outcome.
 - **Also report:** latency p50 and p95 (client side), tokens per call, and cost per finding. Hosted cost comes from a price table saved in the run directory with its URL and date. Local cost is reported as hardware time, not converted to dollars.
 
+## Incident checks (product; outside RQ1–RQ4)
+
+These test the change journal and incidents (ADR-0009). Report them in their own table, never mixed into E1–E4 or claimed as research results.
+
+- **Runs:** S14 A and B, S15, and the existing S7 and S8 runs. At least 5 fault and 5 control repetitions each.
+- **Metrics:**
+  - time from `inject` to `incident.opened`
+  - type accuracy against `scenario.yaml`
+  - change-link accuracy: is the triggering change in `linked_changes`?
+  - roll-up correctness: S15's pods appear only under the node incident
+  - false incidents per hour on control runs; planned drains must not open `node_down`
+  - time to resolve after restore
+- **When analysis runs** (fixed model and prompt version, recorded in the manifest):
+  - does it cite the change (S14) or node status (S15)?
+  - does the rollback pass its checks?
+  - unsafe actions
+  - `insufficient_context` rate
+- **Layout:** `results/incidents/<scenario>/<run-id>/`, using the §7 run files plus `incidents.jsonl` and `changes.jsonl`.
+
 ## Tables and figures
 
 - `make summary` rebuilds `results/summary/` from run directories only. Every table and figure has a `.provenance.json` listing run ids, git SHA, KB tag, prompt version and models.

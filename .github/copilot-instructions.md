@@ -8,7 +8,7 @@ Before working on an area, read its skill file in `.claude/skills/<name>/SKILL.m
 |---|---|
 | `kb/` | `kb-entry` |
 | `core/kubepulse/{snapshot,graph,prechange}` | `graph-model` |
-| `core/kubepulse/{service,api,store}` | `core-service` |
+| `core/kubepulse/{service,api,store,changes,incidents}` | `core-service` |
 | `core/kubepulse/runtime` | `detector-plugin` |
 | `core/kubepulse/{remediation,redaction}` | `llm-remediation`, `security-privacy` |
 | `agent/` | `node-agent`, `collection-stack` |

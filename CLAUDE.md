@@ -10,14 +10,14 @@ Delegate by role. Each subagent preloads the skills it needs.
 |---|---|
 | `kb-curator` | Upgrade-note inventory, KB entries, readiness rules, add-on compatibility matrices, LLM-assisted extraction with review |
 | `graph-engineer` | Snapshot model, context graph, selector semantics, CRD adapters, pre-change analyzer, `kubepulse analyze/diff` |
-| `core-service-engineer` | `kubepulse-core` service: informers, cluster cache, leader election, controllers, store, REST/SSE API, settings, scheduler |
+| `core-service-engineer` | `kubepulse-core` service: informers, cluster cache, leader election, controllers, change journal, incidents, store, REST/SSE API, settings, scheduler |
 | `node-agent-engineer` | Go node agent and canary: node facts, probes, log templates, heartbeat, `NodeReport`, otelcol sidecar config |
 | `platform-engineer` | Helm chart, CRD manifests, RBAC, images, CI, bundled or existing metrics stack, installs on kind and cloud |
 | `detector-engineer` | Features, rollout context, detectors (rules, Holt-Winters, Isolation Forest, Toto, Chronos), modes, recommendations |
-| `remediation-engineer` | Providers, grounding packs, redaction, validation chain, advise and PR mode, audit log |
-| `ui-engineer` | React dashboard on Carbon (dark by default, blue-first, borderless notifications per `docs/specs/ui-design.md`): the seven views, generated API client, live updates |
-| `scenario-engineer` | Testbed, scenarios S1–S13, real-upgrade replays, ground truth |
-| `eval-analyst` | E1–E4, overhead, baselines, statistics, tables and figures |
+| `remediation-engineer` | Providers, grounding packs, redaction, validation chain, advise and PR mode, incident analysis, audit log |
+| `ui-engineer` | React dashboard on Carbon (dark by default, blue-first, borderless notifications per `docs/specs/ui-design.md`): the eight views (incidents included), generated API client, live updates |
+| `scenario-engineer` | Testbed, scenarios S1–S15, real-upgrade replays, ground truth |
+| `eval-analyst` | E1–E4, overhead, incident checks, baselines, statistics, tables and figures |
 | `reviewer` | Read-only review of diffs for correctness, security and cluster safety. Run before committing |
 | `research-critic` | Read-only adversarial review of novelty, related work, evaluation validity and paper drafts |
 

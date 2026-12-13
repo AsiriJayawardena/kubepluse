@@ -65,6 +65,12 @@ Install the foundation models as optional extras (`uv sync --extra tsfm`). The c
 - Recommendation thresholds come from `intelligence.runtime.thresholds` (`investigate`, `pause`), with hysteresis: raise after `raiseWindows` consecutive windows, clear after `clearWindows`.
 - Explanations list the top 3 contributing signals as `(feature, entity, delta, weight)` with a sentence template. No LLM is needed here.
 
+## Outside rollouts
+
+- Core also calls `runtime.evaluate(window, None)` every window, with rules and baseline mode only (core-service skill).
+- Every detection at or above `investigate` goes to the incident controller (data-formats §9). Only detections tied to an active rollout's steps or cohorts affect a RolloutMonitor recommendation, which is the S8 attribution rule.
+- Keep `contributing_signals` precise. They become the incident's `D` evidence items and, when no rule matches, its likely cause.
+
 ## Rules for research validity
 
 - Fit on **control runs and clean history only**, and record the fitting run ids in the detector's model metadata.

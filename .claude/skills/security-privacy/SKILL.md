@@ -15,7 +15,8 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 | Node data (facts, log templates) | Agent, `NodeReport`, metrics store | Raw log lines leaving the node; flags carrying key paths or tokens |
 | Prompts and suggestions | Provider, audit log | Leaks to a hosted provider; prompt injection through object text |
 | Credentials (provider key, Git token, dashboard token, Postgres DSN) | Secrets mounted as files | Printed in logs or errors; sent to the wrong host |
-| Write paths (PR creation, settings, assessments, remediation jobs) | Core API | Unauthenticated writes; CSRF in `oidc` mode |
+| Change records and incident evidence | Store; incident analysis prompts | Config values in diffs; IPs, URLs or tokens in event messages and log templates |
+| Write paths (PR creation, settings, assessments, remediation and incident-analysis jobs) | Core API | Unauthenticated writes; CSRF in `oidc` mode |
 
 **Trust boundaries:**
 - cluster ↔ LLM provider
@@ -39,6 +40,8 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 - ConfigMap data is kept only for the allowlist; other ConfigMaps keep key names only. Literal env values become `"<redacted>"`.
 - Static-pod flags in `NodeFacts`: values of flags that name key, cert or token files, or carry secrets (`--*-key-file`, `--*token*`, `--*password*`, `--oidc-*` and similar), are replaced with `"<redacted>"`. The flag **names** stay, because `flag_removed` needs them.
 - Raw log lines never leave the node. Only masked templates and counts do.
+- Change-journal diffs come from **reduced** objects (data-formats §8): env literals stay redacted, and non-allowlisted ConfigMaps show key names only.
+- Incident evidence (event messages, container state messages, templates) passes the redaction layer before any provider call. With `incidents.explain: on_demand` (the default), nothing leaves the cluster until someone asks.
 - **Exports** (`kubepulse snapshot` bundles, results shared outside the lab) pass the redaction layer, and the export manifest says which masks ran.
 
 ## Redaction layer (`core/kubepulse/redaction`)
@@ -127,6 +130,7 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 - Rendered-RBAC test: no `secrets` and no wildcards.
 - Informer exclusion test.
 - Redaction golden and property tests.
+- Change-journal leak test: seed a ConfigMap outside the allowlist and an env literal with canary secrets, edit both, and assert neither value appears in `changes` rows, SSE payloads or incident packs.
 - Log-scrubbing test (capture logs during an API test run and grep for seeded canary secrets).
 - Auth tests per mode, including "writes are disabled in `none` mode".
 - Prompt-injection fixture.

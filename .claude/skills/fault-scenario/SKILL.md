@@ -1,6 +1,6 @@
 ---
 name: fault-scenario
-description: Contract and procedure for KubePulse fault scenarios - the scenarios/ID-slug directory layout (scenario.yaml ground truth, scenario.env, setup, inject, control, verify, collect, cleanup), the runner timeline and events, rollout-step events for runtime detection, the sandbox harness for remediation (apply patch, re-inject, verify), and how to add or validate a scenario. Use when building, changing, running or interpreting any scenario S1-S13.
+description: Contract and procedure for KubePulse fault scenarios - the scenarios/ID-slug directory layout (scenario.yaml ground truth, scenario.env, setup, inject, control, verify, collect, cleanup), the runner timeline and events, rollout-step events for runtime detection, the sandbox harness for remediation (apply patch, re-inject, verify), and how to add or validate a scenario. Use when building, changing, running or interpreting any scenario S1-S15.
 ---
 
 # Fault scenarios

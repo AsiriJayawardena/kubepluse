@@ -24,7 +24,7 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | Method | Path | Purpose | Response |
 |---|---|---|---|
 | GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store and metrics-store connectivity | 200 or 503 |
-| GET | `/api/v1/overview` | Cluster overview view | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, rollouts:{active}, agents:{reporting, silent}, last_assessment}` |
+| GET | `/api/v1/overview` | Cluster overview view | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, last_assessment}` |
 | GET | `/api/v1/findings?severity=&phase=&kb_id=&namespace=&kind=&q=&status=open\|resolved` | List findings | `{items: Finding[], next_cursor}` |
 | GET | `/api/v1/findings/{id}` | Finding detail | `Finding` + `{kb_entry, remediations: Suggestion[], history}` |
 | POST | `/api/v1/assessments` | `{target_version, scope, namespaces?, include_readiness?}`; creates an `UpgradeAssessment` | 202 `{id}` |
@@ -35,7 +35,12 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/nodes`, `/api/v1/nodes/{name}` | Node with facts, report, risk and findings | |
 | GET | `/api/v1/nodes/{name}/series?feature=&from=&to=` | Feature series | `{points}` |
 | GET | `/api/v1/workloads?namespace=&kind=` and `/api/v1/workloads/{ns}/{kind}/{name}` | Workloads with risk, findings and log-template trends | |
-| GET | `/api/v1/timeline?from=&to=&types=event,change,finding,detection,step,remediation` | One merged timeline | `{items: [{ts, type, title, ref}]}` |
+| GET | `/api/v1/timeline?from=&to=&types=event,change,finding,detection,step,remediation,incident` | One merged timeline. `change` items come from the change journal (data-formats §8) | `{items: [{ts, type, title, ref}]}` |
+| GET | `/api/v1/changes?from=&to=&namespace=&kind=&name=&actor=user\|controller\|all&category=` | Change records (data-formats §8); `actor` defaults to `user` | `{items, next_cursor}` |
+| GET | `/api/v1/incidents?state=open\|resolved&type=&entity=` | Incidents (data-formats §9), open first | `{items, next_cursor}` |
+| GET | `/api/v1/incidents/{id}` | Incident with its timeline, evidence items and analyses | `Incident` + `{timeline, evidence, analyses}` |
+| POST | `/api/v1/incidents/{id}/analysis` | `{provider?}`; starts an LLM incident analysis job. Write permission; refused when `incidents.explain` is `off` | 202 `{id}` |
+| GET | `/api/v1/analyses/{id}` | IncidentAnalysis with a ValidationReport per action | |
 | GET | `/api/v1/snapshots`, `/api/v1/snapshots/{id}`, `/api/v1/snapshots/diff?a=&b=` | Snapshot metadata and diff (data-formats §1) | |
 | GET | `/api/v1/kb`, `/api/v1/kb/{id}` | Browse the KB | |
 | POST | `/api/v1/findings/{id}/remediations` | `{provider?, grounded?: true}`; starts a suggestion job | 202 `{id}` |
@@ -55,10 +60,13 @@ Format: `event: <type>` followed by `data: <json>`. Types:
 - `detection.created`
 - `agent.silent`, `agent.recovered`
 - `remediation.updated`
+- `change.recorded` (only `actor: user` changes)
+- `incident.opened`, `incident.updated`, `incident.resolved`
+- `analysis.updated`
 
 Core sends a heartbeat comment every 15 s. Clients reconnect with `Last-Event-ID`; core keeps a 10-minute replay buffer.
 
 ## Rate limits and safety
 
-- Remediation POSTs: at most 1 running job per finding and 4 in total, configurable.
+- Remediation and incident-analysis POSTs: at most 1 running job per finding or incident, and 4 in total across both, configurable (`remediation.limits`).
 - Settings PUT: validated against the config schema (`docs/specs/config.md`). Every change is written to the audit log.

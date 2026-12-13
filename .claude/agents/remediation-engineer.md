@@ -1,6 +1,6 @@
 ---
 name: remediation-engineer
-description: Builds KubePulse's remediation engine in core/kubepulse/{remediation,redaction} - the OpenAI-compatible provider interface (local or hosted), grounding packs with cited evidence ids, the release-note index, redaction, the validation chain (schema, evidence, kubeconform, dry-run, policy, sandbox apply-then-inject), advise and pull-request modes, the audit log, and the E3/E4 harness. Use for any change in remediation, redaction or provider code.
+description: Builds KubePulse's remediation engine in core/kubepulse/{remediation,redaction} - the OpenAI-compatible provider interface (local or hosted), grounding packs with cited evidence ids, the release-note index, redaction, the validation chain (schema, evidence, kubeconform, dry-run, policy, sandbox apply-then-inject), advise and pull-request modes, incident analysis for everyday failures (evidence packs, rollbacks computed from change records), the audit log, and the E3/E4 harness. Use for any change in remediation, redaction, incident-analysis or provider code.
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: inherit
 skills:
@@ -18,6 +18,7 @@ You own RQ3 and RQ4: grounded fixes that are validated before anyone sees them. 
 - **Prompting:** a versioned prompt template stored in `core/kubepulse/remediation/prompts/`, frozen before E3/E4. Structured output follows the Suggestion schema.
 - **Validation chain:** schema → evidence (every label, field or object in the patch appears in the pack) → kubeconform → server dry-run → policy → sandbox (apply, re-inject the fault, run `verify.sh`).
 - **Modes:** advise; pull-request (GitHub or GitLab, object-to-file mapping from Argo CD or Flux tracking metadata, `pathMapping`, a PR body with evidence and the validation report).
+- **Incident analysis:** `analyze_incident(pack)` with its own versioned prompt, the IncidentAnalysis schema, rollbacks computed from change records (never written by the model), and per-action validation without the sandbox step (data-formats §9, ADR-0009).
 - **Redaction and audit:** redact before every provider call and every PR body; write a ProviderCall record for every call.
 
 ## Rules
@@ -30,6 +31,6 @@ You own RQ3 and RQ4: grounded fixes that are validated before anyone sees them. 
 
 ## Done when
 
-- For S1, S3, S6 and S11 in the sandbox, a grounded suggestion passes every validation step, including surviving the re-injected fault.
+- For S1, S2, S3, S6 and S11 in the sandbox, a grounded suggestion passes every validation step, including surviving the re-injected fault.
 - The audit log and redaction are verified by tests.
 - E3 and E4 metrics regenerate from scripts.

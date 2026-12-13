@@ -51,6 +51,7 @@ Reviewed 2026-12-11. The scope is unchanged: everything in v0.1 is built (ADR-00
     - AIOpsLab, Gandalf, SCWarn
     - Coroot's deployment tracking: it detects app rollouts via kube-state-metrics and compares releases, which overlaps S8 attribution
 13. **Naming.** The working name "Sentinel" collided with Microsoft Sentinel and HashiCorp Sentinel, so the project is now **KubePulse** (ADR-0007). That name is also in use in the Kubernetes space (ADR-0007 lists the projects), so confirm or change it before any public release. The API group `kubepulse.example.io` is a placeholder.
+14. **Everyday incidents.** The design centres on upgrades, but KubePulse watches all the time. It now records every config change as it happens and opens incidents for everyday failures, such as bad images, crash loops and node outages. Fixed rules name the likely cause, and an LLM analysis is optional (ADR-0009, scenarios S14 and S15). K8sGPT and HolmesGPT already explain incidents with LLMs, so this is a product feature, reported apart from RQ1–RQ4.
 
 ## Answers to §15 open questions
 
@@ -60,5 +61,5 @@ Reviewed 2026-12-11. The scope is unchanged: everything in v0.1 is built (ADR-00
 | Knowledge-base format? | Typed YAML with a JSON Schema (ADR-0002); LLM-assisted extraction in Phase 3 uses the schema as its target |
 | eBPF networking data needed? | Not initially. Canary probes, hostmetrics and kube-state-metrics cover S1–S8. Add eBPF from an existing tool only if E2 shows a gap |
 | Agent: custom or OTel Collector? | Both, as two containers in one pod: a small Go agent for node logic plus a stock OTel Collector sidecar for transport and buffering (ADR-0004) |
-| How much dashboard for the research vs the product? | The full seven views for the product (Phase 4). The papers need only Fig. 1 (architecture) and the S1 timeline, both generated from results |
+| How much dashboard for the research vs the product? | The full eight views for the product (Phase 4), incidents included. The papers need only Fig. 1 (architecture) and the S1 timeline, both generated from results |
 | License and name? | Apache-2.0, for compatibility with the Kubernetes ecosystem; rename before public release |

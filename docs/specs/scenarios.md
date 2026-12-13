@@ -1,4 +1,4 @@
-# Spec: fault scenarios S1–S13
+# Spec: fault scenarios S1–S15
 
 The directory contract and runner are defined in the `fault-scenario` skill. This file defines **what** each scenario reproduces and its ground truth. Tiers are defined in ADR-0003.
 
@@ -25,8 +25,10 @@ Every scenario needs:
 | S11 | Control-plane taint added in 1.24 | taint added | pre-change + runtime | 1 | 1 |
 | S12 | containerd < 2.0 before 1.36 | node requirement | pre-change | 1 (old node image), 2 to validate | 1 |
 | S13 | cgroup v1 before 1.35 | node requirement | pre-change | 2 | 1 |
+| S14 | Bad image: a missing tag (A) and an image that crashes at start (B) | everyday incident | incident (`image_pull`, `crash_loop`) linked to the triggering change | 1 | 2–3 |
+| S15 | Node outage: a worker stops | everyday incident | incident (`node_down`) with its affected pods | 1 | 2–3 |
 
-S1, S2, S3, S6 and S11 also feed E3, where each finding's suggested fix is applied in the sandbox and the fault is then re-injected (`scenarios/remediate.sh`, `fault-scenario` skill). S8 and S10 feed E2 (attribution and false positives).
+S1, S2, S3, S6 and S11 also feed E3, where each finding's suggested fix is applied in the sandbox and the fault is then re-injected (`scenarios/remediate.sh`, `fault-scenario` skill). S8 and S10 feed E2 (attribution and false positives). S7, S8, S14 and S15 feed the incident checks (`experiment-run` skill), which test the change journal and incidents (ADR-0009) outside RQ1–RQ4.
 
 ## S1: Reddit replay (`scenarios/S1-reddit-rr/`)
 
@@ -179,3 +181,32 @@ S10 feeds the false-positive rates in E1 and E2.
 - **Testbed:** a VM booted in cgroup v1 mode on a distribution that still supports it (record the kernel parameters used).
 - **Ground truth:** `k8s-1.35-cgroup-v1-unsupported` from node facts.
 - **Validation:** kubelet 1.35 does not start by default. Record the kubelet log line.
+
+## S14: Bad image (everyday incident)
+
+- **Testbed:** the `default` profile plus a local registry container connected to the kind network (the kind docs' local-registry setup). Push `s14-web:v1` (healthy) and `s14-web:v3` (prints `FATAL: config file /etc/s14/app.yaml not found` and exits 1). Never push `v2`.
+- **Setup:** Deployment `s14-web` with 3 replicas, image `v1`, a readiness probe, the default rolling update, and a Service.
+- **Fault A (`image_pull`):** `kc -n s14 set image deploy/s14-web web=<registry>/s14-web:v2`.
+- **Fault B (`crash_loop`):** the same with `:v3`.
+- **Control:** `kc -n s14 set image deploy/s14-web web=<registry>/s14-web:v1` plus a pod-template annotation change, so a rollout happens with a healthy image.
+- **Verify:** impacted when no updated replica becomes ready within 120 s of the change.
+- **Ground truth:**
+  - An incident of type `image_pull` (A) or `crash_loop` (B) on `apps/Deployment/s14/s14-web`, open within 4 min of inject.
+  - Its `linked_changes` contains the image change, with `manager` from kubectl and `actor: user`.
+  - B also attaches the new error log template.
+  - No RolloutMonitor recommendation.
+  - Control: no incident.
+- **Analysis check** (when run): it cites the change record, and its rollback action validates. Applying the rollback in the sandbox makes the verify step pass again.
+
+## S15: Node outage (everyday incident)
+
+- **Testbed:** the `default` profile with a 2-replica workload spread across workers, so one worker holds pods.
+- **Fault:** `docker stop <cluster>-worker2`, which is power loss for a kind node. Restore it with `docker start`. Before acting, inject.sh checks that the container belongs to the sandbox cluster (`kind get nodes --name <cluster>`). The guard hook doesn't cover `docker`, so this check is mandatory.
+- **Control:** planned maintenance on the same worker: `kc cordon`, `kc drain --ignore-daemonsets`, wait, `kc uncordon`. Expect change records (cordon, uncordon) and no `node_down` incident.
+- **Verify:** the node is `NotReady` and its pods are not ready.
+- **Ground truth:**
+  - The agent is silent within about 30 s.
+  - A `node_down` incident on `Node/<cluster>-worker2` opens within 3 min, listing the affected pods.
+  - Those pods don't open incidents of their own.
+  - The other nodes' cross-node probes to its canary fail.
+  - The incident resolves within `incidents.resolveAfterMinutes` of restore.
