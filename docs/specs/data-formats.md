@@ -509,7 +509,7 @@ findings:                      # [] for negative fixtures
 
 ## 7. Run artifacts (scenarios and experiments)
 
-Layout: `results/<scenarios|e1|e2|e3|e4|overhead>/<id>/<run-id>/`.
+Layout: `results/<scenarios|e1|e2|e3|e4|overhead|incidents>/<id>/<run-id>/`. Incident-check runs also write `incidents.jsonl` (§9) and `changes.jsonl` (§8).
 
 | File | Content |
 |---|---|
@@ -521,3 +521,109 @@ Layout: `results/<scenarios|e1|e2|e3|e4|overhead>/<id>/<run-id>/`.
 | `detections.jsonl` | §5 |
 | `artifacts/` | Scenario-specific evidence |
 | `result.json` | `{"scenario", "mode", "impact_observed", "impact_expected", "pass"}` |
+
+## 8. Change record (`kubepulse-change/v1`)
+
+Core's change journal writes one record for each change to an object's desired state, as the informer sees it (ADR-0009). It answers "what changed right before this broke?" without waiting for a snapshot.
+
+```json
+{"id": "c_…", "ts": "2026-12-13T10:42:07Z", "object": "apps/Deployment/shop/web", "op": "create | update | delete",
+ "generation": {"before": 41, "after": 42},
+ "manager": "kubectl-client-side-apply", "manager_operation": "Update | Apply", "actor": "user | controller | unknown",
+ "category": "workload | config | network | scheduling | policy | node | other",
+ "summary": ["image web: registry.example/web:v1 → registry.example/web:v2"],
+ "fields": ["spec.template.spec.containers[web].image"],
+ "diff": {"format": "json-patch", "ops": [{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "registry.example/web:v2", "before": "registry.example/web:v1"}], "redacted": false}}
+```
+
+**What is recorded**
+- Objects with `metadata.generation`: a change of generation (a spec change), plus label and annotation changes.
+- Objects without a generation (ConfigMaps, Services, webhooks, CRD adapter objects): any difference in the reduced object, ignoring `status`, `resourceVersion` and managedFields times.
+- Nodes: labels, taints, `spec.unschedulable` (cordon and uncordon) and kubelet version. Node conditions are not changes; incidents use them.
+- Creates and deletes of workloads, Services, ConfigMaps, PDBs, webhooks, Ingresses and adapter objects.
+- Ignored: status-only updates; controller bookkeeping annotations (`core.changes.ignoreAnnotations`); everything excluded from the cache (Secrets, Events, Leases, Endpoints, EndpointSlices, ControllerRevisions).
+
+**Fields**
+- **`manager`:** the managedFields entry with the newest `time` (the reduced form keeps manager, operation and time). This names the **tool** (`kubectl-edit`, `helm`, `argocd-controller`), not the person. The person is only in the API server's audit log, which KubePulse doesn't read.
+- **`actor`:** `controller` when the manager is in `core.changes.controllerManagers`, `user` for other known managers, `unknown` otherwise. The timeline shows `user` changes by default.
+- **`summary`:** one line per notable change, produced by rules for container images, replicas, resources, env names (never values), probes, node selectors, affinity and tolerations, labels, ConfigMap keys, Service selectors and ports, webhook `failurePolicy`, PDB budgets, and node taints, labels and cordons. Other fields fall back to `fields`.
+- **`diff`:** built from the **reduced** objects (§1), so env literals stay `"<redacted>"`. ConfigMaps outside the allowlist show only `{"key": "…", "value_changed": true}`. `before` values are kept so a rollback can be computed (§9). `redacted: true` marks a diff that lost values to reduction; such a change can't be rolled back automatically.
+- **Retention:** `core.changes.retentionDays`.
+
+## 9. Incidents (`kubepulse-incident/v1`)
+
+An incident groups everything about one failing node or workload: detections, Kubernetes reasons and events, recent changes, and new log templates. Rules name the likely cause without any LLM. An LLM analysis is optional and advise-only (ADR-0009).
+
+**Incident**
+
+```json
+{"id": "i_…", "entity": {"kind": "workload | node | cluster", "key": "apps/Deployment/shop/web"},
+ "state": "open | resolved", "opened_at": "…", "resolved_at": null,
+ "type": "image_pull | crash_loop | oom | config_error | unschedulable | probe_failure | node_down | node_pressure | network | unknown",
+ "severity": "low | medium | high | critical",
+ "likely_cause": "Image tag registry.example/web:v2 was not found in the registry",
+ "affected": {"pods": 3, "nodes": ["worker-2"]},
+ "during_rollout": null,
+ "triggers": [{"kind": "reason | event | detection | rule", "ref": "…", "ts": "…"}],
+ "linked_changes": ["c_…"], "linked_findings": [], "analyses": ["a_…"]}
+```
+
+**Cause rules** (`core/kubepulse/incidents/rules.py`, matched in this order). Message matching is case-insensitive.
+
+| Signal | Type | Likely cause |
+|---|---|---|
+| Container waiting `ErrImagePull` / `ImagePullBackOff`, message contains "not found" or "manifest unknown" | `image_pull` | The image or tag doesn't exist |
+| Same, message contains "unauthorized", "denied" or "authentication required" | `image_pull` | Registry credentials or permissions |
+| Same, message contains "timeout", "no such host" or "connection refused" | `image_pull` | Nodes can't reach the registry |
+| `InvalidImageName` | `image_pull` | Malformed image reference |
+| Last termination reason `OOMKilled` | `oom` | The container exceeded its memory limit |
+| `CrashLoopBackOff` | `crash_loop` | The app exits at start; the newest error log template (if any) is attached |
+| `CreateContainerConfigError` | `config_error` | A referenced ConfigMap or Secret (or a key in it) is missing |
+| `FailedScheduling` events | `unschedulable` | No node fits: the event message names the reason (resources, taints, affinity) |
+| `Unhealthy` events for readiness or liveness probes, with no other reason | `probe_failure` | Probe failing |
+| Node `Ready` is `False` or `Unknown` and the agent is silent | `node_down` | The node is down or unreachable |
+| Node `Ready` is `Unknown` while the agent still reports | `node_down` | The kubelet stopped reporting; the machine is up |
+| `MemoryPressure`, `DiskPressure` or `PIDPressure` is `True` | `node_pressure` | Node resource pressure |
+| Cross-node probe ratios drop on several nodes at once | `network` | Pod network problem |
+| A runtime detection at or above `investigate` with none of the above | `unknown` | From the detection's contributing signals |
+
+An agent that is silent while its node is `Ready` is a KubePulse problem, not a cluster incident. It is reported as a finding.
+
+**Lifecycle**
+- **Open:** a rule signal holds for `incidents.openAfterSeconds`, or a detection reaches `investigate`.
+- **Merge:** later signals for the same entity join the open incident. Pods roll up to their owning workload. Pods on a `node_down` node roll up to the node incident instead of opening their own.
+- **Link:**
+  - changes to the entity, its pods' template, its ConfigMaps and its node within `incidents.changeLookbackMinutes` before opening, plus the entity's latest change of any age
+  - findings on the entity
+  - an active RolloutMonitor whose upgraded cohort contains the node, which sets `during_rollout`
+- **Severity:** `critical` if all replicas are unavailable or a control-plane node is down; `high` if more than half are; otherwise `medium`; `low` for `probe_failure` with full availability.
+- **Resolve:** no active signal for `incidents.resolveAfterMinutes`.
+
+**Incident evidence pack** (for the LLM; built by the same code as §6 packs). Every item is redacted.
+
+| Id | Content |
+|---|---|
+| `I1` | The incident: type, likely cause, entity, times, affected |
+| `E1..n` | Kubernetes events: reason, redacted message, count, first and last seen |
+| `S1..n` | Status: container waiting and terminated states (reason, message, exit code) or node conditions |
+| `C1..n` | Linked change records (§8) |
+| `L1..n` | New or rising log templates for the entity |
+| `D1..n` | Detections with contributing signals |
+| `G1..n` | Related objects as reduced YAML: the workload, a pod spec excerpt, ConfigMap key names, the Service, the node |
+| `K1..n` | KB entries of linked findings, if any |
+
+**IncidentAnalysis** (LLM output, schema-constrained)
+
+```json
+{"id": "a_…", "incident_id": "i_…", "provider": "…", "model": "…",
+ "probable_cause": "The 10:42 image change (C1) points to a tag the registry doesn't have (E1, S1).",
+ "confidence": 0.8, "citations": ["C1", "E1", "S1"], "insufficient_context": false,
+ "actions": [{"kind": "rollback | patch | scale | manual", "description": "Roll back web to registry.example/web:v1",
+   "change_id": "c_…", "patch": null, "risk": "…", "undo": "…"}],
+ "created_at": "…"}
+```
+
+- **`rollback`** names a `change_id`. **KubePulse computes the reverse patch** from that record's `before` values; the model never writes it. When the record is `redacted`, rollback isn't offered.
+- **`patch`** and **`scale`** carry a patch in the §6 format.
+- **`manual`** is text only (for example "add the missing key to ConfigMap app-config").
+- Each action with a patch gets a ValidationReport (§6): schema, evidence, kubeconform, dry_run, policy. `sandbox` is always `skipped`, because there is no scenario harness for arbitrary incidents. The ADR-0005 unsafe taxonomy applies.

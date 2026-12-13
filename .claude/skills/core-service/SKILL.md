@@ -1,6 +1,6 @@
 ---
 name: core-service
-description: How to build the kubepulse-core service - process model, configuration loading, Lease-based leader election, discovery-driven informers and the cluster cache, continuous snapshots, the Events store, the UpgradeAssessment and RolloutMonitor controllers, the SQLAlchemy store and Alembic migrations, FastAPI routers with auth, pagination and problem+json, SSE with replay, settings overrides, schedulers, self-metrics and the testing strategy. Use when working in core/kubepulse/{service,api,store}.
+description: How to build the kubepulse-core service - process model, configuration loading, Lease-based leader election, discovery-driven informers and the cluster cache, continuous snapshots, the Events store, the real-time change journal, the UpgradeAssessment, RolloutMonitor and incident controllers, the SQLAlchemy store and Alembic migrations, FastAPI routers with auth, pagination and problem+json, SSE with replay, settings overrides, schedulers, self-metrics and the testing strategy. Use when working in core/kubepulse/{service,api,store,changes,incidents}.
 ---
 
 # kubepulse-core
@@ -33,6 +33,36 @@ Contracts: `docs/specs/api.md`, `docs/specs/crds.md`, `docs/specs/config.md`, `d
 
 Watch `events.k8s.io/v1` Events and persist `{ts, type, reason, regarding (object key), note, reporting_controller, count}`. Retain them for `collection.events.retentionDays`. They are the source of `eviction_failures`, `webhook_failures` and `image_pull_failures`, and of timeline items.
 
+## Change journal (`core/kubepulse/changes/`, leader only)
+
+The contract is data-formats §8 and the configuration is `core.changes`.
+
+- **Hook:** the cache's add, update and delete callbacks. Compare the **reduced** old and new objects, so the comparison never sees Secrets, env literals or non-allowlisted ConfigMap values.
+- **Record rules:**
+  - A generation change, a label change or a non-ignored annotation change produces a record.
+  - Objects without a generation are compared on their reduced form, minus `status`, `resourceVersion` and managedFields times.
+  - Nodes: labels, taints, cordon and kubelet version.
+- **Manager and actor:** take the newest managedFields entry. The actor comes from `controllerManagers`.
+- **Summaries:** one small function per field family (data-formats §8), each with table tests. Unknown fields fall back to their paths.
+- **Diff:** JSON Patch with a `before` value on each op. Set `redacted: true` when reduction hid a value.
+- **Output:** write to the `changes` table, publish `change.recorded` for `actor: user` records, and run a daily retention job.
+- **Bursts:** a Helm upgrade can touch hundreds of objects in one second. Write in batches; never drop records.
+
+## Incident controller (`core/kubepulse/incidents/`, leader only)
+
+The contract is data-formats §9 and the configuration is `incidents`.
+
+- **Inputs:**
+  - pod and node state from the cache (container waiting and terminated reasons, node conditions)
+  - the Events store
+  - agent Leases (silent nodes)
+  - runtime detections from the evaluation loop, which runs outside rollouts too, in baseline mode
+- **Evaluation:** every 15 s, apply the cause-rule table in order, plus the open, merge, roll-up, link, severity and resolve rules.
+- **Rules as data:** keep the rule table in `rules.py` as plain data (signal → type → likely-cause template), with one test per row built from recorded pod and event objects.
+- **Evidence packs:** built on demand by `incidents.pack(incident)`, which reuses the remediation pack builder and redaction. Store the item ids with each analysis.
+- **Rollouts:** when the incident's node is in an active rollout's upgraded cohort, set `during_rollout` and pass the incident to the RolloutMonitor as a reason.
+- **Events:** publish `incident.opened`, `incident.updated` and `incident.resolved`.
+
 ## Controllers (leader only)
 
 | Controller | Trigger | Work | Status writes |
@@ -40,6 +70,8 @@ Watch `events.k8s.io/v1` Events and persist `{ts, type, reason, regarding (objec
 | UpgradeAssessment | Create; spec change; `rerun` annotation; schedule | Snapshot → `prechange.analyze` (in a thread pool) → upsert findings (stable ids; resolve findings that disappeared) | phase, summary, topFindings, conditions, observedGeneration |
 | RolloutMonitor | Create; auto-detect (node kubelet versions diverge, or static-pod image changes) | Build the RolloutContext, then every `windowSeconds` call `runtime.evaluate(window, context)` → detections → recommendation with hysteresis | phase, cohorts, currentStep, recommendation, conditions |
 | Remediation jobs | API request; optional auto for new `critical` findings | `remediation.suggest(finding)` then `remediation.validate(...)` | store only, plus SSE |
+| Runtime evaluation (always on) | Every `intelligence.runtime.windowSeconds` | `runtime.evaluate(window, None)`: rules and baseline-mode detectors over every node and workload → detections. While a RolloutMonitor runs, its own evaluation also covers step and cohort modes; deduplicate by (detector, entity, window) | store only, plus SSE `detection.created` |
+| Incident analysis jobs | API request; automatic for new high or critical incidents when `incidents.explain: auto` | `remediation.analyze_incident(pack)`, then rollback computation and `remediation.validate(...)` per action | store only, plus SSE `analysis.updated` |
 
 - Write status through the status subresource, retrying on conflict.
 - Controllers stay idempotent: reconcile the desired state, never "do once".
@@ -59,6 +91,9 @@ Watch `events.k8s.io/v1` Events and persist `{ts, type, reason, regarding (objec
 | `snapshots` | Snapshot metadata (payload on the PVC) |
 | `settings_overrides` | Values set through the API |
 | `audit` | Settings changes and other audited actions |
+| `changes` | Change records (data-formats §8), indexed by object key and time |
+| `incidents`, `incident_triggers`, `incident_links` | Incidents with their triggers and linked changes and findings |
+| `analyses` | Incident analyses with per-action validation reports |
 
 - Run SQLite in WAL mode with a single writer task. Postgres goes through the same models.
 - Each migration has an upgrade test, and `alembic upgrade head` runs at start-up under the leader.
@@ -79,4 +114,11 @@ Watch `events.k8s.io/v1` Events and persist `{ts, type, reason, regarding (objec
 
 - **Unit:** controllers against a fake cluster cache fed from recorded objects (fixtures and snapshots), plus the API through FastAPI's TestClient.
 - **Integration:** a kind job in CI installs the chart, creates an `UpgradeAssessment` and waits for `Completed` with findings. A `RolloutMonitor` test runs the S11 fault-equivalent steps.
+- **Change journal:**
+  - a status-only update produces no record
+  - an image change produces one record with the image summary and `before` value
+  - a non-allowlisted ConfigMap edit records key names only
+  - kubectl and controller managers map to the right actor
+  - a 500-object burst loses nothing
+- **Incidents:** recorded objects from S14 (A and B) and S15 produce the expected type, roll-up, linked change and resolve time. A planned cordon and drain produces change records but no incident.
 - **Load:** a synthetic 5,000-object cluster cache keeps a snapshot under 10 s and core RSS under 1 GiB.

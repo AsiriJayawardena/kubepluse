@@ -44,9 +44,9 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 |---|---|
 | Agent | Heartbeat Lease, `NodeFacts`, `NodeReport`, host-network probes of remote canaries, upgrade-window marking, Drain log templates, metrics; canary DaemonSet; otelcol sidecar with a persistent queue (`docs/specs/agent-protocol.md`) |
 | Collection | Bundled VictoriaMetrics and kube-state-metrics; `existing-prometheus` mode (query URL plus remote-write URL) |
-| Core service | Informers and cluster cache, continuous snapshots, Events store, leader election, store with migrations, `UpgradeAssessment` controller, `RolloutMonitor` controller and rollout-context builder |
+| Core service | Informers and cluster cache, continuous snapshots, Events store, leader election, store with migrations, `UpgradeAssessment` controller, `RolloutMonitor` controller and rollout-context builder, always-on runtime evaluation, change journal (data-formats §8), incident controller with rules, lifecycle and evidence packs (data-formats §9) |
 | Runtime intelligence | Feature catalogue (PromQL); detectors: rules, Holt-Winters, Isolation Forest, Toto, Chronos; modes: step, cohort, baseline; risk scoring; recommendations with hysteresis |
-| Scenarios | S1 runtime; S3–S8; S10 runtime (Tier 2) |
+| Scenarios | S1 runtime; S3–S8; S10 runtime (Tier 2); S14 and S15 |
 | Evaluation | E2: modes × detectors vs static alert rules (recall, false positives per hour, time to detect, lead time); overhead (agent and otelcol CPU and memory per node, API-server request rate) |
 | Scale (added 2026-12-12) | **Large-cluster mode** for the agent and core, sized against the upstream large-cluster guidance (cite the current kubernetes.io page; at writing it is understood to be 5,000 nodes and 150,000 pods per cluster, to be verified): heartbeat interval scaled with node count, `NodeReport` updates only on change, canary probing of a sampled peer set (same zone plus cross zone) in place of the full mesh, metadata-only or field-trimmed informers in core, and per-cohort metric aggregation. Spec changes go to `docs/specs/agent-protocol.md` and `config.md` first |
 | Scale scenario (added 2026-12-12) | A KWOK scenario (Kubernetes WithOut Kubelet, kubernetes-sigs; pin the version and verify install steps from its docs first): one small real control plane plus simulated nodes and pods, scaling up to 5,000 nodes and 150,000 pods, with S1's selector shape planted among them. It measures snapshot time and size, `kubepulse analyze` time and memory, core memory with informers, KubePulse's API-server request rate, and a load generator impersonating per-node agent heartbeats. It measures control-plane and scale costs only: no real networking or containers, so data-path detection stays on kind and VMs. Define it in `docs/specs/scenarios.md` before building it; its numbers feed the overhead section |
@@ -62,18 +62,20 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 | Grounding | Grounding-pack builder (F/K/G/R); release-note index (BM25 over CHANGELOGs for the version window); citation check |
 | Safety | Redaction layer; audit log; validation chain (schema, evidence, kubeconform, server dry-run, policy, sandbox apply-then-inject) |
 | Modes | Advise mode; pull-request mode (GitHub/GitLab; Argo CD and Flux object-to-file mapping plus `pathMapping`) |
+| Incidents | Incident analysis: pack, prompt, IncidentAnalysis schema, rollbacks computed from change records, per-action checks (ADR-0009) |
 | KB | LLM-assisted extraction of draft entries from changelogs, with human review; precision and recall against the manual inventory |
-| Evaluation | E3: grounded vs ungrounded, graded in the sandbox and by humans; E4: model sweep from small local to large hosted models |
+| Evaluation | E3: grounded vs ungrounded, graded in the sandbox and by humans; E4: model sweep from small local to large hosted models; incident checks on S7, S8, S14 and S15, reported separately |
 
 **Exit criteria:**
 - E3 and E4 tables exist.
 - A PR-mode demo has run against a test repository.
+- An S14 incident analysis has cited the image change and proposed a rollback that passes its checks.
 
 ## Phase 4: Dashboard, packaging, docs and paper (3–4 weeks)
 
 | Area | Deliverables |
 |---|---|
-| UI | Seven views (cluster overview, upgrade readiness, rollout monitor, nodes and workloads, timeline, finding detail, settings) to `docs/specs/ui-design.md`: Carbon `g100` dark by default with light and system options, blue-first palette, borderless notification surfaces, `/__design` reference route; SSE live updates; generated API client; auth modes |
+| UI | Eight views (cluster overview, upgrade readiness, rollout monitor, incidents, nodes and workloads, timeline, finding detail, settings) to `docs/specs/ui-design.md`: Carbon `g100` dark by default with light and system options, blue-first palette, borderless notification surfaces, `/__design` reference route; SSE live updates; generated API client; auth modes |
 | API | Complete to `docs/specs/api.md`; OpenAPI published |
 | Chart | All components, values schema, NetworkPolicies, admission policy, platform notes, chart tests, upgrade and uninstall paths |
 | Installs | kind (all profiles); GKE Standard plus EKS or AKS (read-only analysis by default) |

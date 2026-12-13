@@ -1,6 +1,6 @@
 ---
 name: dashboard-ui
-description: How to build KubePulse's dashboard - React + TypeScript + Vite on IBM Carbon with the g100 dark theme by default, a light theme and a system option, the blue-first palette and KubePulse tokens, borderless notification wrappers (notice, toast, banner, notification panel), severity and state labels, Carbon Charts settings, the seven views and their routes, the generated OpenAPI client with TanStack Query, SSE live updates, auth modes, accessibility, and the lint, contrast, computed-style and screenshot tests. Use when working in ui/.
+description: How to build KubePulse's dashboard - React + TypeScript + Vite on IBM Carbon with the g100 dark theme by default, a light theme and a system option, the blue-first palette and KubePulse tokens, borderless notification wrappers (notice, toast, banner, notification panel), severity and state labels, Carbon Charts settings, the eight views and their routes (including incidents and change history), the generated OpenAPI client with TanStack Query, SSE live updates, auth modes, accessibility, and the lint, contrast, computed-style and screenshot tests. Use when working in ui/.
 ---
 
 # Dashboard
@@ -78,14 +78,15 @@ ui/src/
 
 | Route | View | Content |
 |---|---|---|
-| `/` | Cluster overview | Tiles: version, node readiness, findings by severity, active rollouts with their recommendation, silent agents, last assessment. Primary action: Run assessment |
+| `/` | Cluster overview | Tiles: version, node readiness, open incidents, findings by severity, active rollouts with their recommendation, silent agents, last assessment. Primary action: Run assessment |
 | `/readiness` | Upgrade readiness | Pick the target version, then run or show the assessment. Findings table (severity, KB id, object, field, message) with filters (severity, category, namespace, kind). Coverage note: applicable KB entries and how many are `manual` |
+| `/incidents`, `/incidents/:id` | Incidents | List: open first, with type, entity, since, affected and the latest linked change. Detail: likely-cause banner (from the rules), one timeline (changes → events → detections), evidence sections (events, pod or node status, linked changes with their diffs, new log templates), **Explain with AI** (when allowed and `incidents.explain` isn't `off`), and the analysis with citations linked to the evidence items, each action's checks, and its undo note. Side-nav entry |
 | `/rollouts` | Rollouts | Rollout table (target version, state, current step, recommendation, risk, started); links to each monitor. Side-nav entry |
 | `/rollouts/:id` | Rollout monitor | Recommendation banner (`continue` / `investigate` / `pause`, with risk and reasons). Step timeline (cordon, drain, upgrade, uncordon per node). Cohort chart for the selected feature, with step markers. Detections list |
-| `/nodes`, `/nodes/:name` | Nodes | Node table (version, cohort, ready, risk, facts summary, report freshness). Node detail: facts, probes, feature series, log-template trends (new and error templates), findings |
+| `/nodes`, `/nodes/:name` | Nodes | Node table (version, cohort, ready, risk, open incidents, facts summary, report freshness). Node detail: facts, probes, feature series, log-template trends (new and error templates), findings, open incidents, recent changes (labels, taints, cordon) |
 | `/workloads` | Workloads | Workload table (namespace, kind, name, risk, open findings, restarts) with namespace and kind filters. Side-nav entry |
-| `/workloads/:ns/:kind/:name` | Workload detail | Risk, findings, log-template trends, restarts |
-| `/timeline` | Timeline | Events, config changes (snapshot diffs), findings, detections, steps and remediations on one time axis, with type filters and zoom |
+| `/workloads/:ns/:kind/:name` | Workload detail | Risk, open incidents, recent changes (from the change journal, `user` actor by default, with a toggle for controllers), findings, log-template trends, restarts |
+| `/timeline` | Timeline | Events, changes (live from the change journal; each shows its summary, tool and diff), findings, detections, incidents, steps and remediations on one time axis, with type filters and zoom |
 | `/findings` | Findings | Findings table across assessments and detections (severity, source, KB id or detector, object, state) with filters. Side-nav entry |
 | `/findings/:id` | Finding detail | Evidence (selector before and after with the node sets; contributing signals). KB entry with source links and quotes. Suggestions with the validation report (step by step, using `StateLabel`), unsafe flags and the patch diff. Actions: Request suggestion; Open PR (when allowed) |
 | `/settings` | Settings | Detectors and thresholds; provider (model and base URL, never secrets); redaction rules; feature availability; overrides marked as such; audit log link; theme |
@@ -93,7 +94,7 @@ ui/src/
 
 ## Data and state
 
-- Each view uses query hooks with a sensible `staleTime`. SSE events invalidate the matching queries: `finding.*` invalidates the findings lists and the overview; `recommendation.changed` and `rollout.updated` invalidate the rollout.
+- Each view uses query hooks with a sensible `staleTime`. SSE events invalidate the matching queries: `finding.*` invalidates the findings lists and the overview; `recommendation.changed` and `rollout.updated` invalidate the rollout; `incident.*` and `analysis.updated` invalidate the incidents list, the incident and the overview; `change.recorded` invalidates the timeline and the affected workload or node.
 - One `EventSource` per app, with reconnect, backoff and `Last-Event-ID`. `LiveIndicator` shows live, reconnecting or offline.
 - Every view handles loading (Carbon skeletons), empty (empty-state text), error (`Notice`) and stale (`Notice` warning with the last update time).
 

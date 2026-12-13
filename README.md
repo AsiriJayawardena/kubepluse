@@ -5,7 +5,8 @@ This kit holds only Markdown. It contains everything a coding agent needs to bui
 - the node agent, canary and collection
 - the runtime detectors (RQ2)
 - grounded and validated remediation (RQ3, RQ4)
-- the seven-view dashboard and API, on IBM Carbon: dark by default, blue-first, borderless notifications (`docs/specs/ui-design.md`)
+- everyday incident investigation: a live change history, incidents for bad images, crash loops and node outages, rule-based causes and optional AI explanations (ADR-0009)
+- the eight-view dashboard and API, on IBM Carbon: dark by default, blue-first, borderless notifications (`docs/specs/ui-design.md`)
 - Helm packaging
 - the full evaluation (E1–E4 plus overhead) and the SCSE 2027 paper
 
@@ -20,8 +21,8 @@ Nothing is parked; `docs/roadmap.md` orders the work into phases.
 | `.github/copilot-instructions.md` | GitHub Copilot entry point, mapping areas to skills |
 | `.claude/agents/` | 12 subagents. Ten build components or run experiments; `reviewer` and `research-critic` are read-only |
 | `.claude/skills/` | 16 skills: the how-to for each area, loaded on demand or preloaded by subagents |
-| `docs/specs/` | Contracts: data formats, CRDs, API, Helm values, agent protocol, scenarios S1–S13, cluster guard, UI design |
-| `docs/adr/` | Seven accepted decisions: scope, analysis model, testbed tiers, runtime data path, remediation safety, technology stack, name and design language |
+| `docs/specs/` | Contracts: data formats, CRDs, API, Helm values, agent protocol, scenarios S1–S15, cluster guard, UI design |
+| `docs/adr/` | Nine accepted decisions: scope, analysis model, testbed tiers, runtime data path, remediation safety, technology stack, name and design language, manifest input identities, change journal and incidents |
 | `docs/roadmap.md` | Phases 0–4 with deliverables and exit criteria |
 | `docs/research/` | Design review and the related-work table (verified vs unverified) |
 | `docs/design.md` | Your original design document |
@@ -51,11 +52,11 @@ Nothing is parked; `docs/roadmap.md` orders the work into phases.
 
 **Phase 1:** use `kb-curator` for the 1.24–1.37 inventory, then entries, then `kb-v1`; `graph-engineer` for the graph, the 12 check kinds and `kubepulse analyze`; `scenario-engineer` for S2, S3, S6, S9, S11, S12 and S13; `eval-analyst` for E1.
 
-**Phase 2:** use `node-agent-engineer` (agent, canary, otelcol), `platform-engineer` (VictoriaMetrics, kube-state-metrics, chart), `core-service-engineer` (informers, controllers, store, API) and `detector-engineer` (features, modes, detectors); then `eval-analyst` for E2 and overhead.
+**Phase 2:** use `node-agent-engineer` (agent, canary, otelcol), `platform-engineer` (VictoriaMetrics, kube-state-metrics, chart), `core-service-engineer` (informers, controllers, change journal, incident controller, store, API) and `detector-engineer` (features, modes, detectors); then `scenario-engineer` for S14 and S15, and `eval-analyst` for E2 and overhead.
 
-**Phase 3:** use `remediation-engineer` (providers, grounding, redaction, validation chain, PR mode) and `scenario-engineer` (`remediate.sh`); then `eval-analyst` for E3 and E4.
+**Phase 3:** use `remediation-engineer` (providers, grounding, redaction, validation chain, PR mode, incident analysis) and `scenario-engineer` (`remediate.sh`); then `eval-analyst` for E3, E4 and the incident checks.
 
-**Phase 4:** use `ui-engineer`. Start with `Build the theme system, --kp-* tokens, palette, feedback wrappers and the /__design route per docs/specs/ui-design.md, with the contrast and computed-style tests`, then the seven views. Also use `platform-engineer` (installs on kind and one cloud), the `scse-paper` skill, and `research-critic` on every draft.
+**Phase 4:** use `ui-engineer`. Start with `Build the theme system, --kp-* tokens, palette, feedback wrappers and the /__design route per docs/specs/ui-design.md, with the contrast and computed-style tests`, then the eight views. Also use `platform-engineer` (installs on kind and one cloud), the `scse-paper` skill, and `research-critic` on every draft.
 
 **Every phase:**
 - Run `reviewer` before commits.
@@ -66,7 +67,7 @@ Nothing is parked; `docs/roadmap.md` orders the work into phases.
 
 1. `AGENTS.md`
 2. `docs/roadmap.md`
-3. ADRs 0001–0007
+3. ADRs 0001–0009
 4. `docs/specs/data-formats.md`
 5. The skill for the area you're about to build
 

@@ -4,7 +4,7 @@ Instructions for AI coding agents working in this repository: Claude Code, GitHu
 
 ## What we are building
 
-KubePulse is an installable Kubernetes plugin. It models a cluster's configuration and runtime behaviour and warns about risk, especially risk introduced by version upgrades. **All five parts are in scope:**
+KubePulse is an installable Kubernetes plugin. It models a cluster's configuration and runtime behaviour and warns about risk, especially risk introduced by version upgrades. **All six parts are in scope:**
 
 | Part | Research question | What it does |
 |---|---|---|
@@ -12,7 +12,8 @@ KubePulse is an installable Kubernetes plugin. It models a cluster's configurati
 | Runtime detectors | RQ2 | Detects a failing rollout **while** it happens using rollout-step correlation, cohort comparison (upgraded vs not yet) and per-entity baselines. Recommends continue, pause or investigate |
 | Remediation engine | RQ3, RQ4 | LLM fixes grounded in KB entries, cluster state and release notes, validated before anyone sees them. Advise or pull-request mode only; works with local or hosted models |
 | Node agent and collection | supports RQ2 | A lightweight DaemonSet plus reused telemetry (OpenTelemetry Collector, kube-state-metrics, VictoriaMetrics or an existing Prometheus). Keeps reporting when the pod network fails |
-| Dashboard and API | presents everything | Cluster overview, upgrade readiness, rollout monitor, nodes and workloads, timeline, finding detail, settings |
+| Incident investigation | product feature (outside RQ1–RQ4) | Records every config change as it happens (what, when, which tool). Groups the signals about one failing workload or node into an incident, names the likely cause with fixed rules, and on request asks the LLM for an explanation and fix (advise only). ADR-0009 |
+| Dashboard and API | presents everything | Cluster overview, upgrade readiness, rollout monitor, incidents, nodes and workloads, timeline, finding detail, settings |
 
 It installs with one Helm command on cloud or local clusters. Every research claim is evaluated on reproducible scenarios (experiments E1–E4).
 
@@ -49,7 +50,9 @@ Details: ADR-0004 (runtime data path) and ADR-0006 (technology stack).
 | `core/kubepulse/kb/` | KB loading and validation, version filtering | Python |
 | `core/kubepulse/prechange/` | Check kinds, counterfactual analyzer, readiness rules | Python |
 | `core/kubepulse/runtime/` | Feature extraction (PromQL), rollout context, detectors, modes, risk and recommendations | Python |
-| `core/kubepulse/remediation/` | Providers, grounding packs, validation chain, PR mode | Python |
+| `core/kubepulse/changes/` | Change journal: change records from informer events (data-formats §8) | Python |
+| `core/kubepulse/incidents/` | Incident rules, lifecycle and evidence packs (data-formats §9) | Python |
+| `core/kubepulse/remediation/` | Providers, grounding packs, validation chain, PR mode, incident analysis | Python |
 | `core/kubepulse/redaction/` | Redaction applied to anything leaving the cluster | Python |
 | `core/kubepulse/service/` | Leader election, informers, controllers (`UpgradeAssessment`, `RolloutMonitor`), scheduler, settings | Python |
 | `core/kubepulse/api/` | FastAPI app, SSE stream, OpenAPI | Python |
@@ -60,7 +63,7 @@ Details: ADR-0004 (runtime data path) and ADR-0006 (technology stack).
 | `kb/` | KB entries (`k8s/`, `addons/`, `readiness/`), schema, fixtures, inventory | YAML |
 | `charts/kubepulse/` | Helm chart, CRDs, values schema | Helm |
 | `testbed/` | kind profiles and scripts, VM tier, snapshot tool | Bash, Python |
-| `scenarios/` | S1–S13, template, runner | Bash, YAML |
+| `scenarios/` | S1–S15, template, runner | Bash, YAML |
 | `experiments/` | E1–E4, overhead measurement, analysis scripts | Python |
 | `results/` | Run outputs (gitignored except `results/summary/`) | n/a |
 | `paper/` | Paper sources (IEEE template) | LaTeX |
@@ -165,4 +168,7 @@ NEXT: <one suggested next step>
 - **Step correlation:** detecting a cluster-level change aligned with the start of a rollout step.
 - **Grounding pack:** the evidence given to the LLM for one finding (F/K/G/R items).
 - **Fault-equivalent injection:** reproducing the state change an upgrade causes without running the upgrade. It must be validated against one real upgrade.
+- **Change record:** one entry in the change journal: what changed on an object, when, and which tool changed it (data-formats §8).
+- **Incident:** everything about one failing workload or node grouped together (events, status, detections, linked changes), with a rule-based type and likely cause (data-formats §9).
+- **Incident analysis:** the optional LLM explanation of an incident, with cited evidence and checked actions. Rollbacks are computed from change records.
 - **T_inject / T_impact / T_detect:** timestamps in a run's `events.jsonl`. Lead time = T_impact − T_detect.

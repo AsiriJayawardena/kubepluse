@@ -92,7 +92,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 
 - **UI shell:**
   - `Header` with global actions: live-status indicator, notifications, theme, and the token or user.
-  - `SideNav`, collapsing to a rail below `lg`, with entries Overview, Upgrade readiness, Rollouts, Nodes, Workloads, Timeline, Findings and Settings.
+  - `SideNav`, collapsing to a rail below `lg`, with entries Overview, Upgrade readiness, Rollouts, Incidents, Nodes, Workloads, Timeline, Findings and Settings.
 - **Content** sits on the Carbon 16-column grid. Usable from `md` (672 px); designed for `lg` and wider.
 - **Page header:** breadcrumb, title (`productive-heading-04`), at most one primary (blue) button on the right, and secondary actions as ghost or tertiary buttons.
 - **Overview tiles:** Carbon `Tile` on `$layer-01` with no border. The value is in Plex Sans Light at `productive-heading-05`; the label in `$text-secondary` at `label-01`.
@@ -145,6 +145,11 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | `detection.created` | risk ≥ `investigate` | warning | Panel |
 | `remediation.updated` | validated, failed or unsafe | info, warning or error | Toast + panel |
 | `agent.silent` / `agent.recovered` | any | warning / info | Panel; overview tile |
+| `incident.opened` | high or critical | error | Toast + panel; overview tile |
+| `incident.opened` | low or medium | warning | Panel; overview tile |
+| `incident.resolved` | any | info | Panel |
+| `analysis.updated` | ready, or ready with failed checks | info or warning | Toast + panel |
+| `change.recorded` | any | none | Timeline and workload pages update live; no notification |
 | Stream disconnected for over 10 s | | warning | Header live indicator; inline notice on live views |
 
 ## Charts
