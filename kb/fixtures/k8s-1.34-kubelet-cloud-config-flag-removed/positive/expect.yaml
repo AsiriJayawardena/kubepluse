@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.34-kubelet-cloud-config-flag-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: high
+  field: kubelet.flags

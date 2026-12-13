@@ -1,0 +1,10 @@
+---
+apiVersion: storagemigration.k8s.io/v1alpha1
+kind: StorageVersionMigration
+metadata:
+  name: widgets-migration
+spec:
+  resource:
+    group: example.com
+    version: v1
+    resource: widgets

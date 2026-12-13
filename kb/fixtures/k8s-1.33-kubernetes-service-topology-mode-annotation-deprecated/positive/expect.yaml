@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.33-kubernetes-service-topology-mode-annotation-deprecated
+  object:
+    apiVersion: v1
+    kind: Service
+    namespace: shop
+    name: web
+  min_severity: low

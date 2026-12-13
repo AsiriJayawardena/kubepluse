@@ -1,0 +1,11 @@
+- format: kubepulse-nodefacts/v1
+  node: worker-1
+  source: fixture
+  collected_at: '2026-12-13T00:00:00Z'
+  kubelet:
+    version: v1.31.0
+    config:
+      cgroupDriver: systemd
+      runOnce: false
+    flags:
+    - --node-ip=172.18.0.4

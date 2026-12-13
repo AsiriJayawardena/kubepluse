@@ -1,0 +1,4 @@
+description: The same LeaseCandidate at coordination.k8s.io/v1alpha2, the version Kubernetes 1.32 serves.
+current_version: '1.31'
+target_version: '1.32'
+server_version: v1.31.0

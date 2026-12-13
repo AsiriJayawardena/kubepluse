@@ -1,0 +1,4 @@
+description: The same workload at scheduling.k8s.io/v1beta1, the version Kubernetes 1.37 serves for Workload.
+current_version: '1.36'
+target_version: '1.37'
+server_version: v1.36.0

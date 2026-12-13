@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.34-kube-apiserver-resourceclaim-resource-v1alpha3-removed
+  object:
+    apiVersion: resource.k8s.io/v1alpha3
+    kind: ResourceClaim
+    name: gpu-claim-1
+    namespace: shop
+  min_severity: medium

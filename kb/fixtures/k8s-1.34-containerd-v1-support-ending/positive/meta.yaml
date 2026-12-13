@@ -1,0 +1,6 @@
+description: A node whose container runtime is containerd 1.7.24.
+current_version: '1.33'
+target_version: '1.34'
+server_version: v1.33.0
+node_versions:
+  worker-1: v1.33.0

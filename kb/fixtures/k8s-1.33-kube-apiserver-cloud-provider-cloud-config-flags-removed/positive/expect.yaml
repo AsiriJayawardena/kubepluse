@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.33-kube-apiserver-cloud-provider-cloud-config-flags-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: high
+  field: static_pods[kube-apiserver].flags

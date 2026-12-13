@@ -5,6 +5,9 @@ change_type: field_removed
 applies:
   version: '1.27'
   trigger: upgrade_crosses_version
+  unless_detected:
+    kind: DaemonSet
+    name: csi-azuredisk-node
 severity: high
 check:
   kind: field_removed
@@ -24,9 +27,25 @@ sources:
   kind: source-code
   retrieved: '2026-12-12'
   quote: AzureDisk *AzureDiskVolumeSource `json:"azureDisk,omitempty" protobuf:"bytes,16,opt,name=azureDisk"`
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.26/content/en/docs/concepts/storage/volumes.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: The `CSIMigration` feature for `azureDisk`, when enabled, redirects all plugin operations from the existing in-tree plugin to the `disk.csi.azure.com` Container Storage Interface (CSI) Driver.
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.26/content/en/docs/concepts/storage/volumes.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: As a result, operators do not have to make any configuration changes to existing Storage Classes, PersistentVolumes or PersistentVolumeClaims (referring to in-tree plugins) when transitioning to a CSI driver that supersedes an in-tree plugin.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Mark AzureDisk CSI migration as GA
+- url: https://raw.githubusercontent.com/kubernetes-sigs/azuredisk-csi-driver/master/deploy/csi-azuredisk-node.yaml
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: 'kind: DaemonSet apiVersion: apps/v1 metadata: name: csi-azuredisk-node namespace: kube-system'
 review:
   status: draft
 fixtures:
   positive: fixtures/k8s-1.27-kubernetes-azure-disk-volume-plugin-removed/positive
   negative: fixtures/k8s-1.27-kubernetes-azure-disk-volume-plugin-removed/negative
-notes: 'Other (Cleanup or Flake) section, PR #116301. The note is one line and names no replacement. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.27-kubernetes-azure-disk-inline-volume-removed (path_mode: pod_spec). The API field still exists in core/v1 at v1.27.0, so the field is ignored rather than rejected. The note names no replacement and does not mention CSI migration; the ''equivalent CSI driver'' wording is the curator''s inference from the pattern of the neighbouring in-tree removals: UNVERIFIED. Author to confirm severity.'
+notes: 'Other (Cleanup or Flake) section, PR #116301. The note is one line and names no replacement. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.27-kubernetes-azure-disk-inline-volume-removed (path_mode: pod_spec). The API field still exists in core/v1 at v1.27.0, so the field is ignored rather than rejected. The note names no replacement and does not mention CSI migration; the ''equivalent CSI driver'' wording is the curator''s inference from the pattern of the neighbouring in-tree removals: UNVERIFIED. Author to confirm severity. CSI migration (slice 3 retrofit): the 1.27 note itself does not mention migration, but the release-1.26 docs say CSIMigration redirects all azureDisk plugin operations to disk.csi.azure.com once the Azure Disk CSI driver is installed and that existing PersistentVolumes need no change, and CHANGELOG-1.24 marks AzureDisk CSI migration GA. So applies.unless_detected holds DaemonSet csi-azuredisk-node (the node DaemonSet in the driver deploy manifest on master, opened 2026-12-13); with it present the entry is not applicable. The condition is a proxy for a working driver (no controller check, name read from master, not from a tag contemporary with 1.27: UNVERIFIED for older driver releases); a driver under another DaemonSet name is not detected and the entry fires. Without the driver the severity high stands.'

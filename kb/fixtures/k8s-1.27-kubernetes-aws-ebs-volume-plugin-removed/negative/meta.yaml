@@ -1,4 +1,4 @@
-description: Same PersistentVolume served by a CSI driver.
+description: The same in-tree awsElasticBlockStore PersistentVolume, but the AWS EBS CSI driver node DaemonSet (ebs-csi-node) runs, so CSI migration serves the volume and the entry is not applicable (applies.unless_detected).
 current_version: '1.26'
 target_version: '1.27'
 server_version: v1.26.0

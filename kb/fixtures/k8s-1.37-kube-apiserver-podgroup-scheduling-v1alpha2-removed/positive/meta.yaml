@@ -1,0 +1,4 @@
+description: A PodGroup served at scheduling.k8s.io/v1alpha2.
+current_version: '1.36'
+target_version: '1.37'
+server_version: v1.36.0

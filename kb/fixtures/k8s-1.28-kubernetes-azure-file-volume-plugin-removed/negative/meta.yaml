@@ -1,4 +1,4 @@
-description: Same PersistentVolume served by a CSI driver.
+description: The same in-tree azureFile PersistentVolume, but the Azure File CSI driver node DaemonSet (csi-azurefile-node) runs, so CSI migration serves the volume and the entry is not applicable (applies.unless_detected).
 current_version: '1.27'
 target_version: '1.28'
 server_version: v1.27.0

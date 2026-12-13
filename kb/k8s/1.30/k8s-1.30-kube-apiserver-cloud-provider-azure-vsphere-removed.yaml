@@ -1,0 +1,44 @@
+id: k8s-1.30-kube-apiserver-cloud-provider-azure-vsphere-removed
+title: kube-apiserver 1.30 removes the in-tree Azure and vSphere cloud providers (--cloud-provider=azure or vsphere)
+component: kube-apiserver
+change_type: flag_removed
+applies:
+  version: '1.30'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --cloud-provider
+    value_regex: ^(azure|vsphere)$
+message: The kube-apiserver on {node} runs with --cloud-provider={value}. Kubernetes {version} removes the in-tree cloud provider for this value.
+remediation_hint: Before upgrading, install the external cloud provider and CSI driver (cloud-provider-azure or cloud-provider-vsphere) and set --cloud-provider=external on kube-apiserver, kube-controller-manager and the kubelets.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.30.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: The in-tree cloud provider for Azure has now been removed. Please use the external cloud provider and CSI driver from https://github.com/kubernetes/cloud-provider-azure instead.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.30.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: The in-tree cloud provider for vSphere has been deprecated and removed. Users are advised to utilize the external cloud provider and CSI driver available at https://github.com/kubernetes/cloud-provider-vsphere.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.29.0/staging/src/k8s.io/legacy-cloud-providers/azure/azure.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: CloudProviderName = "azure"
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.29.0/staging/src/k8s.io/legacy-cloud-providers/vsphere/vsphere.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: ProviderName = "vsphere"
+- url: https://kubernetes.io/blog/2023/12/14/cloud-provider-integration-changes/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: To do this you will need to enable the --cloud-provider=external command line flag for the kube-apiserver, kube-controller-manager, and kubelet components.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.30-kube-apiserver-cloud-provider-azure-vsphere-removed/positive
+  negative: fixtures/k8s-1.30-kube-apiserver-cloud-provider-azure-vsphere-removed/negative
+notes: |-
+  Sibling of k8s-1.30-kubelet-cloud-provider-azure-vsphere-removed; see its notes (replaces two manual entries, source of the value strings, UNVERIFIED consequence). Flags come from NodeFacts static_pods[kube-apiserver].flags. Whether the kube-apiserver of 1.29 still ran provider code is not stated; the 1.29 blog lists it among the components that read --cloud-provider.

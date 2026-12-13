@@ -1,0 +1,26 @@
+id: k8s-1.34-kubelet-register-schedulable-flag-removed
+title: kubelet 1.34 removes the --register-schedulable flag
+component: kubelet
+change_type: flag_removed
+applies:
+  version: '1.34'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kubelet
+    flag: --register-schedulable
+message: The kubelet on {node} runs with --register-schedulable, which is removed in Kubernetes {version}.
+remediation_hint: Remove --register-schedulable from the kubelet command line or service unit before upgrading the node, and decide how the node should be kept unschedulable if it relied on --register-schedulable=false (the release note names no replacement).
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.34.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Removed the deprecated `--register-schedulable` command line argument from the kubelet.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.34-kubelet-register-schedulable-flag-removed/positive
+  negative: fixtures/k8s-1.34-kubelet-register-schedulable-flag-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #122384. Severity high assumes the kubelet refuses to start with an unknown flag; the note does not state the failure mode (author to confirm). The note names no replacement. A node running with --register-schedulable=false would register schedulable after the upgrade if the flag were merely ignored, which is a second possible failure mode; the note does not say.'

@@ -47,6 +47,8 @@ class KBEntry:
     review_status: str
     fixtures: Mapping[str, str]
     notes: str | None = None
+    when_detected: Mapping[str, Any] | None = None
+    unless_detected: Mapping[str, Any] | None = None
     path: Path | None = None
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
@@ -73,6 +75,8 @@ class KBEntry:
             review_status=raw["review"]["status"],
             fixtures=dict(raw.get("fixtures") or {}),
             notes=raw.get("notes"),
+            when_detected=applies_.get("when_detected"),
+            unless_detected=applies_.get("unless_detected"),
             path=path,
             raw=raw,
         )

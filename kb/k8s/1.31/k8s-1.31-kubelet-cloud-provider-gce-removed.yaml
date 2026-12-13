@@ -1,0 +1,45 @@
+id: k8s-1.31-kubelet-cloud-provider-gce-removed
+title: kubelet 1.31 removes the last in-tree cloud provider code (--cloud-provider=gce)
+component: kubelet
+change_type: flag_removed
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kubelet
+    flag: --cloud-provider
+    value_regex: ^gce$
+message: The kubelet on {node} runs with --cloud-provider={value}. Kubernetes {version} removes the last in-tree cloud provider, the GCE one.
+remediation_hint: Before upgrading, install the external cloud provider (cloud-provider-gcp) and set --cloud-provider=external on the kubelets, kube-apiserver and kube-controller-manager.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Removed legacy cloud provider integration code (undoing a previous reverted commit).
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Removed the last remaining in-tree gcp cloud provider and credential provider.
+- url: https://kubernetes.io/blog/2024/08/13/kubernetes-v1-31-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: the last remaining in-tree support for cloud provider integration has been removed as part of the v1.31 release.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.30.0/staging/src/k8s.io/legacy-cloud-providers/gce/gce.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: ProviderName = "gce"
+- url: https://kubernetes.io/blog/2023/12/14/cloud-provider-integration-changes/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: To do this you will need to enable the --cloud-provider=external command line flag for the kube-apiserver, kube-controller-manager, and kubelet components.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kubelet-cloud-provider-gce-removed/positive
+  negative: fixtures/k8s-1.31-kubelet-cloud-provider-gce-removed/negative
+notes: |-
+  Deprecation section PRs #124886 and #124767, and the Other section line for the GCP provider (#124519 appears in the rc section). Replaces the manual entry k8s-1.31-kubernetes-in-tree-cloud-provider-code-removed (slice 3b) with one flag_removed entry per component. The value gce is the provider name registered in k8s.io/legacy-cloud-providers/gce at v1.30.0 (opened 2026-12-13): after 1.30 removed Azure and vSphere, 1.27 AWS and 1.26 OpenStack, GCE was the only name left. The earlier manual entry's gloss listing aws, azure, openstack and vsphere is dropped: those providers were gone before 1.31, so a cluster still setting them at a 1.30 to 1.31 upgrade is already broken and the 1.29 to 1.30 entries cover it. The 1.32 entry k8s-1.32-kube-controller-manager-cloud-provider-in-tree-value-removed fires on any value other than external.
+  The post-upgrade consequence is not stated by the sources: UNVERIFIED, severity high is the curator's choice. Siblings: k8s-1.31-kube-apiserver-... and k8s-1.31-kube-controller-manager-... with the same id suffix.

@@ -1,0 +1,4 @@
+description: Same ServiceAccount without the annotation (another annotation is present).
+current_version: '1.31'
+target_version: '1.32'
+server_version: v1.31.0

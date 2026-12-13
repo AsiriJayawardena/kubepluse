@@ -1,0 +1,95 @@
+# S3: admission webhook with failurePolicy Fail and an unavailable backend. Spec:
+# docs/specs/scenarios.md (S3). Ground truth is written before the scripts and is never changed
+# to make the analyzer or a detector pass (report misses instead). Tier 1 covers the pre-change
+# readiness part and a server-side impact check; the runtime detection is Phase 2.
+id: S3
+slug: S3-webhook-fail-closed
+name: "Admission webhook with failurePolicy Fail, backend unavailable"
+summary: >-
+  A ValidatingWebhookConfiguration intercepts pod CREATE in every namespace, kube-system
+  included, with failurePolicy Fail. Its single-replica HTTPS backend is the only thing that can
+  admit pods. When the backend goes away (here: scaled to 0; in an upgrade: its node is drained)
+  the API server rejects every pod creation, including system pods, until the backend is back.
+category: readiness
+detection_modes:
+  pre_change: true
+  runtime: [step, baseline]          # Phase 2: webhook_failures and pending_pods rise
+
+testbed:
+  tier: 1
+  profile: default                    # testbed/profiles/default.env
+  kind_version: v0.25.0
+  node_image: kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e
+  nodes: {control_plane: 1, workers: 2}
+  cni: {name: kindnet}
+  webhook_image: python:3.12-alpine@sha256:bc21b0346f531d55bcf3759f1f03df668fa0f0ba6bb1f5fa50f395f9dd680ea7
+  probe_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+versions:
+  current: "1.31"
+  target: "1.32"                      # any version: the readiness rule applies to any upgrade
+
+precondition:
+  - generate a self-signed CA and a serving certificate with openssl in a temporary directory (removed on exit); create Secret s3-webhook-tls and ConfigMap s3-webhook-ca (public certificate only)
+  - apply namespaces s3-webhook and s3-probe, the backend Deployment s3-webhook (1 replica, required hostname anti-affinity, python:3.12-alpine serving AdmissionReview over HTTPS) and its Service
+  - apply ValidatingWebhookConfiguration s3-fail-closed (pods CREATE, all namespaces, failurePolicy Fail, caBundle set), after the backend is ready
+  - wait until verify.sh reports healthy (a server-side dry-run pod creation in s3-probe is admitted)
+
+fault:
+  method: none                        # a direct fault: the backend becomes unavailable, as it does when its node is drained
+  action: kubectl -n s3-webhook scale deploy/s3-webhook --replicas=0
+  script: inject.sh
+  equivalence:
+    claim: >-
+      n/a. The fault is the backend being unavailable, not a substitute for an upgrade step. In an
+      upgrade the same state arises when the node running the only backend replica is drained; the
+      spec keeps the drain variant for the E3 re-injection (Phase 3) because scaling to 0 defeats
+      every fix short of removing the webhook.
+    sources:
+      - url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+        quote: "Fail means that an error calling the webhook causes the admission to fail and the API request to be rejected."
+        retrieved: 2026-12-13
+    not_reproduced:
+      - the drain variant (the backend's node is cordoned and drained)
+      - a real upgrade's control-plane restarts, which also re-create system pods through the same webhook
+  real_upgrade_validation:
+    status: not-needed
+    tier: 1
+
+ground_truth:
+  pre_change:
+    expected_findings:
+      - kb_id: readiness-webhook-fail-closed
+        object: {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingWebhookConfiguration, name: s3-fail-closed}
+        min_severity: medium          # the KB entry is medium; high only when a blocked node is a control-plane node
+  runtime:
+    impact:
+      metric: pod_admission_success_ratio   # verify.sh: server-side dry-run pod creations admitted / attempts
+      healthy_min: 1
+      impacted_below: 0.01
+      within_s: 120                  # IMPACT_TIMEOUT_S
+      expected: true
+    evidence: verify.jsonl last_error shows "failed calling webhook" with "no endpoints available for service"
+    expected_detections:             # Phase 2 (runtime detectors); NOT covered by this Tier 1 slice
+      - mode: step
+        aligned_with: the inject event (backend scaled to 0)
+        features: [webhook_failures, pending_pods]
+
+control:
+  action: kubectl -n s3-webhook scale deploy/s3-webhook --replicas=2   # then wait for the rollout; the replicas land on two workers
+  script: control.sh
+  expected:
+    impact: false
+  expected_findings:                  # documented, allowed findings (run.sh checks high-or-above only)
+    - kb_id: readiness-webhook-fail-closed
+      object: {kind: ValidatingWebhookConfiguration, name: s3-fail-closed}
+      note: the pre-change analysis runs before the control action, on the single-replica precondition shared with the fault run; the post-action state (two replicas on two nodes) should not trigger it
+
+references:
+  - https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+  - https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/
+
+notes:
+  - The runtime part of S3 (webhook_failures and pending_pods features, step or baseline detection) is Phase 2 and not covered here.
+  - verify.sh uses `kubectl create --dry-run=server` instead of creating a pod, which exercises the same admission chain (the webhook has sideEffects None) without creating or deleting anything.
+  - Runs (3 fault, 3 control on fresh clusters) are listed in README.md.

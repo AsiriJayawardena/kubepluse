@@ -1,0 +1,4 @@
+description: Only a ResourceClaim in resource.k8s.io/v1alpha3, a kind Kubernetes 1.32 still serves in that group version.
+current_version: '1.31'
+target_version: '1.32'
+server_version: v1.31.0

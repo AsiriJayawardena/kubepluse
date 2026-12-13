@@ -1,0 +1,36 @@
+id: k8s-1.35-kube-apiserver-storageversionmigration-storagemigration-v1alpha1-removed
+title: Kubernetes 1.35 removes storagemigration.k8s.io/v1alpha1 StorageVersionMigration, replaced by v1beta1
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.35'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: storagemigration.k8s.io
+    version: v1alpha1
+    kind: StorageVersionMigration
+    replacement: storagemigration.k8s.io/v1beta1
+message: '{object} is a storagemigration.k8s.io/v1alpha1 StorageVersionMigration. Kubernetes {version} adds the v1beta1 API and removes v1alpha1; the release note says users must remove v1alpha1 resources before upgrading.'
+remediation_hint: Delete every storagemigration.k8s.io/v1alpha1 StorageVersionMigration before upgrading, and create any migration you still need through storagemigration.k8s.io/v1beta1 after the upgrade.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: 'ACTION REQUIRED: The `v1alpha1` API is no longer supported. Users must remove any `v1alpha1` resources before upgrading.'
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.34.0/staging/src/k8s.io/api/storagemigration/v1alpha1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: StorageVersionMigration represents a migration of stored data to the latest
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.34.0/staging/src/k8s.io/api/storagemigration/v1alpha1/register.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: const GroupName = "storagemigration.k8s.io"
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.35-kube-apiserver-storageversionmigration-storagemigration-v1alpha1-removed/positive
+  negative: fixtures/k8s-1.35-kube-apiserver-storageversionmigration-storagemigration-v1alpha1-removed/negative
+notes: 'API Change section, PR #134784 ("Added the StorageVersionMigration v1beta1 API and removed the v1alpha1 API"). The note names the version, not the group or kind; both come from types.go and register.go at v1.34.0. Pluto agrees (storagemigration.k8s.io/v1alpha1 removed-in v1.35.0, replacement v1beta1). Alpha API (introduced in 1.30 per types.go). Severity medium because the note is marked ACTION REQUIRED, but it does not state what happens to objects left behind; the remediation sentence about creating migrations through v1beta1 is a curator gloss: UNVERIFIED. Fixtures use the object''s own apiVersion, as for the other alpha entries; the bodies were not validated against the v1alpha1 or v1beta1 schemas. The 1.37 changelog promotes the feature gate to GA (storagemigration.k8s.io/v1), which is outside this entry.'

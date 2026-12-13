@@ -1,0 +1,32 @@
+id: k8s-1.32-kube-apiserver-flowschema-flowcontrol-v1beta3-removed
+title: kube-apiserver 1.32 stops serving flowcontrol.apiserver.k8s.io/v1beta3 FlowSchema
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.32'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: flowcontrol.apiserver.k8s.io
+    version: v1beta3
+    kind: FlowSchema
+    replacement: flowcontrol.apiserver.k8s.io/v1
+message: '{object} was applied or updated through flowcontrol.apiserver.k8s.io/v1beta3 FlowSchema, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through flowcontrol.apiserver.k8s.io/v1.'
+remediation_hint: Migrate manifests and API clients to flowcontrol.apiserver.k8s.io/v1 (available since v1.29) before upgrading.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#flowcontrol-resources-v132
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: The flowcontrol.apiserver.k8s.io/v1beta3 API version of FlowSchema and PriorityLevelConfiguration is no longer served as of v1.32.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.32.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: The `flowcontrol.apiserver.k8s.io/v1beta3` API version of `FlowSchema` and `PriorityLevelConfiguration` is no longer served in v1.32.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.32-kube-apiserver-flowschema-flowcontrol-v1beta3-removed/positive
+  negative: fixtures/k8s-1.32-kube-apiserver-flowschema-flowcontrol-v1beta3-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #127017; also the migration guide v1.32 section and the 1.32 sneak-peek blog. One entry per kind; the guide covers FlowSchema and PriorityLevelConfiguration together. Pluto versions.yaml agrees (removed-in v1.32.0, replacement v1). Managed-fields-based detection as in the 1.26 and 1.29 entries. The guide notes that nominalConcurrencyShares defaults to 30 only when unspecified (an explicit 0 is kept); that is not covered here.'

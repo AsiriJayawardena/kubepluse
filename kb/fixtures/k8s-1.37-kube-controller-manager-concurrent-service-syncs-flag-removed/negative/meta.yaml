@@ -1,0 +1,6 @@
+description: Same control-plane node whose kube-controller-manager sets other concurrency flags but not --concurrent-service-syncs.
+current_version: '1.36'
+target_version: '1.37'
+server_version: v1.36.0
+node_versions:
+  cp-1: v1.36.0

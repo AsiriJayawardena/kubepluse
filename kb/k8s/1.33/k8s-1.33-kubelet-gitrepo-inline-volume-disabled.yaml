@@ -1,0 +1,39 @@
+id: k8s-1.33-kubelet-gitrepo-inline-volume-disabled
+title: Kubernetes 1.33 disables the in-tree gitRepo volume driver in the kubelet
+component: kubelet
+change_type: field_removed
+applies:
+  version: '1.33'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Pod
+    - Deployment
+    - StatefulSet
+    - DaemonSet
+    - ReplicaSet
+    - Job
+    - CronJob
+    path: volumes[].gitRepo
+    path_mode: pod_spec
+    replacement: an init container or git-sync sidecar that clones into an emptyDir volume
+message: '{object} has an inline gitRepo volume (volumes[].gitRepo) in its pod spec. Kubernetes {version} disables the in-tree gitRepo driver by default: the API server still admits the pod, but the kubelet will not run it and reports an error.'
+remediation_hint: Replace the gitRepo volume with an init container or the git-sync sidecar that clones into an emptyDir volume, before upgrading. The kubelet feature gate GitRepoVolumeDriver can re-enable the driver for a limited time.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.33.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: git-repo volume plugin has been disabled by default, with the option to turn it back
+- url: https://kubernetes.io/blog/2025/04/23/kubernetes-v1-33-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: pods with gitRepo volumes will be admitted by kube-apiserver, but kubelets with the feature-gate GitRepoVolumeDriver set to false will not run them and return an appropriate error to the user.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.33-kubelet-gitrepo-inline-volume-disabled/positive
+  negative: fixtures/k8s-1.33-kubelet-gitrepo-inline-volume-disabled/negative
+notes: 'Feature section, PR #129923; also the 1.33 release blog (KEP-5040), which says the gate and plugin code are planned for removal in 1.39. gitRepo exists only as an inline pod volume, so there is no PersistentVolume sibling. The changelog says "disabled by default"; the blog says the in-tree driver code is removed in 1.33 and re-enabling is by the kubelet gate GitRepoVolumeDriver. Severity high because the pods will not run. Expectations carry no field (format of a [] path in a finding is not specified).'

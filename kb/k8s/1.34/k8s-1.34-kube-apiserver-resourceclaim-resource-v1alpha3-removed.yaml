@@ -1,0 +1,36 @@
+id: k8s-1.34-kube-apiserver-resourceclaim-resource-v1alpha3-removed
+title: Kubernetes 1.34 removes resource.k8s.io/v1alpha3 ResourceClaim, which only DeviceTaintRule keeps
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.34'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: resource.k8s.io
+    version: v1alpha3
+    kind: ResourceClaim
+    replacement: resource.k8s.io/v1
+message: '{object} was applied or updated through resource.k8s.io/v1alpha3 ResourceClaim. Kubernetes {version} keeps only DeviceTaintRule in resource.k8s.io/v1alpha3, and the release note says objects stored by Kubernetes older than 1.32 must be deleted before the upgrade.'
+remediation_hint: If any ResourceClaim, ResourceClaimTemplate, DeviceClass or ResourceSlice was stored by a cluster older than 1.32, delete all of them before upgrading and recreate them while running 1.32 or newer.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.34.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: 'DRA API: resource.k8s.io/v1alpha3 now only contains DeviceTaintRule. All other types got removed because they became obsolete when introducing the v1beta1 API in 1.32.'
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.34.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: delete all of those resources before updating and recreate them as needed while running Kubernetes >= 1.32.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.33.0/staging/src/k8s.io/api/resource/v1alpha3/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type ResourceClaim struct {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.34-kube-apiserver-resourceclaim-resource-v1alpha3-removed/positive
+  negative: fixtures/k8s-1.34-kube-apiserver-resourceclaim-resource-v1alpha3-removed/negative
+notes: 'API Change section, PR #132000. The note concerns objects stored by Kubernetes older than 1.32 (an upgrade that skips versions); the check cannot see the storage version, only the apiVersion or managedFields version, so a cluster that ran 1.32 or 1.33 and has objects last applied with a v1alpha3 client can produce a finding even though the stored version was migrated: possible false positive, author to judge. One entry per kind: ResourceClaim, ResourceClaimTemplate, DeviceClass, ResourceSlice (the kinds the note lists). The replacement resource.k8s.io/v1 follows Pluto (removed-in v1.34.0, replacement v1) and the GA line in the same changelog (Dynamic Resource Allocation graduated to GA, PR #132706); the note itself names v1beta1. Alpha API; severity medium follows the 1.27 DRA entries. The fixture bodies are minimal and were not validated against the schema.'

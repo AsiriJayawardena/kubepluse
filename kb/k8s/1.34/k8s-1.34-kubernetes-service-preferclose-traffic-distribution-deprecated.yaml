@@ -1,0 +1,29 @@
+id: k8s-1.34-kubernetes-service-preferclose-traffic-distribution-deprecated
+title: Kubernetes 1.34 deprecates the PreferClose Service traffic distribution value
+component: kubernetes
+change_type: deprecation_warning
+applies:
+  version: '1.34'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: default_changed
+  params:
+    kinds:
+    - Service
+    path: spec.trafficDistribution
+    fires_when: equals
+    value: PreferClose
+message: '{object} sets spec.trafficDistribution to PreferClose, which Kubernetes {version} deprecates in favour of PreferSameZone.'
+remediation_hint: Use PreferSameZone, which is an alias for PreferClose with clearer semantics. PreferSameNode is also available.
+sources:
+- url: https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: 'KEP-3015 deprecates PreferClose and introduces two additional values: PreferSameZone and PreferSameNode. PreferSameZone is an alias for the existing PreferClose to clarify its semantics.'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.34-kubernetes-service-preferclose-traffic-distribution-deprecated/positive
+  negative: fixtures/k8s-1.34-kubernetes-service-preferclose-traffic-distribution-deprecated/negative
+notes: 'Blog only: the 1.34 release blog "Deprecations and removals" section and the 1.34 sneak-peek blog; the 1.34 changelog has no line for the deprecation (1.33 PR #130844 introduced the PreferSameZone alias behind a gate, and the 1.34 changelog line PR #132127 enables PreferSameNode by default). Warning only: PreferClose keeps working. default_changed with fires_when equals is used as a value matcher (the narrowest kind that tests a field value on arbitrary objects), with change_type deprecation_warning: a use of the check kind beyond "a default changes" that the author may want to review (inventory README open question 1).'

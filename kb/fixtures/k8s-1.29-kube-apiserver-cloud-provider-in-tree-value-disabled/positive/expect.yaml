@@ -1,0 +1,9 @@
+findings:
+- kb_id: k8s-1.29-kube-apiserver-cloud-provider-in-tree-value-disabled
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: high
+  field: static_pods[kube-apiserver].flags
+  value: gce

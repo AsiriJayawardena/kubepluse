@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.32-kube-apiserver-podschedulingcontext-resource-v1alpha3-removed
+  object:
+    apiVersion: resource.k8s.io/v1alpha3
+    kind: PodSchedulingContext
+    name: gpu-pod-1
+    namespace: shop
+  min_severity: medium

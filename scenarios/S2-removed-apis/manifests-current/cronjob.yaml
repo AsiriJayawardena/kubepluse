@@ -1,0 +1,20 @@
+# S2 control: the same CronJob at batch/v1 (available since 1.21; no notable changes).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: s2-nightly
+  namespace: s2
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  schedule: "0 3 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: job
+              image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+              command: ["true"]

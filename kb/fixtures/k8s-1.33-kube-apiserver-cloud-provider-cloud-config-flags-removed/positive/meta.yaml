@@ -1,0 +1,6 @@
+description: Node facts show --cloud-config in the kube-apiserver flags (one of the two removed flags).
+current_version: '1.32'
+target_version: '1.33'
+server_version: v1.32.0
+node_versions:
+  cp-1: v1.32.0

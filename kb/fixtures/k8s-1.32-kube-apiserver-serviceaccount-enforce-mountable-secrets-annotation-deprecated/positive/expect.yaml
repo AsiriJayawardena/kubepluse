@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.32-kube-apiserver-serviceaccount-enforce-mountable-secrets-annotation-deprecated
+  object:
+    apiVersion: v1
+    kind: ServiceAccount
+    namespace: ci
+    name: builder
+  min_severity: low

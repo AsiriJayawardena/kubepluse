@@ -279,3 +279,39 @@ All entries are `draft`. Quotes were machine-checked as verbatim, whitespace-nor
 
 **Manual entries** (no fixtures; question 16)
 - [ ] `k8s-1.29-kubernetes-in-tree-cloud-providers-disabled-by-default`, `k8s-1.30-kubernetes-in-tree-{azure,vsphere}-cloud-provider-removed`, `k8s-1.31-kubernetes-in-tree-cloud-provider-code-removed`, `k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed`: severity `high`; messages and hints carry curator glosses about the consequence, each flagged `UNVERIFIED`.
+
+## Slice 3c: Kubernetes 1.32, 1.33 and 1.34 (2026-12-13)
+
+### Coverage
+
+| Minor | Inventory rows | Entries | checkable yes / partial / no | manual | withheld |
+|---|---|---|---|---|---|
+| 1.32 | 36 | 8 | 7 / 3 / 26 | 0 | 0 |
+| 1.33 | 38 | 9 | 5 / 3 / 30 | 0 | 0 |
+| 1.34 | 37 | 9 | 6 / 7 / 24 | 0 | 0 |
+
+A `yes` row can carry several entries (for example the four DRA kinds share one row per minor). Rows without entries are `partial` or `no`, with the reason in `notes`.
+
+### Method
+
+- Read in full: Urgent Upgrade Notes, Deprecation and API Change sections of each `CHANGELOG-1.NN.md`. The 1.32 Urgent Upgrade Notes say there are none.
+- Keyword-scanned only, not read in full: Feature, Bug or Regression and Other (Cleanup or Flake). Keywords: `remov`, `no longer`, `deprecat`, `default`, `kubeadm`, `kubelet`, `kube-proxy`, `cgroup`, `swap`, `cloud`, `action required`, `must`, `kernel`, `containerd`. Notes that match none of these may have been missed.
+- Patch releases were not swept.
+- The Deprecated API Migration Guide has a v1.32 section only; it has no 1.33 or 1.34 section.
+- Blogs opened: 1.32, 1.33 and 1.34 release posts and the three sneak-peek posts. Entries sourced only from a blog: `k8s-1.34-kubelet-cgroup-driver-config-deprecated`, `k8s-1.34-containerd-v1-support-ending`, `k8s-1.34-kubernetes-service-preferclose-traffic-distribution-deprecated`.
+- Pluto `versions.yaml` cross-check: agrees on flowcontrol v1beta3 (1.32), VAP and VAP binding v1alpha1 (1.33), `resource.k8s.io/v1beta1` deprecation (1.33) and `resource.k8s.io/v1alpha3` removal (1.34). It does not track `coordination.k8s.io/v1alpha1` LeaseCandidate or PodSchedulingContext. It lists VolumeAttributesClass v1beta1 as deprecated in 1.34; the changelog does not say so, so that row is `UNVERIFIED`.
+
+### Open questions for the author (continuing the numbering)
+
+24. New analyzer features exercised: `value_regex` (`k8s-1.32-kube-controller-manager-cloud-provider-in-tree-value-removed`) and `flags[]` (`k8s-1.33-kube-apiserver-cloud-provider-cloud-config-flags-removed`). Both fixtures pass; confirm the semantics match the spec.
+25. `node_requirement` negatives: an absent node-fact field records `missing_facts` and fails a fixture, so the cgroupDriver negative uses `''` and the runOnce negative uses `false`. Is that the intended way to express "safe"?
+26. `k8s-1.34-kubelet-cgroup-driver-config-deprecated`: effective kubelet config versus config file is ambiguous in the node facts. The entry reads whatever the fact reports.
+27. `k8s-1.34-kubernetes-service-preferclose-traffic-distribution-deprecated` uses `default_changed` with `fires_when: equals` as a value matcher. Acceptable, or should it be a `config_value` check?
+28. DRA `v1alpha3` removals (1.34) and `v1beta1` deprecations (1.33) detect through `managedFields`; objects once written at that version can false-positive.
+29. Severity `high` on removed flags is a curator assumption, as in earlier slices.
+30. `k8s-1.32-kube-apiserver-serviceaccount-enforce-mountable-secrets-annotation-deprecated`: the component is a curator inference.
+31. Left without entries: cgroup v2 with kernel below 5.8 (1.32, needs two facts ANDed), Endpoints deprecation and StatefulSet serviceName validation (1.33), static pods referencing API objects, DRA admin-access label rename and the kube-proxy wait-interval flag (1.34; the flag name is not stated). Should any become `manual` entries?
+
+### Author review checklist
+
+For each entry: open the source URL, confirm the quote, confirm component and severity, run the positive and negative fixture, then set `review.status` yourself. All 26 entries are `draft`.

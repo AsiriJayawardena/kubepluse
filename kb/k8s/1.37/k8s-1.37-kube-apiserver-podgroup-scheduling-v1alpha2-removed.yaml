@@ -1,0 +1,40 @@
+id: k8s-1.37-kube-apiserver-podgroup-scheduling-v1alpha2-removed
+title: Kubernetes 1.37 drops scheduling.k8s.io/v1alpha2 PodGroup, promoted to v1beta1
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.37'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: scheduling.k8s.io
+    version: v1alpha2
+    kind: PodGroup
+    replacement: scheduling.k8s.io/v1beta1
+message: '{object} is a scheduling.k8s.io/v1alpha2 PodGroup. Kubernetes {version} drops the v1alpha2 version entirely, and the release note says all v1alpha2 objects must be removed from the kube-apiserver before upgrading from 1.36.'
+remediation_hint: Delete every scheduling.k8s.io/v1alpha2 PodGroup (and Workload) before upgrading from 1.36, then recreate what you still need through scheduling.k8s.io/v1beta1.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.37.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Promoted the core Workload-Aware Scheduling (WAS) API types Workload and PodGroup to `scheduling.k8s.io/v1beta1`. Remove all `v1alpha2` objects from the `kube-apiserver` before upgrading from `v1.36` to `v1.37`.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.37.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Promoted the `scheduling.k8s.io` API group from `v1alpha2` to `v1alpha3` and dropped `v1alpha2` entirely.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.36.0/staging/src/k8s.io/api/scheduling/v1alpha2/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type PodGroup struct {
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.0/pkg/registry/scheduling/rest/storage_scheduling.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: if resource := "podgroups"; apiResourceConfigSource.ResourceEnabled(schedulingapiv1beta1.SchemeGroupVersion.WithResource(resource)) {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.37-kube-apiserver-podgroup-scheduling-v1alpha2-removed/positive
+  negative: fixtures/k8s-1.37-kube-apiserver-podgroup-scheduling-v1alpha2-removed/negative
+notes: 'Sibling of k8s-1.37-kube-apiserver-workload-scheduling-v1alpha2-removed (same two changelog lines, PRs #138572 and #140184); see its notes for the v1alpha3 versus v1beta1 replacement question. PodGroup exists in scheduling.k8s.io/v1alpha2 since 1.36 (types.go at v1.36.0). The fixtures use a minimal spec (schedulingPolicy only) because the PodGroup reference fields change between versions (PR #140080 replaces PodGroupTemplateRef with WorkloadRef); the bodies were not validated against any schema.'

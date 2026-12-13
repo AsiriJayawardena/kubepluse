@@ -1,0 +1,15 @@
+findings:
+- kb_id: k8s-1.26-kube-proxy-klog-flags-removed
+  object:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    namespace: kube-system
+    name: kube-proxy
+  min_severity: high
+- kb_id: k8s-1.26-kube-proxy-klog-flags-removed
+  object:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    namespace: kube-system
+    name: kube-proxy
+  min_severity: high

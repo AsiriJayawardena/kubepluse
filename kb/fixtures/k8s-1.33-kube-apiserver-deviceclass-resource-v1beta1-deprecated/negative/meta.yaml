@@ -1,0 +1,4 @@
+description: The same DeviceClass at resource.k8s.io/v1beta2, the replacement version.
+current_version: '1.32'
+target_version: '1.33'
+server_version: v1.32.0

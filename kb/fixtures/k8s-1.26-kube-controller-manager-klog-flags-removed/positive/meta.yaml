@@ -1,0 +1,6 @@
+description: Node facts show --logtostderr=true and --log-dir=/var/log/kube-controller-manager in the kube-controller-manager flags.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0
+node_versions:
+  cp-1: v1.25.0

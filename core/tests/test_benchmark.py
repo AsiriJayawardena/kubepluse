@@ -15,15 +15,64 @@ from typing import Any
 
 import pytest
 
+from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.analyzer import analyze
 from kubepulse.snapshot.reader import load_snapshot
 from kubepulse.snapshot.writer import write_snapshot
 
-from conftest import CONTROL_PLANE, MASTER, bgppeer, cp_node, k8s_node, make_entry, workload
+from conftest import CONTROL_PLANE, MASTER, bgppeer, cp_node, k8s_node, kb_entry_dict, make_entry, workload
 
 OBJECTS = 5000
 TIME_BUDGET_S = 5.0
 MEMORY_BUDGET_BYTES = 500 * 1024 * 1024
+
+
+def cilium_and_metallb() -> list[dict[str, Any]]:
+    """Node-selecting Cilium and MetalLB objects; odd ones select by the master label."""
+
+    def selector(i: int) -> dict[str, Any]:
+        return {"matchLabels": {MASTER if i % 2 else CONTROL_PLANE: ""}}
+
+    objects: list[dict[str, Any]] = []
+    for i in range(10):
+        objects.append(
+            {
+                "apiVersion": "cilium.io/v2",
+                "kind": "CiliumBGPClusterConfig",
+                "metadata": {"name": f"bgp-{i}"},
+                "spec": {"nodeSelector": selector(i), "bgpInstances": []},
+            }
+        )
+        objects.append(
+            {
+                "apiVersion": "cilium.io/v2",
+                "kind": "CiliumEgressGatewayPolicy",
+                "metadata": {"name": f"egress-{i}"},
+                "spec": {
+                    "selectors": [{"podSelector": {}, "nodeSelector": {"matchLabels": {"zone": "z1"}}}],
+                    "destinationCIDRs": ["0.0.0.0/0"],
+                    "egressGateways": [{"nodeSelector": selector(i)}],
+                },
+            }
+        )
+        objects.append(
+            {
+                "apiVersion": "cilium.io/v2",
+                "kind": "CiliumClusterwideNetworkPolicy",
+                "metadata": {"name": f"host-{i}"},
+                "spec": {"nodeSelector": selector(i), "ingress": []},
+            }
+        )
+        for kind, version in (("L2Advertisement", "v1beta1"), ("BGPPeer", "v1beta2")):
+            objects.append(
+                {
+                    "apiVersion": f"metallb.io/{version}",
+                    "kind": kind,
+                    "metadata": {"name": f"{kind.lower()}-{i}", "namespace": "metallb-system"},
+                    "spec": {"nodeSelectors": [selector(i), {"matchLabels": {"zone": f"z{i % 3}"}}]},
+                }
+            )
+    return objects
 
 
 def synthetic_cluster(total: int = OBJECTS) -> list[dict[str, Any]]:
@@ -32,6 +81,7 @@ def synthetic_cluster(total: int = OBJECTS) -> list[dict[str, Any]]:
     objects += [
         bgppeer(f"peer-{i}", f"has({MASTER})" if i % 2 else f"has({CONTROL_PLANE})") for i in range(20)
     ]
+    objects += cilium_and_metallb()
     ds_tolerations = [{"key": MASTER, "operator": "Exists", "effect": "NoSchedule"}]
     objects += [
         workload("DaemonSet", f"ds-{i}", {"tolerations": ds_tolerations}, namespace="kube-system")
@@ -44,6 +94,24 @@ def synthetic_cluster(total: int = OBJECTS) -> list[dict[str, Any]]:
             "DaemonSet",
             "calico-node",
             {"containers": [{"name": "calico-node", "image": "docker.io/calico/node:v3.20.0"}]},
+            namespace="kube-system",
+        )
+    )
+    # kube-proxy as a DaemonSet: `flags[]` and `value_regex` (both `--flag=value` and `--flag value` forms).
+    objects.append(
+        workload(
+            "DaemonSet",
+            "kube-proxy",
+            {
+                "containers": [
+                    {
+                        "name": "kube-proxy",
+                        "image": "registry.k8s.io/kube-proxy:v1.23.17",
+                        "command": ["/usr/local/bin/kube-proxy", "--cleanup-ipvs=true"],
+                        "args": ["--proxy-mode", "userspace", "--masquerade-all"],
+                    }
+                ]
+            },
             namespace="kube-system",
         )
     )
@@ -124,6 +192,17 @@ def synthetic_cluster(total: int = OBJECTS) -> list[dict[str, Any]]:
     return objects[:total]
 
 
+def applies_entry(entry_id: str, **conditions: Any) -> Any:
+    """A `default_changed` entry on Services (the synthetic cluster has thousands), gated by `applies`."""
+    raw = kb_entry_dict(
+        entry_id,
+        "default_changed",
+        {"kinds": ["Service"], "path": "spec.sessionAffinity", "fires_when": "absent"},
+    )
+    raw["applies"].update(conditions)
+    return KBEntry.from_dict(raw)
+
+
 def entries() -> list[Any]:
     return [
         make_entry(
@@ -193,6 +272,24 @@ def entries() -> list[Any]:
                 "at_risk_when": {"operator": "eq", "value": "userspace"},
             },
         ),
+        make_entry(
+            "k8s-1.24-bench-flag-family",
+            "flag_removed",
+            {"component": "kube-proxy", "flags": ["--cleanup-ipvs", "--masquerade-all", "--absent"]},
+        ),
+        make_entry(
+            "k8s-1.24-bench-flag-value",
+            "flag_removed",
+            {"component": "kube-proxy", "flag": "--proxy-mode", "value_regex": "^(userspace|kernelspace)$"},
+        ),
+        applies_entry(
+            "k8s-1.24-bench-when-detected",
+            when_detected={"kind": "DaemonSet", "namespace": "kube-system", "name": "kube-proxy"},
+        ),
+        applies_entry(
+            "k8s-1.24-bench-unless-detected",
+            unless_detected={"kind": "DaemonSet", "container": "calico-node", "image_regex": "calico/node"},
+        ),
         make_entry("k8s-1.24-bench-manual", "manual", {}),
         make_entry(
             "addon-calico-bench",
@@ -247,6 +344,26 @@ def test_time_budget(snapshot_dir: Path) -> None:
         "addon-calico-bench",
         "readiness-bench-pdb",
         "readiness-bench-webhook",
+        "k8s-1.24-bench-flag-family",
+        "k8s-1.24-bench-flag-value",
+        "k8s-1.24-bench-when-detected",
+    }
+    # flags[]: one finding per flag present (the third is absent); value_regex: `--proxy-mode userspace`.
+    family = [f for f in result.findings if f.entry.id == "k8s-1.24-bench-flag-family"]
+    assert sorted(str(f.evidence["flag"]) for f in family) == ["--cleanup-ipvs", "--masquerade-all"]
+    [by_value] = [f for f in result.findings if f.entry.id == "k8s-1.24-bench-flag-value"]
+    assert by_value.evidence["value"] == "userspace"
+    # unless_detected matches calico-node, so that entry is out of the analysis.
+    assert [kb_id for kb_id, _ in result.not_applicable] == ["k8s-1.24-bench-unless-detected"]
+    assert "k8s-1.24-bench-unless-detected" not in result.applicable
+    # Cilium and MetalLB adapters: odd objects select by the master label and lose it.
+    label_kinds = {(f.ref.group, f.ref.kind) for f in result.findings if f.entry.id == "k8s-1.24-bench-label"}
+    assert label_kinds >= {
+        ("cilium.io", "CiliumBGPClusterConfig"),
+        ("cilium.io", "CiliumEgressGatewayPolicy"),
+        ("cilium.io", "CiliumClusterwideNetworkPolicy"),
+        ("metallb.io", "L2Advertisement"),
+        ("metallb.io", "BGPPeer"),
     }
     assert elapsed < TIME_BUDGET_S, f"{OBJECTS} objects took {elapsed:.2f}s (budget {TIME_BUDGET_S}s)"
 

@@ -1,0 +1,29 @@
+id: k8s-1.37-kubelet-selinuxmount-default-enabled
+title: Kubernetes 1.37 enables SELinuxMount by default for volumes on SELinux nodes
+component: kubelet
+change_type: default_changed
+applies:
+  version: '1.37'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: manual
+  params: {}
+message: Kubernetes {version} graduates SELinuxMount to GA and enables it by default. On nodes with SELinux enabled, volumes are mounted with a single SELinux context instead of being relabeled recursively, so Pods with different SELinux labels that share a volume on the same node may stop starting. Clusters without SELinux are not affected.
+remediation_hint: Before upgrading, follow the Kubernetes blog post on breaking changes in SELinux volume labeling to find the affected workloads in a 1.36 cluster, then fix their SELinux labels or opt out per workload with seLinuxChangePolicy Recursive in the Pod spec.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.37.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: The feature is enabled by default in `v1.37`, which may break existing workloads in clusters with SELinux enabled.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.37.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Admins of clusters without SELinux enabled can ignore this release note.
+- url: https://kubernetes.io/blog/2026/07/31/kubernetes-v1-37-sneak-peek/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: Because a single mount can only hold one SELinux context, pods with different SELinux labels sharing a volume on the same node (which previously coexisted under recursive relabeling) may now fail to start.
+review:
+  status: draft
+notes: 'Urgent Upgrade Notes, PR #139956 ("ACTION REQUIRED"); also the 1.36 sneak-peek and the 2026-04-22 blog on SELinux volume labeling (opened). Manual: the at-risk state needs three facts at once that no snapshot holds together: SELinux enforcing on the node (not in NodeFacts), a CSI driver that opts in through CSIDriver spec.seLinuxMount, and Pods with different SELinux labels sharing a volume. The 2026-04-22 blog says the SELinuxMount gate is Beta and disabled by default in 1.36 and that the change is expected in 1.37, which matches the 1.37 note; the earlier 1.36 sneak peek had said the feature would reach stable in 1.36, so only the 1.37 sources are relied on. Severity medium is a curator choice: the note says "may break". The remediation sentence follows the changelog (read the blog, fix or opt out) and the sneak-peek (seLinuxChangePolicy: Recursive per workload).'

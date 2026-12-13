@@ -1,0 +1,28 @@
+id: k8s-1.33-kube-apiserver-cloud-provider-cloud-config-flags-removed
+title: kube-apiserver 1.33 removes the --cloud-provider and --cloud-config flags
+component: kube-apiserver
+change_type: flag_removed
+applies:
+  version: '1.33'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flags:
+    - --cloud-provider
+    - --cloud-config
+message: The kube-apiserver on {node} runs with {detail}, which is removed in Kubernetes {version}.
+remediation_hint: Remove --cloud-provider and --cloud-config from the kube-apiserver static Pod manifest and from any installer configuration that generates it before upgrading. Cloud integration belongs in an external cloud controller manager.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.33.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: 'kube-apiserver: removed the deprecated the `--cloud-provider` and `--cloud-config` CLI parameters.'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.33-kube-apiserver-cloud-provider-cloud-config-flags-removed/positive
+  negative: fixtures/k8s-1.33-kube-apiserver-cloud-provider-cloud-config-flags-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #130162; completes the 1.29 deprecations (k8s-1.29-kube-apiserver-cloud-provider-flag-deprecated and -cloud-config-flag-deprecated). Uses flags[] (data-formats 3.2, slice 3): one entry for both flags, each match its own finding. Name match, so --cloud-provider=external also fires: the note removes the parameters, not a value. Analyzer feature not landed yet when written (check fixtures result in the handoff). The positive fixture carries one of the two flags so the expectation names exactly one finding. Severity high assumes the process refuses an unknown flag; the note does not state the failure mode: author to confirm. The remediation sentence about an external cloud controller manager is a curator gloss: UNVERIFIED. {detail} is assumed to carry the matched flag; if the analyzer does not set it the message reads oddly.'

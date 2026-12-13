@@ -191,16 +191,15 @@ class TestSelectorDependsOnLabel:
         assert findings([*WORKERS, bgppeer("rr", f"has({MASTER})")], label_entry()) == []
 
     def test_unknown_adapter_reported(self) -> None:
-        cilium = {
-            "apiVersion": "cilium.io/v2alpha1",
-            "kind": "CiliumBGPPeeringPolicy",
+        # A made-up CRD: Cilium and MetalLB kinds have adapters now (test_adapters_cilium_metallb.py).
+        unknown = {
+            "apiVersion": "example.com/v1",
+            "kind": "NodeTuning",
             "metadata": {"name": "rr"},
             "spec": {"nodeSelector": {"matchLabels": {MASTER: ""}}},
         }
-        errors = run([cp_node(), cilium], label_entry()).to_dict()["errors"]
-        assert [(e["error"], e["object"]["kind"]) for e in errors] == [
-            ("unknown_adapter", "CiliumBGPPeeringPolicy")
-        ]
+        errors = run([cp_node(), unknown], label_entry()).to_dict()["errors"]
+        assert [(e["error"], e["object"]["kind"]) for e in errors] == [("unknown_adapter", "NodeTuning")]
 
 
 # ======================================================================= toleration_missing_for_taint

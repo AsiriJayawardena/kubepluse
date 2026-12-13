@@ -84,8 +84,14 @@ Each adapter declares its API groups (served and stored), kind, `(field path, se
 | Calico `BGPPeer` | `spec.nodeSelector`, `spec.peerSelector` → nodes (Calico grammar) | network-control-plane |
 | Calico `IPPool` | `spec.nodeSelector` → nodes | network-control-plane |
 | Calico `GlobalNetworkPolicy` | `spec.selector` → workloads (later) | network |
-| Cilium node-selecting CRDs (for example BGP peering and cluster configs) | `nodeSelector` (Kubernetes LabelSelector); confirm the kinds and fields against the pinned Cilium version | network-control-plane |
-| MetalLB `L2Advertisement`, `BGPAdvertisement`, `BGPPeer` | `nodeSelectors` (list of LabelSelectors); confirm the semantics | network |
+| Cilium `CiliumBGPPeeringPolicy`, `CiliumBGPClusterConfig` | `spec.nodeSelector` → nodes (LabelSelector; nil or `{}` = all nodes) | network-control-plane |
+| Cilium `CiliumEgressGatewayPolicy` | `spec.egressGateways[i].nodeSelector`, else `spec.egressGateway.nodeSelector` (standard: nil = none); `spec.selectors[i].nodeSelector` when present | network |
+| Cilium `CiliumL2AnnouncementPolicy` | `spec.nodeSelector` → nodes (nil = all nodes) | network |
+| Cilium `CiliumClusterwideNetworkPolicy` | `spec.nodeSelector`, `specs[i].nodeSelector` when present (EndpointSelector: plain and `any:` keys are node label keys; other sources → `unparsed_selector`; `{}` = all) | network |
+| Cilium `CiliumNetworkPolicy` | none: a `nodeSelector` is rejected by Cilium → `unparsed_selector` | network |
+| Cilium service selectors (`serviceSelector`, `CiliumLoadBalancerIPPool`, `CiliumBGPAdvertisement`) | not adapted: they select Services, never nodes | n/a |
+| MetalLB `L2Advertisement`, `BGPAdvertisement` | `spec.nodeSelectors` (list of LabelSelectors: OR across entries, AND within; empty or absent = all nodes). Not `preferredNodeSelectors`, `serviceSelectors`, `ipAddressPoolSelectors` | network |
+| MetalLB `BGPPeer` (v1beta2; v1beta1 has the same JSON shape) | `spec.nodeSelectors`, same semantics; separate from the advertisement selectors | network-control-plane |
 | Core workloads | nodeSelector, required affinity, tolerations | workload; elevated in `kube-system` |
 
 Every adapter ships positive and negative fixtures.

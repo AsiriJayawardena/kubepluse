@@ -5,6 +5,11 @@ change_type: node_requirement
 applies:
   version: "1.33"
   trigger: target_at_least_version
+  when_detected:
+    kind: DaemonSet
+    name: cilium
+    container: cilium-agent
+    image_regex: 'cilium/cilium:v?\d+\.\d+\.\d+'
 severity: medium
 check:
   kind: node_requirement
@@ -16,7 +21,7 @@ check:
       operator: semver_lt
       value: "5.10.0"
 message: Node {node} runs kernel {value}, below the Linux 5.10 minimum documented for the Cilium releases that support Kubernetes {version}. A Cilium agent on this node may fail to load its eBPF programs.
-remediation_hint: Check which Cilium version runs on this node. If the cluster uses Cilium, move the node to a kernel at or above 5.10 (or a distribution kernel the Cilium requirements page lists as equivalent, such as 4.18 on RHEL 8.10) before the target Kubernetes minor and the matching Cilium upgrade. If the cluster does not use Cilium, this finding does not apply.
+remediation_hint: Move the node to a kernel at or above 5.10 (or a distribution kernel the Cilium requirements page lists as equivalent, such as 4.18 on RHEL 8.10) before the target Kubernetes minor and the matching Cilium upgrade. Check which Cilium version runs on this node first; a release older than 1.18 may document a lower minimum.
 sources:
 - url: https://docs.cilium.io/en/v1.18/operations/system_requirements/
   kind: docs
@@ -37,7 +42,8 @@ fixtures:
   negative: fixtures/addon-cilium-kernel-minimum/negative
 notes: |-
   Why the trigger is target_at_least_version "1.33": node_requirement cannot be conditioned on an add-on version, so the entry is tied to a Kubernetes minor. From the sibling entry addon-cilium-kubernetes-version-compatibility, the Cilium releases listed for Kubernetes 1.33 are 1.18, 1.19 and 1.20, and the Cilium releases listed for later minors are 1.19 and 1.20; the system-requirements page of each of those three states the 5.10 minimum (retrieved 2026-12-12). For a target below 1.33, Cilium 1.17 and older are also listed and their kernel minimums were not read, so the entry does not apply.
-  KNOWN FALSE POSITIVES: (1) the entry cannot tell whether the cluster runs Cilium; it fires on every node below 5.10 once the target is 1.33 or later. (2) The page accepts "equivalent" kernels, with RHEL 8.10's 4.18 as the example; a RHEL 8 node (4.18.0-*.el8) is flagged although Cilium accepts it. (3) The page speaks about the cilium/cilium container image; running Cilium as a native process adds clang+LLVM >= 18.1, which is not checked.
+  Applicability (slice 3): applies.when_detected holds the same DaemonSet detection as addon-cilium-kubernetes-version-compatibility (DaemonSet cilium, container cilium-agent, image cilium/cilium:vX.Y.Z, any namespace; see that entry's notes for the chart it was read from). With no such DaemonSet the entry is not applicable, so it no longer fires on clusters that do not run Cilium. No version group is used, so a cluster on Cilium 1.17 or older is still flagged although its own release may accept an older kernel. A Cilium whose image is given by digest only is not detected and the entry stays silent (a miss, not a false positive).
+  KNOWN FALSE POSITIVES: (1) The page accepts "equivalent" kernels, with RHEL 8.10's 4.18 as the example; a RHEL 8 node (4.18.0-*.el8) is flagged although Cilium accepts it. (2) The page speaks about the cilium/cilium container image; running Cilium as a native process adds clang+LLVM >= 18.1, which is not checked.
   Threshold: parse kernel reduces the kernel release to its leading version (data-formats §3.2), so Debian-style 5.10.0-21-amd64 compares as 5.10.0 and is not below the minimum. The negative fixture uses 5.10.0-21-amd64 to hold this.
   The field is read from node status (status.nodeInfo.kernelVersion), which every snapshot has, so no NodeFacts are needed. The requirements page also lists higher kernels for individual features (for example 5.19 for IPv6 BIG TCP); those are not base requirements and are not checked.
   Severity medium: the page states the requirement but not what fails on an older kernel (the message's "may fail" is the curator's wording; the author to confirm).

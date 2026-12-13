@@ -1,0 +1,58 @@
+id: k8s-1.26-kubelet-klog-flags-removed
+title: kubelet 1.26 removes the legacy klog flags (--logtostderr, --log-dir and nine more)
+component: kubelet
+change_type: flag_removed
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kubelet
+    flags:
+    - --log-dir
+    - --log-file
+    - --log-file-max-size
+    - --logtostderr
+    - --alsologtostderr
+    - --add-dir-header
+    - --skip-headers
+    - --one-output
+    - --skip-log-headers
+    - --stderrthreshold
+    - --log-backtrace-at
+message: The kubelet on {node} runs with {value}, a legacy klog flag that Kubernetes {version} removes. Only -v, --vmodule and --log-flush-frequency remain.
+remediation_hint: Remove the klog flag from the kubelet command line (systemd unit, drop-in or kubeadm flags file) before upgrading. Logs go to stderr by default; to write them to files, redirect stderr in the service manager or use a log collector.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Legacy klog flags are no longer available. Only `-v` and `-vmodule` are still supported.
+- url: https://raw.githubusercontent.com/kubernetes/enhancements/master/keps/sig-instrumentation/2845-deprecate-klog-specific-flags-in-k8s-components/README.md
+  kind: kep
+  retrieved: '2026-12-13'
+  quote: we would remove all flags besides "-v" and "-vmodule". The component-base "-log-flush-frequency" flag is also kept.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.26.0/staging/src/k8s.io/component-base/logs/klogflags/klogflags.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: Init is a replacement for klog.InitFlags which only adds those flags // that are still supported for Kubernetes components (i.e. -v and -vmodule).
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/component-base/cli/run.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: logs.AddFlags(cmd.PersistentFlags())
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/cmd/kubelet/kubelet.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: code := cli.Run(command)
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kubelet-klog-flags-removed/positive
+  negative: fixtures/k8s-1.26-kubelet-klog-flags-removed/negative
+notes: |-
+  API Change section, PR #112120 (SIG Architecture, CLI, Instrumentation, Node and Testing); the changelog line names no flags and no components. Flag list, one entry per component (kubelet, kube-apiserver, kube-controller-manager, kube-scheduler, kube-proxy): the 11 flags are what klog.InitFlags registers (vendored klog v2.70.1 at v1.25.0, names written with underscores and normalised to hyphens) minus -v and -vmodule, and each also appears by name, hyphenated, in the "Removed klog flags" list of KEP-2845. At v1.25.0 component-base logs.AddFlags registered them as deprecated on every command that goes through component-base cli.Run (run.go above; the five cmd/ main files at v1.25.0 call cli.Run); at v1.26.0 logs.go calls klogflags.Init, which adds only v and vmodule. All of these were opened and compared on 2026-12-13.
+  --log-flush-frequency is NOT in the list: the KEP's "Flags that should be deprecated" bullet names it, but the same KEP's Proposal says it is kept, and component-base logs.go at v1.26.0 still registers it (logsapi.LogFlushFreqFlagName). The KEP's 1.26 date is marked tentative; the changelog above is what confirms the removal landed in 1.26.
+  Short forms: the changelog writes -v and -vmodule; the analyzer matches names with their dashes as listed here, and a single-dash form (-logtostderr) is not matched.
+  Severity high: the consequence of passing a removed flag (kubelet exits with an unknown-flag error is assumed) is not stated in the sources: UNVERIFIED, author to confirm. The remediation text (stderr by default; redirect in the service manager) is the curator's gloss: UNVERIFIED.
+  The kubelet flags come from NodeFacts kubelet.flags; kubelet config-file settings are not flags and are not covered.

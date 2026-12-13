@@ -17,6 +17,13 @@ are listed in `.claude/skills/graph-model/references/selector-semantics.md`.
   (`AddOrUpdateDaemonPodTolerations`).
 - Calico: `libcalico-go/lib/selector/tokenizer/tokenizer.go`, `.../parser/parser.go` and
   `.../parser/ast.go` in github.com/projectcalico/calico.
+- Cilium `slimv1.LabelSelector`: same evaluation as `metav1.LabelSelector` (nil selects nothing,
+  `{}` everything, the same four operators), per `LabelSelectorAsSelector` in
+  https://raw.githubusercontent.com/cilium/cilium/v1.19.0/pkg/k8s/slim/k8s/apis/meta/v1/helpers.go.
+  CRDs that give nil another meaning (for example "all nodes") say so in their adapter.
+- Cilium `EndpointSelector` (policy `nodeSelector`): a LabelSelector whose keys may carry a Cilium
+  label source; see `cilium_endpoint_selector_from_dict`.
+- MetalLB `nodeSelectors`: a list of LabelSelectors, ORed; see `label_selector_list_from_list`.
 
 Anything this module cannot parse raises `SelectorError`; callers turn it into an
 `unparsed_selector` error and never into a silent "matches nothing".
@@ -364,6 +371,115 @@ def parse_label_selector(text: str) -> LabelSelector:
             raise SelectorError(f"{text!r}: expected ',' but found {nxt!r}")
         i += 1
     return LabelSelector(tuple(sorted(requirements, key=lambda r: (r.key, r.operator, r.values))))
+
+
+# ---------------------------------------------------------------- lists of label selectors (MetalLB)
+
+
+@dataclass(frozen=True)
+class LabelSelectorList:
+    """A list of LabelSelectors ORed: an object matches when any entry matches.
+
+    MetalLB `nodeSelectors` (`L2Advertisement`, `BGPAdvertisement`, `BGPPeer`), per
+    https://raw.githubusercontent.com/metallb/metallb/v0.16.2/internal/config/config.go:
+    `FilterNodesWithLabelSelector` "returns a Set of nodes that match any of the provided label
+    selectors"; each entry goes through `metav1.LabelSelectorAsSelector` (requirements ANDed, `{}`
+    selects everything); `selectedNodes` returns every node when the list is empty, and a BGP peer
+    with no selectors gets `[]labels.Selector{labels.Everything()}`.
+    """
+
+    selectors: tuple[LabelSelector, ...]
+    empty_selects_all: bool = True
+
+    def matches(self, labels: Mapping[str, str]) -> bool:
+        if not self.selectors:
+            return self.empty_selects_all
+        return any(s.matches(labels) for s in self.selectors)
+
+    def matches_node(self, node: NodeLike) -> bool:
+        return self.matches(node.labels)
+
+    def keys(self) -> frozenset[str]:
+        return frozenset().union(*(s.keys() for s in self.selectors))
+
+    @property
+    def text(self) -> str:
+        if not self.selectors:
+            return "<all>" if self.empty_selects_all else "<nothing>"
+        return " || ".join(f"({s.text or '<all>'})" for s in self.selectors)
+
+
+def label_selector_list_from_list(raw: Any, *, empty_selects_all: bool = True) -> LabelSelectorList:
+    """Parse a `[]metav1.LabelSelector`. A missing (None) list is the empty list.
+
+    A null entry is a zero-value LabelSelector struct (not a nil pointer), which
+    `LabelSelectorAsSelector(&s)` turns into `labels.Everything()`, like `{}`.
+    """
+    if raw is None:
+        return LabelSelectorList((), empty_selects_all)
+    if not isinstance(raw, list):
+        raise SelectorError("label selector list must be a list")
+    selectors = tuple(label_selector_from_dict({} if entry is None else entry) for entry in raw)
+    return LabelSelectorList(selectors, empty_selects_all)
+
+
+# ---------------------------------------------------------------- Cilium EndpointSelector
+
+# Label sources, from https://raw.githubusercontent.com/cilium/cilium/v1.19.0/pkg/labels/labels.go:
+# "LabelSourceAny is a label that matches any source". `parseSource` reads the source before the
+# first `:`; a key starting with `$` or (without `:`) with `reserved.` has the reserved source.
+_CILIUM_ANY_SOURCE: Final = "any"
+_CILIUM_RESERVED_PREFIXES: Final = ("$", "reserved.")
+
+
+def _cilium_label_key(key: str) -> str:
+    """The node label key a Cilium EndpointSelector key matches, or SelectorError.
+
+    `EndpointSelector.sanitize` (pkg/policy/api/selector.go at v1.19.0) converts keys:
+    "`<prefix>:<string>` -> `<prefix>.<string>` (Source: <prefix>)" and
+    "`<string>` -> `any.<string>` (Source: any)". So a plain key and an `any:` key match a node label
+    with that key. Whether a `k8s:` key matches node labels depends on the source Cilium gives node
+    labels, which was not confirmed, so other sources are reported, not guessed.
+    """
+    source, sep, rest = key.partition(":")
+    if sep:
+        if source == _CILIUM_ANY_SOURCE:
+            return rest
+        raise SelectorError(f"{key!r}: Cilium label source {source!r} is not evaluated against node labels")
+    if key.startswith(_CILIUM_RESERVED_PREFIXES):
+        raise SelectorError(f"{key!r}: Cilium reserved label, not a node label")
+    return key
+
+
+def cilium_endpoint_selector_from_dict(selector: Any) -> LabelSelector:
+    """A Cilium `EndpointSelector` used as a policy `nodeSelector` (a non-nil selector).
+
+    "EndpointSelector is a wrapper for k8s LabelSelector." (pkg/policy/api/selector.go at v1.19.0),
+    so evaluation is the Kubernetes one after mapping each key to its node label key;
+    `IsWildcard` (non-nil, no requirements) selects everything, as `{}` does here.
+    """
+    if not isinstance(selector, Mapping):
+        raise SelectorError("Cilium endpoint selector must be an object")
+    unknown = set(selector) - {"matchLabels", "matchExpressions"}
+    if unknown:
+        raise SelectorError(f"unknown label selector fields {sorted(unknown)}")
+    match_labels = selector.get("matchLabels") or {}
+    if not isinstance(match_labels, Mapping):
+        raise SelectorError("matchLabels must be an object")
+    expressions = selector.get("matchExpressions") or []
+    if not isinstance(expressions, list):
+        raise SelectorError("matchExpressions must be a list")
+    # matchLabels become `In` expressions, so `a` and `any:a` stay two ANDed requirements.
+    rewritten: list[Any] = []
+    for key, value in match_labels.items():
+        if not isinstance(value, str):
+            raise SelectorError(f"matchLabels.{key}: value must be a string")
+        rewritten.append({"key": _cilium_label_key(str(key)), "operator": IN, "values": [value]})
+    for expr in expressions:
+        if not isinstance(expr, Mapping) or not isinstance(expr.get("key"), str):
+            raise SelectorError("match expression must be an object with a string key")
+        rewritten.append({**expr, "key": _cilium_label_key(expr["key"])})
+    return label_selector_from_dict({"matchExpressions": rewritten})
 
 
 # ======================================================================= nodeSelector and node affinity

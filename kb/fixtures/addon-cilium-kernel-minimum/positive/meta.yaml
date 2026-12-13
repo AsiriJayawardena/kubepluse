@@ -1,4 +1,4 @@
-description: One worker reports kernel 4.19.0-25-amd64 (Debian 10) while the target is 1.33.
+description: One worker reports kernel 4.19.0-25-amd64 (Debian 10) while the target is 1.33, and the cilium DaemonSet runs Cilium v1.18.0.
 current_version: "1.32"
 target_version: "1.33"
 server_version: "v1.32.4"

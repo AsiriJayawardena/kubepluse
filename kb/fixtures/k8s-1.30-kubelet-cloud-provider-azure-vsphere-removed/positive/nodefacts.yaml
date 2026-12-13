@@ -1,0 +1,11 @@
+- format: kubepulse-nodefacts/v1
+  node: worker-1
+  source: fixture
+  collected_at: '2026-12-13T00:00:00Z'
+  kubelet:
+    version: v1.29.0
+    flags:
+    - --container-runtime-endpoint=unix:///run/containerd/containerd.sock
+    - --node-ip=172.18.0.3
+    - --cloud-provider=vsphere
+  static_pods: []

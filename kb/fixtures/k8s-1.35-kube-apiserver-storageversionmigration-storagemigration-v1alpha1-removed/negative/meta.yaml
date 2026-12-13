@@ -1,0 +1,4 @@
+description: The same migration at storagemigration.k8s.io/v1beta1, the version Kubernetes 1.35 serves.
+current_version: '1.34'
+target_version: '1.35'
+server_version: v1.34.0

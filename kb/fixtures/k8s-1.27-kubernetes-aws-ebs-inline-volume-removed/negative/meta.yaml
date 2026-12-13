@@ -1,4 +1,4 @@
-description: The same Deployment and CronJob mount a PersistentVolumeClaim instead of an inline volume.
+description: The same Deployment with an inline awsElasticBlockStore volume, but the AWS EBS CSI driver node DaemonSet (ebs-csi-node) runs, so CSI migration serves the volume and the entry is not applicable (applies.unless_detected).
 current_version: '1.26'
 target_version: '1.27'
 server_version: v1.26.0

@@ -1,0 +1,32 @@
+id: k8s-1.32-kube-apiserver-leasecandidate-coordination-v1alpha1-removed
+title: Kubernetes 1.32 replaces coordination.k8s.io/v1alpha1 LeaseCandidate with coordination.k8s.io/v1alpha2
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.32'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: api_removed
+  params:
+    group: coordination.k8s.io
+    version: v1alpha1
+    kind: LeaseCandidate
+    replacement: coordination.k8s.io/v1alpha2
+message: '{object} is a coordination.k8s.io/v1alpha1 LeaseCandidate. Kubernetes {version} drops the v1alpha1 API and replaces it with coordination.k8s.io/v1alpha2, and the release note says the old types must be deleted before the upgrade.'
+remediation_hint: Delete every coordination.k8s.io/v1alpha1 LeaseCandidate before upgrading. Components that publish them (coordinated leader election is alpha) create the v1alpha2 objects themselves once they run at 1.32.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.32.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Coordination.v1alpha1 API is dropped and replaced with coordination.v1alpha2. Old coordination.v1alpha1 types must be deleted before upgrade
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.31.0/staging/src/k8s.io/api/coordination/v1alpha1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: LeaseCandidate defines a candidate for a Lease object.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.32-kube-apiserver-leasecandidate-coordination-v1alpha1-removed/positive
+  negative: fixtures/k8s-1.32-kube-apiserver-leasecandidate-coordination-v1alpha1-removed/negative
+notes: 'API Change section, PR #127857. The note names the group version, not the kind; LeaseCandidate is the type in coordination/v1alpha1 types.go at v1.31.0 (the quote is its doc comment), so the kind is inferred from source. The note does not state what happens to objects left behind (author may want a lower severity or a note). Alpha API (CoordinatedLeaderElection gate). The remediation sentence about publishers re-creating v1alpha2 objects is a curator gloss: UNVERIFIED. Pluto does not track this API. Fixtures use the object''s own apiVersion, as for the 1.27 alpha entries; the bodies were not validated against the alpha schema.'

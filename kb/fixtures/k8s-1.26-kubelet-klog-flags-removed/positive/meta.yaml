@@ -1,0 +1,6 @@
+description: Node facts show --logtostderr=true and --log-dir=/var/log/kubelet in the kubelet flags.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0
+node_versions:
+  worker-1: v1.25.0

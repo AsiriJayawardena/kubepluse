@@ -1,0 +1,4 @@
+description: The same Service as a NodePort Service without spec.externalIPs.
+current_version: '1.35'
+target_version: '1.36'
+server_version: v1.35.0

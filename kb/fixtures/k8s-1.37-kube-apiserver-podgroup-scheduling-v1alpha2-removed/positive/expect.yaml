@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.37-kube-apiserver-podgroup-scheduling-v1alpha2-removed
+  object:
+    apiVersion: scheduling.k8s.io/v1alpha2
+    kind: PodGroup
+    namespace: ml
+    name: training-job-workers
+  min_severity: medium

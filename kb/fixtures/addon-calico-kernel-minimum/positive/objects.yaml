@@ -11,3 +11,23 @@ status:
     kubeletVersion: v1.30.6
     containerRuntimeVersion: containerd://1.7.24
     kernelVersion: 4.19.0-25-amd64
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: calico-node
+  namespace: kube-system
+  labels:
+    k8s-app: calico-node
+spec:
+  selector:
+    matchLabels:
+      k8s-app: calico-node
+  template:
+    metadata:
+      labels:
+        k8s-app: calico-node
+    spec:
+      containers:
+      - name: calico-node
+        image: docker.io/calico/node:v3.29.0

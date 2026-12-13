@@ -1,4 +1,4 @@
-description: One worker reports kernel 5.10.0-21-amd64 (Debian 11), exactly on the 5.10 minimum, while the target is 1.33. A Debian-style pre-release suffix must not make it count as below 5.10.0.
+description: The same node reports kernel 4.19.0-25-amd64, below 5.10, while the target is 1.33, but no cilium DaemonSet exists (the cluster runs another CNI or none), so the entry is not applicable (applies.when_detected). The 5.10.0-21-amd64 boundary case is covered by the node-level unit tests.
 current_version: "1.32"
 target_version: "1.33"
 server_version: "v1.32.4"

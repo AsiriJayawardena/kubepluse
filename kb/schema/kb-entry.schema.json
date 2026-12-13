@@ -17,7 +17,9 @@
       "properties": {
         "version": {"type": "string", "pattern": "^1\\.[0-9]{1,2}$"},
         "trigger": {"enum": ["upgrade_crosses_version", "target_at_least_version", "any_upgrade"], "default": "upgrade_crosses_version"},
-        "component_version": {"type": "string"}
+        "component_version": {"type": "string"},
+        "when_detected": {"$ref": "#/$defs/detect"},
+        "unless_detected": {"$ref": "#/$defs/detect"}
       },
       "if": {"required": ["trigger"], "properties": {"trigger": {"const": "any_upgrade"}}},
       "else": {"required": ["version"]}
@@ -54,6 +56,9 @@
         "value": {"type": ["string", "array"]},
         "runtime": {"type": "string"}}},
     "kinds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "detect": {"type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {"kind": {"enum": ["Deployment", "DaemonSet", "StatefulSet"]}, "namespace": {"type": "string"}, "name": {"type": "string"}, "name_regex": {"type": "string"}, "container": {"type": "string"}, "image_regex": {"type": "string"}},
+      "not": {"required": ["name", "name_regex"]}},
     "path_mode": {"enum": ["object", "pod_spec"], "default": "object"},
     "check": {"type": "object", "additionalProperties": false, "required": ["kind", "params"],
       "properties": {
@@ -75,8 +80,11 @@
           "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "path_mode": {"$ref": "#/$defs/path_mode"}, "replacement": {"type": "string"}}}}}},
         {"if": {"properties": {"kind": {"const": "default_changed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["kinds", "path", "fires_when"],
           "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "path_mode": {"$ref": "#/$defs/path_mode"}, "fires_when": {"enum": ["absent", "equals"]}, "value": {}}}}}},
-        {"if": {"properties": {"kind": {"const": "flag_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component", "flag"],
-          "properties": {"component": {"enum": ["kubelet", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-proxy", "etcd"]}, "flag": {"type": "string", "pattern": "^--"}}}}}},
+        {"if": {"properties": {"kind": {"const": "flag_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component"],
+          "oneOf": [{"required": ["flag"]}, {"required": ["flags"]}],
+          "properties": {"component": {"enum": ["kubelet", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-proxy", "etcd"]}, "flag": {"type": "string", "pattern": "^--"},
+            "flags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^--"}},
+            "value_regex": {"type": "string", "minLength": 1}}}}}},
         {"if": {"properties": {"kind": {"const": "node_requirement"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["source", "field", "at_risk_when"],
           "properties": {"source": {"enum": ["node_status", "node_facts"]}, "field": {"type": "string"}, "parse": {"enum": ["raw", "runtime_version", "semver", "kernel"]}, "at_risk_when": {"$ref": "#/$defs/predicate"}}}}}},
         {"if": {"properties": {"kind": {"const": "config_value"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["object", "path", "at_risk_when"],
@@ -85,8 +93,7 @@
             "path": {"type": "string"}, "at_risk_when": {"$ref": "#/$defs/predicate"}}}}}},
         {"if": {"properties": {"kind": {"const": "component_version"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component", "detect", "supported"],
           "properties": {"component": {"type": "string"},
-            "detect": {"type": "object", "additionalProperties": false, "required": ["kind", "container", "image_regex"],
-              "properties": {"kind": {"enum": ["Deployment", "DaemonSet", "StatefulSet"]}, "namespace": {"type": "string"}, "name": {"type": "string"}, "name_regex": {"type": "string"}, "container": {"type": "string"}, "image_regex": {"type": "string"}}},
+            "detect": {"allOf": [{"$ref": "#/$defs/detect"}, {"required": ["container", "image_regex"]}]},
             "supported": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["k8s", "versions"],
               "properties": {"k8s": {"type": "string", "pattern": "^1\\.[0-9]{1,2}$"}, "versions": {"type": "string"}}}}}}}}},
         {"if": {"properties": {"kind": {"const": "pdb_blocks_drain"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false,

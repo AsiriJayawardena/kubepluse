@@ -1,0 +1,101 @@
+# S11: control-plane taint added by kubeadm 1.24. Spec: docs/specs/scenarios.md (S11). Ground
+# truth is written before the scripts and is never changed to make the analyzer or a detector
+# pass (report misses instead).
+id: S11
+slug: S11-control-plane-taint
+name: "Control-plane taint added in 1.24"
+summary: >-
+  A DaemonSet tolerates only the legacy taint node-role.kubernetes.io/master:NoSchedule and so runs
+  on the control-plane node. `kubeadm upgrade apply` to 1.24 adds the taint
+  node-role.kubernetes.io/control-plane:NoSchedule to existing control-plane nodes. Pods that are
+  recreated afterwards (rollout, drain, node restart) no longer schedule on the control plane, so
+  the DaemonSet silently loses its control-plane pods.
+category: taint_added
+detection_modes:
+  pre_change: true
+  runtime: []
+
+testbed:
+  tier: 1
+  profile: default-v1-23              # testbed/profiles/default-v1-23.env
+  kind_version: v0.20.0
+  node_image: kindest/node:v1.23.17@sha256:59c989ff8a517a93127d4a536e7014d28e235fb3529d9fba91b3951d461edfdb
+  nodes: {control_plane: 1, workers: 2}
+  cni: {name: kindnet}
+  probe_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+versions:
+  current: "1.23"
+  target: "1.24"
+
+precondition:
+  - check that the control-plane node carries node-role.kubernetes.io/master:NoSchedule (kubeadm 1.23 sets it); add it only if missing
+  - apply namespace s11 and DaemonSet s11-agent, tolerating only node-role.kubernetes.io/master:NoSchedule
+  - wait until a ready pod runs on every node, control plane included (verify.sh healthy)
+
+fault:
+  method: fault-equivalent
+  action: >-
+    kubectl taint nodes -l node-role.kubernetes.io/control-plane node-role.kubernetes.io/control-plane:NoSchedule,
+    then kubectl -n s11 rollout restart ds/s11-agent
+  script: inject.sh
+  equivalence:
+    claim: >-
+      `kubeadm upgrade apply` to 1.24 adds the taint node-role.kubernetes.io/control-plane:NoSchedule
+      to existing control-plane nodes, and from 1.24.1 only to nodes that still carry the legacy
+      master taint. Adding the same taint with kubectl to a node that carries the master taint
+      reproduces the node state the upgrade creates. What breaks is scheduling: the scheduler and
+      the DaemonSet controller honour NoSchedule taints the same way whoever set them, and the
+      rollout restart stands in for the next pod recreation. The existing control-plane pod keeps
+      running until it is recreated, so the restart is part of the fault.
+    sources:
+      - url: https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.24.md
+        quote: "For clusters that are being upgraded to 1.24 with `kubeadm upgrade apply`, the command will add the new taint `node-role.kubernetes.io/control-plane:NoSchedule` to existing control plane nodes."
+        retrieved: 2026-12-13
+      - url: https://github.com/kubernetes/enhancements/blob/master/keps/sig-cluster-lifecycle/kubeadm/2067-rename-master-label-taint/README.md
+        quote: "New nodes will also have the \"node-role.kubernetes.io/control-plane:NoSchedule\" taint."
+        retrieved: 2026-12-13
+    not_reproduced:
+      - the real upgrade also removes the master label (S1 covers it) and keeps the legacy master taint in 1.24 (the cluster here keeps it too)
+      - restarts control-plane static pods, upgrades the kubelet, drains and uncordons nodes
+      - the taint is added during `kubeadm upgrade apply`, not as a standalone API call
+  real_upgrade_validation:
+    status: pending                   # pending | validated | failed
+    tier: 2
+    recipe: testbed/vm/              # kubeadm 1.23.17 -> 1.24.17 with the same DaemonSet
+    record: node taints after every upgrade step; the DaemonSet's scheduled count after a restart
+    expect: control-plane taint present after `kubeadm upgrade apply`; DaemonSet pods missing on the control plane after the restart
+
+ground_truth:
+  pre_change:
+    expected_findings:
+      - kb_id: k8s-1.24-kubeadm-control-plane-taint-added
+        object: {apiVersion: apps/v1, kind: DaemonSet, namespace: s11, name: s11-agent}
+        min_severity: medium          # the KB entry is medium
+  runtime:
+    impact:
+      metric: agent_node_coverage_ratio   # verify.sh: nodes with a ready s11-agent pod / nodes
+      healthy_min: 1
+      within_s: 120                  # IMPACT_TIMEOUT_S
+      expected: true
+    evidence: node taints after the action (artifacts/post/node-taints.tsv) and the DaemonSet's desired count dropping from 3 to 2
+    expected_detections: []          # no runtime detection is expected: the DaemonSet silently shrinks
+
+control:
+  action: >-
+    patch the DaemonSet with a toleration for node-role.kubernetes.io/control-plane:NoSchedule and wait
+    for the rollout, then the same two steps as the fault (taint the control-plane node, restart the DaemonSet)
+  script: control.sh
+  expected:
+    impact: false
+  expected_findings:                  # documented, allowed findings (run.sh checks high-or-above only)
+    - kb_id: k8s-1.24-kubeadm-control-plane-taint-added
+      object: {kind: DaemonSet, namespace: s11, name: s11-agent}
+      note: the pre-change analysis runs before the control action, on the same precondition as the fault run
+
+references:
+  - https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.24.md
+  - https://github.com/kubernetes/enhancements/blob/master/keps/sig-cluster-lifecycle/kubeadm/2067-rename-master-label-taint/README.md
+
+notes:
+  - Runs (3 fault, 3 control on fresh clusters) are listed in README.md.

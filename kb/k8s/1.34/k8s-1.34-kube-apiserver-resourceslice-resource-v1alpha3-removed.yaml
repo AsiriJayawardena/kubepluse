@@ -1,0 +1,32 @@
+id: k8s-1.34-kube-apiserver-resourceslice-resource-v1alpha3-removed
+title: Kubernetes 1.34 removes resource.k8s.io/v1alpha3 ResourceSlice, which only DeviceTaintRule keeps
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.34'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: resource.k8s.io
+    version: v1alpha3
+    kind: ResourceSlice
+    replacement: resource.k8s.io/v1
+message: '{object} was applied or updated through resource.k8s.io/v1alpha3 ResourceSlice. Kubernetes {version} keeps only DeviceTaintRule in resource.k8s.io/v1alpha3, and the release note says objects stored by Kubernetes older than 1.32 must be deleted before the upgrade.'
+remediation_hint: If any ResourceClaim, ResourceClaimTemplate, DeviceClass or ResourceSlice was stored by a cluster older than 1.32, delete all of them before upgrading and recreate them while running 1.32 or newer.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.34.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: 'DRA API: resource.k8s.io/v1alpha3 now only contains DeviceTaintRule. All other types got removed because they became obsolete when introducing the v1beta1 API in 1.32.'
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.33.0/staging/src/k8s.io/api/resource/v1alpha3/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type ResourceSlice struct {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.34-kube-apiserver-resourceslice-resource-v1alpha3-removed/positive
+  negative: fixtures/k8s-1.34-kube-apiserver-resourceslice-resource-v1alpha3-removed/negative
+notes: 'Sibling of k8s-1.34-kube-apiserver-resourceclaim-resource-v1alpha3-removed (same note, PR #132000; same caveats, including the possible false positive for clusters that already migrated). ResourceSlices are published by DRA drivers. Pluto agrees (removed-in v1.34.0).'

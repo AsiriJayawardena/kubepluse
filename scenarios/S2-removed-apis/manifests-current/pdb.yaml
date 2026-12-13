@@ -1,0 +1,15 @@
+# S2 control: the same PodDisruptionBudget at policy/v1 (available since 1.21).
+# The control has no PodSecurityPolicy: the kind has no current version. Its replacement,
+# Pod Security Admission, is a namespace label that setup.sh sets in control runs.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: s2-web
+  namespace: s2
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s2-web

@@ -1,0 +1,4 @@
+description: The kube-proxy DaemonSet command carries --logtostderr=true and --log-dir=/var/log/kube-proxy.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0

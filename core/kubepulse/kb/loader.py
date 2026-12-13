@@ -35,7 +35,8 @@ from kubepulse.kb.expect import ExpectedFinding, ExpectError, load_expect
 from kubepulse.kb.model import MESSAGE_PLACEHOLDERS, KBEntry, severity_rank
 from kubepulse.kb.versions import ANY_UPGRADE, VersionError
 from kubepulse.kb.yamlio import YamlError, load_one
-from kubepulse.prechange.addons import ComponentParamsError, ComponentSpec
+from kubepulse.prechange.addons import ComponentParamsError, ComponentSpec, parse_applicability
+from kubepulse.prechange.flagmatch import FlagParamsError, FlagSpec
 from kubepulse.prechange.predicates import Predicate, PredicateError
 
 ENTRY_DIRS: Final = ("k8s", "addons", "readiness")
@@ -236,6 +237,15 @@ def _content_problems(entry: KBEntry, rel: str) -> list[Problem]:
             ComponentSpec.from_params(params)
         except ComponentParamsError as exc:
             problems.append(Problem(rel, "params", str(exc), entry.id))
+    if entry.check_kind == "flag_removed":
+        try:
+            FlagSpec.from_params(params)
+        except FlagParamsError as exc:
+            problems.append(Problem(rel, "params", str(exc), entry.id))
+    try:
+        parse_applicability(entry.when_detected, entry.unless_detected)
+    except ComponentParamsError as exc:
+        problems.append(Problem(rel, "params", str(exc), entry.id))
     return problems
 
 

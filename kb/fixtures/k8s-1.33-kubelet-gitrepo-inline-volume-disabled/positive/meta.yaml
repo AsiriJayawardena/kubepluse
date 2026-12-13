@@ -1,0 +1,4 @@
+description: A Deployment mounts an inline gitRepo volume in its pod template.
+current_version: '1.32'
+target_version: '1.33'
+server_version: v1.32.0

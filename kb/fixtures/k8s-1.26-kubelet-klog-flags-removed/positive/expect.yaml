@@ -1,0 +1,15 @@
+findings:
+- kb_id: k8s-1.26-kubelet-klog-flags-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: high
+  field: kubelet.flags
+- kb_id: k8s-1.26-kubelet-klog-flags-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: high
+  field: kubelet.flags

@@ -1,0 +1,15 @@
+findings:
+- kb_id: k8s-1.26-kube-scheduler-klog-flags-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: high
+  field: static_pods[kube-scheduler].flags
+- kb_id: k8s-1.26-kube-scheduler-klog-flags-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: high
+  field: static_pods[kube-scheduler].flags

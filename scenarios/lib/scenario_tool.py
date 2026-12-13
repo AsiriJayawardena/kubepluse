@@ -4,10 +4,13 @@
 Commands:
   check-yaml SCENARIO_YAML           validate the scenario.yaml contract (fault-scenario skill);
                                      prints problems, exit 1 if any
-  match-findings FINDINGS SCENARIO_YAML
+  match-findings FINDINGS SCENARIO_YAML [--control]
                                      compare findings.json (data-formats section 4) with
                                      ground_truth.pre_change.expected_findings; prints one JSON
-                                     line {"status": "matched|missed|no_expectations", ...}
+                                     line {"status": "matched|missed|no_expectations", ...}.
+                                     With --control (control runs) the check is instead that no
+                                     finding at high or above exists besides those listed in
+                                     control.expected_findings: {"status": "clean|unexpected_high", ...}
 
 The matcher only reports. It never edits ground truth (AGENTS.md: report misses instead).
 """
@@ -162,12 +165,44 @@ def match_findings(findings_path: str, scenario_path: str) -> Dict[str, Any]:
     }
 
 
+def match_control(findings_path: str, scenario_path: str) -> Dict[str, Any]:
+    """Control runs: no high-or-above finding other than the documented ones (scenarios.md S10)."""
+    with open(findings_path, "r", encoding="utf-8") as fh:
+        doc = json.load(fh)
+    got = [g for g in (doc.get("findings", []) if isinstance(doc, dict) else []) if isinstance(g, dict)]
+    scenario = load_yaml(scenario_path) or {}
+    allowed = ((scenario.get("control") or {}).get("expected_findings")) or []
+    high = SEVERITIES.index("high")
+    unexpected, documented = [], []
+    n_high = 0
+    for g in got:
+        sev = g.get("severity")
+        if sev not in SEVERITIES or SEVERITIES.index(sev) < high:
+            continue
+        n_high += 1
+        label = "%s %s/%s (%s)" % (g.get("kb_id"), (g.get("object") or {}).get("kind"), (g.get("object") or {}).get("name"), sev)
+        # a documented finding is matched on kb_id and object; its severity is not constrained
+        is_documented = any(finding_matches(dict(a, min_severity="info"), g) for a in allowed if isinstance(a, dict))
+        (documented if is_documented else unexpected).append(label)
+    return {
+        "status": "clean" if not unexpected else "unexpected_high",
+        "mode": "control",
+        "findings": len(got),
+        "high_or_above": n_high,
+        "documented": documented,
+        "unexpected": unexpected,
+    }
+
+
 def main(argv: List[str]) -> int:
     if len(argv) == 2 and argv[0] == "check-yaml":
         problems = check_yaml(argv[1])
         for p in problems:
             sys.stderr.write("scenario.yaml: %s\n" % p)
         return 1 if problems else 0
+    if len(argv) == 4 and argv[0] == "match-findings" and argv[3] == "--control":
+        emit(json.dumps(match_control(argv[1], argv[2]), separators=(",", ":")))
+        return 0
     if len(argv) == 3 and argv[0] == "match-findings":
         emit(json.dumps(match_findings(argv[1], argv[2]), separators=(",", ":")))
         return 0

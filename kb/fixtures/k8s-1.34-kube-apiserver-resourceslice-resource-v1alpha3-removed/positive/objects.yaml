@@ -1,0 +1,15 @@
+---
+apiVersion: resource.k8s.io/v1alpha3
+kind: ResourceSlice
+metadata:
+  name: worker-1-gpu.example.com
+spec:
+  driver: gpu.example.com
+  nodeName: worker-1
+  pool:
+    name: worker-1
+    generation: 1
+    resourceSliceCount: 1
+  devices:
+  - name: gpu-0
+    basic: {}

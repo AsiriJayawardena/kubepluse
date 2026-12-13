@@ -68,6 +68,7 @@
       "k8s-1.24-kubeadm-master-label-removed"
     ],
     "manual": [],
-    "not_evaluated": []
+    "not_evaluated": [],
+    "not_applicable": []
   }
 }

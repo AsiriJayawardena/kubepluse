@@ -1,0 +1,44 @@
+id: k8s-1.37-kubelet-cadvisor-flags-removed
+title: kubelet 1.37 no longer accepts the deprecated cAdvisor flags
+component: kubelet
+change_type: flag_removed
+applies:
+  version: '1.37'
+  trigger: upgrade_crosses_version
+severity: critical
+check:
+  kind: flag_removed
+  params:
+    component: kubelet
+    flags:
+    - --application-metrics-count-limit
+    - --boot-id-file
+    - --container-hints
+    - --containerd
+    - --containerd-namespace
+    - --enable-load-reader
+    - --event-storage-age-limit
+    - --event-storage-event-limit
+    - --global-housekeeping-interval
+    - --log-cadvisor-usage
+    - --machine-id-file
+    - --storage-driver-user
+    - --storage-driver-password
+    - --storage-driver-host
+    - --storage-driver-db
+    - --storage-driver-table
+    - --storage-driver-secure
+    - --storage-driver-buffer-duration
+message: The kubelet on {node} runs with {detail}, one of the deprecated cAdvisor flags that Kubernetes {version} no longer accepts. The release note says the kubelet fails to start if any of them is set.
+remediation_hint: Remove the flag from the kubelet command line, service unit or configuration before upgrading the node. Only --housekeeping-interval is kept among the cAdvisor flags.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.37.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Deprecated `cAdvisor` flags are no longer accepted and the `kubelet` will fail to start if any are set (only `--housekeeping-interval` is kept)
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.37-kubelet-cadvisor-flags-removed/positive
+  negative: fixtures/k8s-1.37-kubelet-cadvisor-flags-removed/negative
+notes: 'Dependency section, PR #139870 (kubelet embedded cAdvisor moved to the github.com/google/cadvisor/lib module); the same bullet drops application and custom metrics collection (userDefinedMetrics in /stats/summary, container_application_* in /metrics/cadvisor) and the container_cpu_load_average_10s, container_cpu_load_d_average_10s and container_tasks_state series, which are metric-only changes recorded in the inventory. The 18 flag names are the list in the note. Uses flags[] (data-formats 3.2): each matching flag is its own finding. Flags match on the name, so --containerd does not match --containerd-namespace, and the kept --housekeeping-interval is the negative. Severity critical because the note states the kubelet fails to start (the node is down); this differs from the high used for earlier flag entries whose failure mode was unconfirmed. The remediation sentence adds nothing to the note beyond what it says. {detail} is assumed to carry the matched flag, as in k8s-1.33-kube-apiserver-cloud-provider-cloud-config-flags-removed. Whether every listed flag is still registered by the kubelet at 1.36 was not checked in source.'

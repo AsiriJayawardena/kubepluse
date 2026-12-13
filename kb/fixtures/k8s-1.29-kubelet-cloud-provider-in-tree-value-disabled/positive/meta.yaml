@@ -1,0 +1,6 @@
+description: Node facts show --cloud-provider=azure in the kubelet flags.
+current_version: '1.28'
+target_version: '1.29'
+server_version: v1.28.0
+node_versions:
+  worker-1: v1.28.0

@@ -124,6 +124,7 @@ A fixture needs `meta.yaml` and `expect.yaml`. Each of `objects.yaml`, `nodefact
 | `change_type` | yes | `label_removed`, `label_renamed`, `taint_added`, `taint_removed`, `api_removed`, `field_removed`, `default_changed`, `flag_removed`, `node_requirement`, `behavior_changed`, `deprecation_warning`, `addon_compatibility`, or `readiness` |
 | `applies.trigger` | no | `upgrade_crosses_version` (default): current < version ≤ target. `target_at_least_version`: target ≥ version. `any_upgrade`: every upgrade (readiness rules) |
 | `applies.version` | unless `any_upgrade` | The Kubernetes minor in which the change takes effect, like `"1.24"` |
+| `applies.when_detected` / `applies.unless_detected` | no | A `detect` block (§3.2). The entry applies only when some workload matches `when_detected`, and not when one matches `unless_detected` |
 | `severity` | yes | `info`, `low`, `medium`, `high`, or `critical`: the default before analyzer adjustment |
 | `check.kind` and `check.params` | yes | §3.2 |
 | `message` | yes | Finding text. Placeholders: `{object}`, `{node}`, `{value}`, `{version}`, `{label_key}`, `{taint}`, `{detail}` |
@@ -142,7 +143,7 @@ A fixture needs `meta.yaml` and `expect.yaml`. Each of `objects.yaml`, `nodefact
 | `api_removed` | Objects were applied with, or manifests use, a removed group/version/kind. Detected via reduced managedFields, last-applied, Helm releases or manifests | `group`, `version`, `kind`, `replacement?` |
 | `field_removed` | Objects of `kinds` set a field at `path` that the target version removes or ignores | `kinds[]`, `path` (dot path; `[]` for lists), `path_mode?: object \| pod_spec`, `replacement?` |
 | `default_changed` | Objects rely on a default that changes: the field at `path` is absent, or equals `value` | `kinds[]`, `path`, `path_mode?: object \| pod_spec`, `fires_when: absent \| equals`, `value?` |
-| `flag_removed` | A component runs with a flag the target version removes. Uses node facts (static pods, kubelet flags) or component ConfigMaps | `component`, `flag` |
+| `flag_removed` | A component runs with a flag the target version removes, or with a flag value it removes. Uses node facts (static pods, kubelet flags) or the kube-proxy DaemonSet | `component`, `flag` or `flags[]`, `value_regex?` |
 | `node_requirement` | A node's status field or node fact satisfies `at_risk_when` | `source: node_status \| node_facts`, `field`, `parse?: raw \| runtime_version \| semver`, `at_risk_when{operator, value, runtime?}` |
 | `config_value` | A field in a config object satisfies `at_risk_when` | `object{kind, name, namespace?, apiVersion?}`, `path` (`data.<key>\|yaml.<path>` parses embedded YAML), `at_risk_when` |
 | `component_version` | An add-on version (from a workload image) is outside the supported range for the target Kubernetes minor | `component`, `detect{kind, namespace?, name? or name_regex?, container, image_regex}` (named group `version`), `supported[{k8s, versions}]` (semver range) |
@@ -242,9 +243,42 @@ Readiness details:
 
 These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 1.
 
-**Open (slice 3):** `node_requirement` cannot be conditioned on an add-on being installed. For example, `addon-calico-kernel-minimum` and `addon-cilium-kernel-minimum` fire on old kernels even without that CNI. The proposal is an optional `requires_detect` param with the same shape as `component_version.detect`: when no workload matches, the entry is not applicable. The same mechanism, inverted as `unless_detect`, would let in-tree volume removals (1.26–1.28) skip clusters where the CSI driver is installed and migration handles the volumes.
+**Applicability conditions (slice 3).** `applies.when_detected` and `applies.unless_detected` take a `detect` block (`$defs/detect`): `{kind, namespace?, name? | name_regex?, container?, image_regex?}`.
+- **What matches.** A workload of `kind` matches when:
+  - its namespace equals `namespace` (any namespace when it is omitted)
+  - its name equals `name`, or `name_regex` finds a match (`re.search`); any name when both are omitted
+  - if `container` is given, a container of that name exists, and if `image_regex` is also given, `re.search` finds a match in that container's image
+  - if only `image_regex` is given, `re.search` finds a match in the image of any container
 
-**Open (slice 3):** `flag_removed` takes one flag. The 1.26 klog flag removals (`--log-dir`, `--log-file`, `--logtostderr` and others, across every component) would need about 60 entries. The proposal is an optional `flags[]` alternative to `flag`, so one entry covers a family of flags, and the finding names the flag that matched. A related gap: some changes remove a flag **value** rather than the flag, such as `--cloud-provider=aws` after the in-tree providers were removed, or an admission plugin dropped from `--enable-admission-plugins`. These are `manual` today; the proposal is an optional `value_regex` matched against the flag's value.
+  For applicability, `image_regex` needs no `version` group. `component_version.detect` uses the same block, but there `container` and `image_regex`, with its `version` group, are required.
+- **How it gates the entry.** Applicability is decided after the version trigger and before the check runs:
+  - `when_detected` with no matching workload makes the entry not applicable.
+  - `unless_detected` with a matching workload makes it not applicable.
+  - With both, both must allow it.
+- **Reporting.** Coverage counts such an entry under `not_applicable[]` (`{kb_id, reason}`, where the reason names the condition and the matched workload if any). It is never counted as skipped or evaluated, and it never produces errors.
+
+**Flag families and values (slice 3).** `flag_removed` takes exactly one of `flag` or `flags[]`. With `flags[]`, each listed flag is matched as `flag` would be, and each match is its own finding: `evidence.flag` names it, and the finding id includes it, so ids stay stable.
+
+`value_regex` restricts matches to flags whose value matches (`re.search`):
+- **Value forms.** The value is the text after `=` in `--flag=value`, or the next argument in `--flag value` form. NodeFacts flags always use `=`.
+- **List-valued flags.** A value containing commas is split, and each item is tested, so `--enable-admission-plugins=NodeRestriction,SecurityContextDeny` matches `^SecurityContextDeny$`. `evidence.value` is the matching item.
+- **Flags without a value.** A flag with no value never matches `value_regex`, and neither does an empty value (`--flag=`). Empty items in a comma list are skipped.
+- **Next-argument values.** The `--flag value` form is read only from DaemonSet `command`/`args`; NodeFacts flags are always `--flag=value`. A following argument that starts with `--` is not a value, but one starting with a single `-` (such as `-1`) is.
+- **Repeated flags.** One finding per (flag, field). `evidence.matched` lists every matching occurrence, and `evidence.value` is the first matching item. `evidence.value` is set only when `value_regex` is set, and `{value}` in the message is then the matching item.
+- **Finding ids.** For `flags[]` entries, the finding id hashes `kb_id + object key + field + "\0" + flag`, even when the list has one flag. Single-`flag` entries keep the plain §4 id. Findings sort with the flag as the final tie-break. Duplicate names in `flags[]` are a `params` problem.
+
+Applicability detail:
+- **Which containers.** Detect matching looks at `spec.template.spec.containers` of `apps`-group workloads; it does not look at init containers.
+- **`container` without `image_regex`:** the container's existence is enough.
+- **Reason text.** A `not_applicable` reason names the condition. For `unless_detected` it also names the first matching workload in object-key order, so output is deterministic.
+- **Manual entries.** A `manual` entry excluded by a condition counts under `not_applicable`, not `manual_entries`.
+- **Fixtures.** A positive fixture whose entry is not applicable fails, with the reason.
+
+**Scenario ground truth the KB must provide:**
+- `k8s-1.36-containerd-v2-required`, a `node_requirement` on the containerd runtime version (S12)
+- `k8s-1.35-cgroup-v1-unsupported`, a `node_requirement` on the cgroup version from node facts (S13)
+
+If the primary sources do not support these as named, the KB sweep records why, and `docs/specs/scenarios.md` is changed to match. The entries are not bent to fit the scenarios.
 
 ### 3.3 JSON Schema (normative; save as `kb/schema/kb-entry.schema.json`)
 
@@ -268,7 +302,9 @@ These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 
       "properties": {
         "version": {"type": "string", "pattern": "^1\\.[0-9]{1,2}$"},
         "trigger": {"enum": ["upgrade_crosses_version", "target_at_least_version", "any_upgrade"], "default": "upgrade_crosses_version"},
-        "component_version": {"type": "string"}
+        "component_version": {"type": "string"},
+        "when_detected": {"$ref": "#/$defs/detect"},
+        "unless_detected": {"$ref": "#/$defs/detect"}
       },
       "if": {"required": ["trigger"], "properties": {"trigger": {"const": "any_upgrade"}}},
       "else": {"required": ["version"]}
@@ -305,6 +341,9 @@ These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 
         "value": {"type": ["string", "array"]},
         "runtime": {"type": "string"}}},
     "kinds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "detect": {"type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {"kind": {"enum": ["Deployment", "DaemonSet", "StatefulSet"]}, "namespace": {"type": "string"}, "name": {"type": "string"}, "name_regex": {"type": "string"}, "container": {"type": "string"}, "image_regex": {"type": "string"}},
+      "not": {"required": ["name", "name_regex"]}},
     "path_mode": {"enum": ["object", "pod_spec"], "default": "object"},
     "check": {"type": "object", "additionalProperties": false, "required": ["kind", "params"],
       "properties": {
@@ -326,8 +365,11 @@ These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 
           "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "path_mode": {"$ref": "#/$defs/path_mode"}, "replacement": {"type": "string"}}}}}},
         {"if": {"properties": {"kind": {"const": "default_changed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["kinds", "path", "fires_when"],
           "properties": {"kinds": {"$ref": "#/$defs/kinds"}, "path": {"type": "string"}, "path_mode": {"$ref": "#/$defs/path_mode"}, "fires_when": {"enum": ["absent", "equals"]}, "value": {}}}}}},
-        {"if": {"properties": {"kind": {"const": "flag_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component", "flag"],
-          "properties": {"component": {"enum": ["kubelet", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-proxy", "etcd"]}, "flag": {"type": "string", "pattern": "^--"}}}}}},
+        {"if": {"properties": {"kind": {"const": "flag_removed"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component"],
+          "oneOf": [{"required": ["flag"]}, {"required": ["flags"]}],
+          "properties": {"component": {"enum": ["kubelet", "kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-proxy", "etcd"]}, "flag": {"type": "string", "pattern": "^--"},
+            "flags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^--"}},
+            "value_regex": {"type": "string", "minLength": 1}}}}}},
         {"if": {"properties": {"kind": {"const": "node_requirement"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["source", "field", "at_risk_when"],
           "properties": {"source": {"enum": ["node_status", "node_facts"]}, "field": {"type": "string"}, "parse": {"enum": ["raw", "runtime_version", "semver", "kernel"]}, "at_risk_when": {"$ref": "#/$defs/predicate"}}}}}},
         {"if": {"properties": {"kind": {"const": "config_value"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["object", "path", "at_risk_when"],
@@ -336,8 +378,7 @@ These decisions (2026-12-12, Phase 1 slice 2) close the open list left by slice 
             "path": {"type": "string"}, "at_risk_when": {"$ref": "#/$defs/predicate"}}}}}},
         {"if": {"properties": {"kind": {"const": "component_version"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["component", "detect", "supported"],
           "properties": {"component": {"type": "string"},
-            "detect": {"type": "object", "additionalProperties": false, "required": ["kind", "container", "image_regex"],
-              "properties": {"kind": {"enum": ["Deployment", "DaemonSet", "StatefulSet"]}, "namespace": {"type": "string"}, "name": {"type": "string"}, "name_regex": {"type": "string"}, "container": {"type": "string"}, "image_regex": {"type": "string"}}},
+            "detect": {"allOf": [{"$ref": "#/$defs/detect"}, {"required": ["container", "image_regex"]}]},
             "supported": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["k8s", "versions"],
               "properties": {"k8s": {"type": "string", "pattern": "^1\\.[0-9]{1,2}$"}, "versions": {"type": "string"}}}}}}}}},
         {"if": {"properties": {"kind": {"const": "pdb_blocks_drain"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false,
@@ -383,7 +424,7 @@ findings:                      # [] for negative fixtures
 - `id` is the first 16 hex characters of sha256(kb_id + object key + field), so it is stable across runs.
 - `findings.json` wraps findings as `{format: "kubepulse-finding/v1", generated_at, snapshot: {id, source, server_version, collected_at}, current_version, target_version, kb_version, findings[], errors[], skipped_kinds, coverage}`.
   - `skipped_kinds`: `{check kind: [kb ids]}` for applicable entries whose kind the analyzer does not evaluate yet. Never silent.
-  - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[], not_evaluated[]}`. `not_evaluated` lists `{kb_id, object, field, reason}` for objects an applicable check saw but could not judge. Examples: a webhook reached by `clientConfig.url`, a webhook Service missing from the snapshot or without a selector. Always present, possibly empty.
+  - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[], not_evaluated[], not_applicable[]}`. `not_applicable` lists entries that the version trigger selected but an `applies.when_detected`/`unless_detected` condition excluded (§3.2). They are not counted in `applicable_entries`. Always present, possibly empty. `not_evaluated` lists `{kb_id, object, field, reason}` for objects an applicable check saw but could not judge. Examples: a webhook reached by `clientConfig.url`, a webhook Service missing from the snapshot or without a selector. Always present, possibly empty.
   - `skipped_kinds` stays as a guard. Since slice 2 every check kind is implemented, so it is empty for any valid KB. The KB fixture runner fails, rather than skips, a fixture whose kind has no evaluator.
   - `generated_at` honours `SOURCE_DATE_EPOCH`, for reproducible output.
 - `kb_version` is the content of `kb/VERSION`, written when `kb-vN` is tagged. Without that file it is `unversioned+<first 12 hex of sha256 over the entry files>`.

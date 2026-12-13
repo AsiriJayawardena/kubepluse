@@ -1,0 +1,155 @@
+# S3 webhook backend (docs/specs/scenarios.md, S3): a single-replica HTTPS server that admits
+# every request. The server code is in the ConfigMap below; the certificate comes from the Secret
+# s3-webhook-tls, which setup.sh creates from a CA generated for the run (nothing is committed).
+# Image pinned by digest (scenario.env WEBHOOK_IMAGE; testbed/tests/run.sh checks the two agree).
+# The Deployment is created before the webhook configuration, so the webhook never admits its own pods.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s3-webhook
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s3-probe
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s3-webhook-server
+  namespace: s3-webhook
+  labels:
+    app.kubernetes.io/name: s3-webhook
+data:
+  server.py: |
+    import json
+    import ssl
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code, body):
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._send(200, {"status": "ok"})
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", 0))
+            review = json.loads(self.rfile.read(length) or b"{}")
+            uid = (review.get("request") or {}).get("uid", "")
+            self._send(200, {
+                "apiVersion": "admission.k8s.io/v1",
+                "kind": "AdmissionReview",
+                "response": {"uid": uid, "allowed": True},
+            })
+
+        def log_message(self, fmt, *args):
+            pass
+
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
+    server = ThreadingHTTPServer(("", 8443), Handler)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    server.serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3-webhook
+  namespace: s3-webhook
+  labels:
+    app.kubernetes.io/name: s3-webhook
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s3-webhook
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: s3-webhook
+        app.kubernetes.io/part-of: kubepulse-scenarios
+    spec:
+      terminationGracePeriodSeconds: 2
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      # Required anti-affinity: a second replica (the control) lands on the other worker.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: s3-webhook
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: python:3.12-alpine@sha256:bc21b0346f531d55bcf3759f1f03df668fa0f0ba6bb1f5fa50f395f9dd680ea7
+          command: ["python", "-B", "/app/server.py"]
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: https
+            periodSeconds: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: app
+          configMap:
+            name: s3-webhook-server
+        - name: tls
+          secret:
+            secretName: s3-webhook-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3-webhook
+  namespace: s3-webhook
+  labels:
+    app.kubernetes.io/name: s3-webhook
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  selector:
+    app.kubernetes.io/name: s3-webhook
+  ports:
+    - name: https
+      port: 443
+      targetPort: https

@@ -9,6 +9,24 @@ spec:
   accessModes:
   - ReadWriteOnce
   persistentVolumeReclaimPolicy: Retain
-  csi:
-    driver: csi.example.com
-    volumeHandle: pg-data
+  azureFile:
+    secretName: azure-secret
+    shareName: share1
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: csi-azurefile-node
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: csi-azurefile-node
+  template:
+    metadata:
+      labels:
+        app: csi-azurefile-node
+    spec:
+      containers:
+      - name: azurefile
+        image: mcr.microsoft.com/k8s/csi/azurefile-csi:v1.29.0

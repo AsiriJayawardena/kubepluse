@@ -1,0 +1,7 @@
+# kind cluster with a single control-plane node (kind removes the control-plane taint from a
+# single-node cluster, so workloads schedule on it). Used where scheduling does not matter:
+# the S2 source and target-version API servers. up.sh passes --name and --image from the profile.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane

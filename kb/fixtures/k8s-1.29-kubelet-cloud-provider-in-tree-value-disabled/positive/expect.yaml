@@ -1,0 +1,9 @@
+findings:
+- kb_id: k8s-1.29-kubelet-cloud-provider-in-tree-value-disabled
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: high
+  field: kubelet.flags
+  value: azure

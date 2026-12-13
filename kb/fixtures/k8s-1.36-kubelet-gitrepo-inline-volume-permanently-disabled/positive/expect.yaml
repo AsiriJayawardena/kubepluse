@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.36-kubelet-gitrepo-inline-volume-permanently-disabled
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: web
+    name: site
+  min_severity: high

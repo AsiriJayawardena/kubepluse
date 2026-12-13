@@ -1,0 +1,4 @@
+description: The same Service that sets spec.trafficDistribution instead of the annotation.
+current_version: '1.32'
+target_version: '1.33'
+server_version: v1.32.0

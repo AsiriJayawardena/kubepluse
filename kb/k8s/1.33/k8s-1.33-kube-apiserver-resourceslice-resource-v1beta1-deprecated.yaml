@@ -1,0 +1,32 @@
+id: k8s-1.33-kube-apiserver-resourceslice-resource-v1beta1-deprecated
+title: Kubernetes 1.33 deprecates resource.k8s.io/v1beta1 ResourceSlice, removal in 1.36
+component: kube-apiserver
+change_type: deprecation_warning
+applies:
+  version: '1.33'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: api_removed
+  params:
+    group: resource.k8s.io
+    version: v1beta1
+    kind: ResourceSlice
+    replacement: resource.k8s.io/v1beta2
+message: '{object} was applied or updated through resource.k8s.io/v1beta1 ResourceSlice. Kubernetes {version} deprecates this version and plans to remove it in 1.36.'
+remediation_hint: Update the DRA driver that publishes ResourceSlices to a release that uses resource.k8s.io/v1beta2 (available since 1.33) before 1.36.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.33.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: The `resource.k8s.io/v1beta1` API is deprecated and will be removed in 1.36. Use `v1beta2` instead.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.33.0/staging/src/k8s.io/api/resource/v1beta1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type ResourceSlice struct {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.33-kube-apiserver-resourceslice-resource-v1beta1-deprecated/positive
+  negative: fixtures/k8s-1.33-kube-apiserver-resourceslice-resource-v1beta1-deprecated/negative
+notes: 'Sibling of k8s-1.33-kube-apiserver-resourceclaim-resource-v1beta1-deprecated (same note, PR #129970, same caveats). ResourceSlices are published by DRA drivers, not applied by hand; the remediation sentence about updating the driver is a curator gloss: UNVERIFIED. Pluto agrees (deprecated-in v1.33.0, removed-in v1.36.0).'

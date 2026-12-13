@@ -1,0 +1,45 @@
+id: k8s-1.35-kube-proxy-ipvs-mode-deprecated
+title: kube-proxy 1.35 deprecates the ipvs proxy mode
+component: kube-proxy
+change_type: deprecation_warning
+applies:
+  version: '1.35'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: config_value
+  params:
+    object:
+      apiVersion: v1
+      kind: ConfigMap
+      namespace: kube-system
+      name: kube-proxy
+    path: data.config.conf|yaml.mode
+    at_risk_when:
+      operator: eq
+      value: ipvs
+message: '{object} configures kube-proxy with mode {value}. Kubernetes {version} deprecates the ipvs mode: it still works, and kube-proxy logs a warning on startup.'
+remediation_hint: Plan the move to the nftables mode (recommended for Linux nodes) or the iptables mode. Check the node kernel and nft version before switching to nftables, and test Service behaviour on one node first.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Marked `ipvs` mode in kube-proxy as deprecated, which will be removed in a future version of Kubernetes. Users are encouraged to migrate to `nftables`.
+- url: https://kubernetes.io/blog/2025/12/17/kubernetes-v1-35-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: Although the mode remains available in this release,
+- url: https://kubernetes.io/blog/2026/11/16/ipvs-removal/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: now plan to remove it in Kubernetes 1.40.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.35.0/cmd/kubeadm/app/constants/constants.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: KubeProxyConfigMapKey = "config.conf"
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.35-kube-proxy-ipvs-mode-deprecated/positive
+  negative: fixtures/k8s-1.35-kube-proxy-ipvs-mode-deprecated/negative
+notes: 'Deprecation section, PR #134539; also the 1.35 release blog (KEP-5495). Warning only in 1.35. Detects only an explicit mode ipvs in the kubeadm kube-proxy ConfigMap, as for the 1.26 userspace entry; a --proxy-mode=ipvs flag on the DaemonSet is not matched. The removal version is disputed between sources: the 2026-07-31 1.37 sneak peek says ipvs is disabled by default by 1.40 and removed by 1.43, the 2026-11-16 SIG Network post says removal is planned for 1.40 (author to confirm before quoting a removal version anywhere). The remediation sentence about kernel and nft versions is a curator gloss: UNVERIFIED. config_value is the matcher with change_type deprecation_warning (inventory README open question 1).'

@@ -5,6 +5,11 @@ change_type: node_requirement
 applies:
   version: "1.31"
   trigger: target_at_least_version
+  when_detected:
+    kind: DaemonSet
+    name: calico-node
+    container: calico-node
+    image_regex: 'calico/node:v?\d+\.\d+\.\d+'
 severity: medium
 check:
   kind: node_requirement
@@ -16,7 +21,7 @@ check:
       operator: semver_lt
       value: "5.10.0"
 message: Node {node} runs kernel {value}, below the Linux 5.10 minimum documented for the Calico releases tested with Kubernetes {version}. Calico on this node may not meet its node requirements.
-remediation_hint: Check which Calico version runs on this node. If the cluster uses Calico, move the node to a kernel at or above 5.10 before the target Kubernetes minor and the matching Calico upgrade. If the cluster does not use Calico, this finding does not apply.
+remediation_hint: Move the node to a kernel at or above 5.10 before the target Kubernetes minor and the matching Calico upgrade. Check which Calico version runs on this node first; a Calico release older than 3.29 documents a lower kernel minimum.
 sources:
 - url: https://docs.tigera.io/calico/3.29/getting-started/kubernetes/requirements
   kind: docs
@@ -33,7 +38,7 @@ fixtures:
   negative: fixtures/addon-calico-kernel-minimum/negative
 notes: |-
   Why the trigger is target_at_least_version "1.31": node_requirement cannot be conditioned on an add-on version, so the entry is tied to a Kubernetes minor. From the sibling entry addon-calico-kubernetes-version-compatibility, the Calico releases tested with Kubernetes 1.31 are 3.29 and 3.30, and those tested with later minors are 3.29 to 3.33. The requirements pages of 3.29 to 3.33 state "Linux kernel 5.10 or later with required dependencies" (retrieved 2026-12-12; quoted here from 3.29 and 3.30, the same text was found on 3.31, 3.32 and 3.33). The 3.24, 3.26 and 3.28 pages say "Linux kernel 3.10 or later with required dependencies", which is why the entry does not apply below 1.31, where Calico 3.28 is still listed.
-  KNOWN FALSE POSITIVES: the entry cannot tell whether the cluster runs Calico; it fires on every node below 5.10 once the target is 1.31 or later. The page also says that distributions it recommends already have the required kernel and dependencies, and it lists further module requirements ("required dependencies") that are not checked.
+  Applicability (slice 3): applies.when_detected holds the same DaemonSet detection as addon-calico-kubernetes-version-compatibility (DaemonSet calico-node, container calico-node, image calico/node:vX.Y.Z, any namespace; see that entry's notes for the install manifests it was read from). With no such DaemonSet the entry is not applicable, so it no longer fires on clusters that do not run Calico. No version group is used: the entry cannot tell Calico 3.28 (which documents kernel 3.10) from 3.29 and later, so a cluster still on Calico below 3.29 may be flagged although its own release accepts the kernel. A Calico install whose calico-node image is given by digest only, or from a registry path that does not contain calico/node:, is not detected and the entry stays silent (a miss, not a false positive). The page also says that distributions it recommends already have the required kernel and dependencies, and it lists further module requirements ("required dependencies") that are not checked.
   Threshold: parse kernel reduces the kernel release to its leading version (data-formats §3.2), so Debian-style 5.10.0-21-amd64 compares as 5.10.0 and is not below the minimum; distro suffixes such as .el8_10 or .amzn2 parse too.
   The pages are hosted by the vendor (Tigera); see addon-calico-kubernetes-version-compatibility for the hosting remark.
   Severity medium: the page states the requirement but not what fails (the message's "may not meet" is the curator's wording; the author to confirm).

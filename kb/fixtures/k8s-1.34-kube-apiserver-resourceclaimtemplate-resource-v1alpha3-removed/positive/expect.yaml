@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.34-kube-apiserver-resourceclaimtemplate-resource-v1alpha3-removed
+  object:
+    apiVersion: resource.k8s.io/v1alpha3
+    kind: ResourceClaimTemplate
+    name: gpu-template
+    namespace: shop
+  min_severity: medium

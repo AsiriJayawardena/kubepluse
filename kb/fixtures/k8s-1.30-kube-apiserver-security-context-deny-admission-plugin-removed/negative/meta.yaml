@@ -1,0 +1,6 @@
+description: Same node with --enable-admission-plugins=NodeRestriction,PodSecurity; the list holds no SecurityContextDeny.
+current_version: '1.29'
+target_version: '1.30'
+server_version: v1.29.0
+node_versions:
+  cp-1: v1.29.0

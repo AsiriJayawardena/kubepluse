@@ -1,0 +1,54 @@
+id: k8s-1.26-kube-scheduler-klog-flags-removed
+title: kube-scheduler 1.26 removes the legacy klog flags (--logtostderr, --log-dir and nine more)
+component: kube-scheduler
+change_type: flag_removed
+applies:
+  version: '1.26'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-scheduler
+    flags:
+    - --log-dir
+    - --log-file
+    - --log-file-max-size
+    - --logtostderr
+    - --alsologtostderr
+    - --add-dir-header
+    - --skip-headers
+    - --one-output
+    - --skip-log-headers
+    - --stderrthreshold
+    - --log-backtrace-at
+message: The kube-scheduler on {node} runs with {value}, a legacy klog flag that Kubernetes {version} removes. Only -v, --vmodule and --log-flush-frequency remain.
+remediation_hint: Remove the klog flag from the kube-scheduler static Pod manifest (and from any installer configuration that generates it) before upgrading. Logs go to stderr by default; to write them to files, collect the container log instead.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.26.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Legacy klog flags are no longer available. Only `-v` and `-vmodule` are still supported.
+- url: https://raw.githubusercontent.com/kubernetes/enhancements/master/keps/sig-instrumentation/2845-deprecate-klog-specific-flags-in-k8s-components/README.md
+  kind: kep
+  retrieved: '2026-12-13'
+  quote: we would remove all flags besides "-v" and "-vmodule". The component-base "-log-flush-frequency" flag is also kept.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.26.0/staging/src/k8s.io/component-base/logs/klogflags/klogflags.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: Init is a replacement for klog.InitFlags which only adds those flags // that are still supported for Kubernetes components (i.e. -v and -vmodule).
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/staging/src/k8s.io/component-base/cli/run.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: logs.AddFlags(cmd.PersistentFlags())
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.25.0/cmd/kube-scheduler/scheduler.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: code := cli.Run(command)
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.26-kube-scheduler-klog-flags-removed/positive
+  negative: fixtures/k8s-1.26-kube-scheduler-klog-flags-removed/negative
+notes: |-
+  Sibling of k8s-1.26-kubelet-klog-flags-removed; see its notes for the flag-list derivation (klog.InitFlags at v1.25.0 minus -v and -vmodule, each also named in KEP-2845), why --log-flush-frequency is excluded, the single-dash limit and the UNVERIFIED consequence. API Change section, PR #112120. Flags come from NodeFacts static_pods[kube-scheduler].flags. cmd/kube-scheduler/scheduler.go at v1.25.0 calls cli.Run (opened 2026-12-13).

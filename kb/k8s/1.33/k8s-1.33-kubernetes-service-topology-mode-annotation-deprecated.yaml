@@ -1,0 +1,32 @@
+id: k8s-1.33-kubernetes-service-topology-mode-annotation-deprecated
+title: Kubernetes 1.33 deprecates the service.kubernetes.io/topology-mode annotation
+component: kubernetes
+change_type: deprecation_warning
+applies:
+  version: '1.33'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Service
+    path: metadata.annotations["service.kubernetes.io/topology-mode"]
+    replacement: spec.trafficDistribution
+message: '{object} sets the deprecated annotation service.kubernetes.io/topology-mode. Kubernetes {version} deprecates it; it remains operational for backward compatibility.'
+remediation_hint: Use the spec.trafficDistribution field of the Service for topology-aware routing instead of the annotation.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.33.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: The beta annotation `service.kubernetes.io/topology-mode` is now considered deprecated and will not graduate to GA. It remains operational for backward compatibility.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.33.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Users are encouraged to use the `spec.trafficDistribution` field in the Service API for topology-aware routing configuration.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.33-kubernetes-service-topology-mode-annotation-deprecated/positive
+  negative: fixtures/k8s-1.33-kubernetes-service-topology-mode-annotation-deprecated/negative
+notes: 'Deprecation section, PR #130742. Warning only: the annotation keeps working. It replaces service.kubernetes.io/topology-aware-hints, which 1.27 deprecated (that entry named topology-mode as its replacement). field_removed is the matcher with change_type deprecation_warning (inventory README open question 1). The note names no component, so component is kubernetes.'

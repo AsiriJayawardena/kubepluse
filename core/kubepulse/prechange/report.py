@@ -29,7 +29,8 @@ def findings_markdown(doc: Mapping[str, Any]) -> str:
     lines.append(
         f"- Coverage: {coverage['applicable_entries']} applicable entries, "
         f"{coverage['evaluated_entries']} evaluated, {coverage['fired_entries']} fired, "
-        f"{coverage['manual_entries']} manual, {coverage['skipped_entries']} skipped"
+        f"{coverage['manual_entries']} manual, {coverage['skipped_entries']} skipped, "
+        f"{len(coverage.get('not_applicable') or [])} not applicable"
     )
     findings = doc["findings"]
     lines += ["", f"## Findings ({len(findings)})", ""]
@@ -67,6 +68,11 @@ def findings_markdown(doc: Mapping[str, Any]) -> str:
             lines.append(
                 f"- `{item['kb_id']}` {_object(item['object'])} {item.get('field') or ''}: {item['reason']}"
             )
+    not_applicable = coverage.get("not_applicable") or []
+    if not_applicable:
+        lines += ["", f"## Not applicable ({len(not_applicable)})", ""]
+        for item in not_applicable:
+            lines.append(f"- `{item['kb_id']}`: {item['reason']}")
     if doc["skipped_kinds"]:
         lines += ["", "## Skipped check kinds (no evaluator)", ""]
         for kind, ids in doc["skipped_kinds"].items():

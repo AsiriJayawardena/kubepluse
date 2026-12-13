@@ -1,0 +1,15 @@
+- format: kubepulse-nodefacts/v1
+  node: cp-1
+  source: fixture
+  collected_at: '2026-12-13T00:00:00Z'
+  kubelet:
+    version: v1.28.0
+    flags:
+    - --node-ip=172.18.0.2
+  static_pods:
+  - component: kube-apiserver
+    image: registry.k8s.io/kube-apiserver:v1.28.0
+    flags:
+    - --advertise-address=172.18.0.2
+    - --secure-port=6443
+    - --cloud-provider=external

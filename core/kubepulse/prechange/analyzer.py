@@ -11,7 +11,9 @@ target_version, kb_version, findings[], errors[], skipped_kinds, coverage}`:
   entries built in code, never silent;
 - `coverage`: applicable, evaluated, fired, manual and skipped entry counts, plus `not_evaluated`:
   objects a check saw but does not evaluate by design (a webhook reached by `clientConfig.url`),
-  as `[{kb_id, object, field, reason}]`.
+  as `[{kb_id, object, field, reason}]`, and `not_applicable`: `[{kb_id, reason}]` for entries whose
+  version trigger holds but whose `applies.when_detected` / `unless_detected` condition does not
+  (data-formats §3.2). Those are not counted in `applicable_entries` and never produce findings or errors.
 
 Readiness entries (`applies.trigger: any_upgrade`) are applicable only with `include_readiness`;
 without it they are neither evaluated nor counted as skipped.
@@ -31,6 +33,7 @@ from kubepulse.graph.model import GraphError
 from kubepulse.kb.loader import select_entries
 from kubepulse.kb.model import KBEntry
 from kubepulse.kb.versions import VersionError, format_minor, parse_minor
+from kubepulse.prechange.addons import ComponentParamsError, not_applicable_reason, parse_applicability
 from kubepulse.prechange.checks import CHECKS, COVERAGE_ONLY_KINDS
 from kubepulse.prechange.context import AnalysisContext, HelmRelease
 from kubepulse.prechange.findings import FINDING_FORMAT, Finding, NotEvaluated
@@ -58,6 +61,7 @@ class AnalysisResult:
     manual: list[str] = field(default_factory=list)
     skipped: dict[str, list[str]] = field(default_factory=dict)
     not_evaluated: list[tuple[str, NotEvaluated]] = field(default_factory=list)
+    not_applicable: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def max_severity(self) -> str | None:
@@ -77,6 +81,9 @@ class AnalysisResult:
             "fired": self.fired,
             "manual": sorted(self.manual),
             "not_evaluated": [item.to_dict(kb_id) for kb_id, item in self.not_evaluated],
+            "not_applicable": [
+                {"kb_id": kb_id, "reason": reason} for kb_id, reason in sorted(self.not_applicable)
+            ],
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -173,6 +180,14 @@ def analyze(
     for entry in sorted(
         select_entries(entries, cur, tgt, include_readiness=include_readiness), key=lambda e: e.id
     ):
+        try:
+            when, unless = parse_applicability(entry.when_detected, entry.unless_detected)
+        except ComponentParamsError as exc:  # rejected by KB validation; only entries built in code get here
+            raise AnalysisInputError(f"{entry.id}: {exc}") from exc
+        reason = not_applicable_reason(when, unless, graph)
+        if reason is not None:
+            result.not_applicable.append((entry.id, reason))
+            continue
         result.applicable.append(entry.id)
         if entry.check_kind in COVERAGE_ONLY_KINDS:
             result.manual.append(entry.id)

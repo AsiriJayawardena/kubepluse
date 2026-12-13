@@ -1,0 +1,6 @@
+description: Node facts show --enable-admission-plugins=NodeRestriction,SecurityContextDeny in the kube-apiserver flags (a comma list; the second item is the removed plugin).
+current_version: '1.29'
+target_version: '1.30'
+server_version: v1.29.0
+node_versions:
+  cp-1: v1.29.0

@@ -1,4 +1,4 @@
-description: The same Deployment and CronJob mount a PersistentVolumeClaim instead of an inline volume.
+description: The same Deployment with an inline azureFile volume, but the Azure File CSI driver node DaemonSet (csi-azurefile-node) runs, so CSI migration serves the volume and the entry is not applicable (applies.unless_detected).
 current_version: '1.27'
 target_version: '1.28'
 server_version: v1.27.0

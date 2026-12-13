@@ -1,4 +1,4 @@
-description: Same PersistentVolume served by a CSI driver.
+description: The same in-tree cinder PersistentVolume, but the Cinder CSI node DaemonSet (csi-cinder-nodeplugin) runs, so CSI migration serves the volume and the entry is not applicable (applies.unless_detected).
 current_version: '1.25'
 target_version: '1.26'
 server_version: v1.25.0

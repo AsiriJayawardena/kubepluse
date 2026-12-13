@@ -9,6 +9,24 @@ spec:
   accessModes:
   - ReadWriteOnce
   persistentVolumeReclaimPolicy: Retain
-  csi:
-    driver: csi.example.com
-    volumeHandle: pg-data
+  cinder:
+    volumeID: 11111111-2222-3333-4444-555555555555
+    fsType: ext4
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: csi-cinder-nodeplugin
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: csi-cinder-nodeplugin
+  template:
+    metadata:
+      labels:
+        app: csi-cinder-nodeplugin
+    spec:
+      containers:
+      - name: cinder-csi-plugin
+        image: registry.k8s.io/provider-os/cinder-csi-plugin:v1.25.0

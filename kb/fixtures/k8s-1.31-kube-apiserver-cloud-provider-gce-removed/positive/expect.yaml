@@ -1,0 +1,9 @@
+findings:
+- kb_id: k8s-1.31-kube-apiserver-cloud-provider-gce-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: high
+  field: static_pods[kube-apiserver].flags
+  value: gce

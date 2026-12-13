@@ -1,25 +1,41 @@
 id: k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed
 title: kube-apiserver 1.30 removes the SecurityContextDeny admission plugin
 component: kube-apiserver
-change_type: behavior_changed
+change_type: flag_removed
 applies:
   version: '1.30'
   trigger: upgrade_crosses_version
 severity: high
 check:
-  kind: manual
-  params: {}
-message: Kubernetes {version} removes the SecurityContextDeny admission plugin. A kube-apiserver that enables it through --enable-admission-plugins no longer has it.
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --enable-admission-plugins
+    value_regex: ^SecurityContextDeny$
+message: The kube-apiserver on {node} enables the {value} admission plugin through --enable-admission-plugins. Kubernetes {version} removes the plugin.
 remediation_hint: Before upgrading, remove SecurityContextDeny from --enable-admission-plugins and enforce the same intent with Pod Security Admission (available since v1.25).
 sources:
 - url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.30.md
   kind: changelog
-  retrieved: '2026-12-12'
+  retrieved: '2026-12-13'
   quote: The deprecated `SecurityContextDeny` admission plugin, which has been deprecated since `v1.27`, has been removed.
 - url: https://kubernetes.io/blog/2024/04/17/kubernetes-v1-30-release/
   kind: blog
-  retrieved: '2026-12-12'
+  retrieved: '2026-12-13'
   quote: Removed the SecurityContextDeny admission plugin, deprecated since v1.27
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.29/content/en/docs/reference/access-authn-authz/admission-controllers.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: kube-apiserver --enable-admission-plugins=NamespaceLifecycle,LimitRanger ...
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.29/content/en/docs/reference/access-authn-authz/admission-controllers.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: If you choose to enable the `SecurityContextDeny` admission controller plugin, you must enable the `SecurityContextDeny` feature gate as well.
 review:
   status: draft
-notes: 'Deprecation section, PR #122612. Manual: the at-risk state is a value inside --enable-admission-plugins, and flag_removed matches flag names only (see inventory README open question 16). What happens to a kube-apiserver that still names the plugin (refusing to start is assumed) is not stated in the sources: UNVERIFIED; severity high rests on that, author to confirm.'
+fixtures:
+  positive: fixtures/k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed/positive
+  negative: fixtures/k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed/negative
+notes: |-
+  Deprecation section, PR #122612. Was a manual entry (slice 3b); now flag_removed with value_regex (data-formats 3.2, slice 3): the value of --enable-admission-plugins is a comma list, each item is tested, so --enable-admission-plugins=NodeRestriction,SecurityContextDeny matches and NodeRestriction alone does not. The changelog line names the plugin, not the flag; the flag name comes from the admission-controllers page of the release-1.29 docs (opened 2026-12-13), whose example is kube-apiserver --enable-admission-plugins=...; the same page says SecurityContextDeny is disabled by default and needs its feature gate as well, so a cluster that lists it has also enabled that gate (the gate is not checked).
+  Not covered: --admission-control (a deprecated alias, not mentioned by the sources opened) and an API server configured through a file. What happens to a kube-apiserver that still names the plugin (refusing to start is assumed) is not stated in the sources: UNVERIFIED; severity high rests on that, author to confirm.

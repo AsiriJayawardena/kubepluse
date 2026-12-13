@@ -1,0 +1,36 @@
+id: k8s-1.33-kube-apiserver-validatingadmissionpolicybinding-admissionregistration-v1alpha1-removed
+title: Kubernetes 1.33 removes admissionregistration.k8s.io/v1alpha1 ValidatingAdmissionPolicyBinding
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.33'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: api_removed
+  params:
+    group: admissionregistration.k8s.io
+    version: v1alpha1
+    kind: ValidatingAdmissionPolicyBinding
+    replacement: admissionregistration.k8s.io/v1
+message: '{object} is an admissionregistration.k8s.io/v1alpha1 ValidatingAdmissionPolicyBinding, a version Kubernetes {version} no longer supports.'
+remediation_hint: Re-create the binding with apiVersion admissionregistration.k8s.io/v1 (generally available) before upgrading, and update manifests, charts and clients that still send v1alpha1.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.33.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Removed support for `v1alpha1` version of `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` API kinds.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.32.0/staging/src/k8s.io/api/admissionregistration/v1alpha1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type ValidatingAdmissionPolicyBinding struct {
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.30.0/staging/src/k8s.io/api/admissionregistration/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type ValidatingAdmissionPolicyBinding struct {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.33-kube-apiserver-validatingadmissionpolicybinding-admissionregistration-v1alpha1-removed/positive
+  negative: fixtures/k8s-1.33-kube-apiserver-validatingadmissionpolicybinding-admissionregistration-v1alpha1-removed/negative
+notes: 'Sibling of k8s-1.33-kube-apiserver-validatingadmissionpolicy-admissionregistration-v1alpha1-removed (same note, PR #129207, Other (Cleanup or Flake) section; same caveats). Pluto agrees (removed-in v1.33.0).'

@@ -1,0 +1,25 @@
+id: k8s-1.36-kubeadm-flex-volume-integration-removed
+title: kubeadm 1.36 removes its integrated support for flex-volumes in the controller manager
+component: kubeadm
+change_type: behavior_changed
+applies:
+  version: '1.36'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: manual
+  params: {}
+message: kubeadm {version} no longer mounts the flex-volume plugin directory into the kube-controller-manager static Pod, even when --flex-volume-plugin-dir is passed. A kubeadm cluster that still uses flex-volumes must supply that mount itself before upgrading.
+remediation_hint: Move off flex-volumes (SIG Storage has advised this since 1.22). To keep them, run a kube-controller-manager image that is not distroless, pass --flex-volume-plugin-dir, and mount /usr/libexec/kubernetes/kubelet-plugins/volume/exec in the static Pod through kubeadm extraVolumes before upgrading to 1.36.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.36.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: 'ACTION REQUIRED: Removed the integrated support for flex-volumes in kubeadm.'
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.36.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Previously, `kubeadm` automatically did the mounting if the user passed the flag.
+review:
+  status: draft
+notes: 'API Change section, PR #136423. Manual: the at-risk state is a kubeadm-managed control plane that uses flex-volume PersistentVolumes or pod volumes together with the kube-controller-manager flag --flex-volume-plugin-dir. The flag is not removed (flag_removed does not fit), the flexVolume API fields are not removed, and no check kind reads a flag that must stay present. A possible check would read PersistentVolume spec.flexVolume plus the static-pod flags; not invented here. The word "distroless" and the directory path come from the note; the sentence that flex-volume mounting is lost is the note''s own ("Removed the integrated support").'

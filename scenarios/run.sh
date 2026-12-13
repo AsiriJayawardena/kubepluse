@@ -233,11 +233,11 @@ node_image_id="$(kp_py "$KP_JSON_PY" get "$testbed_json" node_image_id "" 2>/dev
 write_manifest "$RUN_DIR/manifest.json" \
   "scenario=$SCENARIO_ID" "slug=$SLUG" "mode=$MODE" "run_id=$RUN_ID" "seed:=${SEED:-null}" \
   "fresh_cluster:=$FRESH" "node_image_id=$node_image_id" "testbed:=$testbed_doc" \
-  "images.probe=${PROBE_IMAGE:-}" "images.node=$KIND_IMAGE" \
+  "images.probe=${PROBE_IMAGE:-}" "images.extra=${EXTRA_IMAGES:-}" "images.node=$KIND_IMAGE" \
   "scenario_yaml_sha256=$(kp_sha256 "$SCN_DIR/scenario.yaml")" \
   "settings.target_version=$TARGET_VERSION" "settings.impact_timeout_s:=$IMPACT_TIMEOUT_S" \
   "settings.poll_interval_s:=$POLL_INTERVAL_S" "settings.post_impact_observe_s:=$POST_IMPACT_OBSERVE_S" \
-  "settings.expect_impact:=$EXPECT_IMPACT" "settings.healthy_min=${HEALTHY_MIN:-}" "settings.impacted_below=${IMPACTED_BELOW:-}" \
+  "settings.analyze_args=${ANALYZE_ARGS:-}" "settings.expect_impact:=$EXPECT_IMPACT" "settings.healthy_min=${HEALTHY_MIN:-}" "settings.impacted_below=${IMPACTED_BELOW:-}" \
   "flags.with_kubepulse:=$WITH_KP" "flags.baselines:=$BASELINES" "flags.keep_cluster:=$KEEP" ||
   add_error manifest_failed
 
@@ -297,7 +297,9 @@ elif [ "$SNAPSHOT_OK" != true ]; then
   PRECHANGE='{"status":"analyze_failed","reason":"no_snapshot"}'
 elif cli="$(find_cli)"; then
   emit_event "$EVENTS" analyze_start "cli=$cli" "target=$TARGET_VERSION"
-  run_cli analyze --snapshot "$RUN_DIR/snapshot-pre" --target "$TARGET_VERSION" --format json \
+  # ANALYZE_ARGS (scenario.env) adds per-scenario flags, e.g. --include-readiness.
+  # shellcheck disable=SC2086 # ANALYZE_ARGS is a list of flags without spaces inside a flag
+  run_cli analyze --snapshot "$RUN_DIR/snapshot-pre" --target "$TARGET_VERSION" --format json ${ANALYZE_ARGS:-} \
     >"$RUN_DIR/findings.json.tmp" 2>"$RUN_DIR/logs/analyze.log"
   arc=$?
   # analyze exits 0 (nothing high or above) or 3 (a high or critical finding); both are successful runs.
@@ -306,7 +308,11 @@ elif cli="$(find_cli)"; then
     mv -f "$RUN_DIR/findings.json.tmp" "$RUN_DIR/findings.json"
     nfind="$(kp_py "$KP_JSON_PY" get "$RUN_DIR/findings.json" findings | kp_py -c 'import json,sys; print(len(json.load(sys.stdin)))' | tr -d '\r')"
     emit_event "$EVENTS" analyze_done "findings:=${nfind:-null}"
-    PRECHANGE="$("$KP_PY" "$SCENARIO_TOOL" match-findings "$RUN_DIR/findings.json" "$SCN_DIR/scenario.yaml" | tr -d '\r')" ||
+    # control runs: no high-or-above finding besides those in control.expected_findings
+    MATCH_FLAG=""
+    [ "$MODE" = control ] && MATCH_FLAG="--control"
+    # shellcheck disable=SC2086 # MATCH_FLAG is empty or one flag
+    PRECHANGE="$("$KP_PY" "$SCENARIO_TOOL" match-findings "$RUN_DIR/findings.json" "$SCN_DIR/scenario.yaml" $MATCH_FLAG | tr -d '\r')" ||
       PRECHANGE='{"status":"match_error"}'
     log "pre-change ground truth: $PRECHANGE"
   else

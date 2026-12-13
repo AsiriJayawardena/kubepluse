@@ -1,0 +1,36 @@
+id: k8s-1.29-kube-apiserver-cloud-provider-in-tree-value-disabled
+title: kube-apiserver 1.29 recognises only --cloud-provider=external by default
+component: kube-apiserver
+change_type: flag_removed
+applies:
+  version: '1.29'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --cloud-provider
+    value_regex: ^(?!external$).+$
+message: The kube-apiserver on {node} runs with --cloud-provider={value}. Kubernetes {version} switches the in-tree cloud providers off by default, so the only recognised value is "external" unless the DisableCloudProviders gate is set back to false.
+remediation_hint: Run the cloud provider's external cloud controller manager and set --cloud-provider=external on kube-apiserver (and on kube-controller-manager and the kubelets) before upgrading. To keep the in-tree provider for now, set the feature gates DisableCloudProviders=false and DisableKubeletCloudCredentialProviders=false on every component that sets --cloud-provider.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.29.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: In-tree cloud providers are now switched off by default. Please use `DisableCloudProviders` and `DisableKubeletCloudCredentialProvider` feature flags if you still need this functionality.
+- url: https://kubernetes.io/blog/2023/12/14/cloud-provider-integration-changes/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: When these feature gates are true (the default), the only recognized value for the --cloud-provider command line argument is external.
+- url: https://kubernetes.io/blog/2023/12/14/cloud-provider-integration-changes/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: To do this you will need to enable the --cloud-provider=external command line flag for the kube-apiserver, kube-controller-manager, and kubelet components.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.29-kube-apiserver-cloud-provider-in-tree-value-disabled/positive
+  negative: fixtures/k8s-1.29-kube-apiserver-cloud-provider-in-tree-value-disabled/negative
+notes: |-
+  Sibling of k8s-1.29-kubelet-cloud-provider-in-tree-value-disabled; see its notes (value_regex semantics, the DisableCloudProviders=false false positive, what is not covered, the UNVERIFIED severity). Flags come from NodeFacts static_pods[kube-apiserver].flags. The same flag is also matched, on any value, by k8s-1.29-kube-apiserver-cloud-provider-flag-deprecated, so a non-external value yields two findings.

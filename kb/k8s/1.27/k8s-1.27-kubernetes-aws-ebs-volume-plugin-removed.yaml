@@ -5,6 +5,9 @@ change_type: field_removed
 applies:
   version: '1.27'
   trigger: upgrade_crosses_version
+  unless_detected:
+    kind: DaemonSet
+    name: ebs-csi-node
 severity: high
 check:
   kind: field_removed
@@ -24,9 +27,25 @@ sources:
   kind: source-code
   retrieved: '2026-12-12'
   quote: AWSElasticBlockStore *AWSElasticBlockStoreVolumeSource `json:"awsElasticBlockStore,omitempty" protobuf:"bytes,2,opt,name=awsElasticBlockStore"`
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.26/content/en/docs/concepts/storage/volumes.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: The `CSIMigration` feature for `awsElasticBlockStore`, when enabled, redirects all plugin operations from the existing in-tree plugin to the `ebs.csi.aws.com` Container Storage Interface (CSI) driver.
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.26/content/en/docs/concepts/storage/volumes.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: As a result, operators do not have to make any configuration changes to existing Storage Classes, PersistentVolumes or PersistentVolumeClaims (referring to in-tree plugins) when transitioning to a CSI driver that supersedes an in-tree plugin.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: '`CSIMigrationAWS` upgraded to GA and locked to true.'
+- url: https://raw.githubusercontent.com/kubernetes-sigs/aws-ebs-csi-driver/master/charts/aws-ebs-csi-driver/templates/node.yaml
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: '"NodeName" "ebs-csi-node"'
 review:
   status: draft
 fixtures:
   positive: fixtures/k8s-1.27-kubernetes-aws-ebs-volume-plugin-removed/positive
   negative: fixtures/k8s-1.27-kubernetes-aws-ebs-volume-plugin-removed/negative
-notes: 'Urgent Upgrade Note, PR #115838. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.27-kubernetes-aws-ebs-inline-volume-removed (path_mode: pod_spec). The cloud-provider half of the same note (--cloud-provider=aws) is a flag value and is not checkable; see the inventory row. The API field still exists in core/v1 at v1.27.0, so the field is ignored rather than rejected. CHANGELOG-1.25 records CSIMigrationAWS as GA and locked (inventory 1.25 row), so existing in-tree EBS objects may keep working through CSI migration once the EBS CSI driver is installed; the 1.27 note does not say so and does not name the object-level impact: UNVERIFIED, author to confirm severity. The check fires whether or not the aws-ebs-csi-driver is installed (see addon-aws-ebs-csi-driver in a later slice).'
+notes: 'Urgent Upgrade Note, PR #115838. Covers PersistentVolumes only; inline pod volumes are covered by the sibling entry k8s-1.27-kubernetes-aws-ebs-inline-volume-removed (path_mode: pod_spec). The cloud-provider half of the same note (--cloud-provider=aws) is a flag value and is not checkable; see the inventory row. The API field still exists in core/v1 at v1.27.0, so the field is ignored rather than rejected. CHANGELOG-1.25 records CSIMigrationAWS as GA and locked (inventory 1.25 row), so existing in-tree EBS objects may keep working through CSI migration once the EBS CSI driver is installed; the 1.27 note does not say so and does not name the object-level impact: UNVERIFIED, author to confirm severity. CSI migration (slice 3 retrofit): applies.unless_detected holds DaemonSet ebs-csi-node, the node DaemonSet that the aws-ebs-csi-driver Helm chart creates (charts/aws-ebs-csi-driver/templates/node.yaml and _node.tpl on master, opened 2026-12-13). The release-1.26 docs say CSIMigration redirects all plugin operations to ebs.csi.aws.com once the driver is installed, and that existing PersistentVolumes need no change; CHANGELOG-1.25 locks CSIMigrationAWS on. So with the driver present the 1.27 removal of the in-tree code does no harm to existing volumes, and the entry is not applicable. The condition is a proxy: it tests for the node DaemonSet, not for the controller Deployment or a working driver, and a driver installed under another DaemonSet name is not detected (the entry then fires, a false positive in the safe direction). The name is read from master, not from a tag contemporary with the 1.27 upgrade: UNVERIFIED for older driver releases. Without the driver the severity high stands.'

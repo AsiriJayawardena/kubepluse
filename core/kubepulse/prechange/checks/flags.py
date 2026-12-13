@@ -1,6 +1,9 @@
 """`flag_removed`: a component runs with a flag the target version removes (data-formats §3.2).
 
 Flags match on the **name**: `--flag` and `--flag=value` both count; `--flagged` and `--other=--flag` do not.
+`flags[]` lists a family: each listed flag that occurs is its own finding (`evidence.flag`, and the flag
+is part of the finding id). `value_regex` restricts matches to flags whose value matches; the rules are
+in `kubepulse.prechange.flagmatch`.
 
 Where the flags come from, and what the finding names:
 
@@ -35,35 +38,36 @@ from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.checks.nodes import NodeSubject, missing_facts, node_subjects
 from kubepulse.prechange.context import AnalysisContext
 from kubepulse.prechange.findings import CheckResult, Finding
+from kubepulse.prechange.flagmatch import FlagMatch, FlagParamsError, FlagSpec, find_flag
 
 CONFIDENCE = 0.95
 KUBE_PROXY_DAEMONSET = "apps/DaemonSet/kube-system/kube-proxy"
 _KUBE_PROXY_SPEC = "spec.template.spec"
 
 
-def matching_flags(flags: Iterable[str], flag: str) -> list[str]:
-    """The items of `flags` that are `flag` or `flag=value`."""
-    return [item for item in flags if item == flag or item.startswith(flag + "=")]
-
-
 def _finding(
     entry: KBEntry,
+    spec: FlagSpec,
     ref: ObjectRef,
     field: str,
-    matched: Sequence[str],
+    match: FlagMatch,
     *,
     node: str | None,
     source: str,
 ) -> Finding:
-    params = entry.params
+    matched = match.matched
     evidence: dict[str, object] = {
-        "component": params["component"],
-        "flag": params["flag"],
+        "component": spec.component,
+        "flag": match.flag,
         "matched": list(matched),
         "source": source,
-        "detail": f"{params['component']} runs with {', '.join(matched)}",
+        "detail": f"{spec.component} runs with {', '.join(matched)}",
     }
+    # `{value}` is the matching list item when `value_regex` selected one, else the flag as written.
     values: dict[str, object] = {"value": matched[0]}
+    if match.value is not None:
+        evidence["value"] = match.value
+        values["value"] = match.value
     if node is not None:
         evidence["node"] = node
         values["node"] = node
@@ -75,28 +79,40 @@ def _finding(
         confidence=CONFIDENCE,
         evidence=evidence,
         message_values=values,
+        variant=match.flag if spec.family else None,
     )
 
 
-def _kubelet(entry: KBEntry, subjects: Iterable[NodeSubject], result: CheckResult) -> None:
-    flag = str(entry.params["flag"])
+def _matches(spec: FlagSpec, items: Sequence[str], *, split_args: bool = False) -> list[FlagMatch]:
+    """One match per listed flag that occurs in `items`, in the order the entry lists them."""
+    found = (find_flag(items, flag, spec.value_regex, split_args=split_args) for flag in spec.flags)
+    return [m for m in found if m is not None]
+
+
+def _kubelet(entry: KBEntry, spec: FlagSpec, subjects: Iterable[NodeSubject], result: CheckResult) -> None:
     for subject in subjects:
         if subject.facts is None:
             result.errors.append(missing_facts(subject, "kubelet.flags", "no NodeFacts record"))
         elif subject.facts.kubelet.flags is None:
             result.errors.append(missing_facts(subject, "kubelet.flags", "kubelet flags were not collected"))
         else:
-            matched = matching_flags(subject.facts.kubelet.flags, flag)
-            if matched:
+            for match in _matches(spec, subject.facts.kubelet.flags):
                 result.findings.append(
                     _finding(
-                        entry, subject.ref, "kubelet.flags", matched, node=subject.name, source="node_facts"
+                        entry,
+                        spec,
+                        subject.ref,
+                        "kubelet.flags",
+                        match,
+                        node=subject.name,
+                        source="node_facts",
                     )
                 )
 
 
 def _static_pod(
     entry: KBEntry,
+    spec: FlagSpec,
     ctx: AnalysisContext,
     subjects: Iterable[NodeSubject],
     result: CheckResult,
@@ -105,7 +121,7 @@ def _static_pod(
 ) -> None:
     """Static-pod flags from NodeFacts. `report_gaps=False` (kube-proxy, usually a DaemonSet) makes a node
     with no record or no `static_pods` list silent; a matching pod with `flags: null` is always an error."""
-    component, flag = str(entry.params["component"]), str(entry.params["flag"])
+    component = spec.component
     field = f"static_pods[{component}].flags"
     for subject in subjects:
         if subject.facts is None:
@@ -122,47 +138,60 @@ def _static_pod(
             if pod.flags is None:
                 result.errors.append(missing_facts(subject, field, f"{component} flags were not collected"))
                 continue
-            matched = matching_flags(pod.flags, flag)
-            if not matched:
-                continue
             mirror = ctx.graph.refs.get(f"/Pod/kube-system/{component}-{subject.name}")
-            result.findings.append(
-                _finding(entry, mirror or subject.ref, field, matched, node=subject.name, source="node_facts")
-            )
+            for match in _matches(spec, pod.flags):
+                result.findings.append(
+                    _finding(
+                        entry,
+                        spec,
+                        mirror or subject.ref,
+                        field,
+                        match,
+                        node=subject.name,
+                        source="node_facts",
+                    )
+                )
 
 
-def _kube_proxy(entry: KBEntry, ctx: AnalysisContext, result: CheckResult) -> None:
+def _kube_proxy(entry: KBEntry, spec: FlagSpec, ctx: AnalysisContext, result: CheckResult) -> None:
     graph = ctx.graph
     daemonset = graph.by_key.get(KUBE_PROXY_DAEMONSET)
     if daemonset is None:
         return
-    flag = str(entry.params["flag"])
-    spec = ((daemonset.get("spec") or {}).get("template") or {}).get("spec") or {}
-    for index, container in enumerate(spec.get("containers") or []):
+    pod_spec = ((daemonset.get("spec") or {}).get("template") or {}).get("spec") or {}
+    for index, container in enumerate(pod_spec.get("containers") or []):
         if not isinstance(container, dict):
             continue
         for key in ("command", "args"):
             items = container.get(key)
             if not isinstance(items, list):
                 continue
-            matched = matching_flags((i for i in items if isinstance(i, str)), flag)
-            if matched:
-                field = f"{_KUBE_PROXY_SPEC}.containers[{index}].{key}"
+            field = f"{_KUBE_PROXY_SPEC}.containers[{index}].{key}"
+            for match in _matches(spec, [i for i in items if isinstance(i, str)], split_args=True):
                 result.findings.append(
                     _finding(
-                        entry, graph.refs[KUBE_PROXY_DAEMONSET], field, matched, node=None, source="daemonset"
+                        entry,
+                        spec,
+                        graph.refs[KUBE_PROXY_DAEMONSET],
+                        field,
+                        match,
+                        node=None,
+                        source="daemonset",
                     )
                 )
 
 
 def check_flag_removed(entry: KBEntry, ctx: AnalysisContext) -> CheckResult:
     result = CheckResult()
-    component = str(entry.params["component"])
-    if component == "kube-proxy":
-        _kube_proxy(entry, ctx, result)
-        _static_pod(entry, ctx, node_subjects(ctx), result, report_gaps=False)
-    elif component == "kubelet":
-        _kubelet(entry, node_subjects(ctx), result)
+    try:
+        spec = FlagSpec.from_params(entry.params)
+    except FlagParamsError:
+        return result  # rejected by KB validation; never reached for a loaded entry
+    if spec.component == "kube-proxy":
+        _kube_proxy(entry, spec, ctx, result)
+        _static_pod(entry, spec, ctx, node_subjects(ctx), result, report_gaps=False)
+    elif spec.component == "kubelet":
+        _kubelet(entry, spec, node_subjects(ctx), result)
     else:
-        _static_pod(entry, ctx, node_subjects(ctx), result)
+        _static_pod(entry, spec, ctx, node_subjects(ctx), result)
     return result

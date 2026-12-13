@@ -1,0 +1,6 @@
+description: Same node without the flag; the other kubelet flags (including the CRI endpoint) must not be mistaken for it.
+current_version: '1.34'
+target_version: '1.35'
+server_version: v1.34.0
+node_versions:
+  worker-1: v1.34.0

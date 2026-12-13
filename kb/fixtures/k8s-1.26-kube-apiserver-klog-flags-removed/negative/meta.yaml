@@ -1,0 +1,6 @@
+description: Same node with only flags that 1.26 keeps (--v, --vmodule, --log-flush-frequency) and a similarly named flag (--logging-format); none is a removed klog flag.
+current_version: '1.25'
+target_version: '1.26'
+server_version: v1.25.0
+node_versions:
+  cp-1: v1.25.0

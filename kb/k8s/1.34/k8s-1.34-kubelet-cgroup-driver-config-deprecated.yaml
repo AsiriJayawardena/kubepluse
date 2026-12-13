@@ -1,0 +1,36 @@
+id: k8s-1.34-kubelet-cgroup-driver-config-deprecated
+title: kubelet 1.34 deprecates the cgroupDriver setting in the kubelet configuration file
+component: kubelet
+change_type: deprecation_warning
+applies:
+  version: '1.34'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: node_requirement
+  params:
+    source: node_facts
+    field: kubelet.config.cgroupDriver
+    parse: raw
+    at_risk_when:
+      operator: in
+      value:
+      - cgroupfs
+      - systemd
+message: The kubelet configuration on {node} sets cgroupDriver to {value}. Kubernetes {version} deprecates the setting in favour of automatic detection from the container runtime; removal is not before 1.36.
+remediation_hint: Make sure the container runtime reports its cgroup driver over CRI (upgrade or change the runtime if it cannot), then plan to remove cgroupDriver from the kubelet configuration before 1.36.
+sources:
+- url: https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: The cgroupDriver configuration setting in the kubelet configuration file is now deprecated.
+- url: https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: Both the configuration setting and command-line option will be removed in a future release, that removal will not happen before the v1.36 minor release.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.34-kubelet-cgroup-driver-config-deprecated/positive
+  negative: fixtures/k8s-1.34-kubelet-cgroup-driver-config-deprecated/negative
+notes: 'Blog only: the 1.34 release blog "Deprecations and removals" section (KEP-4033); the changelog has no matching line (searched for cgroupDriver and cgroup-driver in the 1.34.0 section; KubeletCgroupDriverFromCRI GA is a Feature line, PR #133157). Warning only. The command-line option --cgroup-driver was deprecated earlier per the same blog and is not covered by this entry. node_requirement with `in [cgroupfs, systemd]` is the narrowest way to say "the field is set": the predicate cannot test presence. The negative fixture sets cgroupDriver to the empty string, because a field absent from NodeFacts records missing_facts and fails a fixture; whether the agent reports the kubelet configuration file or the effective configuration (which always has a value) is not settled, and in the second case this entry would fire on every node: UNVERIFIED, author to check against docs/specs/agent-protocol.md.'

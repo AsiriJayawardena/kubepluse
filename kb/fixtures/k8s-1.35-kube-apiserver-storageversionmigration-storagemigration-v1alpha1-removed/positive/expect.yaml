@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.35-kube-apiserver-storageversionmigration-storagemigration-v1alpha1-removed
+  object:
+    apiVersion: storagemigration.k8s.io/v1alpha1
+    kind: StorageVersionMigration
+    name: widgets-migration
+  min_severity: medium

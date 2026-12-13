@@ -1,0 +1,17 @@
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: cp-1
+  labels:
+    kubernetes.io/hostname: cp-1
+    kubernetes.io/os: linux
+    node-role.kubernetes.io/control-plane: ''
+spec:
+  taints:
+  - key: node-role.kubernetes.io/control-plane
+    effect: NoSchedule
+status:
+  nodeInfo:
+    kubeletVersion: v1.31.0
+    containerRuntimeVersion: containerd://1.7.2

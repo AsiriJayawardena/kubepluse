@@ -1,0 +1,36 @@
+id: k8s-1.33-kube-apiserver-validatingadmissionpolicy-admissionregistration-v1alpha1-removed
+title: Kubernetes 1.33 removes admissionregistration.k8s.io/v1alpha1 ValidatingAdmissionPolicy
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.33'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: api_removed
+  params:
+    group: admissionregistration.k8s.io
+    version: v1alpha1
+    kind: ValidatingAdmissionPolicy
+    replacement: admissionregistration.k8s.io/v1
+message: '{object} is an admissionregistration.k8s.io/v1alpha1 ValidatingAdmissionPolicy, a version Kubernetes {version} no longer supports.'
+remediation_hint: Re-create the policy with apiVersion admissionregistration.k8s.io/v1 (generally available) before upgrading, and update manifests, charts and clients that still send v1alpha1.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.33.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Removed support for `v1alpha1` version of `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` API kinds.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.32.0/staging/src/k8s.io/api/admissionregistration/v1alpha1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type ValidatingAdmissionPolicy struct {
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.30.0/staging/src/k8s.io/api/admissionregistration/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type ValidatingAdmissionPolicy struct {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.33-kube-apiserver-validatingadmissionpolicy-admissionregistration-v1alpha1-removed/positive
+  negative: fixtures/k8s-1.33-kube-apiserver-validatingadmissionpolicy-admissionregistration-v1alpha1-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #129207. One entry per kind (the Binding has its own entry). Alpha API, so severity low. The note does not state what happens to existing v1alpha1 objects; the apiserver stops serving them. The replacement version v1 is shown by the v1 types.go at v1.30.0 (GA in 1.30 per CHANGELOG-1.30, PR #123405); the note names none. Pluto agrees (removed-in v1.33.0, replacement v1). Fixtures use the object''s own apiVersion, as for the 1.27 alpha entries; the minimal bodies were not validated against the alpha schema.'

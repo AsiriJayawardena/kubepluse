@@ -1,0 +1,40 @@
+id: k8s-1.37-kube-apiserver-workload-scheduling-v1alpha2-removed
+title: Kubernetes 1.37 drops scheduling.k8s.io/v1alpha2 Workload, promoted to v1beta1
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.37'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: scheduling.k8s.io
+    version: v1alpha2
+    kind: Workload
+    replacement: scheduling.k8s.io/v1beta1
+message: '{object} is a scheduling.k8s.io/v1alpha2 Workload. Kubernetes {version} drops the v1alpha2 version entirely, and the release note says all v1alpha2 objects must be removed from the kube-apiserver before upgrading from 1.36.'
+remediation_hint: Delete every scheduling.k8s.io/v1alpha2 Workload (and PodGroup) before upgrading from 1.36, then recreate what you still need through scheduling.k8s.io/v1beta1.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.37.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Promoted the core Workload-Aware Scheduling (WAS) API types Workload and PodGroup to `scheduling.k8s.io/v1beta1`. Remove all `v1alpha2` objects from the `kube-apiserver` before upgrading from `v1.36` to `v1.37`.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.37.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Promoted the `scheduling.k8s.io` API group from `v1alpha2` to `v1alpha3` and dropped `v1alpha2` entirely.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.36.0/staging/src/k8s.io/api/scheduling/v1alpha2/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type Workload struct {
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.0/pkg/registry/scheduling/rest/storage_scheduling.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: if resource := "workloads"; apiResourceConfigSource.ResourceEnabled(schedulingapiv1beta1.SchemeGroupVersion.WithResource(resource)) {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.37-kube-apiserver-workload-scheduling-v1alpha2-removed/positive
+  negative: fixtures/k8s-1.37-kube-apiserver-workload-scheduling-v1alpha2-removed/negative
+notes: 'Urgent Upgrade Notes, PR #138572 ("ACTION REQUIRED", also converts the DisruptionMode enum field to a struct and promotes the group to v1alpha3), and API Change section, PR #140184 (Workload and PodGroup to v1beta1). Alpha API; the notes name the group and version, and the kinds come from the 1.37 line and types.go at v1.36.0 (Workload and PodGroup). One entry per kind: see k8s-1.37-kube-apiserver-podgroup-scheduling-v1alpha2-removed. Replacement: the two lines disagree on whether the new version is v1alpha3 (new types such as CompositePodGroup) or v1beta1 (Workload and PodGroup); source at v1.37.0 (pkg/registry/scheduling/rest/storage_scheduling.go, opened) registers v1beta1 and v1alpha3 and no v1alpha2, with workloads and podgroups under both, so v1beta1 is used as the replacement. Severity medium because the note is marked ACTION REQUIRED; the failure mode is not stated. The v1beta1 negative body reuses the v1alpha2 field names and was not validated against the v1beta1 schema (PR #140080 changes PodGroup references). Pluto does not track this API.'

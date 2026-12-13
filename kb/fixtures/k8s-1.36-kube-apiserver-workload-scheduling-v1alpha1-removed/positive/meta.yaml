@@ -1,0 +1,4 @@
+description: A Workload served at scheduling.k8s.io/v1alpha1.
+current_version: '1.35'
+target_version: '1.36'
+server_version: v1.35.0

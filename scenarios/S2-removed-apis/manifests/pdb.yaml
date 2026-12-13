@@ -1,0 +1,15 @@
+# S2: PodDisruptionBudget at policy/v1beta1, removed in Kubernetes 1.25
+# (Deprecated API Migration Guide, "PodDisruptionBudget" under v1.25). No pod matches the
+# selector, so the budget blocks nothing.
+apiVersion: policy/v1beta1
+kind: PodDisruptionBudget
+metadata:
+  name: s2-web
+  namespace: s2
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s2-web

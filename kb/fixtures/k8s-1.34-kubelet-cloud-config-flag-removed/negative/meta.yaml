@@ -1,0 +1,6 @@
+description: Same node without --cloud-config; the remaining kubelet flags (including --cloud-provider=external) must not be mistaken for it.
+current_version: '1.33'
+target_version: '1.34'
+server_version: v1.33.0
+node_versions:
+  worker-1: v1.33.0

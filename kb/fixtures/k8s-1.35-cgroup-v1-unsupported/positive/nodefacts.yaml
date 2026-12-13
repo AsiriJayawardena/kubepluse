@@ -1,0 +1,7 @@
+- format: kubepulse-nodefacts/v1
+  node: worker-1
+  source: fixture
+  collected_at: '2026-12-13T00:00:00Z'
+  cgroup:
+    fs_type: tmpfs
+    version: v1

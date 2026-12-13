@@ -6,6 +6,8 @@ Each fixture is analyzed against its own entry only, at the fixture's `current_v
 - negative: the entry must produce no finding;
 - analyzer errors (for example `unparsed_selector`) fail the fixture: fixtures must be clean;
 - readiness (`any_upgrade`) entries are always evaluated;
+- `applies.when_detected` / `unless_detected` are honoured: a positive fixture must satisfy them (it fails
+  with the reason otherwise), and a negative one may differ from the positive by failing them;
 - an entry whose kind has no evaluator fails (a guard: every schema kind has one).
 """
 
@@ -73,6 +75,10 @@ def run_fixture(entry: KBEntry, fixture: Fixture, *, rel_path: str | None = None
     except (AnalysisInputError, VersionError) as exc:
         return _fail(out, str(exc))
     document = result.to_dict()
+    if fixture.polarity == "positive":
+        for kb_id, reason in result.not_applicable:
+            if kb_id == entry.id:
+                return _fail(out, f"the fixture does not satisfy the entry's applicability: {reason}")
     out.findings = [f for f in document["findings"] if f["kb_id"] == entry.id]
     for error in document["errors"]:
         out.problems.append(f"analyzer error {error['error']} on {error['object']}: {error['detail']}")

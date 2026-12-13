@@ -1,0 +1,10 @@
+---
+apiVersion: scheduling.k8s.io/v1beta1
+kind: PodGroup
+metadata:
+  name: training-job-workers
+  namespace: ml
+spec:
+  schedulingPolicy:
+    gang:
+      minCount: 4

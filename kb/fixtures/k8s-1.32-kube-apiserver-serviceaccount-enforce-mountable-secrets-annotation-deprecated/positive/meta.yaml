@@ -1,0 +1,4 @@
+description: A ServiceAccount with the kubernetes.io/enforce-mountable-secrets annotation.
+current_version: '1.31'
+target_version: '1.32'
+server_version: v1.31.0

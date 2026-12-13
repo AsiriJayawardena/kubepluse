@@ -1,0 +1,30 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sleep
+        - infinity
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        portworxVolume:
+          volumeID: px-data
+          fsType: ext4

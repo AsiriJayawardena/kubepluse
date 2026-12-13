@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.36-kubernetes-portworx-volume-plugin-removed
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: px-data
+  field: spec.portworxVolume
+  min_severity: medium

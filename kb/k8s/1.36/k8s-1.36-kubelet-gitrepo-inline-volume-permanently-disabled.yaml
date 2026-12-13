@@ -1,0 +1,43 @@
+id: k8s-1.36-kubelet-gitrepo-inline-volume-permanently-disabled
+title: Kubernetes 1.36 permanently disables the in-tree gitRepo volume plugin
+component: kubelet
+change_type: field_removed
+applies:
+  version: '1.36'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - Pod
+    - Deployment
+    - StatefulSet
+    - DaemonSet
+    - ReplicaSet
+    - Job
+    - CronJob
+    path: volumes[].gitRepo
+    path_mode: pod_spec
+    replacement: an init container or git-sync sidecar that clones into an emptyDir volume
+message: '{object} has an inline gitRepo volume (volumes[].gitRepo) in its pod spec. Kubernetes {version} permanently disables the gitRepo volume plugin and gives no way to turn it back on.'
+remediation_hint: Replace the gitRepo volume with an init container or a git-sync style sidecar that clones into an emptyDir volume before upgrading. The kubelet feature gate that could re-enable the plugin in 1.33 to 1.35 no longer helps in 1.36.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.36.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: Disabled `git-repo` volume plugin by default, with no option to turn it back on.
+- url: https://kubernetes.io/blog/2026/04/22/kubernetes-v1-36-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: permanently disabled and cannot be turned back on.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.36.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: GitRepo *GitRepoVolumeSource `json:"gitRepo,omitempty" protobuf:"bytes,5,opt,name=gitRepo"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.36-kubelet-gitrepo-inline-volume-permanently-disabled/positive
+  negative: fixtures/k8s-1.36-kubelet-gitrepo-inline-volume-permanently-disabled/negative
+notes: 'Deprecation section, PR #136400; the 1.36 sneak-peek and release blogs list it as the removal of the gitRepo volume driver (KEP-5040). Follows k8s-1.33-kubelet-gitrepo-inline-volume-disabled, which covered the 1.33 default-off step; a cluster that crossed 1.33 with the GitRepoVolumeDriver gate turned back on is the case this entry adds. The field still exists in core/v1 at v1.36.0 (types.go quote), so the API server keeps admitting the object; the changelog line sits under Deprecation although its wording is a disablement. The consequence for a pod that still has the volume (the kubelet will not run it) is carried over from the 1.33 blog and is not restated by the 1.36 sources: UNVERIFIED for 1.36. The 1.36 changelog line says "disabled by default", the blog says "permanently disabled": the entry follows the stronger blog wording together with the changelog phrase "no option to turn it back on". Expectations carry no field (format of a [] path in a finding is not specified).'

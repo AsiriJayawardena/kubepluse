@@ -5,6 +5,9 @@ change_type: field_removed
 applies:
   version: '1.26'
   trigger: upgrade_crosses_version
+  unless_detected:
+    kind: DaemonSet
+    name: csi-cinder-nodeplugin
 severity: high
 check:
   kind: field_removed
@@ -39,9 +42,25 @@ sources:
   kind: source-code
   retrieved: '2026-12-12'
   quote: Cinder *CinderVolumeSource `json:"cinder,omitempty" protobuf:"bytes,13,opt,name=cinder"`
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.26/content/en/docs/concepts/storage/volumes.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: The `CSIMigration` feature for Cinder is enabled by default since Kubernetes 1.21. It redirects all plugin operations from the existing in-tree plugin to the `cinder.csi.openstack.org` Container Storage Interface (CSI) Driver.
+- url: https://raw.githubusercontent.com/kubernetes/website/release-1.26/content/en/docs/concepts/storage/volumes.md
+  kind: docs
+  retrieved: '2026-12-13'
+  quote: As a result, operators do not have to make any configuration changes to existing Storage Classes, PersistentVolumes or PersistentVolumeClaims (referring to in-tree plugins) when transitioning to a CSI driver that supersedes an in-tree plugin.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: OpenStack Cinder CSI migration is now GA and switched on by default, Cinder CSI driver must be installed on clusters on OpenStack for Cinder volumes to work (has been since v1.21).
+- url: https://raw.githubusercontent.com/kubernetes/cloud-provider-openstack/master/manifests/cinder-csi-plugin/cinder-csi-nodeplugin.yaml
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: 'name: csi-cinder-nodeplugin namespace: kube-system'
 review:
   status: draft
 fixtures:
   positive: fixtures/k8s-1.26-kubernetes-cinder-inline-volume-removed/positive
   negative: fixtures/k8s-1.26-kubernetes-cinder-inline-volume-removed/negative
-notes: 'Urgent Upgrade Note, PR #67782. Sibling of k8s-1.26-kubernetes-cinder-volume-plugin-removed, which covers the PersistentVolume field. This entry covers the inline volume source in a pod spec for every workload kind through path_mode: pod_spec (data-formats 3.2); expectations carry no field, because the format of a [] path in a finding is not specified. The cloud-provider half of the same note (kubelet, kube-apiserver and kube-controller-manager --cloud-provider=openstack) is a flag value and is not checkable; see the inventory row. The API field still exists in core/v1 at v1.26.0, so the field is ignored rather than rejected; whether volumes keep working through CSI migration is not stated by the note (author to confirm).'
+notes: 'Urgent Upgrade Note, PR #67782. Sibling of k8s-1.26-kubernetes-cinder-volume-plugin-removed, which covers the PersistentVolume field. This entry covers the inline volume source in a pod spec for every workload kind through path_mode: pod_spec (data-formats 3.2); expectations carry no field, because the format of a [] path in a finding is not specified. The cloud-provider half of the same note (kubelet, kube-apiserver and kube-controller-manager --cloud-provider=openstack) is a flag value and is not checkable; see the inventory row. The API field still exists in core/v1 at v1.26.0, so the field is ignored rather than rejected; the 1.26 note does not say whether volumes keep working. CSI migration (slice 3 retrofit): applies.unless_detected holds DaemonSet csi-cinder-nodeplugin; see the sibling k8s-1.26-kubernetes-cinder-volume-plugin-removed for the sources and the proxy limits. Without the driver the severity high stands.'

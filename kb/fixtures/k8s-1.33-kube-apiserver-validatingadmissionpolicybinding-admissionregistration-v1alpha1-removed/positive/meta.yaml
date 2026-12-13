@@ -1,0 +1,4 @@
+description: A ValidatingAdmissionPolicyBinding served at admissionregistration.k8s.io/v1alpha1.
+current_version: '1.32'
+target_version: '1.33'
+server_version: v1.32.0

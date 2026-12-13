@@ -16,9 +16,14 @@ FINDING_FORMAT: Final = "kubepulse-finding/v1"
 PHASE: Final = "pre-change"
 
 
-def finding_id(kb_id: str, object_key: str, field: str | None) -> str:
-    """`f_` + first 16 hex characters of sha256(kb_id + object key + field): stable across runs."""
-    digest = hashlib.sha256((kb_id + object_key + (field or "")).encode("utf-8")).hexdigest()
+def finding_id(kb_id: str, object_key: str, field: str | None, variant: str | None = None) -> str:
+    """`f_` + first 16 hex characters of sha256(kb_id + object key + field): stable across runs.
+
+    `variant` separates findings of one entry on one object and field, such as the flags of a
+    `flag_removed` family. Without one, the id is unchanged, so existing ids never move.
+    """
+    text = kb_id + object_key + (field or "") + (f"\x00{variant}" if variant is not None else "")
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     return f"f_{digest[:16]}"
 
 
@@ -51,12 +56,20 @@ class Finding:
     evidence: Mapping[str, Any]
     message_values: Mapping[str, Any] = dataclasses.field(default_factory=dict)
 
+    variant: str | None = None
+
     @property
     def id(self) -> str:
-        return finding_id(self.entry.id, self.ref.key, self.field)
+        return finding_id(self.entry.id, self.ref.key, self.field, self.variant)
 
-    def sort_key(self) -> tuple[int, str, str, str]:
-        return (-severity_rank(self.severity), self.entry.id, self.ref.key, self.field or "")
+    def sort_key(self) -> tuple[int, str, str, str, str]:
+        return (
+            -severity_rank(self.severity),
+            self.entry.id,
+            self.ref.key,
+            self.field or "",
+            self.variant or "",
+        )
 
     def to_dict(
         self, *, snapshot_id: str, current: str, target: str, kb_version: str, created_at: str

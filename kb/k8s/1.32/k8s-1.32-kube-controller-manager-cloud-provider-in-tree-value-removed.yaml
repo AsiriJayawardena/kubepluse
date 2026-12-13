@@ -1,0 +1,27 @@
+id: k8s-1.32-kube-controller-manager-cloud-provider-in-tree-value-removed
+title: kube-controller-manager 1.32 accepts only external or an empty --cloud-provider
+component: kube-controller-manager
+change_type: flag_removed
+applies:
+  version: '1.32'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-controller-manager
+    flag: --cloud-provider
+    value_regex: ^(?!external$).+$
+message: The kube-controller-manager on {node} runs with --cloud-provider={value}. Kubernetes {version} removes the legacy cloud provider code from kube-controller-manager and accepts only "external" or the empty string.
+remediation_hint: Run the cloud provider's external cloud controller manager and set --cloud-provider=external (or remove the flag) on kube-controller-manager before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.32.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: You can now either set the `--cloud-provider` command line argument to "external", or to the empty string. All other values are invalid.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.32-kube-controller-manager-cloud-provider-in-tree-value-removed/positive
+  negative: fixtures/k8s-1.32-kube-controller-manager-cloud-provider-in-tree-value-removed/negative
+notes: 'Other (Cleanup or Flake) section, PR #128197: the note removes the legacy cloud provider code and the service-lb, cloud-node-lifecycle and node-route controllers from kube-controller-manager. Uses value_regex (data-formats 3.2, slice 3): fires on any non-empty value other than external. A flag with no value never matches, and --cloud-provider= (empty value) is also not matched because the regex needs a character. Analyzer feature not landed yet when written. Follows the 1.29 manual entry (in-tree providers disabled by default) and the 1.31 code-removal entry. Severity high assumes the process refuses to start on an invalid value; the note says only "invalid": author to confirm. The kubelet and kube-apiserver flags are not covered: the 1.32 changelog says they only log a warning for values other than external, and CHANGELOG-1.33 and 1.34 remove the kube-apiserver and kubelet --cloud-config flags.'

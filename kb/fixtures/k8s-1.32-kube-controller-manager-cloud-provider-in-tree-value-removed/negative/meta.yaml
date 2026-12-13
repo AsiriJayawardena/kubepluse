@@ -1,0 +1,6 @@
+description: Same node with --cloud-provider=external, a value Kubernetes 1.32 still accepts.
+current_version: '1.31'
+target_version: '1.32'
+server_version: v1.31.0
+node_versions:
+  cp-1: v1.31.0

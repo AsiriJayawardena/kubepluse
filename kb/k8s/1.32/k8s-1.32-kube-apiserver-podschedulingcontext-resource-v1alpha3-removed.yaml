@@ -1,0 +1,35 @@
+id: k8s-1.32-kube-apiserver-podschedulingcontext-resource-v1alpha3-removed
+title: Kubernetes 1.32 removes classic DRA, including resource.k8s.io/v1alpha3 PodSchedulingContext
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.32'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: resource.k8s.io
+    version: v1alpha3
+    kind: PodSchedulingContext
+message: '{object} is a resource.k8s.io/v1alpha3 PodSchedulingContext, part of classic dynamic resource allocation, which Kubernetes {version} removes. The release note says these resources cannot be removed through the API server after the upgrade and the workloads that depend on them would not work properly.'
+remediation_hint: If classic DRA is in use, remove the workloads (pods, deployments and so on) that depend on it and make sure every PodSchedulingContext is gone before upgrading. Kubernetes 1.32 supports only the structured parameters model.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.32.md
+  kind: changelog
+  retrieved: '2026-12-13'
+  quote: make sure that all PodSchedulingContext resources are gone before upgrading. PodSchedulingContext resources cannot be removed through the apiserver after an upgrade
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.31.0/staging/src/k8s.io/api/resource/v1alpha3/types.go
+  kind: source-code
+  retrieved: '2026-12-13'
+  quote: type PodSchedulingContext struct {
+- url: https://kubernetes.io/blog/2024/11/08/kubernetes-1-32-upcoming-changes/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: Code related to the original implementation will be removed, leaving KEP #4381 as the "new" base functionality.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.32-kube-apiserver-podschedulingcontext-resource-v1alpha3-removed/positive
+  negative: fixtures/k8s-1.32-kube-apiserver-podschedulingcontext-resource-v1alpha3-removed/negative
+notes: 'API Change section, PR #128003. The note names the kind PodSchedulingContext and applies only "if and only if classic DRA was enabled" (DRAControlPlaneController, alpha, off by default). The group version v1alpha3 comes from types.go at v1.31.0, where PodSchedulingContext is defined; the 1.32 types.go has no such type (an absence is not quotable). The other alpha kinds stayed in v1alpha3 at 1.32 and are covered by the 1.34 entries. Severity medium follows the 1.27 DRA entries. Pluto does not track PodSchedulingContext. The negative fixture is a ResourceClaim in the same group version, still served in 1.32.'

@@ -1,0 +1,35 @@
+id: k8s-1.34-containerd-v1-support-ending
+title: Kubernetes 1.35 is the last release to support containerd 1.x; 1.34 warns early
+component: containerd
+change_type: deprecation_warning
+applies:
+  version: '1.34'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: node_requirement
+  params:
+    source: node_status
+    field: status.nodeInfo.containerRuntimeVersion
+    parse: runtime_version
+    at_risk_when:
+      operator: semver_lt
+      value: 2.0.0
+      runtime: containerd
+message: Node {node} reports container runtime {value}. Kubernetes {version} still supports containerd 1.x, but v1.35 is the last release that will; later releases need containerd 2.0 or newer.
+remediation_hint: Plan the move to containerd 2.0 or later on every node that runs containerd 1.x. The kubelet_cri_losing_support metric shows which nodes use a runtime that will lose support.
+sources:
+- url: https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: The last Kubernetes release to offer this support will be v1.35 (aligned with containerd 1.7 EOL). This is an early warning that if you are using containerd 1.X, consider switching to 2.0+ soon.
+- url: https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/
+  kind: blog
+  retrieved: '2026-12-13'
+  quote: You are able to monitor the kubelet_cri_losing_support metric to determine if any nodes in your cluster are using a containerd version that will soon be outdated.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.34-containerd-v1-support-ending/positive
+  negative: fixtures/k8s-1.34-containerd-v1-support-ending/negative
+notes: 'Blog only: the 1.34 release blog "Deprecations and removals" section (KEP-4033); no changelog line. An early warning, not a removal: the sentence "Kubernetes v1.34 still supports containerd 1.7" is in the same blog. This entry warns at 1.34; the enforcing change is a later minor and belongs to its own sweep (the 1.36 scenario entry k8s-1.36-containerd-v2-required in docs/specs/data-formats.md). The blog says v1.35 is the last release with containerd 1.x support, so "1.36 requires containerd 2.x" follows from it but is not stated in the sources opened here; the author should check it in the 1.36 sweep. Reads the runtime from node status, as the 1.26 CRI entry does.'

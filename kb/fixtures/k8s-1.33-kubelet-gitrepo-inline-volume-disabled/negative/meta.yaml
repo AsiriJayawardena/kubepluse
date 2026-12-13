@@ -1,0 +1,4 @@
+description: The same Deployment clones the repository in an init container into an emptyDir volume.
+current_version: '1.32'
+target_version: '1.33'
+server_version: v1.32.0

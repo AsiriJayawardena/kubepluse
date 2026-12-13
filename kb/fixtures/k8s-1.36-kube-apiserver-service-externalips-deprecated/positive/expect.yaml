@@ -1,0 +1,9 @@
+findings:
+- kb_id: k8s-1.36-kube-apiserver-service-externalips-deprecated
+  object:
+    apiVersion: v1
+    kind: Service
+    namespace: web
+    name: site
+  min_severity: low
+  field: spec.externalIPs

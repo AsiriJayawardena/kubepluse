@@ -22,28 +22,24 @@ spec:
         - infinity
       volumes:
       - name: data
-        persistentVolumeClaim:
-          claimName: pg-data
+        azureDisk:
+          diskName: data.vhd
+          diskURI: https://example.blob.core.windows.net/vhds/data.vhd
 ---
-apiVersion: batch/v1
-kind: CronJob
+apiVersion: apps/v1
+kind: DaemonSet
 metadata:
-  name: nightly
-  namespace: shop
+  name: csi-azuredisk-node
+  namespace: kube-system
 spec:
-  schedule: 0 2 * * *
-  jobTemplate:
+  selector:
+    matchLabels:
+      app: csi-azuredisk-node
+  template:
+    metadata:
+      labels:
+        app: csi-azuredisk-node
     spec:
-      template:
-        spec:
-          containers:
-          - name: app
-            image: busybox:1.36
-            command:
-            - sleep
-            - infinity
-          volumes:
-          - name: data
-            persistentVolumeClaim:
-              claimName: pg-data
-          restartPolicy: OnFailure
+      containers:
+      - name: azuredisk
+        image: mcr.microsoft.com/k8s/csi/azuredisk-csi:v1.29.0

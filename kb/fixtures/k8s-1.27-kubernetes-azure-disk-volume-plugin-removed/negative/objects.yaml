@@ -9,6 +9,24 @@ spec:
   accessModes:
   - ReadWriteOnce
   persistentVolumeReclaimPolicy: Retain
-  csi:
-    driver: csi.example.com
-    volumeHandle: pg-data
+  azureDisk:
+    diskName: data.vhd
+    diskURI: https://example.blob.core.windows.net/vhds/data.vhd
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: csi-azuredisk-node
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: csi-azuredisk-node
+  template:
+    metadata:
+      labels:
+        app: csi-azuredisk-node
+    spec:
+      containers:
+      - name: azuredisk
+        image: mcr.microsoft.com/k8s/csi/azuredisk-csi:v1.29.0

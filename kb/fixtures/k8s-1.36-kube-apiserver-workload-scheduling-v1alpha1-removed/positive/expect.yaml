@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.36-kube-apiserver-workload-scheduling-v1alpha1-removed
+  object:
+    apiVersion: scheduling.k8s.io/v1alpha1
+    kind: Workload
+    namespace: ml
+    name: training-job
+  min_severity: low
