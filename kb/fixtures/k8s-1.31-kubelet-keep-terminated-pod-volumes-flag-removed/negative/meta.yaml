@@ -1,0 +1,6 @@
+description: Same node without the flag; the remaining kubelet flags must not be mistaken for it.
+current_version: '1.30'
+target_version: '1.31'
+server_version: v1.30.0
+node_versions:
+  worker-1: v1.30.0

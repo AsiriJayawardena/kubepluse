@@ -1,0 +1,4 @@
+description: A ServiceCIDR in the same alpha group, which Kubernetes 1.29 still serves, and no ClusterCIDR.
+current_version: '1.28'
+target_version: '1.29'
+server_version: v1.28.0

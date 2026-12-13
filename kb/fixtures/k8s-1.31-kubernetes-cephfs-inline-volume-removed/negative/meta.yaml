@@ -1,0 +1,4 @@
+description: The same Deployment mounts a PersistentVolumeClaim instead of an inline volume.
+current_version: '1.30'
+target_version: '1.31'
+server_version: v1.30.0

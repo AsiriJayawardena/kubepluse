@@ -1,0 +1,9 @@
+- format: kubepulse-nodefacts/v1
+  node: worker-1
+  source: fixture
+  collected_at: '2026-12-12T00:00:00Z'
+  kubelet:
+    version: v1.30.0
+    flags:
+    - --node-ip=172.18.0.4
+    - --iptables-masquerade-bit=14

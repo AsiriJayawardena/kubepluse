@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.30-kubernetes-azure-file-volume-plugin-deprecated
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: pg-data
+  field: spec.azureFile
+  min_severity: low

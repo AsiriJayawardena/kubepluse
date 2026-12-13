@@ -1,0 +1,12 @@
+- format: kubepulse-nodefacts/v1
+  node: worker-1
+  source: fixture
+  collected_at: '2026-12-12T00:00:00Z'
+  kubelet:
+    version: v1.29.0
+    config:
+      failSwapOn: false
+      memorySwap:
+        swapBehavior: LimitedSwap
+    flags:
+    - --node-ip=172.18.0.4

@@ -1,0 +1,26 @@
+id: k8s-1.29-kube-apiserver-cloud-config-flag-deprecated
+title: kube-apiserver 1.29 deprecates the --cloud-config flag
+component: kube-apiserver
+change_type: deprecation_warning
+applies:
+  version: '1.29'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --cloud-config
+message: The kube-apiserver on {node} runs with --cloud-config, which is deprecated in Kubernetes {version} and will be removed in a future release.
+remediation_hint: Remove --cloud-config from the kube-apiserver static Pod manifest. Cloud integration belongs in an external cloud controller manager.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.29.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Deprecated the `--cloud-provider` and `--cloud-config` CLI parameters in kube-apiserver.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.29-kube-apiserver-cloud-config-flag-deprecated/positive
+  negative: fixtures/k8s-1.29-kube-apiserver-cloud-config-flag-deprecated/negative
+notes: 'Sibling of k8s-1.29-kube-apiserver-cloud-provider-flag-deprecated (same note, PR #120903).'

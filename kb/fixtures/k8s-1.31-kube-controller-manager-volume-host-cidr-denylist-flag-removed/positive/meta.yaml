@@ -1,0 +1,6 @@
+description: Node facts show --volume-host-cidr-denylist=10.0.0.0/8 in the kube-controller-manager flags.
+current_version: '1.30'
+target_version: '1.31'
+server_version: v1.30.0
+node_versions:
+  cp-1: v1.30.0

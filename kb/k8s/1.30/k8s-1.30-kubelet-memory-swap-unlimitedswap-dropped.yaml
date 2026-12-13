@@ -1,0 +1,34 @@
+id: k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped
+title: kubelet 1.30 drops the UnlimitedSwap value of memorySwap.swapBehavior
+component: kubelet
+change_type: field_removed
+applies:
+  version: '1.30'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: node_requirement
+  params:
+    source: node_facts
+    field: kubelet.config.memorySwap.swapBehavior
+    parse: raw
+    at_risk_when:
+      operator: eq
+      value: UnlimitedSwap
+message: The kubelet on {node} sets memorySwap.swapBehavior to {value}, a value Kubernetes {version} drops. The new default is NoSwap.
+remediation_hint: Before upgrading, change memorySwap.swapBehavior in the kubelet configuration to LimitedSwap or NoSwap (or remove it) on every node that sets UnlimitedSwap.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.30.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: In kubelet configuration, the `.memorySwap.swapBehavior` field now accepts a new value `NoSwap`, which becomes the default if unspecified. The previously accepted `UnlimitedSwap` value has been dropped.
+- url: https://kubernetes.io/blog/2024/03/12/kubernetes-1-30-upcoming-changes/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: To achieve better stability, UnlimitedSwap behavior (which might compromise node stability) will be removed in v1.30.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped/positive
+  negative: fixtures/k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped/negative
+notes: 'API Change section, PR #122745. Reads the kubelet configuration from NodeFacts (kubelet.config). The notes do not state the failure mode of a configuration that still names UnlimitedSwap (rejected at kubelet start is assumed): severity high rests on that, as for the flag entries; author to confirm. Related but not covered: PR #123738 (kubelet failing with LimitedSwap on a cgroup v1 node) needs two facts at once; see the inventory row.'

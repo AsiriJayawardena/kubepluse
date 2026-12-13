@@ -1,0 +1,4 @@
+description: A Deployment mounts an inline cephfs volume in its pod template.
+current_version: '1.30'
+target_version: '1.31'
+server_version: v1.30.0

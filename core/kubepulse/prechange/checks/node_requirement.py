@@ -1,7 +1,7 @@
 """`node_requirement`: a node's status field or node fact satisfies `at_risk_when` (data-formats §3.2).
 
-Params: `source` (`node_status` or `node_facts`), `field`, `parse` (`raw`, `runtime_version`,
-`semver`) and the predicate `at_risk_when{operator, value, runtime?}` (`kubepulse.prechange.predicates`).
+Params: `source` (`node_status` or `node_facts`), `field`, `parse` (`raw`, `runtime_version`, `semver`,
+`kernel`) and the predicate `at_risk_when{operator, value, runtime?}` (`kubepulse.prechange.predicates`).
 
 - `node_status`: `field` is a dot path from the Node object (`status.nodeInfo.containerRuntimeVersion`).
   An absent or null value is no finding and no error.
@@ -15,6 +15,9 @@ Params: `source` (`node_status` or `node_facts`), `field`, `parse` (`raw`, `runt
 - `semver`: the value must be a semantic version (`v` prefix, pre-release and build suffixes allowed);
   one that is not is an `unparsed_value` error and the predicate is false. Non-`semver_*` operators
   then compare the original text.
+- `kernel`: the value is reduced to its leading `v?N(.N){0,2}` (`parse_kernel_release`), so
+  `5.10.0-21-amd64` is `5.10.0`; no leading number is `unparsed_value`. `semver_*` operators compare the
+  reduced version; other operators compare the original text.
 - `runtime_version`: `containerd://1.7.24` becomes runtime `containerd` and version `1.7.24`, and the
   predicate is applied to the version. With `at_risk_when.runtime` set, nodes whose runtime differs
   (compared case-insensitively) are skipped. A bare version (no `://`), as in the NodeFacts field
@@ -36,7 +39,7 @@ from kubepulse.prechange.checks.nodes import NodeSubject, missing_facts, node_su
 from kubepulse.prechange.context import AnalysisContext
 from kubepulse.prechange.findings import CheckResult, Finding
 from kubepulse.prechange.predicates import Evaluation, Predicate, render_value
-from kubepulse.prechange.semver import try_parse_version
+from kubepulse.prechange.semver import parse_kernel_release, try_parse_version
 from kubepulse.snapshot.nodefacts import parse_runtime_version
 
 CONFIDENCE = 0.9
@@ -66,6 +69,16 @@ def _evaluate(
         if try_parse_version(text) is None:
             return Evaluation("unparsed", text, f"{text!r} is not a semantic version"), {}
         return pred.evaluate_text(text), {}
+    if parse == "kernel":
+        kernel = parse_kernel_release(text)
+        if kernel is None:
+            return Evaluation("unparsed", text, f"{text!r} has no leading numeric kernel version"), {}
+        inner = (
+            pred.evaluate_text(str(kernel))
+            if pred.operator.startswith("semver_")
+            else pred.evaluate_text(text)
+        )
+        return Evaluation(inner.status, text, inner.detail), {"parsed_version": str(kernel)}
     if parse == "runtime_version":
         runtime = parse_runtime_version(text)
         name = runtime.name or name_hint

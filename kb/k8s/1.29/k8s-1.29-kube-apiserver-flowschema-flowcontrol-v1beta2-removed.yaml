@@ -1,0 +1,32 @@
+id: k8s-1.29-kube-apiserver-flowschema-flowcontrol-v1beta2-removed
+title: kube-apiserver 1.29 stops serving flowcontrol.apiserver.k8s.io/v1beta2 FlowSchema
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.29'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: api_removed
+  params:
+    group: flowcontrol.apiserver.k8s.io
+    version: v1beta2
+    kind: FlowSchema
+    replacement: flowcontrol.apiserver.k8s.io/v1
+message: '{object} was applied or updated through flowcontrol.apiserver.k8s.io/v1beta2 FlowSchema, which kube-apiserver {version} no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through the newer versions.'
+remediation_hint: Migrate manifests and API clients to flowcontrol.apiserver.k8s.io/v1 (available since v1.29) or v1beta3 (available since v1.26) before upgrading. v1beta3 is itself no longer served from v1.32.
+sources:
+- url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/#flowcontrol-resources-v129
+  kind: docs
+  retrieved: '2026-12-12'
+  quote: The flowcontrol.apiserver.k8s.io/v1beta2 API version of FlowSchema and PriorityLevelConfiguration is no longer served as of v1.29.
+- url: https://kubernetes.io/blog/2023/11/16/kubernetes-1-29-upcoming-changes/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: The flowcontrol.apiserver.k8s.io/v1beta2 API version of FlowSchema and PriorityLevelConfiguration will no longer be served in Kubernetes v1.29.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.29-kube-apiserver-flowschema-flowcontrol-v1beta2-removed/positive
+  negative: fixtures/k8s-1.29-kube-apiserver-flowschema-flowcontrol-v1beta2-removed/negative
+notes: 'One entry per kind; the guide covers FlowSchema and PriorityLevelConfiguration together. CHANGELOG-1.29 has no line for this removal (searched for flowcontrol and v1beta2); the sources are the migration guide and the 1.29 removals blog. Pluto versions.yaml agrees (removed-in v1.29.0) but names v1beta3 as the replacement and lists v1beta1 as removed-in v1.29.0 too, which contradicts the 1.26 entries and the guide; the guide is followed. Managed-fields-based detection as in the 1.26 entries.'

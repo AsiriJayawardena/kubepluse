@@ -201,3 +201,81 @@ All entries are `draft`. Quotes were machine-checked as verbatim, whitespace-nor
 - [ ] `k8s-1.27-kubernetes-service-topology-aware-hints-annotation-deprecated`, `k8s-1.27-kubernetes-node-externalid-field-deprecated`: warning-only deprecations, `low`.
 
 **Curator glosses without a quote.** Several `remediation_hint` sentences go beyond the quoted note; each is flagged `UNVERIFIED` in the entry's `notes`.
+
+## Slice 3b: Kubernetes 1.29, 1.30 and 1.31 (2026-12-12 and 2026-12-13)
+
+Same method as above. Counts are top-level bullet lines in the `v1.X.0` section of each changelog ("Changelog since v1.(X-1).0"), counted mechanically, so they are approximate. Entries, fixtures and CSVs were written with the Write and Edit tools; only throwaway scripts that check quotes and CSV consistency were run.
+
+| Section | 1.29 | 1.30 | 1.31 | Handling |
+|---|---|---|---|---|
+| Urgent Upgrade Notes | 2 | none | 3 | all recorded |
+| Deprecation | 3 | 2 | 8 | all recorded |
+| API Change | 33 | 47 | 51 | read in full; upgrade-relevant ones recorded, additive ones left out |
+| Feature | 93 | 81 | 102 | keyword scan (`remov`, `no longer`, `deprecat`, `default`, `kubeadm`, `kubelet`, `kube-proxy`, `cgroup`, `swap`, `cloud`); 1.30 also read as a list at 330 characters per line |
+| Bug or Regression | 87 | 74 | 86 | keyword scan |
+| Other (Cleanup or Flake) | 50 | 39 | 51 | keyword scan |
+| Documentation, Failing Test, Uncategorized | 2 + 5 | 3 + 1 + 1 | 0 + 4 | not reviewed |
+
+Not read line by line: Feature, Bug and Other, so upgrade-relevant items may be missing there. Several PR numbers in the 1.31 rows come from lines where the number was cut off by the 330 or 460 character display limit; those rows say so. Patch releases (`v1.X.1`+) were not swept. **The 1.30 changelog has no "Urgent Upgrade Notes" section.**
+
+**Blog posts.** Read: the removals posts for 1.29, 1.30 and 1.31 (the 1.30 post is a "sneak peek" with no deprecations list; its swap section was used) and the release blogs for 1.29, 1.30 and 1.31 (their "Deprecations and removals" sections), plus the dedicated post on cgroup v1 maintenance mode. The 1.29 release blog confirms the in-tree cloud provider default and the flowcontrol v1beta2 removal.
+
+### Sources opened (2026-12-12, slice 3b)
+
+| Source | URL | Status |
+|---|---|---|
+| CHANGELOG-1.29, -1.30, -1.31 | https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.29.md (and 1.30, 1.31) | opened; quotes machine-checked against these downloads |
+| Deprecated API Migration Guide | https://kubernetes.io/docs/reference/using-api/deprecation-guide/ | opened; v1.29 section (flowcontrol v1beta2) and v1.32 section. The guide has no v1.30 or v1.31 section |
+| Kubernetes 1.29 removals blog | https://kubernetes.io/blog/2023/11/16/kubernetes-1-29-upcoming-changes/ | opened |
+| Kubernetes 1.30 sneak-peek blog | https://kubernetes.io/blog/2024/03/12/kubernetes-1-30-upcoming-changes/ | opened |
+| Kubernetes 1.31 removals blog | https://kubernetes.io/blog/2024/07/19/kubernetes-1-31-upcoming-changes/ | opened |
+| Kubernetes 1.29, 1.30, 1.31 release blogs | https://kubernetes.io/blog/2023/12/13/kubernetes-v1-29-release/, https://kubernetes.io/blog/2024/04/17/kubernetes-v1-30-release/, https://kubernetes.io/blog/2024/08/13/kubernetes-v1-31-release/ | opened |
+| Moving cgroup v1 support into maintenance mode | https://kubernetes.io/blog/2024/08/14/kubernetes-1-31-moving-cgroup-v1-support-maintenance-mode/ | opened |
+| core/v1 `types.go` at v1.30.0 and v1.31.0 | https://raw.githubusercontent.com/kubernetes/kubernetes/v1.31.0/staging/src/k8s.io/api/core/v1/types.go (and v1.30.0) | opened; field lines for azureFile, cephfs, rbd, portworxVolume |
+| networking v1alpha1 `types.go` at v1.28.0 and v1.29.0 | https://raw.githubusercontent.com/kubernetes/kubernetes/v1.28.0/staging/src/k8s.io/api/networking/v1alpha1/types.go | opened; `ClusterCIDR` present at v1.28.0, absent at v1.29.0 (an absence is not quotable) |
+| Pluto `versions.yaml` (cross-check only) | https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml | opened |
+
+**Not opened:** the linked GitHub PR pages and KEPs. The 1.31 kubeadm blog and the "Completing the largest migration in Kubernetes history" post were seen only as search results.
+
+### Pluto cross-check (slice 3b)
+
+- **Agree:** `flowcontrol.apiserver.k8s.io/v1beta2` FlowSchema and PriorityLevelConfiguration `removed-in: v1.29.0` (but Pluto names `v1beta3` as the replacement, where the guide names `v1`/`v1beta3`); `v1beta3` `removed-in: v1.32.0`.
+- **Disagree (already recorded in slice 3):** Pluto also lists `flowcontrol.apiserver.k8s.io/v1beta1` as `removed-in: v1.29.0`; the guide and CHANGELOG-1.26 say 1.26.
+- **Not in Pluto:** the alpha `networking.k8s.io/v1alpha1` ClusterCIDR removal.
+
+### Open questions for the author (slice 3b, continuing the list above)
+
+16. **Flag values.** `flag_removed` matches flag names, not values. Several at-risk states are values: `--cloud-provider=azure|gce|vsphere` (1.29 default off, 1.30 Azure and vSphere removed, 1.31 all code removed), `--enable-admission-plugins=SecurityContextDeny` (1.30) and `PersistentVolumeLabel` (1.31), `--cidr-allocator-type=CloudAllocator` (1.30), kube-proxy `--bind-address=127.0.0.1` (1.29). Five of these became `manual` entries (`k8s-1.29-kubernetes-in-tree-cloud-providers-disabled-by-default`, the two 1.30 cloud provider entries, `k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed`, `k8s-1.31-kubernetes-in-tree-cloud-provider-code-removed`); the rest are rows only. Proposed: an optional `value` or `value_regex` param on `flag_removed`. Not invented here.
+17. **azureFile contradiction.** CHANGELOG-1.28 says the in-tree azureFile plugin was "removed" (PR #118236; the 1.28 entries treat it that way) while CHANGELOG-1.30 says it is "deprecated" (PR #122576), and the field still exists in core/v1 at v1.30.0. The 1.30 entries are written as deprecations; the 1.28 entries (frozen for this slice) may overstate. Read the PRs before verifying either.
+18. **CSI migration entries without a driver condition.** The 1.31 Portworx entries fire on every in-tree Portworx volume because no check kind reads a feature-gate default or tests for the CSI driver (`unless_detect`, data-formats 3.2 open item). Severity `medium` is the curator's choice.
+19. **`parse: kernel` unused.** No 1.29 to 1.31 note states a kernel floor that applies to every node; the one candidate (kube-proxy nftables, kernel 5.13 and nft 1.0.1, 1.31) applies only when kube-proxy runs in nftables mode and needs a presence condition (`requires_detect`). Recorded as `partial` in the 1.31 inventory.
+20. **Severity `high` on removed flags and plugin values** rests on an unconfirmed failure mode, as in earlier slices. The three flags that were already non-functional (`--horizontal-pod-autoscaler-*-delay`, `--proxy-port-range`) may deserve `medium`; kube-proxy's was set to `medium`.
+21. **`--nodeport-addresses` (1.30).** The 1.30 default-change note appears contradicted by the 1.31 note and may have been reverted before 1.30.0 final; the row is `no` with `UNVERIFIED`. Patch releases were not swept.
+22. **cgroup v1 maintenance mode (1.31)** is entered as `deprecation_warning`, severity `low`, because the sources say it is not a deprecation; the nearest `change_type` vocabulary was used.
+23. **Alpha API entry (1.29 ClusterCIDR).** Group and version were taken from `types.go` at v1.28.0 because the changelog names neither; the negative fixture is a `ServiceCIDR` in the same alpha group.
+
+### Author review checklist (slice 3b)
+
+All entries are `draft`. Quotes were machine-checked as verbatim, whitespace-normalised substrings of the pages named in each `sources[]` item: 49 quotes, 0 problems, 0 over 300 characters. `make kb-validate`: see the handoff for the final count.
+
+**API removals and deprecations** (`api_removed`)
+- [ ] `k8s-1.29-kube-apiserver-{flowschema,prioritylevelconfiguration}-flowcontrol-v1beta2-removed`: `medium`; sources are the guide and the removals blog (the changelog has no line). Fixtures use managedFields as in 1.26.
+- [ ] `k8s-1.29-kube-apiserver-{flowschema,prioritylevelconfiguration}-flowcontrol-v1beta3-deprecated`: `low`; removal matcher with deprecation change type (question 1).
+- [ ] `k8s-1.29-kube-apiserver-clustercidr-networking-v1alpha1-removed`: `low`; see question 23. The `replacement` text points at ServiceCIDR as a different feature, flagged `UNVERIFIED`.
+
+**Flags** (`flag_removed`)
+- [ ] Removed, `high`: `k8s-1.31-kubelet-{keep-terminated-pod-volumes,iptables-masquerade-bit,iptables-drop-bit}-flag-removed`, `k8s-1.31-kube-controller-manager-{horizontal-pod-autoscaler-upscale-delay,horizontal-pod-autoscaler-downscale-delay,volume-host-cidr-denylist,volume-host-allow-local-loopback}-flag-removed` (question 20; leading dashes assumed for the HPA flags). `k8s-1.31-kube-proxy-proxy-port-range-flag-removed` is `medium`.
+- [ ] Deprecated, `low`: `k8s-1.29-kube-apiserver-{cloud-provider,cloud-config}-flag-deprecated`. Name match, so `--cloud-provider=external` also fires; the note deprecates the parameter, not a value.
+
+**Node facts** (`node_requirement`)
+- [ ] `k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped`: `high`; reads `kubelet.config.memorySwap.swapBehavior` from NodeFacts.
+- [ ] `k8s-1.31-kubelet-cgroup-v1-maintenance-mode`: `low`; question 22. Blog sources only.
+
+**Volumes** (`field_removed`; PersistentVolume entry plus inline `path_mode: pod_spec` sibling per plugin)
+- [ ] Removed, `high`: cephfs and rbd (1.31). `types.go` quotes are the struct-field lines at v1.31.0.
+- [ ] Deprecated, `low`: azureFile (1.30), question 17.
+- [ ] `k8s-1.31-kubernetes-portworx-{volume-plugin,inline-volume}-csi-migration-default`: `medium`, `default_changed` change type, question 18.
+- [ ] `k8s-1.31-kubernetes-pv-beta-mount-options-annotation-deprecated`: `low`; annotation key quoted in the dot path; `spec.mountOptions` as the replacement is a curator inference (`UNVERIFIED`).
+
+**Manual entries** (no fixtures; question 16)
+- [ ] `k8s-1.29-kubernetes-in-tree-cloud-providers-disabled-by-default`, `k8s-1.30-kubernetes-in-tree-{azure,vsphere}-cloud-provider-removed`, `k8s-1.31-kubernetes-in-tree-cloud-provider-code-removed`, `k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed`: severity `high`; messages and hints carry curator glosses about the consequence, each flagged `UNVERIFIED`.

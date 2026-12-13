@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.31-kubernetes-rbd-volume-plugin-removed
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: db-volume
+  field: spec.rbd
+  min_severity: high

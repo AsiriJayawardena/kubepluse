@@ -388,6 +388,31 @@ class TestNodeRequirementStatus:
         )
         assert [f["object"]["name"] for f in doc["findings"]] == ["a", "b"]
 
+    @pytest.mark.parametrize(
+        ("kernel", "fires"),
+        [
+            ("5.10.0-21-amd64", False),  # not below 5.10.0 under parse: kernel
+            ("5.10.205-195.807.amzn2.x86_64", False),
+            ("4.18.0-553.el8_10.x86_64", True),
+            ("4.14.355-271.569.amzn2.x86_64", True),
+            ("5.4.0-1", True),
+        ],
+    )
+    def test_kernel_parse_compares_the_leading_version(self, kernel: str, fires: bool) -> None:
+        entry = requirement("kernel", "semver_lt", "5.10.0", source="node_facts", parse="kernel")
+        doc = run(entry, [k8s_node("w-1")], [facts("w-1", kernel=kernel)])
+        assert len(doc["findings"]) == int(fires)
+        assert doc["errors"] == []
+        if fires:
+            assert doc["findings"][0]["evidence"]["value"] == kernel
+
+    def test_kernel_parse_without_a_leading_number_is_unparsed_value(self) -> None:
+        entry = requirement("kernel", "semver_lt", "5.10.0", source="node_facts", parse="kernel")
+        doc = run(entry, [k8s_node("w-1")], [facts("w-1", kernel="generic")])
+        assert doc["findings"] == []
+        [error] = errors_of(doc, "unparsed_value")
+        assert error["field"] == "kernel"
+
     def test_semver_parse_accepts_v_prefix_and_suffix(self) -> None:
         entry = requirement("status.nodeInfo.kubeletVersion", "semver_lt", "1.24.0", parse="semver")
         node = k8s_node("w-1")

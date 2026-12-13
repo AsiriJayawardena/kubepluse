@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.29-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta3-deprecated
+  object:
+    apiVersion: flowcontrol.apiserver.k8s.io/v1beta3
+    kind: PriorityLevelConfiguration
+    name: workload-low
+  min_severity: low

@@ -1,0 +1,26 @@
+id: k8s-1.31-kube-controller-manager-volume-host-allow-local-loopback-flag-removed
+title: kube-controller-manager 1.31 removes the --volume-host-allow-local-loopback flag
+component: kube-controller-manager
+change_type: flag_removed
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-controller-manager
+    flag: --volume-host-allow-local-loopback
+message: The kube-controller-manager on {node} runs with --volume-host-allow-local-loopback, which is removed in Kubernetes {version}.
+remediation_hint: Remove --volume-host-allow-local-loopback from the kube-controller-manager static Pod manifest before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Removed deprecated command flags --volume-host-cidr-denylist and --volume-host-allow-local-loopback from kube-controller-manager.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kube-controller-manager-volume-host-allow-local-loopback-flag-removed/positive
+  negative: fixtures/k8s-1.31-kube-controller-manager-volume-host-allow-local-loopback-flag-removed/negative
+notes: 'Sibling of the volume-host-cidr-denylist entry (same note, PR #124017); completes k8s-1.28-kube-controller-manager-volume-host-allow-local-loopback-flag-deprecated.'

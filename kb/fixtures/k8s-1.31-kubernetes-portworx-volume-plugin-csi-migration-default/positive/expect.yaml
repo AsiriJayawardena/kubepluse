@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.31-kubernetes-portworx-volume-plugin-csi-migration-default
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: px-data
+  field: spec.portworxVolume
+  min_severity: medium

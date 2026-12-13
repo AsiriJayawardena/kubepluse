@@ -1,0 +1,26 @@
+id: k8s-1.31-kube-proxy-proxy-port-range-flag-removed
+title: kube-proxy 1.31 removes the --proxy-port-range flag
+component: kube-proxy
+change_type: flag_removed
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: flag_removed
+  params:
+    component: kube-proxy
+    flag: --proxy-port-range
+message: The kube-proxy DaemonSet {object} runs with --proxy-port-range, which is removed in Kubernetes {version}.
+remediation_hint: Remove --proxy-port-range from the kube-proxy command line (the flag was already non-functional).
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The kube-proxy command line flag `--proxy-port-range`, which was previously deprecated and non-functional, has now been removed.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kube-proxy-proxy-port-range-flag-removed/positive
+  negative: fixtures/k8s-1.31-kube-proxy-proxy-port-range-flag-removed/negative
+notes: 'Feature section, PR #126293. Severity medium (not high) because the flag was already non-functional; whether an unknown flag stops kube-proxy from starting is not stated: UNVERIFIED. Read from the kube-system/kube-proxy DaemonSet command or args only.'

@@ -1,0 +1,26 @@
+id: k8s-1.29-kube-apiserver-cloud-provider-flag-deprecated
+title: kube-apiserver 1.29 deprecates the --cloud-provider flag
+component: kube-apiserver
+change_type: deprecation_warning
+applies:
+  version: '1.29'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: flag_removed
+  params:
+    component: kube-apiserver
+    flag: --cloud-provider
+message: The kube-apiserver on {node} runs with --cloud-provider, which is deprecated in Kubernetes {version} and will be removed in a future release.
+remediation_hint: Remove --cloud-provider from the kube-apiserver static Pod manifest. Cloud integration belongs in an external cloud controller manager.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.29.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Deprecated the `--cloud-provider` and `--cloud-config` CLI parameters in kube-apiserver.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.29-kube-apiserver-cloud-provider-flag-deprecated/positive
+  negative: fixtures/k8s-1.29-kube-apiserver-cloud-provider-flag-deprecated/negative
+notes: 'Other (Cleanup or Flake) section, PR #120903. Flag-name match, so any value (including external) counts: the note deprecates the parameters, not a value. One note covers two flags; each has its own entry. flag_removed is the matcher with change_type deprecation_warning (open question 1). The remediation sentence about an external cloud controller manager is a curator gloss: UNVERIFIED.'

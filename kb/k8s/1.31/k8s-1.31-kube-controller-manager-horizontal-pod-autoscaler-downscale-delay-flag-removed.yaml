@@ -1,0 +1,26 @@
+id: k8s-1.31-kube-controller-manager-horizontal-pod-autoscaler-downscale-delay-flag-removed
+title: kube-controller-manager 1.31 removes the --horizontal-pod-autoscaler-downscale-delay flag
+component: kube-controller-manager
+change_type: flag_removed
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-controller-manager
+    flag: --horizontal-pod-autoscaler-downscale-delay
+message: The kube-controller-manager on {node} runs with --horizontal-pod-autoscaler-downscale-delay, which is removed in Kubernetes {version}.
+remediation_hint: Remove --horizontal-pod-autoscaler-downscale-delay from the kube-controller-manager static Pod manifest before upgrading. The flag has had no effect since v1.12.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: 'Kube-controller-manager: the `horizontal-pod-autoscaler-upscale-delay` and `horizontal-pod-autoscaler-downscale-delay` flags have been removed (deprecated and non-functional since v1.12).'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kube-controller-manager-horizontal-pod-autoscaler-downscale-delay-flag-removed/positive
+  negative: fixtures/k8s-1.31-kube-controller-manager-horizontal-pod-autoscaler-downscale-delay-flag-removed/negative
+notes: 'Sibling of the upscale-delay entry (same note, PR #124948); same caveats.'

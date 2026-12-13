@@ -1,0 +1,32 @@
+id: k8s-1.31-kubernetes-portworx-volume-plugin-csi-migration-default
+title: Kubernetes 1.31 turns CSI migration for in-tree Portworx volumes on by default
+component: kubernetes
+change_type: default_changed
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: medium
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: spec.portworxVolume
+    replacement: spec.csi (the Portworx CSI driver)
+message: '{object} uses the in-tree Portworx volume plugin (spec.portworxVolume). Kubernetes {version} turns CSI migration for Portworx on by default, so the Portworx CSI driver must be installed.'
+remediation_hint: Before upgrading, install the Portworx CSI driver.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The feature-gate CSIMigrationPortworx was promoted to beta in Kubernetes 1.25, but turned off by default. In 1.31, it was turned on by default. Before upgrading to 1.31, please make sure that the corresponding portworx csi driver is installed if you are using Portworx.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.31.0/staging/src/k8s.io/api/core/v1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: PortworxVolume *PortworxVolumeSource `json:"portworxVolume,omitempty" protobuf:"bytes,18,opt,name=portworxVolume"`
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kubernetes-portworx-volume-plugin-csi-migration-default/positive
+  negative: fixtures/k8s-1.31-kubernetes-portworx-volume-plugin-csi-migration-default/negative
+notes: 'Feature section, PR #125016. The matcher is field_removed on the in-tree field, because no check kind reads a feature-gate default and the entry cannot test whether the CSI driver is installed (data-formats 3.2 open item unless_detect); it fires on every PersistentVolume that sets the field. change_type default_changed is the nearest vocabulary. Severity medium is the curator''s choice; the note says only to install the driver first. Builds on k8s-1.25-kubernetes-portworx-volume-plugin-deprecated. Inline volumes are in the sibling entry.'

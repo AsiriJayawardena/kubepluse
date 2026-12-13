@@ -1,0 +1,28 @@
+id: k8s-1.31-kubernetes-pv-beta-mount-options-annotation-deprecated
+title: Kubernetes 1.31 warns on the deprecated volume.beta.kubernetes.io/mount-options PersistentVolume annotation
+component: kubernetes
+change_type: deprecation_warning
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: field_removed
+  params:
+    kinds:
+    - PersistentVolume
+    path: metadata.annotations["volume.beta.kubernetes.io/mount-options"]
+    replacement: spec.mountOptions
+message: '{object} sets the deprecated annotation volume.beta.kubernetes.io/mount-options. Kubernetes {version} warns when a PersistentVolume with it is created or updated.'
+remediation_hint: Move the mount options to spec.mountOptions of the PersistentVolume.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Added a warning when creating or updating a PersistentVolume (PV) with the deprecated annotation `volume.beta.kubernetes.io/mount-options`.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kubernetes-pv-beta-mount-options-annotation-deprecated/positive
+  negative: fixtures/k8s-1.31-kubernetes-pv-beta-mount-options-annotation-deprecated/negative
+notes: 'Deprecation section, PR #124819. Warning only: the note does not say the annotation stops working. The replacement field spec.mountOptions is the curator''s inference (the note names none): UNVERIFIED. field_removed is the matcher with change_type deprecation_warning (open question 1).'

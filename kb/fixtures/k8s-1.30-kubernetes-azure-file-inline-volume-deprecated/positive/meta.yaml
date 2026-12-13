@@ -1,0 +1,4 @@
+description: A Deployment mounts an inline azureFile volume in its pod template.
+current_version: '1.29'
+target_version: '1.30'
+server_version: v1.29.0

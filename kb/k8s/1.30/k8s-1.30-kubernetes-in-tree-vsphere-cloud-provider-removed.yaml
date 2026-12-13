@@ -1,0 +1,21 @@
+id: k8s-1.30-kubernetes-in-tree-vsphere-cloud-provider-removed
+title: Kubernetes 1.30 removes the in-tree vSphere cloud provider
+component: kubernetes
+change_type: behavior_changed
+applies:
+  version: '1.30'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: manual
+  params: {}
+message: Kubernetes {version} removes the in-tree vSphere cloud provider. A cluster still running with --cloud-provider=vsphere has no cloud integration after the upgrade.
+remediation_hint: Before upgrading, move to the external vSphere cloud provider and CSI driver (kubelet, kube-apiserver and kube-controller-manager with --cloud-provider=external).
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.30.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: The in-tree cloud provider for vSphere has been deprecated and removed. Users are advised to utilize the external cloud provider and CSI driver available at https://github.com/kubernetes/cloud-provider-vsphere.
+review:
+  status: draft
+notes: 'Other (Cleanup or Flake) section, PR #122937. Manual for the same reason as the Azure entry (flag value). The consequence in the message and the hint are the curator''s gloss: UNVERIFIED.'

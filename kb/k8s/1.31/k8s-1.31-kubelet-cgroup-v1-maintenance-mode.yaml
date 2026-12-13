@@ -1,0 +1,38 @@
+id: k8s-1.31-kubelet-cgroup-v1-maintenance-mode
+title: Kubernetes 1.31 moves cgroup v1 support into maintenance mode
+component: kubelet
+change_type: deprecation_warning
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: node_requirement
+  params:
+    source: node_facts
+    field: cgroup.version
+    parse: raw
+    at_risk_when:
+      operator: eq
+      value: v1
+message: Node {node} uses cgroup {value}. Kubernetes {version} moves cgroup v1 support into maintenance mode (no new features; critical security fixes and best-effort bug fixes only).
+remediation_hint: Plan the move to cgroup v2. Check that the node operating system and the container runtime support cgroup v2, and test workloads on it.
+sources:
+- url: https://kubernetes.io/blog/2024/08/14/kubernetes-1-31-moving-cgroup-v1-support-maintenance-mode/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: the community has decided to move cgroup v1 support into maintenance mode in v1.31.
+- url: https://kubernetes.io/blog/2024/08/14/kubernetes-1-31-moving-cgroup-v1-support-maintenance-mode/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: It's important to note that maintenance mode does not mean deprecation
+- url: https://kubernetes.io/blog/2024/08/13/kubernetes-v1-31-release/
+  kind: blog
+  retrieved: '2026-12-12'
+  quote: It is recommended that you start switching to use cgroup v2 as soon as possible.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kubelet-cgroup-v1-maintenance-mode/positive
+  negative: fixtures/k8s-1.31-kubelet-cgroup-v1-maintenance-mode/negative
+notes: 'Blog only (the 1.31 release blog and the dedicated cgroup v1 post); the changelog adds a warning log, an event and a metric for cgroup v1 use (PR #125328) and a new kubelet flag --fail-cgroupv1 (PR #126031). The blog says maintenance mode "does not mean deprecation": cgroup v1 still works in 1.31, so this is an awareness notice (severity low) on every cgroup v1 node, with change_type deprecation_warning as the nearest vocabulary (author to confirm). Not to be confused with the 1.28 line about cgroup v1 swap support (inventory row).'

@@ -41,6 +41,7 @@ __all__ = [
     "Version",
     "VersionRange",
     "compare_versions",
+    "parse_kernel_release",
     "parse_range",
     "parse_version",
     "try_parse_version",
@@ -135,6 +136,21 @@ def try_parse_version(text: str) -> Version | None:
         return parse_version(text)
     except SemverError:
         return None
+
+
+_KERNEL_RE: Final = re.compile(r"^v?(?P<major>\d+)(?:\.(?P<minor>\d+))?(?:\.(?P<patch>\d+))?")
+
+
+def parse_kernel_release(text: str) -> Version | None:
+    """Reduce a kernel release to its leading `^v?\\d+(\\.\\d+){0,2}` as a release version (`parse: kernel`).
+
+    Everything after it (distro suffix, `+`) is dropped, so `5.10.0-21-amd64` is `5.10.0` and not a
+    pre-release below it. None when there is no leading number (data-formats §3.2).
+    """
+    match = _KERNEL_RE.match(text.strip())
+    if match is None:
+        return None
+    return Version(int(match.group("major")), int(match.group("minor") or 0), int(match.group("patch") or 0))
 
 
 def compare_versions(a: Version, b: Version) -> int:

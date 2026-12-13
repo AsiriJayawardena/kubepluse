@@ -1,0 +1,4 @@
+description: PersistentVolume backed by the in-tree CephFS plugin.
+current_version: '1.30'
+target_version: '1.31'
+server_version: v1.30.0

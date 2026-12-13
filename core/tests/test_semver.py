@@ -8,6 +8,7 @@ from kubepulse.prechange.semver import (
     SemverError,
     Version,
     compare_versions,
+    parse_kernel_release,
     parse_version,
     try_parse_version,
 )
@@ -94,3 +95,33 @@ def test_comparison_with_other_types() -> None:
 def test_str_round_trips_the_normalized_form() -> None:
     assert str(parse_version("v1.7+x")) == "1.7.0+x"
     assert str(parse_version("1.2.3-rc.1")) == "1.2.3-rc.1"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("5.10.0-21-amd64", Version(5, 10, 0)),
+        ("5.15.133+", Version(5, 15, 133)),
+        ("5.10.205-195.807.amzn2.x86_64", Version(5, 10, 205)),
+        ("6.1.66-91.160.amzn2023.x86_64", Version(6, 1, 66)),
+        ("4.18.0-553.el8_10.x86_64", Version(4, 18, 0)),
+        ("5.14.0-427.13.1.el9_4.x86_64", Version(5, 14, 0)),
+        ("6.8.0-45-generic", Version(6, 8, 0)),
+        ("4.14.355-271.569.amzn2.x86_64", Version(4, 14, 355)),
+        ("v5.4", Version(5, 4, 0)),
+    ],
+)
+def test_parse_kernel_release(text: str, want: Version) -> None:
+    assert parse_kernel_release(text) == want
+
+
+@pytest.mark.parametrize("text", ["", "generic", "-5.10", "x5.10.0"])
+def test_parse_kernel_release_without_leading_number(text: str) -> None:
+    assert parse_kernel_release(text) is None
+
+
+def test_kernel_release_is_not_a_prerelease() -> None:
+    kernel = parse_kernel_release("5.10.0-21-amd64")
+    assert kernel is not None
+    assert not kernel < parse_version("5.10.0")
+    assert parse_version("5.10.0-21-amd64") < parse_version("5.10.0")  # plain semver reads a pre-release

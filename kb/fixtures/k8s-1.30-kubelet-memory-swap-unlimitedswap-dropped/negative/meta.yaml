@@ -1,0 +1,6 @@
+description: Same node with memorySwap.swapBehavior LimitedSwap, which 1.30 still accepts.
+current_version: '1.29'
+target_version: '1.30'
+server_version: v1.29.0
+node_versions:
+  worker-1: v1.29.0

@@ -11,10 +11,10 @@ check:
   params:
     source: node_status
     field: status.nodeInfo.kernelVersion
-    parse: semver
+    parse: kernel
     at_risk_when:
       operator: semver_lt
-      value: 5.10.0-0
+      value: "5.10.0"
 message: Node {node} runs kernel {value}, below the Linux 5.10 minimum documented for the Cilium releases that support Kubernetes {version}. A Cilium agent on this node may fail to load its eBPF programs.
 remediation_hint: Check which Cilium version runs on this node. If the cluster uses Cilium, move the node to a kernel at or above 5.10 (or a distribution kernel the Cilium requirements page lists as equivalent, such as 4.18 on RHEL 8.10) before the target Kubernetes minor and the matching Cilium upgrade. If the cluster does not use Cilium, this finding does not apply.
 sources:
@@ -38,6 +38,6 @@ fixtures:
 notes: |-
   Why the trigger is target_at_least_version "1.33": node_requirement cannot be conditioned on an add-on version, so the entry is tied to a Kubernetes minor. From the sibling entry addon-cilium-kubernetes-version-compatibility, the Cilium releases listed for Kubernetes 1.33 are 1.18, 1.19 and 1.20, and the Cilium releases listed for later minors are 1.19 and 1.20; the system-requirements page of each of those three states the 5.10 minimum (retrieved 2026-12-12). For a target below 1.33, Cilium 1.17 and older are also listed and their kernel minimums were not read, so the entry does not apply.
   KNOWN FALSE POSITIVES: (1) the entry cannot tell whether the cluster runs Cilium; it fires on every node below 5.10 once the target is 1.33 or later. (2) The page accepts "equivalent" kernels, with RHEL 8.10's 4.18 as the example; a RHEL 8 node (4.18.0-*.el8) is flagged although Cilium accepts it. (3) The page speaks about the cilium/cilium container image; running Cilium as a native process adds clang+LLVM >= 18.1, which is not checked.
-  Threshold: at_risk_when value is 5.10.0-0, not 5.10.0, on purpose. The analyzer's semver orders a pre-release before its release, so a Debian-style kernel 5.10.0-21-amd64 (pre-release "21-amd64") sorts below 5.10.0 and would be flagged by semver_lt 5.10.0; the numeric pre-release 0 sorts below every alphanumeric one. The negative fixture uses 5.10.0-21-amd64 to hold this. Per docstring of kubepulse.prechange.semver; the semver_lt behaviour on the final analyzer is not verified.
+  Threshold: parse kernel reduces the kernel release to its leading version (data-formats §3.2), so Debian-style 5.10.0-21-amd64 compares as 5.10.0 and is not below the minimum. The negative fixture uses 5.10.0-21-amd64 to hold this.
   The field is read from node status (status.nodeInfo.kernelVersion), which every snapshot has, so no NodeFacts are needed. The requirements page also lists higher kernels for individual features (for example 5.19 for IPv6 BIG TCP); those are not base requirements and are not checked.
   Severity medium: the page states the requirement but not what fails on an older kernel (the message's "may fail" is the curator's wording; the author to confirm).

@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.31-kubernetes-pv-beta-mount-options-annotation-deprecated
+  object:
+    apiVersion: v1
+    kind: PersistentVolume
+    name: nfs-data
+  min_severity: low

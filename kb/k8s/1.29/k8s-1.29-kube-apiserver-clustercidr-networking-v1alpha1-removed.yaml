@@ -1,0 +1,32 @@
+id: k8s-1.29-kube-apiserver-clustercidr-networking-v1alpha1-removed
+title: kube-apiserver 1.29 removes the alpha networking ClusterCIDR API
+component: kube-apiserver
+change_type: api_removed
+applies:
+  version: '1.29'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: api_removed
+  params:
+    group: networking.k8s.io
+    version: v1alpha1
+    kind: ClusterCIDR
+    replacement: networking.k8s.io/v1alpha1 ServiceCIDR (a different resource, for Service ClusterIP ranges)
+message: '{object} uses the alpha networking.k8s.io/v1alpha1 ClusterCIDR API, which Kubernetes {version} removes.'
+remediation_hint: Delete ClusterCIDR objects and stop using the MultiCIDRRangeAllocator feature that created them before upgrading; the release notes name no replacement for per-node Pod CIDR ranges.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.29.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Removed the networking `alpha` API `ClusterCIDR`.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.28.0/staging/src/k8s.io/api/networking/v1alpha1/types.go
+  kind: source-code
+  retrieved: '2026-12-12'
+  quote: type ClusterCIDR struct {
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.29-kube-apiserver-clustercidr-networking-v1alpha1-removed/positive
+  negative: fixtures/k8s-1.29-kube-apiserver-clustercidr-networking-v1alpha1-removed/negative
+notes: 'Deprecation section, PR #121229. The changelog says only "networking alpha API"; group and version networking.k8s.io/v1alpha1 come from the types.go file at v1.28.0 (type ClusterCIDR present) and v1.29.0 (type absent: it lists IPAddress and ServiceCIDR only; an absence cannot be quoted). Alpha API, off by default, so few clusters have objects; severity low is the curator''s choice. The replacement field is a pointer to a different feature, not a migration path: UNVERIFIED.'

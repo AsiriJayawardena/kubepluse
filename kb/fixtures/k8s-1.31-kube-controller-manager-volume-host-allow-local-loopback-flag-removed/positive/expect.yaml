@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.31-kube-controller-manager-volume-host-allow-local-loopback-flag-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: high
+  field: static_pods[kube-controller-manager].flags

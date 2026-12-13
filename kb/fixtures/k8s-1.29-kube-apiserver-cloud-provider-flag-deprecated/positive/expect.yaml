@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.29-kube-apiserver-cloud-provider-flag-deprecated
+  object:
+    apiVersion: v1
+    kind: Node
+    name: cp-1
+  min_severity: low
+  field: static_pods[kube-apiserver].flags

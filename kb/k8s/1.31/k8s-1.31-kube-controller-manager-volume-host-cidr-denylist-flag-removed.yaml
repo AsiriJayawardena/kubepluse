@@ -1,0 +1,26 @@
+id: k8s-1.31-kube-controller-manager-volume-host-cidr-denylist-flag-removed
+title: kube-controller-manager 1.31 removes the --volume-host-cidr-denylist flag
+component: kube-controller-manager
+change_type: flag_removed
+applies:
+  version: '1.31'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-controller-manager
+    flag: --volume-host-cidr-denylist
+message: The kube-controller-manager on {node} runs with --volume-host-cidr-denylist, which is removed in Kubernetes {version}.
+remediation_hint: Remove --volume-host-cidr-denylist from the kube-controller-manager static Pod manifest before upgrading.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+  kind: changelog
+  retrieved: '2026-12-12'
+  quote: Removed deprecated command flags --volume-host-cidr-denylist and --volume-host-allow-local-loopback from kube-controller-manager.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.31-kube-controller-manager-volume-host-cidr-denylist-flag-removed/positive
+  negative: fixtures/k8s-1.31-kube-controller-manager-volume-host-cidr-denylist-flag-removed/negative
+notes: 'API Change section, PR #124017. Completes the deprecation in k8s-1.28-kube-controller-manager-volume-host-cidr-denylist-flag-deprecated. One note covers two flags; each has its own entry. Severity high assumes a startup failure on an unknown flag: author to confirm.'

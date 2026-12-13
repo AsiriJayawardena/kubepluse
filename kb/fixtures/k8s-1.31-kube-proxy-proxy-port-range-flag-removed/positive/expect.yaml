@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.31-kube-proxy-proxy-port-range-flag-removed
+  object:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    namespace: kube-system
+    name: kube-proxy
+  min_severity: medium
