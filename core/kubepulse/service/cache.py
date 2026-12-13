@@ -89,6 +89,8 @@ class ClusterCache:
         self._listeners: list[Listener] = []
         self.server_version: str | None = None
         self.discovery_warnings: list[str] = []
+        # Set once the first discovery has registered every resource (see `synced`).
+        self.discovered = False
 
     # ------------------------------------------------------------ registration and state
 
@@ -130,8 +132,9 @@ class ClusterCache:
             return sorted(n for n, s in self._states.items() if not s.listed and s.failure is None)
 
     def synced(self) -> bool:
+        """Discovery has run once and every registered resource finished its first list (or failed)."""
         with self._lock:
-            return bool(self._states) and not self.pending()
+            return self.discovered and not self.pending()
 
     # ------------------------------------------------------------ updates (informer threads)
 

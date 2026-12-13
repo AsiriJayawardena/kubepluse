@@ -13,10 +13,9 @@ func Live() http.Handler {
 	})
 }
 
-// Readiness is a readiness flag. The zero value is not ready.
-//
-// TODO(phase-2): in the agent, become ready only after the first heartbeat attempt, so a
-// DaemonSet rollout (maxUnavailable 10%) waits for a working control channel.
+// Readiness is a readiness flag. The zero value is not ready. The agent sets it after its first
+// heartbeat attempt has finished, so a DaemonSet rollout (maxUnavailable 10%) waits for a
+// working control channel.
 type Readiness struct {
 	ready atomic.Bool
 }

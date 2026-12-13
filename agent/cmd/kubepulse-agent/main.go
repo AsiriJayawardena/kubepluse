@@ -2,9 +2,11 @@
 // as a hostNetwork DaemonSet and reports over the control channel (Lease, NodeReport and
 // NodeFacts) and the data channel (/metrics, scraped by the otelcol sidecar).
 //
-// This Phase 0 skeleton loads and validates its configuration, serves /healthz, /readyz and
-// /metrics on the metrics address, and shuts down gracefully on SIGTERM or SIGINT. The
-// sub-systems arrive in Phase 2 (docs/roadmap.md).
+// It loads and validates its configuration, serves /healthz, /readyz and /metrics on the metrics
+// address, starts the sub-systems in the spec's order, and shuts down gracefully on SIGTERM or
+// SIGINT. Each sub-system runs in its own goroutine and is restarted if it panics, so a failing
+// one never blocks the heartbeat. The probes, peers, log-template and upgrade-window sub-systems
+// arrive in Phase 2 slice 2 (docs/roadmap.md).
 package main
 
 import (
@@ -18,12 +20,20 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
+	"time"
+
+	"k8s.io/client-go/rest"
 
 	"kubepulse.example.io/agent/internal/config"
+	"kubepulse.example.io/agent/internal/facts"
 	"kubepulse.example.io/agent/internal/health"
+	"kubepulse.example.io/agent/internal/heartbeat"
 	"kubepulse.example.io/agent/internal/httpserv"
+	"kubepulse.example.io/agent/internal/kube"
 	"kubepulse.example.io/agent/internal/metrics"
+	"kubepulse.example.io/agent/internal/report"
 	"kubepulse.example.io/agent/internal/version"
 )
 
@@ -34,9 +44,19 @@ const (
 	exitUsage   = 2
 )
 
-// pendingSubsystems are the Phase 2 sub-systems, in start-up order (agent-protocol.md,
-// "Lifecycle and budgets": heartbeat, then facts, then probes, then log mining).
-var pendingSubsystems = []string{"heartbeat", "facts", "probes", "peers", "logtpl", "window", "report"}
+// pendingSubsystems are the sub-systems not in this build yet (Phase 2 slice 2), in start-up
+// order (agent-protocol.md, "Lifecycle and budgets": heartbeat, then facts, then probes, then
+// log mining).
+var pendingSubsystems = []string{"probes", "peers", "logtpl", "window"}
+
+// conditionFactsPublished is the NodeReport condition that carries the facts publisher's state.
+const conditionFactsPublished = "FactsPublished"
+
+// newRESTConfig returns the API client configuration. Tests replace it.
+var newRESTConfig = rest.InClusterConfig
+
+// restartDelay is the pause before a sub-system that panicked or returned early is restarted.
+var restartDelay = 5 * time.Second
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -45,8 +65,8 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Getenv, os.Stderr))
 }
 
-// run loads the configuration, binds the metrics address and serves until ctx is done. It
-// returns the process exit code.
+// run loads the configuration, binds the metrics address, builds the API clients and serves
+// until ctx is done. It returns the process exit code.
 func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
 	cfg, err := config.LoadAgent(config.Source{Args: args, Getenv: getenv, Output: stderr})
 	if errors.Is(err, flag.ErrHelp) {
@@ -68,7 +88,19 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		logger.Error("cannot listen on the metrics address", "addr", cfg.MetricsAddr, "err", err)
 		return exitFailure
 	}
-	if err := serve(ctx, ln, logger); err != nil {
+	restCfg, err := newRESTConfig()
+	if err != nil {
+		_ = ln.Close()
+		logger.Error("no in-cluster API configuration; run the agent as a pod with its service account", "err", err)
+		return exitFailure
+	}
+	clients, err := kube.NewClients(restCfg, "kubepulse-agent/"+version.Version)
+	if err != nil {
+		_ = ln.Close()
+		logger.Error("cannot build the API clients", "err", err)
+		return exitFailure
+	}
+	if err := serve(ctx, ln, logger, newAgent(cfg, clients, logger)); err != nil {
 		logger.Error("kubepulse-agent stopped with an error", "err", err)
 		return exitFailure
 	}
@@ -76,33 +108,149 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	return exitOK
 }
 
-// serve starts the sub-systems and serves the agent's endpoints on ln until ctx is done.
-func serve(ctx context.Context, ln net.Listener, logger *slog.Logger) error {
+// agent holds the running sub-systems.
+type agent struct {
+	cfg       config.Agent
+	logger    *slog.Logger
+	heartbeat *heartbeat.Heartbeat
+	facts     *facts.Publisher
+	report    *report.Reporter
+}
+
+// newAgent builds the sub-systems from the configuration and clients.
+func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
+	labels := map[string]string{"app.kubernetes.io/name": "kubepulse-agent"}
+	nodes := kube.NewNodeGetter(c.Core, cfg.NodeName)
+	a := &agent{cfg: cfg, logger: logger}
+
+	a.heartbeat = heartbeat.New(heartbeat.Config{
+		Leases:    c.HeartbeatCoordination,
+		Nodes:     kube.NewNodeGetter(c.HeartbeatCore, cfg.NodeName),
+		Namespace: cfg.PodNamespace,
+		Name:      cfg.LeaseName(),
+		NodeName:  cfg.NodeName,
+		Interval:  cfg.HeartbeatInterval(),
+		Logger:    logger.With("subsystem", "heartbeat"),
+	})
+	a.facts = facts.NewPublisher(facts.PublisherConfig{
+		Collector: &facts.Collector{
+			Paths:             facts.HostPaths(cfg.HostRoot),
+			ReadKubeletConfig: cfg.FactsReadKubeletConfig,
+			ReadStaticPods:    cfg.FactsReadStaticPods,
+		},
+		Nodes:    nodes,
+		Writer:   kube.NewStatusWriter(c.Dynamic, kube.NodeFactsResource, "NodeFacts", cfg.NodeName, labels, nodes),
+		NodeName: cfg.NodeName,
+		Interval: cfg.FactsInterval(),
+		Logger:   logger.With("subsystem", "facts"),
+	})
+	a.report = report.New(report.Config{
+		Writer:        kube.NewStatusWriter(c.Dynamic, kube.NodeReportResource, "NodeReport", cfg.NodeName, labels, nodes),
+		AgentVersion:  version.Version,
+		MaxAge:        cfg.ReportInterval(),
+		CheckInterval: cfg.HeartbeatInterval(),
+		Inputs: report.Inputs{
+			APIServerLatency: a.heartbeat.LastLatency,
+			Conditions:       a.factsCondition,
+		},
+		Logger: logger.With("subsystem", "report"),
+	})
+	return a
+}
+
+// factsCondition turns the facts publisher's state into the FactsPublished condition.
+func (a *agent) factsCondition() []report.ConditionInput {
+	st := a.facts.State()
+	status := "False"
+	switch {
+	case st.Reason == facts.ReasonPending:
+		status = "Unknown"
+	case st.OK:
+		status = "True"
+	}
+	return []report.ConditionInput{{Type: conditionFactsPublished, Status: status, Reason: st.Reason}}
+}
+
+// start runs the sub-systems in start-up order until ctx is done. The returned WaitGroup is done
+// when all have stopped.
+func (a *agent) start(ctx context.Context) *sync.WaitGroup {
+	var wg sync.WaitGroup
+	supervise(ctx, &wg, a.logger, "heartbeat", a.heartbeat.Run)
+	supervise(ctx, &wg, a.logger, "facts", a.facts.Run)
+	supervise(ctx, &wg, a.logger, "report", a.report.Run)
+	return &wg
+}
+
+// gather returns the agent's metric families.
+func (a *agent) gather() []metrics.Family {
+	return []metrics.Family{
+		metrics.BuildInfo(metrics.AgentBuildInfo, version.Version, version.Commit),
+		a.heartbeat.Family(a.cfg.NodeName),
+	}
+}
+
+// supervise runs fn in its own goroutine until ctx is done, restarting it after restartDelay
+// when it panics or returns early. A panic is logged, never propagated, so one sub-system cannot
+// take the heartbeat down with it.
+func supervise(ctx context.Context, wg *sync.WaitGroup, logger *slog.Logger, name string, fn func(context.Context)) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						logger.Error("sub-system panicked; restarting", "subsystem", name, "panic", fmt.Sprint(r))
+					}
+				}()
+				fn(ctx)
+			}()
+			if ctx.Err() != nil {
+				return
+			}
+			t := time.NewTimer(restartDelay)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+		}
+	}()
+}
+
+// serve starts the sub-systems and serves the agent's endpoints on ln until ctx is done. The
+// agent becomes ready after its first heartbeat attempt has finished, so a DaemonSet rollout
+// (maxUnavailable 10%) waits for a working control channel; it stays ready if that attempt
+// failed, because the heartbeat retries on its own.
+func serve(ctx context.Context, ln net.Listener, logger *slog.Logger, a *agent) error {
 	var ready health.Readiness
-	srv := httpserv.New(newHandler(&ready, logger), logger)
+	srv := httpserv.New(newHandler(&ready, a.gather, logger), logger)
 
-	// TODO(phase-2): start the sub-systems in pendingSubsystems order, each in its own
-	// goroutine so a failing one never blocks the heartbeat, and stop them when ctx is done.
-	logger.Info("sub-systems are not enabled in this build (Phase 2)", "pending", pendingSubsystems)
+	wg := a.start(ctx)
+	logger.Info("sub-systems started", "running", []string{"heartbeat", "facts", "report"}, "pending", pendingSubsystems)
 
-	ready.Set(true)
+	go func() {
+		select {
+		case <-a.heartbeat.FirstAttempt():
+			if ctx.Err() == nil {
+				ready.Set(true)
+			}
+		case <-ctx.Done():
+		}
+	}()
 	context.AfterFunc(ctx, func() { ready.Set(false) })
 	logger.Info("serving /healthz, /readyz and /metrics", "addr", ln.Addr().String())
-	return httpserv.Serve(ctx, srv, ln, httpserv.ShutdownTimeout)
+	err := httpserv.Serve(ctx, srv, ln, httpserv.ShutdownTimeout)
+	wg.Wait()
+	return err
 }
 
 // newHandler returns the agent's routes. No route reads a request body.
-func newHandler(ready *health.Readiness, logger *slog.Logger) http.Handler {
+func newHandler(ready *health.Readiness, gather func() []metrics.Family, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", health.Live())
 	mux.Handle("GET /readyz", ready.Handler())
 	mux.Handle("GET /metrics", metrics.Handler(gather, logger))
 	return mux
-}
-
-// gather returns the agent's metric families. Phase 2 sub-systems add theirs here.
-func gather() []metrics.Family {
-	return []metrics.Family{
-		metrics.BuildInfo(metrics.AgentBuildInfo, version.Version, version.Commit),
-	}
 }

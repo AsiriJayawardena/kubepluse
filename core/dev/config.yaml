@@ -1,0 +1,19 @@
+# kubepulse-core development config (docs/specs/config.md), for running core on a workstation:
+#
+#   cd core && uv run kubepulse serve --context kind-kubepulse-default --config dev/config.yaml \
+#       --data-dir dev/data --kb ../kb --namespace kubepulse-system
+#
+# Add --no-leader-elect when the chart is not installed (no kubepulse-system namespace for the
+# leader Lease). Core writes UpgradeAssessment status and creates the leader Lease, so point it at
+# sandbox contexts only (AGENTS.md, cluster safety).
+#
+# Every key is optional: omitted keys take the config.md defaults, and unknown keys are refused.
+# In a cluster the chart renders the full values tree to /etc/kubepulse/config.yaml instead.
+core:
+  replicas: 1
+  snapshots:
+    intervalMinutes: 15
+    keep: 8
+dashboard:
+  auth:
+    mode: none

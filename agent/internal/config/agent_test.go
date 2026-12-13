@@ -21,6 +21,11 @@ func TestLoadAgent(t *testing.T) {
 		ReportSeconds:    DefaultReportSeconds,
 		MetricsAddr:      DefaultMetricsAddr,
 		LogLevel:         slog.LevelInfo,
+
+		HostRoot:               DefaultHostRoot,
+		FactsIntervalMinutes:   DefaultFactsIntervalMinutes,
+		FactsReadKubeletConfig: true,
+		FactsReadStaticPods:    true,
 	}
 	with := func(f func(*Agent)) Agent {
 		a := defaults
@@ -46,12 +51,33 @@ func TestLoadAgent(t *testing.T) {
 				"KUBEPULSE_REPORT_SECONDS":    " 30 ",
 				"KUBEPULSE_METRICS_ADDR":      "[::1]:9470",
 				"KUBEPULSE_LOG_LEVEL":         "DEBUG",
+
+				"KUBEPULSE_HOST_ROOT":                 "/hostfs",
+				"KUBEPULSE_FACTS_INTERVAL_MINUTES":    "30",
+				"KUBEPULSE_FACTS_READ_KUBELET_CONFIG": "false",
+				"KUBEPULSE_FACTS_READ_STATIC_PODS":    "0",
 			},
 			want: Agent{
 				NodeName: "ip-10-0-0-5.ec2.internal", PodNamespace: "monitoring",
 				HeartbeatSeconds: 5, ReportSeconds: 30, MetricsAddr: "[::1]:9470", LogLevel: slog.LevelDebug,
+				HostRoot: "/hostfs", FactsIntervalMinutes: 30,
 			},
 		},
+		{
+			name: "facts flags",
+			env:  map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_FACTS_READ_STATIC_PODS": "false"},
+			args: []string{"--facts-read-static-pods=true", "--facts-read-kubelet-config=false", "--host-root=/"},
+			want: with(func(a *Agent) { a.FactsReadKubeletConfig, a.HostRoot = false, "/" }),
+		},
+		{
+			name:    "unparsable boolean",
+			env:     map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_FACTS_READ_STATIC_PODS": "maybe"},
+			wantErr: []string{`KUBEPULSE_FACTS_READ_STATIC_PODS="maybe" is not a boolean`},
+		},
+		{name: "host root relative", env: node, args: []string{"--host-root=host"}, wantErr: []string{"clean absolute path"}},
+		{name: "host root unclean", env: node, args: []string{"--host-root=/host/"}, wantErr: []string{"clean absolute path"}},
+		{name: "facts interval zero", env: node, args: []string{"--facts-interval-minutes=0"}, wantErr: []string{"facts interval 0m"}},
+		{name: "facts interval too long", env: node, args: []string{"--facts-interval-minutes=1441"}, wantErr: []string{"outside 1-1440m"}},
 		{
 			name: "flags override environment",
 			env:  map[string]string{"NODE_NAME": "from-env", "KUBEPULSE_HEARTBEAT_SECONDS": "5"},
@@ -157,6 +183,10 @@ func TestAgentDerivedValues(t *testing.T) {
 	}
 	if got := a.ReportInterval().Seconds(); got != 60 {
 		t.Errorf("ReportInterval = %vs, want 60s", got)
+	}
+	a.FactsIntervalMinutes = 10
+	if got := a.FactsInterval().Minutes(); got != 10 {
+		t.Errorf("FactsInterval = %vm, want 10m", got)
 	}
 }
 

@@ -6,7 +6,7 @@ The decision record is ADR-0004. This file is the contract the Go code and the c
 
 | Container | Image | Role | Ports |
 |---|---|---|---|
-| `agent` | `kubepulse-agent` (Go, distroless, static) | Node facts, probes of the local canary and remote canaries, log-template mining, heartbeat, `NodeReport` and `NodeFacts` | `127.0.0.1:9469` serves `/metrics`, `/healthz` (liveness), `/readyz` (readiness: configuration valid, listener up, not shutting down) |
+| `agent` | `kubepulse-agent` (Go, distroless, static) | Node facts, probes of the local canary and remote canaries, log-template mining, heartbeat, `NodeReport` and `NodeFacts` | `127.0.0.1:9469` serves `/metrics`, `/healthz` (liveness), `/readyz` (readiness: configuration valid, listener up, first heartbeat attempt finished (successful or not), not shutting down) |
 | `otelcol` | OpenTelemetry Collector contrib (pinned) or a slim OCB build | Scrapes the agent; host and kubelet stats; remote write with a persistent queue | `127.0.0.1:13133` health |
 
 Pod settings:
@@ -15,19 +15,36 @@ Pod settings:
 - Tolerations for all `NoSchedule` and `NoExecute` taints when `tolerateControlPlane` is set.
 - `updateStrategy.rollingUpdate.maxUnavailable: 10%`.
 
-Read-only hostPath mounts:
+Read-only hostPath mounts. In the `agent` container each is mounted at its host path under `KUBEPULSE_HOST_ROOT` (default `/host`), so `/etc/cni/net.d` is at `/host/etc/cni/net.d`:
 - `/sys/fs/cgroup`
 - `/var/lib/kubelet/config.yaml`
+- `/var/lib/kubelet/kubeadm-flags.env` (kubeadm; kubelet flags)
+- `/etc/default/kubelet` (optional; `KUBELET_EXTRA_ARGS` on some distributions)
 - `/etc/kubernetes/manifests`
 - `/var/log/pods`
 - `/etc/cni/net.d`
 - `/proc/sys/kernel/random/boot_id`
 
+Single files use hostPath `type: File` and directories `type: Directory`. Never leave the type empty or use a `*OrCreate` type: with an empty type the runtime creates a missing source path on the host as a directory, which is a write to node files and would break a later `kubeadm join` that expects `kubeadm-flags.env` to be a file. A path that does not exist on a distribution is turned off in values; the fact it feeds is then `null` (unknown). The agent never mounts `/var/lib/kubelet` as a whole, because pod volumes, including projected tokens, live under it.
+
 Read-write hostPath mount: `/var/lib/kubepulse` (Drain state and the otelcol queue).
 
 The `otelcol` container also mounts the host root `/` **read-only** at `/hostfs`, which the `hostmetrics` receiver needs (`root_path: /hostfs`). The chart README documents this trade-off.
 
-Kernel version, OS image and container runtime version come from Node `status.nodeInfo` through the API. The agent never mounts the CRI socket.
+Kernel version, OS image, container runtime version and kubelet version come from Node `status.nodeInfo` through the API. The agent never mounts the CRI socket. `kernel_modules` comes from the agent container's own `/proc/modules`, which lists the host kernel's modules because the kernel is shared; it needs no mount.
+
+## Control-channel writes
+
+| Object | When | Requests |
+|---|---|---|
+| Lease `kubepulse-agent-<node>` (namespace `POD_NAMESPACE`) | Every `heartbeatSeconds`; each wait is drawn from [0.9, 1.0] × the interval, so a renewal is never late and agents started together spread out. On failure: retry after 1 s, doubling, capped at the interval | 1 update per renewal (the last Lease returned is updated in place). A conflict or a missing Lease costs one extra get, and a create |
+| `NodeFacts` `<node>` (cluster-scoped) | A check every minute: one Node get with `resourceVersion=0` (served from the API server's watch cache) plus a local `boot_id` read. A full collection at start, every `agent.facts.intervalMinutes`, and when the check sees `boot_id` or the kubelet version change | Status written only when the content, everything except `collected_at`, differs from what the object holds. After a restart the agent reads the object once and compares |
+| `NodeReport` `<node>` (cluster-scoped) | Compared with the last report written every `heartbeatSeconds`. Written on a significant change (`docs/specs/crds.md`), at most once per `heartbeatSeconds`, and otherwise when the last write is `reportSeconds` old | 1 server-side apply of the status per write |
+
+- The heartbeat uses its own client and rate limiter (QPS 2, burst 4). Everything else shares one client at QPS 5, burst 10. Built-in types use protobuf; the custom resources use JSON.
+- The Lease's `holderIdentity` is the node name and `leaseDurationSeconds` is 3 × `heartbeatSeconds`, the age at which core marks the node silent. The Lease is created with an owner reference to its Node when the agent can read the Node, so it is garbage-collected with the node.
+- `NodeFacts` and `NodeReport` are created (metadata only, with an owner reference to the Node) and then written with server-side apply of the `status` subresource, field manager `kubepulse-agent`, `force: true`. The agent is the only writer of these statuses, so fields it stops sending are removed.
+- Expected steady load per node with the defaults: 0.1 Lease updates/s, about 0.017 cached Node reads/s, at most 0.017 `NodeReport` writes/s on a quiet node, and `NodeFacts` writes only on change.
 
 ## Channels
 
@@ -85,6 +102,10 @@ Flags win over environment variables, which win over defaults. An invalid config
 | agent | `KUBEPULSE_HEARTBEAT_SECONDS` | 10 (`agent.heartbeatSeconds`) | 1–300 |
 | agent | `KUBEPULSE_REPORT_SECONDS` | 60 (`agent.reportSeconds`) | 10–3600, and at least the heartbeat |
 | agent | `KUBEPULSE_METRICS_ADDR` | `127.0.0.1:9469` | |
+| agent | `KUBEPULSE_HOST_ROOT` | `/host` | a clean absolute path; where the read-only hostPaths are mounted |
+| agent | `KUBEPULSE_FACTS_INTERVAL_MINUTES` | 10 (`agent.facts.intervalMinutes`) | 1–1440 |
+| agent | `KUBEPULSE_FACTS_READ_KUBELET_CONFIG` | `true` (`agent.facts.readKubeletConfig`) | boolean; `false` makes `kubelet.config` and `kubelet.flags` null |
+| agent | `KUBEPULSE_FACTS_READ_STATIC_PODS` | `true` (`agent.facts.readStaticPods`) | boolean; `false` makes `static_pods` null |
 | canary | `KUBEPULSE_CANARY_PORT` | 8080 (`canary.port`) | |
 | canary | `KUBEPULSE_LARGE_PAYLOAD_BYTES` | 65536 (`agent.probes.largePayload.bytes`) | 1 B – 1 MiB |
 | canary | `HOST_IP` | from `status.hostIP` | required unless a token file is set |
@@ -114,7 +135,7 @@ It clears the window 10 minutes after none of these conditions hold. Core combin
 
 ## Lifecycle and budgets
 
-- Start-up order: heartbeat, then facts, then probes, then log mining. A failed sub-system never blocks the heartbeat.
+- Start-up order: heartbeat, then facts, then probes, then log mining. A failed sub-system never blocks the heartbeat. Each sub-system runs in its own goroutine; one that panics or returns early is logged and restarted after 5 s.
 - During a drain, DaemonSet pods normally keep running. On a reboot or kubelet restart the agent restarts and resumes from `/var/lib/kubepulse`.
 - Budget: the agent stays under 100m CPU and 128Mi at p95 on a 30-pod node, and otelcol under 100m and 128Mi. `make overhead` measures both, and E2 reports them.
 - API-server load: N nodes × (1 Lease renewal every 10 s, plus 1 `NodeReport` update every 60 s). Document the measured request rate.

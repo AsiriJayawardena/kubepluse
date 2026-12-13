@@ -20,7 +20,7 @@ import asyncio
 import contextlib
 import logging
 import secrets
-from collections.abc import Callable, Coroutine
+from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -181,12 +181,14 @@ class CoreService:
     async def stop(self) -> None:
         self._stop.set()
         await self._stop_leading()
-        for task in self._tasks:
-            task.cancel()
-        for task in self._tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.wait_for(task, timeout=5.0)
-        self._tasks.clear()
+        tasks, self._tasks = self._tasks, []
+        if tasks:
+            # The loops end on their own once _stop is set; the elector releases the Lease on its way out.
+            _, pending = await asyncio.wait(tasks, timeout=5.0)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.wait(pending, timeout=1.0)
         await asyncio.to_thread(self.factory.stop)
         if self.heartbeat_informer is not None:
             self.heartbeat_informer.stop()
@@ -226,6 +228,7 @@ class CoreService:
         self.cache.discovery_warnings = list(self.factory.warnings)
         if started or stopped:
             log.info("discovery: %d informers started, %d stopped", len(started), len(stopped))
+        self.cache.discovered = True
         self.discovered.set()
 
     async def _discovery_loop(self) -> None:
@@ -353,6 +356,3 @@ class CoreService:
 def default_identity(pod_name: str | None) -> str:
     """The leader-election identity: the pod name plus a random suffix (unique per process)."""
     return f"{pod_name or 'kubepulse-core'}-{secrets.token_hex(3)}"
-
-
-TaskFactory = Callable[[], Coroutine[Any, Any, Any]]

@@ -1,0 +1,106 @@
+"""Core config (docs/specs/config.md): the chart's values tree loads, unknown keys are refused."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from kubepulse.service.settings import ConfigError, Settings, load_settings, parse_settings
+
+from conftest import REPO_ROOT
+
+VALUES = REPO_ROOT / "charts" / "kubepulse" / "values.yaml"
+DEV_CONFIG = Path(__file__).resolve().parents[1] / "dev" / "config.yaml"
+
+
+def test_chart_values_tree_loads_and_matches_defaults() -> None:
+    """The chart renders the whole values tree into config.yaml (core-configmap.yaml)."""
+    values = yaml.safe_load(VALUES.read_text(encoding="utf-8"))
+    settings = parse_settings(values)
+    defaults = Settings()
+    # Every key the chart sets equals the model's default, except values the chart deliberately
+    # overrides (the pinned otelcol image).
+    dumped = settings.model_dump(by_alias=True)
+    expected = defaults.model_dump(by_alias=True)
+    dumped["agent"]["otelcol"]["image"] = expected["agent"]["otelcol"]["image"]
+    assert dumped == expected
+
+
+def test_defaults_mirror_config_md() -> None:
+    s = Settings()
+    assert s.core.watch.exclude_resources[0] == "secrets"
+    assert s.dashboard.auth.mode == "none"
+    assert s.core.snapshots.keep == 48
+    assert s.agent.heartbeat_seconds == 10
+    assert s.intelligence.pre_change.include_readiness is True
+    assert s.global_.cluster_name == ""
+    assert s.incidents.explain == "on_demand"
+    assert s.core.changes.controller_managers == ["kube-controller-manager", "kube-scheduler", "kubelet"]
+
+
+def test_secrets_are_excluded_even_when_config_omits_them() -> None:
+    s = parse_settings({"core": {"watch": {"excludeResources": ["events"]}}})
+    assert "secrets" in s.excluded_resources()
+    assert "events" in s.excluded_resources()
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"bogus": 1},
+        {"core": {"bogus": 1}},
+        {"core": {"snapshots": {"intervalMinute": 5}}},
+        {"intelligence": {"runtime": {"detectors": [{"name": "rules", "extra": True}]}}},
+        {"dashboard": {"auth": {"mode": "basic"}}},
+        {"remediation": {"gitops": {"pathMapping": [{"match": {"kind": "Deployment", "other": 1}, "path": "x"}]}}},
+    ],
+)
+def test_unknown_keys_and_bad_values_are_errors(document: dict[str, object]) -> None:
+    with pytest.raises(ConfigError, match="invalid configuration"):
+        parse_settings(document)
+
+
+def test_errors_do_not_echo_values() -> None:
+    with pytest.raises(ConfigError) as info:
+        parse_settings({"collection": {"mode": "https://secret.example/token=abc"}})
+    assert "secret.example" not in str(info.value)
+    assert "collection.mode" in str(info.value)
+
+
+def test_empty_file_means_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("", encoding="utf-8")
+    assert load_settings(path) == Settings()
+
+
+def test_not_a_mapping_and_bad_yaml(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("- a\n- b\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="mapping"):
+        load_settings(path)
+    path.write_text("core: [\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        load_settings(path)
+    with pytest.raises(ConfigError, match="cannot read"):
+        load_settings(tmp_path / "missing.yaml")
+
+
+def test_dev_config_loads() -> None:
+    settings = load_settings(DEV_CONFIG)
+    assert settings.core.snapshots.keep == 8
+    assert settings.dashboard.auth.mode == "none"
+
+
+def test_camel_case_keys_and_aliases() -> None:
+    s = parse_settings(
+        {
+            "global": {"clusterName": "lab", "imagePullSecrets": ["a", {"name": "b"}]},
+            "agent": {"otelcol": {"queueSizeMiB": 64}},
+            "remediation": {"gitops": {"pathMapping": [{"match": {"name_regex": "^web"}, "path": "p"}]}},
+        }
+    )
+    assert s.global_.cluster_name == "lab"
+    assert s.agent.otelcol.queue_size_mi_b == 64
+    assert s.remediation.gitops.path_mapping[0].match.name_regex == "^web"

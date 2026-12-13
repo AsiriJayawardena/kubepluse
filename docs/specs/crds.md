@@ -88,6 +88,11 @@ status: { …NodeFacts record without "node" and "format"… }   # the object na
 
 The agent updates it at start and every `agent.facts.intervalMinutes` (default 10), or immediately when `boot_id` or the kubelet version changes.
 
+- **Writes only on change.** The agent writes the status only when its content, everything except `collected_at`, differs from what the object holds. `collected_at` is therefore the time of the collection that produced the current content, not of the last check. The check cadence and request costs are in `docs/specs/agent-protocol.md` ("Control-channel writes").
+- **Nulls are omitted.** Null fields are left out of the status (structural schemas prune them anyway). Readers treat an absent field as `null` (unknown), which is what the Python reader already does; an empty list `[]` is kept and still means "known to be empty".
+- **Schema.** `status.kubelet.config` is an arbitrary map (the node's redacted kubelet config) and needs `x-kubernetes-preserve-unknown-fields: true`. Every other field has the fixed shape of data-formats §2.
+- **Metadata.** Label `app.kubernetes.io/name: kubepulse-agent`. The owner reference to the Node is set when the agent creates the object.
+
 ## NodeReport
 
 ```yaml
@@ -107,8 +112,12 @@ status:
 ```
 
 - Updated every `agent.reportSeconds` (default 60), or immediately when a probe ratio moves more than 0.2 or the upgrade window changes.
+  - **Change plus max age.** The agent compares the current report with the last one *written* every `agent.heartbeatSeconds`. It writes at once on a significant change: the agent version; the upgrade window appearing, disappearing, or changing `active` or its set of `reasons`; a probe ratio appearing, disappearing or moving more than 0.2 from the written value; a condition's `status` or `reason`. Two writes are at least `agent.heartbeatSeconds` apart. Without a significant change, the report is rewritten when the last write is `agent.reportSeconds` old, so `reportSeconds` is the max age and a quiet node costs one write per `reportSeconds`. Large-cluster mode (roadmap) raises `reportSeconds` rather than changing this rule. `apiServerLatencyMs`, `logTemplates` and `dataChannel` are not significant by themselves; they ride along with the next write.
+  - **Missing sections.** `upgradeWindow`, `probes` ratios, `logTemplates` and `dataChannel` are omitted until the sub-system that feeds them runs (Phase 2 slice 2); readers treat an absent section as unknown. `probes.apiServerLatencyMs` is the round trip of the last successful heartbeat renewal.
+  - **Conditions.** `Reporting` is `True` with reason `Ok` whenever the agent writes. `FactsPublished` carries the `NodeFacts` publisher's last attempt: `True`/`Published`, `False`/`NodeUnavailable` (the agent could not read its Node), `False`/`PublishFailed`, or `Unknown`/`Pending` before the first attempt. `lastTransitionTime` changes only when `status` changes.
+  - **Metadata.** Label `app.kubernetes.io/name: kubepulse-agent` and an owner reference to the Node, set when the agent creates the object, so it is garbage-collected with the node.
 - **Open (Phase 2, before the log-template work):** `docs/specs/agent-protocol.md` says this status carries up to 50 new redacted templates per period, but the shape above has no field for them, so the structural schema would prune them. Add the field here first, then to the CRD in `charts/kubepulse/crds/`.
-- **Heartbeat** is separate and cheap: a Lease `kubepulse-agent-<node>` in namespace `kubepulse-agent`, renewed every `agent.heartbeatSeconds` (default 10).
+- **Heartbeat** is separate and cheap: a Lease `kubepulse-agent-<node>` in namespace `kubepulse-agent`, renewed every `agent.heartbeatSeconds` (default 10). `spec.holderIdentity` is the node name, `spec.leaseDurationSeconds` is 3 × `heartbeatSeconds`, and `spec.renewTime` is the renewal time; core reads the age of `renewTime`. Labels `app.kubernetes.io/name: kubepulse-agent` and `app.kubernetes.io/component: heartbeat`; an owner reference to the Node when the agent could read it at creation.
 - Core marks a node **silent** when its Lease is older than 3× that interval. A silent node is itself a finding.
 
 ## Hardening

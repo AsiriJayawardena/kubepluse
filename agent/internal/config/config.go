@@ -12,6 +12,10 @@
 //	--heartbeat-seconds  KUBEPULSE_HEARTBEAT_SECONDS  10               agent.heartbeatSeconds
 //	--report-seconds     KUBEPULSE_REPORT_SECONDS     60               agent.reportSeconds
 //	--metrics-addr       KUBEPULSE_METRICS_ADDR       127.0.0.1:9469   agent-protocol.md, pod layout
+//	--host-root          KUBEPULSE_HOST_ROOT          /host            where the chart mounts the read-only hostPaths
+//	--facts-interval-minutes  KUBEPULSE_FACTS_INTERVAL_MINUTES  10     agent.facts.intervalMinutes
+//	--facts-read-kubelet-config  KUBEPULSE_FACTS_READ_KUBELET_CONFIG  true  agent.facts.readKubeletConfig
+//	--facts-read-static-pods  KUBEPULSE_FACTS_READ_STATIC_PODS  true   agent.facts.readStaticPods
 //	--log-level          KUBEPULSE_LOG_LEVEL          info
 //
 // # Canary (kubepulse-canary)
@@ -116,6 +120,18 @@ func (l *loader) intVar(p *int, name, env string, def int, usage string) {
 		}
 	}
 	l.fs.IntVar(p, name, def, fmt.Sprintf("%s [env %s]", usage, env))
+}
+
+func (l *loader) boolVar(p *bool, name, env string, def bool, usage string) {
+	if v := strings.TrimSpace(l.getenv(env)); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			l.envErrs[name] = fmt.Errorf("%s=%q is not a boolean", env, v)
+		} else {
+			def = b
+		}
+	}
+	l.fs.BoolVar(p, name, def, fmt.Sprintf("%s [env %s]", usage, env))
 }
 
 // parse parses args. It returns flag.ErrHelp for -h and -help.
