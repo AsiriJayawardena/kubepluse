@@ -1,6 +1,7 @@
-description: Same node whose kubelet configuration leaves cgroupDriver empty, so the cgroup driver comes from the container runtime.
+description: worker-1 has cgroupDriver empty in the kubelet configuration. worker-2 leaves cgroupDriver out of its kubelet config file, so nothing is set there.
 current_version: '1.33'
 target_version: '1.34'
 server_version: v1.33.0
 node_versions:
   worker-1: v1.33.0
+  worker-2: v1.33.0

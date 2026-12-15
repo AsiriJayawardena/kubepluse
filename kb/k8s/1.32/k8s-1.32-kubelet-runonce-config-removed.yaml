@@ -15,6 +15,7 @@ check:
     at_risk_when:
       operator: eq
       value: 'true'
+    when_absent: false
 message: The kubelet configuration on {node} sets runOnce to {value}. Kubernetes {version} removes run-once mode, and the release note says setting runOnce in a kubelet configuration file is an error.
 remediation_hint: Remove runOnce from the kubelet configuration file before upgrading the node.
 sources:
@@ -22,9 +23,13 @@ sources:
   kind: changelog
   retrieved: '2026-12-13'
   quote: Setting `runOnce` in a kubelet configuration file is also an error, and specifying any value for that configuration option is now deprecated.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.31.0/staging/src/k8s.io/kubelet/config/v1beta1/types.go
+  kind: source-code
+  retrieved: '2026-12-15'
+  quote: 'runOnce causes the Kubelet to check the API server once for pods, run those in addition to the pods specified by static pod files, and exit. Default: false'
 review:
   status: draft
 fixtures:
   positive: fixtures/k8s-1.32-kubelet-runonce-config-removed/positive
   negative: fixtures/k8s-1.32-kubelet-runonce-config-removed/negative
-notes: 'Other (Cleanup or Flake) section, PR #126336; the same note as k8s-1.32-kubelet-runonce-flag-removed. The note says setting runOnce is an error and that "any value" is deprecated, so runOnce: false may also warn; the predicate matches true only (the reading that certainly fails): author to confirm. Reads the kubelet configuration from NodeFacts (kubelet.config) as the 1.30 swap entry does. The negative sets runOnce to false so the field is present (an absent field records missing_facts, which fails a fixture).'
+notes: 'Other (Cleanup or Flake) section, PR #126336; the same note as k8s-1.32-kubelet-runonce-flag-removed. The note says setting runOnce is an error and that "any value" is deprecated, so runOnce: false may also warn; the predicate matches true only (the reading that certainly fails): author to confirm. Reads the kubelet configuration from NodeFacts (kubelet.config) as the 1.30 swap entry does. NodeFacts carry the kubelet config file as written, so a node that leaves runOnce out (kubeadm and kind do) takes the documented default false (types.go at v1.31.0, the version the nodes run before this upgrade): when_absent makes that "not at risk", with no missing_facts error. A node whose kubelet.config was not collected still records missing_facts. The negative fixture has worker-1 with runOnce false and worker-2 with runOnce absent from a present config.'

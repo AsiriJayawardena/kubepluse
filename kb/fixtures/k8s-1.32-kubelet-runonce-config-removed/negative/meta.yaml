@@ -1,6 +1,7 @@
-description: Same node with runOnce false in the kubelet configuration.
+description: worker-1 has runOnce false in the kubelet configuration. worker-2 leaves runOnce out of its kubelet config file, so the default (false) applies.
 current_version: '1.31'
 target_version: '1.32'
 server_version: v1.31.0
 node_versions:
   worker-1: v1.31.0
+  worker-2: v1.31.0

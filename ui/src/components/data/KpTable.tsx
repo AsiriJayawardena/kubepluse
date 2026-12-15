@@ -35,6 +35,8 @@ export interface KpTableProps<T> {
   /** Shown in place of rows when there are none. */
   empty: ReactNode;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  /** Marks the selected row (tinted --kp-accent-subtle, docs/specs/ui-design.md "Tables"). */
+  isSelected?: (row: T) => boolean;
 }
 
 function compare(a: string | number | null | undefined, b: string | number | null | undefined): number {
@@ -61,6 +63,7 @@ export function KpTable<T>({
   toolbar,
   empty,
   size = 'sm',
+  isSelected,
 }: KpTableProps<T>) {
   const [sort, setSort] = useState<{ key: string; direction: Direction } | null>(initialSort ?? null);
 
@@ -122,7 +125,7 @@ export function KpTable<T>({
             </TableRow>
           ) : (
             sorted.map((row) => (
-              <TableRow key={rowKey(row)}>
+              <TableRow key={rowKey(row)} isSelected={isSelected?.(row) ?? false}>
                 {columns.map((column) => (
                   <TableCell key={column.key}>{column.render(row)}</TableCell>
                 ))}

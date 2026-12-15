@@ -17,6 +17,7 @@ check:
       value:
       - cgroupfs
       - systemd
+    when_absent: ''
 message: The kubelet configuration on {node} sets cgroupDriver to {value}. Kubernetes {version} deprecates the setting in favour of automatic detection from the container runtime; removal is not before 1.36.
 remediation_hint: Make sure the container runtime reports its cgroup driver over CRI (upgrade or change the runtime if it cannot), then plan to remove cgroupDriver from the kubelet configuration before 1.36.
 sources:
@@ -28,9 +29,13 @@ sources:
   kind: blog
   retrieved: '2026-12-13'
   quote: Both the configuration setting and command-line option will be removed in a future release, that removal will not happen before the v1.36 minor release.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.33.0/staging/src/k8s.io/kubelet/config/v1beta1/types.go
+  kind: source-code
+  retrieved: '2026-12-15'
+  quote: 'CgroupDriver string `json:"cgroupDriver,omitempty"`'
 review:
   status: draft
 fixtures:
   positive: fixtures/k8s-1.34-kubelet-cgroup-driver-config-deprecated/positive
   negative: fixtures/k8s-1.34-kubelet-cgroup-driver-config-deprecated/negative
-notes: 'Blog only: the 1.34 release blog "Deprecations and removals" section (KEP-4033); the changelog has no matching line (searched for cgroupDriver and cgroup-driver in the 1.34.0 section; KubeletCgroupDriverFromCRI GA is a Feature line, PR #133157). Warning only. The command-line option --cgroup-driver was deprecated earlier per the same blog and is not covered by this entry. node_requirement with `in [cgroupfs, systemd]` is the narrowest way to say "the field is set": the predicate cannot test presence. The negative fixture sets cgroupDriver to the empty string, because a field absent from NodeFacts records missing_facts and fails a fixture; whether the agent reports the kubelet configuration file or the effective configuration (which always has a value) is not settled, and in the second case this entry would fire on every node: UNVERIFIED, author to check against docs/specs/agent-protocol.md.'
+notes: 'Blog only: the 1.34 release blog "Deprecations and removals" section (KEP-4033); the changelog has no matching line (searched for cgroupDriver and cgroup-driver in the 1.34.0 section; KubeletCgroupDriverFromCRI GA is a Feature line, PR #133157). Warning only. The command-line option --cgroup-driver was deprecated earlier per the same blog and is not covered by this entry. node_requirement with `in [cgroupfs, systemd]` is the narrowest way to say "the field is set": the predicate cannot test presence. when_absent is the empty string, not the types.go comment default "cgroupfs": the change deprecates SETTING the field in the config file, so a file that omits it is not at risk, and when_absent "cgroupfs" would make the predicate true on every node that omits it (a false positive on all of them). The empty string is the Go zero value of the omitempty field (the quoted v1.33.0 line, the version the nodes run before this upgrade), which is what an omitted key decodes to. That an unset value means "detect from the runtime" rests on the blog and KEP-4033 and is not quoted from types.go: UNVERIFIED, author to confirm. A node whose kubelet.config was not collected still records missing_facts. The negative fixture has worker-1 with cgroupDriver empty and worker-2 with cgroupDriver absent from a present config. Whether the agent reports the kubelet configuration file or the effective configuration (which always has a value) is not settled, and in the second case this entry would fire on every node: UNVERIFIED, author to check against docs/specs/agent-protocol.md.'

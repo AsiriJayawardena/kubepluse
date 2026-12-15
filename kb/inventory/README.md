@@ -268,7 +268,8 @@ All entries are `draft`. Quotes were machine-checked as verbatim, whitespace-nor
 - [ ] Deprecated, `low`: `k8s-1.29-kube-apiserver-{cloud-provider,cloud-config}-flag-deprecated`. Name match, so `--cloud-provider=external` also fires; the note deprecates the parameter, not a value.
 
 **Node facts** (`node_requirement`)
-- [ ] `k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped`: `high`; reads `kubelet.config.memorySwap.swapBehavior` from NodeFacts.
+- [ ] `k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped`: `high`; reads `kubelet.config.memorySwap.swapBehavior` from NodeFacts. Waits for the author's decision on nested-struct defaults: `when_absent` covers only a missing leaf under a present parent, and `memorySwap` is usually absent whole, so the entry records `missing_facts` on most nodes until that is decided.
+- [ ] `k8s-1.32-kubelet-runonce-config-removed` (`when_absent: false`, types.go v1.31.0) and `k8s-1.34-kubelet-cgroup-driver-config-deprecated` (`when_absent: ''`, "not set", not the comment default `cgroupfs`): no `missing_facts` on nodes whose config file omits the field.
 - [ ] `k8s-1.31-kubelet-cgroup-v1-maintenance-mode`: `low`; question 22. Blog sources only.
 
 **Volumes** (`field_removed`; PersistentVolume entry plus inline `path_mode: pod_spec` sibling per plugin)

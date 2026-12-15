@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"path"
 	"time"
 
@@ -72,6 +73,11 @@ type Agent struct {
 	CanaryPort int
 	// CanarySelector is the label selector of the canary pods in PodNamespace.
 	CanarySelector string
+	// HostIP is this node's IP (downward API status.hostIP). The agent binds its PUT /peers
+	// connection to it, because the canary accepts the push only from the node IP when no token
+	// is set, and on hostNetwork the kernel would otherwise pick the pod-network gateway address.
+	// Required when the canary is enabled and no peers token file is set.
+	HostIP netip.Addr
 	// PeersTokenFile is the mounted canary.peersTokenSecret; when set, PUT /peers carries it as a
 	// bearer token. It is re-read before every request, so a rotated Secret is picked up.
 	PeersTokenFile string
@@ -86,7 +92,7 @@ type Agent struct {
 func LoadAgent(src Source) (Agent, error) {
 	l := newLoader("kubepulse-agent", src)
 	var a Agent
-	var level string
+	var level, hostIP string
 	l.stringVar(&a.NodeName, "node-name", "NODE_NAME", "",
 		"name of this node, from the downward API (spec.nodeName); required")
 	l.stringVar(&a.PodNamespace, "pod-namespace", "POD_NAMESPACE", DefaultPodNamespace,
@@ -115,6 +121,8 @@ func LoadAgent(src Source) (Agent, error) {
 		"label selector of the canary pods in the pod namespace")
 	l.stringVar(&a.PeersTokenFile, "peers-token-file", "KUBEPULSE_PEERS_TOKEN_FILE", "",
 		"file holding the bearer token for PUT /peers (canary.peersTokenSecret); re-read before every request")
+	l.stringVar(&hostIP, "host-ip", "HOST_IP", "",
+		"this node's IP, from the downward API (status.hostIP); PUT /peers is sent from it unless a token is set")
 	l.probeVars(&a.Probes)
 	l.stringVar(&level, "log-level", "KUBEPULSE_LOG_LEVEL", "info", "debug, info, warn or error")
 	if err := l.parse(src.Args); err != nil {
@@ -122,7 +130,16 @@ func LoadAgent(src Source) (Agent, error) {
 	}
 	lvl, levelErr := parseLogLevel(level)
 	a.LogLevel = lvl
-	if err := errors.Join(levelErr, a.Validate()); err != nil {
+	var hostErr error
+	if hostIP != "" {
+		addr, err := netip.ParseAddr(hostIP)
+		if err != nil {
+			hostErr = fmt.Errorf("host IP %q is not an IP literal", hostIP)
+		} else {
+			a.HostIP = addr.Unmap()
+		}
+	}
+	if err := errors.Join(levelErr, hostErr, a.Validate()); err != nil {
 		return Agent{}, err
 	}
 	return a, nil
@@ -171,6 +188,12 @@ func (a Agent) Validate() error {
 	} else if sel.Empty() {
 		errs = append(errs, errors.New("canary selector is empty; it would select every pod in the namespace"))
 	}
+	if a.HostIP.IsValid() && (a.HostIP.Zone() != "" || a.HostIP.IsUnspecified() || a.HostIP.IsMulticast()) {
+		errs = append(errs, fmt.Errorf("host IP %s is not a unicast address without a zone", a.HostIP))
+	}
+	if a.CanaryEnabled && !a.HostIP.IsValid() && a.PeersTokenFile == "" {
+		errs = append(errs, errors.New("PUT /peers needs HOST_IP (downward API status.hostIP) or a peers token file; neither is set"))
+	}
 	if a.PeersTokenFile != "" && !isCleanAbs(a.PeersTokenFile) {
 		errs = append(errs, fmt.Errorf("peers token file %q must be a clean absolute path", a.PeersTokenFile))
 	}
@@ -218,6 +241,7 @@ func (a Agent) LogValue() slog.Value {
 		slog.Bool("canaryEnabled", a.CanaryEnabled),
 		slog.Int("canaryPort", a.CanaryPort),
 		slog.String("canarySelector", a.CanarySelector),
+		slog.String("hostIP", a.HostIP.String()),
 		slog.String("peersTokenFile", a.PeersTokenFile),
 		slog.Bool("probeCrossNodeEnabled", a.Probes.CrossNodeEnabled),
 		slog.Int("probeIntervalSeconds", a.Probes.IntervalSeconds),

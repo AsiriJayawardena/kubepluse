@@ -9,3 +9,13 @@
       runOnce: false
     flags:
     - --node-ip=172.18.0.4
+- format: kubepulse-nodefacts/v1
+  node: worker-2
+  source: fixture
+  collected_at: '2026-12-13T00:00:00Z'
+  kubelet:
+    version: v1.31.0
+    config:
+      eventBurst: 100
+    flags:
+    - --node-ip=172.18.0.5

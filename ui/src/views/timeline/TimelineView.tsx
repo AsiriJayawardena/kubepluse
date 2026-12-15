@@ -1,15 +1,251 @@
-import { PlaceholderPage } from '../../components/shell/PlaceholderPage';
+import { Button, Checkbox, Column, Fieldset, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
+import { ChevronDown, ChevronRight, Edit, Report } from '@carbon/icons-react';
+import { useId, useMemo, useState } from 'react';
+import { Link as RouterLink } from 'react-router';
 
-/** Route `/timeline`. */
-export function TimelineView() {
+import { describeError } from '../../api/client';
+import { LIVE_TIMELINE_TYPES, useChange, useChanges, useTimeline, type ActorFilter } from '../../api/hooks';
+import type { Change, TimelineItem, TimelineType } from '../../api/types';
+import { DataNotices } from '../../components/data/DataNotices';
+import { EmptyState, Loading } from '../../components/data/states';
+import { Timestamp } from '../../components/data/Timestamp';
+import { Notice } from '../../components/feedback';
+import { SeverityLabel } from '../../components/status/SeverityLabel';
+import { PageHeader } from '../../components/shell/PageHeader';
+import { formatTimestamp } from '../../lib/format';
+import { findingHref } from '../../lib/links';
+import { objectKeyLabel } from '../../lib/objects';
+import { useNow } from '../../lib/useNow';
+import { ChangeDetails } from './ChangeDetails';
+
+const WINDOWS = [
+  { hours: 1, label: 'Last hour' },
+  { hours: 6, label: 'Last 6 hours' },
+  { hours: 24, label: 'Last 24 hours' },
+  { hours: 24 * 7, label: 'Last 7 days' },
+] as const;
+
+const ACTORS: readonly { value: ActorFilter; label: string }[] = [
+  { value: 'user,unknown', label: 'User and unknown' },
+  { value: 'user', label: 'User' },
+  { value: 'unknown', label: 'Unknown' },
+  { value: 'all', label: 'All, controllers included' },
+];
+
+const TYPE_LABEL: Readonly<Record<(typeof LIVE_TIMELINE_TYPES)[number], string>> = {
+  change: 'Changes',
+  finding: 'Findings',
+};
+
+function ChangeRow({ item, change, now }: { item: TimelineItem; change: Change | undefined; now: number }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  // Records outside the window's change page are fetched when opened.
+  const fetched = useChange(item.ref, open && !change);
+  const record = change ?? fetched.data;
+
   return (
-    <PlaceholderPage
-      title="Timeline"
-      description="Everything that happened, on one time axis."
-      planned={[
-        'Events, config changes (snapshot diffs), findings, detections, steps and remediations',
-        'Type filters and zoom',
-      ]}
-    />
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <Edit size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Change
+        </span>
+        <span className="kp-timeline__title">{item.title}</span>
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} /> · actor <strong>{item.actor ?? 'unknown'}</strong>
+        {record ? (
+          <>
+            {' '}
+            · tool <code className="kp-code">{record.manager ?? 'not known'}</code> · {record.category}
+          </>
+        ) : null}
+        {item.object ? (
+          <>
+            {' '}
+            · <code className="kp-code">{objectKeyLabel(item.object)}</code>
+          </>
+        ) : null}
+      </p>
+      <Button
+        kind="ghost"
+        size="sm"
+        renderIcon={open ? ChevronDown : ChevronRight}
+        iconDescription=""
+        aria-expanded={open}
+        aria-controls={detailsId}
+        onClick={() => setOpen((v) => !v)}
+        className="kp-timeline__toggle"
+      >
+        {open ? 'Hide details and diff' : 'Show details and diff'}
+      </Button>
+      <div id={detailsId} hidden={!open}>
+        {open ? (
+          record ? (
+            <ChangeDetails change={record} />
+          ) : fetched.isError ? (
+            <Notice kind="error" title="Could not load this change" body={describeError(fetched.error)} onLayer />
+          ) : (
+            <InlineLoading description="Loading the change record" />
+          )
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+function FindingRow({ item, now }: { item: TimelineItem; now: number }) {
+  return (
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <Report size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Finding
+        </span>
+        {item.severity ? <SeverityLabel severity={item.severity} /> : null}
+        <Link as={RouterLink} to={findingHref(item.ref)} className="kp-timeline__title">
+          {item.title}
+        </Link>
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} />
+      </p>
+    </>
+  );
+}
+
+/** Items grouped by UTC day, newest first (the API's order). */
+function groupByDay(items: readonly TimelineItem[]): { day: string; items: TimelineItem[] }[] {
+  const groups: { day: string; items: TimelineItem[] }[] = [];
+  for (const item of items) {
+    const day = (formatTimestamp(item.ts) ?? item.ts).slice(0, 10);
+    const last = groups.at(-1);
+    if (last && last.day === day) last.items.push(item);
+    else groups.push({ day, items: [item] });
+  }
+  return groups;
+}
+
+/**
+ * Route `/timeline`: config changes from the change journal and findings on one list, newest
+ * first, with type, actor and time-window filters. Updates live from SSE `change.recorded` and
+ * `finding.*`. Events, detections, steps, remediations and incidents join when core serves them.
+ */
+export function TimelineView() {
+  const [windowHours, setWindowHours] = useState<number>(24);
+  const [actor, setActor] = useState<ActorFilter>('user,unknown');
+  const [types, setTypes] = useState<readonly TimelineType[]>(LIVE_TIMELINE_TYPES);
+  const now = useNow(10_000);
+
+  const params = useMemo(() => ({ windowHours, actor, types }), [windowHours, actor, types]);
+  const timeline = useTimeline(params);
+  const changes = useChanges({ windowHours, actor }, types.includes('change') && types.length > 0);
+  const changeById = useMemo(() => new Map((changes.data?.items ?? []).map((c) => [c.id, c])), [changes.data]);
+  const items = useMemo(() => timeline.data?.pages.flatMap((page) => page.items) ?? [], [timeline.data]);
+  const groups = useMemo(() => groupByDay(items), [items]);
+
+  function toggleType(type: TimelineType, checked: boolean) {
+    setTypes((current) =>
+      checked ? LIVE_TIMELINE_TYPES.filter((t) => t === type || current.includes(t)) : current.filter((t) => t !== type),
+    );
+  }
+
+  const noTypes = types.length === 0;
+
+  return (
+    <Grid>
+      <Column sm={4} md={8} lg={16}>
+        <PageHeader
+          title="Timeline"
+          description="Configuration changes and findings, newest first. Changes come from the change journal as they happen; updates live."
+        />
+
+        <div className="kp-filters" role="group" aria-label="Timeline filters">
+          <Fieldset legendText="Show" className="kp-filters__types">
+            {LIVE_TIMELINE_TYPES.map((type) => (
+              <Checkbox
+                key={type}
+                id={`kp-timeline-type-${type}`}
+                labelText={TYPE_LABEL[type]}
+                checked={types.includes(type)}
+                onChange={(_, { checked }) => toggleType(type, checked)}
+              />
+            ))}
+          </Fieldset>
+          <Select
+            id="kp-timeline-actor"
+            labelText="Changes by"
+            size="sm"
+            value={actor}
+            onChange={(e) => setActor(e.target.value as ActorFilter)}
+            helperText="Who made a change. Controllers are hidden by default."
+          >
+            {ACTORS.map((a) => (
+              <SelectItem key={a.value} value={a.value} text={a.label} />
+            ))}
+          </Select>
+          <Select
+            id="kp-timeline-window"
+            labelText="Time window"
+            size="sm"
+            value={String(windowHours)}
+            onChange={(e) => setWindowHours(Number(e.target.value))}
+          >
+            {WINDOWS.map((w) => (
+              <SelectItem key={w.hours} value={String(w.hours)} text={w.label} />
+            ))}
+          </Select>
+        </div>
+
+        {noTypes ? (
+          <EmptyState title="Nothing selected">Choose changes, findings or both.</EmptyState>
+        ) : (
+          <>
+            <DataNotices query={timeline} what="the timeline" />
+            {timeline.isPending ? (
+              <Loading what="the timeline" />
+            ) : timeline.data ? (
+              items.length === 0 ? (
+                <EmptyState title="Nothing in this window">
+                  Widen the time window, or include controller changes under "Changes by".
+                </EmptyState>
+              ) : (
+                <>
+                  {groups.map((group) => (
+                    <section key={group.day} className="kp-timeline__day" aria-label={group.day}>
+                      <h2 className="kp-timeline__day-title">{group.day}</h2>
+                      <ol className="kp-timeline">
+                        {group.items.map((item) => (
+                          <li key={`${item.type}-${item.ref}-${item.ts}`} className="kp-timeline__item">
+                            {item.type === 'change' ? (
+                              <ChangeRow item={item} change={changeById.get(item.ref)} now={now} />
+                            ) : item.type === 'finding' ? (
+                              <FindingRow item={item} now={now} />
+                            ) : (
+                              <p>{item.title}</p>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
+                  ))}
+                  {timeline.hasNextPage ? (
+                    <Button
+                      kind="tertiary"
+                      size="md"
+                      onClick={() => void timeline.fetchNextPage()}
+                      disabled={timeline.isFetchingNextPage}
+                    >
+                      {timeline.isFetchingNextPage ? 'Loading…' : 'Load older items'}
+                    </Button>
+                  ) : null}
+                </>
+              )
+            ) : null}
+          </>
+        )}
+      </Column>
+    </Grid>
   );
 }
