@@ -118,7 +118,7 @@ status:
   - **Metadata.** Label `app.kubernetes.io/name: kubepulse-agent` and an owner reference to the Node, set when the agent creates the object, so it is garbage-collected with the node.
 - **Open (Phase 2, before the log-template work):** `docs/specs/agent-protocol.md` says this status carries up to 50 new redacted templates per period, but the shape above has no field for them, so the structural schema would prune them. Add the field here first, then to the CRD in `charts/kubepulse/crds/`.
 - **Heartbeat** is separate and cheap: a Lease `kubepulse-agent-<node>` in namespace `kubepulse-agent`, renewed every `agent.heartbeatSeconds` (default 10). `spec.holderIdentity` is the node name, `spec.leaseDurationSeconds` is 3 × `heartbeatSeconds`, and `spec.renewTime` is the renewal time; core reads the age of `renewTime`. Labels `app.kubernetes.io/name: kubepulse-agent` and `app.kubernetes.io/component: heartbeat`; an owner reference to the Node when the agent could read it at creation.
-- Core marks a node **silent** when its Lease is older than 3× that interval. A silent node is itself a finding.
+- Core marks a node **silent** when its Lease is older than 3× that interval. Silence detection compares the agent's `renewTime` with core's clock, so it assumes node clocks within a few seconds of core's. A silent node is itself a finding.
 
 ## Hardening
 

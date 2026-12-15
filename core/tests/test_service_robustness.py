@@ -207,7 +207,7 @@ def test_an_informer_recovers_from_a_stream_that_dies_mid_body() -> None:
         assert running.factory.informers["pods"].alive
 
 
-# ---------------------------------------------------------------- the list is staged page by page (finding 12)
+# ---- the list is staged page by page (finding 12)
 
 
 class RecordingStage:
@@ -482,7 +482,9 @@ def test_lease_calls_do_not_retry_and_use_their_own_thread() -> None:
 
     asyncio.run(scenario())
     assert seen
-    assert all(name.startswith("leader-lease") and retry is False and timeout <= 5.0 for name, retry, timeout in seen)
+    assert all(
+        name.startswith("leader-lease") and retry is False and timeout <= 5.0 for name, retry, timeout in seen
+    )
 
 
 # ---------------------------------------------------------------- partial discovery (finding 10)
@@ -508,7 +510,7 @@ def test_a_group_whose_discovery_failed_keeps_its_informers_and_objects() -> Non
         informer = running.factory.informers[CALICO]
 
         fake.fail_next("GET", CALICO_VERSION_PATH, KubeApiError(503, "ServiceUnavailable"))
-        started, stopped = running.factory.refresh()
+        _, stopped = running.factory.refresh()
 
         assert stopped == []
         assert running.factory.informers[CALICO] is informer
@@ -534,7 +536,7 @@ def test_a_resource_that_discovery_no_longer_lists_is_removed() -> None:
         assert not running.cache.has_resource(CALICO)
 
 
-# ---------------------------------------------------------------- the previous term finishes first (finding 18)
+# ---- the previous term finishes first (finding 18)
 
 
 def test_a_new_term_waits_for_the_previous_journal_task(

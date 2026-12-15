@@ -10,8 +10,8 @@ from fastapi import APIRouter, Path, Query
 from kubepulse.api.deps import DEFAULT_LIMIT, Core, Cursor, Limit, Reader, not_found, store_call
 from kubepulse.api.models import SnapshotDiff, SnapshotInfo, SnapshotList
 from kubepulse.api.problems import ProblemError, responses
-from kubepulse.service.snapshots import SnapshotNotFoundError
 from kubepulse.changes.diff import hidden_snapshot_diff
+from kubepulse.service.snapshots import SnapshotNotFoundError
 from kubepulse.snapshot.formats import SnapshotError
 
 router = APIRouter(prefix="/api/v1", tags=["snapshots"])

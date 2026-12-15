@@ -235,9 +235,7 @@ class FakeKubeClient:
             coll.events.append((self.rv, event))
             self.cond.notify_all()
 
-    def fail_next(
-        self, method: str, path: str, error: BaseException, *, after: int = 0
-    ) -> None:
+    def fail_next(self, method: str, path: str, error: BaseException, *, after: int = 0) -> None:
         """Fail the next call of (method, path), or the one `after` successful calls later."""
         queue = self.errors.setdefault((method, path), [])
         queue.extend([None] * after)

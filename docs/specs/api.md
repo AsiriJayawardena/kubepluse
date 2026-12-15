@@ -14,7 +14,7 @@ Core serves the API on port 8080. The same port also serves the UI bundle at `/`
 
 | Mode | Reads | Writes (POST/PUT) | Use |
 |---|---|---|---|
-| `none` (default) | open, but the Service is ClusterIP only; reach it with `kubectl port-forward` | **disabled** | local and kind |
+| `none` (default) | open. `none` relies on network isolation: the Service is ClusterIP only and the chart ships a default-deny ingress NetworkPolicy for core; reach it with `kubectl port-forward` | **disabled** | local and kind |
 | `token` | bearer token | bearer token | small teams |
 | `oidc` | identity headers set by an auth proxy | identity headers plus an allowed-groups list | shared clusters; core trusts the headers only from the proxy's source |
 
@@ -24,11 +24,11 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 
 | Method | Path | Purpose | Response |
 |---|---|---|---|
-| GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store and metrics-store connectivity | 200 or 503 |
+| GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store and metrics-store connectivity, and no background loop that has stopped. `checks.loops` is `{ok, stopped, failing}`: `stopped` names loops (informers, discovery, heartbeats, leader tasks) that ended on their own and makes the replica not ready; `failing` names loops that keep failing (five rounds in a row: an informer, discovery, the elector) and is reported without changing readiness, so one broken API group cannot take a replica out. Loops survive any exception and retry with backoff | 200 or 503 |
 | GET | `/api/v1/overview` | Cluster overview view | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, last_assessment}` |
 | GET | `/api/v1/findings?severity=&phase=&kb_id=&namespace=&kind=&q=&status=open\|resolved` | List findings | `{items: Finding[], next_cursor}` |
 | GET | `/api/v1/findings/{id}` | Finding detail | `Finding` + `{kb_entry, remediations: Suggestion[], history}` |
-| POST | `/api/v1/assessments` | `{target_version, scope, namespaces?, include_readiness?}`; creates an `UpgradeAssessment` | 202 `{id}` |
+| POST | `/api/v1/assessments` | `{target_version, scope, namespaces?, include_readiness?}`; creates or reruns an `UpgradeAssessment`. When an existing object (made through the API or with `kubectl`) has the same `targetVersion`, `scope`, sorted `namespaces` and `includeReadiness`, core sets its rerun annotation and returns its id, so findings that have disappeared are resolved; the newest match wins. It creates a new object only when none matches. The audit action is `assessment.rerun` or `assessment.create` | 202 `{id}` |
 | GET | `/api/v1/assessments`, `/api/v1/assessments/{id}` | List, or detail with findings | |
 | GET | `/api/v1/rollouts`, `/api/v1/rollouts/{id}` | Rollout monitors with context, recommendation and steps | |
 | GET | `/api/v1/rollouts/{id}/cohorts?feature=&from=&to=` | Per-cohort series | `{feature, series: [{cohort, points: [[ts, value]]}], steps: [...]}` |

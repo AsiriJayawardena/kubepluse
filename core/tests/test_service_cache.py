@@ -404,7 +404,11 @@ def test_agent_crs_stay_out_of_snapshot_objects_and_snapshot_files(tmp_path: Pat
             "status": {
                 "source": "agent",
                 "collected_at": "2026-12-13T10:00:00Z",
-                "kubelet": {"version": "v1.23.17", "config": None, "flags": [f"--oidc-client-secret={canary_flag}"]},
+                "kubelet": {
+                    "version": "v1.23.17",
+                    "config": None,
+                    "flags": [f"--oidc-client-secret={canary_flag}"],
+                },
                 "static_pods": None,
             },
         },

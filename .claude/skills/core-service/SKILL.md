@@ -21,6 +21,14 @@ Contracts: `docs/specs/api.md`, `docs/specs/crds.md`, `docs/specs/config.md`, `d
 - Use the Python client's leader-election module if your pinned version supports Lease locks; otherwise implement it yourself in about 100 lines, with tests.
 - On losing the Lease: cancel controller tasks within 2 s and stay serving reads.
 
+## Robustness and rerun rules
+
+- Loops (informers, discovery, elector) catch any exception, log the class only and back off; `/readyz` `checks.loops` reports stopped and failing loops. Body read and decode failures are `KubeApiError(0)`.
+- Lease calls use `retry=False`, a short timeout, the elector's own executor, a `wait_for` bound and a watchdog at `last_renew + renew_deadline`.
+- `POST /assessments` reruns the matching UpgradeAssessment (same target, scope, sorted namespaces, includeReadiness) through the rerun annotation, and creates one only when none matches. The API inserts the store row only when absent.
+- A terminal store row whose CR status differs is re-patched in `reconcile`. A Failed status nulls the earlier run's fields.
+- Partial discovery keeps informers of groups it could not read. Lists are reduced page by page (`begin_replace`).
+
 ## Informers and the cluster cache
 
 - **Discovery** (`/api`, `/apis`) at start-up and every 10 min. Build informers for every listable resource **not** in `core.watch.excludeResources`. Secrets are hard-excluded in code as well as config.

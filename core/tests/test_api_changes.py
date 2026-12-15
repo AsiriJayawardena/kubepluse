@@ -441,7 +441,10 @@ def test_no_sensitive_value_reaches_the_api_sse_logs_or_store(
             return list(response.json()["items"])
 
         poll(lambda: len(listed()) == 4)
-        time.sleep(0.3)
+        # Wait for the broadcaster to hold every announcement instead of sleeping a fixed time.
+        poll(
+            lambda: sum(1 for e in core.broadcaster.replay("elsewhere-0") if e.type == "change.recorded") == 4
+        )
         items = listed()
         assert sorted((c["object"], c["op"], c["actor"]) for c in items) == [
             ("/ConfigMap/shop/app-settings", "delete", "unknown"),
@@ -468,7 +471,8 @@ def test_no_sensitive_value_reaches_the_api_sse_logs_or_store(
         # The snapshot diff hides what the journal hides: annotation values and sensitive flags.
         after = core.snapshotter.take("on-demand")
         unhidden = str(diff_snapshots(before, after))
-        assert TOKEN_CANARY_2 in unhidden and ARG_CANARY in unhidden  # the raw diff would leak
+        assert TOKEN_CANARY_2 in unhidden
+        assert ARG_CANARY in unhidden  # the raw diff would leak
         diff = client.get("/api/v1/snapshots/diff", params={"a": before.id, "b": after.id})
         assert diff.status_code == 200
         texts.append(diff.text)

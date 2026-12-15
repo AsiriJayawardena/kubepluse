@@ -42,6 +42,8 @@ Producers:
 - `resource_counts` is keyed by plural resource name (`pods`, `bgppeers.crd.projectcalico.org`) when the producer used discovery. A producer without discovery data keys it by lower-case `kind[.group]` instead.
 - `objects.jsonl` holds no duplicate keys. A writer that receives two objects with the same key keeps one and adds a `warnings` entry. Readers reject duplicate keys and unsorted lines.
 
+Core's cache snapshots leave the `NodeFacts` and `NodeReport` custom resources out of `objects.jsonl`: NodeFacts reach the snapshot only through `nodefacts.jsonl` (flag values redacted), and a NodeReport is runtime state. `GET /api/v1/snapshots/diff` applies the journal's hiding (§8) to its patches: annotation values and sensitive `command`/`args` items appear as `{op, path, key, value_changed: true}` or `"<redacted>"`.
+
 ### Privacy and reduction rules (never weaken without an ADR)
 
 - **Never collected:** Secrets, Events (core stores Events separately), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, and anything in `metrics.k8s.io` or its subgroups (`custom.metrics.k8s.io`, `external.metrics.k8s.io`). As defence in depth, a resource whose plural is `secrets` is never requested in any API group, and an object of kind `Secret` in any group is dropped during reduction.

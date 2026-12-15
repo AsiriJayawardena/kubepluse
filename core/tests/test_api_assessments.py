@@ -30,7 +30,7 @@ from kubepulse.store.repo import Store
 from conftest import S1_POSITIVE, SCHEMA_PATH, TEST_KB
 from kubefake import KUBEPULSE_CRDS, FakeKubeClient
 
-TOKEN = "s3cr3t-test-token"
+TOKEN = "s3cr3t-test-token"  # noqa: S105 - test token
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 UA = ("kubepulse.example.io", "upgradeassessments")
 
@@ -75,9 +75,7 @@ class Env:
         return [o for _, o in sorted(coll.objects.items())]
 
     def post(self, client: TestClient, **body: Any) -> str:
-        response = client.post(
-            "/api/v1/assessments", json={"target_version": "1.24", **body}, headers=AUTH
-        )
+        response = client.post("/api/v1/assessments", json={"target_version": "1.24", **body}, headers=AUTH)
         assert response.status_code == 202, response.text
         return str(response.json()["id"])
 

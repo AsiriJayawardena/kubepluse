@@ -229,11 +229,9 @@ class LeaderElector:
         started = self._monotonic()
         if self.is_leader and started - self._last_renew > self.renew_deadline:
             await self._set_leader(False)  # missed the deadline: stop first, then compete again
-        budget = (
-            self._last_renew + self.renew_deadline - started if self.is_leader else self.renew_deadline
-        )
+        budget = self._last_renew + self.renew_deadline - started if self.is_leader else self.renew_deadline
         try:
-            attempt = await self._in_executor(self.try_acquire_or_renew, budget)
+            attempt: Attempt = await self._in_executor(self.try_acquire_or_renew, budget)
         except TimeoutError:
             attempt = Attempt.ERROR
             log.warning("leader election: lease round exceeded its time budget")

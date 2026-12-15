@@ -297,9 +297,7 @@ class CoreService:
             except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
                 failures += 1
                 delay = backoff.delay(min(failures, 6))
-                log.warning(
-                    "discovery: unexpected %s; retrying in %.0fs", exc.__class__.__name__, delay
-                )
+                log.warning("discovery: unexpected %s; retrying in %.0fs", exc.__class__.__name__, delay)
             self.discovery_failures = failures
             if await self._sleep(delay):
                 return

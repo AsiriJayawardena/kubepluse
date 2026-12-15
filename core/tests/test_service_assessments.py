@@ -166,7 +166,22 @@ def test_s1_assessment_reports_the_critical_bgppeer(tmp_path: Path) -> None:
 
         # Our own status writes come back as watch events but start nothing new.
         patches = len(h.fake.patches)
-        await asyncio.sleep(0.3)
+        # Wait until the informer has carried our own status patches back into the cache.
+        await until(
+            lambda: (
+                (
+                    h.running.cache.get(
+                        "upgradeassessments.kubepulse.example.io",
+                        "kubepulse.example.io/UpgradeAssessment//to-1-24",
+                    )
+                    or {}
+                )
+                .get("status", {})
+                .get("phase")
+                == "Completed"
+            )
+        )
+        await asyncio.sleep(0.05)
         assert await controller.reconcile("to-1-24") == "noop"
         assert len(h.fake.patches) == patches
 
@@ -196,8 +211,10 @@ def test_rerun_annotation_and_resolution(tmp_path: Path) -> None:
         # Wait for the informers to carry the fix into the cache instead of sleeping a fixed time.
         node_key = "/Node//cp-1"
         await until(
-            lambda: (h.running.cache.get("nodes", node_key) or {}).get("metadata", {}).get("resourceVersion")
-            == stored["metadata"]["resourceVersion"]
+            lambda: (
+                (h.running.cache.get("nodes", node_key) or {}).get("metadata", {}).get("resourceVersion")
+                == stored["metadata"]["resourceVersion"]
+            )
         )
         await until(
             lambda: all(
