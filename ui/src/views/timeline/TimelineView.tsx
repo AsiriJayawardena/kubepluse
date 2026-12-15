@@ -1,4 +1,4 @@
-import { Button, Checkbox, Column, Fieldset, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
+import { Button, Checkbox, CheckboxGroup, Column, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
 import { ChevronDown, ChevronRight, Edit, Report } from '@carbon/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
@@ -162,7 +162,7 @@ export function TimelineView() {
         />
 
         <div className="kp-filters" role="group" aria-label="Timeline filters">
-          <Fieldset legendText="Show" className="kp-filters__types">
+          <CheckboxGroup legendText="Show" className="kp-filters__types">
             {LIVE_TIMELINE_TYPES.map((type) => (
               <Checkbox
                 key={type}
@@ -172,7 +172,7 @@ export function TimelineView() {
                 onChange={(_, { checked }) => toggleType(type, checked)}
               />
             ))}
-          </Fieldset>
+          </CheckboxGroup>
           <Select
             id="kp-timeline-actor"
             labelText="Changes by"

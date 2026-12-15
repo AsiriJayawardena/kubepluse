@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -300,5 +303,190 @@ func TestPusherRunSchedule(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop")
+	}
+}
+
+func TestPushSourceAddress(t *testing.T) {
+	for _, src := range []string{"127.0.0.1", "127.0.0.2"} {
+		t.Run(src, func(t *testing.T) {
+			var got atomic.Value
+			port := startCanary(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				host, _, _ := net.SplitHostPort(r.RemoteAddr)
+				got.Store(host)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			p := newPusher(port, syncedSnap, func(c *PusherConfig) { c.SourceAddr = netip.MustParseAddr(src) })
+			p.push(context.Background())
+			if p.SourceFallbacks() != 0 {
+				t.Skipf("cannot bind %s on this host", src)
+			}
+			if host, _ := got.Load().(string); host != src {
+				t.Errorf("the canary saw source %q, want %s", host, src)
+			}
+			if counter(t, p, "accepted") != "1" {
+				t.Error("push not accepted")
+			}
+		})
+	}
+}
+
+func TestPushSourceBindFailureFallsBack(t *testing.T) {
+	var hits atomic.Int32
+	port := startCanary(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	// 192.0.2.1 (TEST-NET-1) is on no local interface, so binding it fails.
+	var logs bytes.Buffer
+	lg := slog.New(slog.NewTextHandler(&logs, nil))
+	p := newPusher(port, syncedSnap, func(c *PusherConfig) {
+		c.SourceAddr = netip.MustParseAddr("192.0.2.1")
+		c.Logger = lg
+	})
+	for range 3 {
+		p.push(context.Background())
+	}
+	if hits.Load() != 3 || counter(t, p, "accepted") != "3" {
+		t.Errorf("pushes after a bind failure: %d hits, accepted %s; want 3", hits.Load(), counter(t, p, "accepted"))
+	}
+	if p.SourceFallbacks() != 3 {
+		t.Errorf("fallbacks = %d, want 3", p.SourceFallbacks())
+	}
+	if n := strings.Count(logs.String(), "cannot use the node IP"); n != 1 {
+		t.Errorf("logged the fallback %d times, want once:\n%s", n, logs.String())
+	}
+	var buf bytes.Buffer
+	if err := metrics.WriteText(&buf, []metrics.Family{p.FallbackFamily()}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `kubepulse_agent_peer_source_fallback_total{node="worker-1"} 3`; !strings.Contains(buf.String(), want) {
+		t.Errorf("exposition lacks %q:\n%s", want, buf.String())
+	}
+}
+
+func TestSourceDialerOnlyBindErrorsFallBack(t *testing.T) {
+	plainCalls := 0
+	plain := func(context.Context, string, string) (net.Conn, error) { plainCalls++; return nil, io.EOF } //nolint:unparam
+	mk := func(err error) *sourceDialer {
+		return &sourceDialer{
+			bound:  func(context.Context, string, string) (net.Conn, error) { return nil, err },
+			plain:  plain,
+			logger: discard(),
+		}
+	}
+	bind := &net.OpError{Op: "dial", Err: os.NewSyscallError("bind", syscall.EADDRNOTAVAIL)}
+	d := mk(bind)
+	_, _ = d.DialContext(context.Background(), "tcp", "x:1")
+	if plainCalls != 1 || d.fallbacks.Load() != 1 {
+		t.Errorf("bind error: plain calls %d, fallbacks %d; want 1, 1", plainCalls, d.fallbacks.Load())
+	}
+	// A refused or timed-out connection from the bound address is a real result, not a fallback.
+	refused := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	d = mk(refused)
+	_, err := d.DialContext(context.Background(), "tcp", "x:1")
+	if err == nil || plainCalls != 1 || d.fallbacks.Load() != 0 {
+		t.Errorf("refused: err %v, plain calls %d, fallbacks %d; want an error and no fallback", err, plainCalls, d.fallbacks.Load())
+	}
+	d = mk(&net.OpError{Op: "dial", Err: wsaeaddrnotavail})
+	_, _ = d.DialContext(context.Background(), "tcp", "x:1")
+	if d.fallbacks.Load() != 1 {
+		t.Error("the Windows address-not-available code is not treated as a bind error")
+	}
+}
+
+func TestPusherRetriesEvery30SecondsAfterFailure(t *testing.T) {
+	var mu sync.Mutex
+	var hits int
+	status := http.StatusForbidden
+	port := startCanary(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		s := status
+		mu.Unlock()
+		w.WriteHeader(s)
+	}))
+	count := func() int { mu.Lock(); defer mu.Unlock(); return hits }
+	var changes atomic.Int32
+	fc := testingclock.NewFakeClock(time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
+	p := newPusher(port, syncedSnap, func(c *PusherConfig) {
+		c.Clock = fc
+		c.OnChange = func() { changes.Add(1) }
+	})
+	if d := p.State(); d.Status != "Unknown" || d.Reason != "Pending" {
+		t.Errorf("state before any push = %+v, want Unknown/Pending", d)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { p.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor(t, "first failing push", func() bool { return count() == 1 && fc.HasWaiters() })
+	if d := p.State(); d.Status != "False" || d.Reason != "Forbidden" {
+		t.Errorf("state after 403 = %+v, want False/Forbidden", d)
+	}
+	// It never gives up: every 30 s, however many failures.
+	for i := 2; i <= 5; i++ {
+		fc.Step(29 * time.Second)
+		time.Sleep(20 * time.Millisecond)
+		if count() != i-1 {
+			t.Fatalf("pushed before the 30 s retry (attempt %d)", i)
+		}
+		fc.Step(time.Second)
+		n := i
+		waitFor(t, "retry after failure", func() bool { return count() == n && fc.HasWaiters() })
+	}
+	if counter(t, p, "forbidden") != "5" {
+		t.Errorf("forbidden = %s, want 5", counter(t, p, "forbidden"))
+	}
+	if changes.Load() != 1 {
+		t.Errorf("OnChange fired %d times for an unchanged failure, want 1", changes.Load())
+	}
+	mu.Lock()
+	status = http.StatusNoContent
+	mu.Unlock()
+	fc.Step(30 * time.Second)
+	waitFor(t, "recovery", func() bool { return count() == 6 && fc.HasWaiters() })
+	if d := p.State(); d.Status != "True" || d.Reason != "Delivered" || changes.Load() != 2 {
+		t.Errorf("state after recovery = %+v (changes %d), want True/Delivered and 2 changes", d, changes.Load())
+	}
+}
+
+func TestDeliveryStates(t *testing.T) {
+	cases := []struct {
+		name   string
+		snap   Snapshot
+		code   int
+		status string
+		reason string
+	}{
+		{"accepted", syncedSnap, 204, "True", "Delivered"},
+		{"forbidden", syncedSnap, 403, "False", "Forbidden"},
+		{"unauthorized", syncedSnap, 401, "False", "Unauthorized"},
+		{"rejected", syncedSnap, 400, "False", "Rejected"},
+		{"server error", syncedSnap, 500, "False", "Error"},
+		{"no local canary", Snapshot{Synced: true, Remote: addrs("10.244.2.7")}, 204, "False", "NoLocalCanary"},
+		{"not synced", Snapshot{}, 204, "Unknown", "Pending"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			port := startCanary(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.code) }))
+			p := newPusher(port, tc.snap, nil)
+			p.push(context.Background())
+			if d := p.State(); d.Status != tc.status || d.Reason != tc.reason || d.Message == "" {
+				t.Errorf("state = %+v, want %s/%s with a message", d, tc.status, tc.reason)
+			}
+		})
+	}
+	// Nothing listens: unreachable.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port //nolint:errcheck // a TCP listener
+	_ = l.Close()
+	p := newPusher(port, syncedSnap, nil)
+	p.push(context.Background())
+	if d := p.State(); d.Reason != "Unreachable" {
+		t.Errorf("state = %+v, want Unreachable", d)
 	}
 }

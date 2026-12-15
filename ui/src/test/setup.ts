@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
-import { afterEach } from 'vitest';
+import { afterEach, vi } from 'vitest';
 
 import { installMatchMedia, resetMatchMedia } from './matchMedia';
 
@@ -10,6 +10,8 @@ const hasDom = typeof window !== 'undefined';
 if (hasDom) installMatchMedia();
 
 afterEach(() => {
+  // The API mock (src/test/api.ts) stubs the global fetch.
+  vi.unstubAllGlobals();
   if (!hasDom) return;
   cleanup();
   resetMatchMedia();

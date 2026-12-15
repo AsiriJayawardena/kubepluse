@@ -207,7 +207,8 @@ type statusError struct{ code int }
 func (e *statusError) Error() string { return "status " + http.StatusText(e.code) }
 
 // Ratios returns the NodeReport ratios of the last round. crossNode is the lower of the host
-// (cross_node_host) and pod-to-pod (cross_node_pod) ratios, so a failure on either path shows;
+// (cross_node_host) and pod-to-pod (cross_node_pod) ratios, so a failure on either path shows, and
+// is absent unless the pod-to-pod ratio exists;
 // dns and largePayload come from the canary.
 func (p *Prober) Ratios() Ratios {
 	res := p.last.Load()
@@ -216,12 +217,14 @@ func (p *Prober) Ratios() Ratios {
 	if res.canary != nil {
 		canary = res.canary.Ratios
 	}
-	cross := res.host
-	if v, ok := canary[ProbeCrossNodePod]; ok && (cross == nil || v < *cross) {
-		cross = &v
-	}
-	if cross != nil {
-		v := *cross
+	// The pod path is the one that broke in the motivating incident and the one that needs the
+	// canary mesh, so the host ratio alone never stands in for it: without pod data (no peers
+	// delivered, the canary not scraped) crossNode is unknown, not healthy.
+	if pod, ok := canary[ProbeCrossNodePod]; ok {
+		v := pod
+		if res.host != nil && *res.host < v {
+			v = *res.host
+		}
 		out.CrossNode = &v
 	}
 	if v, ok := canary[ProbeDNS]; ok {

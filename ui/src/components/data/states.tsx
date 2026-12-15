@@ -19,7 +19,6 @@ export function TableLoading({ what, columns, rows = 5 }: { what: string; column
         rowCount={rows}
         showHeader={false}
         showToolbar={false}
-        compact
       />
     </Loading>
   );

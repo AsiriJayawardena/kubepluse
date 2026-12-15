@@ -80,6 +80,11 @@ var (
 		Labels: []string{"node", "result"},
 		Help:   "PUT /peers requests the agent sent to its local canary, by result.",
 	}
+	AgentPeerSourceFallbackTotal = Desc{
+		Name: "kubepulse_agent_peer_source_fallback_total", Type: TypeCounter,
+		Labels: []string{"node"},
+		Help:   "PUT /peers connections that could not bind the node IP as source and used the default address.",
+	}
 	AgentBuildInfo = Desc{
 		Name: "kubepulse_agent_build_info", Type: TypeGauge,
 		Labels: []string{"version", "commit"},
@@ -100,6 +105,7 @@ func Spec() []Desc {
 		AgentHeartbeatFailuresTotal,
 		AgentDroppedLogLinesTotal,
 		AgentPeerUpdatesTotal,
+		AgentPeerSourceFallbackTotal,
 		AgentBuildInfo,
 		CanaryBuildInfo,
 		CanaryPeers,

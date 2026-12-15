@@ -2,8 +2,9 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 // Core serves the REST API, the SSE stream and /api/openapi.json on port 8080
-// (docs/specs/api.md). In development it is core port-forwarded from kind.
-const CORE_URL = 'http://localhost:8080';
+// (docs/specs/api.md). In development it is core port-forwarded from kind. When 8080 is taken
+// locally, port-forward elsewhere and set KUBEPULSE_CORE_URL (e.g. http://localhost:28080).
+const CORE_URL = process.env.KUBEPULSE_CORE_URL || 'http://localhost:8080';
 
 export default defineConfig({
   plugins: [react()],
@@ -29,6 +30,9 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
+    // Core serves the bundle with `font-src 'self'`, which blocks data: fonts, so fonts are never
+    // inlined, whatever their size; other small assets keep Vite's default (img-src allows data:).
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
     // Carbon plus React is one large vendor chunk; the bundle budget is enforced
     // by scripts/check-dist.mjs output in CI instead of this warning.
     chunkSizeWarningLimit: 1500,

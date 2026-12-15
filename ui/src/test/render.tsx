@@ -3,26 +3,55 @@ import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 
+import type { WriteAccess } from '../api/access';
 import { AppProviders } from '../AppProviders';
 import { createRoutes } from '../routes';
 import type { ThemeChoice } from '../theme/theme';
+import { installApi, type Routes } from './api';
+import { defaultRoutes } from './fixtures';
+import { createFakeStream, type FakeStream } from './stream';
 
 export interface RenderRouteOptions {
   initialThemeChoice?: ThemeChoice;
   includeDevRoutes?: boolean;
+  /** Routes added to (and taking precedence over) the default fixture routes. */
+  api?: Routes;
+  /** A fake live stream; one is created when omitted. */
+  stream?: FakeStream;
+  initialWrites?: WriteAccess;
 }
 
-/** Renders the whole app (providers, shell, routes) at `path`, in memory. */
+/** A query client for tests: no retries, so error states show at once. */
+export function createTestQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+}
+
+/**
+ * Renders the whole app (providers, shell, routes) at `path`, in memory, against the mocked API
+ * (src/test/fixtures.ts) and a fake live stream.
+ */
 export function renderRoute(path: string, options: RenderRouteOptions = {}) {
+  const api = installApi({ ...defaultRoutes(), ...options.api });
+  const stream = options.stream ?? createFakeStream();
   const router = createMemoryRouter(createRoutes({ includeDevRoutes: options.includeDevRoutes }), {
     initialEntries: [path],
   });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = createTestQueryClient();
   const user = userEvent.setup();
   const result = render(
-    <AppProviders queryClient={queryClient} initialThemeChoice={options.initialThemeChoice}>
+    <AppProviders
+      queryClient={queryClient}
+      initialThemeChoice={options.initialThemeChoice}
+      streamFactory={stream.factory}
+      initialWrites={options.initialWrites}
+    >
       <RouterProvider router={router} />
     </AppProviders>,
   );
-  return { ...result, router, user };
+  return { ...result, router, user, api, stream, queryClient };
 }

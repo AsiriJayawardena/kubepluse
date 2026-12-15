@@ -3,6 +3,9 @@ import type { CSSProperties } from 'react';
 
 import { FEEDBACK_KINDS, Notice, type FeedbackKind } from '../../components/feedback';
 import { PageHeader } from '../../components/shell/PageHeader';
+import { SeverityLabel } from '../../components/status/SeverityLabel';
+import { SEVERITIES } from '../../components/status/severity';
+import { StateLabel, type StateKind } from '../../components/status/StateLabel';
 import { contextColor, paletteSlots, sequentialScale } from '../../theme/palette';
 import { kpTokenNames, kpTokenStyle, type ResolvedTheme } from '../../theme/tokens';
 import './design.scss';
@@ -19,6 +22,15 @@ const SAMPLE: Readonly<Record<FeedbackKind, { title: string; body: string }>> = 
   error: { title: 'Rollout paused', body: 'Pod-to-pod probes fail on upgraded nodes.' },
 };
 
+const STATES: readonly { state: StateKind; label: string }[] = [
+  { state: 'ok', label: 'Healthy' },
+  { state: 'investigate', label: 'Investigate' },
+  { state: 'pause', label: 'Pause rollout' },
+  { state: 'failed', label: 'Unsafe: example reason' },
+  { state: 'progress', label: 'Running' },
+  { state: 'unknown', label: 'Unknown' },
+];
+
 function Swatch({ color, label }: { color: string; label: string }) {
   return (
     <li className="kp-design__swatch-item">
@@ -30,8 +42,8 @@ function Swatch({ color, label }: { color: string; label: string }) {
 
 /**
  * Route `/__design`, dev builds only (routes.ts drops it from production bundles).
- * Tokens, palette and notification surfaces in both themes, side by side in theme zones.
- * Phase 4 adds SeverityLabel, StateLabel, Toast, Banner and NotificationPanel.
+ * Tokens, palette, status labels and notification surfaces in both themes, side by side in theme
+ * zones. Toast, Banner and NotificationPanel join when they are built.
  */
 export function DesignView() {
   return (
@@ -73,6 +85,24 @@ export function DesignView() {
             <ul className="kp-design__swatches">
               {sequentialScale[theme].map((color, i) => (
                 <Swatch key={color} color={color} label={`${i + 1}`} />
+              ))}
+            </ul>
+
+            <h3 className="kp-design__heading">Severity labels</h3>
+            <ul className="kp-design__labels">
+              {SEVERITIES.map((severity) => (
+                <li key={severity}>
+                  <SeverityLabel severity={severity} />
+                </li>
+              ))}
+            </ul>
+
+            <h3 className="kp-design__heading">State labels</h3>
+            <ul className="kp-design__labels">
+              {STATES.map(({ state, label }) => (
+                <li key={state}>
+                  <StateLabel state={state} label={label} />
+                </li>
               ))}
             </ul>
 

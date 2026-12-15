@@ -5,6 +5,8 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"maps"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -42,11 +44,12 @@ func TestLoadAgent(t *testing.T) {
 	node := map[string]string{"NODE_NAME": "worker-1"}
 
 	tests := []struct {
-		name    string
-		env     map[string]string
-		args    []string
-		want    Agent
-		wantErr []string // substrings that must all appear in the error
+		name     string
+		env      map[string]string
+		args     []string
+		want     Agent
+		wantErr  []string // substrings that must all appear in the error
+		noHostIP bool     // do not inject HOST_IP; the case sets it or tests its absence
 	}{
 		{name: "defaults", env: node, want: defaults},
 		{
@@ -127,6 +130,17 @@ func TestLoadAgent(t *testing.T) {
 			env:     map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_REPORT_SECONDS": "1m"},
 			wantErr: []string{`KUBEPULSE_REPORT_SECONDS="1m" is not an integer`},
 		},
+		{name: "host IP from the downward API", env: map[string]string{"NODE_NAME": "worker-1", "HOST_IP": "172.18.0.2"}, noHostIP: true,
+			want: with(func(a *Agent) { a.HostIP = netip.MustParseAddr("172.18.0.2") })},
+		{name: "host IP missing with the canary on", env: node, noHostIP: true, wantErr: []string{"HOST_IP", "peers token file"}},
+		{name: "host IP not needed with a token file", noHostIP: true,
+			env:  map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_PEERS_TOKEN_FILE": "/etc/kubepulse/peers/token"},
+			want: with(func(a *Agent) { a.PeersTokenFile = "/etc/kubepulse/peers/token" })},
+		{name: "host IP not needed with the canary off", noHostIP: true,
+			env:  map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_CANARY_ENABLED": "false"},
+			want: with(func(a *Agent) { a.CanaryEnabled = false })},
+		{name: "host IP not an address", env: map[string]string{"NODE_NAME": "worker-1", "HOST_IP": "node-1"}, noHostIP: true, wantErr: []string{"not an IP literal"}},
+		{name: "host IP unspecified", env: map[string]string{"NODE_NAME": "worker-1", "HOST_IP": "0.0.0.0"}, noHostIP: true, wantErr: []string{"unicast"}},
 		{name: "node name missing", wantErr: []string{"node name is required", "NODE_NAME"}},
 		{name: "node name uppercase", env: map[string]string{"NODE_NAME": "Worker-1"}, wantErr: []string{"DNS-1123 subdomain"}},
 		{name: "node name with underscore", env: map[string]string{"NODE_NAME": "worker_1"}, wantErr: []string{"DNS-1123 subdomain"}},
@@ -170,7 +184,14 @@ func TestLoadAgent(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := LoadAgent(Source{Args: tc.args, Getenv: fakeEnv(tc.env)})
+			env := maps.Clone(tc.env)
+			if env == nil {
+				env = map[string]string{}
+			}
+			if _, ok := env["HOST_IP"]; !ok && !tc.noHostIP {
+				env["HOST_IP"] = "10.0.0.5"
+			}
+			got, err := LoadAgent(Source{Args: tc.args, Getenv: fakeEnv(env)})
 			if len(tc.wantErr) > 0 {
 				if err == nil {
 					t.Fatalf("LoadAgent succeeded with %+v, want an error", got)
@@ -184,6 +205,9 @@ func TestLoadAgent(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("LoadAgent: %v", err)
+			}
+			if !tc.noHostIP {
+				got.HostIP = netip.Addr{} // injected above; the cases that care set noHostIP
 			}
 			if got != tc.want {
 				t.Fatalf("LoadAgent:\n got %+v\nwant %+v", got, tc.want)

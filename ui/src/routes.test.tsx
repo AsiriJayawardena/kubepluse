@@ -1,26 +1,41 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { criticalFinding, kbEntry } from './test/fixtures';
 import { renderRoute } from './test/render';
 
-// [path, page heading, route parameter shown on the page]
-const ROUTES: readonly [string, string, string | null][] = [
-  ['/', 'Cluster overview', null],
-  ['/readiness', 'Upgrade readiness', null],
+// Built views, against the mocked API: [path, page heading, document title].
+const VIEWS: readonly [string, string, string][] = [
+  ['/', 'Cluster overview', 'Cluster overview'],
+  ['/readiness', 'Upgrade readiness', 'Upgrade readiness'],
+  ['/nodes', 'Nodes', 'Nodes'],
+  ['/nodes/cp-1', 'cp-1', 'Node cp-1'],
+  ['/timeline', 'Timeline', 'Timeline'],
+  [`/findings/${criticalFinding.id}`, kbEntry.title, `Finding ${criticalFinding.kb_id}`],
+];
+
+// Views not built yet: [path, page heading, route parameter shown on the page].
+const PLACEHOLDERS: readonly [string, string, string | null][] = [
   ['/rollouts', 'Rollouts', null],
   ['/rollouts/ro-7f3a', 'Rollout monitor', 'ro-7f3a'],
-  ['/nodes', 'Nodes', null],
-  ['/nodes/worker-1', 'Node detail', 'worker-1'],
+  ['/incidents', 'Incidents', null],
+  ['/incidents/inc-1', 'Incident detail', 'inc-1'],
   ['/workloads', 'Workloads', null],
   ['/workloads/kube-system/Deployment/coredns', 'Workload detail', 'kube-system/Deployment/coredns'],
-  ['/timeline', 'Timeline', null],
   ['/findings', 'Findings', null],
-  ['/findings/f-42', 'Finding detail', 'f-42'],
   ['/settings', 'Settings', null],
 ];
 
 describe('routes', () => {
-  it.each(ROUTES)('%s renders the %s placeholder', async (path, heading, param) => {
+  it.each(VIEWS)('%s renders the %s view', async (path, heading, title) => {
+    renderRoute(path);
+    const main = await screen.findByRole('main');
+
+    expect(await within(main).findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
+    expect(document.title).toBe(`${title} · KubePulse`);
+  });
+
+  it.each(PLACEHOLDERS)('%s renders the %s placeholder', async (path, heading, param) => {
     renderRoute(path);
     const main = await screen.findByRole('main');
 
@@ -43,6 +58,7 @@ describe('routes', () => {
     expect(light).toHaveAttribute('data-kp-theme', 'light');
     for (const zone of [dark, light]) {
       expect(zone.querySelectorAll('.kp-notice')).toHaveLength(4);
+      expect(zone.querySelectorAll('.kp-status')).toHaveLength(11);
     }
   });
 

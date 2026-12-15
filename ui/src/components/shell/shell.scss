@@ -20,6 +20,29 @@
   margin-block-end: $spacing-07;
 }
 
+.kp-page__breadcrumb {
+  margin-block-end: $spacing-04;
+}
+
+// Title and description on the left, the page's actions (at most one primary) on the right.
+.kp-page__heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $spacing-05;
+}
+
+.kp-page__heading {
+  min-inline-size: 0;
+}
+
+.kp-page__actions {
+  display: flex;
+  flex: none;
+  gap: $spacing-03;
+}
+
 .kp-page__title {
   @include type.type-style('productive-heading-04');
 
@@ -60,4 +83,15 @@
 // Ids, YAML, flags and metric names: Plex Mono.
 .kp-code {
   @include type.type-style('code-02');
+}
+
+// Header live-update indicator: a status item beside the global actions, as tall as the header.
+.kp-live {
+  @include type.type-style('label-01');
+
+  display: flex;
+  align-items: center;
+  block-size: 100%;
+  padding-inline: $spacing-05;
+  white-space: nowrap;
 }

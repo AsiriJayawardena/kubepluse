@@ -1,0 +1,212 @@
+// View layouts: overview tiles, readiness, finding detail and timeline. Carbon tokens and --kp-*
+// only; no decorative borders, accent stripes or rounded cards (docs/specs/ui-design.md).
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+
+// Overview tiles: Carbon Tile on $layer-01, no border; value in Plex Sans Light at
+// productive-heading-05, label in $text-secondary at label-01 (docs/specs/ui-design.md, "Layout").
+.kp-tiles {
+  margin-block-start: $spacing-05;
+}
+
+.kp-tiles__cell {
+  margin-block-end: $spacing-05;
+}
+
+.kp-tile {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  block-size: 100%;
+  min-block-size: 12rem;
+}
+
+.kp-tile__label {
+  @include type.type-style('label-01');
+
+  color: $text-secondary;
+}
+
+.kp-tile__value {
+  @include type.type-style('productive-heading-05');
+
+  font-weight: 300;
+  color: $text-primary;
+}
+
+.kp-tile__meta {
+  @include type.type-style('body-compact-01');
+
+  color: $text-secondary;
+}
+
+.kp-tile__link {
+  margin-block-start: auto;
+}
+
+.kp-tile-skeleton {
+  block-size: 12rem;
+  inline-size: 100%;
+}
+
+.kp-severity-list,
+.kp-state-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  margin-block-start: $spacing-03;
+}
+
+// Readiness.
+.kp-run-form {
+  display: grid;
+  grid-template-columns: minmax(12rem, 20rem) auto;
+  align-items: start;
+  gap: $spacing-05;
+  margin-block-end: $spacing-05;
+}
+
+// Lines the button up with the select under its label.
+.kp-run-form__submit {
+  margin-block-start: $spacing-06;
+}
+
+.kp-kubectl {
+  max-inline-size: 48rem;
+  margin-block-start: $spacing-05;
+
+  .kp-prose {
+    margin-block-end: $spacing-04;
+  }
+}
+
+.kp-coverage .kp-subheading {
+  margin-block-start: $spacing-06;
+}
+
+// Finding detail: KB entry and sources. Quotes sit on $layer-01 with padding; no start border.
+.kp-kb__title {
+  @include type.type-style('productive-heading-02');
+
+  margin-block-end: $spacing-05;
+  color: $text-primary;
+}
+
+.kp-kb__notes {
+  @include type.type-style('body-compact-01');
+
+  margin-block-start: $spacing-05;
+  color: $text-secondary;
+  max-inline-size: 48rem;
+}
+
+.kp-sources > li + li {
+  margin-block-start: $spacing-06;
+}
+
+.kp-source__link {
+  overflow-wrap: anywhere;
+}
+
+.kp-source__meta {
+  @include type.type-style('label-01');
+
+  margin-block-start: $spacing-02;
+  color: $text-secondary;
+}
+
+.kp-source__quote {
+  @include type.type-style('body-01');
+
+  max-inline-size: 48rem;
+  margin-block-start: $spacing-03;
+  padding: $spacing-04 $spacing-05;
+  background: $layer-01;
+  color: $text-primary;
+}
+
+// Timeline: items separated by spacing, not divider lines.
+.kp-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: $spacing-05 $spacing-07;
+  margin-block-end: $spacing-06;
+
+  .cds--select {
+    min-inline-size: 12rem;
+  }
+}
+
+.kp-timeline__day + .kp-timeline__day {
+  margin-block-start: $spacing-07;
+}
+
+.kp-timeline__day-title {
+  @include type.type-style('heading-compact-01');
+
+  margin-block-end: $spacing-03;
+  color: $text-secondary;
+}
+
+.kp-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  margin-block-end: $spacing-06;
+}
+
+.kp-timeline__item {
+  padding: $spacing-04 $spacing-05;
+  background: $layer-01;
+}
+
+.kp-timeline__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02 $spacing-04;
+}
+
+.kp-timeline__type {
+  @include type.type-style('label-01');
+
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-02;
+  color: $text-secondary;
+}
+
+.kp-timeline__icon {
+  fill: $icon-secondary;
+}
+
+.kp-timeline__title {
+  @include type.type-style('body-compact-01');
+
+  color: $text-primary;
+}
+
+.kp-timeline__meta {
+  @include type.type-style('label-01');
+
+  margin-block-start: $spacing-02;
+  color: $text-secondary;
+}
+
+.kp-timeline__toggle {
+  margin-block-start: $spacing-02;
+}
+
+.kp-change {
+  margin-block-start: $spacing-04;
+}
+
+.kp-change__summary {
+  @include type.type-style('body-compact-01');
+
+  margin-block-end: $spacing-04;
+  padding-inline-start: $spacing-05;
+  list-style: square;
+}

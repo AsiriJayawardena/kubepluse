@@ -133,8 +133,14 @@ def test_a_second_post_reruns_the_same_assessment_and_resolves_the_fixed_finding
         finding = env.store.get_finding(bgp_id)
         assert finding is not None
         assert finding["status"] == "resolved"
-        replay = env.core.broadcaster.replay("elsewhere-0")
-        assert ("finding.resolved", bgp_id) in [(e.type, e.data.get("id")) for e in replay]
+        # The controller writes the store row first, then patches the CR status, then publishes the
+        # events, so wait for the event itself rather than checking it right after the row.
+        poll(
+            lambda: (
+                ("finding.resolved", bgp_id)
+                in [(e.type, e.data.get("id")) for e in env.core.broadcaster.replay("elsewhere-0")]
+            )
+        )
         actions = [a["action"] for a in env.store.list_audit()]
         assert actions.count("assessment.create") == 1
         assert actions.count("assessment.rerun") == 1

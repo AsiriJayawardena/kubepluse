@@ -20,6 +20,9 @@
 @use 'theme/fonts';
 @use 'theme/themes';
 @use 'components/shell/shell';
+@use 'components/status/status';
+@use 'components/data/data';
+@use 'views/views';
 
 // Last, so the borderless rules follow Carbon's notification styles.
 @use 'theme/overrides';

@@ -1,0 +1,227 @@
+// Shared data components: sections, key-value lists, tables, empty and loading states, diffs.
+// Carbon tokens and --kp-* only (docs/specs/ui-design.md); no decorative borders.
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+
+// Text helpers.
+.kp-muted {
+  color: $text-secondary;
+}
+
+.kp-not-reported {
+  color: $text-secondary;
+  font-style: italic;
+}
+
+.kp-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-prose {
+  @include type.type-style('body-01');
+
+  max-inline-size: 48rem;
+  color: $text-primary;
+}
+
+.kp-visually-hidden {
+  position: absolute;
+  overflow: hidden;
+  block-size: 1px;
+  inline-size: 1px;
+  margin: -1px;
+  padding: 0;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+// Messages can be long; tables show three lines and the finding page shows all of it.
+.kp-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+// Sections of a page.
+.kp-section {
+  margin-block-start: $spacing-08;
+}
+
+.kp-section__title {
+  @include type.type-style('productive-heading-03');
+
+  margin-block-end: $spacing-05;
+  color: $text-primary;
+}
+
+.kp-section__description {
+  @include type.type-style('body-compact-01');
+
+  margin-block: (-$spacing-03) $spacing-05;
+  color: $text-secondary;
+  max-inline-size: 48rem;
+}
+
+.kp-subheading {
+  @include type.type-style('heading-compact-01');
+
+  margin-block: $spacing-07 $spacing-04;
+  color: $text-primary;
+}
+
+// Key-value lists.
+.kp-kv {
+  @include type.type-style('body-compact-01');
+
+  display: grid;
+  grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr);
+  gap: $spacing-03 $spacing-07;
+  max-inline-size: 64rem;
+}
+
+.kp-kv__row {
+  display: contents;
+}
+
+.kp-kv__label {
+  color: $text-secondary;
+}
+
+.kp-kv__value {
+  color: $text-primary;
+  overflow-wrap: anywhere;
+}
+
+// Lists.
+.kp-inline-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-02 $spacing-05;
+}
+
+.kp-code-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+}
+
+.kp-notes-list {
+  @include type.type-style('body-compact-01');
+
+  > li + li {
+    margin-block-start: $spacing-03;
+  }
+}
+
+.kp-cell-stack {
+  display: inline-flex;
+  flex-direction: column;
+  gap: $spacing-01;
+}
+
+.kp-json {
+  @include type.type-style('code-01');
+
+  padding: $spacing-03;
+  background: $layer-01;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+// Empty and loading states.
+.kp-empty {
+  padding-block: $spacing-05;
+}
+
+.kp-empty__title {
+  @include type.type-style('heading-compact-01');
+
+  color: $text-primary;
+}
+
+.kp-empty__body {
+  @include type.type-style('body-compact-01');
+
+  margin-block-start: $spacing-02;
+  color: $text-secondary;
+}
+
+.kp-loading {
+  margin-block: $spacing-05;
+}
+
+// Tables. Filters sit in Carbon's toolbar; selected rows are tinted --kp-accent-subtle
+// (docs/specs/ui-design.md, "Tables"). The selector repeats Carbon's
+// `.cds--data-table tbody tr.cds--data-table--selected td` with .kp-table to win without !important.
+.kp-table__toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  column-gap: $spacing-06;
+  padding-inline: $spacing-05;
+}
+
+.kp-table .cds--data-table tbody tr.cds--data-table--selected td {
+  background-color: var(--kp-accent-subtle);
+}
+
+// Diffs (docs/specs/ui-design.md, "Diffs"): added lines get a + marker on --kp-accent-subtle;
+// removed lines a − marker in $text-secondary on $layer-02.
+.kp-diff {
+  @include type.type-style('code-01');
+
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+  margin-block-start: $spacing-02;
+}
+
+.kp-diff__line {
+  display: flex;
+  align-items: baseline;
+  gap: $spacing-03;
+  padding: $spacing-01 $spacing-03;
+}
+
+.kp-diff__line--added {
+  background: var(--kp-accent-subtle);
+}
+
+.kp-diff__line--removed {
+  background: $layer-02;
+  color: $text-secondary;
+}
+
+.kp-diff__marker {
+  flex: none;
+  inline-size: 1ch;
+}
+
+.kp-diff__value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kp-diff__ops > li + li {
+  margin-block-start: $spacing-04;
+}
+
+.kp-diff__hidden {
+  @include type.type-style('body-compact-01');
+
+  margin-block-start: $spacing-02;
+  color: $text-secondary;
+}
+
+.kp-nodeset {
+  margin-block-end: $spacing-06;
+}
+
+.kp-nodeset__summary {
+  @include type.type-style('body-compact-01');
+
+  margin-block-end: $spacing-03;
+}

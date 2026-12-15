@@ -56,6 +56,9 @@ var pendingSubsystems = []string{"logtpl"}
 // conditionFactsPublished is the NodeReport condition that carries the facts publisher's state.
 const conditionFactsPublished = "FactsPublished"
 
+// conditionCanaryPeers is the NodeReport condition for the peer list delivered to the local canary.
+const conditionCanaryPeers = "CanaryPeers"
+
 // newRESTConfig returns the API client configuration. Tests replace it.
 var newRESTConfig = rest.InClusterConfig
 
@@ -169,7 +172,7 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 			APIServerLatency: a.heartbeat.LastLatency,
 			Probes:           a.reportProbes,
 			Window:           a.reportWindow,
-			Conditions:       a.factsCondition,
+			Conditions:       a.conditions,
 		},
 		Logger: logger.With("subsystem", "report"),
 	})
@@ -196,11 +199,13 @@ func (a *agent) newCanarySubsystems(c *kube.Clients) {
 		Logger:    a.logger.With("subsystem", "peers"),
 	})
 	a.pusher = peers.NewPusher(peers.PusherConfig{
-		Snapshot:  a.peers.Snapshot,
-		Port:      cfg.CanaryPort,
-		NodeName:  cfg.NodeName,
-		TokenFile: cfg.PeersTokenFile,
-		Logger:    a.logger.With("subsystem", "peers"),
+		Snapshot:   a.peers.Snapshot,
+		Port:       cfg.CanaryPort,
+		NodeName:   cfg.NodeName,
+		TokenFile:  cfg.PeersTokenFile,
+		SourceAddr: cfg.HostIP,
+		OnChange:   a.triggerReport,
+		Logger:     a.logger.With("subsystem", "peers"),
 	})
 	a.probes = probes.New(probes.Config{
 		NodeName:  cfg.NodeName,
@@ -271,6 +276,17 @@ func (a *agent) reportWindow() *report.UpgradeWindow {
 	return w
 }
 
+// conditions returns the conditions besides Reporting: FactsPublished, and CanaryPeers while the
+// canary is enabled.
+func (a *agent) conditions() []report.ConditionInput {
+	out := a.factsCondition()
+	if a.pusher != nil {
+		d := a.pusher.State()
+		out = append(out, report.ConditionInput{Type: conditionCanaryPeers, Status: d.Status, Reason: d.Reason, Message: d.Message})
+	}
+	return out
+}
+
 // factsCondition turns the facts publisher's state into the FactsPublished condition.
 func (a *agent) factsCondition() []report.ConditionInput {
 	st := a.facts.State()
@@ -330,7 +346,7 @@ func (a *agent) gather() []metrics.Family {
 		a.window.Family(),
 	}
 	if a.probes != nil {
-		families = append(families, a.pusher.Family())
+		families = append(families, a.pusher.Family(), a.pusher.FallbackFamily())
 		families = append(families, a.probes.Families()...)
 	}
 	return families

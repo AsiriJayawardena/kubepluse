@@ -262,13 +262,13 @@ func TestRunExitCodes(t *testing.T) {
 		{
 			name: "metrics address in use",
 			args: []string{"--metrics-addr=" + busy.Addr().String()},
-			env:  map[string]string{"NODE_NAME": "worker-1"},
+			env:  map[string]string{"NODE_NAME": "worker-1", "HOST_IP": "10.0.0.5"},
 			want: exitFailure, wantStderr: "cannot listen on the metrics address",
 		},
 		{
 			name: "not running in a cluster",
 			args: []string{"--metrics-addr=" + freeAddr},
-			env:  map[string]string{"NODE_NAME": "worker-1"},
+			env:  map[string]string{"NODE_NAME": "worker-1", "HOST_IP": "10.0.0.5"},
 			want: exitFailure, wantStderr: "no in-cluster API configuration",
 		},
 	}

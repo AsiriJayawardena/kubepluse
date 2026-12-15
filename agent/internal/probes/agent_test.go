@@ -106,11 +106,29 @@ func TestProberRound(t *testing.T) {
 		p := newProber(Targets{Local: "127.0.0.1:1", Remote: remote[:1]}, true)
 		p.round(ctx)
 		r := p.Ratios()
-		if ptrValue(r.CrossNode) != 1.0 || r.DNS != nil || r.LargePayload != nil {
-			t.Errorf("ratios = %v %v %v, want 1 and unknown canary ratios", ptrValue(r.CrossNode), ptrValue(r.DNS), ptrValue(r.LargePayload))
+		if r.CrossNode != nil || r.DNS != nil || r.LargePayload != nil {
+			t.Errorf("ratios = %v %v %v, want all unknown: a healthy host path must not stand in for the missing pod path", ptrValue(r.CrossNode), ptrValue(r.DNS), ptrValue(r.LargePayload))
 		}
 		if strings.Contains(exposition(t, p), `source="canary"`) {
 			t.Error("canary series exported although the scrape failed")
+		}
+	})
+
+	t.Run("canary scraped without pod-to-pod samples (peers never delivered)", func(t *testing.T) {
+		var kept []string
+		for _, l := range strings.Split(canaryExposition(t), "\n") {
+			if !strings.Contains(l, `probe="cross_node_pod"`) {
+				kept = append(kept, l)
+			}
+		}
+		p := newProber(Targets{Local: localCanary(t, strings.Join(kept, "\n")), Remote: remote[:1]}, true)
+		p.round(ctx)
+		r := p.Ratios()
+		if r.CrossNode != nil {
+			t.Errorf("crossNode = %v, want unknown while cross_node_pod has no samples (host ratio is 1)", ptrValue(r.CrossNode))
+		}
+		if ptrValue(r.DNS) != 1.0 {
+			t.Errorf("dns = %v, want 1", ptrValue(r.DNS))
 		}
 	})
 

@@ -33,6 +33,12 @@
   inline-size: $spacing-09;
 }
 
+.kp-design__labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-03 $spacing-06;
+}
+
 .kp-design__stack > * + * {
   margin-block-start: $spacing-05;
 }

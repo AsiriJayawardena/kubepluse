@@ -6,6 +6,8 @@ import { RouteErrorView } from './views/errors/RouteErrorView';
 import { RouteLoading } from './views/errors/RouteLoading';
 import { FindingDetailView } from './views/findings/FindingDetailView';
 import { FindingsView } from './views/findings/FindingsView';
+import { IncidentDetailView } from './views/incidents/IncidentDetailView';
+import { IncidentsView } from './views/incidents/IncidentsView';
 import { NodeDetailView } from './views/nodes/NodeDetailView';
 import { NodesView } from './views/nodes/NodesView';
 import { OverviewView } from './views/overview/OverviewView';
@@ -54,6 +56,8 @@ export function createRoutes({ includeDevRoutes = true }: RouteOptions = {}): Ro
             { path: 'readiness', Component: ReadinessView },
             { path: 'rollouts', Component: RolloutsView },
             { path: 'rollouts/:id', Component: RolloutMonitorView },
+            { path: 'incidents', Component: IncidentsView },
+            { path: 'incidents/:id', Component: IncidentDetailView },
             { path: 'nodes', Component: NodesView },
             { path: 'nodes/:name', Component: NodeDetailView },
             { path: 'workloads', Component: WorkloadsView },

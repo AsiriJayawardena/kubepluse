@@ -2,6 +2,8 @@
 //
 // 1. The built app makes no external requests: every url() and @import in CSS and every src/href
 //    in HTML stays on the same origin (docs/specs/ui-design.md, "Identity": clusters may be air-gapped).
+//    It also fits core's Content-Security-Policy (script-src 'self', font-src 'self'): no inline
+//    scripts or event handlers in HTML, and no data: fonts.
 // 2. IBM Plex Sans and Mono are bundled: @font-face rules exist and each points at a file in dist/.
 // 3. JS mentions no known font or CDN host, and the dev-only /__design route is not shipped.
 // 4. Prints bundle sizes (raw and gzip) for the bundle budget.
@@ -53,6 +55,13 @@ for (const file of htmlFiles) {
   for (const [, url] of html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/g)) {
     if (url && OFF_ORIGIN.test(url)) failures.push(`${rel(file)}: off-origin ${url}`);
   }
+  // Core's CSP has `script-src 'self'`: no inline scripts and no inline event handlers.
+  for (const [tag] of html.matchAll(/<script\b[^>]*>/gi)) {
+    if (!/\bsrc\s*=/.test(tag)) failures.push(`${rel(file)}: inline <script> (blocked by core's CSP script-src 'self')`);
+  }
+  for (const [attr] of html.matchAll(/\son[a-z]+\s*=\s*["']/gi)) {
+    failures.push(`${rel(file)}: inline event handler ${attr.trim()} (blocked by core's CSP)`);
+  }
 }
 
 // 2. Bundled fonts.
@@ -61,7 +70,11 @@ const fontFaces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
 let fontFiles = 0;
 for (const face of fontFaces) {
   for (const [, , url] of face.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
-    if (!url || url.startsWith('data:')) continue;
+    if (!url) continue;
+    if (url.startsWith('data:')) {
+      failures.push(`@font-face src is a data: URL, which core's CSP (font-src 'self') blocks`);
+      continue;
+    }
     const target = path.join(dist, url.replace(/^\.?\//, ''));
     if (!existsSync(target)) failures.push(`@font-face src ${url} is not a file in dist/`);
     else fontFiles += 1;

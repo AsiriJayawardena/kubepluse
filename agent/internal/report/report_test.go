@@ -300,3 +300,67 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// TestCanaryPeersConditionIsSignificant covers the masking bug: with the peer list undelivered,
+// the report says so at once, and carries no crossNodeSuccess to read as healthy.
+func TestCanaryPeersConditionIsSignificant(t *testing.T) {
+	fc := testingclock.NewFakeClock(t0)
+	w := &recorder{}
+	var mu sync.Mutex
+	cond := ConditionInput{Type: "CanaryPeers", Status: "True", Reason: "Delivered", Message: "ok"}
+	cross := f64(1)
+	r := New(Config{
+		Writer: w, AgentVersion: "0.3.0", MaxAge: 60 * time.Second, CheckInterval: 10 * time.Second,
+		Inputs: Inputs{
+			Probes: func() *Probes {
+				mu.Lock()
+				defer mu.Unlock()
+				if cross == nil {
+					return &Probes{DNSSuccess: f64(1)} // the pod path has no data
+				}
+				return &Probes{CrossNodeSuccess: cross, DNSSuccess: f64(1)}
+			},
+			Conditions: func() []ConditionInput { mu.Lock(); defer mu.Unlock(); return []ConditionInput{cond} },
+		},
+		Clock: fc, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	ctx := context.Background()
+	step := func(want bool, name string) {
+		t.Helper()
+		wrote, err := r.step(ctx)
+		if err != nil || wrote != want {
+			t.Fatalf("%s: wrote=%v err=%v, want wrote=%v", name, wrote, err, want)
+		}
+	}
+	step(true, "first report")
+	fc.Step(10 * time.Second)
+	mu.Lock()
+	cond.Message = "different words"
+	mu.Unlock()
+	step(false, "a changed message alone")
+	fc.Step(10 * time.Second)
+	mu.Lock()
+	cond = ConditionInput{Type: "CanaryPeers", Status: "False", Reason: "Forbidden", Message: "hint"}
+	cross = nil
+	mu.Unlock()
+	step(true, "peers no longer delivered")
+	st := w.last()
+	probes, _ := st["probes"].(map[string]any)
+	if _, ok := probes["crossNodeSuccess"]; ok {
+		t.Errorf("crossNodeSuccess reported while the pod path has no data: %v", probes)
+	}
+	var found bool
+	conds, _ := st["conditions"].([]any)
+	for _, c := range conds {
+		if m, _ := c.(map[string]any); m["type"] == "CanaryPeers" && m["status"] == "False" && m["reason"] == "Forbidden" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no CanaryPeers False/Forbidden condition in %v", st["conditions"])
+	}
+	if why, ok := significant(&Status{Conditions: []Condition{{Type: "CanaryPeers", Status: "True", Reason: "Delivered"}}},
+		&Status{Conditions: []Condition{{Type: "CanaryPeers", Status: "False", Reason: "Forbidden"}}}); !ok || why != "condition CanaryPeers" {
+		t.Errorf("significant = %q %v", why, ok)
+	}
+}

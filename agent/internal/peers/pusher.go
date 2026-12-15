@@ -73,6 +73,11 @@ type PusherConfig struct {
 	TokenFile string
 	// ReadFile defaults to os.ReadFile.
 	ReadFile func(string) ([]byte, error)
+	// SourceAddr, when valid, is the local address of the PUT /peers connection: the node IP
+	// (HOST_IP). Ignored when Client is set.
+	SourceAddr netip.Addr
+	// OnChange is called when the delivery state (see State) changes, from Run's goroutine.
+	OnChange func()
 	// Interval defaults to DefaultPushInterval.
 	Interval time.Duration
 	// Client defaults to a client without proxy and keep-alive.
@@ -87,6 +92,8 @@ type Pusher struct {
 	cfg     PusherConfig
 	trigger chan struct{}
 	counts  [numResults]atomic.Uint64
+	dialer  *sourceDialer
+	state   atomic.Int32
 
 	// Only Run's goroutine touches these.
 	last      Result
@@ -107,19 +114,21 @@ func NewPusher(cfg PusherConfig) *Pusher {
 	if cfg.Interval <= 0 {
 		cfg.Interval = DefaultPushInterval
 	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	var sd *sourceDialer
 	if cfg.Client == nil {
+		sd = newSourceDialer(cfg.SourceAddr, cfg.Logger)
 		cfg.Client = &http.Client{
-			Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true, MaxResponseHeaderBytes: 4 << 10},
+			Transport:     &http.Transport{Proxy: nil, DialContext: sd.DialContext, DisableKeepAlives: true, MaxResponseHeaderBytes: 4 << 10},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = clock.RealClock{}
 	}
-	if cfg.Logger == nil {
-		cfg.Logger = slog.Default()
-	}
-	return &Pusher{cfg: cfg, trigger: make(chan struct{}, 1)}
+	return &Pusher{cfg: cfg, trigger: make(chan struct{}, 1), dialer: sd}
 }
 
 // Trigger asks for a push now (the watcher saw a change). It never blocks.
@@ -174,6 +183,7 @@ func (p *Pusher) push(ctx context.Context) bool {
 			p.cfg.Logger.Info("no local canary pod yet; PUT /peers waits for it")
 		}
 		p.noLocal = true
+		p.setState(stateNoLocal)
 		return false
 	}
 	p.noLocal = false
@@ -183,6 +193,7 @@ func (p *Pusher) push(ctx context.Context) bool {
 		return true
 	}
 	p.counts[res].Add(1)
+	p.setState(stateResultBase + int32(res)) //nolint:gosec // G115: res < numResults
 	p.logResult(res, snap)
 	return true
 }
@@ -267,5 +278,74 @@ func (p *Pusher) Family() metrics.Family {
 	for r := range numResults {
 		f.Samples = append(f.Samples, d.Sample(float64(p.counts[r].Load()), p.cfg.NodeName, r.String()))
 	}
+	return f
+}
+
+// Delivery states, kept as an int32 so State needs no lock: pending (nothing attempted: the
+// informer has not synced), no local canary, or stateResultBase plus the last Result.
+const (
+	statePending    int32 = 0
+	stateNoLocal    int32 = 1
+	stateResultBase int32 = 2
+)
+
+func (p *Pusher) setState(s int32) {
+	if p.state.Swap(s) != s && p.cfg.OnChange != nil {
+		p.cfg.OnChange()
+	}
+}
+
+// Delivery is the outcome of the peer-list delivery, for the NodeReport CanaryPeers condition.
+type Delivery struct {
+	// Status is the condition status: "True", "False" or "Unknown".
+	Status string
+	// Reason is the condition reason: Delivered, Forbidden, Unauthorized, Unreachable, Rejected,
+	// Error, NoLocalCanary or Pending.
+	Reason  string
+	Message string
+}
+
+// State reports whether the local canary has the peer list: the result of the last PUT /peers,
+// or why none was sent. Without it the canary's pod-to-pod probes have no peers, so a healthy
+// host path must not stand in for the pod path.
+func (p *Pusher) State() Delivery {
+	s := p.state.Load()
+	switch s {
+	case statePending:
+		return Delivery{"Unknown", "Pending", "no PUT /peers has been attempted yet"}
+	case stateNoLocal:
+		return Delivery{"False", "NoLocalCanary", "no running canary pod on this node to send the peer list to"}
+	}
+	r := Result(s - stateResultBase)
+	switch r {
+	case ResultAccepted:
+		return Delivery{"True", "Delivered", "the local canary accepted the peer list"}
+	case ResultForbidden:
+		return Delivery{"False", "Forbidden", resultHints[r]}
+	case ResultUnauthorized:
+		return Delivery{"False", "Unauthorized", resultHints[r]}
+	case ResultUnreachable:
+		return Delivery{"False", "Unreachable", resultHints[r]}
+	case ResultInvalid, ResultTooLarge, ResultUnsupported:
+		return Delivery{"False", "Rejected", resultHints[r]}
+	default:
+		return Delivery{"False", "Error", resultHints[ResultError]}
+	}
+}
+
+// SourceFallbacks is the number of connections that fell back to the default source address
+// because the node IP could not be bound.
+func (p *Pusher) SourceFallbacks() uint64 {
+	if p.dialer == nil {
+		return 0
+	}
+	return p.dialer.fallbacks.Load()
+}
+
+// FallbackFamily returns kubepulse_agent_peer_source_fallback_total.
+func (p *Pusher) FallbackFamily() metrics.Family {
+	d := metrics.AgentPeerSourceFallbackTotal
+	f := d.Family()
+	f.Samples = []metrics.Sample{d.Sample(float64(p.SourceFallbacks()), p.cfg.NodeName)}
 	return f
 }
