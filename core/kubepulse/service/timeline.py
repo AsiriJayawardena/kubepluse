@@ -1,0 +1,109 @@
+"""The merged timeline behind `GET /api/v1/timeline` (docs/specs/api.md).
+
+Items are `{ts, type, title, ref, object, actor, severity}`, newest first, ordered by
+(ts desc, type asc, ref asc). The cursor is that triple of the last item returned, so every source
+can resume after it on its own (`store.repo.keyset_after`) and the merge stays exact.
+
+Sources by type (Phase 2 slice 1): `change` (the change journal, data-formats §8) and `finding`
+(a finding opening at `first_seen` and resolving at `resolved_at`). `event`, `detection`, `step`,
+`remediation` and `incident` are accepted and return nothing until their stores land.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from kubepulse.store.repo import Page, Store, encode_cursor, object_key_of
+
+TYPES: Final = ("event", "change", "finding", "detection", "step", "remediation", "incident")
+LIVE_TYPES: Final = frozenset({"change", "finding"})
+
+
+@dataclass(frozen=True)
+class TimelineQuery:
+    from_ts: str
+    to_ts: str
+    types: tuple[str, ...]
+    actors: tuple[str, ...]  # change items only; empty = every actor
+    limit: int
+    after: tuple[str, str, str] | None = None
+
+
+def object_label(key: str) -> str:
+    """`apps/Deployment/shop/web` -> `Deployment shop/web`; `/Node//cp-1` -> `Node cp-1`."""
+    _group, kind, namespace, name = ([*key.split("/", 3), "", "", ""])[:4]
+    return f"{kind} {namespace}/{name}" if namespace else f"{kind} {name}"
+
+
+def change_title(doc: Mapping[str, Any]) -> str:
+    label = object_label(str(doc["object"]))
+    if doc["op"] == "create":
+        return f"{label} created"
+    if doc["op"] == "delete":
+        return f"{label} deleted"
+    summary = list(doc.get("summary") or [])
+    if not summary:
+        return f"{label} changed"
+    more = f" (+{len(summary) - 1} more)" if len(summary) > 1 else ""
+    return f"{label}: {summary[0]}{more}"
+
+
+def change_item(doc: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "ts": doc["ts"],
+        "type": "change",
+        "title": change_title(doc),
+        "ref": doc["id"],
+        "object": doc["object"],
+        "actor": doc["actor"],
+        "severity": None,
+    }
+
+
+def finding_item(ts: str, event: str, doc: Mapping[str, Any]) -> dict[str, Any]:
+    key = object_key_of(doc["object"])
+    label = object_label(key)
+    title = (
+        f"{doc['severity']} finding {doc['kb_id']} on {label}"
+        if event == "opened"
+        else f"resolved: {doc['kb_id']} on {label}"
+    )
+    return {
+        "ts": ts,
+        "type": "finding",
+        "title": title,
+        "ref": doc["id"],
+        "object": key,
+        "actor": None,
+        "severity": doc["severity"],
+    }
+
+
+def _order(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    ordered = sorted(items, key=lambda i: (i["type"], i["ref"]))
+    return sorted(ordered, key=lambda i: i["ts"], reverse=True)
+
+
+def timeline(store: Store, query: TimelineQuery) -> Page:
+    """One page of the merged timeline (blocking: call it off the event loop)."""
+    fetch = query.limit + 1
+    items: list[dict[str, Any]] = []
+    if "change" in query.types:
+        docs = store.timeline_changes(
+            from_ts=query.from_ts, to_ts=query.to_ts, actors=query.actors, after=query.after, limit=fetch
+        )
+        items.extend(change_item(d) for d in docs)
+    if "finding" in query.types:
+        rows = store.timeline_findings(
+            from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch
+        )
+        items.extend(finding_item(ts, event, doc) for ts, event, doc in rows)
+    ordered = _order(items)
+    page = ordered[: query.limit]
+    next_cursor = None
+    if len(ordered) > query.limit:
+        last = page[-1]
+        next_cursor = encode_cursor([last["ts"], last["type"], last["ref"]])
+    return Page(page, next_cursor)

@@ -218,13 +218,14 @@ func TestRunBacksOffAndCountsFailures(t *testing.T) {
 
 	// Backoff: 1 s, 2 s, 4 s, 8 s, then capped at the 10 s interval.
 	for i, wait := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 10 * time.Second} {
+		wantFailures := uint64(2) + uint64(i) // #nosec G115 -- i is a small non-negative loop index
 		before := attempts.Load()
 		f.clock.Step(wait - time.Millisecond)
 		if attempts.Load() != before {
 			t.Fatalf("retry %d came before %v", i+1, wait)
 		}
 		f.clock.Step(time.Millisecond)
-		waitFor(t, func() bool { return f.hb.Failures() == uint64(i+2) && f.clock.HasWaiters() })
+		waitFor(t, func() bool { return f.hb.Failures() == wantFailures && f.clock.HasWaiters() })
 	}
 
 	// Recovery: the next attempt succeeds and the wait returns to the interval.

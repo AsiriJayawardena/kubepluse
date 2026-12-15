@@ -40,7 +40,12 @@ def keyable(objects: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Flatten Lists and keep only objects a server could hold (kind, apiVersion and name)."""
     out = []
     for obj in flatten(objects):
-        if isinstance(obj, Mapping) and obj.get("kind") and obj.get("apiVersion") and (obj.get("metadata") or {}).get("name"):
+        if (
+            isinstance(obj, Mapping)
+            and obj.get("kind")
+            and obj.get("apiVersion")
+            and (obj.get("metadata") or {}).get("name")
+        ):
             out.append(dict(obj))
     return out
 
@@ -49,7 +54,12 @@ def keyable(objects: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def test_check_path_refuses_secrets_in_any_group() -> None:
-    for path in ("/api/v1/secrets", "/api/v1/namespaces/x/secrets/y", "/apis/example.dev/v1/secrets", "/api/v1/SECRETS?x=1"):
+    for path in (
+        "/api/v1/secrets",
+        "/api/v1/namespaces/x/secrets/y",
+        "/apis/example.dev/v1/secrets",
+        "/api/v1/SECRETS?x=1",
+    ):
         with pytest.raises(ForbiddenPathError):
             check_path(path)
     check_path("/api/v1/configmaps")
@@ -57,13 +67,26 @@ def test_check_path_refuses_secrets_in_any_group() -> None:
 
 
 def test_discovery_excludes_never_collected_and_subresources() -> None:
-    fake = FakeKubeClient(extra_resources=[ApiResource("", "v1", "pods", "Pod", True, LISTWATCH), *KUBEPULSE_CRDS])
+    fake = FakeKubeClient(
+        extra_resources=[ApiResource("", "v1", "pods", "Pod", True, LISTWATCH), *KUBEPULSE_CRDS]
+    )
     names = {r.name for r in discover(fake).resources}
     assert "pods" in names
     assert "upgradeassessments.kubepulse.example.io" in names
-    for never in ("secrets", "secrets.example.dev", "events", "events.events.k8s.io", "endpoints",
-                  "leases.coordination.k8s.io", "endpointslices.discovery.k8s.io", "controllerrevisions.apps",
-                  "componentstatuses", "pods.metrics.k8s.io", "things.custom.metrics.k8s.io", "pods/log"):
+    for never in (
+        "secrets",
+        "secrets.example.dev",
+        "events",
+        "events.events.k8s.io",
+        "endpoints",
+        "leases.coordination.k8s.io",
+        "endpointslices.discovery.k8s.io",
+        "controllerrevisions.apps",
+        "componentstatuses",
+        "pods.metrics.k8s.io",
+        "things.custom.metrics.k8s.io",
+        "pods/log",
+    ):
         assert never not in names
     # Metrics groups are never even asked for their resource lists.
     assert not [p for p in fake.paths() if "metrics.k8s.io" in p]
@@ -79,7 +102,8 @@ def test_discovery_prefers_the_preferred_version_and_reports_partial_failure() -
         ]
     )
     widgets = [r for r in discover_all(fake).resources if r.plural == "widgets"]
-    assert len(widgets) == 1 and widgets[0].version == "v1"
+    assert len(widgets) == 1
+    assert widgets[0].version == "v1"
     fake.fail_next("GET", "/apis/example.dev/v1", KubeApiError(503, "ServiceUnavailable"))
     result = discover(fake)
     assert result.warnings == ["api-resources: partial discovery (some API groups were unavailable)"]
@@ -109,7 +133,8 @@ def test_secrets_are_never_requested_and_objects_are_reduced_on_ingest(tmp_path:
         assert pod is not None
         assert pod["spec"]["containers"][0]["env"][0]["value"] == REDACTED
         private = running.cache.get("configmaps", "/ConfigMap/shop/app-settings")
-        assert private is not None and "data" not in private
+        assert private is not None
+        assert "data" not in private
         assert private["kubepulseRedactedKeys"] == ["a.json", "b.properties", "blob.bin"]
         # The cache's snapshot equals the writer's reduction of the same input.
         snapshot = running.cache.build_snapshot(context=CONTEXT)
@@ -129,22 +154,34 @@ def test_list_pages_watch_updates_and_deletes() -> None:
         assert any(q.get("continue") for m, p, q in fake.requests if p == "/api/v1/pods")
         events: list[str] = []
         running.cache.add_listener(lambda e: events.append(f"{e.type}:{e.key}"))
-        changed = {**pods[0], "spec": {"containers": [{"name": "c", "env": [{"name": "K", "value": "secret"}]}]}}
+        changed = {
+            **pods[0],
+            "spec": {"containers": [{"name": "c", "env": [{"name": "K", "value": "secret"}]}]},
+        }
         fake.update(changed)
         wait_for(lambda: "MODIFIED:/Pod/ns/p0" in events)
         cached = running.cache.get("pods", "/Pod/ns/p0")
-        assert cached is not None and cached["spec"]["containers"][0]["env"][0]["value"] == REDACTED
+        assert cached is not None
+        assert cached["spec"]["containers"][0]["env"][0]["value"] == REDACTED
         fake.update(pods[1], event_type="DELETED")
         wait_for(lambda: running.cache.get("pods", "/Pod/ns/p1") is None)
-        fake.add({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p9", "namespace": "ns"}}, event=True)
+        fake.add(
+            {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p9", "namespace": "ns"}}, event=True
+        )
         wait_for(lambda: running.cache.get("pods", "/Pod/ns/p9") is not None)
         # Watches always ask for bookmarks and carry a resourceVersion and a server-side timeout.
         watches = [q for m, p, q in fake.requests if m == "WATCH" and p == "/api/v1/pods"]
-        assert watches and all(q["resourceVersion"] and q["timeoutSeconds"] for q in watches)
+        assert watches
+        assert all(q["resourceVersion"] and q["timeoutSeconds"] for q in watches)
 
 
 def test_forbidden_resource_is_a_warning_and_does_not_block_sync() -> None:
-    peer = {"apiVersion": "crd.projectcalico.org/v1", "kind": "BGPPeer", "metadata": {"name": "rr"}, "spec": {}}
+    peer = {
+        "apiVersion": "crd.projectcalico.org/v1",
+        "kind": "BGPPeer",
+        "metadata": {"name": "rr"},
+        "spec": {},
+    }
     fake = FakeKubeClient([peer], forbidden=["bgppeers.crd.projectcalico.org"])
     with Running(fake) as running:
         snapshot = running.cache.build_snapshot()
@@ -157,8 +194,13 @@ def test_gone_relists() -> None:
     fake = FakeKubeClient([pod])
     with Running(fake) as running:
         lists_before = sum(1 for m, p, _ in fake.requests if m == "GET" and p == "/api/v1/pods")
-        fake.emit(running.factory.informers["pods"].resource, {"type": "ERROR", "object": {"kind": "Status", "code": 410, "reason": "Expired"}})
-        wait_for(lambda: sum(1 for m, p, _ in fake.requests if m == "GET" and p == "/api/v1/pods") > lists_before)
+        fake.emit(
+            running.factory.informers["pods"].resource,
+            {"type": "ERROR", "object": {"kind": "Status", "code": 410, "reason": "Expired"}},
+        )
+        wait_for(
+            lambda: sum(1 for m, p, _ in fake.requests if m == "GET" and p == "/api/v1/pods") > lists_before
+        )
 
 
 class StubWatchClient:
@@ -187,7 +229,9 @@ class StubWatchClient:
 
 def test_bookmarks_advance_the_resource_version_and_error_410_is_gone() -> None:
     res = ApiResource("", "v1", "pods", "Pod", True, LISTWATCH)
-    client = StubWatchClient([{"type": "BOOKMARK", "object": {"kind": "Pod", "metadata": {"resourceVersion": "42"}}}])
+    client = StubWatchClient(
+        [{"type": "BOOKMARK", "object": {"kind": "Pod", "metadata": {"resourceVersion": "42"}}}]
+    )
     informer = Informer(client, res, ClusterCache())
     assert informer._watch("10") == "42"
     assert client.watch_queries[0]["resourceVersion"] == "10"
@@ -208,12 +252,26 @@ def test_nodefacts_come_from_nodefacts_objects() -> None:
     record = {
         "source": "agent",
         "collected_at": "2026-12-13T10:00:00Z",
-        "kubelet": {"version": "v1.23.17", "config": None, "flags": ["--token-file=/etc/token", "--node-ip=10.0.0.5"]},
+        "kubelet": {
+            "version": "v1.23.17",
+            "config": None,
+            "flags": ["--token-file=/etc/token", "--node-ip=10.0.0.5"],
+        },
         "static_pods": None,
     }
     objects = [
-        {"apiVersion": "v1", "kind": "Node", "metadata": {"name": "w-1"}, "status": {"nodeInfo": {"kubeletVersion": "v1.23.17"}}},
-        {"apiVersion": "kubepulse.example.io/v1alpha1", "kind": "NodeFacts", "metadata": {"name": "w-1"}, "status": record},
+        {
+            "apiVersion": "v1",
+            "kind": "Node",
+            "metadata": {"name": "w-1"},
+            "status": {"nodeInfo": {"kubeletVersion": "v1.23.17"}},
+        },
+        {
+            "apiVersion": "kubepulse.example.io/v1alpha1",
+            "kind": "NodeFacts",
+            "metadata": {"name": "w-1"},
+            "status": record,
+        },
         {"apiVersion": "kubepulse.example.io/v1alpha1", "kind": "NodeFacts", "metadata": {"name": "w-2"}},
     ]
     fake = FakeKubeClient(objects, extra_resources=KUBEPULSE_CRDS)
@@ -258,8 +316,11 @@ RECORDED_RESOURCES = {
 
 
 def load_testbed_tool() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("kubepulse_testbed_snapshot_parity", REPO_ROOT / "testbed" / "snapshot.py")
-    assert spec is not None and spec.loader is not None
+    spec = importlib.util.spec_from_file_location(
+        "kubepulse_testbed_snapshot_parity", REPO_ROOT / "testbed" / "snapshot.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -285,10 +346,18 @@ def test_cache_snapshot_matches_testbed_snapshot(tmp_path: Path) -> None:
     tool.take_snapshot(tool.Options(context=CONTEXT, out=tmp_path / "testbed"), runner, clock=lambda: clock)
     via_kubectl = load_snapshot(tmp_path / "testbed")
 
-    extra = [ApiResource(g, v, name.split(".")[0], kind, ns, LISTWATCH) for name, (g, v, kind, ns) in RECORDED_RESOURCES.items()]
+    extra = [
+        ApiResource(g, v, name.split(".")[0], kind, ns, LISTWATCH)
+        for name, (g, v, kind, ns) in RECORDED_RESOURCES.items()
+    ]
     recorded = keyable([KUBECTL["get"][r] for r in KUBECTL["get"]])
-    fake = FakeKubeClient(recorded, server_version=KUBECTL["version"]["serverVersion"]["gitVersion"],
-                          extra_resources=extra, forbidden=KUBECTL["forbidden"], stamp=False)
+    fake = FakeKubeClient(
+        recorded,
+        server_version=KUBECTL["version"]["serverVersion"]["gitVersion"],
+        extra_resources=extra,
+        forbidden=KUBECTL["forbidden"],
+        stamp=False,
+    )
     with Running(fake) as running:
         via_cache = running.cache.build_snapshot(context=CONTEXT, collected_at=clock)
         write_cache_snapshot(via_cache, tmp_path / "cache", context=CONTEXT)
@@ -297,10 +366,63 @@ def test_cache_snapshot_matches_testbed_snapshot(tmp_path: Path) -> None:
     assert via_cache.id == via_kubectl.id
     assert via_cache.objects == via_kubectl.objects
     assert via_cache.nodefacts == via_kubectl.nodefacts
-    for field in ("server_version", "node_versions", "context_sha256_12", "resource_counts",
-                  "excluded_resources", "redaction", "warnings", "collected_at", "format"):
+    for field in (
+        "server_version",
+        "node_versions",
+        "context_sha256_12",
+        "resource_counts",
+        "excluded_resources",
+        "redaction",
+        "warnings",
+        "collected_at",
+        "format",
+    ):
         assert getattr(via_cache.meta, field) == getattr(via_kubectl.meta, field), field
     assert (via_kubectl.meta.source, via_cache.meta.source) == ("kubectl", "informer")
     # Written and read back, the cache snapshot is unchanged.
-    assert reloaded.id == via_cache.id and reloaded.objects == via_cache.objects
+    assert reloaded.id == via_cache.id
+    assert reloaded.objects == via_cache.objects
     assert reloaded.meta == via_cache.meta
+
+
+def test_agent_crs_stay_out_of_snapshot_objects_and_snapshot_files(tmp_path: Path) -> None:
+    """NodeFacts and NodeReport statuses are not re-redacted on ingest, so they are never written to
+    `objects.jsonl`: NodeFacts reach the snapshot through `nodefacts.jsonl` (flags redacted)."""
+    canary_flag = "CANARY-nodefacts-flag-value-41c2"
+    canary_report = "CANARY-nodereport-note-77d0"
+    objects = [
+        {
+            "apiVersion": "v1",
+            "kind": "Node",
+            "metadata": {"name": "w-1"},
+            "status": {"nodeInfo": {"kubeletVersion": "v1.23.17"}},
+        },
+        {
+            "apiVersion": "kubepulse.example.io/v1alpha1",
+            "kind": "NodeFacts",
+            "metadata": {"name": "w-1"},
+            "status": {
+                "source": "agent",
+                "collected_at": "2026-12-13T10:00:00Z",
+                "kubelet": {"version": "v1.23.17", "config": None, "flags": [f"--oidc-client-secret={canary_flag}"]},
+                "static_pods": None,
+            },
+        },
+        {
+            "apiVersion": "kubepulse.example.io/v1alpha1",
+            "kind": "NodeReport",
+            "metadata": {"name": "w-1"},
+            "status": {"note": canary_report},
+        },
+    ]
+    fake = FakeKubeClient(objects, extra_resources=KUBEPULSE_CRDS)
+    with Running(fake) as running:
+        snapshot = running.cache.build_snapshot()
+        write_cache_snapshot(snapshot, tmp_path / "s", context=None)
+    assert {o["kind"] for o in snapshot.objects} == {"Node"}
+    assert [f.node for f in snapshot.nodefacts] == ["w-1"]
+    assert snapshot.meta.resource_counts["nodefacts.kubepulse.example.io"] == 1
+    text = "".join(p.read_text(encoding="utf-8") for p in sorted((tmp_path / "s").iterdir()))
+    assert canary_flag not in text
+    assert canary_report not in text
+    assert "--oidc-client-secret=<redacted>" in text

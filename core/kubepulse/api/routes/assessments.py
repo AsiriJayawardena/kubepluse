@@ -1,7 +1,9 @@
 """`POST /api/v1/assessments`, `GET /api/v1/assessments[/{id}]`.
 
-POST creates an `UpgradeAssessment` object through the API server (any replica can); the leader's
-controller runs it. The id is the object's name. Every POST is written to the audit table.
+POST creates an `UpgradeAssessment` object through the API server (any replica can) or, when one
+with the same target version, scope, namespaces and `includeReadiness` exists, reruns it by setting
+its rerun annotation; the leader's controller runs it. The id is the object's name. Every POST is
+written to the audit table.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ async def create_assessment(
         else core.settings.intelligence.pre_change.include_readiness
     )
     try:
-        name = await core.create_assessment(
+        request_result = await core.create_assessment(
             target_version=body.target_version,
             scope=body.scope,
             namespaces=body.namespaces,
@@ -54,10 +56,11 @@ async def create_assessment(
             f"the API server refused the UpgradeAssessment ({exc.status} {exc.reason})",
             problem_type="kube-api",
         ) from None
+    name = request_result.id
     await store_call(
         lambda: core.store.add_audit(
             actor=actor,
-            action="assessment.create",
+            action="assessment.rerun" if request_result.rerun else "assessment.create",
             target=f"UpgradeAssessment/{name}",
             request_id=getattr(request.state, "request_id", None),
             detail={"target_version": body.target_version, "scope": body.scope, "include_readiness": include},

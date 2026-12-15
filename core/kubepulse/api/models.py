@@ -257,6 +257,81 @@ class SnapshotDiff(_Out):
     changed: list[SnapshotChange]
 
 
+# ---------------------------------------------------------------- change journal and timeline
+
+ChangeActor = Literal["user", "controller", "unknown"]
+ChangeCategory = Literal["workload", "config", "network", "scheduling", "policy", "node", "other"]
+TimelineType = Literal["event", "change", "finding", "detection", "step", "remediation", "incident"]
+
+
+class ChangeGeneration(_Out):
+    before: int | None = None
+    after: int | None = None
+
+
+class ChangeDiffOp(_Out):
+    """An RFC 6902 op plus `before` (data-formats §8). Absent members are omitted, not null."""
+
+    op: Literal["add", "remove", "replace"]
+    path: str = Field(description='JSON pointer; "" (the whole object) for a delete.')
+    value: Any = Field(default=None, description="New value (add, replace). Absent on hidden values.")
+    before: Any = Field(
+        default=None, description="Previous value (replace, remove). Absent on hidden values."
+    )
+    key: str | None = Field(
+        default=None,
+        description="Hidden values only: the env name, ConfigMap key, annotation key or flag.",
+    )
+    value_changed: bool | None = Field(
+        default=None, description="Hidden values only (always true): the value is not kept."
+    )
+
+
+class ChangeDiff(_Out):
+    format: Literal["json-patch"]
+    ops: list[ChangeDiffOp]
+    redacted: bool = Field(
+        description="A value other than an annotation value was lost to reduction: no automatic rollback."
+    )
+
+
+class Change(_Out):
+    """A change record (data-formats §8, `kubepulse-change/v1`)."""
+
+    id: str
+    ts: str
+    object: str = Field(description="Object key group/kind/namespace/name.")
+    op: Literal["create", "update", "delete"]
+    generation: ChangeGeneration
+    manager: str | None = Field(description="managedFields manager (the tool); null for deletes.")
+    manager_operation: str | None = None
+    actor: ChangeActor
+    category: ChangeCategory
+    summary: list[str]
+    fields: list[str]
+    diff: ChangeDiff
+
+
+class ChangeList(_Out):
+    items: list[Change]
+    next_cursor: str | None = None
+
+
+class TimelineItem(_Out):
+    ts: str
+    type: TimelineType
+    title: str
+    ref: str = Field(description="Id of the item in its own endpoint (change id, finding id, ...).")
+    object: str | None = Field(default=None, description="Key of the object the item is about, if any.")
+    actor: ChangeActor | None = Field(default=None, description="change items only.")
+    severity: Severity | None = Field(default=None, description="finding items only.")
+
+
+class Timeline(_Out):
+    items: list[TimelineItem]
+    next_cursor: str | None = None
+
+
 # ---------------------------------------------------------------- nodes
 
 

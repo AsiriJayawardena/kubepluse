@@ -14,7 +14,10 @@ def lease(node: str, renew: str | None, *, name: str | None = None) -> dict[str,
     spec: dict[str, Any] = {"holderIdentity": node, "leaseDurationSeconds": 40}
     if renew is not None:
         spec["renewTime"] = renew
-    return {"metadata": {"name": name or f"kubepulse-agent-{node}", "namespace": "kubepulse-agent"}, "spec": spec}
+    return {
+        "metadata": {"name": name or f"kubepulse-agent-{node}", "namespace": "kubepulse-agent"},
+        "spec": spec,
+    }
 
 
 def test_parse_time_handles_micro_time() -> None:

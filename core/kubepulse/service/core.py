@@ -3,14 +3,21 @@
 Every replica:
 - runs discovery (at start, then every 10 minutes) and the informers that fill the cluster cache;
 - runs the agent-heartbeat informer and turns Lease ages into `agent.silent`/`agent.recovered`;
+- builds change records from cache events (`service.journal`; a follower keeps a short window);
 - serves the API (`kubepulse.api.app`).
 
 The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
 - the UpgradeAssessment controller;
+- the change journal's writer (`core.changes`), which stores records and publishes `change.recorded`;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
-- the daily audit retention job (`audit.retentionDays`).
+- the daily retention job: audit (`audit.retentionDays`) and changes (`core.changes.retentionDays`).
 
-Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served.
+Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served. A new term
+waits for the previous term's tasks to finish first, so two journal runs never overlap.
+
+Background loops (discovery, heartbeats, elector, informers) survive any exception: they log the
+class name only and back off. `/readyz` reports a loop that has stopped (not ready) or is failing
+persistently (`checks.loops`).
 Shutdown: stop the leader tasks, release the Lease, stop informers, close the SSE streams.
 """
 
@@ -26,31 +33,36 @@ from pathlib import Path
 from typing import Any, Final
 
 from kubepulse.kb.loader import KnowledgeBase
-from kubepulse.service.assessments import AssessmentController
+from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
 from kubepulse.service.cache import ClusterCache
 from kubepulse.service.crds import (
     AGENT_NAMESPACE,
     API_VERSION,
     LEADER_LEASE_NAME,
+    RERUN_ANNOTATION,
     UPGRADE_ASSESSMENTS,
 )
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.events import Broadcaster
 from kubepulse.service.heartbeats import HeartbeatTracker
-from kubepulse.service.informer import Informer, InformerFactory
+from kubepulse.service.informer import PERSISTENT_FAILURES, Informer, InformerFactory
+from kubepulse.service.journal import ChangeRecorder
 from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, server_version
-from kubepulse.service.leader import LeaderElector, LeaseClient
+from kubepulse.service.leader import PERSISTENT_ERRORS, LeaderElector, LeaseClient
 from kubepulse.service.metrics import AGENTS
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
+from kubepulse.snapshot.formats import utc_now
 from kubepulse.store.repo import Store
 
 log = logging.getLogger(__name__)
 
 DISCOVERY_INTERVAL: Final = 600.0
 LEADER_STOP_TIMEOUT: Final = 2.0
+PREVIOUS_TERM_TIMEOUT: Final = 10.0
+PERSISTENT_DISCOVERY_FAILURES: Final = 5
 HEARTBEAT_EVAL_INTERVAL: Final = 5.0
-AUDIT_RETENTION_INTERVAL: Final = 86400.0
+RETENTION_INTERVAL: Final = 86400.0
 AGENT_LEASES: Final = ApiResource(
     "coordination.k8s.io", "v1", "leases", "Lease", True, frozenset({"list", "watch"})
 )
@@ -73,6 +85,27 @@ class RuntimeOptions:
     discovery_interval: float = DISCOVERY_INTERVAL
     heartbeat_eval_interval: float = HEARTBEAT_EVAL_INTERVAL
     informer_kwargs: dict[str, Any] = field(default_factory=dict)
+    discovery_backoff: RetryPolicy = field(
+        default_factory=lambda: RetryPolicy(attempts=1_000_000, base_seconds=2.0, max_seconds=60.0)
+    )
+
+
+@dataclass(frozen=True)
+class AssessmentRequest:
+    """Result of `create_assessment`: the id, and whether an existing object was rerun."""
+
+    id: str
+    rerun: bool
+
+
+def assessment_key(parsed: dict[str, Any]) -> tuple[str, str, tuple[str, ...], bool]:
+    """What makes two UpgradeAssessments the same request (api.md, POST /assessments)."""
+    return (
+        parsed["target_version"],
+        parsed["scope"],
+        tuple(sorted(parsed["namespaces"])),
+        bool(parsed["include_readiness"]),
+    )
 
 
 @dataclass
@@ -132,12 +165,18 @@ class CoreService:
             snapshotter=self.snapshotter,
             publish=self.publish,
         )
+        # Attached before any informer starts, so the first list of every resource is seen as the
+        # baseline. Every replica builds records; only the leader's `run` writes them.
+        self.journal = ChangeRecorder(store=store, publish=self.publish, config=settings.core.changes)
+        self.cache.add_listener(self.journal.on_cache_event)
         self.elector: LeaderElector | None = None
         self.discovered = asyncio.Event()
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[Any]] = []
         self._leader_tasks: list[asyncio.Task[Any]] = []
+        self._lingering: list[asyncio.Task[Any]] = []  # previous-term tasks that outlived their stop
         self._loop: asyncio.AbstractEventLoop | None = None
+        self.discovery_failures = 0
 
     # ------------------------------------------------------------ events
 
@@ -203,7 +242,16 @@ class CoreService:
     async def _start_leading(self) -> None:
         if self._leader_tasks:
             return
+        # A cancelled task may still be finishing a store write; its cleanup must not run under the
+        # new term's state.
+        lingering, self._lingering = self._lingering, []
+        pending = [t for t in lingering if not t.done()]
+        if pending:
+            await asyncio.wait(pending, timeout=PREVIOUS_TERM_TIMEOUT)
+            self._lingering = [t for t in pending if not t.done()]
         self._spawn(self.assessments.run(), "assessment-controller", leader=True)
+        if self.journal.enabled:
+            self._spawn(self.journal.run(), "change-journal", leader=True)
         self._spawn(self._snapshot_loop(), "snapshot-scheduler", leader=True)
         self._spawn(self._retention_loop(), "retention", leader=True)
 
@@ -212,7 +260,8 @@ class CoreService:
         for task in tasks:
             task.cancel()
         if tasks:
-            await asyncio.wait(tasks, timeout=LEADER_STOP_TIMEOUT)
+            _, pending = await asyncio.wait(tasks, timeout=LEADER_STOP_TIMEOUT)
+            self._lingering.extend(pending)
 
     # ------------------------------------------------------------ loops
 
@@ -232,7 +281,7 @@ class CoreService:
         self.discovered.set()
 
     async def _discovery_loop(self) -> None:
-        backoff = RetryPolicy(attempts=1_000_000, base_seconds=2.0, max_seconds=60.0)
+        backoff = self.options.discovery_backoff
         failures = 0
         while not self._stop.is_set():
             try:
@@ -243,6 +292,15 @@ class CoreService:
                 failures += 1
                 delay = backoff.delay(min(failures, 6))
                 log.warning("discovery failed (%s); retrying in %.0fs", exc.status, delay)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
+                failures += 1
+                delay = backoff.delay(min(failures, 6))
+                log.warning(
+                    "discovery: unexpected %s; retrying in %.0fs", exc.__class__.__name__, delay
+                )
+            self.discovery_failures = failures
             if await self._sleep(delay):
                 return
 
@@ -284,16 +342,25 @@ class CoreService:
 
     async def _retention_loop(self) -> None:
         while True:
-            if self.settings.audit.enabled:
-                try:
-                    removed = await asyncio.to_thread(
-                        self.store.prune_audit, self.settings.audit.retention_days
-                    )
-                    if removed:
-                        log.info("audit retention removed %d rows", removed)
-                except Exception:
-                    log.exception("audit retention failed")
-            await asyncio.sleep(AUDIT_RETENTION_INTERVAL)
+            await self.run_retention()
+            await asyncio.sleep(RETENTION_INTERVAL)
+
+    async def run_retention(self) -> None:
+        """One pass of the daily retention job (security-privacy skill, "Retention")."""
+        if self.settings.audit.enabled:
+            try:
+                removed = await asyncio.to_thread(self.store.prune_audit, self.settings.audit.retention_days)
+                if removed:
+                    log.info("audit retention removed %d rows", removed)
+            except Exception:
+                log.exception("audit retention failed")
+        if self.journal.enabled:
+            try:
+                removed = await asyncio.to_thread(self.journal.prune)
+                if removed:
+                    log.info("change retention removed %d records", removed)
+            except Exception:
+                log.exception("change retention failed")
 
     # ------------------------------------------------------------ queries used by the API
 
@@ -316,14 +383,88 @@ class CoreService:
             "metrics_store": {"ok": True, "checked": False},
             "leader": self.is_leader,
         }
-        return Readiness(informers_ok and heartbeat_ok and store_ok, checks)
+        loops = self.loop_health()
+        checks["loops"] = loops
+        return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)
+
+    def loop_health(self) -> dict[str, Any]:
+        """Background loops that have stopped on their own (`stopped`, fails readiness) or that keep
+        failing (`failing`, reported only: a broken API group must not take the replica out)."""
+        stopped: list[str] = []
+        failing: list[str] = []
+        if not self._stop.is_set():
+            stopped.extend(t.get_name() for t in [*self._tasks, *self._leader_tasks] if t.done())
+            informers = list(self.factory.informers.values())
+            if self.heartbeat_informer is not None:
+                informers.append(self.heartbeat_informer)
+            stopped.extend(f"informer:{i.name}" for i in informers if not i.alive)
+            failing.extend(f"informer:{i.name}" for i in informers if i.failures >= PERSISTENT_FAILURES)
+            if self.elector is not None and self.elector.consecutive_errors >= PERSISTENT_ERRORS:
+                failing.append("leader-election")
+        if self.discovery_failures >= PERSISTENT_DISCOVERY_FAILURES:
+            failing.append("discovery")
+        return {"ok": not stopped, "stopped": sorted(stopped)[:20], "failing": sorted(failing)[:20]}
+
+    def _matching_assessment(self, key: tuple[str, str, tuple[str, ...], bool]) -> str | None:
+        """Name of the newest cached UpgradeAssessment (any author) that asks for the same thing."""
+        best: tuple[str, str] | None = None
+        for obj in self.cache.list_objects(UPGRADE_ASSESSMENTS.name):
+            metadata = obj.get("metadata") or {}
+            name = metadata.get("name")
+            if not isinstance(name, str):
+                continue
+            try:
+                parsed = parse_spec(obj.get("spec") or {})
+            except SpecError:
+                continue
+            if assessment_key(parsed) != key:
+                continue
+            candidate = (str(metadata.get("creationTimestamp") or ""), name)
+            if best is None or candidate > best:
+                best = candidate
+        return best[1] if best else None
 
     async def create_assessment(
         self, *, target_version: str, scope: str, namespaces: list[str], include_readiness: bool
-    ) -> str:
-        """Create an UpgradeAssessment object; the leader's controller runs it. Returns its name."""
+    ) -> AssessmentRequest:
+        """Rerun the UpgradeAssessment that matches this request, or create one when none does.
+
+        Matching: same targetVersion, scope, sorted namespaces and includeReadiness. A rerun sets
+        the rerun annotation, so the leader's controller analyses again under the same id and
+        resolves findings that have disappeared (a new object per request would leave the older
+        object's findings open forever). The id is the object's name.
+        """
         if not self.cache.has_resource(UPGRADE_ASSESSMENTS.name):
             raise NotInstalledError("the UpgradeAssessment CRD is not installed in this cluster")
+        stored_namespaces = sorted(namespaces) if scope == "namespaces" else []
+        existing = self._matching_assessment(
+            (target_version, scope, tuple(stored_namespaces), include_readiness)
+        )
+        if existing is not None:
+            token = f"{utc_now()}-{secrets.token_hex(3)}"
+            try:
+                await asyncio.to_thread(
+                    self.kube.request,
+                    "PATCH",
+                    UPGRADE_ASSESSMENTS.path(name=existing),
+                    body={"metadata": {"annotations": {RERUN_ANNOTATION: token}}},
+                    content_type="application/merge-patch+json",
+                    timeout=10.0,
+                )
+            except KubeApiError as exc:
+                if exc.status != 404:
+                    raise
+                existing = None  # deleted since the cache last saw it: create a new one
+            else:
+                await asyncio.to_thread(
+                    self.store.ensure_assessment,
+                    existing,
+                    target_version=target_version,
+                    scope=scope,
+                    namespaces=stored_namespaces,
+                    include_readiness=include_readiness,
+                )
+                return AssessmentRequest(existing, True)
         name = f"ua-{target_version.replace('.', '-')}-{secrets.token_hex(4)}"
         spec: dict[str, Any] = {
             "targetVersion": target_version,
@@ -341,16 +482,16 @@ class CoreService:
         await asyncio.to_thread(
             self.kube.request, "POST", UPGRADE_ASSESSMENTS.path(), body=body, timeout=10.0
         )
+        # The controller may already have written the row; never overwrite its phase.
         await asyncio.to_thread(
-            self.store.upsert_assessment,
+            self.store.ensure_assessment,
             name,
             target_version=target_version,
             scope=scope,
-            namespaces=namespaces if scope == "namespaces" else [],
+            namespaces=stored_namespaces,
             include_readiness=include_readiness,
-            phase="Pending",
         )
-        return name
+        return AssessmentRequest(name, False)
 
 
 def default_identity(pod_name: str | None) -> str:

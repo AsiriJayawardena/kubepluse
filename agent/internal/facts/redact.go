@@ -25,12 +25,12 @@ var sensitiveSegments = map[string]bool{
 	"key": true, "keys": true, "keyfile": true,
 	"cert": true, "certs": true, "certfile": true, "certificate": true, "certificates": true,
 	"cafile": true,
-	"token": true, "tokens": true,
+	"token":  true, "tokens": true,
 	"password": true, "passwd": true,
 	"secret": true, "secrets": true,
 	"credential": true, "credentials": true,
 	"kubeconfig": true,
-	"header": true, "headers": true,
+	"header":     true, "headers": true,
 }
 
 var (

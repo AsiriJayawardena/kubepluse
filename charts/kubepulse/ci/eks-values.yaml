@@ -13,3 +13,17 @@ core:
       # Assumes the Amazon EBS CSI driver and a gp3 StorageClass named gp3; check which default
       # StorageClass your cluster has (README, Platform limits).
       storageClass: gp3
+# Node files the agent mounts as type File do not exist on EKS, and a missing file blocks pod
+# start-up (agent-protocol.md, Pod layout):
+# - kubeadm-flags.env and /etc/default/kubelet are kubeadm and Debian-family files.
+# - /var/lib/kubelet/config.yaml is absent on AL2023: nodeadm writes the kubelet configuration to
+#   /etc/kubernetes/kubelet/config.json (awslabs/amazon-eks-ami, nodeadm/internal/kubelet/config.go,
+#   kubeletConfigRoot "/etc/kubernetes/kubelet", kubeletConfigFile "config.json"). Bottlerocket and
+#   AL2 use other locations: UNVERIFIED, so the kubelet config stays off on EKS until the agent
+#   learns those paths. kubelet.config and kubelet.flags are null in NodeFacts.
+hostPaths:
+  kubeadmFlagsEnv: false
+  etcDefaultKubelet: false
+agent:
+  facts:
+    readKubeletConfig: false

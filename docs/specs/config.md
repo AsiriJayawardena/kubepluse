@@ -22,14 +22,14 @@ agent:
     dns: {enabled: true, names: [kubernetes.default.svc.cluster.local]}
     largePayload: {enabled: true, bytes: 65536}
   logTemplates:
-    enabled: true
+    enabled: false                # default off until the agent's log mining ships (Phase 2 slice 2); true mounts /var/log/pods
     paths: [/var/log/pods]
     maxTemplatesPerContainer: 500
     similarityThreshold: 0.5      # Drain sim_th
     depth: 4                      # Drain parse-tree depth
     redact: [ips, hostnames, uuids, numbers, emails, tokens]
   otelcol:
-    enabled: true
+    enabled: false                # default off until the sidecar is rendered (Phase 2 slice 2); true grants nodes/stats
     image: otel/opentelemetry-collector-contrib:<pinned>
     queueDir: /var/lib/kubepulse/otel-queue
     queueSizeMiB: 256
@@ -138,6 +138,28 @@ audit:
 security:
   networkPolicies: true           # restrict core/UI ingress; agent egress to API server + metrics store
   admissionPolicy: true           # NodeFacts/NodeReport name == node (crds.md, where supported)
+```
+
+## Chart-only values (not passed to core)
+
+The top-level key `images` selects the container images of core, the agent and the canary. It is **not** part of the core configuration: the chart omits it from the ConfigMap, so core's model (`extra="forbid"`) never sees it. `canary.image`, when set, overrides `images.canary`.
+
+```yaml
+images:
+  pullPolicy: IfNotPresent        # Always | IfNotPresent | Never (kind with loaded images: IfNotPresent)
+  core:   {name: kubepulse-core,   tag: "", digest: ""}   # tag "" = chart appVersion; digest "sha256:..." pins the image
+  agent:  {name: kubepulse-agent,  tag: "", digest: ""}
+  canary: {name: kubepulse-canary, tag: "", digest: ""}
+```
+
+The reference is `<global.imageRegistry>/<name>:<tag>`, with `@<digest>` appended when a digest is set.
+
+The top-level key `hostPaths` turns off the agent's optional single-file hostPath mounts on distributions that lack them (agent-protocol.md, "Pod layout": a missing `type: File` source blocks pod start-up). Directories and `config.yaml` follow `agent.facts.readKubeletConfig` and `agent.facts.readStaticPods`. Also omitted from the ConfigMap.
+
+```yaml
+hostPaths:
+  kubeadmFlagsEnv: true           # /var/lib/kubelet/kubeadm-flags.env (kubeadm only; false on GKE, EKS, AKS)
+  etcDefaultKubelet: true         # /etc/default/kubelet (Debian-family only)
 ```
 
 ## Rules

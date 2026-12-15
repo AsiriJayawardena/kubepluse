@@ -15,6 +15,9 @@ Loop per resource:
    snapshot warning, and is retried after `retry_failed_seconds` (RBAC may change). Three failed
    lists in a row before the first sync also mark it failed, so one broken API group cannot hold
    readiness forever; the informer keeps retrying.
+5. Any other exception (a transport error that escaped the client, a bug in a sink) is logged by
+   class name only, counted, and retried with the same backoff; the loop never dies. `failures`
+   and `alive` feed `/readyz`.
 """
 
 from __future__ import annotations
@@ -34,13 +37,25 @@ PAGE_SIZE: Final = 500
 WATCH_TIMEOUT_SECONDS: Final = 290
 LIST_TIMEOUT_SECONDS: Final = 60.0
 FAILED_LISTS_BEFORE_WARNING: Final = 3
+# Consecutive failed rounds after which /readyz lists the informer as failing.
+PERSISTENT_FAILURES: Final = 5
 
 
 class GoneError(Exception):
     """The resourceVersion is too old (HTTP 410): relist."""
 
 
+class ReplaceStage(Protocol):
+    """A list in progress: pages are reduced as they arrive; `commit` swaps the result in."""
+
+    def add_page(self, raw_objects: Iterable[Mapping[str, Any]]) -> None: ...
+
+    def commit(self) -> None: ...
+
+
 class InformerSink(Protocol):
+    def begin_replace(self, name: str) -> ReplaceStage: ...
+
     def replace(self, name: str, raw_objects: Iterable[Mapping[str, Any]]) -> None: ...
 
     def apply(self, name: str, event_type: str, raw: Mapping[str, Any]) -> None: ...
@@ -99,6 +114,7 @@ class Informer:
         self._stream_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self.synced = threading.Event()
+        self.failures = 0  # consecutive failed rounds; reset by a successful list
 
     @property
     def path(self) -> str:
@@ -127,6 +143,11 @@ class Informer:
     def stopped(self) -> bool:
         return self._stop.is_set()
 
+    @property
+    def alive(self) -> bool:
+        """False when the loop's thread ended although nobody stopped the informer."""
+        return self._thread is None or self._thread.is_alive() or self._stop.is_set()
+
     # ------------------------------------------------------------ loop
 
     def run(self) -> None:
@@ -135,6 +156,7 @@ class Informer:
             try:
                 rv = self._list()
                 failures = 0
+                self.failures = 0
                 self._mark_synced()
                 while not self._stop.is_set():
                     rv = self._watch(rv)
@@ -157,12 +179,25 @@ class Informer:
                     self._stop.wait(self.retry_failed_seconds)
                     continue
                 failures += 1
+                self.failures = failures
                 if failures >= FAILED_LISTS_BEFORE_WARNING and not self.synced.is_set():
                     self.sink.mark_failed(self.name, reason)
                     self._mark_synced()
                 INFORMER_RELISTS.labels(resource=self.name, reason="error").inc()
                 delay = self.backoff.delay(min(failures, 6))
                 log.info("informer %s: %s; relisting in %.1fs", self.name, reason, delay)
+                self._stop.wait(delay)
+            except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
+                if self._stop.is_set():
+                    return
+                failures += 1
+                self.failures = failures
+                INFORMER_RELISTS.labels(resource=self.name, reason="exception").inc()
+                delay = self.backoff.delay(min(failures, 6))
+                # The class only: messages can carry object content.
+                log.warning(
+                    "informer %s: unexpected %s; relisting in %.1fs", self.name, exc.__class__.__name__, delay
+                )
                 self._stop.wait(delay)
 
     def _mark_synced(self) -> None:
@@ -171,7 +206,9 @@ class Informer:
             INFORMER_SYNCED.labels(resource=self.name).set(1)
 
     def _list(self) -> str:
-        items: list[Mapping[str, Any]] = []
+        """List in pages. Each page is reduced into a staging map as it arrives, so the raw pages
+        are never all held at once; the sink swaps the staged objects in when the list is complete."""
+        stage = self.sink.begin_replace(self.name)
         continue_token = ""
         while True:
             query = {"limit": str(self.page_size)}
@@ -181,17 +218,19 @@ class Informer:
                 doc = self.client.request("GET", self.path, query=query, timeout=LIST_TIMEOUT_SECONDS)
             except KubeApiError as exc:
                 if exc.status == 410 and continue_token:
-                    items, continue_token = [], ""  # continue token expired: start over
+                    # continue token expired: start over with a fresh stage
+                    stage = self.sink.begin_replace(self.name)
+                    continue_token = ""
                     continue
                 raise
             if self._stop.is_set():
                 raise KubeApiError(0, "stopped")
             page = doc.get("items") if isinstance(doc, Mapping) else None
-            items.extend(i for i in page or [] if isinstance(i, Mapping))
+            stage.add_page(i for i in page or [] if isinstance(i, Mapping))
             metadata = doc.get("metadata") if isinstance(doc, Mapping) else None
             token = metadata.get("continue") if isinstance(metadata, Mapping) else None
             if not token:
-                self.sink.replace(self.name, items)
+                stage.commit()
                 return _resource_version(doc) if isinstance(doc, Mapping) else ""
             continue_token = str(token)
 
@@ -268,7 +307,13 @@ class InformerFactory:
         self._lock = threading.Lock()
 
     def refresh(self) -> tuple[list[str], list[str]]:
-        """Run discovery; start informers for new resources and stop vanished ones. Blocking."""
+        """Run discovery; start informers for new resources and stop vanished ones. Blocking.
+
+        An informer is stopped only when discovery positively no longer lists its resource. When the
+        resource list of the informer's group version could not be read (a flaky aggregated API), the
+        informer stays: stopping it would drop its objects without DELETE records and re-baseline
+        them (losing changes) on the next successful discovery.
+        """
         result = discover(self.client, self.excluded)
         wanted = {r.name: r for r in result.resources}
         started: list[str] = []
@@ -277,6 +322,8 @@ class InformerFactory:
             self.warnings = list(result.warnings)
             for name, informer in list(self.informers.items()):
                 if name not in wanted or wanted[name].version != informer.resource.version:
+                    if (informer.resource.group, informer.resource.version) in result.failed:
+                        continue
                     informer.stop()
                     del self.informers[name]
                     if self._unregister is not None:

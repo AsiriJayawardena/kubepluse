@@ -175,17 +175,20 @@ render_and_validate() { # label file helm-args...
   done
 }
 render_and_validate "defaults" "$TMP/defaults.yaml" --include-crds
-i=0
 for f in "$CHART"/ci/*.yaml; do
-  i=$((i + 1))
-  render_and_validate "-f $f" "$TMP/ci-$i.yaml" --include-crds -f "$f"
+  b="$(basename "$f" -values.yaml)"
+  render_and_validate "-f $f" "$TMP/ci-$b.yaml" --include-crds -f "$f"
 done
 # Variants that switch templates on or off.
 render_and_validate "API-only (agent and canary disabled)" "$TMP/api-only.yaml" \
   --set agent.enabled=false --set canary.enabled=false
 render_and_validate "agent without otelcol, canary disabled" "$TMP/agent-only.yaml" \
   --set agent.otelcol.enabled=false --set canary.enabled=false
-render_and_validate "core.hostNetwork=true" "$TMP/core-hostnet.yaml" --set core.hostNetwork=true
+render_and_validate "core.hostNetwork=true (token auth)" "$TMP/core-hostnet.yaml" --set core.hostNetwork=true \
+  --set dashboard.auth.mode=token --set dashboard.auth.tokenSecret=kubepulse-dashboard
+render_and_validate "networkPolicies off" "$TMP/no-netpol.yaml" --set security.networkPolicies=false
+render_and_validate "agent.otelcol.enabled and agent.logTemplates.enabled" "$TMP/mining.yaml" \
+  --set agent.otelcol.enabled=true --set agent.logTemplates.enabled=true
 render_and_validate "dryRun with ValidatingAdmissionPolicy served" "$TMP/dryrun.yaml" \
   --set remediation.validation.dryRun=true --api-versions "$VAP_API"
 render_and_validate "ingress with token auth, pull-request mode, postgres, pull secrets" "$TMP/full.yaml" \
@@ -198,6 +201,12 @@ native_renders=()
 for r in "${RENDERS[@]}"; do native_renders+=("$(native "$r")"); done
 py_check "rendered RBAC in ${#RENDERS[@]} renders: no secrets, no wildcards, no escalation, no built-in roles" \
   hack/chart_checks.py rbac "${native_renders[@]}"
+py_check "rendered workloads in ${#RENDERS[@]} renders: no privileged, no added capabilities, read-only root, read-only hostPaths, no runtime sockets" \
+  hack/chart_checks.py workloads "${native_renders[@]}"
+py_check "default render: core pod has a default-deny-ingress NetworkPolicy" \
+  hack/chart_checks.py core-netpol "$(native "$TMP/defaults.yaml")"
+py_check "cloud presets (eks, gke) mount no file that config.md says is absent there" \
+  hack/chart_checks.py absent-files "$(native "$TMP/ci-eks.yaml")" "$(native "$TMP/ci-gke.yaml")"
 py_check "core config contract: kubepulse-core-config/config.yaml equals the values tree" \
   hack/chart_checks.py config-contract "$(native "$TMP/defaults.yaml")" "$CHART/values.yaml"
 
@@ -207,8 +216,23 @@ expect_absent() { # label file regex
 expect_present() { # label file regex
   if grep -Eq -- "$3" "$2"; then pass "$1"; else fail "$1"; fi
 }
+expect_present "defaults render the core Deployment" "$TMP/defaults.yaml" '^kind: Deployment$'
+if [ "$(grep -c '^kind: DaemonSet$' "$TMP/defaults.yaml")" = 2 ]; then
+  pass "defaults render the agent and canary DaemonSets"
+else
+  fail "defaults render the agent and canary DaemonSets"
+fi
+expect_absent "API-only render has no DaemonSet" "$TMP/api-only.yaml" '^kind: DaemonSet$'
+expect_present "API-only render still has the core Deployment" "$TMP/api-only.yaml" '^kind: Deployment$'
+expect_absent "core ConfigMap omits chart-only keys (images, hostPaths)" "$TMP/defaults.yaml" '^    (images|hostPaths):'
 expect_absent "API-only render has no kubepulse-agent namespace" "$TMP/api-only.yaml" '^  name: kubepulse-agent$'
 expect_absent "API-only render has no PriorityClass" "$TMP/api-only.yaml" '^kind: PriorityClass$'
+expect_absent "defaults: agent gets no nodes/stats (otelcol off)" "$TMP/defaults.yaml" 'nodes/stats'
+expect_present "agent.otelcol.enabled grants nodes/stats" "$TMP/mining.yaml" 'nodes/stats'
+expect_absent "defaults: no /var/log/pods mount (log mining off)" "$TMP/defaults.yaml" 'path: /var/log/pods'
+expect_present "agent.logTemplates.enabled mounts /var/log/pods" "$TMP/mining.yaml" 'path: /var/log/pods'
+expect_present "defaults render the core NetworkPolicy" "$TMP/defaults.yaml" '^kind: NetworkPolicy$'
+expect_absent "security.networkPolicies=false renders no NetworkPolicy" "$TMP/no-netpol.yaml" '^kind: NetworkPolicy$'
 expect_absent "agent without otelcol gets no nodes/stats" "$TMP/agent-only.yaml" 'nodes/stats'
 expect_absent "agent without canary gets no pod access" "$TMP/agent-only.yaml" '"pods"'
 expect_present "core.hostNetwork=true sets kubepulse-system enforce to privileged" "$TMP/core-hostnet.yaml" \
@@ -240,6 +264,9 @@ expect_render_failure "dryRun without ValidatingAdmissionPolicy" \
 expect_render_failure "dryRun with only the v1beta1 policy API" \
   "kubepulse: remediation.validation.dryRun=true needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy" \
   --set remediation.validation.dryRun=true --api-versions admissionregistration.k8s.io/v1beta1/ValidatingAdmissionPolicy
+expect_render_failure "core.hostNetwork with auth mode none" \
+  "kubepulse: core.hostNetwork=true requires dashboard.auth.mode token or oidc" \
+  --set core.hostNetwork=true
 expect_render_failure "pull-request mode without repo and tokenSecret" \
   "kubepulse: remediation.mode=pull-request requires remediation.gitops.repo and remediation.gitops.tokenSecret" \
   --set remediation.mode=pull-request

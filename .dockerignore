@@ -1,0 +1,36 @@
+# Build context is the repository root for every image (core needs kb/). Keep the context small
+# and keep local state, credentials and results out of every image.
+.git
+.github
+.claude
+.cache
+bin
+results
+paper
+experiments
+scenarios
+testbed
+docs
+hack
+charts
+**/__pycache__
+**/*.pyc
+**/.venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+ui/node_modules
+ui/dist
+agent/bin
+agent/dist
+core/tests
+# The image carries the KB entries and schema only; fixtures and the inventory are not needed at run time.
+kb/fixtures
+kb/inventory
+# Credentials (AGENTS.md rule 4)
+**/.env
+**/.env.*
+**/*.kubeconfig
+**/kubeconfig
+**/*.pem
+**/*.key

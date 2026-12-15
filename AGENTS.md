@@ -89,7 +89,8 @@ Create directories as work lands, following this map.
 | UI | `cd ui && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build` |
 | Chart (lint, kubeconform with CRD schemas, RBAC and schema checks) | `make test-chart` (runs `bash hack/check-chart.sh`) |
 | Testbed and scenario scripts (no cluster; shellcheck when installed) | `make test-testbed` (runs `bash testbed/tests/run.sh`) |
-| Install on kind | `make testbed-up PROFILE=default && make install CONTEXT=kind-kubepulse-default` |
+| Build images (core, agent, canary; Dockerfiles in `core/` and `agent/`, context = repo root) and load them into kind | `make images CONTEXT=kind-kubepulse-default` (runs `bash hack/images.sh <context>`; `BUILD_ONLY=1` builds only) |
+| Install on kind | `make testbed-up PROFILE=default && make images CONTEXT=kind-kubepulse-default && make install CONTEXT=kind-kubepulse-default` |
 | Chart smoke test on kind | `bash hack/smoke-chart.sh kind-kubepulse-default` |
 | Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
 | KB | `make kb-validate` (runs `cd core && uv run kubepulse kb validate ../kb`) |

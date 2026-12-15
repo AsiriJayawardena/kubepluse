@@ -2,7 +2,9 @@
 """Offline checks for charts/kubepulse, called by hack/check-chart.sh. Needs PyYAML.
 
     chart_checks.py rbac RENDERED.yaml...            rendered RBAC: no Secrets, no wildcards, no escalation
-    chart_checks.py values-spec CONFIG.md VALUES     values.yaml mirrors every key and default in config.md
+    chart_checks.py workloads RENDERED.yaml...       rendered pod security: no privileged, no added capabilities,
+                                                     read-only root, read-only hostPaths, no runtime sockets
+    chart_checks.py values-spec CONFIG.md VALUES    values.yaml mirrors every key and default in config.md
     chart_checks.py schema-coverage SCHEMA VALUES    every values key is in the schema; every schema
                                                      object sets additionalProperties: false
     chart_checks.py config-contract RENDERED VALUES  the core ConfigMap's config.yaml equals the values
@@ -39,6 +41,9 @@ BUILTIN_ROLES = {"cluster-admin", "admin", "edit", "view"}
 # Free-form maps in values.schema.json whose keys are validated elsewhere (core).
 FREE_FORM_SCHEMA_PATHS = {"definitions.detector.properties.params"}
 PLACEHOLDER = re.compile(r"<[^>]+>")
+# Top-level values that are chart-only: documented in config.md under "Chart-only values" and
+# omitted from core's ConfigMap.
+CHART_ONLY_KEYS = {"images", "hostPaths"}
 
 
 def load_docs(path: str) -> list[dict[str, Any]]:
@@ -146,7 +151,8 @@ def walk_compare(spec: Any, values: Any, path: str, problems: list[str]) -> None
 
 def check_values_spec(config_md: str, values_path: str) -> list[str]:
     problems: list[str] = []
-    walk_compare(spec_values(config_md), load_yaml(values_path), "", problems)
+    values = {k: v for k, v in load_yaml(values_path).items() if k not in CHART_ONLY_KEYS}
+    walk_compare(spec_values(config_md), values, "", problems)
     if not problems:
         print("chart_checks: values-spec: values.yaml mirrors every key and default in config.md")
     return problems
@@ -247,13 +253,122 @@ def check_config_contract(rendered: str, values_path: str) -> list[str]:
         problems.append(f"kubepulse-core-config must have exactly the key config.yaml, has {sorted(data)}")
         return problems
     config = yaml.safe_load(data["config.yaml"])
-    values = load_yaml(values_path)
+    values = {k: v for k, v in load_yaml(values_path).items() if k not in CHART_ONLY_KEYS}
     if config != values:
         problems.append(
             "config.yaml in kubepulse-core-config differs from values.yaml (contract: the full values tree)"
         )
     else:
         print("chart_checks: config-contract: config.yaml equals the values tree")
+    return problems
+
+
+# --------------------------------------------------------------------------- workload security
+# The one read-write hostPath, and the host sockets no workload may mount (AGENTS.md rule 17).
+RW_HOST_PATH = "/var/lib/kubepulse"
+FORBIDDEN_HOST_PATHS = ("/var/run/docker.sock", "/run/containerd", "/var/run/containerd", "/run/crio", "/var/run/crio")
+# Never mounted whole (agent-protocol.md): the node root and the kubelet's state directory. The
+# single files and subdirectories the spec allows beneath them stay allowed, so match exactly.
+FORBIDDEN_EXACT_HOST_PATHS = ("/", "/var/lib/kubelet")
+
+
+def check_workloads(paths: list[str]) -> list[str]:
+    """Pod security of rendered Deployments and DaemonSets: no privileged containers, no added
+    capabilities, read-only root filesystem, no runtime sockets, read-only hostPath mounts (one
+    read-write exception), no *OrCreate hostPath types except for that exception."""
+    problems: list[str] = []
+    seen = 0
+    for path in paths:
+        for doc in load_docs(path):
+            if doc.get("kind") not in {"Deployment", "DaemonSet", "StatefulSet", "Job", "CronJob"}:
+                continue
+            seen += 1
+            who = f"{Path(path).name}: {ident(doc)}"
+            spec = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+            volumes = {v["name"]: v for v in spec.get("volumes") or []}
+            for name, vol in volumes.items():
+                host = (vol.get("hostPath") or {}).get("path")
+                if host is None:
+                    continue
+                if any(host == p or host.startswith(p + "/") for p in FORBIDDEN_HOST_PATHS):
+                    problems.append(f"{who}: volume {name} mounts the runtime socket {host}")
+                if host.rstrip("/") in FORBIDDEN_EXACT_HOST_PATHS or host == "/":
+                    problems.append(f"{who}: volume {name} mounts {host} itself (agent-protocol.md: never)")
+                htype = (vol["hostPath"] or {}).get("type", "")
+                if host != RW_HOST_PATH and (htype == "" or "OrCreate" in htype):
+                    problems.append(f"{who}: hostPath {host} has type {htype!r}; use File or Directory")
+            for c in [*(spec.get("containers") or []), *(spec.get("initContainers") or [])]:
+                cid = f"{who} container {c.get('name')}"
+                sc = c.get("securityContext") or {}
+                if sc.get("privileged"):
+                    problems.append(f"{cid}: privileged")
+                if sc.get("allowPrivilegeEscalation") is not False:
+                    problems.append(f"{cid}: allowPrivilegeEscalation must be false")
+                if sc.get("readOnlyRootFilesystem") is not True:
+                    problems.append(f"{cid}: readOnlyRootFilesystem must be true")
+                caps = sc.get("capabilities") or {}
+                if caps.get("add"):
+                    problems.append(f"{cid}: adds capabilities {caps['add']}")
+                if caps.get("drop") != ["ALL"]:
+                    problems.append(f"{cid}: must drop ALL capabilities")
+                if not c.get("resources", {}).get("limits"):
+                    problems.append(f"{cid}: no resource limits")
+                for m in c.get("volumeMounts") or []:
+                    host = ((volumes.get(m["name"]) or {}).get("hostPath") or {}).get("path")
+                    if host is not None and host != RW_HOST_PATH and not m.get("readOnly"):
+                        problems.append(f"{cid}: hostPath {host} mounted read-write")
+    if not problems:
+        print(f"chart_checks: workloads: {seen} workload(s) checked")
+    return problems
+
+
+# --------------------------------------------------------------------------- cloud presets
+# Files that config.md says are absent on GKE, EKS and AKS. A hostPath of type File whose source
+# is missing blocks pod start-up, so the cloud presets must not render these.
+CLOUD_ABSENT_FILES = (
+    "/var/lib/kubelet/kubeadm-flags.env",
+    "/etc/default/kubelet",
+    "/var/lib/kubelet/config.yaml",
+)
+
+
+def check_absent_files(paths: list[str]) -> list[str]:
+    problems: list[str] = []
+    for path in paths:
+        for doc in load_docs(path):
+            spec = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+            for vol in spec.get("volumes") or []:
+                hp = vol.get("hostPath") or {}
+                if hp.get("path") in CLOUD_ABSENT_FILES:
+                    problems.append(f"{Path(path).name}: {ident(doc)} mounts {hp['path']} (type {hp.get('type')}), absent on this platform")
+    if not problems:
+        print(f"chart_checks: absent-files: {len(paths)} render(s) mount none of {', '.join(CLOUD_ABSENT_FILES)}")
+    return problems
+
+
+# --------------------------------------------------------------------------- network policies
+def check_core_netpol(rendered: str) -> list[str]:
+    """The default render ships a default-deny-ingress NetworkPolicy for the core pod."""
+    problems: list[str] = []
+    pols = [
+        d
+        for d in load_docs(rendered)
+        if d.get("kind") == "NetworkPolicy" and (d.get("metadata") or {}).get("namespace") == "kubepulse-system"
+    ]
+    if not pols:
+        return ["no NetworkPolicy in kubepulse-system in the default render"]
+    for pol in pols:
+        spec = pol.get("spec") or {}
+        labels = (spec.get("podSelector") or {}).get("matchLabels") or {}
+        if labels.get("app.kubernetes.io/component") != "core":
+            problems.append(f"{ident(pol)}: podSelector does not select the core pod")
+        if "Ingress" not in (spec.get("policyTypes") or []):
+            problems.append(f"{ident(pol)}: policyTypes lacks Ingress (default deny)")
+        for rule in spec.get("ingress") or []:
+            if not rule.get("from") and not rule.get("ports"):
+                problems.append(f"{ident(pol)}: an ingress rule allows everything")
+    if not problems:
+        print("chart_checks: core-netpol: core pod has a default-deny-ingress NetworkPolicy")
     return problems
 
 
@@ -264,6 +379,12 @@ def main(argv: list[str]) -> int:
     cmd, args = argv[1], argv[2:]
     if cmd == "rbac" and args:
         problems = check_rbac(args)
+    elif cmd == "workloads" and args:
+        problems = check_workloads(args)
+    elif cmd == "absent-files" and args:
+        problems = check_absent_files(args)
+    elif cmd == "core-netpol" and len(args) == 1:
+        problems = check_core_netpol(args[0])
     elif cmd == "values-spec" and len(args) == 2:
         problems = check_values_spec(*args)
     elif cmd == "schema-coverage" and len(args) == 2:

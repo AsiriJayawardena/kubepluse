@@ -78,7 +78,37 @@ Group for all kinds: `metallb.io`. All three kinds are namespaced (no cluster-sc
 - `BGPPeer` v1beta1: `.../api/v1beta1/bgppeer_types.go` marks the version deprecated. Quote: "v1beta1 is deprecated, please use v1beta2". Its `nodeSelectors` is `[]NodeSelector`, MetalLB's own type with `matchLabels` (a map) and, per the file, a match-expressions list; the exact fields of that type were not read in full.
 - The docs state that the `BGPAdvertisement` node selector "is orthogonal to the BGP peer node selector" (text as served): `BGPAdvertisement.spec.nodeSelectors` decides which nodes announce a pool's IPs, `BGPPeer.spec.nodeSelectors` decides which nodes peer with a router. An adapter needs both.
 
+### CoreDNS (no compatibility matrix; opened 2026-12-15)
+
+No `addon-coredns-kubernetes-version-compatibility` entry exists, on purpose. No primary source states which CoreDNS versions are supported for a Kubernetes minor, and the one table that maps the two says it is not that.
+- Source: `https://raw.githubusercontent.com/coredns/deployment/master/kubernetes/CoreDNS-k8s_version.md`. Quote: "This table should not be read as a recommendation for what version of CoreDNS to currently use per each Kubernetes release, especially for older k8s releases in this table." The table's column is "CoreDNS version installed by kubeadm"; it stops at Kubernetes v1.33.
+- A `component_version` row would have to say "supported", and the kubeadm default is a shipped version, not a support range (`kb/inventory/addons.md` reached the same decision on 2026-12-12). Writing it as one would flag every other CoreDNS version, newer ones included. A web search for an upstream CoreDNS or Kubernetes compatibility page found none; only vendor pages (EKS, ACK, Tencent), which are secondary and per-platform.
+- The only CoreDNS entry is `addon-coredns-kubernetes-wildcard-queries-removed` (`manual`, no fixtures).
+
+CoreDNS version that kubeadm installs, `CoreDNSVersion` in `cmd/kubeadm/app/constants/constants.go` at `https://raw.githubusercontent.com/kubernetes/kubernetes/vX.Y.0/...`, read at every tag v1.24.0 to v1.37.0 on 2026-12-15:
+
+| Kubernetes | 1.24 | 1.25 | 1.26 | 1.27 | 1.28 | 1.29 | 1.30 | 1.31 | 1.32 | 1.33 | 1.34 | 1.35 | 1.36 | 1.37 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| CoreDNS | v1.8.6 | v1.9.3 | v1.9.3 | v1.10.1 | v1.10.1 | v1.11.1 | v1.11.1 | v1.11.1 | v1.11.3 | v1.12.0 | v1.12.1 | v1.13.1 | v1.14.2 | v1.14.6 |
+
+- The 1.37 value is new since `kb/inventory/addons.md`, which stopped at 1.36. The `coredns/deployment` table lists v1.11.3 for 1.31 where the tag has v1.11.1; the tag was used here.
+- **Disagreement to resolve:** `CHANGELOG-1.35.md` says "Upgraded CoreDNS to v1.12.4" and "Upgraded `CoreDNS` to `v1.12.3`", yet the v1.35.0 tag holds v1.13.1. `kb/inventory/1.35.csv` follows the changelog. Not investigated further (a later cherry-pick or a changelog gap would explain it; neither was checked).
+
+Adapter and detect facts, from `cmd/kubeadm/app/constants/constants.go`, `.../images/images.go` and `.../phases/addons/dns/manifests.go` at v1.36.0:
+- Deployment `coredns` in `kube-system` (`CoreDNSDeploymentName = "coredns"`); container `coredns`; ConfigMap `coredns` (`CoreDNSConfigMap = "coredns"`) with key `Corefile`, mounted from `/etc/coredns/Corefile` (manifest: `args: [ "-conf", "/etc/coredns/Corefile" ]`).
+- Image: `GetDNSImage` builds `<repository>/coredns` when the repository is the default, giving `registry.k8s.io/coredns/coredns:vX.Y.Z`. Comment in the file: "Handle the renaming of the official image from "registry.k8s.io/coredns" to "registry.k8s.io/coredns/coredns". A `detect` block would use `name: coredns`, container `coredns` and an image regex such as `coredns/coredns:v?(?P<version>\d+\.\d+\.\d+)`; the regex was not tested against a fixture because no entry uses it. The pre-1.24 image names (`k8s.gcr.io/coredns`) were not opened.
+- The `coredns` ConfigMap is kept in snapshots (`CONFIGMAP_ALLOWLIST` in `core/kubepulse/snapshot/formats.py`), so a `config_value` check on `data.Corefile` is possible in principle. No Corefile check was written (next point).
+
+Corefile removals, from `https://raw.githubusercontent.com/coredns/corefile-migration/master/migration/plugins.go` and `versions.go` (the library kubeadm uses to migrate the Corefile; opened 2026-12-15):
+- It marks `upstream` and `resyncperiod` of the `kubernetes` plugin deprecated, then ignored, then removed, and the `transfer` option removed (the `proxy` plugin as well). All of that is already gone from the `plugins_1_8_3` set, which uses the final `kubernetes` option list ("v8"). Every later set up to 1.15.0 uses the same "v8" list, so the library lists no Corefile option or plugin removal for any CoreDNS version kubeadm installs from 1.24 to 1.37.
+- A Corefile check would therefore need a cluster whose CoreDNS is older than 1.8.3 on a Kubernetes 1.24 or later target, and a check kind that reads the CoreDNS image and the Corefile together does not exist. Not written. kubeadm migrates the Corefile itself on upgrade, so for kubeadm clusters the effect is handled upstream.
+- `kb/inventory/1.32.csv` records the one kubeadm Corefile default change in the window (cache `disable success` and `denial`); it is informational.
+
+Other CoreDNS release-note items read (notes `coredns-1.8.7.md` to `coredns-1.15.0.md` on master, grep for remove, deprecat, breaking, no longer, ignored): CoreDNS 1.11.0 drops watching `Endpoint` and `EndpointSlice` v1beta ("since all supported K8s versions now use Endpointslice"), which affects Kubernetes before 1.21 only; the rest are plugin-internal removals (`edns`, `bind`, `header` syntax, metrics) with no Kubernetes-upgrade link. Not entered.
+
 ### UNVERIFIED (do not build on these without checking)
+
+- CoreDNS: the pre-1.24 image names, whether Helm- or vendor-installed CoreDNS uses another Deployment name or label, the CoreDNS 1.9.0 blog post and PR #5019 (wildcard removal), and whether the `kubernetes` plugin README at 1.9.0 still describes wildcards (the grep for "wildcard" found only an unrelated line there). The `coredns/corefile-migration` library lists only plugins in the default Kubernetes deployment, so its silence on other plugins is not evidence.
 
 - Label-key source prefixes. Cilium turns Kubernetes labels into Cilium labels with a source (`k8s:`, `any:`, `reserved:`). Whether those prefixes are accepted or required inside `matchLabels` keys of a `nodeSelector` (the host-policy example uses plain keys such as `node-access`) was not checked. Treat node selectors as plain Kubernetes label keys until verified.
 - What `slimv1.LabelSelector` differs in from `metav1.LabelSelector` beyond being a trimmed copy; only the Go type name was read, not its definition. The standard semantics are stated in source or docs only for `CiliumEgressGatewayPolicy` ("standard label selector semantics") and `CiliumL2AnnouncementPolicy` ("a label selector", linking to the Kubernetes labels page).

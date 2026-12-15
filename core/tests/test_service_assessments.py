@@ -17,8 +17,9 @@ import pytest
 import yaml
 
 from kubepulse.kb.loader import KnowledgeBase, load_kb
-from kubepulse.service.assessments import AssessmentController, parse_spec, SpecError
+from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
 from kubepulse.service.crds import RERUN_ANNOTATION
+from kubepulse.service.kube import KubeApiError
 from kubepulse.service.snapshots import Snapshotter
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import FindingFilter, Store
@@ -101,12 +102,25 @@ def phase(h: Harness, name: str) -> str | None:
     return row["phase"] if row else None
 
 
+def published(h: Harness, name: str, final_phase: str) -> bool:
+    """True once the controller has published the run's last event.
+
+    The controller writes the store row first, then patches the CR status, then publishes the SSE
+    events. Waiting on the store row alone races the status patch and the events, so tests that check
+    either wait for this instead.
+    """
+    return any(
+        t == "assessment.updated" and d.get("id") == name and d.get("phase") == final_phase
+        for t, d in list(h.events)
+    )
+
+
 def test_s1_assessment_reports_the_critical_bgppeer(tmp_path: Path) -> None:
     h = Harness(tmp_path, s1_objects())
 
     async def scenario(controller: AssessmentController) -> None:
         h.fake.request("POST", UA_PATH, body=ua("to-1-24"))  # as `kubectl create` would
-        await until(lambda: phase(h, "to-1-24") == "Completed")
+        await until(lambda: published(h, "to-1-24", "Completed"))
 
         findings = h.store.list_findings(FindingFilter(assessment_id="to-1-24"), limit=50).items
         bgp = [f for f in findings if f["object"]["kind"] == "BGPPeer"]
@@ -121,7 +135,8 @@ def test_s1_assessment_reports_the_critical_bgppeer(tmp_path: Path) -> None:
             "name": "peer-with-route-reflectors",
         }
         assert finding["field"] == "spec.peerSelector"
-        assert finding["evidence"]["before"] == ["cp-1"] and finding["evidence"]["after"] == []
+        assert finding["evidence"]["before"] == ["cp-1"]
+        assert finding["evidence"]["after"] == []
         assert finding["status"] == "open"
 
         await until(lambda: h.status("to-1-24").get("phase") == "Completed")
@@ -131,15 +146,21 @@ def test_s1_assessment_reports_the_critical_bgppeer(tmp_path: Path) -> None:
         assert status["kbVersion"] == h.kb.version
         assert len(status["snapshotId"]) == 16
         assert status["summary"]["critical"] >= 1
-        assert {"id": finding["id"], "kbId": S1_ID, "severity": "critical",
-                "object": "BGPPeer/peer-with-route-reflectors"} in status["topFindings"]
+        assert {
+            "id": finding["id"],
+            "kbId": S1_ID,
+            "severity": "critical",
+            "object": "BGPPeer/peer-with-route-reflectors",
+        } in status["topFindings"]
         ready = status["conditions"][0]
         assert (ready["type"], ready["status"], ready["reason"]) == ("Ready", "True", "AnalysisComplete")
 
         types = [t for t, _ in h.events]
-        assert types[0] == "assessment.updated" and h.events[0][1]["phase"] == "Running"
+        assert types[0] == "assessment.updated"
+        assert h.events[0][1]["phase"] == "Running"
         assert ("finding.created", finding["id"]) in [(t, d.get("id")) for t, d in h.events]
-        assert h.events[-1][0] == "assessment.updated" and h.events[-1][1]["phase"] == "Completed"
+        assert h.events[-1][0] == "assessment.updated"
+        assert h.events[-1][1]["phase"] == "Completed"
         # The snapshot used for the run is recorded and kept on disk.
         assert h.store.get_snapshot(status["snapshotId"]) is not None
 
@@ -157,31 +178,51 @@ def test_rerun_annotation_and_resolution(tmp_path: Path) -> None:
 
     async def scenario(controller: AssessmentController) -> None:
         created = h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
-        await until(lambda: phase(h, "to-1-24") == "Completed")
+        await until(lambda: published(h, "to-1-24", "Completed"))
         first = h.store.get_assessment_row("to-1-24")
-        assert first is not None and first["runs"] == 1
+        assert first is not None
+        assert first["runs"] == 1
         bgp_id = next(f for f in first["finding_ids"])
 
         # Fix the cluster: select route reflectors by the control-plane label instead.
-        for group, version in (("crd.projectcalico.org", "v1"), ("projectcalico.org", "v3")):
+        for group, _version in (("crd.projectcalico.org", "v1"), ("projectcalico.org", "v3")):
             peer = h.fake.get_object(group, "bgppeers", "peer-with-route-reflectors")
             assert peer is not None
             peer["spec"]["peerSelector"] = "has(node-role.kubernetes.io/control-plane)"
             h.fake.update(peer)
         cp = h.fake.get_object("", "nodes", "cp-1")
         assert cp is not None
-        h.fake.update(cp)
-        await asyncio.sleep(0.2)
+        stored = h.fake.update(cp)
+        # Wait for the informers to carry the fix into the cache instead of sleeping a fixed time.
+        node_key = "/Node//cp-1"
+        await until(
+            lambda: (h.running.cache.get("nodes", node_key) or {}).get("metadata", {}).get("resourceVersion")
+            == stored["metadata"]["resourceVersion"]
+        )
+        await until(
+            lambda: all(
+                (h.running.cache.get(res, f"{grp}/BGPPeer//peer-with-route-reflectors") or {})
+                .get("spec", {})
+                .get("peerSelector")
+                == "has(node-role.kubernetes.io/control-plane)"
+                for res, grp in (
+                    ("bgppeers.crd.projectcalico.org", "crd.projectcalico.org"),
+                    ("bgppeers.projectcalico.org", "projectcalico.org"),
+                )
+            )
+        )
 
         h.events.clear()
         annotated = copy.deepcopy(h.fake.get_object("kubepulse.example.io", "upgradeassessments", "to-1-24"))
-        assert annotated is not None and created["metadata"]["uid"] == annotated["metadata"]["uid"]
+        assert annotated is not None
+        assert created["metadata"]["uid"] == annotated["metadata"]["uid"]
         annotated["metadata"]["annotations"] = {RERUN_ANNOTATION: "2026-12-13T12:00:00Z"}
         h.fake.update(annotated)
         await until(lambda: (h.store.get_assessment_row("to-1-24") or {}).get("runs") == 2)
-        await until(lambda: phase(h, "to-1-24") == "Completed")
+        await until(lambda: published(h, "to-1-24", "Completed"))  # events were cleared before the rerun
         resolved = h.store.get_finding(bgp_id)
-        assert resolved is not None and resolved["status"] == "resolved"
+        assert resolved is not None
+        assert resolved["status"] == "resolved"
         assert ("finding.resolved", bgp_id) in [(t, d.get("id")) for t, d in h.events]
         assert h.status("to-1-24")["summary"]["critical"] == 0
 
@@ -205,7 +246,7 @@ def test_bad_specs_fail_with_a_reason(tmp_path: Path, spec: dict[str, Any], reas
 
     async def scenario(controller: AssessmentController) -> None:
         h.fake.request("POST", UA_PATH, body=ua("bad", **spec))
-        await until(lambda: h.status("bad").get("phase") == "Failed")
+        await until(lambda: published(h, "bad", "Failed"))
         condition = h.status("bad")["conditions"][0]
         assert (condition["status"], condition["reason"]) == ("False", reason)
         assert phase(h, "bad") == "Failed"
@@ -260,3 +301,83 @@ def test_parse_spec_defaults() -> None:
     assert parse_spec({"targetVersion": "1.30", "includeReadiness": False})["include_readiness"] is False
     with pytest.raises(SpecError):
         parse_spec({})
+
+
+# ---------------------------------------------------------------- status convergence (review #3, #8)
+
+STATUS_PATH = f"{UA_PATH}/to-1-24/status"
+
+
+def test_a_failed_final_status_patch_is_repaired_from_the_store_row(tmp_path: Path) -> None:
+    h = Harness(tmp_path, s1_objects())
+
+    async def scenario(controller: AssessmentController) -> None:
+        # The first patch (Running) passes; the terminal one fails once.
+        h.fake.fail_next("PATCH", STATUS_PATH, KubeApiError(500, "InternalError"), after=1)
+        h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
+        await until(lambda: h.status("to-1-24").get("phase") == "Completed", timeout=30)
+        status = h.status("to-1-24")
+        assert phase(h, "to-1-24") == "Completed"
+        assert status["summary"]["critical"] >= 1
+        assert any(f["kbId"] == S1_ID for f in status["topFindings"])
+        assert status["completedAt"] == (h.store.get_assessment_row("to-1-24") or {})["completed_at"]
+        # The run was announced even though its status patch failed.
+        assert published(h, "to-1-24", "Completed")
+        # Converged: nothing more to do.
+        await until(lambda: controller._pending == set())
+        assert await controller.reconcile("to-1-24") == "noop"
+
+    run_with_controller(h, scenario)
+
+
+def test_a_new_leader_repairs_a_status_left_behind_by_a_killed_pod(tmp_path: Path) -> None:
+    h = Harness(tmp_path, s1_objects())
+
+    async def first(controller: AssessmentController) -> None:
+        h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
+        await until(lambda: published(h, "to-1-24", "Completed"))
+        await until(lambda: h.status("to-1-24").get("phase") == "Completed")
+
+    run_with_controller(h, first)
+
+    # The pod died between the two writes: the row is Completed, the object still says Running.
+    obj = h.fake.get_object("kubepulse.example.io", "upgradeassessments", "to-1-24")
+    assert obj is not None
+    obj["status"] = {"phase": "Running", "observedGeneration": 1}
+    h.fake.update(obj)
+
+    async def second(controller: AssessmentController) -> None:
+        await until(lambda: h.status("to-1-24").get("phase") == "Completed")
+        assert h.status("to-1-24")["summary"]["critical"] >= 1
+        assert (h.store.get_assessment_row("to-1-24") or {})["runs"] == 1  # repaired, not run again
+
+    h2 = h
+    h2.events.clear()
+    run_with_controller(h2, second)
+
+
+def test_a_failed_run_drops_the_data_of_the_earlier_completed_run(tmp_path: Path) -> None:
+    h = Harness(tmp_path, s1_objects())
+
+    async def scenario(controller: AssessmentController) -> None:
+        h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
+        await until(lambda: published(h, "to-1-24", "Completed"))
+        await until(lambda: "topFindings" in h.status("to-1-24"))
+
+        broken = h.fake.get_object("kubepulse.example.io", "upgradeassessments", "to-1-24")
+        assert broken is not None
+        broken["spec"]["targetVersion"] = "2.0"
+        broken["metadata"]["generation"] = 2
+        h.events.clear()
+        h.fake.update(broken)
+        await until(lambda: published(h, "to-1-24", "Failed"))
+        await until(lambda: h.status("to-1-24").get("phase") == "Failed")
+        status = h.status("to-1-24")
+        for stale in ("summary", "topFindings", "snapshotId", "currentVersion", "kbVersion"):
+            assert stale not in status, stale
+        assert status["conditions"][0]["reason"] == "InvalidSpec"
+        row = h.store.get_assessment_row("to-1-24")
+        assert row is not None
+        assert (row["snapshot_id"], row["current_version"], row["summary"]) == (None, None, None)
+
+    run_with_controller(h, scenario)

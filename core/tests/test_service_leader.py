@@ -70,7 +70,8 @@ def test_one_winner_renewals_and_takeover_after_expiry() -> None:
         assert await b.step() is Attempt.HELD
         assert b.is_leader
         spec = lease(fake)["spec"]
-        assert spec["holderIdentity"] == "core-b" and spec["leaseTransitions"] == 1
+        assert spec["holderIdentity"] == "core-b"
+        assert spec["leaseTransitions"] == 1
         # a learns it lost on its next round.
         assert await a.step() is Attempt.OTHER
         assert not a.is_leader
@@ -129,7 +130,8 @@ def test_run_releases_the_lease_on_stop() -> None:
 
     asyncio.run(scenario())
     spec = lease(fake)["spec"]
-    assert spec["holderIdentity"] is None and spec["leaseDurationSeconds"] == 1
+    assert spec["holderIdentity"] is None
+    assert spec["leaseDurationSeconds"] == 1
     assert log == ["core-a:start", "core-a:stop"]
     # A standby takes the released Lease at once.
     b = elector(fake, "core-b", clock, log)

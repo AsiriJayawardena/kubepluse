@@ -49,6 +49,23 @@ class Transition:
     age_seconds: float | None
 
 
+class _LeaseStage:
+    """Pages of a Lease list, reduced to renew times as they arrive."""
+
+    def __init__(self, tracker: HeartbeatTracker) -> None:
+        self._tracker = tracker
+        self._fresh: dict[str, float] = {}
+
+    def add_page(self, raw_objects: Iterable[Mapping[str, Any]]) -> None:
+        for raw in raw_objects:
+            entry = HeartbeatTracker._entry(raw)
+            if entry is not None and entry[1] is not None:
+                self._fresh[entry[0]] = entry[1]
+
+    def commit(self) -> None:
+        self._tracker._swap(self._fresh)
+
+
 class HeartbeatTracker:
     """Informer sink for agent Leases, plus silent/recovered transitions."""
 
@@ -74,12 +91,15 @@ class HeartbeatTracker:
         renewed = parse_time(spec.get("renewTime")) or parse_time(spec.get("acquireTime"))
         return name[len(AGENT_LEASE_PREFIX) :], renewed
 
+    def begin_replace(self, name: str) -> _LeaseStage:
+        return _LeaseStage(self)
+
     def replace(self, name: str, raw_objects: Iterable[Mapping[str, Any]]) -> None:
-        fresh: dict[str, float] = {}
-        for raw in raw_objects:
-            entry = self._entry(raw)
-            if entry is not None and entry[1] is not None:
-                fresh[entry[0]] = entry[1]
+        stage = self.begin_replace(name)
+        stage.add_page(raw_objects)
+        stage.commit()
+
+    def _swap(self, fresh: dict[str, float]) -> None:
         with self._lock:
             self._renewed = fresh
             self.listed = True

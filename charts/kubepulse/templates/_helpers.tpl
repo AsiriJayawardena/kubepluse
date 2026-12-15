@@ -43,13 +43,35 @@ imagePullSecrets:
 {{- end }}
 {{- end -}}
 
-{{/* Canary image: canary.image, or <global.imageRegistry>/kubepulse-canary:<appVersion> when empty (used from Phase 2). */}}
+{{/*
+Image reference: <global.imageRegistry>/<name>:<tag>[@<digest>]; tag defaults to the chart appVersion.
+Usage: include "kubepulse.image" (dict "root" $ "image" .Values.images.core)
+*/}}
+{{- define "kubepulse.image" -}}
+{{- $tag := default .root.Chart.AppVersion .image.tag -}}
+{{- printf "%s/%s:%s" (trimSuffix "/" .root.Values.global.imageRegistry) .image.name $tag -}}
+{{- if .image.digest -}}@{{ .image.digest }}{{- end -}}
+{{- end -}}
+
+{{/* Canary image: canary.image when set (docs/specs/config.md), else images.canary. */}}
 {{- define "kubepulse.canaryImage" -}}
 {{- if .Values.canary.image -}}
 {{- .Values.canary.image -}}
 {{- else -}}
-{{- printf "%s/kubepulse-canary:%s" (trimSuffix "/" .Values.global.imageRegistry) .Chart.AppVersion -}}
+{{- include "kubepulse.image" (dict "root" . "image" .Values.images.canary) -}}
 {{- end -}}
+{{- end -}}
+
+{{/* Selector labels of one component. Usage: include "kubepulse.selectorLabels" (dict "root" $ "component" "core") */}}
+{{- define "kubepulse.selectorLabels" -}}
+app.kubernetes.io/name: kubepulse
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end -}}
+
+{{/* Core runs one replica on SQLite: the database file has a single writer (README, Core). */}}
+{{- define "kubepulse.coreReplicas" -}}
+{{- if eq .Values.core.storage.type "sqlite" -}}1{{- else -}}{{ .Values.core.replicas }}{{- end -}}
 {{- end -}}
 
 {{/*
@@ -64,6 +86,9 @@ matches on the text after "kubepulse:"; keep the messages stable.
 {{- end -}}
 {{- if and $v.dashboard.ingress.enabled (eq $v.dashboard.auth.mode "none") -}}
 {{- fail "kubepulse: dashboard.ingress.enabled=true requires dashboard.auth.mode token or oidc. Auth mode none is read-only and meant for kubectl port-forward only." -}}
+{{- end -}}
+{{- if and $v.core.hostNetwork (eq $v.dashboard.auth.mode "none") -}}
+{{- fail "kubepulse: core.hostNetwork=true requires dashboard.auth.mode token or oidc. With auth mode none the API is unauthenticated, and on the host network it would listen on every node IP, outside NetworkPolicy." -}}
 {{- end -}}
 {{- if and $v.remediation.validation.dryRun (not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")) -}}
 {{- fail "kubepulse: remediation.validation.dryRun=true needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+) to enforce the dry-run-only guard on core's writes, and this cluster does not serve it. Keep remediation.validation.dryRun=false." -}}

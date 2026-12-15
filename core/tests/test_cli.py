@@ -71,10 +71,17 @@ def test_snapshot_validate_missing_dir(tmp_path: Path) -> None:
     assert main(["snapshot", "validate", str(tmp_path / "nope")]) == 2
 
 
+def test_serve_missing_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # `serve` is implemented (Phase 2); without a readable config it stops before any cluster access.
+    missing = tmp_path / "nope.yaml"
+    argv = ["serve", "--context", "kind-kubepulse-default", "--config", str(missing)]
+    assert main(argv) == 2
+    assert "cannot read configuration" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("argv", "phase"),
     [
-        (["serve", "--context", "kind-kubepulse-default"], 2),
         (["remediate", "--finding", "f_1"], 3),
         (["remediate", "--help"], 3),
     ],

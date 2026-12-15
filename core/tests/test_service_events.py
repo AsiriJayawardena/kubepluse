@@ -51,7 +51,9 @@ def test_unknown_event_type_is_refused() -> None:
 def test_format_event_is_sse() -> None:
     b = Broadcaster()
     event = b.publish("finding.created", {"id": "f_1", "kb_id": "k"})
-    assert format_event(event) == f'id: {event.id}\nevent: finding.created\ndata: {{"id":"f_1","kb_id":"k"}}\n\n'
+    assert (
+        format_event(event) == f'id: {event.id}\nevent: finding.created\ndata: {{"id":"f_1","kb_id":"k"}}\n\n'
+    )
 
 
 def test_stream_replays_then_follows_then_heartbeats_and_ends_on_close() -> None:
@@ -78,6 +80,7 @@ def test_stream_replays_then_follows_then_heartbeats_and_ends_on_close() -> None
 
     chunks = asyncio.run(scenario())
     assert chunks[0] == "retry: 5000\n\n"
-    assert '"f_2"' in chunks[1] and '"f_1"' not in "".join(chunks)
+    assert '"f_2"' in chunks[1]
+    assert '"f_1"' not in "".join(chunks)
     assert "event: assessment.updated" in chunks[2]
     assert ": heartbeat\n\n" in chunks

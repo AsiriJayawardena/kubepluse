@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated, Final
 
 from fastapi import Depends, Query, Request
@@ -15,6 +16,7 @@ from kubepulse.store.repo import CursorError
 
 DEFAULT_LIMIT: Final = 50
 MAX_LIMIT: Final = 500
+TS_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def get_core(request: Request) -> CoreService:
@@ -38,3 +40,35 @@ async def store_call[T](call: Callable[[], T]) -> T:
 
 def not_found(what: str) -> ProblemError:
     return ProblemError(404, f"{what} not found", problem_type="not-found")
+
+
+def invalid(detail: str) -> ProblemError:
+    return ProblemError(400, detail, problem_type="invalid-parameter")
+
+
+def parse_time(value: str | None, parameter: str) -> str | None:
+    """An RFC 3339 timestamp with an offset, as the store's `YYYY-MM-DDTHH:MM:SSZ` (UTC)."""
+    if value is None or value == "":
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise invalid(f"{parameter} must be an RFC 3339 timestamp such as 2026-12-13T10:00:00Z") from None
+    if parsed.tzinfo is None:
+        raise invalid(f"{parameter} needs a time zone offset (for example Z)")
+    return parsed.astimezone(UTC).strftime(TS_FORMAT)
+
+
+def format_time(value: datetime) -> str:
+    return value.astimezone(UTC).strftime(TS_FORMAT)
+
+
+def parse_choices(value: str | None, allowed: tuple[str, ...], parameter: str) -> tuple[str, ...]:
+    """A comma-separated list of allowed values; `all` (or nothing) means no filter (empty tuple)."""
+    chosen = tuple(dict.fromkeys(v.strip() for v in (value or "").split(",") if v.strip()))
+    if not chosen or "all" in chosen:
+        return ()
+    if any(v not in allowed for v in chosen):
+        # The offending input is not echoed (problems.py).
+        raise invalid(f"unknown {parameter} value; use {', '.join(allowed)} or all")
+    return chosen

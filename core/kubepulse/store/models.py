@@ -3,9 +3,9 @@
 Timestamps are RFC 3339 UTC strings (`2026-12-11T10:00:00Z`): they sort correctly as text and read
 the same on SQLite and Postgres. JSON columns hold the spec documents as written.
 
-Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit`. Later tracks add
-their own tables (changes, incidents, rollouts, detections, ...) in new Alembic revisions; nothing
-here assumes they are absent.
+Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit` (revision 0001)
+and `changes` (revision 0002, the change journal). Later tracks add their own tables (incidents,
+rollouts, detections, ...) in new Alembic revisions; nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -109,6 +109,41 @@ class SnapshotRecord(Base):
     node_versions: Mapped[dict[str, Any]] = mapped_column(default=dict)
     warnings: Mapped[list[Any]] = mapped_column(default=list)
     created_at: Mapped[str] = mapped_column(TS)
+
+
+class Change(Base):
+    """A change record (data-formats §8). `id` is the deterministic §8 id; `seq` orders inserts."""
+
+    __tablename__ = "changes"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(32))
+    ts: Mapped[str] = mapped_column(TS)
+    object_key: Mapped[str] = mapped_column(String(1024))
+    api_group: Mapped[str] = mapped_column(String(253), default="")
+    kind: Mapped[str] = mapped_column(String(253))
+    namespace: Mapped[str] = mapped_column(String(253), default="")
+    name: Mapped[str] = mapped_column(String(253))
+    uid: Mapped[str | None] = mapped_column(String(64))
+    op: Mapped[str] = mapped_column(String(8))
+    actor: Mapped[str] = mapped_column(String(16))
+    manager: Mapped[str | None] = mapped_column(String(256))
+    manager_operation: Mapped[str | None] = mapped_column(String(16))
+    category: Mapped[str] = mapped_column(String(16))
+    generation_before: Mapped[int | None] = mapped_column(Integer)
+    generation_after: Mapped[int | None] = mapped_column(Integer)
+    summary: Mapped[list[Any]] = mapped_column(default=list)
+    fields: Mapped[list[Any]] = mapped_column(default=list)
+    diff: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    redacted: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ux_changes_id", "id", unique=True),
+        Index("ix_changes_ts", "ts", "seq"),
+        Index("ix_changes_object", "object_key", "ts"),
+        Index("ix_changes_target", "namespace", "kind", "name"),
+    )
 
 
 class AuditRecord(Base):

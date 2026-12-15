@@ -4,8 +4,9 @@
 `CoreService`. With `manage_lifecycle=True` (the default; `kubepulse serve`), the app's lifespan
 starts and stops the service, so uvicorn's SIGTERM handling gives a graceful shutdown.
 
-Endpoints of later phases (rollouts, remediations, settings PUT, audit, workloads, timeline,
-changes, incidents) are not registered at all, so they are absent from the OpenAPI document.
+Endpoints of later phases (rollouts, remediations, settings PUT, audit, workloads, incidents) are
+not registered at all, so they are absent from the OpenAPI document. The change journal
+(`/changes`) and the timeline (`/timeline`, with the types that have a store) are registered.
 """
 
 from __future__ import annotations
@@ -21,7 +22,18 @@ from fastapi import FastAPI, Request, Response
 from kubepulse import __version__
 from kubepulse.api import problems
 from kubepulse.api.auth import Authenticator
-from kubepulse.api.routes import assessments, findings, health, kb, nodes, overview, snapshots, stream
+from kubepulse.api.routes import (
+    assessments,
+    changes,
+    findings,
+    health,
+    kb,
+    nodes,
+    overview,
+    snapshots,
+    stream,
+    timeline,
+)
 from kubepulse.service.core import CoreService
 
 OPENAPI_URL: Final = "/api/openapi.json"
@@ -67,6 +79,6 @@ def create_app(
         response.headers["X-Request-ID"] = rid
         return response
 
-    for module in (health, overview, findings, assessments, kb, snapshots, nodes, stream):
+    for module in (health, overview, findings, assessments, kb, snapshots, nodes, changes, timeline, stream):
         app.include_router(module.router)
     return app

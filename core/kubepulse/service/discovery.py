@@ -52,6 +52,9 @@ class ApiResource:
 class DiscoveryResult:
     resources: list[ApiResource]
     warnings: list[str]
+    # (group, version) pairs whose resource list could not be read. Resources of those versions are
+    # missing from `resources` because discovery failed, not because they are gone.
+    failed: frozenset[tuple[str, str]] = frozenset()
 
 
 def is_watchable(resource: ApiResource, excluded: Iterable[str] = ()) -> bool:
@@ -100,6 +103,7 @@ def discover_all(client: KubeClient) -> DiscoveryResult:
     """Every resource the server offers (one per group and plural), before exclusions."""
     warnings: list[str] = []
     partial = False
+    failed: set[tuple[str, str]] = set()
     seen: dict[tuple[str, str], ApiResource] = {}
 
     def add(group: str, version: str) -> None:
@@ -109,6 +113,7 @@ def discover_all(client: KubeClient) -> DiscoveryResult:
             doc = client.request("GET", path, timeout=DISCOVERY_TIMEOUT)
         except KubeApiError:
             partial = True
+            failed.add((group, version))
             return
         for res in _parse_resource_list(doc, group, version):
             seen.setdefault((res.group, res.plural), res)
@@ -142,11 +147,13 @@ def discover_all(client: KubeClient) -> DiscoveryResult:
 
     if partial:
         warnings.append(PARTIAL_DISCOVERY_WARNING)
-    return DiscoveryResult(sorted(seen.values(), key=lambda r: r.name), warnings)
+    return DiscoveryResult(sorted(seen.values(), key=lambda r: r.name), warnings, frozenset(failed))
 
 
 def discover(client: KubeClient, excluded: Iterable[str] = ()) -> DiscoveryResult:
     """Resources core builds informers for (see `is_watchable`), sorted by name."""
     result = discover_all(client)
     excluded_set = frozenset(excluded)
-    return DiscoveryResult([r for r in result.resources if is_watchable(r, excluded_set)], result.warnings)
+    return DiscoveryResult(
+        [r for r in result.resources if is_watchable(r, excluded_set)], result.warnings, result.failed
+    )

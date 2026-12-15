@@ -189,6 +189,41 @@ jobs:
         run: make doctor
       - name: make testbed-up
         run: make testbed-up PROFILE="${PROFILE}"
+      - name: make images (build core, agent and canary; load into kind)
+        run: make images CONTEXT="${CONTEXT}"
+      - name: Install pinned syft and grype (checksum-verified)
+        env:
+          SYFT_VERSION: "1.57.2"
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+          GRYPE_VERSION: "0.122.1"
+          GRYPE_SHA256: f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+        run: |
+          mkdir -p bin tools-dl
+          curl -fsSL --retry 5 -o tools-dl/syft.tgz "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  tools-dl/syft.tgz" | sha256sum -c -
+          curl -fsSL --retry 5 -o tools-dl/grype.tgz "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz"
+          echo "${GRYPE_SHA256}  tools-dl/grype.tgz" | sha256sum -c -
+          tar -xzf tools-dl/syft.tgz -C bin syft
+          tar -xzf tools-dl/grype.tgz -C bin grype
+          rm -rf tools-dl
+      - name: SBOM and vulnerability scan per image
+        # One SPDX SBOM per image (uploaded as an artifact). The scan fails the job only on
+        # critical findings that have a fix (docs: chart README, Supply chain). Lower severities
+        # and unfixed findings are listed in the log, not blocking.
+        run: |
+          mkdir -p sbom
+          for ref in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^kubepulse\.local/kubepulse-'); do
+            name="$(basename "${ref%%:*}")"
+            syft "docker:${ref}" -o "spdx-json=sbom/${name}.spdx.json"
+            grype "sbom:sbom/${name}.spdx.json" --only-fixed --fail-on critical
+            grype "sbom:sbom/${name}.spdx.json" -o table || true
+          done
+      - name: Upload SBOMs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: sbom/
+          retention-days: 30
       - name: make install
         run: make install CONTEXT="${CONTEXT}"
       - name: make snapshot
@@ -211,7 +246,7 @@ jobs:
           print(f"{n} objects, no Secret")
           ' "${objects}"
       - name: Chart smoke test (CRD validation, upgrade keeps data, uninstall leaves no orphans)
-        # Phase 2 adds /readyz, a NodeReport from every node and a Completed UpgradeAssessment.
+        # Covers /readyz, a Lease, NodeFacts and NodeReport from every node; a Completed UpgradeAssessment is added with the assessment run.
         run: bash hack/smoke-chart.sh "${CONTEXT}"
       - name: Diagnostics
         if: failure()

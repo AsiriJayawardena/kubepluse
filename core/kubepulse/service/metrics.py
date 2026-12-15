@@ -65,3 +65,18 @@ SNAPSHOTS: Final = Counter(
 SSE_SUBSCRIBERS: Final = Gauge("kubepulse_core_sse_subscribers", "Connected SSE clients.")
 SSE_EVENTS: Final = Counter("kubepulse_core_sse_events_total", "Events published to SSE clients.", ["type"])
 AGENTS: Final = Gauge("kubepulse_core_agents", "Nodes by agent heartbeat state.", ["state"])
+CHANGES_RECORDED: Final = Counter(
+    "kubepulse_core_changes_recorded_total",
+    "Change records written to the store by the leader (duplicates of stored records excluded).",
+    ["op", "actor"],
+)
+CHANGE_BUFFER: Final = Gauge(
+    "kubepulse_core_change_buffer",
+    "Change records built and not yet written (followers keep a short window for a leader change).",
+)
+CHANGE_ERRORS: Final = Counter(
+    "kubepulse_core_change_errors_total",
+    "Change-journal failures: build (an event could not be turned into a record), store (a batch "
+    "write failed and is retried) and overflow (records dropped because the buffer was full).",
+    ["stage"],
+)

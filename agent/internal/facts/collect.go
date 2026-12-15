@@ -161,7 +161,9 @@ func redactRecord(r Record) Record {
 
 type notesList struct{ list []string }
 
-func (n *notesList) add(format string, args ...any) { n.list = append(n.list, fmt.Sprintf(format, args...)) }
+func (n *notesList) add(format string, args ...any) {
+	n.list = append(n.list, fmt.Sprintf(format, args...))
+}
 
 func (c *Collector) cgroup(n *notesList) Cgroup {
 	statfs := c.StatFS

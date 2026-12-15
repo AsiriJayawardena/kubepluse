@@ -9,6 +9,7 @@
 #   test-chart        hack/check-chart.sh            (platform-engineer)
 #   test-testbed      testbed/tests/run.sh           (scenario-engineer)
 #   install/uninstall hack/install.sh                (platform-engineer)
+#   images            hack/images.sh                 (platform-engineer)
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -87,8 +88,8 @@ install: ## helm upgrade --install on CONTEXT (must be a sandbox context)
 uninstall: ## helm uninstall from CONTEXT (must be a sandbox context)
 	bash hack/install.sh uninstall "$(CONTEXT)"
 
-images: ## Build images and load them into kind (Phase 2)
-	@echo "images: not available until Phase 2 (agent, canary, core images)"; exit 2
+images: ## Build core, agent and canary images; load them into kind CONTEXT (BUILD_ONLY=1: build only)
+	bash hack/images.sh $(if $(BUILD_ONLY),--build-only) $(CONTEXT)
 
 # ---------------------------------------------------------------- knowledge base and experiments (later phases)
 .PHONY: kb-validate e1 e2 e3 e4 overhead

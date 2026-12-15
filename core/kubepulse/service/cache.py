@@ -5,6 +5,11 @@
   List items arrive without `kind`/`apiVersion`; the informer fills them in before reduction.
 - Listeners get every add, update and delete (the controllers' event fan-out). They run on the
   informer's thread and must only hand work over (for example `loop.call_soon_threadsafe`).
+  Events of a resource's first list carry `initial=True`: they are the baseline, not changes.
+- Next to each reduced object the cache keeps keyed digests of the values reduction hid
+  (`changes.hidden.hidden_digests`: env literals, ConfigMap data outside the allowlist), so the
+  change journal can tell that such a value changed without ever seeing it. Digests stay in memory
+  and are never part of a snapshot.
 - `build_snapshot` gives a `snapshot.model.Snapshot` with the same content and meta as
   `testbed/snapshot.py` plus `snapshot.reader.load_snapshot` would give for the same objects:
   same reduction, ordering and id; `resource_counts` keyed by discovery names; warnings of the same
@@ -22,7 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from kubepulse.service.crds import NODE_FACTS, nodefacts_from_cr
+from kubepulse.changes.hidden import hidden_digests
+from kubepulse.service.crds import NODE_FACTS, NODE_REPORTS, nodefacts_from_cr
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.metrics import INFORMER_EVENTS
 from kubepulse.snapshot.formats import (
@@ -42,6 +48,11 @@ from kubepulse.snapshot.reduce import reduce_object
 from kubepulse.snapshot.writer import build_payload, node_versions_from, write_snapshot
 
 EventType = Literal["ADDED", "MODIFIED", "DELETED"]
+# Agent-owned custom resources never go into `objects.jsonl`: NodeFacts reach the snapshot through
+# `nodefacts.jsonl` (flag values redacted by `snapshot.nodefacts`), and a NodeReport is runtime state
+# that carries no desired configuration. Their CR status is not re-redacted on ingest, so keeping it
+# out of the object list is what keeps unredacted agent data out of snapshot files.
+AGENT_CRS = frozenset({NODE_FACTS.name, NODE_REPORTS.name})
 NODES_NOT_COLLECTED = "nodes: not collected; node_versions is empty"
 
 
@@ -52,23 +63,37 @@ class CacheEvent:
     key: str
     obj: Mapping[str, Any]
     old: Mapping[str, Any] | None = None
+    initial: bool = False  # from the resource's first list: a baseline, not a change
+    digests: Mapping[str, str] = field(default_factory=dict)  # hidden-value digests of `obj`
+    old_digests: Mapping[str, str] = field(default_factory=dict)  # ... and of `old`
 
 
 Listener = Callable[[CacheEvent], None]
+NO_DIGESTS: Mapping[str, str] = {}
 
 
 def ingest(resource: ApiResource, raw: Mapping[str, Any]) -> dict[str, Any] | None:
     """Fill in kind/apiVersion for list items, then reduce. None when the object must be dropped."""
+    reduced, _ = ingest_with_digests(resource, raw)
+    return reduced
+
+
+def ingest_with_digests(
+    resource: ApiResource, raw: Mapping[str, Any]
+) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    """`ingest`, plus the keyed digests of the values the reduction hid (empty when dropped)."""
     obj = dict(raw)
     obj.setdefault("kind", resource.kind)
     obj.setdefault("apiVersion", resource.api_version)
-    return reduce_object(obj)
+    reduced = reduce_object(obj)
+    return reduced, (hidden_digests(obj) if reduced is not None else {})
 
 
 @dataclass
 class _ResourceState:
     resource: ApiResource
     objects: dict[str, dict[str, Any]] = field(default_factory=dict)
+    digests: dict[str, dict[str, str]] = field(default_factory=dict)
     listed: bool = False
     failure: str | None = None
     dropped: dict[str, int] = field(default_factory=dict)
@@ -78,6 +103,40 @@ def _drop_label(raw: Mapping[str, Any], resource: ApiResource) -> str:
     kind = raw.get("kind") if isinstance(raw.get("kind"), str) else resource.kind
     api_version = raw.get("apiVersion") if isinstance(raw.get("apiVersion"), str) else resource.api_version
     return f"{api_group(str(api_version))}/{kind}"
+
+
+class _ListStage:
+    """A list in progress: each page is reduced as it arrives, so raw pages are not all held at once.
+
+    Reduction runs outside the cache lock; `commit` takes the lock only for the swap.
+    """
+
+    def __init__(self, cache: ClusterCache, name: str, resource: ApiResource | None) -> None:
+        self.cache = cache
+        self.name = name
+        self.resource = resource
+        self.fresh: dict[str, dict[str, Any]] = {}
+        self.digests: dict[str, dict[str, str]] = {}
+        self.dropped: dict[str, int] = {}
+
+    def add_page(self, raw_objects: Iterable[Mapping[str, Any]]) -> None:
+        resource = self.resource
+        if resource is None:
+            return
+        for raw in raw_objects:
+            reduced, hidden = ingest_with_digests(resource, raw)
+            if reduced is None:
+                label = _drop_label(raw, resource)
+                self.dropped[label] = self.dropped.get(label, 0) + 1
+                continue
+            key = object_key(reduced)
+            self.fresh[key] = reduced
+            if hidden:
+                self.digests[key] = hidden
+
+    def commit(self) -> None:
+        if self.resource is not None:
+            self.cache._swap(self)
 
 
 class ClusterCache:
@@ -146,32 +205,64 @@ class ClusterCache:
             for listener in listeners:
                 listener(event)
 
-    def replace(self, name: str, raw_objects: Iterable[Mapping[str, Any]]) -> None:
-        """Result of a full list: replace the resource's objects, emitting the differences."""
-        events: list[CacheEvent] = []
+    def begin_replace(self, name: str) -> _ListStage:
+        """Start a full list of `name`: pages are reduced into a staging map, swapped in on commit."""
         with self._lock:
             state = self._states.get(name)
-            if state is None:
+            resource = state.resource if state is not None else None
+        return _ListStage(self, name, resource)
+
+    def replace(self, name: str, raw_objects: Iterable[Mapping[str, Any]]) -> None:
+        """Result of a full list: replace the resource's objects, emitting the differences."""
+        stage = self.begin_replace(name)
+        stage.add_page(raw_objects)
+        stage.commit()
+
+    def _swap(self, stage: _ListStage) -> None:
+        events: list[CacheEvent] = []
+        name = stage.name
+        fresh, digests, dropped = stage.fresh, stage.digests, stage.dropped
+        with self._lock:
+            state = self._states.get(name)
+            if state is None or state.resource is not stage.resource:
                 return
-            fresh: dict[str, dict[str, Any]] = {}
-            dropped: dict[str, int] = {}
-            for raw in raw_objects:
-                reduced = ingest(state.resource, raw)
-                if reduced is None:
-                    label = _drop_label(raw, state.resource)
-                    dropped[label] = dropped.get(label, 0) + 1
-                    continue
-                fresh[object_key(reduced)] = reduced
+            initial = not state.listed
             for key, obj in fresh.items():
                 old = state.objects.get(key)
+                new_digests = digests.get(key, NO_DIGESTS)
+                old_digests = state.digests.get(key, NO_DIGESTS)
                 if old is None:
-                    events.append(CacheEvent("ADDED", name, key, obj))
-                elif old != obj:
-                    events.append(CacheEvent("MODIFIED", name, key, obj, old))
+                    events.append(CacheEvent("ADDED", name, key, obj, initial=initial, digests=new_digests))
+                elif old != obj or old_digests != new_digests:
+                    events.append(
+                        CacheEvent(
+                            "MODIFIED",
+                            name,
+                            key,
+                            obj,
+                            old,
+                            initial=initial,
+                            digests=new_digests,
+                            old_digests=old_digests,
+                        )
+                    )
             for key, old in state.objects.items():
                 if key not in fresh:
-                    events.append(CacheEvent("DELETED", name, key, old, old))
+                    old_digests = state.digests.get(key, NO_DIGESTS)
+                    events.append(
+                        CacheEvent(
+                            "DELETED",
+                            name,
+                            key,
+                            old,
+                            old,
+                            initial=initial,
+                            digests=old_digests,
+                            old_digests=old_digests,
+                        )
+                    )
             state.objects = fresh
+            state.digests = digests
             state.dropped = dropped
             state.listed = True
             state.failure = None
@@ -184,18 +275,38 @@ class ClusterCache:
             state = self._states.get(name)
             if state is None:
                 return
-            reduced = ingest(state.resource, raw)
+            reduced, hidden = ingest_with_digests(state.resource, raw)
             if reduced is None:
                 return
             key = object_key(reduced)
             old = state.objects.get(key)
+            old_digests = state.digests.get(key, NO_DIGESTS)
             if event_type == "DELETED":
                 if old is not None:
                     del state.objects[key]
-                    events.append(CacheEvent("DELETED", name, key, old, old))
+                    state.digests.pop(key, None)
+                    events.append(
+                        CacheEvent(
+                            "DELETED", name, key, old, old, digests=old_digests, old_digests=old_digests
+                        )
+                    )
             else:
                 state.objects[key] = reduced
-                events.append(CacheEvent("ADDED" if old is None else "MODIFIED", name, key, reduced, old))
+                if hidden:
+                    state.digests[key] = hidden
+                else:
+                    state.digests.pop(key, None)
+                events.append(
+                    CacheEvent(
+                        "ADDED" if old is None else "MODIFIED",
+                        name,
+                        key,
+                        reduced,
+                        old,
+                        digests=hidden or NO_DIGESTS,
+                        old_digests=old_digests,
+                    )
+                )
         self._emit(events)
 
     # ------------------------------------------------------------ reads
@@ -232,7 +343,8 @@ class ClusterCache:
                     continue
                 values = list(state.objects.values())
                 counts[name] = len(values)
-                objects.extend(values)
+                if name not in AGENT_CRS:
+                    objects.extend(values)
                 warnings.extend(
                     f"{name}: dropped {count} {what} object(s) during reduction"
                     for what, count in sorted(state.dropped.items())

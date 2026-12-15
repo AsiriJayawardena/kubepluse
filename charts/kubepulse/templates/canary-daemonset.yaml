@@ -1,0 +1,127 @@
+{{- /*
+kubepulse-canary DaemonSet (docs/specs/agent-protocol.md, "Canary"): on the pod network, so it
+measures the failure the agent survives. No API access (its ServiceAccount has no bindings and no
+token is mounted), non-root, read-only root filesystem, no capabilities. PUT /peers is accepted
+from the node's own IP (HOST_IP) or, when canary.peersTokenSecret is set, with that bearer token
+(the Secret needs the key "token" and is mounted into the canary pod only; agent-side use is
+rendered with the agent's probe sub-system).
+*/ -}}
+{{- if .Values.canary.enabled }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kubepulse-canary
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "canary") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "canary") | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 10%
+  template:
+    metadata:
+      labels:
+        {{- include "kubepulse.componentLabels" (dict "root" . "component" "canary") | nindent 8 }}
+    spec:
+      serviceAccountName: kubepulse-canary
+      automountServiceAccountToken: false
+      {{- if .Values.agent.priorityClass.name }}
+      priorityClassName: {{ .Values.agent.priorityClass.name }}
+      {{- end }}
+      {{- if .Values.agent.tolerateControlPlane }}
+      tolerations:
+        - operator: Exists
+      {{- end }}
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: canary
+          image: {{ include "kubepulse.canaryImage" . | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: KUBEPULSE_CANARY_PORT
+              value: {{ .Values.canary.port | quote }}
+            - name: KUBEPULSE_LARGE_PAYLOAD_BYTES
+              value: {{ .Values.agent.probes.largePayload.bytes | quote }}
+            {{- if .Values.canary.peersTokenSecret }}
+            - name: KUBEPULSE_PEERS_TOKEN_FILE
+              value: /etc/kubepulse/peers/token
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.canary.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: {{ .Values.canary.resources.cpu | quote }}
+              memory: {{ .Values.canary.resources.memory | quote }}
+            limits:
+              cpu: {{ .Values.canary.resources.cpu | quote }}
+              memory: {{ .Values.canary.resources.memory | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          {{- if .Values.canary.peersTokenSecret }}
+          volumeMounts:
+            - name: peers-token
+              mountPath: /etc/kubepulse/peers
+              readOnly: true
+          {{- end }}
+      {{- if .Values.canary.peersTokenSecret }}
+      volumes:
+        - name: peers-token
+          secret:
+            secretName: {{ .Values.canary.peersTokenSecret }}
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+      {{- end }}
+{{- if .Values.canary.headlessService }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubepulse-canary
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "canary") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "kubepulse.selectorLabels" (dict "root" . "component" "canary") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.canary.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
+{{- end }}

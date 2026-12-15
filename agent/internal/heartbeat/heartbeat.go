@@ -93,7 +93,7 @@ func New(cfg Config) *Heartbeat {
 		cfg.Clock = clock.RealClock{}
 	}
 	if cfg.Rand == nil {
-		cfg.Rand = rand.Float64 //nolint:gosec // G404: jitter only; no security property depends on it
+		cfg.Rand = rand.Float64 // jitter only; no security property depends on it
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()

@@ -11,7 +11,7 @@ from kubepulse.api.deps import DEFAULT_LIMIT, Core, Cursor, Limit, Reader, not_f
 from kubepulse.api.models import SnapshotDiff, SnapshotInfo, SnapshotList
 from kubepulse.api.problems import ProblemError, responses
 from kubepulse.service.snapshots import SnapshotNotFoundError
-from kubepulse.snapshot.diff import diff_snapshots
+from kubepulse.changes.diff import hidden_snapshot_diff
 from kubepulse.snapshot.formats import SnapshotError
 
 router = APIRouter(prefix="/api/v1", tags=["snapshots"])
@@ -42,7 +42,7 @@ async def diff(
         raise ProblemError(
             500, "a stored snapshot failed verification", problem_type="snapshot-corrupt"
         ) from None
-    return diff_snapshots(first, second, include_status=include_status)
+    return hidden_snapshot_diff(first, second, include_status=include_status)
 
 
 @router.get("/snapshots/{snapshot_id}", response_model=SnapshotInfo, responses=responses(401, 404, 501))

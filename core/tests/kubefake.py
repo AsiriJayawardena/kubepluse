@@ -16,8 +16,8 @@ if anything asks for Secrets.
 from __future__ import annotations
 
 import copy
-import time
 import threading
+import time
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -60,7 +60,9 @@ KNOWN_KINDS: dict[tuple[str, str], tuple[str, bool]] = {
 }
 
 KUBEPULSE_CRDS = (
-    ApiResource("kubepulse.example.io", "v1alpha1", "upgradeassessments", "UpgradeAssessment", False, LISTWATCH),
+    ApiResource(
+        "kubepulse.example.io", "v1alpha1", "upgradeassessments", "UpgradeAssessment", False, LISTWATCH
+    ),
     ApiResource("kubepulse.example.io", "v1alpha1", "rolloutmonitors", "RolloutMonitor", False, LISTWATCH),
     ApiResource("kubepulse.example.io", "v1alpha1", "nodefacts", "NodeFacts", False, LISTWATCH),
     ApiResource("kubepulse.example.io", "v1alpha1", "nodereports", "NodeReport", False, LISTWATCH),
@@ -81,12 +83,27 @@ NEVER = (
 )
 
 
+def merge_patch(target: Any, patch: Any) -> Any:
+    """RFC 7386 JSON merge patch: a null deletes the key, mappings merge, anything else replaces."""
+    if not isinstance(patch, Mapping):
+        return copy.deepcopy(patch)
+    out = dict(target) if isinstance(target, Mapping) else {}
+    for key, value in patch.items():
+        if value is None:
+            out.pop(key, None)
+        else:
+            out[key] = merge_patch(out.get(key), value)
+    return out
+
+
 def resource_for(obj: Mapping[str, Any]) -> ApiResource:
     api_version = str(obj["apiVersion"])
     group = api_group(api_version)
     version = api_version.rpartition("/")[2]
     kind = str(obj["kind"])
-    plural, namespaced = KNOWN_KINDS.get((group, kind), (kind.lower() + "s", bool(obj["metadata"].get("namespace"))))
+    plural, namespaced = KNOWN_KINDS.get(
+        (group, kind), (kind.lower() + "s", bool(obj["metadata"].get("namespace")))
+    )
     return ApiResource(group, version, plural, kind, namespaced, LISTWATCH)
 
 
@@ -109,9 +126,7 @@ class FakeWatch:
         sent = self.rv
         while not self.closed:
             with self.server.cond:
-                pending = [
-                    (rv, ev) for rv, ev in self.coll.events if rv > sent and self._in_scope(ev)
-                ]
+                pending = [(rv, ev) for rv, ev in self.coll.events if rv > sent and self._in_scope(ev)]
                 if not pending:
                     self.server.cond.wait(timeout=0.05)
                     if self.server.end_watches:
@@ -154,8 +169,13 @@ class FakeKubeClient:
         self.rv = 100
         self.forbidden = set(forbidden)
         self.requests: list[tuple[str, str, dict[str, str]]] = []
-        self.patches: list[tuple[str, dict[str, Any]]] = []
-        self.errors: dict[tuple[str, str], list[KubeApiError]] = {}
+        self.patches: list[tuple[str, dict[str, Any]]] = []  # status patches
+        self.object_patches: list[tuple[str, dict[str, Any]]] = []  # patches of the object itself
+        # Queued failures per (method, path): an exception is raised, None lets the request through
+        # (to fail only the nth call). A non-API exception models a transport error that escaped.
+        self.errors: dict[tuple[str, str], list[BaseException | None]] = {}
+        # Seconds each (method, path) request sleeps before it is answered (slow API server).
+        self.delays: dict[tuple[str, str], float] = {}
         self.end_watches = False
         self.page_size_cap = page_size_cap
         for res in (*NEVER, *extra_resources):
@@ -215,8 +235,13 @@ class FakeKubeClient:
             coll.events.append((self.rv, event))
             self.cond.notify_all()
 
-    def fail_next(self, method: str, path: str, error: KubeApiError) -> None:
-        self.errors.setdefault((method, path), []).append(error)
+    def fail_next(
+        self, method: str, path: str, error: BaseException, *, after: int = 0
+    ) -> None:
+        """Fail the next call of (method, path), or the one `after` successful calls later."""
+        queue = self.errors.setdefault((method, path), [])
+        queue.extend([None] * after)
+        queue.append(error)
 
     def get_object(self, group: str, plural: str, name: str, namespace: str = "") -> dict[str, Any] | None:
         coll = self.collections.get((group, plural))
@@ -239,7 +264,11 @@ class FakeKubeClient:
             if c.resource.group == group and c.resource.version == version
         ]
         resources.append({"name": "pods/log", "kind": "Pod", "namespaced": True, "verbs": ["get"]})
-        return {"kind": "APIResourceList", "groupVersion": f"{group}/{version}" if group else version, "resources": resources}
+        return {
+            "kind": "APIResourceList",
+            "groupVersion": f"{group}/{version}" if group else version,
+            "resources": resources,
+        }
 
     def _groups(self) -> dict[str, Any]:
         groups: dict[str, set[str]] = {}
@@ -252,7 +281,10 @@ class FakeKubeClient:
                 {
                     "name": g,
                     "versions": [{"groupVersion": f"{g}/{v}", "version": v} for v in sorted(vs)],
-                    "preferredVersion": {"groupVersion": f"{g}/{self.preferred[g]}", "version": self.preferred[g]},
+                    "preferredVersion": {
+                        "groupVersion": f"{g}/{self.preferred[g]}",
+                        "version": self.preferred[g],
+                    },
                 }
                 for g, vs in sorted(groups.items())
             ],
@@ -288,13 +320,19 @@ class FakeKubeClient:
         body: Any = None,
         content_type: str = "application/json",
         timeout: float = 30.0,
+        retry: bool = True,
     ) -> Any:
         check_path(path)
         assert timeout > 0
         self.requests.append((method, path, dict(query or {})))
+        delay = self.delays.get((method, path))
+        if delay:
+            time.sleep(delay)
         queued = self.errors.get((method, path))
         if queued:
-            raise queued.pop(0)
+            failure = queued.pop(0)
+            if failure is not None:
+                raise failure
         if path == "/version":
             return {"gitVersion": self.server_version}
         if path == "/api":
@@ -305,7 +343,9 @@ class FakeKubeClient:
         if segs[0] == "api" and len(segs) == 2:
             return self._resource_list("", segs[1])
         if segs[0] == "apis" and len(segs) == 3:
-            if (segs[1], segs[2]) not in {(c.resource.group, c.resource.version) for c in self.collections.values()}:
+            if (segs[1], segs[2]) not in {
+                (c.resource.group, c.resource.version) for c in self.collections.values()
+            }:
                 raise KubeApiError(404, "NotFound", path=path)
             return self._resource_list(segs[1], segs[2])
         coll, namespace, name, status = self._parse(path)
@@ -337,8 +377,15 @@ class FakeKubeClient:
             assert content_type == "application/merge-patch+json"
             self.patches.append((path, copy.deepcopy(body)))
             updated = copy.deepcopy(current)
-            updated["status"] = {**(current.get("status") or {}), **body["status"]}
+            updated["status"] = merge_patch(current.get("status") or {}, body["status"])
             return self.update(updated)
+        if method == "PATCH":
+            current = coll.objects.get((namespace or "", name or ""))
+            if current is None:
+                raise KubeApiError(404, "NotFound", path=path)
+            assert content_type == "application/merge-patch+json"
+            self.object_patches.append((path, copy.deepcopy(body)))
+            return self.update(merge_patch(current, body))
         raise AssertionError(f"fake API: unsupported {method} {path}")
 
     def _list(self, coll: _Collection, namespace: str | None, query: Mapping[str, str]) -> dict[str, Any]:
@@ -371,7 +418,9 @@ class FakeKubeClient:
         self.requests.append(("WATCH", path, dict(query)))
         queued = self.errors.get(("WATCH", path))
         if queued:
-            raise queued.pop(0)
+            failure = queued.pop(0)
+            if failure is not None:
+                raise failure
         coll, namespace, _, _ = self._parse(path)
         if coll.resource.name in self.forbidden:
             raise KubeApiError(403, "Forbidden", path=path)
@@ -390,7 +439,13 @@ def wait_for(predicate: Any, timeout: float = 10.0) -> None:
 class Running:
     """Discovery plus informers over a fake server into a fresh cache; stopped on exit."""
 
-    def __init__(self, fake: FakeKubeClient, *, excluded: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        fake: FakeKubeClient,
+        *,
+        excluded: Sequence[str] = (),
+        informer_kwargs: Mapping[str, Any] | None = None,
+    ) -> None:
         self.fake = fake
         self.cache = ClusterCache()
         self.cache.server_version = fake.server_version
@@ -400,7 +455,7 @@ class Running:
             excluded=excluded,
             register=self.cache.register,
             unregister=self.cache.unregister,
-            informer_kwargs={"retry_failed_seconds": 0.05},
+            informer_kwargs={"retry_failed_seconds": 0.05, **(informer_kwargs or {})},
         )
 
     def __enter__(self) -> Running:

@@ -1,0 +1,217 @@
+{{- /*
+kubepulse-agent DaemonSet (docs/specs/agent-protocol.md, "Pod layout"). Namespace kubepulse-agent
+runs at the privileged Pod Security level because of hostNetwork and hostPath; the container
+itself is not privileged, adds no capabilities and has a read-only root filesystem.
+
+Host access (README, "Agent host access"):
+- hostNetwork, so the control channel (Lease, NodeReport, NodeFacts) survives pod-network failure;
+- read-only hostPath mounts, each at its host path under /host, one per file or directory the
+  agent reads; single files use type File and directories type Directory, never *OrCreate;
+- read-write /var/lib/kubepulse for the agent's own state (drain state; the otelcol queue later).
+The agent runs as root (UID 0) with every capability dropped: /etc/cni/net.d is 0700 and
+/var/log/pods is 0750 root-owned on kubeadm and kind nodes, and the owner needs no capability
+to read its own files.
+
+The otelcol sidecar is rendered in a later slice (agent.otelcol is accepted and validated now).
+*/ -}}
+{{- if .Values.agent.enabled }}
+{{- $hostNet := .Values.agent.hostNetwork -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kubepulse-agent
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "agent") | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 10%
+  template:
+    metadata:
+      labels:
+        {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 8 }}
+    spec:
+      serviceAccountName: kubepulse-agent
+      automountServiceAccountToken: true
+      {{- if $hostNet }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      {{- if .Values.agent.priorityClass.name }}
+      priorityClassName: {{ .Values.agent.priorityClass.name }}
+      {{- end }}
+      {{- if .Values.agent.tolerateControlPlane }}
+      tolerations:
+        - operator: Exists
+      {{- end }}
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: {{ include "kubepulse.image" (dict "root" . "image" .Values.images.agent) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: KUBEPULSE_HEARTBEAT_SECONDS
+              value: {{ .Values.agent.heartbeatSeconds | quote }}
+            - name: KUBEPULSE_REPORT_SECONDS
+              value: {{ .Values.agent.reportSeconds | quote }}
+            - name: KUBEPULSE_FACTS_INTERVAL_MINUTES
+              value: {{ .Values.agent.facts.intervalMinutes | quote }}
+            - name: KUBEPULSE_FACTS_READ_KUBELET_CONFIG
+              value: {{ .Values.agent.facts.readKubeletConfig | quote }}
+            - name: KUBEPULSE_FACTS_READ_STATIC_PODS
+              value: {{ .Values.agent.facts.readStaticPods | quote }}
+            - name: KUBEPULSE_HOST_ROOT
+              value: /host
+            {{- if not $hostNet }}
+            # Off the host network the kubelet probes the pod IP, so listen on it.
+            - name: KUBEPULSE_METRICS_ADDR
+              value: 0.0.0.0:9469
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: 9469
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              {{- if $hostNet }}
+              host: 127.0.0.1
+              {{- end }}
+              path: /healthz
+              port: 9469
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              {{- if $hostNet }}
+              host: 127.0.0.1
+              {{- end }}
+              path: /readyz
+              port: 9469
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: {{ .Values.agent.resources.cpu | quote }}
+              memory: {{ .Values.agent.resources.memory | quote }}
+            limits:
+              cpu: {{ .Values.agent.resources.cpu | quote }}
+              memory: {{ .Values.agent.resources.memory | quote }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: host-sys-fs-cgroup
+              mountPath: /host/sys/fs/cgroup
+              readOnly: true
+            - name: host-boot-id
+              mountPath: /host/proc/sys/kernel/random/boot_id
+              readOnly: true
+            {{- if .Values.agent.facts.readKubeletConfig }}
+            - name: host-kubelet-config
+              mountPath: /host/var/lib/kubelet/config.yaml
+              readOnly: true
+            {{- if .Values.hostPaths.kubeadmFlagsEnv }}
+            - name: host-kubeadm-flags
+              mountPath: /host/var/lib/kubelet/kubeadm-flags.env
+              readOnly: true
+            {{- end }}
+            {{- if .Values.hostPaths.etcDefaultKubelet }}
+            - name: host-etc-default-kubelet
+              mountPath: /host/etc/default/kubelet
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if .Values.agent.facts.readStaticPods }}
+            - name: host-static-pods
+              mountPath: /host/etc/kubernetes/manifests
+              readOnly: true
+            {{- end }}
+            - name: host-cni
+              mountPath: /host/etc/cni/net.d
+              readOnly: true
+            {{- if .Values.agent.logTemplates.enabled }}
+            - name: host-pod-logs
+              mountPath: /host/var/log/pods
+              readOnly: true
+            {{- end }}
+            - name: state
+              mountPath: /var/lib/kubepulse
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: host-sys-fs-cgroup
+          hostPath:
+            path: /sys/fs/cgroup
+            type: Directory
+        - name: host-boot-id
+          hostPath:
+            path: /proc/sys/kernel/random/boot_id
+            type: File
+        {{- if .Values.agent.facts.readKubeletConfig }}
+        - name: host-kubelet-config
+          hostPath:
+            path: /var/lib/kubelet/config.yaml
+            type: File
+        {{- if .Values.hostPaths.kubeadmFlagsEnv }}
+        - name: host-kubeadm-flags
+          hostPath:
+            path: /var/lib/kubelet/kubeadm-flags.env
+            type: File
+        {{- end }}
+        {{- if .Values.hostPaths.etcDefaultKubelet }}
+        - name: host-etc-default-kubelet
+          hostPath:
+            path: /etc/default/kubelet
+            type: File
+        {{- end }}
+        {{- end }}
+        {{- if .Values.agent.facts.readStaticPods }}
+        - name: host-static-pods
+          hostPath:
+            path: /etc/kubernetes/manifests
+            type: Directory
+        {{- end }}
+        - name: host-cni
+          hostPath:
+            path: /etc/cni/net.d
+            type: Directory
+        {{- if .Values.agent.logTemplates.enabled }}
+        - name: host-pod-logs
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        {{- end }}
+        - name: state
+          hostPath:
+            path: /var/lib/kubepulse
+            type: DirectoryOrCreate
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

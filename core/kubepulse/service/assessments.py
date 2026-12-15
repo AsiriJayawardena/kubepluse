@@ -16,6 +16,11 @@ until KB sources other than the bundled one land (config.md `intelligence.preCha
 
 Status is written through the status subresource with a JSON merge patch, which cannot conflict;
 transient API errors are retried by the client, and a failed reconcile is requeued with backoff.
+
+The store row is written before the status patch, so a patch that fails (or a pod that dies between
+the two writes) must be repaired: when the row is terminal and the object's status `phase` or
+`observedGeneration` differs from it, `reconcile` patches the status again from the row. The patch
+is idempotent. A Failed status nulls the fields of an earlier Completed run.
 """
 
 from __future__ import annotations
@@ -90,6 +95,84 @@ def condition(
     }
 
 
+def completed_status(
+    *,
+    snapshot_id: Any,
+    current_version: Any,
+    kb_version: Any,
+    started: str,
+    completed: str,
+    generation: int,
+    summary: Mapping[str, int],
+    top: Sequence[Mapping[str, Any]],
+    total: int,
+    previous_conditions: Any,
+) -> dict[str, Any]:
+    """The status of a Completed run (crds.md). `top` holds findings with kb_id, severity and object."""
+    return {
+        "phase": "Completed",
+        "observedGeneration": generation,
+        "snapshotId": snapshot_id,
+        "currentVersion": current_version,
+        "kbVersion": kb_version,
+        "startedAt": started,
+        "completedAt": completed,
+        "summary": dict(summary),
+        "topFindings": [
+            {
+                "id": f["id"],
+                "kbId": f["kb_id"],
+                "severity": f["severity"],
+                "object": object_label(f["object"]),
+            }
+            for f in top[:TOP_FINDINGS]
+        ],
+        "conditions": [
+            condition(
+                previous_conditions,
+                status="True",
+                reason="AnalysisComplete",
+                message=f"{total} findings",
+                now=completed,
+                generation=generation,
+            )
+        ],
+    }
+
+
+def failed_status(
+    *,
+    generation: int,
+    started: str,
+    completed: str,
+    reason: str,
+    message: str,
+    previous_conditions: Any,
+) -> dict[str, Any]:
+    """The status of a Failed run. Fields of an earlier Completed run are nulled (merge patch)."""
+    return {
+        "phase": "Failed",
+        "observedGeneration": generation,
+        "snapshotId": None,
+        "currentVersion": None,
+        "kbVersion": None,
+        "summary": None,
+        "topFindings": None,
+        "startedAt": started,
+        "completedAt": completed,
+        "conditions": [
+            condition(
+                previous_conditions,
+                status="False",
+                reason=reason,
+                message=message,
+                now=completed,
+                generation=generation,
+            )
+        ],
+    }
+
+
 def scope_snapshot(snapshot: Snapshot, namespaces: list[str]) -> Snapshot:
     """Cluster-scoped objects plus namespaced objects in `namespaces` (meta and id unchanged)."""
     wanted = set(namespaces)
@@ -155,6 +238,9 @@ class AssessmentController:
         self._queue: asyncio.Queue[str] | None = None
         self._pending: set[str] = set()
         self._failures: dict[str, int] = {}
+        # (phase, observedGeneration) of the last terminal status this process patched successfully,
+        # per assessment: the cached object lags its own patch, and must not trigger a second one.
+        self._written: dict[str, tuple[str, int]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
     # ------------------------------------------------------------ queue
@@ -238,6 +324,8 @@ class AssessmentController:
         if row is not None and uid and row.get("uid") and row["uid"] != uid:
             row = None  # deleted and re-created under the same name
         if not self._needs_run(obj, row):
+            if row is not None and await self._repair_status(name, obj, row):
+                return "repaired"
             return "noop"
         if not self.cache.synced():
             self._requeue_later(name, self.not_synced_delay)
@@ -245,11 +333,67 @@ class AssessmentController:
         await self._run(name, obj, row)
         return "ran"
 
+    async def _repair_status(self, name: str, obj: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+        """Patch the CR status from the store row when a terminal status never reached the object."""
+        phase = row.get("phase")
+        generation = row.get("observed_generation")
+        if phase not in ("Completed", "Failed") or generation is None:
+            return False
+        if self._written.get(name) == (phase, int(generation)):
+            return False
+        status = obj.get("status") or {}
+        if (
+            status.get("phase") == phase
+            and status.get("observedGeneration") == generation
+            and status.get("completedAt") == row.get("completed_at")
+        ):
+            self._written[name] = (str(phase), int(generation))
+            return False
+        previous = status.get("conditions")
+        now = self.clock()
+        if phase == "Completed":
+            top: list[dict[str, Any]] = []
+            for finding_id in list(row.get("finding_ids") or [])[:TOP_FINDINGS]:
+                found = await asyncio.to_thread(self.store.get_finding, str(finding_id))
+                if found is not None:
+                    top.append(found)
+            patch = completed_status(
+                snapshot_id=row.get("snapshot_id"),
+                current_version=row.get("current_version"),
+                kb_version=row.get("kb_version"),
+                started=row.get("started_at") or now,
+                completed=row.get("completed_at") or now,
+                generation=int(generation),
+                summary=row.get("summary") or summarize([]),
+                top=top,
+                total=len(row.get("finding_ids") or []),
+                previous_conditions=previous,
+            )
+        else:
+            try:
+                parse_spec(obj.get("spec") or {})
+                reason = "InvalidInput"
+            except SpecError as exc:
+                reason = exc.reason
+            patch = failed_status(
+                generation=int(generation),
+                started=row.get("started_at") or now,
+                completed=row.get("completed_at") or now,
+                reason=reason,
+                message=str(row.get("message") or ""),
+                previous_conditions=previous,
+            )
+        await self._patch_status(name, patch)
+        self._written[name] = (str(phase), int(generation))
+        log.info("assessment %s: status repaired from the store (%s)", name, phase)
+        return True
+
     async def _run(self, name: str, obj: Mapping[str, Any], row: Mapping[str, Any] | None) -> None:
         metadata = obj.get("metadata") or {}
         generation = int(metadata.get("generation") or 0)
         rerun = (metadata.get("annotations") or {}).get(RERUN_ANNOTATION)
         previous_conditions = (obj.get("status") or {}).get("conditions")
+        self._written.pop(name, None)  # a new run: the earlier terminal status no longer counts
         started = self.clock()
         runs = int(row["runs"]) + 1 if row else 1
         spec = obj.get("spec") or {}
@@ -350,38 +494,26 @@ class AssessmentController:
             completed_at=completed,
             message=None,
         )
-        await self._patch_status(
-            name,
-            {
-                "phase": "Completed",
-                "observedGeneration": generation,
-                "snapshotId": snapshot.id,
-                "currentVersion": document["current_version"],
-                "kbVersion": document["kb_version"],
-                "startedAt": started,
-                "completedAt": completed,
-                "summary": summary,
-                "topFindings": [
-                    {
-                        "id": f["id"],
-                        "kbId": f["kb_id"],
-                        "severity": f["severity"],
-                        "object": object_label(f["object"]),
-                    }
-                    for f in findings[:TOP_FINDINGS]
-                ],
-                "conditions": [
-                    condition(
-                        previous_conditions,
-                        status="True",
-                        reason="AnalysisComplete",
-                        message=f"{len(findings)} findings",
-                        now=completed,
-                        generation=generation,
-                    )
-                ],
-            },
-        )
+        patch_error: Exception | None = None
+        try:
+            await self._patch_status(
+                name,
+                completed_status(
+                    snapshot_id=snapshot.id,
+                    current_version=document["current_version"],
+                    kb_version=document["kb_version"],
+                    started=started,
+                    completed=completed,
+                    generation=generation,
+                    summary=summary,
+                    top=findings[:TOP_FINDINGS],
+                    total=len(findings),
+                    previous_conditions=previous_conditions,
+                ),
+            )
+            self._written[name] = ("Completed", generation)
+        except Exception as exc:  # noqa: BLE001 - announce the run first, then let the requeue repair it
+            patch_error = exc
         for finding in [*outcome.created, *outcome.reopened]:
             self.publish(
                 "finding.created",
@@ -398,6 +530,9 @@ class AssessmentController:
                 "finding.resolved", {"id": finding["id"], "kb_id": finding["kb_id"], "assessment_id": name}
             )
         self.publish("assessment.updated", {"id": name, "phase": "Completed", "summary": summary})
+        if patch_error is not None:
+            # The row is terminal, so the requeued reconcile re-patches the status (`_repair_status`).
+            raise patch_error
 
     async def _fail(
         self,
@@ -427,27 +562,32 @@ class AssessmentController:
             started_at=started,
             completed_at=now,
             message=message,
+            snapshot_id=None,
+            current_version=None,
+            kb_version=None,
+            summary={},
+            coverage=None,
+            errors=[],
         )
-        await self._patch_status(
-            name,
-            {
-                "phase": "Failed",
-                "observedGeneration": generation,
-                "startedAt": started,
-                "completedAt": now,
-                "conditions": [
-                    condition(
-                        previous_conditions,
-                        status="False",
-                        reason=reason,
-                        message=message,
-                        now=now,
-                        generation=generation,
-                    )
-                ],
-            },
-        )
+        patch_error: Exception | None = None
+        try:
+            await self._patch_status(
+                name,
+                failed_status(
+                    generation=generation,
+                    started=started,
+                    completed=now,
+                    reason=reason,
+                    message=message,
+                    previous_conditions=previous_conditions,
+                ),
+            )
+            self._written[name] = ("Failed", generation)
+        except Exception as exc:  # noqa: BLE001 - announce first, repair on the requeue
+            patch_error = exc
         self.publish("assessment.updated", {"id": name, "phase": "Failed", "reason": reason})
+        if patch_error is not None:
+            raise patch_error
 
     async def _patch_status(self, name: str, status: Mapping[str, Any]) -> None:
         path = UPGRADE_ASSESSMENTS.path(name=name) + "/status"

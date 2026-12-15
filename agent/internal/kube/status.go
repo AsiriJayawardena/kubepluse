@@ -24,12 +24,12 @@ import (
 // with server-side apply, field manager "kubepulse-agent" and force, so fields the agent stops
 // sending are removed. One Write is one request once the object exists.
 type StatusWriter struct {
-	client   dynamic.NamespaceableResourceInterface
-	gvk      schema.GroupVersionKind
-	name     string
-	labels   map[string]string
-	nodes    NodeGetter
-	exists   bool
+	client dynamic.NamespaceableResourceInterface
+	gvk    schema.GroupVersionKind
+	name   string
+	labels map[string]string
+	nodes  NodeGetter
+	exists bool
 }
 
 // NewStatusWriter returns a writer for the object of kind kind (in Group/Version) named name.

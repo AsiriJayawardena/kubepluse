@@ -13,11 +13,15 @@ from conftest import REPO_ROOT
 
 VALUES = REPO_ROOT / "charts" / "kubepulse" / "values.yaml"
 DEV_CONFIG = Path(__file__).resolve().parents[1] / "dev" / "config.yaml"
+# config.md "Chart-only values": core-configmap.yaml omits these from config.yaml.
+CHART_ONLY_KEYS = ("images", "hostPaths")
 
 
 def test_chart_values_tree_loads_and_matches_defaults() -> None:
-    """The chart renders the whole values tree into config.yaml (core-configmap.yaml)."""
+    """The chart renders the values tree, minus the chart-only keys, into config.yaml."""
     values = yaml.safe_load(VALUES.read_text(encoding="utf-8"))
+    for key in CHART_ONLY_KEYS:
+        values.pop(key, None)
     settings = parse_settings(values)
     defaults = Settings()
     # Every key the chart sets equals the model's default, except values the chart deliberately
@@ -54,7 +58,11 @@ def test_secrets_are_excluded_even_when_config_omits_them() -> None:
         {"core": {"snapshots": {"intervalMinute": 5}}},
         {"intelligence": {"runtime": {"detectors": [{"name": "rules", "extra": True}]}}},
         {"dashboard": {"auth": {"mode": "basic"}}},
-        {"remediation": {"gitops": {"pathMapping": [{"match": {"kind": "Deployment", "other": 1}, "path": "x"}]}}},
+        {
+            "remediation": {
+                "gitops": {"pathMapping": [{"match": {"kind": "Deployment", "other": 1}, "path": "x"}]}
+            }
+        },
     ],
 )
 def test_unknown_keys_and_bad_values_are_errors(document: dict[str, object]) -> None:

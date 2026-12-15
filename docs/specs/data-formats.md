@@ -538,18 +538,34 @@ Core's change journal writes one record for each change to an object's desired s
 ```
 
 **What is recorded**
-- Objects with `metadata.generation`: a change of generation (a spec change), plus label and annotation changes.
-- Objects without a generation (ConfigMaps, Services, webhooks, CRD adapter objects): any difference in the reduced object, ignoring `status`, `resourceVersion` and managedFields times.
+- Updates: any difference in the object's desired state, that is the reduced object (§1) without `status` and without metadata other than labels and annotations. For objects with `metadata.generation` this is a change of generation (a spec change) plus label and annotation changes. For objects without one (ConfigMaps, Services, webhooks, CRD adapter objects) it is any such difference. `resourceVersion`, managedFields, finalizers and owner references never count.
 - Nodes: labels, taints, `spec.unschedulable` (cordon and uncordon) and kubelet version. Node conditions are not changes; incidents use them.
-- Creates and deletes of workloads, Services, ConfigMaps, PDBs, webhooks, Ingresses and adapter objects.
-- Ignored: status-only updates; controller bookkeeping annotations (`core.changes.ignoreAnnotations`); everything excluded from the cache (Secrets, Events, Leases, Endpoints, EndpointSlices, ControllerRevisions).
+- Creates and deletes of every recorded object: workloads, Services, ConfigMaps, PDBs, webhooks, Ingresses and adapter objects, and also Namespaces, RBAC objects, NetworkPolicies and other cluster configuration.
+- The first list of each resource (at start-up, or when discovery adds a resource) is the **baseline** and produces no records. Changes made while no core replica was watching are not in the journal; a snapshot diff (§1) shows them.
+- Ignored:
+  - status-only updates;
+  - controller bookkeeping annotations: `core.changes.ignoreAnnotations`, plus the built-in `control-plane.alpha.kubernetes.io/leader`;
+  - objects owned by a controller (an ownerReference with `controller: true`: ReplicaSets, Pods, Jobs of CronJobs). Their owner's record carries the change;
+  - custom resources that hold runtime state rather than configuration: Calico `IPAMBlock`, `IPAMHandle` and `BlockAffinity`; Cilium `CiliumEndpoint`, `CiliumEndpointSlice`, `CiliumIdentity` and `CiliumNode`; KubePulse `NodeFacts` and `NodeReport`;
+  - everything excluded from the cache (Secrets, Events, Leases, Endpoints, EndpointSlices, ControllerRevisions). Secrets are never requested, so they can never be recorded.
 
 **Fields**
-- **`manager`:** the managedFields entry with the newest `time` (the reduced form keeps manager, operation and time). This names the **tool** (`kubectl-edit`, `helm`, `argocd-controller`), not the person. The person is only in the API server's audit log, which KubePulse doesn't read.
-- **`actor`:** `controller` when the manager is in `core.changes.controllerManagers`, `user` for other known managers, `unknown` otherwise. The timeline shows `user` changes by default.
-- **`summary`:** one line per notable change, produced by rules for container images, replicas, resources, env names (never values), probes, node selectors, affinity and tolerations, labels, ConfigMap keys, Service selectors and ports, webhook `failurePolicy`, PDB budgets, and node taints, labels and cordons. Other fields fall back to `fields`.
-- **`diff`:** built from the **reduced** objects (§1), so env literals stay `"<redacted>"`. ConfigMaps outside the allowlist show only `{"key": "…", "value_changed": true}`. `before` values are kept so a rollback can be computed (§9). `redacted: true` marks a diff that lost values to reduction; such a change can't be rolled back automatically.
-- **Retention:** `core.changes.retentionDays`.
+- **`id`:** `c_` plus 16 hex digits of a sha256 over the object key, its uid, the op and (for updates) the new `resourceVersion`. Ids are deterministic, so a record built by two replicas, or written again after a leader change, is stored once.
+- **`ts`:** the `time` of the managedFields entry this change touched (an entry that is new, or whose `time` moved). When no entry was touched it is the time core observed the change, which is always the case for deletes.
+- **`manager`:** the touched managedFields entry, the newest if several were touched; otherwise the entry with the newest `time` (the reduced form keeps manager, operation and time). This names the **tool** (`kubectl-edit`, `helm`, `argocd-controller`), not the person. The person is only in the API server's audit log, which KubePulse doesn't read. `null` for deletes: an object's managedFields say who last wrote it, not who deleted it.
+- **`actor`:** `controller` when the manager is in `core.changes.controllerManagers`, `user` for other known managers, `unknown` otherwise. Deletes are always `unknown`. The API and timeline show `user` and `unknown` changes by default.
+- **`summary`:** one line per notable change, produced by rules for container images, replicas, resources, env names (never values), probes, node selectors, affinity and tolerations, labels, annotation keys (never values), ConfigMap keys, Service selectors and ports, webhook `failurePolicy`, PDB budgets, and node taints, labels and cordons. Fields no rule explains go on one `changed: <field>, …` line (at most five, then `(+N more)`).
+- **`fields`:** the changed field paths, in a stable order (map keys and names sorted at each level). List items with a unique `name` are addressed by name (`containers[web]`, `env[PLAIN]`). Map keys that are not identifiers use brackets (`annotations[example.com/team]`).
+- **`diff`:** RFC 6902 ops plus `before`, built from the **reduced** objects (§1).
+  - Create: `ops: []`, because undoing a create is a delete.
+  - Delete: a single `{"op": "remove", "path": "", "before": <apiVersion, kind, name, namespace and the desired-state body>}`.
+  - Update: maps are compared key by key. Lists of equal length are compared item by item. Other lists are replaced whole.
+  - **Hidden values** appear as `{"op", "path", "key", "value_changed": true}` with no `value` and no `before`. This covers env literals, the `data` and `binaryData` keys of ConfigMaps outside the allowlist, annotation values, and container `command` and `args` items that NodeFacts flag redaction (§2) would hide. A hidden item inside a list that is replaced whole shows as `"<redacted>"`.
+  - Value changes behind env literals and ConfigMap data are detected with keyed digests. The cache holds them in memory only; the key is random per process and is never stored or exposed.
+  - `before` values are kept so a rollback can be computed (§9). `redacted: true` marks a diff that lost a value other than an annotation value to reduction; such a change can't be rolled back automatically. Annotation values are never kept, so a computed rollback leaves annotations as they are.
+- **Retention:** `core.changes.retentionDays`, applied by the leader's daily retention job.
+
+**Who writes.** Every replica builds records from its informers. Only the leader stores them and announces SSE `change.recorded` (api.md). A follower keeps the records of the last 120 seconds and stores them when it becomes leader, so a change made during a leader hand-over is not lost. Records the old leader already stored are skipped and not announced twice.
 
 ## 9. Incidents (`kubepulse-incident/v1`)
 

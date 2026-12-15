@@ -58,9 +58,9 @@ type PublisherConfig struct {
 }
 
 // Publisher keeps the NodeFacts object of its node current. It collects at start, every
-// Interval, and as soon as a check sees boot_id or the kubelet version change; each collection
-// reads the object once and writes only when the content (everything but collected_at)
-// differs, so an unchanged node costs one cached Node read per check, one object read per
+// Interval, and as soon as a check sees boot_id or the kubelet version change. Each collection
+// reads the object once and writes only when the content (everything but collected_at) differs
+// from it, so an unchanged node costs one cached Node read per check, one object read per
 // Interval and no writes.
 type Publisher struct {
 	cfg PublisherConfig
@@ -157,9 +157,11 @@ func (p *Publisher) tick(ctx context.Context) error {
 		p.setState(false, ReasonPublishFailed)
 		return err
 	}
-	// Compare with the object on the server, so unchanged facts are not rewritten after a restart
-	// and a deleted or modified object is restored within one interval. When the read fails, the
-	// hash of the last write stands in.
+	// Compare with what the object holds (agent-protocol.md and crds.md: write only when the content
+	// differs from the object). One read per collection, which runs at start, every Interval and on a
+	// boot_id or kubelet change: unchanged facts are not rewritten after a restart, and a deleted or
+	// edited object is restored within one Interval (the StatusWriter creates it on NotFound). When
+	// the read fails, the hash of the last write stands in.
 	if current, found, err := p.cfg.Writer.Status(ctx); err == nil {
 		p.lastHash = ""
 		if found {

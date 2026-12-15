@@ -13,3 +13,17 @@ core:
     sqlite:
       # GKE's default balanced persistent disk class (Compute Engine PD CSI driver).
       storageClass: standard-rwo
+# Node files the agent mounts as type File do not exist on GKE, and a missing file blocks pod
+# start-up (agent-protocol.md, Pod layout):
+# - kubeadm-flags.env and /etc/default/kubelet are kubeadm and Debian-family files.
+# - /var/lib/kubelet/config.yaml is absent on COS nodes: the upstream GCE node scripts write the
+#   kubelet configuration to /home/kubernetes/kubelet-config.yaml (kubernetes/kubernetes,
+#   cluster/gce/gci/configure-helper.sh, KUBE_HOME="/home/kubernetes"). That GKE uses the same
+#   path, and what GKE Ubuntu nodes use, is UNVERIFIED, so the kubelet config stays off on GKE
+#   until the agent learns those paths. kubelet.config and kubelet.flags are null in NodeFacts.
+hostPaths:
+  kubeadmFlagsEnv: false
+  etcDefaultKubelet: false
+agent:
+  facts:
+    readKubeletConfig: false

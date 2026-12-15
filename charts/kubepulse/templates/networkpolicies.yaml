@@ -1,0 +1,41 @@
+{{- /*
+NetworkPolicy for the core pod (security.networkPolicies, default on): default deny of ingress.
+
+Why: auth mode none serves cluster state without credentials, and the core listens on every
+interface of the pod, so without a policy any pod in the cluster could read it through the
+ClusterIP Service. This policy selects the core pod and allows no ingress except:
+- the kubelet's probes: node-originated traffic to local pods is permitted by the common CNIs
+  without a rule (a NetworkPolicy cannot name the node), so none is written;
+- the ingress controller, only when dashboard.ingress.enabled (which requires auth token or oidc).
+  Its namespace is not known to the chart, so any namespace may reach the dashboard port; narrow
+  it with your own policy if needed. The metrics port 8081 is not opened: the bundled
+  VictoriaMetrics scrape rule is added with the bundled stack (a later slice).
+kubectl port-forward is not subject to NetworkPolicy. Egress is not restricted here.
+The pod's own hostNetwork mode (core.hostNetwork) is outside NetworkPolicy on most CNIs, which is
+why the chart refuses it with auth mode none.
+*/ -}}
+{{- if .Values.security.networkPolicies }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubepulse-core
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "core") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  {{- if .Values.dashboard.ingress.enabled }}
+  ingress:
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8080
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- end }}

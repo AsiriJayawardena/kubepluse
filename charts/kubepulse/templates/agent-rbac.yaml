@@ -3,8 +3,9 @@ kubepulse-agent RBAC (helm-chart skill): enumerated, no Secrets, no wildcards.
 
 RBAC cannot limit an agent to the NodeFacts and NodeReport objects named after its own node.
 The ValidatingAdmissionPolicy that does (docs/specs/crds.md, Hardening; security.admissionPolicy)
-is rendered from Phase 2 together with the agent DaemonSet; until then no pod runs as this
-ServiceAccount.
+is not rendered yet (a later Phase 2 slice). Until then the agent DaemonSet runs as this
+ServiceAccount without that per-node restriction, and any agent could write another node's
+NodeFacts and NodeReport.
 
 The canary has no API access: its ServiceAccount has no bindings.
 */ -}}

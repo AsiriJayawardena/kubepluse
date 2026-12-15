@@ -8,10 +8,10 @@
 # (key config.yaml), which core loads at /etc/kubepulse/config.yaml. Credentials are never
 # inlined: every `*Secret` key names a Secret that the kubelet mounts into the pod as a file.
 #
-# Phase 0: the chart installs CRDs, namespaces, RBAC, the PriorityClass and this
-# configuration. Workloads (core, agent, canary, VictoriaMetrics, kube-state-metrics) are
-# rendered from Phase 2, when their images exist. Values for them are accepted and
-# validated now so that configurations stay stable.
+# The chart installs CRDs, namespaces, RBAC, the PriorityClass, this configuration and (Phase 2)
+# the core Deployment, the agent DaemonSet and the canary DaemonSet. The otelcol sidecar,
+# VictoriaMetrics and kube-state-metrics are rendered in a later slice; their values are
+# accepted and validated now so that configurations stay stable.
 
 global:
   # Display name; hashed in exports.
@@ -21,6 +21,33 @@ global:
   # Names of image pull Secrets, as strings or {name: ...} objects. The chart references
   # them on the ServiceAccounts; it never reads them.
   imagePullSecrets: []
+
+# Chart-only: which images the workloads run (docs/specs/config.md, "Chart-only values").
+# Not passed to core. The reference is <global.imageRegistry>/<name>:<tag>[@<digest>]; an empty
+# tag means the chart appVersion. canary.image, when set, overrides images.canary.
+images:
+  # Always | IfNotPresent | Never
+  pullPolicy: IfNotPresent
+  core:
+    name: kubepulse-core
+    tag: ""
+    digest: ""
+  agent:
+    name: kubepulse-agent
+    tag: ""
+    digest: ""
+  canary:
+    name: kubepulse-canary
+    tag: ""
+    digest: ""
+
+# Chart-only: optional single-file hostPath mounts of the agent. Set false on distributions
+# without the file (a missing file makes the pod fail to start). Not passed to core.
+hostPaths:
+  # /var/lib/kubelet/kubeadm-flags.env (kubeadm only)
+  kubeadmFlagsEnv: true
+  # /etc/default/kubelet
+  etcDefaultKubelet: true
 
 agent:
   # false = API-only mode (GKE Autopilot, EKS Fargate).
@@ -56,7 +83,8 @@ agent:
       enabled: true
       bytes: 65536
   logTemplates:
-    enabled: true
+    # Default off until the agent's log mining ships (Phase 2 slice 2); true mounts /var/log/pods.
+    enabled: false
     paths:
       - /var/log/pods
     maxTemplatesPerContainer: 500
@@ -66,7 +94,8 @@ agent:
     depth: 4
     redact: [ips, hostnames, uuids, numbers, emails, tokens]
   otelcol:
-    enabled: true
+    # Default off until the sidecar is rendered (Phase 2 slice 2); true grants nodes/stats.
+    enabled: false
     # Pinned by tag and multi-arch index digest (linux/amd64 and linux/arm64 included).
     image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
     # Must stay under /var/lib/kubepulse, the agent pod's only read-write hostPath.
@@ -141,6 +170,27 @@ core:
       - endpoints
       - endpointslices.discovery.k8s.io
       - controllerrevisions.apps
+  # Change journal (data-formats §8, ADR-0009).
+  changes:
+    enabled: true
+    retentionDays: 30
+    ignoreAnnotations:
+      - deployment.kubernetes.io/revision
+    # actor = controller
+    controllerManagers:
+      - kube-controller-manager
+      - kube-scheduler
+      - kubelet
+
+# Incident detection and analysis (data-formats §9, ADR-0009).
+incidents:
+  enabled: true
+  # A rule signal must hold this long before an incident opens.
+  openAfterSeconds: 120
+  resolveAfterMinutes: 10
+  changeLookbackMinutes: 30
+  # off | on_demand | auto
+  explain: on_demand
 
 intelligence:
   preChange:

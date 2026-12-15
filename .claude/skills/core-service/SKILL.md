@@ -33,20 +33,23 @@ Contracts: `docs/specs/api.md`, `docs/specs/crds.md`, `docs/specs/config.md`, `d
 
 Watch `events.k8s.io/v1` Events and persist `{ts, type, reason, regarding (object key), note, reporting_controller, count}`. Retain them for `collection.events.retentionDays`. They are the source of `eviction_failures`, `webhook_failures` and `image_pull_failures`, and of timeline items.
 
-## Change journal (`core/kubepulse/changes/`, leader only)
+## Change journal (`core/kubepulse/changes/`, leader writes)
 
 The contract is data-formats §8 and the configuration is `core.changes`.
 
-- **Hook:** the cache's add, update and delete callbacks. Compare the **reduced** old and new objects, so the comparison never sees Secrets, env literals or non-allowlisted ConfigMap values.
+- **Hook:** a cache listener (`service/journal.py`, `ChangeRecorder.on_cache_event`), attached before any informer starts. Events of a resource's first list carry `initial=True`; they are the baseline and produce nothing. Compare the **reduced** old and new objects, so the comparison never sees Secrets, env literals or non-allowlisted ConfigMap values.
+- **Hidden values:** the cache keeps keyed BLAKE2b digests of the values that reduction hides (env literals, data of ConfigMaps outside the allowlist) beside each object (`CacheEvent.digests`). The key is random per process and never stored, so the journal can see that a value changed without ever holding it. Annotation values and sensitive container flags are hidden by the diff itself (`changes/diff.py`, the `Hidden` sentinel).
 - **Record rules:**
-  - A generation change, a label change or a non-ignored annotation change produces a record.
-  - Objects without a generation are compared on their reduced form, minus `status`, `resourceVersion` and managedFields times.
+  - Any difference in the comparable form produces a record: the reduced object without `status` and without metadata other than labels and annotations.
   - Nodes: labels, taints, cordon and kubelet version.
-- **Manager and actor:** take the newest managedFields entry. The actor comes from `controllerManagers`.
-- **Summaries:** one small function per field family (data-formats §8), each with table tests. Unknown fields fall back to their paths.
-- **Diff:** JSON Patch with a `before` value on each op. Set `redacted: true` when reduction hid a value.
-- **Output:** write to the `changes` table, publish `change.recorded` for `actor: user` records, and run a daily retention job.
-- **Bursts:** a Helm upgrade can touch hundreds of objects in one second. Write in batches; never drop records.
+  - Skipped: objects with a controller ownerReference, the runtime-state kinds in `changes/record.py` `SKIPPED_KINDS`, and ignored annotations (config plus `control-plane.alpha.kubernetes.io/leader`).
+- **Manager and actor:** use the managedFields entry this change *touched* (new, or its `time` moved; the newest if several). Otherwise use the newest entry. Deletes name no manager and get the actor `unknown`. The actor comes from `controllerManagers`.
+- **Summaries:** one rule per field family (`changes/summary.py`), each with table tests. Unknown fields fall back to one `changed: …` line.
+- **Diff:** JSON Patch with a `before` value on each op. Hidden ops are `{op, path, key, value_changed: true}`. Set `redacted: true` when reduction hid a value other than an annotation value.
+- **Ids:** deterministic (`c_` plus a sha256 of key, uid, op and resourceVersion). The store inserts or ignores, so replicas and leader changes never duplicate records.
+- **Leadership:** every replica builds records. The leader's `ChangeRecorder.run` stores them; a follower keeps a 120 s window and flushes it when it becomes leader. If leadership is lost during a write, `run` waits for the write thread, then announces what it stored or keeps the batch.
+- **Output:** write to the `changes` table and publish `change.recorded` for `user` and `unknown` records (ids and names only). Retention runs in the leader's daily retention job (`CoreService.run_retention`).
+- **Bursts:** a Helm upgrade can touch hundreds of objects in one second. Write in batches (linger 0.2 s, up to 500 records); a failed batch goes back to the front of the buffer and is retried with backoff. Overflow past 100 000 buffered records is counted in `kubepulse_core_change_errors_total{stage="overflow"}`.
 
 ## Incident controller (`core/kubepulse/incidents/`, leader only)
 
@@ -107,7 +110,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 
 ## Self-observability
 
-- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`.
+- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`.
 - **Logs:** structured JSON with request ids and controller keys. Never log object specs that may contain sensitive data.
 
 ## Testing
@@ -120,5 +123,6 @@ The contract is data-formats §9 and the configuration is `incidents`.
   - a non-allowlisted ConfigMap edit records key names only
   - kubectl and controller managers map to the right actor
   - a 500-object burst loses nothing
+  - an end-to-end leak test (`tests/test_api_changes.py`): canaries in env values, ConfigMap data, annotations and container flags never reach the API, SSE, logs or the store files
 - **Incidents:** recorded objects from S14 (A and B) and S15 produce the expected type, roll-up, linked change and resolve time. A planned cordon and drain produces change records but no incident.
 - **Load:** a synthetic 5,000-object cluster cache keeps a snapshot under 10 s and core RSS under 1 GiB.

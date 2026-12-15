@@ -2,6 +2,10 @@
 # bundled metrics. Used by `make install` (hack/install.sh) and the CI smoke install.
 global:
   clusterName: kind
+  # Images are built locally and loaded into the cluster by `make images` (hack/images.sh).
+  imageRegistry: kubepulse.local
+images:
+  pullPolicy: Never
 core:
   # SQLite lives on a ReadWriteOnce PVC; one replica on kind.
   replicas: 1

@@ -106,22 +106,23 @@ func TestPublisherWritesOnlyOnChange(t *testing.T) {
 		t.Errorf("an unchanged check wrote: %v", got)
 	}
 
-	// The full interval passes: the facts are collected again but are unchanged, so no write.
+	// The full interval passes: the facts are collected again and compared with the object (one
+	// read), but they are unchanged, so no write.
 	f.clock.Step(10 * time.Minute)
 	if err := f.pub.tick(ctx); err != nil {
 		t.Fatalf("interval tick: %v", err)
 	}
-	if got := f.actions(); len(got) != 0 {
-		t.Errorf("unchanged facts were rewritten: %v", got)
+	if got, want := f.actions(), []string{"get nodefacts"}; !slices.Equal(got, want) {
+		t.Errorf("unchanged interval actions = %v, want only the read %v", got, want)
 	}
 
-	// The kubelet is upgraded: the next check publishes at once, with one request.
+	// The kubelet is upgraded: the next check publishes at once: one read, one write.
 	f.kubelet = "v1.32.0"
 	f.clock.Step(time.Minute)
 	if err := f.pub.tick(ctx); err != nil {
 		t.Fatalf("upgrade tick: %v", err)
 	}
-	if got, want := f.actions(), []string{"patch nodefacts/status"}; !slices.Equal(got, want) {
+	if got, want := f.actions(), []string{"get nodefacts", "patch nodefacts/status"}; !slices.Equal(got, want) {
 		t.Errorf("upgrade actions = %v, want %v", got, want)
 	}
 	if v, _, _ := unstructured.NestedString(f.object(t).Object, "status", "kubelet", "version"); v != "v1.32.0" {
@@ -157,13 +158,17 @@ func TestPublisherRecreatesDeletedObject(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 	f.dyn.ClearActions()
-	f.kubelet = "v1.32.0"
+	// Nothing on the node changes: the next full-interval collection still restores the object.
+	f.clock.Step(10 * time.Minute)
 	if err := f.pub.tick(ctx); err != nil {
 		t.Fatalf("tick after deletion: %v", err)
 	}
-	want := []string{"patch nodefacts/status", "create nodefacts", "patch nodefacts/status"}
+	want := []string{"get nodefacts", "create nodefacts", "patch nodefacts/status"}
 	if got := f.actions(); !slices.Equal(got, want) {
 		t.Errorf("actions = %v, want %v", got, want)
+	}
+	if v, _, _ := unstructured.NestedString(f.object(t).Object, "status", "kubelet", "version"); v != "v1.31.4" {
+		t.Errorf("restored status.kubelet.version = %q, want v1.31.4", v)
 	}
 }
 

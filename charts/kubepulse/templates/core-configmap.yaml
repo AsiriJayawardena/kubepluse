@@ -13,4 +13,4 @@ metadata:
     {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
 data:
   config.yaml: |
-    {{- toYaml .Values | nindent 4 }}
+    {{- toYaml (omit .Values "images" "hostPaths") | nindent 4 }}

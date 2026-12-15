@@ -1,0 +1,174 @@
+{{- /*
+kubepulse-core: Deployment, Service and (SQLite) PVC. Restricted Pod Security level: non-root,
+read-only root filesystem, no capabilities, seccomp RuntimeDefault. Writable paths are the data
+directory (the PVC) and /tmp (emptyDir).
+
+SQLite has a single writer, so with core.storage.type=sqlite the chart runs one replica with the
+Recreate strategy whatever core.replicas says (README, Core). Replicas above one need Postgres.
+*/ -}}
+{{- $sqlite := eq .Values.core.storage.type "sqlite" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubepulse-core
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+spec:
+  replicas: {{ include "kubepulse.coreReplicas" . }}
+  {{- if $sqlite }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "core") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/core-configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: kubepulse-core
+      automountServiceAccountToken: true
+      {{- if .Values.core.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: core
+          image: {{ include "kubepulse.image" (dict "root" . "image" .Values.images.core) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 8081
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: {{ .Values.core.resources.cpu | quote }}
+              memory: {{ .Values.core.resources.memory | quote }}
+            limits:
+              cpu: {{ .Values.core.resources.cpu | quote }}
+              memory: {{ .Values.core.resources.memory | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/kubepulse/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/kubepulse-core
+            - name: tmp
+              mountPath: /tmp
+            {{- if eq .Values.dashboard.auth.mode "token" }}
+            - name: dashboard-token
+              mountPath: /etc/kubepulse/auth
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: kubepulse-core-config
+        - name: data
+          {{- if $sqlite }}
+          persistentVolumeClaim:
+            claimName: kubepulse-core-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if eq .Values.dashboard.auth.mode "token" }}
+        - name: dashboard-token
+          secret:
+            secretName: {{ .Values.dashboard.auth.tokenSecret }}
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubepulse-core
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kubepulse.selectorLabels" (dict "root" . "component" "core") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: 8081
+      targetPort: metrics
+      protocol: TCP
+{{- if $sqlite }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kubepulse-core-data
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.core.storage.sqlite.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.core.storage.sqlite.size | quote }}
+{{- end }}

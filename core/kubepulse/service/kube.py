@@ -9,7 +9,11 @@ Rules enforced here:
 - `check_path` refuses any request whose path names a `secrets` resource, in any API group
   (AGENTS.md rule 13; data-formats §1). The fake client used in tests calls it too.
 - Every request has a timeout. Requests are retried with exponential backoff and jitter on
-  connection errors, 429 and 503, and also on 500/502/504 when the method is GET.
+  connection errors, 429 and 503, and also on 500/502/504 when the method is GET or PATCH (merge
+  patches are idempotent). `retry=False` sends one attempt only (Lease calls: a retry loop would
+  outlive the renew deadline).
+- A failure while reading or decoding a response body is a `KubeApiError(0, ...)` like any other
+  transport failure, so callers have one exception type to handle.
 - Every request is counted in `kubepulse_core_kube_requests_total{verb,code}` and timed.
 - Error messages carry the HTTP status and the API's short `reason` only, never response bodies,
   object content or credentials.
@@ -38,6 +42,8 @@ IN_CLUSTER_TOKEN: Final = Path("/var/run/secrets/kubernetes.io/serviceaccount/to
 DEFAULT_TIMEOUT: Final = 30.0
 RETRY_STATUSES: Final = frozenset({0, 429, 503})
 RETRY_STATUSES_GET: Final = frozenset({500, 502, 504})
+# Merge patches are idempotent, so a PATCH is retried on the same statuses as a GET.
+RETRYABLE_METHODS: Final = frozenset({"GET", "PATCH"})
 
 
 class KubeApiError(Exception):
@@ -82,6 +88,7 @@ class KubeClient(Protocol):
         body: Any = None,
         content_type: str = "application/json",
         timeout: float = DEFAULT_TIMEOUT,
+        retry: bool = True,
     ) -> Any: ...
 
     def watch(self, path: str, *, query: Mapping[str, str], timeout: float) -> WatchStream: ...
@@ -119,6 +126,29 @@ def _status_reason(data: bytes, fallback: str) -> str:
     if isinstance(doc, Mapping) and isinstance(doc.get("reason"), str) and doc["reason"]:
         return str(doc["reason"])
     return fallback or "error"
+
+
+def _read_body(raw: Any, method: str, path: str) -> bytes:
+    """Read and release a response. Any transport failure while reading is a status-0 KubeApiError."""
+    try:
+        data = raw.read()
+    except Exception as exc:  # noqa: BLE001 - urllib3 raises ProtocolError, ReadTimeoutError, SSLError...
+        raise KubeApiError(
+            0, f"response read failed ({exc.__class__.__name__})", method=method, path=path
+        ) from None
+    finally:
+        with contextlib.suppress(Exception):  # best effort
+            raw.release_conn()
+    return data if isinstance(data, bytes) else b""
+
+
+def _decode_body(data: bytes, method: str, path: str) -> Any:
+    try:
+        return json.loads(data.decode("utf-8")) if data else None
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise KubeApiError(
+            0, f"response read failed ({exc.__class__.__name__})", method=method, path=path
+        ) from None
 
 
 @dataclass(frozen=True)
@@ -258,8 +288,10 @@ class RestKubeClient:
         body: Any = None,
         content_type: str = "application/json",
         timeout: float = DEFAULT_TIMEOUT,
+        retry: bool = True,
     ) -> Any:
         verb = method.upper()
+        attempts = self._retry.attempts if retry else 1
         attempt = 0
         while True:
             started = time.monotonic()
@@ -267,19 +299,16 @@ class RestKubeClient:
             try:
                 raw = self._send(verb, path, query, body, content_type, timeout)
                 code = int(raw.status)
-                try:
-                    data = raw.read()
-                finally:
-                    raw.release_conn()
+                data = _read_body(raw, verb, path)
                 if 200 <= code < 300:
-                    return json.loads(data.decode("utf-8")) if data else None
+                    return _decode_body(data, verb, path)
                 raise KubeApiError(code, _status_reason(data, str(raw.reason or "")), method=verb, path=path)
             except KubeApiError as exc:
                 code = exc.status
                 retryable = exc.status in RETRY_STATUSES or (
-                    verb == "GET" and exc.status in RETRY_STATUSES_GET
+                    verb in RETRYABLE_METHODS and exc.status in RETRY_STATUSES_GET
                 )
-                if not retryable or attempt + 1 >= self._retry.attempts:
+                if not retryable or attempt + 1 >= attempts:
                     raise
                 delay = self._retry.delay(attempt)
                 log.debug("retrying %s %s after %s in %.1fs", verb, path, exc.status, delay)
@@ -296,10 +325,7 @@ class RestKubeClient:
             raw = self._send("GET", path, {**query, "watch": "1"}, None, "application/json", (10.0, timeout))
             code = int(raw.status)
             if not 200 <= code < 300:
-                try:
-                    data = raw.read()
-                finally:
-                    raw.release_conn()
+                data = _read_body(raw, "WATCH", path)
                 raise KubeApiError(
                     code, _status_reason(data, str(raw.reason or "")), method="WATCH", path=path
                 )

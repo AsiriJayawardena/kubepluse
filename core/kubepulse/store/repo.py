@@ -9,6 +9,10 @@ Finding identity is the data-formats §4 id (sha256 of kb_id + object key + fiel
 assessment updates the same rows. A finding that an assessment reported before and no longer
 reports is resolved; one that comes back is reopened. Findings reported by a different assessment
 are never resolved by this one.
+
+Change records (data-formats §8) are inserted in batches; an id that is already stored is skipped
+(the id is deterministic, so a second replica or a new leader writing the same record is a no-op).
+They are listed newest first and pruned by `core.changes.retentionDays`.
 """
 
 from __future__ import annotations
@@ -24,13 +28,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, TypeVar
 
-from sqlalchemy import Engine, and_, delete, func, or_, select, text, true
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import ColumnElement, Engine, and_, delete, func, or_, select, text, true
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import InstrumentedAttribute, Session, sessionmaker
 
 from kubepulse.kb.model import SEVERITIES, severity_rank
 from kubepulse.service.metrics import STORE_SECONDS
 from kubepulse.snapshot.formats import utc_now
-from kubepulse.store.models import Assessment, AuditRecord, Finding, SnapshotRecord
+from kubepulse.store.models import Assessment, AuditRecord, Change, Finding, SnapshotRecord
 
 T = TypeVar("T")
 HISTORY_LIMIT: Final = 100
@@ -76,6 +82,18 @@ class FindingFilter:
     status: str | None = "open"  # None = all
     assessment_id: str | None = None
     node: str | None = None
+
+
+@dataclass(frozen=True)
+class ChangeFilter:
+    from_ts: str | None = None  # inclusive, YYYY-MM-DDTHH:MM:SSZ
+    to_ts: str | None = None  # inclusive
+    namespace: str | None = None  # "" = cluster-scoped objects
+    kind: str | None = None
+    name: str | None = None
+    object_key: str | None = None
+    actors: tuple[str, ...] = ()  # empty = every actor
+    categories: tuple[str, ...] = ()  # empty = every category
 
 
 @dataclass
@@ -190,6 +208,67 @@ def audit_document(row: AuditRecord) -> dict[str, Any]:
     }
 
 
+def change_document(row: Change) -> dict[str, Any]:
+    """The data-formats §8 document."""
+    return {
+        "id": row.id,
+        "ts": row.ts,
+        "object": row.object_key,
+        "op": row.op,
+        "generation": {"before": row.generation_before, "after": row.generation_after},
+        "manager": row.manager,
+        "manager_operation": row.manager_operation,
+        "actor": row.actor,
+        "category": row.category,
+        "summary": list(row.summary),
+        "fields": list(row.fields),
+        "diff": dict(row.diff),
+    }
+
+
+def _change_row(doc: Mapping[str, Any], now: str) -> dict[str, Any]:
+    group, kind, namespace, name = [*str(doc["object"]).split("/", 3), "", "", "", ""][:4]
+    generation = doc.get("generation") or {}
+    diff = dict(doc.get("diff") or {})
+    return {
+        "id": str(doc["id"]),
+        "ts": str(doc["ts"]),
+        "object_key": str(doc["object"]),
+        "api_group": group,
+        "kind": kind,
+        "namespace": namespace,
+        "name": name,
+        "uid": doc.get("uid"),
+        "op": str(doc["op"]),
+        "actor": str(doc["actor"]),
+        "manager": doc.get("manager"),
+        "manager_operation": doc.get("manager_operation"),
+        "category": str(doc["category"]),
+        "generation_before": generation.get("before"),
+        "generation_after": generation.get("after"),
+        "summary": list(doc.get("summary") or []),
+        "fields": list(doc.get("fields") or []),
+        "diff": diff,
+        "redacted": bool(diff.get("redacted")),
+        "created_at": now,
+    }
+
+
+def keyset_after(
+    ts_column: InstrumentedAttribute[Any],
+    ref_column: InstrumentedAttribute[Any],
+    item_type: str,
+    after: Sequence[Any],
+) -> ColumnElement[bool]:
+    """Timeline keyset: items after the cursor `(ts, type, ref)` in (ts desc, type asc, ref asc) order."""
+    c_ts, c_type, c_ref = (str(v) for v in after)
+    if item_type > c_type:
+        return ts_column <= c_ts
+    if item_type < c_type:
+        return ts_column < c_ts
+    return or_(ts_column < c_ts, and_(ts_column == c_ts, ref_column > c_ref))
+
+
 def _history(row_history: list[Any], event: str, ts: str, assessment_id: str) -> list[Any]:
     return [*row_history, {"ts": ts, "event": event, "assessment_id": assessment_id}][-HISTORY_LIMIT:]
 
@@ -277,6 +356,38 @@ class Store:
             row.updated_at = now
             session.flush()
             return assessment_document(row)
+
+    def ensure_assessment(self, assessment_id: str, **values: Any) -> bool:
+        """Insert an assessment row (phase Pending) only when it is absent; True when inserted.
+
+        Never touches an existing row: the controller owns `phase` once it has started.
+        """
+        now = self._clock()
+        allowed = {"target_version", "scope", "namespaces", "include_readiness"}
+        unknown = set(values) - allowed
+        if unknown:
+            raise TypeError(f"unknown assessment fields {sorted(unknown)}")
+        with self._write("assessment_ensure") as session:
+            if session.get(Assessment, assessment_id) is not None:
+                return False
+            session.add(
+                Assessment(
+                    id=assessment_id,
+                    target_version=values.get("target_version", ""),
+                    scope=values.get("scope", "cluster"),
+                    namespaces=list(values.get("namespaces") or []),
+                    include_readiness=bool(values.get("include_readiness", True)),
+                    phase="Pending",
+                    generation=0,
+                    runs=0,
+                    summary={},
+                    errors=[],
+                    finding_ids=[],
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            return True
 
     def list_assessments(self, *, limit: int, cursor: str | None = None) -> Page:
         with self._read("assessment_list") as session:
@@ -536,6 +647,104 @@ class Store:
                 removed.append(row.path)
                 session.delete(row)
             return removed
+
+    # ------------------------------------------------------------ change journal
+
+    def add_changes(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Insert §8 documents (plus an optional `uid`) in one transaction; skip ids already stored.
+
+        Returns the documents that were new, in input order. Duplicates within the batch count once.
+        """
+        if not records:
+            return []
+        now = self._clock()
+        unique: dict[str, Mapping[str, Any]] = {}
+        for doc in records:
+            unique.setdefault(str(doc["id"]), doc)
+        with self._write("changes_add") as session:
+            existing = set(session.scalars(select(Change.id).where(Change.id.in_(list(unique)))))
+            fresh = [doc for change_id, doc in unique.items() if change_id not in existing]
+            if fresh:
+                rows = [_change_row(doc, now) for doc in fresh]
+                insert = postgres_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+                session.execute(insert(Change).on_conflict_do_nothing(index_elements=["id"]), rows)
+        return [{k: v for k, v in doc.items() if k != "uid"} for doc in fresh]
+
+    def get_change(self, change_id: str) -> dict[str, Any] | None:
+        with self._read("change_get") as session:
+            row = session.scalars(select(Change).where(Change.id == change_id)).first()
+            return change_document(row) if row is not None else None
+
+    def list_changes(self, flt: ChangeFilter, *, limit: int, cursor: str | None = None) -> Page:
+        """Newest first, by (ts, insert order)."""
+        with self._read("change_list") as session:
+            query = select(Change)
+            if flt.from_ts:
+                query = query.where(Change.ts >= flt.from_ts)
+            if flt.to_ts:
+                query = query.where(Change.ts <= flt.to_ts)
+            if flt.namespace is not None:
+                query = query.where(Change.namespace == flt.namespace)
+            if flt.kind:
+                query = query.where(Change.kind == flt.kind)
+            if flt.name:
+                query = query.where(Change.name == flt.name)
+            if flt.object_key:
+                query = query.where(Change.object_key == flt.object_key)
+            if flt.actors:
+                query = query.where(Change.actor.in_(flt.actors))
+            if flt.categories:
+                query = query.where(Change.category.in_(flt.categories))
+            if cursor:
+                ts, seq = decode_cursor(cursor, 2)
+                query = query.where(or_(Change.ts < ts, and_(Change.ts == ts, Change.seq < seq)))
+            rows = session.scalars(query.order_by(Change.ts.desc(), Change.seq.desc()).limit(limit + 1)).all()
+            items = [change_document(r) for r in rows[:limit]]
+            next_cursor = (
+                encode_cursor([rows[limit - 1].ts, rows[limit - 1].seq]) if len(rows) > limit else None
+            )
+            return Page(items, next_cursor)
+
+    def prune_changes(self, retention_days: int, *, now: datetime | None = None) -> int:
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("changes_prune") as session:
+            result = session.execute(delete(Change).where(Change.ts < cutoff))
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    # ------------------------------------------------------------ timeline sources
+
+    def timeline_changes(
+        self,
+        *,
+        from_ts: str,
+        to_ts: str,
+        actors: Sequence[str],
+        after: Sequence[Any] | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Change documents in the window, in timeline order (ts desc, id asc), after the cursor."""
+        with self._read("timeline_changes") as session:
+            query = select(Change).where(Change.ts >= from_ts, Change.ts <= to_ts)
+            if actors:
+                query = query.where(Change.actor.in_(list(actors)))
+            if after is not None:
+                query = query.where(keyset_after(Change.ts, Change.id, "change", after))
+            rows = session.scalars(query.order_by(Change.ts.desc(), Change.id).limit(limit)).all()
+            return [change_document(r) for r in rows]
+
+    def timeline_findings(
+        self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int
+    ) -> list[tuple[str, str, dict[str, Any]]]:
+        """(ts, "opened" | "resolved", finding) in the window, in timeline order, after the cursor."""
+        out: list[tuple[str, str, dict[str, Any]]] = []
+        with self._read("timeline_findings") as session:
+            for event, column in (("opened", Finding.first_seen), ("resolved", Finding.resolved_at)):
+                query = select(Finding).where(column.is_not(None), column >= from_ts, column <= to_ts)
+                if after is not None:
+                    query = query.where(keyset_after(column, Finding.id, "finding", after))
+                rows = session.scalars(query.order_by(column.desc(), Finding.id).limit(limit)).all()
+                out.extend((str(getattr(r, column.key)), event, finding_document(r)) for r in rows)
+        return out
 
     # ------------------------------------------------------------ audit
 
