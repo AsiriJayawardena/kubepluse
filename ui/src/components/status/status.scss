@@ -1,0 +1,59 @@
+// SeverityLabel and StateLabel (docs/specs/ui-design.md, "Status and severity"). Icon shape and
+// text carry the meaning; the colour repeats it. Carbon tokens and --kp-* only.
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+
+.kp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-02;
+  vertical-align: middle;
+}
+
+.kp-status__icon {
+  flex: none;
+}
+
+.kp-status__text {
+  color: $text-primary;
+}
+
+// Severities.
+.kp-status--critical .kp-status__icon {
+  fill: $support-error;
+}
+
+.kp-status--high .kp-status__icon {
+  fill: $support-caution-major;
+}
+
+.kp-status--medium .kp-status__icon {
+  fill: $support-caution-minor;
+}
+
+.kp-status--low .kp-status__icon {
+  fill: var(--kp-accent);
+}
+
+.kp-status--info .kp-status__icon {
+  fill: $icon-secondary;
+}
+
+// States.
+.kp-status--ok .kp-status__icon {
+  fill: var(--kp-accent);
+}
+
+.kp-status--investigate .kp-status__icon {
+  fill: $support-caution-minor;
+}
+
+.kp-status--pause .kp-status__icon,
+.kp-status--failed .kp-status__icon {
+  fill: $support-error;
+}
+
+.kp-status--progress .kp-status__icon,
+.kp-status--unknown .kp-status__icon {
+  fill: $icon-secondary;
+}

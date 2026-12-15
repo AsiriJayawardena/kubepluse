@@ -1,24 +1,215 @@
+import { Column, Grid } from '@carbon/react';
 import { useParams } from 'react-router';
 
-import { PlaceholderPage } from '../../components/shell/PlaceholderPage';
+import { describeError, isApiError } from '../../api/client';
+import { useNode } from '../../api/hooks';
+import type { NodeDetail } from '../../api/types';
+import { DataNotices } from '../../components/data/DataNotices';
+import { KeyValueList } from '../../components/data/KeyValueList';
+import { KpTable } from '../../components/data/KpTable';
+import { Section } from '../../components/data/Section';
+import { EmptyState, Loading, NotReported } from '../../components/data/states';
+import { Timestamp } from '../../components/data/Timestamp';
+import { Notice } from '../../components/feedback';
+import { StateLabel } from '../../components/status/StateLabel';
+import { PageHeader } from '../../components/shell/PageHeader';
+import { formatPercent } from '../../lib/format';
+import { useNow } from '../../lib/useNow';
+import { FindingsTable } from '../findings/FindingsTable';
+import { AgentCell, UpgradeWindowSummary } from './NodeCells';
+import { readFacts, readReport, readyState, taintLabel, type ConditionView } from './nodeModel';
 
-/** Route `/nodes/:name`. */
+const CRUMBS = [{ label: 'Nodes', to: '/nodes' }] as const;
+
+function List({ items, empty }: { items: readonly string[] | null; empty?: string }) {
+  if (items === null) return <NotReported />;
+  if (items.length === 0) return <span className="kp-muted">{empty ?? 'None'}</span>;
+  return (
+    <ul className="kp-code-list">
+      {items.map((item) => (
+        <li key={item}>
+          <code className="kp-code">{item}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ratio(value: number | null | undefined) {
+  return value === null || value === undefined ? null : <span className="kp-num">{formatPercent(value)}</span>;
+}
+
+function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: number; now: number }) {
+  const facts = readFacts(node.facts);
+  const report = readReport(node.report);
+  const probes = report?.probes ?? null;
+
+  return (
+    <>
+      <Section id="status" title="Status">
+        <KeyValueList
+          items={[
+            { label: 'Ready', value: <StateLabel {...readyState(node.ready)} /> },
+            {
+              label: 'Scheduling',
+              value: node.unschedulable ? <StateLabel state="investigate" label="Cordoned" /> : 'Schedulable',
+            },
+            { label: 'Roles', value: node.roles.length > 0 ? node.roles.join(', ') : 'No role label' },
+            {
+              label: 'Kubelet version',
+              value: node.kubelet_version ? <code className="kp-code">{node.kubelet_version}</code> : null,
+            },
+            { label: 'Taints', value: <List items={node.taints.map(taintLabel)} empty="No taints" /> },
+            { label: 'Agent heartbeat', value: <AgentCell agent={node.agent} fetchedAt={fetchedAt} now={now} /> },
+            { label: 'Agent version', value: report?.agentVersion ?? null },
+            { label: 'Last report', value: report?.reportedAt ? <Timestamp iso={report.reportedAt} relativeTo={now} /> : null },
+          ]}
+        />
+      </Section>
+
+      <Section
+        id="facts"
+        title="Node facts"
+        description={
+          facts ? (
+            <>
+              Collected <Timestamp iso={facts.collectedAt} /> by <code className="kp-code">{facts.source ?? 'unknown'}</code>.
+              Values that look like credentials are redacted.
+            </>
+          ) : undefined
+        }
+      >
+        {facts ? (
+          <KeyValueList
+            items={[
+              { label: 'Kernel', value: facts.kernel ? <code className="kp-code">{facts.kernel}</code> : null },
+              { label: 'OS image', value: facts.osImage },
+              { label: 'Container runtime', value: facts.runtime ? <code className="kp-code">{facts.runtime}</code> : null },
+              { label: 'cgroup', value: facts.cgroup },
+              {
+                label: 'Kubelet version',
+                value: facts.kubeletVersion ? <code className="kp-code">{facts.kubeletVersion}</code> : null,
+              },
+              { label: 'CNI config files', value: <List items={facts.cniConfigFiles} /> },
+              { label: 'CNI MTU', value: facts.cniMtu },
+              {
+                label: 'Static pods',
+                value:
+                  facts.staticPods === null ? null : (
+                    <List items={facts.staticPods.map((p) => (p.image ? `${p.component}: ${p.image}` : p.component))} />
+                  ),
+              },
+              {
+                label: 'Kernel modules',
+                value: facts.kernelModules === null ? null : `${facts.kernelModules.length} loaded`,
+              },
+            ]}
+          />
+        ) : (
+          <EmptyState title="Not reported yet">The KubePulse agent on this node hasn't published NodeFacts.</EmptyState>
+        )}
+      </Section>
+
+      <Section id="probes" title="Probes" description="Success ratios from the agent's last probe round.">
+        {probes ? (
+          <KeyValueList
+            items={[
+              { label: 'Cross-node', value: ratio(probes.crossNodeSuccess) },
+              { label: 'DNS', value: ratio(probes.dnsSuccess) },
+              { label: 'Large payload', value: ratio(probes.largePayloadSuccess) },
+              {
+                label: 'API server round trip',
+                value: probes.apiServerLatencyMs === null ? null : <span className="kp-num">{probes.apiServerLatencyMs} ms</span>,
+              },
+            ]}
+          />
+        ) : (
+          <EmptyState title="Not reported yet">This node's NodeReport has no probe results.</EmptyState>
+        )}
+      </Section>
+
+      <Section id="upgrade-window" title="Upgrade window">
+        {report?.upgradeWindow ? (
+          <KeyValueList
+            items={[
+              { label: 'State', value: <UpgradeWindowSummary window={report.upgradeWindow} now={now} /> },
+              { label: 'Since', value: report.upgradeWindow.since ? <Timestamp iso={report.upgradeWindow.since} /> : null },
+              {
+                label: 'Reasons',
+                value: <List items={report.upgradeWindow.reasons} empty="None (inactive)" />,
+              },
+            ]}
+          />
+        ) : (
+          <EmptyState title="Not reported yet">The agent hasn't marked an upgrade window for this node.</EmptyState>
+        )}
+      </Section>
+
+      <Section id="conditions" title="Report conditions">
+        <KpTable<ConditionView>
+          label="Report conditions"
+          rows={report?.conditions ?? []}
+          rowKey={(c) => c.type}
+          columns={[
+            { key: 'type', header: 'Type', render: (c) => c.type },
+            {
+              key: 'status',
+              header: 'Status',
+              render: (c) =>
+                c.status === 'True' ? (
+                  <StateLabel state="ok" label="True" />
+                ) : c.status === 'False' ? (
+                  <StateLabel state="failed" label="False" />
+                ) : (
+                  <StateLabel state="unknown" label={c.status} />
+                ),
+            },
+            { key: 'reason', header: 'Reason', render: (c) => c.reason ?? <span className="kp-muted">None</span> },
+            { key: 'message', header: 'Message', render: (c) => c.message ?? <span className="kp-muted">None</span> },
+            {
+              key: 'since',
+              header: 'Last transition',
+              render: (c) => <Timestamp iso={c.lastTransitionTime} relativeTo={now} />,
+            },
+          ]}
+          empty={<NotReported>No conditions reported yet</NotReported>}
+        />
+      </Section>
+
+      <Section id="findings" title="Findings" description="Open and resolved findings about this node.">
+        <FindingsTable
+          label={`Findings for ${node.name}`}
+          findings={node.findings}
+          showStatus
+          empty={<EmptyState title="No findings">No assessment has reported a finding about this node.</EmptyState>}
+        />
+      </Section>
+    </>
+  );
+}
+
+/** Route `/nodes/:name`: facts, report, probes, upgrade window and findings for one node. */
 export function NodeDetailView() {
   const { name = '' } = useParams();
+  const query = useNode(name);
+  const now = useNow(5_000);
+  const notFound = isApiError(query.error) && query.error.notFound && !query.data;
+
   return (
-    <PlaceholderPage
-      title="Node detail"
-      description={
-        <>
-          Node <code className="kp-code">{name}</code>.
-        </>
-      }
-      planned={[
-        'Facts and probes',
-        'Feature series',
-        'Log-template trends (new and error templates)',
-        'Findings',
-      ]}
-    />
+    <Grid>
+      <Column sm={4} md={8} lg={16}>
+        <PageHeader title={name} documentTitle={`Node ${name}`} breadcrumbs={CRUMBS} />
+        {notFound ? (
+          <Notice kind="error" title="Node not found" body={`Core has no node named ${name}. ${describeError(query.error)}`} />
+        ) : (
+          <DataNotices query={query} what="this node" />
+        )}
+        {query.isPending ? (
+          <Loading what={`node ${name}`} />
+        ) : query.data ? (
+          <NodeBody node={query.data} fetchedAt={query.dataUpdatedAt} now={now} />
+        ) : null}
+      </Column>
+    </Grid>
   );
 }
