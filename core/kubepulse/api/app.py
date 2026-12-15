@@ -31,6 +31,7 @@ from kubepulse.api.routes import (
     kb,
     nodes,
     overview,
+    series,
     snapshots,
     stream,
     timeline,
@@ -81,7 +82,19 @@ def create_app(
         response.headers["X-Request-ID"] = rid
         return response
 
-    for module in (health, overview, findings, assessments, kb, snapshots, nodes, changes, timeline, stream):
+    for module in (
+        health,
+        overview,
+        findings,
+        assessments,
+        kb,
+        snapshots,
+        nodes,
+        series,
+        changes,
+        timeline,
+        stream,
+    ):
         app.include_router(module.router)
     # Last: the catch-all UI route must never shadow an API route.
     ui.install(app, ui_dir)

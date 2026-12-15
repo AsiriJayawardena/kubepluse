@@ -35,17 +35,19 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 
 | Method | Path | Purpose | Response |
 |---|---|---|---|
-| GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store and metrics-store connectivity, and no background loop that has stopped. `checks.loops` is `{ok, stopped, failing}`: `stopped` names loops (informers, discovery, heartbeats, leader tasks) that ended on their own and makes the replica not ready; `failing` names loops that keep failing (five rounds in a row: an informer, discovery, the elector) and is reported without changing readiness, so one broken API group cannot take a replica out. Loops survive any exception and retry with backoff | 200 or 503 |
+| GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store connectivity, and no background loop that has stopped. The metrics store does **not** gate readiness (decided 2026-12-15): when it is down, core stays ready and degrades, `checks.metrics_store.ok` is `false`, and only the series endpoints fail (503), so the dashboard, findings and change history stay reachable during a metrics outage. `checks.loops` is `{ok, stopped, failing}`: `stopped` names loops (informers, discovery, heartbeats, leader tasks) that ended on their own and makes the replica not ready; `failing` names loops that keep failing (five rounds in a row: an informer, discovery, the elector) and is reported without changing readiness, so one broken API group cannot take a replica out. Loops survive any exception and retry with backoff | 200 or 503 |
 | GET | `/api/v1/overview` | Cluster overview view | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, last_assessment}` |
 | GET | `/api/v1/findings?severity=&phase=&kb_id=&namespace=&kind=&q=&status=open\|resolved` | List findings | `{items: Finding[], next_cursor}` |
-| GET | `/api/v1/findings/{id}` | Finding detail | `Finding` + `{kb_entry, remediations: Suggestion[], history}` |
+| GET | `/api/v1/findings/{id}` | Finding detail. `remediations` holds the finding's 20 newest remediation jobs, newest first, in the `GET /remediations/{id}` shape | `Finding` + `{kb_entry, remediations: Remediation[], history}` |
 | POST | `/api/v1/assessments` | `{target_version, scope, namespaces?, include_readiness?}`; creates or reruns an `UpgradeAssessment`. When an existing object (made through the API or with `kubectl`) has the same `targetVersion`, `scope`, sorted `namespaces` and `includeReadiness`, core sets its rerun annotation and returns its id, so findings that have disappeared are resolved; the newest match wins. It creates a new object only when none matches. The audit action is `assessment.rerun` or `assessment.create` | 202 `{id}` |
 | GET | `/api/v1/assessments`, `/api/v1/assessments/{id}` | List, or detail with findings | |
 | GET | `/api/v1/rollouts`, `/api/v1/rollouts/{id}` | Rollout monitors with context, recommendation and steps | |
 | GET | `/api/v1/rollouts/{id}/cohorts?feature=&from=&to=` | Per-cohort series | `{feature, series: [{cohort, points: [[ts, value]]}], steps: [...]}` |
 | GET | `/api/v1/rollouts/{id}/detections` | Detections for this rollout | `Detection[]` |
 | GET | `/api/v1/nodes`, `/api/v1/nodes/{name}` | Node with facts, report, risk and findings | |
-| GET | `/api/v1/nodes/{name}/series?feature=&from=&to=` | Feature series | `{points}` |
+| GET | `/api/v1/nodes/{name}/series?feature=&from=&to=&step=` | One node's series for a catalogue feature (see "Series catalogue"). `from` defaults to `to` minus 1 h, `to` to now; the window is at most 7 d | `{feature, unit, from, to, step, points: [[ts, value]]}` |
+| GET | `/api/v1/series?feature=&from=&to=&step=` | The same feature for every node, for the overview. Same window and `step` rules | `{feature, unit, from, to, step, series: [{node, points: [[ts, value]]}]}` |
+| GET | `/api/v1/series/features` | The catalogue with each feature's availability in this cluster | `{items: [{feature, unit, description, availability}], checked_at}` |
 | GET | `/api/v1/workloads?namespace=&kind=` and `/api/v1/workloads/{ns}/{kind}/{name}` | Workloads with risk, findings and log-template trends | |
 | GET | `/api/v1/timeline?from=&to=&types=event,change,finding,detection,step,remediation,incident&actor=` | One merged timeline, newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive; the window defaults to the 24 hours before `to`, which defaults to now. `types` defaults to all. `change` items come from the change journal (data-formats §8) and follow `actor` (as in `/changes`, default `user,unknown`). A finding gives one item when it opens (`first_seen`) and one when it resolves (`resolved_at`). See "Phasing" | `{items: [{ts, type, title, ref, object, actor, severity}], next_cursor}`; `ref` is the item's id in its own endpoint, `actor` is set on change items only, `severity` on finding items only |
 | GET | `/api/v1/changes?from=&to=&namespace=&kind=&name=&actor=user,controller,unknown,all&category=` | Change records (data-formats §8), newest first. `actor` and `category` take comma-separated lists; `actor` defaults to `user,unknown` (deletes are `unknown`, data-formats §8), and `all` removes the filter. `namespace=` (empty) selects cluster-scoped objects. `from` and `to` are inclusive | `{items: Change[], next_cursor}` |
@@ -56,14 +58,61 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/analyses/{id}` | IncidentAnalysis with a ValidationReport per action | |
 | GET | `/api/v1/snapshots`, `/api/v1/snapshots/{id}`, `/api/v1/snapshots/diff?a=&b=` | Snapshot metadata and diff (data-formats §1) | |
 | GET | `/api/v1/kb`, `/api/v1/kb/{id}` | Browse the KB | |
-| POST | `/api/v1/findings/{id}/remediations` | `{provider?, grounded?: true}`; starts a suggestion job | 202 `{id}` |
-| GET | `/api/v1/remediations/{id}` | Suggestion with ValidationReport | |
+| POST | `/api/v1/findings/{id}/remediations` | `{provider?, grounded?: true}`; starts a suggestion job (see "Remediation jobs"). Write permission; refused when `remediation.mode` is `none` | 202 `{id}` |
+| GET | `/api/v1/remediations/{id}` | The job with its Suggestion and ValidationReport (see "Remediation jobs") | `Remediation` |
 | POST | `/api/v1/remediations/{id}/pull-request` | Opens a PR (only when `remediation.mode = pull-request` and validation passed) | `{url}` |
 | GET, PUT | `/api/v1/settings` | Detectors, thresholds, providers (secrets never returned), redaction rules | |
-| GET | `/api/v1/audit?from=&to=` | Provider calls (redacted) and settings changes | |
+| GET | `/api/v1/audit?from=&to=&type=provider_call,action` | Provider calls (data-formats §6 ProviderCall, redacted) and audited API actions (settings changes, assessment and remediation requests), newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive and optional (no bound by default); `type` takes a comma-separated list and defaults to both | `{items: [{ts, type, ref, provider_call, action}], next_cursor}`; `provider_call` is set on `provider_call` items and `action` (`{id, ts, actor, action, target, request_id, detail}`) on `action` items |
 | GET | `/api/v1/stream` | Server-Sent Events | see below |
 
-**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land.
+**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land. As of Phase 3 track A1, `POST /findings/{id}/remediations`, `GET /remediations/{id}` and `GET /audit` are registered, and the timeline's `remediation` type returns one item per finished remediation job (at `completed_at`; `ref` is the remediation id, `object` the finding's object key).
+
+## Series catalogue (`/series`, `/nodes/{name}/series`)
+
+Core queries the metrics store (`collection.prometheusUrl`; the chart renders the VictoriaMetrics Service URL there in bundled mode) with PromQL it owns. A client names a **feature**, never a query. An unknown `feature` answers 400 `invalid-parameter`. Each expression is aggregated `by (node)`, and the node endpoint adds a `node="<name>"` matcher inside the selectors. `{w}` is `max(step, 5m)`. The detector slice extends this table (data-formats §5); names stay stable.
+
+| Feature | Unit | PromQL (node matcher shown as `{n}`) | Source |
+|---|---|---|---|
+| `probe_success:cross_node_host` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_host"{n}})` | agent |
+| `probe_success:cross_node_pod` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_pod"{n}})` | canary via agent |
+| `probe_success:dns` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="dns"{n}})` | canary via agent |
+| `probe_success:large_payload` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="large_payload"{n}})` | canary via agent |
+| `probe_latency_p95` | seconds | `histogram_quantile(0.95, sum by (node, le) (rate(kubepulse_probe_latency_seconds_bucket{{n}}[{w}])))` (all probes) | agent |
+| `probe_latency_p95:<probe>` | seconds | the same with `probe="<probe>"`, for each of the four probes | agent |
+| `node_cpu` | cores | `max by (node) (k8s_node_cpu_usage{{n}})` | otelcol kubeletstats |
+| `node_memory` | bytes | `max by (node) (k8s_node_memory_working_set{{n}})` | otelcol kubeletstats |
+| `pod_restarts` | restarts per `{w}` | `sum by (node) (increase(kube_pod_container_status_restarts_total[{w}]) * on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{{n}}))` | kube-state-metrics |
+| `upgrade_window` | bool (0 or 1) | `max by (node) (kubepulse_upgrade_window{{n}})` | agent |
+
+- `ts` is an RFC 3339 UTC timestamp. `value` is a number; samples that are NaN or infinite are dropped.
+- `step` takes seconds (`30`) or a duration (`30s`, `5m`, `1h`). Core raises it so a range returns at most 1,000 points (`ceil(range / 999)` seconds) and answers the effective value in `step`. Without `step`, core picks `max(15 s, range / 300)`. A zero or malformed `step`, a window longer than 7 d, or `from` after `to` answers 400.
+- A feature with no data in the window returns `points: []` (or `series: []`), not an error.
+- Metrics store unreachable or timing out: 503 `metrics-store-unavailable`. The store answered with an error for the query: 502 `metrics-store-error`. No `collection.prometheusUrl`: 501 `metrics-store-not-configured`. An unknown node: 404.
+- `availability` in `/series/features` is `available`, `missing` (the series has no sample in the last 5 minutes) or `unknown` (not checked yet, or the store was unreachable). Core checks at start-up and hourly.
+- `/readyz` `checks.metrics_store` is `{ok, checked, configured, missing: [feature], checked_at}`. With no `prometheusUrl` it is `{ok: true, checked: false, configured: false}`. When one is set, `ok` reports whether the store answered a live query; it never blocks readiness (see the endpoint table). Missing series are reported and never block readiness either.
+
+## Remediation jobs (`/findings/{id}/remediations`, `/remediations/{id}`)
+
+A job builds the grounding pack from core's current cluster cache and the KB, redacts it, calls the provider, validates the answer and stores the Suggestion and ValidationReport (data-formats §6). Nothing is applied to any cluster (ADR-0005). The job runs on the replica that accepted the request; the limits below are counted in the store.
+
+- **Request:** `{provider?: string, grounded?: bool}`; unknown fields answer 422. `provider` defaults to `remediation.provider.type` (`openai-compatible`), and any other name answers 400 `invalid-parameter`. `grounded` defaults to true; `false` builds the ungrounded baseline pack (F1 and the finding's object only).
+- **Refusals:** auth mode `none` answers 403 `writes-disabled`; `remediation.mode: none` answers 403 `remediation-disabled`; an unknown finding answers 404. A finding that already has `remediation.limits.perFinding` (default 1) jobs queued or running answers 409 `remediation-in-progress`, with `remediation_id` naming the newest of them. When `remediation.limits.concurrentJobs` (default 4) jobs are queued or running in total, the answer is 429 `too-many-jobs` with `Retry-After: 10`.
+- **Accepted:** 202 `{id}` with `Location: /api/v1/remediations/{id}`. Every accepted POST writes an audit action `remediation.request`.
+- **States:** `queued`, then `running`, then `completed` or `failed`.
+  - `completed`: the provider answered and validation ran, whatever the outcome. `validation.valid` may be false, and an answer that fails the schema has `suggestion: null`.
+  - `failed`: no usable answer. The provider was unreachable, refused or timed out, the pack could not be built, or the job was interrupted. `error` says which, without credentials or response bodies.
+  - A job still `queued` or `running` past its deadline (the provider timeout times the attempts, plus a minute) is marked `failed` with `error: "interrupted"`. Failed jobs stay listed and counted.
+- **Shape** (`Remediation`): `suggestion` and `validation` are null until `completed`; `pack` is set once the pack is built; `provider_calls` counts the job's audit records (`GET /audit?type=provider_call` lists them).
+
+```json
+{"id": "s_…", "finding_id": "f_…", "state": "queued | running | completed | failed",
+ "grounded": true, "provider": "openai-compatible", "model": "…", "prompt_version": "remediate.v1",
+ "requested_by": "token", "created_at": "…", "started_at": "…", "completed_at": "…", "error": null,
+ "suggestion": {"…": "Suggestion, data-formats §6"},
+ "validation": {"…": "ValidationReport, data-formats §6"},
+ "pack": {"items": [{"id": "F1", "kind": "finding", "source": "finding f_…"}], "metadata": {"…": "data-formats §6"}},
+ "provider_calls": 1}
+```
 
 ## SSE events (`/api/v1/stream`)
 
@@ -74,7 +123,7 @@ Format: `event: <type>` followed by `data: <json>`. Types:
 - `rollout.updated`, `recommendation.changed`
 - `detection.created`
 - `agent.silent`, `agent.recovered`
-- `remediation.updated`
+- `remediation.updated`: on every state change of a remediation job. Data: `{id, finding_id, state, valid}`; `valid` is null until the job completes. Fetch the job from `/api/v1/remediations/{id}`
 - `change.recorded`: sent by the leader for each new record whose `actor` is `user` or `unknown`. Data: `{id, ts, object, op, actor, manager, category}`, never the diff. Fetch the record from `/api/v1/changes/{id}`
 - `incident.opened`, `incident.updated`, `incident.resolved`
 - `analysis.updated`
@@ -83,5 +132,5 @@ Core sends a heartbeat comment every 15 s. Clients reconnect with `Last-Event-ID
 
 ## Rate limits and safety
 
-- Remediation and incident-analysis POSTs: at most 1 running job per finding or incident, and 4 in total across both, configurable (`remediation.limits`).
+- Remediation and incident-analysis POSTs: at most 1 queued or running job per finding or incident (409), and 4 in total across both (429), configurable (`remediation.limits`). Incident analyses count toward the total once they land.
 - Settings PUT: validated against the config schema (`docs/specs/config.md`). Every change is written to the audit log.

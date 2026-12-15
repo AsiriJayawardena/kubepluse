@@ -1,0 +1,316 @@
+"""The series catalogue and the queries behind `/series` and `/nodes/{name}/series`.
+
+A client names a feature; core owns the PromQL (docs/specs/api.md, "Series catalogue"). The
+catalogue is plain data. The detector slice adds its features (data-formats §5) by appending to
+`CATALOGUE`; names stay stable. Node names are interpolated only into a quoted, escaped matcher.
+
+Everything here is blocking (it calls `PromqlClient`); callers use `asyncio.to_thread`.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Final, Literal
+
+from kubepulse.service.metrics import FEATURE_AVAILABLE, METRICS_STORE_UP
+from kubepulse.service.promql import PromqlClient, PromqlError
+
+log = logging.getLogger(__name__)
+
+MAX_RANGE: Final = timedelta(days=7)
+DEFAULT_RANGE: Final = timedelta(hours=1)
+MAX_POINTS: Final = 1000
+MIN_DEFAULT_STEP: Final = 15
+TARGET_DEFAULT_POINTS: Final = 300
+MIN_WINDOW_SECONDS: Final = 300
+AVAILABILITY_INTERVAL: Final = 3600.0
+
+PROBES: Final = ("cross_node_host", "cross_node_pod", "dns", "large_payload")
+
+Availability = Literal["available", "missing", "unknown"]
+_STEP = re.compile(r"^(\d+(?:\.\d+)?)(s|m|h)?$")
+_UNIT_SECONDS = {None: 1, "s": 1, "m": 60, "h": 3600}
+
+
+class InvalidSeriesRequest(ValueError):
+    """A parameter core cannot use. The message is safe to return (it never echoes input)."""
+
+
+# ---------------------------------------------------------------- the catalogue
+
+
+def _quote(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def selector(metric: str, node: str | None = None, **fixed: str) -> str:
+    """`metric{k="v",node="n"}` with every value quoted and escaped."""
+    matchers = [f'{key}="{_quote(value)}"' for key, value in fixed.items()]
+    if node is not None:
+        matchers.append(f'node="{_quote(node)}"')
+    return metric + ("{" + ",".join(matchers) + "}" if matchers else "")
+
+
+Builder = Callable[[str | None, str], str]  # (node or None, rate window such as "300s") -> PromQL
+
+
+@dataclass(frozen=True)
+class Feature:
+    name: str
+    unit: str
+    description: str
+    build: Builder
+    presence: str  # a selector whose samples show the feature has data
+
+
+def _success(probe: str) -> Feature:
+    return Feature(
+        f"probe_success:{probe}",
+        "ratio",
+        f"Fraction of {probe} probes that succeeded, per node.",
+        lambda node, w: f"avg by (node) ({selector('kubepulse_probe_success_ratio', node, probe=probe)})",
+        selector("kubepulse_probe_success_ratio", probe=probe),
+    )
+
+
+def _latency(probe: str | None) -> Feature:
+    fixed = {"probe": probe} if probe else {}
+    return Feature(
+        f"probe_latency_p95:{probe}" if probe else "probe_latency_p95",
+        "seconds",
+        f"95th percentile {probe or 'probe'} latency, per node.",
+        lambda node, w: (
+            "histogram_quantile(0.95, sum by (node, le) "
+            f"(rate({selector('kubepulse_probe_latency_seconds_bucket', node, **fixed)}[{w}])))"
+        ),
+        selector("kubepulse_probe_latency_seconds_bucket", **fixed),
+    )
+
+
+def _restarts(node: str | None, w: str) -> str:
+    return (
+        f"sum by (node) (increase(kube_pod_container_status_restarts_total[{w}]) "
+        "* on (namespace, pod) group_left(node) "
+        f"max by (namespace, pod, node) ({selector('kube_pod_info', node)}))"
+    )
+
+
+CATALOGUE: Final[dict[str, Feature]] = {
+    f.name: f
+    for f in (
+        *(_success(p) for p in PROBES),
+        _latency(None),
+        *(_latency(p) for p in PROBES),
+        Feature(
+            "node_cpu",
+            "cores",
+            "CPU used by the node (kubeletstats).",
+            lambda node, w: f"max by (node) ({selector('k8s_node_cpu_usage', node)})",
+            selector("k8s_node_cpu_usage"),
+        ),
+        Feature(
+            "node_memory",
+            "bytes",
+            "Working-set memory of the node (kubeletstats).",
+            lambda node, w: f"max by (node) ({selector('k8s_node_memory_working_set', node)})",
+            selector("k8s_node_memory_working_set"),
+        ),
+        Feature(
+            "pod_restarts",
+            "restarts",
+            "Container restarts on the node per rate window (kube-state-metrics).",
+            _restarts,
+            selector("kube_pod_container_status_restarts_total"),
+        ),
+        Feature(
+            "upgrade_window",
+            "bool",
+            "1 while the agent sees an upgrade window open on the node.",
+            lambda node, w: f"max by (node) ({selector('kubepulse_upgrade_window', node)})",
+            selector("kubepulse_upgrade_window"),
+        ),
+    )
+}
+
+
+# ---------------------------------------------------------------- planning a range
+
+
+@dataclass(frozen=True)
+class RangePlan:
+    start: datetime
+    end: datetime
+    step: int  # seconds, already bounded
+    window: str  # PromQL range for rate() and increase(), for example "300s"
+
+
+def parse_step(raw: str | None) -> float | None:
+    """Seconds from `30`, `30s`, `5m` or `1h`; None when absent."""
+    if raw is None or raw == "":
+        return None
+    match = _STEP.match(raw.strip())
+    if match is None:
+        raise InvalidSeriesRequest("step must be seconds or a duration such as 30s, 5m or 1h")
+    seconds = float(match.group(1)) * _UNIT_SECONDS[match.group(2)]
+    if seconds <= 0:
+        raise InvalidSeriesRequest("step must be greater than zero")
+    return seconds
+
+
+def plan_range(
+    start: datetime | None, end: datetime | None, step: float | None, now: datetime | None = None
+) -> RangePlan:
+    """Resolve the window and bound `step` so the range returns at most `MAX_POINTS` points."""
+    end = end or now or datetime.now(UTC)
+    start = start or end - DEFAULT_RANGE
+    if start > end:
+        raise InvalidSeriesRequest("from is after to")
+    span = (end - start).total_seconds()
+    if span > MAX_RANGE.total_seconds():
+        raise InvalidSeriesRequest("the window is longer than 7 days")
+    lowest = max(1, math.ceil(span / (MAX_POINTS - 1)))
+    wanted = (
+        math.ceil(step)
+        if step is not None
+        else max(MIN_DEFAULT_STEP, math.ceil(span / TARGET_DEFAULT_POINTS))
+    )
+    bounded = max(wanted, lowest)
+    return RangePlan(start, end, bounded, f"{max(MIN_WINDOW_SECONDS, bounded)}s")
+
+
+# ---------------------------------------------------------------- feature availability
+
+
+@dataclass
+class FeatureAvailability:
+    """Result of the start-up and hourly check."""
+
+    state: dict[str, Availability] = field(default_factory=lambda: dict.fromkeys(CATALOGUE, "unknown"))
+    checked_at: datetime | None = None
+    reachable: bool | None = None
+
+    def missing(self) -> list[str]:
+        return sorted(n for n, s in self.state.items() if s == "missing")
+
+
+def check_availability(client: PromqlClient) -> FeatureAvailability:
+    """One instant `count(...)` per distinct presence selector (blocking)."""
+    result = FeatureAvailability(checked_at=datetime.now(UTC))
+    by_selector: dict[str, Availability] = {}
+    for name, feature in CATALOGUE.items():
+        if feature.presence not in by_selector:
+            try:
+                samples = client.query(f"count({feature.presence})", attempts=2)
+            except PromqlError as exc:
+                if exc.kind in ("unavailable", "timeout"):
+                    result.reachable = False
+                    METRICS_STORE_UP.set(0)
+                    return result  # everything stays unknown
+                by_selector[feature.presence] = "unknown"
+            else:
+                by_selector[feature.presence] = "available" if samples else "missing"
+                result.reachable = True
+        result.state[name] = by_selector[feature.presence]
+    METRICS_STORE_UP.set(1)
+    for name, state in result.state.items():
+        if state != "unknown":
+            FEATURE_AVAILABLE.labels(feature=name).set(1 if state == "available" else 0)
+    return result
+
+
+# ---------------------------------------------------------------- the service
+
+
+Point = tuple[str, float]
+
+
+def _ts(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass(frozen=True)
+class NodeSeries:
+    feature: str
+    unit: str
+    start: datetime
+    end: datetime
+    step: int
+    points: list[Point]
+
+
+@dataclass(frozen=True)
+class ClusterSeries:
+    feature: str
+    unit: str
+    start: datetime
+    end: datetime
+    step: int
+    series: list[tuple[str, list[Point]]]
+
+
+class SeriesService:
+    """Runs catalogue queries. `client` is None when no metrics store is configured."""
+
+    def __init__(self, client: PromqlClient | None, clock: Callable[[], datetime] | None = None) -> None:
+        self.client = client
+        self.availability = FeatureAvailability()
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._ping_at = -1e9
+        self._ping_ok = False
+
+    @property
+    def configured(self) -> bool:
+        return self.client is not None
+
+    @staticmethod
+    def feature(name: str) -> Feature:
+        found = CATALOGUE.get(name)
+        if found is None:
+            raise InvalidSeriesRequest("unknown feature; see GET /api/v1/series/features")
+        return found
+
+    def plan(self, start: datetime | None, end: datetime | None, step_raw: str | None) -> RangePlan:
+        return plan_range(start, end, parse_step(step_raw), self._clock())
+
+    def node(self, feature: Feature, node: str, plan: RangePlan) -> NodeSeries:
+        assert self.client is not None  # noqa: S101 - callers check `configured`
+        found = self.client.query_range(
+            feature.build(node, plan.window), plan.start.timestamp(), plan.end.timestamp(), plan.step
+        )
+        best = max(found, key=lambda s: len(s.points), default=None)
+        points = [(_ts(ts), value) for ts, value in best.points] if best else []
+        return NodeSeries(feature.name, feature.unit, plan.start, plan.end, plan.step, points)
+
+    def cluster(self, feature: Feature, plan: RangePlan) -> ClusterSeries:
+        assert self.client is not None  # noqa: S101 - callers check `configured`
+        found = self.client.query_range(
+            feature.build(None, plan.window), plan.start.timestamp(), plan.end.timestamp(), plan.step
+        )
+        per_node: dict[str, list[Point]] = {}
+        for element in found:
+            node = element.labels.get("node")
+            if node:
+                per_node[node] = [(_ts(ts), value) for ts, value in element.points]
+        series = sorted(per_node.items())
+        return ClusterSeries(feature.name, feature.unit, plan.start, plan.end, plan.step, series)
+
+    def refresh_availability(self) -> FeatureAvailability:
+        if self.client is not None:
+            self.availability = check_availability(self.client)
+        return self.availability
+
+    def ping(self, ttl: float = 10.0) -> bool:
+        """A live answer from the store, cached for `ttl` seconds so probes cannot hammer it."""
+        assert self.client is not None  # noqa: S101 - callers check `configured`
+        now = time.monotonic()
+        if now - self._ping_at >= ttl:
+            self._ping_ok = self.client.ping()
+            self._ping_at = now
+            METRICS_STORE_UP.set(1 if self._ping_ok else 0)
+        return self._ping_ok

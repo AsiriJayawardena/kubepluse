@@ -14,10 +14,18 @@ The agent runs as root (UID 0) with every capability dropped: /etc/cni/net.d is 
 /var/log/pods is 0750 root-owned on kubeadm and kind nodes, and the owner needs no capability
 to read its own files.
 
-The otelcol sidecar is rendered in a later slice (agent.otelcol is accepted and validated now).
+The otelcol sidecar (agent.otelcol.enabled; configuration in agent-otelcol-config.yaml) is the
+data channel: it scrapes the agent on 127.0.0.1:9469, reads kubelet stats, and remote-writes with
+its write-ahead log under agent.otelcol.queueDir. It also runs as root with every capability
+dropped, because the queue lives on the root-owned /var/lib/kubepulse hostPath and a non-root
+container cannot create it there without CAP_CHOWN. Its host access: that read-write hostPath, and
+read-only the kubelet CA file when platform.kubeletTls.caFile is set. It never mounts the host
+root (/hostfs), so hostmetrics is not configured.
 */ -}}
 {{- if .Values.agent.enabled }}
 {{- $hostNet := .Values.agent.hostNetwork -}}
+{{- $otelcol := include "kubepulse.otelcolEnabled" . -}}
+{{- $kubeletCA := and $otelcol .Values.platform.kubeletTls.caFile -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -37,6 +45,10 @@ spec:
     metadata:
       labels:
         {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 8 }}
+      {{- if $otelcol }}
+      annotations:
+        checksum/otelcol-config: {{ include (print $.Template.BasePath "/agent-otelcol-config.yaml") . | sha256sum }}
+      {{- end }}
     spec:
       serviceAccountName: kubepulse-agent
       automountServiceAccountToken: true
@@ -193,6 +205,86 @@ spec:
               mountPath: /etc/kubepulse/peers
               readOnly: true
             {{- end }}
+        {{- if $otelcol }}
+        - name: otelcol
+          # Third-party image pinned by digest: IfNotPresent, whatever images.pullPolicy says.
+          image: {{ .Values.agent.otelcol.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/etc/otelcol/config.yaml
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- with include "kubepulse.gomemlimit" .Values.agent.otelcol.resources.memory }}
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
+          {{- if and (not (include "kubepulse.bundled" .)) (not .Values.collection.remoteWriteUrl) }}
+          ports:
+            # Scrape endpoint for an existing Prometheus (no remoteWriteUrl; chart README).
+            - name: otel-metrics
+              containerPort: 9471
+              protocol: TCP
+          {{- end }}
+          livenessProbe:
+            httpGet:
+              {{- if $hostNet }}
+              host: 127.0.0.1
+              {{- end }}
+              path: /
+              port: 13133
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              {{- if $hostNet }}
+              host: 127.0.0.1
+              {{- end }}
+              path: /
+              port: 13133
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: {{ .Values.agent.otelcol.resources.cpu | quote }}
+              memory: {{ .Values.agent.otelcol.resources.memory | quote }}
+            limits:
+              cpu: {{ .Values.agent.otelcol.resources.cpu | quote }}
+              memory: {{ .Values.agent.otelcol.resources.memory | quote }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: otelcol-config
+              mountPath: /etc/otelcol
+              readOnly: true
+            # The write-ahead log lives under agent.otelcol.queueDir on this hostPath.
+            - name: state
+              mountPath: /var/lib/kubepulse
+            - name: otelcol-tmp
+              mountPath: /tmp
+            {{- if $kubeletCA }}
+            - name: kubelet-ca
+              mountPath: /etc/kubepulse/kubelet-ca/ca.crt
+              readOnly: true
+            {{- end }}
+        {{- end }}
       volumes:
         - name: host-sys-fs-cgroup
           hostPath:
@@ -243,6 +335,23 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if $otelcol }}
+        - name: otelcol-config
+          configMap:
+            name: kubepulse-otelcol
+        - name: otelcol-tmp
+          emptyDir:
+            sizeLimit: 32Mi
+        {{- end }}
+        {{- if $kubeletCA }}
+        # The CA that signed the kubelet's serving certificate (platform.kubeletTls.caFile), for
+        # example a self-signed kubelet's own /var/lib/kubelet/pki/kubelet.crt. A public
+        # certificate, never the key.
+        - name: kubelet-ca
+          hostPath:
+            path: {{ .Values.platform.kubeletTls.caFile }}
+            type: File
+        {{- end }}
         {{- if and .Values.canary.enabled .Values.canary.peersTokenSecret }}
         # The Secret needs the key "token"; the kubelet mounts it, the chart never reads it.
         - name: peers-token

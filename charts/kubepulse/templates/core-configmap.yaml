@@ -3,7 +3,14 @@ Core configuration (docs/specs/config.md). Contract: config.yaml is the complete
 which values.schema.json limits to exactly the keys in config.md, so core's pydantic model
 (extra="forbid") can mirror config.md one to one. Only Secret *names* appear here; core reads
 credentials from files the kubelet mounts.
+
+The chart-only keys (images, hostPaths, platform) are left out. One value is derived: in bundled
+mode collection.prometheusUrl, which the values leave empty, is rendered as the URL of the bundled
+VictoriaMetrics Service, so core always queries collection.prometheusUrl (config.md, collection).
+deepCopy keeps the derivation from leaking into .Values for the other templates.
 */ -}}
+{{- $config := deepCopy (omit .Values "images" "hostPaths" "platform") -}}
+{{- $_ := set $config.collection "prometheusUrl" (include "kubepulse.promqlUrl" .) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,4 +20,4 @@ metadata:
     {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
 data:
   config.yaml: |
-    {{- toYaml (omit .Values "images" "hostPaths") | nindent 4 }}
+    {{- toYaml $config | nindent 4 }}

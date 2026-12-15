@@ -1,0 +1,143 @@
+{{- /*
+otelcol sidecar configuration (docs/specs/agent-protocol.md, "Channels"; collection-stack skill).
+Every key was checked against the pinned collector, otel/opentelemetry-collector-contrib 0.166.0
+(component READMEs and sources at tag v0.166.0):
+
+- Component types use the 0.166.0 names: kubelet_stats (renamed from kubeletstats in 0.152.0) and
+  prometheus_remote_write (prometheusremotewrite is a deprecated alias that logs a warning).
+- The prometheus_remote_write exporter does not support sending_queue (its README: "the exporter
+  doesn't support sending_queue but provides remote_write_queue"), so the file_storage extension
+  cannot back it. Persistence comes from its write-ahead log (wal.directory = agent.otelcol.queueDir,
+  on the agent's read-write hostPath): a batch the endpoint does not accept stays in the WAL and is
+  sent again, so data written during an outage replays when the store is back. The WAL has no size
+  cap in 0.166.0, so agent.otelcol.queueSizeMiB is not enforced here (chart README, Data channel).
+- wal.truncate_frequency is also how often the WAL reader flushes when traffic is low, so it is
+  kept short (5s) to keep the data delay small for runtime detection.
+- Metric names: translation_strategy UnderscoreEscapingWithoutSuffixes keeps names as scraped (the
+  agent's kubepulse_* names) and maps kubelet_stats names without unit suffixes
+  (k8s.node.memory.working_set -> k8s_node_memory_working_set), the names core's catalogue uses.
+- Labels: the resource processor sets node (this node), namespace and pod (from the kubelet_stats
+  resource attributes); resource_constant_labels promotes exactly those three to labels.
+  target_info and scope labels are off, so collector upgrades do not churn series.
+- hostmetrics is not configured: it needs the host root at /hostfs, and this container runs as root
+  (it must write the queue on the root-owned /var/lib/kubepulse), which would let it read every
+  root-owned file on the node. kubelet_stats already gives node CPU, memory, filesystem and network.
+- Ports on the node's loopback (hostNetwork): 13133 health, 9470 the collector's own metrics.
+  They are not declared as container ports, so they cannot block scheduling next to another
+  host-network collector; a clash shows up as a failed listener in the otelcol log instead.
+*/ -}}
+{{- if include "kubepulse.otelcolEnabled" . }}
+{{- $hostNet := .Values.agent.hostNetwork -}}
+{{- $rw := include "kubepulse.remoteWriteUrl" . -}}
+{{- $tls := .Values.platform.kubeletTls -}}
+{{- $kubeletHost := ternary "${env:NODE_NAME}" "${env:HOST_IP}" (eq $tls.endpointHost "nodeName") -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubepulse-otelcol
+  namespace: {{ include "kubepulse.agentNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+data:
+  config.yaml: |
+    extensions:
+      health_check:
+        endpoint: {{ ternary "127.0.0.1:13133" "0.0.0.0:13133" $hostNet | quote }}
+
+    receivers:
+      prometheus:
+        config:
+          scrape_configs:
+            # The agent re-exports the local canary's probe series (agent-protocol.md, Probes).
+            - job_name: kubepulse-agent
+              scrape_interval: 15s
+              scrape_timeout: 10s
+              static_configs:
+                - targets: ["127.0.0.1:9469"]
+            # The collector's own metrics (queue, WAL lag, failed sends).
+            - job_name: otelcol
+              scrape_interval: 30s
+              scrape_timeout: 10s
+              static_configs:
+                - targets: ["127.0.0.1:9470"]
+      kubelet_stats:
+        collection_interval: 30s
+        auth_type: serviceAccount
+        endpoint: "https://{{ $kubeletHost }}:10250"
+        {{- if $tls.caFile }}
+        ca_file: /etc/kubepulse/kubelet-ca/ca.crt
+        {{- end }}
+        insecure_skip_verify: {{ $tls.insecureSkipVerify }}
+        metric_groups: [node, pod]
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 20
+      resource:
+        attributes:
+          - key: node
+            value: "${env:NODE_NAME}"
+            action: upsert
+          - key: namespace
+            from_attribute: k8s.namespace.name
+            action: insert
+          - key: pod
+            from_attribute: k8s.pod.name
+            action: insert
+      batch:
+        send_batch_size: 2048
+        timeout: 2s
+
+    exporters:
+      {{- if $rw }}
+      prometheus_remote_write:
+        http:
+          endpoint: {{ $rw | quote }}
+        timeout: 10s
+        translation_strategy: UnderscoreEscapingWithoutSuffixes
+        resource_constant_labels:
+          included: [node, namespace, pod]
+        target_info:
+          enabled: false
+        disable_scope_info: true
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+          max_elapsed_time: 5m
+        wal:
+          directory: {{ .Values.agent.otelcol.queueDir | quote }}
+          buffer_size: 300
+          truncate_frequency: 5s
+      {{- else }}
+      # existing-prometheus without remoteWriteUrl: expose a scrape endpoint on the pod IP (the node
+      # IP on hostNetwork). No buffering: data from an outage is lost (chart README).
+      prometheus:
+        endpoint: "${env:POD_IP}:9471"
+        translation_strategy: UnderscoreEscapingWithoutSuffixes
+        resource_constant_labels:
+          included: [node, namespace, pod]
+        metric_expiration: 5m
+      {{- end }}
+
+    service:
+      extensions: [health_check]
+      telemetry:
+        logs:
+          level: info
+        metrics:
+          level: normal
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 127.0.0.1
+                    port: 9470
+      pipelines:
+        metrics:
+          receivers: [prometheus, kubelet_stats]
+          processors: [memory_limiter, resource, batch]
+          exporters: [{{ ternary "prometheus_remote_write" "prometheus" (ne $rw "") }}]
+{{- end }}

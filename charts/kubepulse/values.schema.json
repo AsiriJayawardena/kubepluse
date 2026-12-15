@@ -31,7 +31,31 @@
         "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]},
         "core": {"$ref": "#/definitions/image"},
         "agent": {"$ref": "#/definitions/image"},
-        "canary": {"$ref": "#/definitions/image"}
+        "canary": {"$ref": "#/definitions/image"},
+        "victoriametrics": {"$ref": "#/definitions/imageRef", "description": "Bundled VictoriaMetrics single-node image (full reference; pin by digest)."},
+        "kubeStateMetrics": {"$ref": "#/definitions/imageRef", "description": "Bundled kube-state-metrics image (full reference; pin by digest)."}
+      }
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Chart-only: not passed to core (docs/specs/config.md, Chart-only values).",
+      "properties": {
+        "nodeCidrs": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Node (host-network) address ranges; [] = the VictoriaMetrics NetworkPolicy admits remote write from any address.",
+          "items": {"type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$|^[0-9A-Fa-f:]+/[0-9]{1,3}$"}
+        },
+        "kubeletTls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "caFile": {"type": "string", "pattern": "^$|^/[^\\s]*[^/\\s]$", "description": "\"\" = the cluster CA; else an absolute path of a CA file on the node."},
+            "endpointHost": {"enum": ["hostIP", "nodeName"]},
+            "insecureSkipVerify": {"type": "boolean"}
+          }
+        }
       }
     },
     "hostPaths": {
@@ -175,6 +199,11 @@
             "retentionDays": {"type": "integer", "minimum": 1, "maximum": 3650}
           }
         }
+      },
+      "if": {"properties": {"mode": {"const": "bundled"}}},
+      "then": {
+        "description": "Bundled mode: the chart derives both URLs from the bundled VictoriaMetrics Service.",
+        "properties": {"prometheusUrl": {"const": ""}, "remoteWriteUrl": {"const": ""}}
       }
     },
     "core": {

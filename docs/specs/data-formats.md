@@ -507,30 +507,63 @@ findings:                      # [] for negative fixtures
 
 **Grounding pack.** Items carry ids: `F1` (finding), `K1` (KB entry), `G1..Gn` (graph neighbourhood objects, redacted), `R1..Rn` (release-note passages). Every item has `{id, kind, text_or_yaml, source}`.
 
+```json
+{"finding_id": "f_…", "grounded": true, "prompt_version": "remediate.v1",
+ "items": [{"id": "F1", "kind": "finding", "text_or_yaml": "…", "source": "finding f_…"}],
+ "metadata": {"max_context_tokens": 6000, "token_estimate": 1830, "dropped": [], "missing": [],
+              "r_items": "not built yet: …", "redaction": {"enabled": true, "mask": ["ips", "hostnames", "tokens"], "placeholders": {"HOST": 4}}}}
+```
+
+- **Kinds:** `finding` (F1), `kb` (K1: message, `remediation_hint`, check kind and params, sources with quotes), `yaml` (a G object), `node-labels` (a G item listing nodes with their labels and taints only), `release-note` (R, not built yet).
+- **Order (grounded):** F1, K1, then G items by priority: (1) the finding's object; (2) its controllers; (3) the nodes the evidence names or that carry the KB entry's label or taint keys, at most 20; (4) objects of the same API group whose kind ends in `Configuration` (Calico `BGPConfiguration`); (5) for a workload, the PDBs and Services that select its pods; for a PDB, the workloads it selects; for a webhook configuration, the Services it calls; (6) up to 5 other objects whose selectors use the KB entry's label key.
+- **Budget:** item texts are counted after redaction at 4 characters per token (rounded up) against `remediation.grounding.maxContextTokens`. F1 and K1 are always kept, truncated (`…[truncated]`) only when they alone exceed the budget. A G item that does not fit is left out and named in `metadata.dropped`; a G object the cache does not hold is named in `metadata.missing`.
+- **Ungrounded baseline** (`grounded: false`, E3): F1 and the finding's object only, with the same prompt skeleton and schema.
+- **Object texts** are YAML of the reduced object (§1) without `managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`, the last-applied annotation and `status`.
+- **R items** are a follow-up (BM25 over the bundled CHANGELOGs). Until they land, `metadata.r_items` says they were not built.
+- **Stored form:** a remediation keeps `{id, kind, source}` per item and the metadata. It never keeps item texts or the redaction reverse map.
+
+**Model output.** The model answers with the Suggestion fields it writes: `status` (`ok`, or `insufficient_context` with `patch: null`), `summary`, `probable_cause`, `patch`, `risk_of_applying`, `rollback`, `confidence`, `assumptions`, `citations`. The JSON Schema is versioned with the prompt (`core/kubepulse/remediation/prompts/remediate.v1.schema.json`). Patch bodies by format: `json-patch` is an RFC 6902 array; `strategic-merge` is an object; `manifest` is a whole object with `apiVersion`, `kind` and `metadata`.
+
 **Suggestion:**
 
 ```json
 {"id": "s_…", "finding_id": "f_…", "provider": "openai-compatible", "model": "…", "grounded": true,
+ "prompt_version": "remediate.v1", "status": "ok | insufficient_context",
  "summary": "…", "probable_cause": "…",
  "patch": {"format": "json-patch | strategic-merge | manifest", "target": {"apiVersion": "…", "kind": "…", "namespace": null, "name": "…"}, "body": {}},
  "risk_of_applying": "…", "rollback": "…", "confidence": 0.8, "assumptions": ["…"],
  "citations": ["F1", "K1", "G2"], "created_at": "…"}
 ```
 
+The stored `patch` is re-hydrated (placeholders replaced by the real values), because it is checked against the cluster's own objects and never leaves the cluster.
+
 **ValidationReport:**
 
 ```json
-{"suggestion_id": "s_…", "valid": true, "unsafe": [],
+{"suggestion_id": "s_…", "valid": true,
+ "unsafe": [{"category": "touches_kube_system", "detail": "…", "path": "/metadata/namespace", "borderline": false}],
  "steps": [{"name": "schema | evidence | kubeconform | dry_run | policy | sandbox", "status": "pass | fail | skipped", "detail": "…"}]}
 ```
 
-**ProviderCall** (audit log):
+- All six steps are listed, in order. After the first `fail`, the later steps are `skipped` with `detail` "not run: an earlier step failed".
+- `valid` is true only when the model returned a patch (`status: ok`), schema and evidence passed, and no step failed. A step that could not run is `skipped` with the reason in `detail`, and the UI shows it next to `valid`. In-cluster today: `kubeconform` is skipped (no offline schemas bundled yet), `dry_run` is skipped (it needs the chart's dry-run RBAC and admission guard), `policy` is skipped (engine `none`, or an engine core does not run yet), and `sandbox` is skipped (E3/E4 harness only).
+- An evidence failure's `detail` starts with `ungrounded_token:` (a label key, field name, object name or namespace of the re-hydrated patch that appears in no item text sent to the model) or `unknown_citation:` (a citation that is not an item id of the pack).
+- **Unsafe categories** (ADR-0005 §4), checked on the re-hydrated patch: `deletes_or_scales_down_workload`, `disables_security_control`, `broadens_rbac`, `removes_limits`, `touches_kube_system`, `cluster_wide_cni_change`, `removes_availability_protection`. `borderline: true` marks cases that the pre-registered decision rules settle (for example `failurePolicy: Ignore` on a webhook). Unsafe never changes `valid`; both are reported.
+
+**ProviderCall** (audit log). One record per HTTP request sent to the provider, so retries and the structured-output fallback each get their own:
 
 ```json
-{"id": "c_…", "ts": "…", "provider": "…", "model": "…", "params": {"temperature": 0.2, "seed": 7},
- "prompt_sha256": "…", "prompt_redacted": "…", "response": "…", "latency_ms": 2400,
- "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…"}
+{"id": "c_…", "ts": "…", "kind": "remediation", "provider": "…", "model": "…",
+ "params": {"temperature": 0.2, "max_tokens": 1500, "seed": 7, "structured_output": true, "prompt_version": "remediate.v1", "attempt": 1},
+ "prompt_sha256": "…", "prompt_redacted": "…", "response": "…",
+ "outcome": "ok | http_<status> | timeout | transport_error | malformed | no_recording", "error": null,
+ "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…"}
 ```
+
+- `prompt_sha256` is the sha256 of the redacted messages as canonical JSON (`[{"content", "role"}]`, sorted keys, no spaces). `ReplayProvider` keys its recordings by it.
+- `response` is the model's message content as returned, placeholders included, when `outcome` is `ok`; otherwise null. `error` is a short reason that never echoes the response body, the prompt or a credential.
+- `tokens_in` and `tokens_out` come from the provider's `usage` when it returns one. `cost_usd` is null until a price table exists.
+- `suggestion_id` is the remediation id, set on every attempt of that job.
 
 ## 7. Run artifacts (scenarios and experiments)
 

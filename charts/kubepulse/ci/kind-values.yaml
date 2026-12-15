@@ -1,11 +1,30 @@
 # kind (testbed profiles default, calico-rr, calico-rr-v1-23): small resources, SQLite,
-# bundled metrics. Used by `make install` (hack/install.sh) and the CI smoke install.
+# bundled metrics with the otelcol data channel. Used by `make install` (hack/install.sh) and the
+# CI smoke install.
 global:
   clusterName: kind
   # Images are built locally and loaded into the cluster by `make images` (hack/images.sh).
   imageRegistry: kubepulse.local
 images:
+  # KubePulse's own images only; the pinned third-party images are always pulled IfNotPresent.
   pullPolicy: Never
+platform:
+  # kind nodes are Docker containers on a bridge network that Docker takes from its default
+  # address pools (172.17.0.0/16 to 172.31.0.0/16; usually 172.18.0.0/16 for the "kind" network).
+  # Check yours with `docker network inspect kind`. Podman uses other ranges: override this there.
+  nodeCidrs: [172.16.0.0/12]
+  kubeletTls:
+    # kind (kubeadm) kubelets serve a self-signed certificate; this file holds it and its own CA,
+    # and the certificate names only the node's host name (resolved through the node's /etc/hosts,
+    # which host-network pods share).
+    caFile: /var/lib/kubelet/pki/kubelet.crt
+    endpointHost: nodeName
+agent:
+  otelcol:
+    enabled: true
+    resources:
+      cpu: 100m
+      memory: 128Mi
 core:
   # SQLite lives on a ReadWriteOnce PVC; one replica on kind.
   replicas: 1
@@ -20,7 +39,7 @@ collection:
   mode: bundled
   bundled:
     victoriametrics:
-      retention: 3d
+      retention: 2d
       storage: 2Gi
       resources:
         cpu: 100m

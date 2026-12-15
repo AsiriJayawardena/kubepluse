@@ -80,3 +80,30 @@ CHANGE_ERRORS: Final = Counter(
     "write failed and is retried) and overflow (records dropped because the buffer was full).",
     ["stage"],
 )
+PROMQL_REQUESTS: Final = Counter(
+    "kubepulse_core_promql_requests_total",
+    "Requests to the metrics store, by operation (query, query_range) and result (ok, error).",
+    ["op", "result"],
+)
+PROMQL_ERRORS: Final = Counter(
+    "kubepulse_core_promql_errors_total",
+    "Failed metrics-store requests (each attempt) by operation and kind "
+    "(unavailable, timeout, bad_response, query, too_large).",
+    ["op", "kind"],
+)
+PROMQL_REQUEST_SECONDS: Final = Histogram(
+    "kubepulse_core_promql_request_seconds",
+    "Latency of one metrics-store request attempt.",
+    ["op"],
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+)
+METRICS_STORE_UP: Final = Gauge(
+    "kubepulse_core_metrics_store_up",
+    "1 when the last metrics-store check succeeded (unset when not configured).",
+)
+FEATURE_AVAILABLE: Final = Gauge(
+    "kubepulse_core_feature_available",
+    "1 when the feature's series have data in the metrics store, 0 when missing "
+    "(feature-availability check).",
+    ["feature"],
+)

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KubePulse remediation suggestion (remediate.v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "summary",
+    "probable_cause",
+    "patch",
+    "risk_of_applying",
+    "rollback",
+    "confidence",
+    "assumptions",
+    "citations"
+  ],
+  "properties": {
+    "status": {"type": "string", "enum": ["ok", "insufficient_context"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "probable_cause": {"type": "string", "maxLength": 4000},
+    "patch": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format", "target", "body"],
+          "properties": {
+            "format": {"type": "string", "enum": ["json-patch", "strategic-merge", "manifest"]},
+            "target": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["apiVersion", "kind", "namespace", "name"],
+              "properties": {
+                "apiVersion": {"type": "string", "minLength": 1, "maxLength": 253},
+                "kind": {"type": "string", "minLength": 1, "maxLength": 253},
+                "namespace": {"type": ["string", "null"], "maxLength": 253},
+                "name": {"type": "string", "minLength": 1, "maxLength": 253}
+              }
+            },
+            "body": {"type": ["object", "array"]}
+          }
+        }
+      ]
+    },
+    "risk_of_applying": {"type": "string", "maxLength": 4000},
+    "rollback": {"type": "string", "maxLength": 4000},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "assumptions": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 1000}},
+    "citations": {"type": "array", "maxItems": 50, "items": {"type": "string", "pattern": "^[FKGR][0-9]{1,3}$"}}
+  }
+}

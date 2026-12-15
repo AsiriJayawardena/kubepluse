@@ -1,0 +1,132 @@
+{{- /*
+Bundled kube-state-metrics (collection.mode: bundled, collection.bundled.kubeStateMetrics.enabled),
+scraped by VictoriaMetrics. Pinned v2.21.0 (images.kubeStateMetrics).
+
+Least privilege (security-privacy skill):
+- --resources is set explicitly from kubepulse.ksmResources, which also generates the ClusterRole,
+  so the collectors and the RBAC cannot drift. The secrets and configmaps collectors are never
+  enabled (kube-state-metrics enables secrets by default), and --metric-denylist drops any
+  kube_secret_* series as a second guard. hack/chart_checks.py ksm enforces all of this.
+- Verbs are list and watch only: kube-state-metrics v2 builds its stores from list/watch. No
+  tokenreviews or subjectaccessreviews (only needed for --auth-filter, which is off; the
+  NetworkPolicy admits only VictoriaMetrics instead).
+- Resources are fixed in the chart (no values key yet): enough for kind and small clusters; large
+  clusters need more memory (chart README, Known gaps).
+*/ -}}
+{{- if include "kubepulse.ksmEnabled" . }}
+{{- $groups := include "kubepulse.ksmResources" . | fromYaml -}}
+{{- $all := list -}}
+{{- range $g := keys $groups | sortAlpha }}{{ $all = concat $all (get $groups $g) }}{{ end -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubepulse-kube-state-metrics
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "kube-state-metrics") | nindent 4 }}
+rules:
+  {{- range $g := keys $groups | sortAlpha }}
+  - apiGroups: [{{ $g | quote }}]
+    resources: [{{ range $i, $r := get $groups $g }}{{ if $i }}, {{ end }}{{ $r | quote }}{{ end }}]
+    verbs: ["list", "watch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubepulse-kube-state-metrics
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "kube-state-metrics") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubepulse-kube-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-kube-state-metrics
+    namespace: {{ include "kubepulse.systemNamespace" . }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubepulse-kube-state-metrics
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "kube-state-metrics") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kubepulse.selectorLabels" (dict "root" . "component" "kube-state-metrics") | nindent 4 }}
+  ports:
+    - name: http-metrics
+      port: 8080
+      targetPort: http-metrics
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubepulse-kube-state-metrics
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "kube-state-metrics") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "kube-state-metrics") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubepulse.componentLabels" (dict "root" . "component" "kube-state-metrics") | nindent 8 }}
+    spec:
+      serviceAccountName: kubepulse-kube-state-metrics
+      automountServiceAccountToken: true
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kube-state-metrics
+          # Third-party image pinned by digest: IfNotPresent, whatever images.pullPolicy says.
+          image: {{ .Values.images.kubeStateMetrics | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --resources={{ join "," (sortAlpha $all) }}
+            - --metric-denylist=kube_secret_.*
+            - --use-apiserver-cache
+          ports:
+            - name: http-metrics
+              containerPort: 8080
+              protocol: TCP
+            - name: telemetry
+              containerPort: 8081
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http-metrics
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: telemetry
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

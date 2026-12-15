@@ -1,0 +1,255 @@
+"""`openai-compatible`: one code path for Ollama, vLLM, LM Studio and hosted endpoints.
+
+`POST {baseUrl}/chat/completions` with the redacted messages (llm-remediation skill):
+
+- **Structured output:** the first request asks for JSON-schema output through `response_format`
+  (`{"type": "json_schema", "json_schema": {"name", "schema", "strict": false}}`). A server that
+  rejects it (400, 404, 415 or 422 before structured output ever worked) gets the same request
+  once more without `response_format`; the prompt already asks for JSON matching the schema, and
+  the validation chain checks the answer locally. The provider remembers the outcome.
+- **Parameters:** `temperature`, `max_tokens` and `seed` (only when set) from the config;
+  `remediation.provider.timeoutSeconds` bounds each request in total.
+- **Retries:** only 429 and 5xx, at most `max_retries` times, after `Retry-After` (seconds) or an
+  exponential backoff, capped. Timeouts, transport errors, 401/403 and other 4xx are not retried.
+- **Credentials:** `Authorization: Bearer <key>` only when the key file holds a key. Redirects are
+  not followed, so the key goes to `baseUrl` and nowhere else. Errors never carry the key, the
+  prompt or a response body.
+- **Usage:** `usage.prompt_tokens` and `usage.completion_tokens` when the server returns them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, Final
+
+import httpx
+
+from kubepulse import __version__
+from kubepulse.remediation.provider import Attempt, JsonSchema, Message, ProviderError, ProviderResult
+from kubepulse.snapshot.formats import utc_now
+
+NAME: Final = "openai-compatible"
+MAX_RESPONSE_BYTES: Final = 4 * 1024 * 1024
+FALLBACK_STATUSES: Final = frozenset({400, 404, 415, 422})
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    value = response.headers.get("retry-after", "").strip()
+    if value.isdigit():
+        return float(value)
+    return None
+
+
+def _int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _content(data: Any) -> tuple[str, str | None, int | None, int | None]:
+    """(content, model, tokens_in, tokens_out) from a chat-completions body; ValueError if malformed."""
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ValueError("no choices")
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        raise ValueError("no message")
+    raw = message.get("content")
+    if isinstance(raw, str):
+        content = raw
+    elif raw is None:
+        content = ""  # a refusal: the schema step reports it
+    elif isinstance(raw, list):
+        content = "".join(str(p.get("text", "")) for p in raw if isinstance(p, dict))
+    else:
+        raise ValueError("content is not text")
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    assert isinstance(usage, dict)  # noqa: S101 - narrowed above
+    model = data.get("model") if isinstance(data.get("model"), str) else None
+    return content, model, _int_or_none(usage.get("prompt_tokens")), _int_or_none(usage.get("completion_tokens"))
+
+
+class OpenAICompatibleProvider:
+    name = NAME
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        timeout_seconds: float,
+        api_key: Callable[[], str | None] | None = None,
+        max_retries: int = 2,
+        backoff_seconds: float = 1.0,
+        max_backoff_seconds: float = 30.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        trust_env: bool = True,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout_seconds = float(timeout_seconds)
+        self._api_key = api_key or (lambda: None)
+        self.max_retries = max_retries
+        self.backoff_seconds = backoff_seconds
+        self.max_backoff_seconds = max_backoff_seconds
+        self._sleep = sleep
+        self._trust_env = trust_env
+        self.structured_output: bool | None = None  # None: not known yet
+
+    def __repr__(self) -> str:
+        return f"OpenAICompatibleProvider(model={self.model!r})"
+
+    @property
+    def max_attempts(self) -> int:
+        """Requests one call can send: retries plus the structured-output fallback."""
+        return self.max_retries + 2
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": f"kubepulse-core/{__version__}",
+        }
+        key = self._api_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
+
+    def _body(
+        self,
+        messages: Sequence[Message],
+        schema: JsonSchema,
+        *,
+        structured: bool,
+        temperature: float,
+        max_tokens: int,
+        seed: int | None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": m["role"], "content": m["content"]} for m in messages],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        if seed is not None:
+            body["seed"] = seed
+        if structured:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "kubepulse_suggestion", "schema": dict(schema), "strict": False},
+            }
+        return body
+
+    async def _post(self, client: httpx.AsyncClient, body: dict[str, Any]) -> tuple[int, bytes, float | None]:
+        async with asyncio.timeout(self.timeout_seconds):
+            async with client.stream(
+                "POST", f"{self.base_url}/chat/completions", json=body, headers=self._headers()
+            ) as response:
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_RESPONSE_BYTES:
+                        return response.status_code, b"", None
+                    chunks.append(chunk)
+                return response.status_code, b"".join(chunks), _retry_after(response)
+
+    async def complete(
+        self,
+        messages: Sequence[Message],
+        schema: JsonSchema,
+        *,
+        temperature: float,
+        max_tokens: int,
+        seed: int | None,
+    ) -> ProviderResult:
+        attempts: list[Attempt] = []
+        structured = self.structured_output is not False
+        retries = 0
+        timeout = httpx.Timeout(self.timeout_seconds)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=self._trust_env) as client:
+            while True:
+                body = self._body(
+                    messages,
+                    schema,
+                    structured=structured,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    seed=seed,
+                )
+                ts = utc_now()
+                started = time.monotonic()
+
+                def attempt(outcome: str, **values: Any) -> Attempt:
+                    record = Attempt(
+                        ts=ts,
+                        latency_ms=int((time.monotonic() - started) * 1000),  # noqa: B023 - read now
+                        outcome=outcome,
+                        structured_output=structured,  # noqa: B023 - read now
+                        **values,
+                    )
+                    attempts.append(record)
+                    return record
+
+                try:
+                    status, raw, retry_after = await self._post(client, body)
+                except (TimeoutError, httpx.TimeoutException):
+                    attempt("timeout", error=f"no answer within {self.timeout_seconds:g}s")
+                    raise ProviderError(
+                        "timeout", f"the provider did not answer within {self.timeout_seconds:g}s", attempts
+                    ) from None
+                except httpx.HTTPError as exc:
+                    attempt("transport_error", error=exc.__class__.__name__)
+                    raise ProviderError(
+                        "transport", f"cannot reach the provider ({exc.__class__.__name__})", attempts
+                    ) from None
+
+                if 200 <= status < 300:
+                    try:
+                        if not raw:
+                            raise ValueError("empty or oversized body")
+                        content, model, tokens_in, tokens_out = _content(json.loads(raw))
+                    except (ValueError, UnicodeDecodeError):
+                        attempt("malformed", error="the response is not a chat-completions document")
+                        raise ProviderError(
+                            "malformed", "the provider's response is not a chat-completions document", attempts
+                        ) from None
+                    attempt("ok", response=content, tokens_in=tokens_in, tokens_out=tokens_out)
+                    if structured:
+                        self.structured_output = True
+                    return ProviderResult(
+                        content=content,
+                        model=model or self.model,
+                        attempts=tuple(attempts),
+                        structured_output=structured,
+                        tokens_in=tokens_in,
+                        tokens_out=tokens_out,
+                    )
+
+                attempt(f"http_{status}", error=f"HTTP {status}")
+                if status in (401, 403):
+                    raise ProviderError(
+                        "auth",
+                        f"the provider refused the credentials (HTTP {status}); "
+                        "check remediation.provider.apiKeySecret",
+                        attempts,
+                    )
+                if structured and status in FALLBACK_STATUSES and self.structured_output is not True:
+                    self.structured_output = False  # ask for plain JSON and validate it locally
+                    structured = False
+                    continue
+                if status == 429 or status >= 500:
+                    if retries < self.max_retries:
+                        retries += 1
+                        delay = retry_after if retry_after is not None else self.backoff_seconds * 2 ** (retries - 1)
+                        await self._sleep(min(delay, self.max_backoff_seconds))
+                        continue
+                    kind = "rate_limited" if status == 429 else "server"
+                    raise ProviderError(
+                        kind, f"the provider answered HTTP {status} after {retries + 1} attempts", attempts
+                    )
+                raise ProviderError("client", f"the provider refused the request (HTTP {status})", attempts)

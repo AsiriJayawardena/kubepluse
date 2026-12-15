@@ -1,0 +1,1 @@
+{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"node":"worker-2"},"values":[[1765792800,"1"],[1765792860,"0.5"]]},{"metric":{"node":"cp-1"},"values":[[1765792800,"1"],[1765792860,"1"]]},{"metric":{},"values":[[1765792800,"7"]]},{"metric":{"node":"worker-1"},"values":[[1765792800,"0"]]}]}}

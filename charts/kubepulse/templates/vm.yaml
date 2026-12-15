@@ -1,0 +1,142 @@
+{{- /*
+Bundled metrics store (collection.mode: bundled; ADR-0004): VictoriaMetrics single-node.
+
+- StatefulSet kubepulse-vm with one replica: at most one pod writes the data directory, also
+  during a rollout. The data lives on the PVC kubepulse-vm-data, rendered as its own object
+  rather than a volumeClaimTemplate, so a later change of collection.bundled.victoriametrics.storage
+  is an ordinary PVC update (expansion where the StorageClass allows it) instead of a forbidden
+  StatefulSet change. helm upgrade keeps it; helm uninstall deletes it with kubepulse-system.
+- Service kubepulse-vm:8428. Core queries PromQL at http://kubepulse-vm.kubepulse-system.svc:8428
+  (rendered into its config as collection.prometheusUrl); agents remote-write to /api/v1/write.
+- Scrapes kube-state-metrics and core's metrics port through -promscrape.config (static targets,
+  so VictoriaMetrics needs no Kubernetes API access and gets no token).
+- Restricted Pod Security: UID 65532, read-only root filesystem (the -scratch image has no shell;
+  writes go to the PVC and /tmp), no capabilities, seccomp RuntimeDefault.
+*/ -}}
+{{- if include "kubepulse.bundled" . }}
+{{- $vm := .Values.collection.bundled.victoriametrics -}}
+{{- $ns := include "kubepulse.systemNamespace" . -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kubepulse-vm-data
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "victoriametrics") | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: {{ $vm.storage | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubepulse-vm
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "victoriametrics") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kubepulse.selectorLabels" (dict "root" . "component" "victoriametrics") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8428
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kubepulse-vm
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "victoriametrics") | nindent 4 }}
+spec:
+  serviceName: kubepulse-vm
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "victoriametrics") | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        {{- include "kubepulse.componentLabels" (dict "root" . "component" "victoriametrics") | nindent 8 }}
+      annotations:
+        checksum/scrape: {{ include (print $.Template.BasePath "/vm-scrape-config.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: kubepulse-vm
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      # VictoriaMetrics flushes its in-memory parts on SIGTERM.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: victoriametrics
+          # Third-party image pinned by digest: IfNotPresent, whatever images.pullPolicy says.
+          image: {{ .Values.images.victoriametrics | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod={{ $vm.retention }}
+            - -httpListenAddr=:8428
+            - -promscrape.config=/etc/vm/scrape.yaml
+          ports:
+            - name: http
+              containerPort: 8428
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 10
+          resources:
+            requests:
+              cpu: {{ $vm.resources.cpu | quote }}
+              memory: {{ $vm.resources.memory | quote }}
+            limits:
+              cpu: {{ $vm.resources.cpu | quote }}
+              memory: {{ $vm.resources.memory | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /storage
+            - name: scrape
+              mountPath: /etc/vm
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kubepulse-vm-data
+        - name: scrape
+          configMap:
+            name: kubepulse-vm-scrape
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

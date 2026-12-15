@@ -50,6 +50,8 @@ from kubepulse.service.journal import ChangeRecorder
 from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, server_version
 from kubepulse.service.leader import PERSISTENT_ERRORS, LeaderElector, LeaseClient
 from kubepulse.service.metrics import AGENTS
+from kubepulse.service.promql import PromqlClient
+from kubepulse.service.series import AVAILABILITY_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
 from kubepulse.snapshot.formats import utc_now
@@ -122,12 +124,15 @@ class CoreService:
         kube: KubeClient,
         store: Store,
         kb: KnowledgeBase,
+        promql: PromqlClient | None = None,
     ) -> None:
         self.settings = settings
         self.options = options
         self.kube = kube
         self.store = store
         self.kb = kb
+        url = settings.collection.prometheus_url.strip()
+        self.series = SeriesService(promql if promql is not None else (PromqlClient(url) if url else None))
         self.cache = ClusterCache()
         self.broadcaster = Broadcaster()
         self.heartbeats = HeartbeatTracker(settings.agent.heartbeat_seconds)
@@ -201,6 +206,8 @@ class CoreService:
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
         self._spawn(self._discovery_loop(), "discovery")
+        if self.series.configured:
+            self._spawn(self._availability_loop(), "feature-availability")
         if self.heartbeat_informer is not None:
             self.heartbeat_informer.start()
             self._spawn(self._heartbeat_loop(), "heartbeats")
@@ -324,6 +331,18 @@ class CoreService:
             if await self._sleep(self.options.heartbeat_eval_interval):
                 return
 
+    async def _availability_loop(self) -> None:
+        """Check which catalogue series exist, at start-up and hourly (collection-stack skill)."""
+        while not self._stop.is_set():
+            try:
+                await asyncio.to_thread(self.series.refresh_availability)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
+                log.warning("feature-availability check failed (%s)", exc.__class__.__name__)
+            if await self._sleep(AVAILABILITY_INTERVAL):
+                return
+
     async def _snapshot_loop(self) -> None:
         interval = self.settings.core.snapshots.interval_minutes * 60.0
         if interval <= 0:
@@ -370,6 +389,7 @@ class CoreService:
             store_ok = await asyncio.wait_for(asyncio.to_thread(self.store.ping), timeout=5.0)
         except Exception:  # noqa: BLE001 - any store failure means not ready
             store_ok = False
+        metrics_check = await self._metrics_store_check()
         checks: dict[str, Any] = {
             "informers": {
                 "synced": informers_ok and heartbeat_ok,
@@ -377,13 +397,33 @@ class CoreService:
                 "pending": pending[:20] + ([] if heartbeat_ok else [AGENT_LEASES_NAME]),
             },
             "store": {"ok": store_ok},
-            # The metrics store is checked once the runtime track configures a query endpoint.
-            "metrics_store": {"ok": True, "checked": False},
+            "metrics_store": metrics_check,
             "leader": self.is_leader,
         }
         loops = self.loop_health()
         checks["loops"] = loops
+        # The metrics store is reported but never gates readiness (api.md, decided 2026-12-15): a
+        # metrics outage must not take the dashboard, findings and change history out of the Service.
         return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)
+
+    async def _metrics_store_check(self) -> dict[str, Any]:
+        """`checks.metrics_store` (api.md): a live query decides `ok`; it never gates readiness."""
+        if not self.series.configured:
+            return {"ok": True, "checked": False, "configured": False}
+        try:
+            ok = await asyncio.wait_for(asyncio.to_thread(self.series.ping), timeout=5.0)
+        except Exception:  # noqa: BLE001 - any failure to reach the store means not ok
+            ok = False
+        availability = self.series.availability
+        return {
+            "ok": ok,
+            "checked": True,
+            "configured": True,
+            "missing": availability.missing(),
+            "checked_at": availability.checked_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+            if availability.checked_at
+            else None,
+        }
 
     def loop_health(self) -> dict[str, Any]:
         """Background loops that have stopped on their own (`stopped`, fails readiness) or that keep

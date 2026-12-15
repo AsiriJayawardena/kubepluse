@@ -82,6 +82,93 @@ Label selector of the canary pods as the agent's KUBEPULSE_CANARY_SELECTOR expec
 {{- join "," $parts -}}
 {{- end -}}
 
+{{/*
+Metrics stack (docs/specs/config.md, collection; ADR-0004).
+- bundled: VictoriaMetrics single-node behind Service kubepulse-vm in kubepulse-system, port 8428.
+  It answers PromQL at the base URL (/api/v1/query, /api/v1/query_range) and accepts remote
+  write at /api/v1/write.
+- existing-prometheus: core queries collection.prometheusUrl; otelcol remote-writes to
+  collection.remoteWriteUrl, or exposes a scrape endpoint when that is empty.
+*/}}
+{{- define "kubepulse.bundled" -}}
+{{- if eq .Values.collection.mode "bundled" -}}true{{- end -}}
+{{- end -}}
+
+{{- define "kubepulse.vmBaseUrl" -}}
+http://kubepulse-vm.{{ include "kubepulse.systemNamespace" . }}.svc:8428
+{{- end -}}
+
+{{/* The PromQL base URL core queries: rendered into core's config as collection.prometheusUrl. */}}
+{{- define "kubepulse.promqlUrl" -}}
+{{- if include "kubepulse.bundled" . -}}
+{{- include "kubepulse.vmBaseUrl" . -}}
+{{- else -}}
+{{- .Values.collection.prometheusUrl -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where otelcol remote-writes; "" means no remote write (existing-prometheus without remoteWriteUrl). */}}
+{{- define "kubepulse.remoteWriteUrl" -}}
+{{- if include "kubepulse.bundled" . -}}
+{{- include "kubepulse.vmBaseUrl" . -}}/api/v1/write
+{{- else -}}
+{{- .Values.collection.remoteWriteUrl -}}
+{{- end -}}
+{{- end -}}
+
+{{/* kube-state-metrics is rendered only in bundled mode, and only when enabled. */}}
+{{- define "kubepulse.ksmEnabled" -}}
+{{- if and (include "kubepulse.bundled" .) .Values.collection.bundled.kubeStateMetrics.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/* The otelcol sidecar runs only inside the agent pod. */}}
+{{- define "kubepulse.otelcolEnabled" -}}
+{{- if and .Values.agent.enabled .Values.agent.otelcol.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+kube-state-metrics resources, by API group. One list feeds both the --resources flag and the
+ClusterRole, so the two cannot drift. Never secrets or configmaps (security-privacy skill);
+hack/chart_checks.py ksm enforces it.
+*/}}
+{{- define "kubepulse.ksmResources" -}}
+"": [namespaces, nodes, persistentvolumeclaims, persistentvolumes, pods, resourcequotas, services]
+apps: [daemonsets, deployments, replicasets, statefulsets]
+autoscaling: [horizontalpodautoscalers]
+batch: [cronjobs, jobs]
+discovery.k8s.io: [endpointslices]
+policy: [poddisruptionbudgets]
+storage.k8s.io: [volumeattachments]
+{{- end -}}
+
+{{/*
+TCP port of a URL: the explicit port, else 443 for https, 22 for ssh and scp-like git@ URLs, 80
+otherwise. NetworkPolicy matches addresses and ports, never host names, so egress to a URL can
+only be narrowed to its port. Usage: include "kubepulse.urlPort" "https://api.example.com/v1"
+*/}}
+{{- define "kubepulse.urlPort" -}}
+{{- if hasPrefix "git@" . -}}
+22
+{{- else -}}
+{{- $u := urlParse . -}}
+{{- $p := regexFind ":[0-9]+$" $u.host | trimPrefix ":" -}}
+{{- if $p -}}{{ $p }}{{- else if eq $u.scheme "https" -}}443{{- else if eq $u.scheme "ssh" -}}22{{- else -}}80{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+GOMEMLIMIT at 80% of a memory quantity in Mi or Gi ("" for other forms, which leaves it unset).
+The otelcol memory_limiter README recommends 80% of the hard limit.
+*/}}
+{{- define "kubepulse.gomemlimit" -}}
+{{- $m := toString . -}}
+{{- if regexMatch "^[0-9]+Mi$" $m -}}
+{{- div (mul (trimSuffix "Mi" $m | atoi) 80) 100 }}MiB
+{{- else if regexMatch "^[0-9]+Gi$" $m -}}
+{{- div (mul (trimSuffix "Gi" $m | atoi) 1024 80) 100 }}MiB
+{{- end -}}
+{{- end -}}
+
 {{/* Core runs one replica on SQLite: the database file has a single writer (README, Core). */}}
 {{- define "kubepulse.coreReplicas" -}}
 {{- if eq .Values.core.storage.type "sqlite" -}}1{{- else -}}{{ .Values.core.replicas }}{{- end -}}

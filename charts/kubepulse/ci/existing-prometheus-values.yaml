@@ -1,6 +1,8 @@
 # Existing-Prometheus mode: core queries prometheusUrl, agents remote-write to remoteWriteUrl
-# (Prometheus needs its remote-write receiver enabled). kube-state-metrics is assumed present.
-# Without remoteWriteUrl, buffering and replay after outages are lost (collection-stack skill).
+# (Prometheus needs its remote-write receiver enabled: --web.enable-remote-write-receiver).
+# VictoriaMetrics and kube-state-metrics are not rendered; kube-state-metrics is assumed present.
+# Without remoteWriteUrl, otelcol exposes a scrape endpoint (pod IP, port 9471) instead, and
+# buffering and replay after outages are lost (collection-stack skill).
 # The URLs match a kube-prometheus-stack install in namespace monitoring; adjust them to yours.
 collection:
   mode: existing-prometheus
@@ -9,3 +11,6 @@ collection:
   bundled:
     kubeStateMetrics:
       enabled: false
+agent:
+  otelcol:
+    enabled: true

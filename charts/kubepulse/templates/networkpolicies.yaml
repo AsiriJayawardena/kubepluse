@@ -1,25 +1,59 @@
 {{- /*
-NetworkPolicy for the core pod (security.networkPolicies, default on): default deny of ingress.
+NetworkPolicies (security.networkPolicies, default on; helm-chart skill). All in kubepulse-system.
 
-Why: auth mode none serves cluster state without credentials, and the core listens on every
-interface of the pod, so without a policy any pod in the cluster could read it through the
-ClusterIP Service. This policy selects the core pod and allows no ingress except:
-- the kubelet's probes: node-originated traffic to local pods is permitted by the common CNIs
-  without a rule (a NetworkPolicy cannot name the node), so none is written;
-- the ingress controller, only when dashboard.ingress.enabled (which requires auth token or oidc).
-  Its namespace is not known to the chart, so any namespace may reach the dashboard port; narrow
-  it with your own policy if needed. The metrics port 8081 is not opened: the bundled
-  VictoriaMetrics scrape rule is added with the bundled stack (a later slice).
-kubectl port-forward is not subject to NetworkPolicy. Egress is not restricted here.
-The pod's own hostNetwork mode (core.hostNetwork) is outside NetworkPolicy on most CNIs, which is
-why the chart refuses it with auth mode none.
+kubepulse-core: default deny of ingress, plus egress limited to what core talks to.
+- Ingress. Auth mode none serves cluster state without credentials and core listens on every pod
+  interface, so without a policy any pod could read it through the ClusterIP Service. Allowed:
+  the kubelet's probes (node-originated traffic to local pods, which the common CNIs permit
+  without a rule; a NetworkPolicy cannot name the node); the ingress controller on 8080 only when
+  dashboard.ingress.enabled (which requires auth token or oidc; its namespace is unknown, so any
+  namespace may reach 8080: narrow it with your own policy); and, in bundled mode, the bundled
+  VictoriaMetrics on the metrics port 8081. kubectl port-forward is not subject to NetworkPolicy.
+- Egress. DNS (port 53 to any address: cluster DNS, or a node-local DNS cache on a link-local
+  address); the API server (443 and 6443 to any address, because its address is not known to the
+  chart and a Service ClusterIP may be matched before or after DNAT depending on the CNI); the
+  bundled VictoriaMetrics pod on 8428, or the port of collection.prometheusUrl; the LLM provider's
+  port (remediation.provider.baseUrl; 443 for a hosted https provider); the Git host (443, PR
+  mode); the KB git URL's port; Postgres 5432. NetworkPolicy matches addresses and ports, never
+  host names: egress to a hosted provider or Git host opens that port to every address. Filter by
+  host name with an egress proxy or a CNI-specific policy (chart README).
+
+kubepulse-vm (bundled): ingress on 8428 only from core (queries) and from the agents (remote
+write). The agents run on the host network, so their traffic comes from node addresses, which a
+podSelector cannot match: platform.nodeCidrs lists them. With [] (the default) port 8428 is open
+to any address, because the chart cannot know the node ranges (chart README). The agent pod is
+also admitted by podSelector for agent.hostNetwork=false. Egress: DNS, kube-state-metrics 8080 and
+core 8081 (its scrape targets).
+
+kubepulse-kube-state-metrics (bundled): ingress on 8080 only from VictoriaMetrics; egress only to
+the API server.
+
+The agent and canary have no policies. The agent is on the host network, outside NetworkPolicy on
+most CNIs, so its egress (API server, remote write) is not restricted and needs no rule. Some CNIs
+do not enforce policies for host-network traffic at all. With core.hostNetwork the core policy
+does not apply either, which is why the chart refuses that with auth mode none.
 */ -}}
 {{- if .Values.security.networkPolicies }}
+{{- $v := .Values -}}
+{{- $ns := include "kubepulse.systemNamespace" . -}}
+{{- $bundled := include "kubepulse.bundled" . -}}
+{{- $ksm := include "kubepulse.ksmEnabled" . -}}
+{{- /* Ports core may reach on any address (see above). */ -}}
+{{- $anyPorts := list "443" "6443" -}}
+{{- if not $bundled }}{{ $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.collection.prometheusUrl) }}{{ end -}}
+{{- if or (ne $v.remediation.mode "none") (ne $v.incidents.explain "off") -}}
+{{- $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.remediation.provider.baseUrl) -}}
+{{- end -}}
+{{- if eq $v.remediation.mode "pull-request" }}{{ $anyPorts = append $anyPorts "443" }}{{ end -}}
+{{- if and (eq $v.intelligence.preChange.kb.source "git") $v.intelligence.preChange.kb.git.url -}}
+{{- $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.intelligence.preChange.kb.git.url) -}}
+{{- end -}}
+{{- if eq $v.core.storage.type "postgres" }}{{ $anyPorts = append $anyPorts "5432" }}{{ end -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: kubepulse-core
-  namespace: {{ include "kubepulse.systemNamespace" . }}
+  namespace: {{ $ns }}
   labels:
     {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
 spec:
@@ -28,14 +62,143 @@ spec:
       {{- include "kubepulse.selectorLabels" (dict "root" . "component" "core") | nindent 6 }}
   policyTypes:
     - Ingress
-  {{- if .Values.dashboard.ingress.enabled }}
+    - Egress
+  {{- if or $v.dashboard.ingress.enabled $bundled }}
   ingress:
+    {{- if $v.dashboard.ingress.enabled }}
     - from:
         - namespaceSelector: {}
       ports:
         - protocol: TCP
           port: 8080
+    {{- end }}
+    {{- if $bundled }}
+    # The bundled VictoriaMetrics scrapes core's metrics.
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "victoriametrics") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8081
+    {{- end }}
   {{- else }}
   ingress: []
   {{- end }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # API server and the configured external endpoints, by port only (see the header).
+    - ports:
+        {{- range $p := uniq $anyPorts }}
+        - protocol: TCP
+          port: {{ $p }}
+        {{- end }}
+    {{- if $bundled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "victoriametrics") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8428
+    {{- end }}
+{{- if $bundled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubepulse-vm
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "victoriametrics") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "victoriametrics") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "core") | nindent 14 }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "kubepulse.agentNamespace" . }}
+          podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "agent") | nindent 14 }}
+        {{- range $v.platform.nodeCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- else }}
+        # platform.nodeCidrs is empty: the host-network agents' addresses are unknown (header).
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        - ipBlock:
+            cidr: ::/0
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8428
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "core") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8081
+    {{- if $ksm }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "kube-state-metrics") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
+{{- end }}
+{{- if $ksm }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubepulse-kube-state-metrics
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "kube-state-metrics") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "kube-state-metrics") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "victoriametrics") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # The API server, by port (its address is not known to the chart).
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+{{- end }}
 {{- end }}

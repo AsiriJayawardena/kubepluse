@@ -5,6 +5,10 @@ directory (the PVC) and /tmp (emptyDir).
 
 SQLite has a single writer, so with core.storage.type=sqlite the chart runs one replica with the
 Recreate strategy whatever core.replicas says (README, Core). Replicas above one need Postgres.
+
+Credentials are Secret volumes the kubelet mounts; the chart never reads them: the dashboard token
+(key token) at /etc/kubepulse/auth/token and the LLM provider key (key apiKey) at
+/etc/kubepulse/llm/apiKey.
 */ -}}
 {{- $sqlite := eq .Values.core.storage.type "sqlite" -}}
 apiVersion: apps/v1
@@ -113,6 +117,12 @@ spec:
               mountPath: /etc/kubepulse/auth
               readOnly: true
             {{- end }}
+            {{- if .Values.remediation.provider.apiKeySecret }}
+            # LLM provider key, read by core from /etc/kubepulse/llm/apiKey (hosted providers).
+            - name: llm-api-key
+              mountPath: /etc/kubepulse/llm
+              readOnly: true
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -135,6 +145,17 @@ spec:
             items:
               - key: token
                 path: token
+        {{- end }}
+        {{- if .Values.remediation.provider.apiKeySecret }}
+        # The user creates this Secret with the key "apiKey"; the kubelet mounts it, the chart never
+        # reads or renders it (chart README, AI provider).
+        - name: llm-api-key
+          secret:
+            secretName: {{ .Values.remediation.provider.apiKeySecret }}
+            defaultMode: 0440
+            items:
+              - key: apiKey
+                path: apiKey
         {{- end }}
 ---
 apiVersion: v1

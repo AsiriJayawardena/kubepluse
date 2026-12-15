@@ -4,14 +4,15 @@
 # values.schema.json rejects unknown keys at every level (core refuses unknown keys too).
 # `hack/check-chart.sh` fails when this file and the spec drift apart.
 #
-# The whole tree is rendered into the ConfigMap kubepulse-system/kubepulse-core-config
-# (key config.yaml), which core loads at /etc/kubepulse/config.yaml. Credentials are never
-# inlined: every `*Secret` key names a Secret that the kubelet mounts into the pod as a file.
+# The whole tree, except the chart-only keys images, hostPaths and platform, is rendered into the
+# ConfigMap kubepulse-system/kubepulse-core-config (key config.yaml), which core loads at
+# /etc/kubepulse/config.yaml. In bundled mode the chart fills in collection.prometheusUrl with the
+# bundled VictoriaMetrics URL. Credentials are never inlined: every `*Secret` key names a Secret
+# that the kubelet mounts into the pod as a file.
 #
-# The chart installs CRDs, namespaces, RBAC, the PriorityClass, this configuration and (Phase 2)
-# the core Deployment, the agent DaemonSet and the canary DaemonSet. The otelcol sidecar,
-# VictoriaMetrics and kube-state-metrics are rendered in a later slice; their values are
-# accepted and validated now so that configurations stay stable.
+# The chart installs CRDs, namespaces, RBAC, the PriorityClass, this configuration, the core
+# Deployment, the agent DaemonSet (with the otelcol sidecar when agent.otelcol.enabled), the
+# canary DaemonSet and, in bundled mode, VictoriaMetrics and kube-state-metrics.
 
 global:
   # Display name; hashed in exports.
@@ -40,6 +41,10 @@ images:
     name: kubepulse-canary
     tag: ""
     digest: ""
+  # Bundled metrics stack (collection.mode: bundled): full references, pinned by tag and
+  # multi-arch index digest (linux/amd64 and linux/arm64 included). Always pulled IfNotPresent.
+  victoriametrics: docker.io/victoriametrics/victoria-metrics:v1.158.0-scratch@sha256:9f41a91a12e6e71405f6312110a2e1c624be056bc0438de351b86b3a8afaa93d
+  kubeStateMetrics: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
 
 # Chart-only: optional single-file hostPath mounts of the agent. Set false on distributions
 # without the file (a missing file makes the pod fail to start). Not passed to core.
@@ -48,6 +53,22 @@ hostPaths:
   kubeadmFlagsEnv: true
   # /etc/default/kubelet
   etcDefaultKubelet: true
+
+# Chart-only: facts about the cluster that the chart cannot discover. Not passed to core.
+platform:
+  # Address ranges of the nodes (their host network). The kubepulse-vm NetworkPolicy admits the
+  # host-network agents' remote write from these. [] = from any address (chart README).
+  nodeCidrs: []
+  # How otelcol's kubelet_stats receiver checks the kubelet's serving certificate.
+  kubeletTls:
+    # "" = the cluster CA (the ServiceAccount's ca.crt), for kubelets whose serving certificates
+    # the cluster CA signs. Otherwise the path of a CA file on the node, mounted read-only (type
+    # File): /var/lib/kubelet/pki/kubelet.crt holds a self-signed kubelet's own CA (kubeadm, kind).
+    caFile: ""
+    # hostIP | nodeName. A self-signed kubelet certificate names only the node's host name.
+    endpointHost: hostIP
+    # Never the default; a last resort when no CA is available.
+    insecureSkipVerify: false
 
 agent:
   # false = API-only mode (GKE Autopilot, EKS Fargate).
@@ -94,12 +115,17 @@ agent:
     depth: 4
     redact: [ips, hostnames, uuids, numbers, emails, tokens]
   otelcol:
-    # Default off until the sidecar is rendered (Phase 2 slice 2); true grants nodes/stats.
+    # The data channel: true adds the otelcol sidecar to the agent pod (scrapes the agent, reads
+    # kubelet stats, remote-writes with an on-disk write-ahead log) and grants nodes/stats.
+    # Without it the metrics store gets no agent data. ci/kind-values.yaml turns it on.
     enabled: false
-    # Pinned by tag and multi-arch index digest (linux/amd64 and linux/arm64 included).
+    # Pinned by tag and multi-arch index digest (linux/amd64 and linux/arm64 included). The
+    # sidecar's configuration is written for this version (templates/agent-otelcol-config.yaml).
     image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
-    # Must stay under /var/lib/kubepulse, the agent pod's only read-write hostPath.
+    # The remote-write write-ahead log. Must stay under /var/lib/kubepulse, the agent pod's only
+    # read-write hostPath.
     queueDir: /var/lib/kubepulse/otel-queue
+    # Not enforced by the pinned collector: its remote-write WAL has no size cap (chart README).
     queueSizeMiB: 256
     resources:
       cpu: 100m
@@ -121,11 +147,14 @@ canary:
     memory: 16Mi
 
 collection:
-  # bundled | existing-prometheus
+  # bundled (VictoriaMetrics and kube-state-metrics in kubepulse-system) | existing-prometheus
   mode: bundled
-  # existing-prometheus: PromQL endpoint (required in that mode; the chart fails to render without it).
+  # The PromQL base URL core queries. existing-prometheus: required (the chart fails to render
+  # without it). bundled: leave "" (the schema enforces it); the chart renders the bundled
+  # VictoriaMetrics URL into core's config.
   prometheusUrl: ""
-  # existing-prometheus: needed for buffered push (replay after outages).
+  # existing-prometheus: remote-write URL for the agents' buffered push (replay after outages).
+  # "" there = otelcol exposes a scrape endpoint instead, without buffering. bundled: leave "".
   remoteWriteUrl: ""
   bundled:
     victoriametrics:
@@ -240,9 +269,13 @@ remediation:
   # none | advise | pull-request (pull-request needs gitops.repo and gitops.tokenSecret)
   mode: advise
   provider:
+    # Any OpenAI-compatible API: a local server (Ollama, LM Studio, vLLM) or a hosted provider
+    # (chart README, AI provider). The chart bundles no model server.
     type: openai-compatible
     baseUrl: http://ollama.kubepulse-system.svc:11434/v1
     model: local-model-name
+    # Name of a Secret you create, with the key apiKey; mounted read-only at
+    # /etc/kubepulse/llm/apiKey in core. "" = no key (local servers).
     apiKeySecret: ""
     temperature: 0.2
     maxTokens: 1500
@@ -299,7 +332,8 @@ audit:
   retentionDays: 90
 
 security:
-  # Restrict core/UI ingress; agent egress to API server + metrics store (rendered from Phase 2).
+  # Core: default-deny ingress and limited egress; VictoriaMetrics and kube-state-metrics: ingress
+  # from their clients only. The host-network agent is outside NetworkPolicy (chart README).
   networkPolicies: true
   # NodeFacts/NodeReport name == node (crds.md, where supported; rendered from Phase 2).
   admissionPolicy: true

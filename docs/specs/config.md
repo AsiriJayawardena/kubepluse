@@ -45,7 +45,7 @@ canary:
 
 collection:
   mode: bundled                   # bundled | existing-prometheus
-  prometheusUrl: ""               # existing-prometheus: PromQL endpoint
+  prometheusUrl: ""               # PromQL base URL core queries. existing-prometheus: required. bundled: the chart renders the VictoriaMetrics Service URL (for example http://<release>-vm:8428). Empty = no metrics store: series endpoints answer 501 and /readyz skips the check
   remoteWriteUrl: ""              # existing-prometheus: needed for buffered push (replay after outages)
   bundled:
     victoriametrics: {retention: 15d, storage: 20Gi, resources: {cpu: 250m, memory: 512Mi}}
@@ -100,21 +100,22 @@ intelligence:
 remediation:
   mode: advise                    # none | advise | pull-request
   provider:
-    type: openai-compatible
+    type: openai-compatible       # the only type: POST {baseUrl}/chat/completions (Ollama, vLLM, LM Studio, hosted endpoints)
     baseUrl: http://ollama.kubepulse-system.svc:11434/v1
     model: local-model-name
-    apiKeySecret: ""
+    apiKeySecret: ""              # Secret the chart mounts as the file /etc/kubepulse/llm/apiKey ("Runtime options"); needed for hosted endpoints, optional for local ones
     temperature: 0.2
     maxTokens: 1500
-    timeoutSeconds: 120
+    seed: null                    # optional integer, sent as `seed` when set (servers that ignore it still answer)
+    timeoutSeconds: 120           # per request; 429 and 5xx are retried at most twice
   grounding:
-    releaseNotes: {enabled: true, source: bundled}   # bundled CHANGELOG index
-    maxContextTokens: 6000
+    releaseNotes: {enabled: true, source: bundled}   # bundled CHANGELOG index (R items: not built yet, data-formats §6)
+    maxContextTokens: 6000        # budget for the pack's item texts, at 4 characters per token
   validation:
-    kubeconform: true
-    dryRun: false                 # opt-in in-cluster server-side dry-run; adds create/patch RBAC on enumerated kinds plus a dry-run-only admission guard (security-privacy skill)
+    kubeconform: true             # in-cluster: reported as skipped until core bundles offline schemas
+    dryRun: false                 # opt-in in-cluster server-side dry-run; adds create/patch RBAC on enumerated kinds plus a dry-run-only admission guard (security-privacy skill). Reported as skipped until the chart ships that RBAC and guard
     # sandbox apply-then-inject runs only in the E3/E4 harness (scenarios/remediate.sh), never in-cluster
-    policy: {engine: none, policies: []}             # none | kyverno | conftest
+    policy: {engine: none, policies: []}             # none | kyverno | conftest (in-cluster: reported as skipped until core runs the engine)
   gitops:
     provider: github              # github | gitlab
     repo: ""
@@ -123,8 +124,8 @@ remediation:
     pathMapping: []               # [{match: {kind, namespace, name_regex}, path: "clusters/prod/{namespace}/{name}.yaml"}]
   redaction:
     enabled: true
-    mask: [ips, hostnames, tokens]                   # + namespaces, labels (optional)
-  limits: {concurrentJobs: 4, perFinding: 1}
+    mask: [ips, hostnames, tokens]                   # + uuids, emails, namespaces, labels (optional); hostnames also masks e-mail addresses
+  limits: {concurrentJobs: 4, perFinding: 1}       # queued or running jobs: 429 over concurrentJobs, 409 over perFinding (api.md)
 
 dashboard:
   enabled: true
@@ -133,7 +134,7 @@ dashboard:
 
 audit:
   enabled: true
-  retentionDays: 90
+  retentionDays: 90               # audit actions, provider calls, and finished remediation jobs
 
 security:
   networkPolicies: true           # restrict core/UI ingress; agent egress to API server + metrics store
@@ -161,6 +162,19 @@ hostPaths:
   kubeadmFlagsEnv: true           # /var/lib/kubelet/kubeadm-flags.env (kubeadm only; false on GKE, EKS, AKS)
   etcDefaultKubelet: true         # /etc/default/kubelet (Debian-family only)
 ```
+
+## Runtime options (`kubepulse serve` flags, not Helm values)
+
+Process options that are not part of the configuration file. The chart sets them in core's container arguments.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--config FILE` | `/etc/kubepulse/config.yaml` | This configuration |
+| `--data-dir DIR` | `/var/lib/kubepulse-core` | The store and snapshots (the PVC) |
+| `--kb DIR` | `/opt/kubepulse/kb` | The bundled KB |
+| `--token-file FILE` | `/etc/kubepulse/auth/token` | Dashboard token for `dashboard.auth.mode: token`. Core refuses to start in that mode without it |
+| `--llm-api-key-file FILE` | `/etc/kubepulse/llm/apiKey` | The provider API key, from the Secret named by `remediation.provider.apiKeySecret`. When that key is set, core refuses to start without the file (unless `remediation.mode` is `none`). Without the file, requests carry no `Authorization` header, which suits local endpoints. Core re-reads the file when it changes, sends the key only to `remediation.provider.baseUrl` (no redirects are followed), and never logs or returns it; `/api/v1/settings` shows only `apiKeySecret` |
+| `--namespace NS` | `$POD_NAMESPACE` | Core's namespace, for the leader Lease |
 
 ## Rules
 
