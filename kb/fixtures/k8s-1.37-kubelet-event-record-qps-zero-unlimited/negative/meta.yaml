@@ -1,6 +1,7 @@
-description: Same node with an explicit non-zero eventRecordQPS (50).
+description: worker-1 has an explicit non-zero eventRecordQPS (50). worker-2 leaves eventRecordQPS out of its kubelet config file, so the default (50) applies.
 current_version: '1.36'
 target_version: '1.37'
 server_version: v1.36.0
 node_versions:
   worker-1: v1.36.0
+  worker-2: v1.36.0

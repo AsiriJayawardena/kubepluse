@@ -37,6 +37,7 @@ from kubepulse.kb.versions import ANY_UPGRADE, VersionError
 from kubepulse.kb.yamlio import YamlError, load_one
 from kubepulse.prechange.addons import ComponentParamsError, ComponentSpec, parse_applicability
 from kubepulse.prechange.flagmatch import FlagParamsError, FlagSpec
+from kubepulse.prechange.nodereq import NodeRequirementParamsError, NodeRequirementSpec
 from kubepulse.prechange.predicates import Predicate, PredicateError
 
 ENTRY_DIRS: Final = ("k8s", "addons", "readiness")
@@ -215,19 +216,17 @@ def _content_problems(entry: KBEntry, rel: str) -> list[Problem]:
             parse_path(str(params["path"]))
         except PathError as exc:
             problems.append(Problem(rel, "params", f"path: {exc}", entry.id))
-    if entry.check_kind == "node_requirement" and "field" in params:
+    if entry.check_kind == "node_requirement" and {"source", "field", "at_risk_when"} <= params.keys():
         try:
-            parse_path(str(params["field"]))
-        except PathError as exc:
-            problems.append(Problem(rel, "params", f"field: {exc}", entry.id))
+            NodeRequirementSpec.from_params(params)
+        except NodeRequirementParamsError as exc:
+            problems.append(Problem(rel, "params", str(exc), entry.id))
     if entry.check_kind == "config_value" and "path" in params:
         try:
             parse_config_path(str(params["path"]))
         except PathError as exc:
             problems.append(Problem(rel, "params", f"path: {exc}", entry.id))
-    if entry.check_kind in ("node_requirement", "config_value") and isinstance(
-        params.get("at_risk_when"), Mapping
-    ):
+    if entry.check_kind == "config_value" and isinstance(params.get("at_risk_when"), Mapping):
         try:
             Predicate.from_params(params["at_risk_when"])
         except PredicateError as exc:

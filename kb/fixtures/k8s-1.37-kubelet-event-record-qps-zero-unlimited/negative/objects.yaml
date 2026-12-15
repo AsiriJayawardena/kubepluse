@@ -10,3 +10,15 @@ status:
   nodeInfo:
     kubeletVersion: v1.36.0
     containerRuntimeVersion: containerd://2.1.4
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: worker-2
+  labels:
+    kubernetes.io/hostname: worker-2
+    kubernetes.io/os: linux
+status:
+  nodeInfo:
+    kubeletVersion: v1.36.0
+    containerRuntimeVersion: containerd://2.1.4

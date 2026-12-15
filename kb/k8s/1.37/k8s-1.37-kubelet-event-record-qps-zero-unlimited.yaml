@@ -15,6 +15,7 @@ check:
     at_risk_when:
       operator: eq
       value: '0'
+    when_absent: 50
 message: The kubelet configuration on {node} sets eventRecordQPS to {value}. Kubernetes {version} treats 0 as unlimited (no event rate limit), which the release note says matches the documentation.
 remediation_hint: Before upgrading, set eventRecordQPS to an explicit non-zero value in the kubelet configuration on every node that sets 0 (the release note gives 50 as an example) if you rely on the previous behavior.
 sources:
@@ -24,11 +25,11 @@ sources:
   quote: 'Fixed `eventRecordQPS` handling in `kubelet` configuration to treat 0 as unlimited (no rate limit), aligning behavior with the documentation. Users relying on the previous default behavior should explicitly set a non-zero value (for example, 50).'
 - url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.36.0/staging/src/k8s.io/kubelet/config/v1beta1/types.go
   kind: source-code
-  retrieved: '2026-12-13'
-  quote: eventRecordQPS is the maximum event creations per second. If 0, there
+  retrieved: '2026-12-15'
+  quote: 'eventRecordQPS is the maximum event creations per second. If 0, there is no limit enforced. The value cannot be a negative number. Default: 50'
 review:
   status: draft
 fixtures:
   positive: fixtures/k8s-1.37-kubelet-event-record-qps-zero-unlimited/positive
   negative: fixtures/k8s-1.37-kubelet-event-record-qps-zero-unlimited/negative
-notes: 'Urgent Upgrade Notes, PR #117119 ("ACTION REQUIRED"). Reads the kubelet configuration from NodeFacts (kubelet.config), as the 1.30 swap entry does. Only an explicit 0 fires; an absent field takes the documented default of 50 (types.go at v1.36.0). The note does not say what the previous behavior of 0 was, only that users relying on the previous default should set a non-zero value, so the message states only the new behavior. Severity medium is a curator inference (unlimited event creation can raise API server load); the note states no failure mode: author to confirm. The numeric value is compared as text (data-formats 3.2), so YAML 0 and "0" both match.'
+notes: 'Urgent Upgrade Notes, PR #117119 ("ACTION REQUIRED"). Reads the kubelet configuration from NodeFacts (kubelet.config), as the 1.30 swap entry does. Only an explicit 0 fires. NodeFacts carry the kubelet config file as written, so a node that leaves eventRecordQPS out takes the documented default of 50 (types.go at v1.36.0, the version the nodes run before this upgrade): when_absent makes that a "not at risk" result, with no missing_facts error. A node whose kubelet.config was not collected (null, or no NodeFacts) still records missing_facts. The note does not say what the previous behavior of 0 was, only that users relying on the previous default should set a non-zero value, so the message states only the new behavior. Severity medium is a curator inference (unlimited event creation can raise API server load); the note states no failure mode: author to confirm. The numeric value is compared as text (data-formats 3.2), so YAML 0 and "0" both match.'

@@ -106,7 +106,7 @@ def _default_masks() -> list[MaskKind]:
 
 
 class LogTemplatesConfig(_Model):
-    enabled: bool = True
+    enabled: bool = False
     paths: list[str] = Field(default_factory=lambda: ["/var/log/pods"])
     max_templates_per_container: int = Field(default=500, ge=1)
     similarity_threshold: float = Field(default=0.5, ge=0, le=1)
@@ -115,7 +115,7 @@ class LogTemplatesConfig(_Model):
 
 
 class OtelcolConfig(_Model):
-    enabled: bool = True
+    enabled: bool = False
     image: str = ""
     queue_dir: str = "/var/lib/kubepulse/otel-queue"
     queue_size_mi_b: int = Field(default=256, ge=1, alias="queueSizeMiB")

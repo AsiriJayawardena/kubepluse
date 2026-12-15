@@ -528,6 +528,192 @@ class TestNodeRequirementFacts:
         assert len(run(entry, [k8s_node("w-1")], [record])["findings"]) == 1
 
 
+def kubelet_facts(node: str, config: Any) -> dict[str, Any]:
+    return facts(node, kubelet={"version": "v1.36.0", "config": config, "flags": []})
+
+
+QPS = "kubelet.config.eventRecordQPS"
+FAIL_V1 = "kubelet.config.failCgroupV1"
+
+
+class TestNodeRequirementWhenAbsent:
+    """`when_absent`: the default for a leaf the kubelet config file leaves out (data-formats §3.2)."""
+
+    @staticmethod
+    def entry(default: Any = 50) -> KBEntry:
+        return requirement(QPS, "eq", "0", source="node_facts", when_absent=default)
+
+    def test_absent_leaf_takes_the_default_and_is_not_at_risk(self) -> None:
+        doc = run(self.entry(50), [k8s_node("w-1")], [kubelet_facts("w-1", {"cgroupDriver": "systemd"})])
+        assert doc["findings"] == []
+        assert doc["errors"] == []
+
+    def test_default_that_satisfies_the_predicate_fires_and_says_so(self) -> None:
+        doc = run(self.entry(0), [k8s_node("w-1")], [kubelet_facts("w-1", {"cgroupDriver": "systemd"})])
+        [f] = doc["findings"]
+        assert f["evidence"]["default_used"] is True
+        assert f["evidence"]["value"] == "0"
+        assert "default" in f["evidence"]["detail"]
+        assert doc["errors"] == []
+
+    def test_explicit_value_wins_over_the_default(self) -> None:
+        records = [kubelet_facts("a", {"eventRecordQPS": 0}), kubelet_facts("b", {"eventRecordQPS": 5})]
+        doc = run(self.entry(50), [k8s_node("a"), k8s_node("b")], records)
+        [f] = doc["findings"]
+        assert f["object"]["name"] == "a"
+        assert "default_used" not in f["evidence"]
+
+    def test_null_leaf_counts_as_absent(self) -> None:
+        doc = run(self.entry(0), [k8s_node("w-1")], [kubelet_facts("w-1", {"eventRecordQPS": None})])
+        assert doc["findings"][0]["evidence"]["default_used"] is True
+
+    def test_empty_config_is_a_present_parent(self) -> None:
+        doc = run(self.entry(50), [k8s_node("w-1")], [kubelet_facts("w-1", {})])
+        assert doc["findings"] == []
+        assert doc["errors"] == []
+
+    def test_boolean_default_renders_like_a_value(self) -> None:
+        entry = requirement(FAIL_V1, "eq", "true", source="node_facts", when_absent=True)
+        doc = run(entry, [k8s_node("w-1")], [kubelet_facts("w-1", {"cgroupDriver": "systemd"})])
+        assert len(doc["findings"]) == 1
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            kubelet_facts("w-1", None),  # readKubeletConfig false: config not collected
+            facts("w-1", kubelet=None),
+            facts("w-1", kubelet={"version": "v1.36.0", "flags": []}),  # no config key at all
+        ],
+    )
+    def test_null_or_missing_parent_is_still_missing_facts(self, record: dict[str, Any]) -> None:
+        doc = run(self.entry(0), [k8s_node("w-1")], [record])
+        assert doc["findings"] == []
+        [error] = errors_of(doc)
+        assert (error["object"]["name"], error["field"]) == ("w-1", QPS)
+
+    def test_node_without_a_record_is_still_missing_facts(self) -> None:
+        doc = run(self.entry(0), [k8s_node("w-1")])
+        assert doc["findings"] == []
+        assert len(errors_of(doc)) == 1
+
+    def test_without_when_absent_an_absent_leaf_is_missing_facts(self) -> None:
+        entry = requirement(QPS, "eq", "0", source="node_facts")
+        doc = run(entry, [k8s_node("w-1")], [kubelet_facts("w-1", {"cgroupDriver": "systemd"})])
+        assert doc["findings"] == []
+        assert len(errors_of(doc)) == 1
+
+
+class TestNodeRequirementUnless:
+    """`unless`: a second fact on the same node that exempts it (data-formats §3.2)."""
+
+    @staticmethod
+    def entry(**unless: Any) -> KBEntry:
+        spec: dict[str, Any] = {"field": FAIL_V1, "operator": "eq", "value": "false", **unless}
+        return requirement("cgroup.version", "eq", "v1", source="node_facts", unless=spec)
+
+    @staticmethod
+    def v1(node: str, config: Any) -> dict[str, Any]:
+        return {**kubelet_facts(node, config), "cgroup": {"version": "v1"}}
+
+    def test_holds_exempts_the_node_and_is_recorded_in_coverage(self) -> None:
+        doc = run(self.entry(), [k8s_node("w-1")], [self.v1("w-1", {"failCgroupV1": False})])
+        assert doc["findings"] == []
+        assert doc["errors"] == []
+        [item] = doc["coverage"]["not_evaluated"]
+        assert item["object"]["name"] == "w-1"
+        assert item["field"] == FAIL_V1
+        assert item["reason"] == f"exempt: {FAIL_V1} eq false"
+
+    def test_does_not_hold_keeps_the_finding_with_evidence(self) -> None:
+        doc = run(self.entry(), [k8s_node("w-1")], [self.v1("w-1", {"failCgroupV1": True})])
+        [f] = doc["findings"]
+        assert f["evidence"]["unless"] == {
+            "field": FAIL_V1,
+            "operator": "eq",
+            "expected": ["false"],
+            "value": "true",
+            "held": False,
+        }
+        assert doc["errors"] == []
+        assert doc["coverage"]["not_evaluated"] == []
+
+    def test_only_nodes_the_predicate_matches_are_looked_at(self) -> None:
+        records = [{**self.v1("v2", {}), "cgroup": {"version": "v2"}}, self.v1("v1", {})]
+        doc = run(self.entry(), [k8s_node("v1"), k8s_node("v2")], records)
+        assert [f["object"]["name"] for f in doc["findings"]] == ["v1"]
+        assert [e["error"] for e in doc["errors"]] == ["missing_facts"]  # only the at-risk node is checked
+
+    def test_absent_field_without_a_default_stays_at_risk_and_is_an_error(self) -> None:
+        doc = run(self.entry(), [k8s_node("w-1")], [self.v1("w-1", {"cgroupDriver": "systemd"})])
+        [f] = doc["findings"]
+        assert f["evidence"]["unless"]["held"] is None
+        [error] = errors_of(doc)
+        assert (error["object"]["name"], error["field"]) == ("w-1", FAIL_V1)
+        assert doc["coverage"]["not_evaluated"] == []
+
+    def test_absent_field_with_a_default_uses_it(self) -> None:
+        doc = run(
+            self.entry(when_absent=True), [k8s_node("w-1")], [self.v1("w-1", {"cgroupDriver": "systemd"})]
+        )
+        [f] = doc["findings"]
+        assert f["evidence"]["unless"]["held"] is False
+        assert f["evidence"]["unless"]["value"] == "true"
+        assert f["evidence"]["unless"]["default_used"] is True
+        assert doc["errors"] == []
+
+    def test_default_that_satisfies_unless_exempts_and_says_so(self) -> None:
+        doc = run(
+            self.entry(when_absent=False), [k8s_node("w-1")], [self.v1("w-1", {"cgroupDriver": "systemd"})]
+        )
+        assert doc["findings"] == []
+        [item] = doc["coverage"]["not_evaluated"]
+        assert item["reason"] == f"exempt: {FAIL_V1} eq false (default used)"
+
+    @pytest.mark.parametrize("config", [None, "missing-key"])
+    def test_null_or_missing_parent_stays_at_risk_even_with_a_default(self, config: Any) -> None:
+        record = self.v1("w-1", config)
+        if config == "missing-key":
+            record["kubelet"] = {"version": "v1.36.0", "flags": []}
+        doc = run(self.entry(when_absent=False), [k8s_node("w-1")], [record])
+        assert len(doc["findings"]) == 1
+        assert doc["findings"][0]["evidence"]["unless"]["held"] is None
+        [error] = errors_of(doc)
+        assert error["field"] == FAIL_V1
+        assert doc["coverage"]["not_evaluated"] == []
+
+    def test_non_scalar_unless_value_is_unparsed_and_stays_at_risk(self) -> None:
+        doc = run(self.entry(), [k8s_node("w-1")], [self.v1("w-1", {"failCgroupV1": {"a": 1}})])
+        assert len(doc["findings"]) == 1
+        [error] = errors_of(doc, "unparsed_value")
+        assert error["field"] == FAIL_V1
+
+    def test_works_on_node_status(self) -> None:
+        node = node_with_runtime("w-1", "docker://20.10.21")
+        node["metadata"]["labels"] = {"example.com/opt-out": "yes"}
+        entry = requirement(
+            STATUS_FIELD,
+            "regex",
+            "^docker://",
+            unless={"field": 'metadata.labels["example.com/opt-out"]', "operator": "eq", "value": "yes"},
+        )
+        doc = run(entry, [node])
+        assert doc["findings"] == []
+        assert [i["reason"] for i in doc["coverage"]["not_evaluated"]] == [
+            'exempt: metadata.labels["example.com/opt-out"] eq yes'
+        ]
+
+    def test_node_status_unless_absent_stays_at_risk_with_an_error(self) -> None:
+        entry = requirement(
+            STATUS_FIELD,
+            "regex",
+            "^docker://",
+            unless={"field": "metadata.annotations.opt-out", "operator": "eq", "value": "yes"},
+        )
+        doc = run(entry, [node_with_runtime("w-1", "docker://20.10.21")])
+        assert len(doc["findings"]) == 1
+        assert [e["error"] for e in doc["errors"]] == ["missing_facts"]
+
+
 # ======================================================================= config_value
 
 
@@ -917,6 +1103,56 @@ class TestKbParamValidation:
                 },
                 "one value",
             ),
+            (
+                "node_requirement",
+                {
+                    "source": "node_status",
+                    "field": "status.x",
+                    "at_risk_when": {"operator": "eq", "value": "x"},
+                    "when_absent": "x",
+                },
+                "when_absent",
+            ),
+            (
+                "node_requirement",
+                {
+                    "source": "node_facts",
+                    "field": "kernel_modules[]",
+                    "at_risk_when": {"operator": "eq", "value": "x"},
+                    "when_absent": "x",
+                },
+                "when_absent",
+            ),
+            (
+                "node_requirement",
+                {
+                    "source": "node_facts",
+                    "field": "a.b",
+                    "at_risk_when": {"operator": "eq", "value": "x"},
+                    "unless": {"field": "c[]", "operator": "eq", "value": "x"},
+                },
+                "unless.field",
+            ),
+            (
+                "node_requirement",
+                {
+                    "source": "node_facts",
+                    "field": "a.b",
+                    "at_risk_when": {"operator": "eq", "value": "x"},
+                    "unless": {"field": "c..d", "operator": "eq", "value": "x"},
+                },
+                "unless.field",
+            ),
+            (
+                "node_requirement",
+                {
+                    "source": "node_facts",
+                    "field": "a.b",
+                    "at_risk_when": {"operator": "eq", "value": "x"},
+                    "unless": {"field": "c.d", "operator": "regex", "value": "("},
+                },
+                "unless:",
+            ),
         ],
     )
     def test_bad_params_are_kb_problems(
@@ -933,3 +1169,13 @@ class TestKbParamValidation:
             "at_risk_when": {"operator": "in", "value": ["a", "b"]},
         }
         assert self.problems(tmp_path, "config_value", params) == []
+
+    def test_good_default_and_exemption_have_no_problems(self, tmp_path: Path) -> None:
+        params = {
+            "source": "node_facts",
+            "field": "cgroup.version",
+            "at_risk_when": {"operator": "eq", "value": "v1"},
+            "when_absent": "v1",
+            "unless": {"field": FAIL_V1, "operator": "eq", "value": "false", "when_absent": True},
+        }
+        assert self.problems(tmp_path, "node_requirement", params) == []

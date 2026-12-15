@@ -5,3 +5,7 @@
   cgroup:
     fs_type: tmpfs
     version: v1
+  kubelet:
+    version: v1.34.0
+    config:
+      cgroupDriver: systemd

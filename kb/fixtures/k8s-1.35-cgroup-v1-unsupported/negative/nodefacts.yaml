@@ -5,3 +5,15 @@
   cgroup:
     fs_type: cgroup2fs
     version: v2
+- format: kubepulse-nodefacts/v1
+  node: worker-2
+  source: fixture
+  collected_at: '2026-12-13T00:00:00Z'
+  cgroup:
+    fs_type: tmpfs
+    version: v1
+  kubelet:
+    version: v1.34.0
+    config:
+      cgroupDriver: systemd
+      failCgroupV1: false

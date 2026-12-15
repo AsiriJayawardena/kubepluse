@@ -1,13 +1,21 @@
 """`node_requirement`: a node's status field or node fact satisfies `at_risk_when` (data-formats §3.2).
 
 Params: `source` (`node_status` or `node_facts`), `field`, `parse` (`raw`, `runtime_version`, `semver`,
-`kernel`) and the predicate `at_risk_when{operator, value, runtime?}` (`kubepulse.prechange.predicates`).
+`kernel`), the predicate `at_risk_when{operator, value, runtime?}` (`kubepulse.prechange.predicates`),
+and the optional `when_absent` and `unless` (`kubepulse.prechange.nodereq`).
 
 - `node_status`: `field` is a dot path from the Node object (`status.nodeInfo.containerRuntimeVersion`).
   An absent or null value is no finding and no error.
 - `node_facts`: `field` is a dot path into the NodeFacts record (`kubelet.version`, `cgroup.version`,
   `runtime.version`, `kernel_modules[]`). A node with no record, or with an absent or null value,
   records a `missing_facts` error: facts that were not collected are never read as "fine".
+- `when_absent` (node facts only): the value used when the leaf is absent or null but its parent is
+  present, because `kubelet.config` is the kubelet config file as written and leaves defaults out. An
+  absent or null parent is still `missing_facts`. The finding's evidence says the default was used.
+- `unless`: a second predicate on the same node, evaluated only where `at_risk_when` holds. When it
+  holds, the node is not at risk and is listed in `coverage.not_evaluated` (reason `exempt: ...`). When
+  its value cannot be read (absent with no default, missing parent or record, a non-scalar) the node
+  stays at risk and the gap is an error: a missing exemption is never read as "exempt".
 - `[]` in `field` iterates a list; the node fires when any item satisfies the predicate.
 
 `parse`:
@@ -33,11 +41,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from kubepulse.graph.model import GraphError
-from kubepulse.graph.paths import PathError, Segment, parse_path, resolve
+from kubepulse.graph.paths import Segment, Slot, resolve
 from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.checks.nodes import NodeSubject, missing_facts, node_subjects
 from kubepulse.prechange.context import AnalysisContext
-from kubepulse.prechange.findings import CheckResult, Finding
+from kubepulse.prechange.findings import CheckResult, Finding, NotEvaluated
+from kubepulse.prechange.nodereq import Exemption, NodeRequirementParamsError, NodeRequirementSpec
 from kubepulse.prechange.predicates import Evaluation, Predicate, render_value
 from kubepulse.prechange.semver import parse_kernel_release, try_parse_version
 from kubepulse.snapshot.nodefacts import parse_runtime_version
@@ -92,43 +101,97 @@ def _evaluate(
     return pred.evaluate_text(text), {}
 
 
-def _subject_targets(
-    source: str, subject: NodeSubject, segments: tuple[Segment, ...]
-) -> tuple[list[Any], str | None] | None:
-    """The values at `field` for one node, plus the runtime-name hint; None when there is nothing to read."""
+def _root(source: str, subject: NodeSubject) -> Mapping[str, Any] | None:
+    """The document `field` is read from: the Node object or the NodeFacts record; None when absent."""
     if source == "node_status":
-        if subject.obj is None:
-            return None
-        return [slot.value if slot.present else None for slot in resolve(subject.obj, segments)], None
-    if subject.facts is None:
-        return None
-    record = subject.facts.to_dict()
-    return [slot.value if slot.present else None for slot in resolve(record, segments)], _runtime_name_hint(
-        record, segments
-    )
+        return subject.obj
+    return subject.facts.to_dict() if subject.facts is not None else None
+
+
+def _read(
+    root: Mapping[str, Any],
+    segments: tuple[Segment, ...],
+    has_default: bool,
+    default: Any,
+) -> list[tuple[Any, bool]]:
+    """`(value, defaulted)` for each location at `segments`; None for absent or null.
+
+    With a default, a leaf that is absent or null under a present parent takes it (`defaulted`). An
+    absent or null parent stays None, so the caller reports `missing_facts`.
+    """
+    if not has_default:
+        return [(slot.value if slot.present else None, False) for slot in resolve(root, segments)]
+    parents = resolve(root, segments[:-1]) if len(segments) > 1 else [Slot("", True, root)]
+    key = segments[-1][1]
+    out: list[tuple[Any, bool]] = []
+    for parent in parents:
+        if not parent.present:
+            out.append((None, False))
+        elif isinstance(parent.value, Mapping):
+            child = parent.value.get(key)
+            out.append((default, True) if child is None else (child, False))
+    return out
+
+
+def _detail(field: str, rendered: str | None, pred: Predicate, defaulted: bool) -> str:
+    rule = f"({pred.operator} {', '.join(pred.values)})"
+    if defaulted:
+        return f"{field} is absent; the default {rendered} applies {rule}"
+    return f"{field} is {rendered} {rule}"
+
+
+def _exemption(
+    ex: Exemption, source: str, subject: NodeSubject, result: CheckResult
+) -> tuple[bool | None, dict[str, Any]]:
+    """Evaluate `unless` for one at-risk node: (held, evidence). `held` is None when it cannot be read."""
+    evidence: dict[str, Any] = {
+        "field": ex.field,
+        "operator": ex.predicate.operator,
+        "expected": list(ex.predicate.values),
+        "value": None,
+        "held": None,
+    }
+    root = _root(source, subject)
+    if root is None:
+        result.errors.append(missing_facts(subject, ex.field, "no NodeFacts record"))
+        return None, evidence
+    reads = _read(root, ex.segments, ex.has_default, ex.default)
+    value, defaulted = reads[0] if reads else (None, False)
+    if value is None:
+        result.errors.append(missing_facts(subject, ex.field, f"{ex.field} is null or absent"))
+        return None, evidence
+    evaluation = ex.predicate.evaluate(value)
+    evidence["value"] = evaluation.rendered
+    if defaulted:
+        evidence["default_used"] = True
+    if evaluation.status == "unparsed":
+        result.errors.append(
+            GraphError(subject.ref, "unparsed_value", f"{ex.field}: {evaluation.detail}", ex.field)
+        )
+        return None, evidence
+    held = evaluation.matched
+    evidence["held"] = held
+    return held, evidence
 
 
 def check_node_requirement(entry: KBEntry, ctx: AnalysisContext) -> CheckResult:
     result = CheckResult()
-    params = entry.params
-    source, field = str(params["source"]), str(params["field"])
-    parse = str(params.get("parse") or "raw")
     try:
-        segments = parse_path(field)
-        pred = Predicate.from_params(params["at_risk_when"])
-    except (PathError, ValueError):
+        spec = NodeRequirementSpec.from_params(entry.params)
+    except NodeRequirementParamsError:
         return result  # rejected by KB validation; never reached for a loaded entry
+    source, field, pred = spec.source, spec.field, spec.predicate
     for subject in node_subjects(ctx):
-        read = _subject_targets(source, subject, segments)
-        if read is None:
+        root = _root(source, subject)
+        if root is None:
             if source == "node_facts":
                 result.errors.append(missing_facts(subject, field, "no NodeFacts record"))
             continue
-        targets, name_hint = read
-        matched: list[tuple[Evaluation, dict[str, Any]]] = []
+        name_hint = _runtime_name_hint(root, spec.segments) if source == "node_facts" else None
+        matched: list[tuple[Evaluation, dict[str, Any], bool]] = []
         seen_value = False
-        for target in targets:
-            evaluation, parsed = _evaluate(pred, parse, target, name_hint)
+        for target, defaulted in _read(root, spec.segments, spec.has_default, spec.default):
+            evaluation, parsed = _evaluate(pred, spec.parse, target, name_hint)
             if evaluation.status == "missing":
                 continue
             seen_value = True
@@ -137,12 +200,12 @@ def check_node_requirement(entry: KBEntry, ctx: AnalysisContext) -> CheckResult:
                     GraphError(subject.ref, "unparsed_value", f"{field}: {evaluation.detail}", field)
                 )
             elif evaluation.matched:
-                matched.append((evaluation, parsed))
+                matched.append((evaluation, parsed, defaulted))
         if not seen_value and source == "node_facts":
             result.errors.append(missing_facts(subject, field, f"{field} is null or absent"))
         if not matched:
             continue
-        evaluation, parsed = matched[0]
+        evaluation, parsed, defaulted = matched[0]
         evidence: dict[str, Any] = {
             "source": source,
             "field": field,
@@ -151,8 +214,22 @@ def check_node_requirement(entry: KBEntry, ctx: AnalysisContext) -> CheckResult:
             "expected": list(pred.values),
             "node": subject.name,
             **parsed,
-            "detail": f"{field} is {evaluation.rendered} ({pred.operator} {', '.join(pred.values)})",
+            "detail": _detail(field, evaluation.rendered, pred, defaulted),
         }
+        if defaulted:
+            evidence["default_used"] = True
+        if spec.unless is not None:
+            held, unless_evidence = _exemption(spec.unless, source, subject, result)
+            if held:
+                reason = (
+                    f"exempt: {spec.unless.field} {spec.unless.predicate.operator} "
+                    f"{', '.join(spec.unless.predicate.values)}"
+                )
+                if unless_evidence.get("default_used"):
+                    reason += " (default used)"
+                result.not_evaluated.append(NotEvaluated(subject.ref, spec.unless.field, reason))
+                continue
+            evidence["unless"] = unless_evidence
         result.findings.append(
             Finding(
                 entry=entry,

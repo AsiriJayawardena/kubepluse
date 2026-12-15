@@ -147,7 +147,7 @@ A fixture needs `meta.yaml` and `expect.yaml`. Each of `objects.yaml`, `nodefact
 | `field_removed` | Objects of `kinds` set a field at `path` that the target version removes or ignores | `kinds[]`, `path` (dot path; `[]` for lists), `path_mode?: object \| pod_spec`, `replacement?` |
 | `default_changed` | Objects rely on a default that changes: the field at `path` is absent, or equals `value` | `kinds[]`, `path`, `path_mode?: object \| pod_spec`, `fires_when: absent \| equals`, `value?` |
 | `flag_removed` | A component runs with a flag the target version removes, or with a flag value it removes. Uses node facts (static pods, kubelet flags) or the kube-proxy DaemonSet | `component`, `flag` or `flags[]`, `value_regex?` |
-| `node_requirement` | A node's status field or node fact satisfies `at_risk_when` | `source: node_status \| node_facts`, `field`, `parse?: raw \| runtime_version \| semver`, `at_risk_when{operator, value, runtime?}` |
+| `node_requirement` | A node's status field or node fact satisfies `at_risk_when`, unless a second fact on the same node exempts it | `source: node_status \| node_facts`, `field`, `parse?: raw \| runtime_version \| semver \| kernel`, `at_risk_when{operator, value, runtime?}`, `when_absent?` (scalar; `node_facts` only), `unless?{field, operator, value, when_absent?}` |
 | `config_value` | A field in a config object satisfies `at_risk_when` | `object{kind, name, namespace?, apiVersion?}`, `path` (`data.<key>\|yaml.<path>` parses embedded YAML), `at_risk_when` |
 | `component_version` | An add-on version (from a workload image) is outside the supported range for the target Kubernetes minor | `component`, `detect{kind, namespace?, name? or name_regex?, container, image_regex}` (named group `version`), `supported[{k8s, versions}]` (semver range) |
 | `pdb_blocks_drain` | A PDB allows zero disruptions for pods running on nodes that the upgrade will drain | `ignore_namespaces?` |
@@ -179,12 +179,25 @@ One entry with `kinds: [Pod, Deployment, CronJob, …]` and `path: securityConte
 - **Semver.** The `semver_*` operators parse both sides as versions: an optional leading `v`, one to three numeric components (missing ones are 0, so `1.7` is `1.7.0` and the kernel `6.8.0-45-generic` parses), then an optional pre-release and build suffix. Build metadata does not affect ordering.
 - **Unparsed targets.** A target that cannot be compared never satisfies the predicate and records an `errors[]` entry `unparsed_value`. Examples: a semver target that does not parse, a list or map where a scalar is expected, or embedded YAML that does not parse.
 - **Missing values.** A target that is absent or `null` never satisfies a predicate:
-  - for `node_requirement` on node facts, it records `missing_facts` (a `null` parent such as `kubelet.config: null` counts as missing)
+  - for `node_requirement` on node facts, it records `missing_facts` (a `null` parent such as `kubelet.config: null` counts as missing), unless the entry sets `when_absent` and the parent is present (below)
   - for `node_requirement` on node status, and for `config_value`, an absent path is no finding and no error
 
 With `parse: kernel`, a kernel release is reduced to its leading numeric version `^v?\d+(\.\d+){0,2}` before comparison. Everything after it, the distro suffix, is dropped, so `5.10.0-21-amd64`, `5.15.133+`, `5.10.205-195.807.amzn2.x86_64`, `4.18.0-553.el8_10.x86_64` and `6.8.0-45-generic` become `5.10.0`, `5.15.133`, `5.10.205`, `4.18.0` and `6.8.0`. Use it for every kernel threshold: plain `semver` reads the distro suffix as a pre-release, so `5.10.0-21-amd64` would sort below `5.10.0`. A kernel string with no leading numeric version records `unparsed_value`.
 
 With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containerd, version: 1.7.24}`, and `runtime` filters by name, case-insensitively. A bare version, such as NodeFacts `runtime.version`, takes the runtime name from its sibling `name` field. Without `runtime`, any runtime matches.
+
+**`node_requirement`: defaults and exemptions.** NodeFacts `kubelet.config` is the kubelet configuration file as written, so a setting left at its default is absent from it. Two optional params handle that:
+
+- **`when_absent`** (a string, number or boolean) is the value used when the leaf at `field` is absent or `null` but its parent is present.
+  - Example: `kubelet.config` exists but has no `eventRecordQPS`, so `when_absent: 50` makes the predicate see `50`. It is rendered like any other value (§3.2 typing).
+  - A parent that is absent or `null` (`kubelet.config: null` when `readKubeletConfig` is false, a NodeFacts record without `kubelet`, or no record at all) still records `missing_facts`: a configuration that was not collected is never read as "default".
+  - An empty parent (`config: {}`) is present.
+  - It is valid only with `source: node_facts` and a `field` whose last segment is a key, not `[]`. With `node_status` it is a KB problem: an absent status path already means "no finding", and a Node's status is not a configuration file with defaults.
+  - The value must be the documented default of the **current** version's component (the one the node runs now), with a source quote. A finding that used it carries `evidence.default_used: true`, and its `detail` says the value is the default.
+- **`unless{field, operator, value, when_absent?}`** is a second predicate on the same node, with the same `source`, typed like `at_risk_when` (same operators and typing rules, no `runtime`, `parse` is always `raw`). `field` must be a single-valued path (no `[]`). It is evaluated only for a node on which `at_risk_when` holds:
+  - **Holds:** the node is not at risk. No finding; a `coverage.not_evaluated` entry names the node with `field` = the `unless` field and a `reason` of `exempt: <field> <operator> <value>`, plus ` (default used)` when `when_absent` supplied the value.
+  - **Does not hold:** the finding is emitted, and `evidence.unless` records `{field, operator, expected, value, held: false}`, with `default_used: true` when `when_absent` supplied the value.
+  - **Unknown (conservative rule):** when the `unless` field is absent or `null` with no `when_absent`, or its parent is absent or `null`, or the node has no NodeFacts record, the node stays at risk: the finding is emitted with `evidence.unless.held: null`, and a `missing_facts` error is recorded for the `unless` field. A missing exemption is never read as "exempt". A non-scalar value is `unparsed_value`, with the same effect.
 
 `config_value` object matching: without `namespace`, the kind and name match in every namespace; `apiVersion`, when given, must match exactly. A path without `|` is a plain dot path, so a key with dots is written `data["config.conf"]`. `<path>|yaml.<path>` works on any string field, not only `data.<key>`; multi-document embedded YAML counts as unparsed.
 
@@ -343,6 +356,12 @@ If the primary sources do not support these as named, the KB sweep records why, 
         "operator": {"enum": ["eq", "ne", "in", "not_in", "semver_lt", "semver_lte", "semver_gt", "semver_gte", "regex"]},
         "value": {"type": ["string", "array"]},
         "runtime": {"type": "string"}}},
+    "exemption": {"type": "object", "additionalProperties": false, "required": ["field", "operator", "value"],
+      "properties": {
+        "field": {"type": "string", "minLength": 1},
+        "operator": {"enum": ["eq", "ne", "in", "not_in", "semver_lt", "semver_lte", "semver_gt", "semver_gte", "regex"]},
+        "value": {"type": ["string", "array"]},
+        "when_absent": {"type": ["string", "number", "boolean"]}}},
     "kinds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
     "detect": {"type": "object", "additionalProperties": false, "required": ["kind"],
       "properties": {"kind": {"enum": ["Deployment", "DaemonSet", "StatefulSet"]}, "namespace": {"type": "string"}, "name": {"type": "string"}, "name_regex": {"type": "string"}, "container": {"type": "string"}, "image_regex": {"type": "string"}},
@@ -374,7 +393,8 @@ If the primary sources do not support these as named, the KB sweep records why, 
             "flags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^--"}},
             "value_regex": {"type": "string", "minLength": 1}}}}}},
         {"if": {"properties": {"kind": {"const": "node_requirement"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["source", "field", "at_risk_when"],
-          "properties": {"source": {"enum": ["node_status", "node_facts"]}, "field": {"type": "string"}, "parse": {"enum": ["raw", "runtime_version", "semver", "kernel"]}, "at_risk_when": {"$ref": "#/$defs/predicate"}}}}}},
+          "properties": {"source": {"enum": ["node_status", "node_facts"]}, "field": {"type": "string"}, "parse": {"enum": ["raw", "runtime_version", "semver", "kernel"]}, "at_risk_when": {"$ref": "#/$defs/predicate"},
+            "when_absent": {"type": ["string", "number", "boolean"]}, "unless": {"$ref": "#/$defs/exemption"}}}}}},
         {"if": {"properties": {"kind": {"const": "config_value"}}}, "then": {"properties": {"params": {"type": "object", "additionalProperties": false, "required": ["object", "path", "at_risk_when"],
           "properties": {"object": {"type": "object", "additionalProperties": false, "required": ["kind", "name"],
             "properties": {"apiVersion": {"type": "string"}, "kind": {"type": "string"}, "namespace": {"type": "string"}, "name": {"type": "string"}}},
@@ -427,7 +447,7 @@ findings:                      # [] for negative fixtures
 - `id` is the first 16 hex characters of sha256(kb_id + object key + field), so it is stable across runs.
 - `findings.json` wraps findings as `{format: "kubepulse-finding/v1", generated_at, snapshot: {id, source, server_version, collected_at}, current_version, target_version, kb_version, findings[], errors[], skipped_kinds, coverage}`.
   - `skipped_kinds`: `{check kind: [kb ids]}` for applicable entries whose kind the analyzer does not evaluate yet. Never silent.
-  - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[], not_evaluated[], not_applicable[]}`. `not_applicable` lists entries that the version trigger selected but an `applies.when_detected`/`unless_detected` condition excluded (§3.2). They are not counted in `applicable_entries`. Always present, possibly empty. `not_evaluated` lists `{kb_id, object, field, reason}` for objects an applicable check saw but could not judge. Examples: a webhook reached by `clientConfig.url`, a webhook Service missing from the snapshot or without a selector. Always present, possibly empty.
+  - `coverage`: `{applicable_entries, evaluated_entries, fired_entries, manual_entries, skipped_entries, fired[], manual[], not_evaluated[], not_applicable[]}`. `not_applicable` lists entries that the version trigger selected but an `applies.when_detected`/`unless_detected` condition excluded (§3.2). They are not counted in `applicable_entries`. Always present, possibly empty. `not_evaluated` lists `{kb_id, object, field, reason}` for objects an applicable check saw but did not report: ones it could not judge, and nodes exempted by a `node_requirement` `unless` (reason `exempt: ...`, §3.2). Examples: a webhook reached by `clientConfig.url`, a webhook Service missing from the snapshot or without a selector. Always present, possibly empty.
   - `skipped_kinds` stays as a guard. Since slice 2 every check kind is implemented, so it is empty for any valid KB. The KB fixture runner fails, rather than skips, a fixture whose kind has no evaluator.
   - `generated_at` honours `SOURCE_DATE_EPOCH`, for reproducible output.
 - `kb_version` is the content of `kb/VERSION`, written when `kb-vN` is tagged. Without that file it is `unversioned+<first 12 hex of sha256 over the entry files>`.
