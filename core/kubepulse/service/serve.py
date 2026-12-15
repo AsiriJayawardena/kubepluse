@@ -30,6 +30,7 @@ from kubepulse.service.defaults import (
     DEFAULT_DATA_DIR,
     DEFAULT_KB_DIR,
     DEFAULT_TOKEN_FILE,
+    DEFAULT_UI_DIR,
     METRICS_PORT,
 )
 from kubepulse.service.kube import KubeClient, RestKubeClient, in_cluster
@@ -56,6 +57,7 @@ class ServeArgs:
     kb_dir: Path = DEFAULT_KB_DIR
     kb_schema: Path | None = None
     token_file: Path | None = None
+    ui_dir: Path | None = DEFAULT_UI_DIR
     host: str | None = None
     port: int = API_PORT
     metrics_port: int = METRICS_PORT
@@ -138,7 +140,7 @@ def serve(args: ServeArgs) -> int:
     core, auth, pod = build(args)
     host = args.host or (ALL_INTERFACES if pod else "127.0.0.1")
     metrics_server, metrics_thread = start_http_server(args.metrics_port, addr=host)
-    app = create_app(core, auth)
+    app = create_app(core, auth, ui_dir=args.ui_dir)
     config = uvicorn.Config(
         app,
         host=host,

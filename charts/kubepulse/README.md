@@ -267,6 +267,8 @@ and the agent is not constrained. Turn the policy off with `security.networkPoli
 
 ## Platform limits
 
+**Operating system and architecture.** The core Deployment and the agent and canary DaemonSets set `nodeSelector: {kubernetes.io/os: linux}` (a fixed value; the chart has no nodeSelector value), so they never land on Windows nodes, and `hack/chart_checks.py` asserts it. The core, agent and canary images are **linux/amd64 only** for now. On arm64 nodes (Graviton, Ampere, Apple-silicon kind) the pods fail with `exec format error`; multi-arch builds are still to do. The chart does not set a `kubernetes.io/arch` selector, so on a mixed-architecture cluster the pods can still be scheduled onto arm64 nodes and fail there.
+
 | Platform | Values and limits |
 |---|---|
 | kind | `ci/kind-values.yaml`: small resources, SQLite, bundled metrics, one core replica. Every testbed profile |

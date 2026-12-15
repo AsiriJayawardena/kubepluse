@@ -286,6 +286,10 @@ def check_workloads(paths: list[str]) -> list[str]:
             who = f"{Path(path).name}: {ident(doc)}"
             spec = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
             volumes = {v["name"]: v for v in spec.get("volumes") or []}
+            if doc.get("kind") in {"Deployment", "DaemonSet", "StatefulSet"} and (
+                spec.get("nodeSelector") or {}
+            ).get("kubernetes.io/os") != "linux":
+                problems.append(f"{who}: nodeSelector kubernetes.io/os: linux is missing (images are linux-only)")
             for name, vol in volumes.items():
                 host = (vol.get("hostPath") or {}).get("path")
                 if host is None:

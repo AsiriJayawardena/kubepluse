@@ -19,7 +19,7 @@ Requires Node 22.13 or newer (tested on 24.12) and pnpm 9.10.0 (`corepack enable
 | Lint (ESLint) | `pnpm lint` |
 | Unit tests (Vitest, React Testing Library) | `pnpm test` |
 | Type check, production build, `dist/` checks | `pnpm build` |
-| Regenerate API types | `pnpm gen:api` (needs core on :8080, see below) |
+| Regenerate API types | `pnpm gen:api` (offline, through `kubepulse openapi`; needs `uv`, see below) |
 
 `make test-ui` runs `pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build`.
 
@@ -27,7 +27,7 @@ Requires Node 22.13 or newer (tested on 24.12) and pnpm 9.10.0 (`corepack enable
 
 ## API types
 
-`pnpm gen:api` runs `openapi-typescript` on `http://localhost:8080/api/openapi.json` and writes `src/api/schema.d.ts`. Never hand-write API types: regenerate them whenever the API changes, and commit the generated file so builds don't need a running core. Phase 0 has no API yet, so the file does not exist. The typed fetch client and the TanStack Query hooks land with it (Phases 2 and 4).
+`pnpm gen:api` needs no running core or cluster. It runs `cd ../core && uv run kubepulse openapi --out ../ui/node_modules/.openapi.json` (core's OpenAPI document, built offline with stub dependencies, sorted keys) and then `openapi-typescript` on that file. It writes `src/api/schema.d.ts`. Never hand-write API types: regenerate them whenever the API changes, and commit the generated file so builds don't need a running core. Phase 0 has no API yet, so the file does not exist. The typed fetch client and the TanStack Query hooks land with it (Phases 2 and 4).
 
 ## Layout
 

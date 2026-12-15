@@ -51,6 +51,9 @@ spec:
       tolerations:
         - operator: Exists
       {{- end }}
+      # The images are linux/amd64 only for now (README, Platform notes).
+      nodeSelector:
+        kubernetes.io/os: linux
       terminationGracePeriodSeconds: 15
       securityContext:
         seccompProfile:

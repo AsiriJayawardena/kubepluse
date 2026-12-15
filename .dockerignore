@@ -1,4 +1,5 @@
-# Build context is the repository root for every image (core needs kb/). Keep the context small
+# Build context is the repository root for every image (core needs kb/ and ui/). ui/node_modules and
+# ui/dist from the host never enter the context: the image builds the UI itself (core/Dockerfile). Keep the context small
 # and keep local state, credentials and results out of every image.
 .git
 .github
@@ -21,6 +22,7 @@ charts
 **/.ruff_cache
 ui/node_modules
 ui/dist
+**/node_modules
 agent/bin
 agent/dist
 core/tests

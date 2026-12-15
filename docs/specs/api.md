@@ -2,6 +2,17 @@
 
 Core serves the API on port 8080. The same port also serves the UI bundle at `/`, `/healthz` and `/readyz`. Core's own metrics are on port 8081 at `/metrics`.
 
+## Serving the UI
+
+Core serves the built dashboard (`ui/dist`) from a directory set by `kubepulse serve --ui-dir DIR` (default `/opt/kubepulse/ui`, where the image copies it; `kubepulse openapi` needs none of it). Rules:
+
+- A GET or HEAD that names a file under the directory serves that file. Any other GET or HEAD is a client-side route and serves `index.html` (`/`, `/nodes/abc`).
+- The fallback never applies to `/api/...`, `/healthz`, `/readyz` or `/metrics`: an unknown path there is a 404 `application/problem+json`. A missing file with an extension (`/assets/x.js`) is also a 404, not `index.html`. Paths that resolve outside the directory are never served.
+- `Cache-Control`: files under `assets/` carry content hashes and get `public, max-age=31536000, immutable`; `index.html` gets `no-cache`; other files `public, max-age=3600`.
+- Security headers on every UI file response: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`. `'unsafe-inline'` is allowed for styles only, because React and Carbon set `style` attributes at run time and those cannot carry a nonce; scripts stay `'self'`. The bundle makes no off-origin requests (`ui/scripts/check-dist.mjs`).
+- When the directory or its `index.html` is missing (development, tests), `/` and every other non-API path answer 404 with a plain-text hint. The API is unaffected.
+- The UI routes are not in the OpenAPI document. `kubepulse openapi [--out FILE]` writes the same document as `/api/openapi.json` (sorted keys) with no cluster, config or store; the UI's `pnpm gen:api` uses it.
+
 ## Conventions
 
 - JSON, UTF-8, RFC 3339 UTC timestamps, snake_case fields. Error bodies are RFC 7807 `application/problem+json`.

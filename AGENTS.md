@@ -82,6 +82,7 @@ Create directories as work lands, following this map.
 | Core | `cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse` |
 | Core service against kind (Phase 1) | `cd core && uv run kubepulse serve --context kind-kubepulse-default --config <dev config>`; the config path is decided in Phase 1 and does not go under `charts/kubepulse/ci/`, which holds only values files |
 | Analyze a snapshot | `cd core && uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md] [--out FILE]` (exit 3 when a finding is high or above) |
+| Write core's OpenAPI document (no cluster, config or store) | `cd core && uv run kubepulse openapi [--out FILE]` (the UI's `pnpm gen:api` uses it) |
 | Diff two snapshots | `cd core && uv run kubepulse diff A B [--format json\|md]` |
 | Take a snapshot of a testbed cluster | `make snapshot PROFILE=calico-rr [OUT=DIR]` |
 | Validate a snapshot | `cd core && uv run kubepulse snapshot validate DIR [--output json]` |

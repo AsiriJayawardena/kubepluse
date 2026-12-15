@@ -13,6 +13,20 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff8144
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.3@sha256:90bbb3c16635e9627f49eec6539f956d70746c409209041800a0280b93152823
 FROM ${UV_IMAGE} AS uv
 
+# Node 22 LTS (node:22-bookworm-slim, multi-arch index digest, pulled 2026-12-15) builds the dashboard.
+# pnpm comes through corepack at the version pinned by ui/package.json "packageManager".
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+FROM ${NODE_IMAGE} AS ui
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    CI=true
+WORKDIR /src/ui
+COPY ui/package.json ui/pnpm-lock.yaml ./
+RUN corepack enable \
+ && corepack prepare "$(node -p "require('./package.json').packageManager")" --activate \
+ && pnpm install --frozen-lockfile
+COPY ui/ ./
+RUN pnpm build
+
 FROM ${PYTHON_IMAGE} AS build
 ENV UV_PYTHON_DOWNLOADS=never \
     UV_PYTHON=/usr/local/bin/python \
@@ -39,6 +53,8 @@ RUN groupadd --gid 65532 kubepulse \
 COPY --from=build /opt/kubepulse/venv /opt/kubepulse/venv
 # Bundled KB (docs/specs/config.md: intelligence.preChange.kb.source bundled), schema included.
 COPY kb /opt/kubepulse/kb
+# The dashboard bundle, served at / (kubepulse serve --ui-dir, default /opt/kubepulse/ui).
+COPY --from=ui /src/ui/dist /opt/kubepulse/ui
 ENV PATH=/opt/kubepulse/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

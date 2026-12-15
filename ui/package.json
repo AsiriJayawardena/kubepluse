@@ -17,7 +17,7 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
     "test:watch": "vitest",
-    "gen:api": "openapi-typescript http://localhost:8080/api/openapi.json --output src/api/schema.d.ts"
+    "gen:api": "cd ../core && uv run kubepulse openapi --out ../ui/node_modules/.openapi.json && cd ../ui && openapi-typescript node_modules/.openapi.json --output src/api/schema.d.ts"
   },
   "dependencies": {
     "@carbon/colors": "11.63.0",

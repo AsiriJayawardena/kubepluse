@@ -15,12 +15,13 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Final
+from pathlib import Path
+from typing import Any, Final, cast
 
 from fastapi import FastAPI, Request, Response
 
 from kubepulse import __version__
-from kubepulse.api import problems
+from kubepulse.api import problems, ui
 from kubepulse.api.auth import Authenticator
 from kubepulse.api.routes import (
     assessments,
@@ -46,6 +47,7 @@ def create_app(
     *,
     manage_lifecycle: bool = True,
     sse_heartbeat: float = 15.0,
+    ui_dir: Path | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -81,4 +83,16 @@ def create_app(
 
     for module in (health, overview, findings, assessments, kb, snapshots, nodes, changes, timeline, stream):
         app.include_router(module.router)
+    # Last: the catch-all UI route must never shadow an API route.
+    ui.install(app, ui_dir)
     return app
+
+
+def openapi_document() -> dict[str, Any]:
+    """The OpenAPI document with no cluster, config or store (`kubepulse openapi`).
+
+    Generating the schema only reads route signatures, so the service dependency is a stub that is
+    never called.
+    """
+    app = create_app(cast(CoreService, None), Authenticator("none"), manage_lifecycle=False)
+    return app.openapi()

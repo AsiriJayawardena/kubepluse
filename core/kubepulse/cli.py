@@ -1,6 +1,6 @@
 """The `kubepulse` command-line interface.
 
-Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`, `serve`. The other
+Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`, `openapi`, `serve`. The other
 commands are registered so that `kubepulse --help` shows the full surface, and exit with code 2
 until their phase lands.
 
@@ -10,8 +10,10 @@ kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --t
                   [--format json|md] [--out FILE]
 kubepulse diff A B [--format json|md] [--include-status]
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
+kubepulse openapi [--out FILE]
 kubepulse serve [--config FILE] [--context CTX] [--namespace NS] [--data-dir DIR] [--kb DIR]
-                [--token-file FILE] [--host ADDR] [--port 8080] [--metrics-port 8081] [--no-leader-elect]
+                [--token-file FILE] [--ui-dir DIR] [--host ADDR] [--port 8080] [--metrics-port 8081]
+                [--no-leader-elect]
 ```
 
 Exit codes:
@@ -254,6 +256,22 @@ def _cmd_kb_validate(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_PROBLEMS
 
 
+# ---------------------------------------------------------------- openapi
+
+
+def _cmd_openapi(args: argparse.Namespace) -> int:
+    # Needs no cluster, config or store: the app is built with a stub service (api/app.py).
+    from kubepulse.api.app import openapi_document
+
+    text = json.dumps(openapi_document(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    try:
+        _emit(text, args.out)
+    except OSError as exc:
+        _err(f"cannot write {args.out}: {exc}")
+        return EXIT_USAGE
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------- serve
 
 
@@ -271,6 +289,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         kb_dir=Path(args.kb),
         kb_schema=Path(args.kb_schema) if args.kb_schema else None,
         token_file=Path(args.token_file) if args.token_file else None,
+        ui_dir=Path(args.ui_dir),
         host=args.host,
         port=args.port,
         metrics_port=args.metrics_port,
@@ -291,6 +310,7 @@ def _add_serve_parser(commands: Any) -> None:
         DEFAULT_DATA_DIR,
         DEFAULT_KB_DIR,
         DEFAULT_TOKEN_FILE,
+        DEFAULT_UI_DIR,
         METRICS_PORT,
     )
 
@@ -323,6 +343,12 @@ def _add_serve_parser(commands: Any) -> None:
         "--token-file",
         metavar="FILE",
         help=f"Dashboard token file for auth mode token (default: {DEFAULT_TOKEN_FILE})",
+    )
+    serve.add_argument(
+        "--ui-dir",
+        default=str(DEFAULT_UI_DIR),
+        metavar="DIR",
+        help="Built dashboard bundle (ui/dist) served at / (missing: the API still runs)",
     )
     serve.add_argument("--host", help="Listen address (default: 0.0.0.0 in a pod, 127.0.0.1 outside)")
     serve.add_argument("--port", type=int, default=API_PORT, help="API port")
@@ -426,6 +452,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     kb_validate.add_argument("--output", choices=("text", "json"), default="text")
     kb_validate.set_defaults(func=_cmd_kb_validate)
+
+    openapi = commands.add_parser(
+        "openapi", help="Write core's OpenAPI document (no cluster, config or store needed)"
+    )
+    openapi.add_argument("--out", metavar="FILE", help="Write here instead of stdout")
+    openapi.set_defaults(func=_cmd_openapi)
 
     _add_serve_parser(commands)
 
