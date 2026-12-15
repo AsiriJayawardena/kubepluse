@@ -366,7 +366,7 @@ func TestPushSourceBindFailureFallsBack(t *testing.T) {
 
 func TestSourceDialerOnlyBindErrorsFallBack(t *testing.T) {
 	plainCalls := 0
-	plain := func(context.Context, string, string) (net.Conn, error) { plainCalls++; return nil, io.EOF } //nolint:unparam
+	plain := func(context.Context, string, string) (net.Conn, error) { plainCalls++; return nil, io.EOF } //nolint:unparam // a stand-in that fails
 	mk := func(err error) *sourceDialer {
 		return &sourceDialer{
 			bound:  func(context.Context, string, string) (net.Conn, error) { return nil, err },

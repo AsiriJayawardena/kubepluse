@@ -61,6 +61,8 @@ export const cpNode: Node = {
     probes: { crossNodeSuccess: 1, dnsSuccess: 0.985, largePayloadSuccess: 1, apiServerLatencyMs: 12 },
     conditions: [
       { type: 'Reporting', status: 'True', reason: 'Ok', message: '', lastTransitionTime: '2026-12-15T09:00:00Z' },
+      { type: 'FactsPublished', status: 'True', reason: 'Published', message: '', lastTransitionTime: '2026-12-15T09:00:10Z' },
+      { type: 'CanaryPeers', status: 'True', reason: 'Delivered', message: '', lastTransitionTime: '2026-12-15T09:00:20Z' },
     ],
   },
   agent: { state: 'reporting', renewed_at: '2026-12-15T09:59:58Z', lease_age_seconds: 4 },
@@ -83,7 +85,10 @@ export const silentNode: Node = {
   risk: null,
 };
 
-/** A cordoned node in its upgrade window. */
+/**
+ * A cordoned node in its upgrade window whose canary mesh is down: CanaryPeers False/Unreachable,
+ * so no crossNodeSuccess (crds.md, NodeReport).
+ */
 export const upgradingNode: Node = {
   name: 'worker-2',
   ready: false,
@@ -97,7 +102,16 @@ export const upgradingNode: Node = {
     reportedAt: '2026-12-15T09:59:30Z',
     upgradeWindow: { active: true, since: '2026-12-15T09:55:00Z', reasons: ['cordoned', 'kubelet-version-changed'] },
     probes: { apiServerLatencyMs: 30 },
-    conditions: [],
+    conditions: [
+      { type: 'Reporting', status: 'True', reason: 'Ok', message: '', lastTransitionTime: '2026-12-15T09:00:00Z' },
+      {
+        type: 'CanaryPeers',
+        status: 'False',
+        reason: 'Unreachable',
+        message: 'Check that the canary pod runs on this node.',
+        lastTransitionTime: '2026-12-15T09:56:00Z',
+      },
+    ],
   },
   agent: { state: 'reporting', renewed_at: '2026-12-15T09:59:58Z', lease_age_seconds: 2 },
   open_findings: 0,

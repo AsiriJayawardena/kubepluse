@@ -9,6 +9,16 @@ const hasDom = typeof window !== 'undefined';
 
 if (hasDom) installMatchMedia();
 
+// jsdom has no ResizeObserver; Carbon's CodeSnippet measures itself with one. Nothing resizes in
+// tests, so a no-op observer is enough.
+if (hasDom && typeof window.ResizeObserver === 'undefined') {
+  window.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 afterEach(() => {
   // The API mock (src/test/api.ts) stubs the global fetch.
   vi.unstubAllGlobals();

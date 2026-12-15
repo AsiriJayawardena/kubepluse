@@ -17,7 +17,7 @@ import { formatPercent } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
 import { FindingsTable } from '../findings/FindingsTable';
 import { AgentCell, UpgradeWindowSummary } from './NodeCells';
-import { readFacts, readReport, readyState, taintLabel, type ConditionView } from './nodeModel';
+import { canaryPeers, readFacts, readReport, readyState, taintLabel, type ConditionView } from './nodeModel';
 
 const CRUMBS = [{ label: 'Nodes', to: '/nodes' }] as const;
 
@@ -43,6 +43,7 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
   const facts = readFacts(node.facts);
   const report = readReport(node.report);
   const probes = report?.probes ?? null;
+  const canary = canaryPeers(report);
 
   return (
     <>
@@ -111,20 +112,40 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
       </Section>
 
       <Section id="probes" title="Probes" description="Success ratios from the agent's last probe round.">
-        {probes ? (
+        {canary?.status === 'False' ? (
+          <Notice kind="warning" title="Canary mesh down for this node" body={[canary.explanation, canary.message].filter(Boolean).join(' ')} />
+        ) : null}
+        {report ? (
           <KeyValueList
             items={[
-              { label: 'Cross-node', value: ratio(probes.crossNodeSuccess) },
-              { label: 'DNS', value: ratio(probes.dnsSuccess) },
-              { label: 'Large payload', value: ratio(probes.largePayloadSuccess) },
+              {
+                label: 'Cross-node',
+                value: ratio(probes?.crossNodeSuccess) ?? <NotReported>Not reported: no pod-to-pod data from the canary</NotReported>,
+              },
+              { label: 'DNS', value: ratio(probes?.dnsSuccess) },
+              { label: 'Large payload', value: ratio(probes?.largePayloadSuccess) },
               {
                 label: 'API server round trip',
-                value: probes.apiServerLatencyMs === null ? null : <span className="kp-num">{probes.apiServerLatencyMs} ms</span>,
+                value:
+                  probes?.apiServerLatencyMs === null || probes?.apiServerLatencyMs === undefined ? null : (
+                    <span className="kp-num">{probes.apiServerLatencyMs} ms</span>
+                  ),
+              },
+              {
+                label: 'Canary peers',
+                value: canary ? (
+                  <span className="kp-cell-stack">
+                    <StateLabel state={canary.state} label={canary.label} />
+                    <span className="kp-muted">{canary.explanation}</span>
+                  </span>
+                ) : (
+                  <NotReported>Not reported (canary disabled, or an agent without the CanaryPeers condition)</NotReported>
+                ),
               },
             ]}
           />
         ) : (
-          <EmptyState title="Not reported yet">This node's NodeReport has no probe results.</EmptyState>
+          <EmptyState title="Not reported yet">This node has no NodeReport yet.</EmptyState>
         )}
       </Section>
 
@@ -159,7 +180,8 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
                 c.status === 'True' ? (
                   <StateLabel state="ok" label="True" />
                 ) : c.status === 'False' ? (
-                  <StateLabel state="failed" label="False" />
+                  // A False condition (CanaryPeers, FactsPublished) needs attention: a warning.
+                  <StateLabel state="investigate" label="False" />
                 ) : (
                   <StateLabel state="unknown" label={c.status} />
                 ),

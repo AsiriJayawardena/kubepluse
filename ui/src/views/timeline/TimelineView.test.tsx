@@ -1,0 +1,118 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { never, problem } from '../../test/api';
+import { criticalFinding, imageChange, nodeLabelChange } from '../../test/fixtures';
+import { renderRoute } from '../../test/render';
+
+function item(title: string | RegExp): HTMLElement {
+  const li = screen.getByText(title).closest('li.kp-timeline__item');
+  if (!(li instanceof HTMLElement)) throw new Error(`no timeline item ${String(title)}`);
+  return li;
+}
+
+describe('TimelineView', () => {
+  it('asks for changes and findings in the last 24 hours, people and unknown actors by default', async () => {
+    const { api } = renderRoute('/timeline');
+    await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
+
+    const [call] = api.callsTo('GET', '/api/v1/timeline');
+    expect(call?.searchParams.get('types')).toBe('change,finding');
+    expect(call?.searchParams.get('actor')).toBe('user,unknown');
+    const from = Date.parse(call?.searchParams.get('from') ?? '');
+    expect(Date.now() - from).toBeGreaterThan(23.9 * 3_600_000);
+    expect(api.callsTo('GET', '/api/v1/changes')[0]?.searchParams.get('actor')).toBe('user,unknown');
+  });
+
+  it('shows findings with their severity and a link to the evidence', async () => {
+    renderRoute('/timeline');
+    const title = await screen.findByRole('link', { name: /critical finding k8s-1.24-kubeadm-master-label-removed/ });
+    expect(title).toHaveAttribute('href', `/findings/${criticalFinding.id}`);
+    expect(within(item(/critical finding/)).getByText('Critical')).toBeInTheDocument();
+  });
+
+  it('shows each change with its actor and tool, and its diff on request', async () => {
+    const { user } = renderRoute('/timeline');
+    const change = await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
+    const row = item('Node cp-1: label node-role.kubernetes.io/master removed');
+    expect(within(row).getByText('user')).toBeInTheDocument();
+    expect(within(row).getByText('kubectl-label')).toBeInTheDocument();
+    expect(change).toBeInTheDocument();
+
+    const toggle = within(row).getByRole('button', { name: 'Show details and diff' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+
+    expect(within(row).getByRole('button', { name: 'Hide details and diff' })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(row).getByText(nodeLabelChange.summary[0] ?? '')).toBeInTheDocument();
+    expect(within(row).getByText('remove /metadata/labels/node-role.kubernetes.io~1master')).toBeInTheDocument();
+  });
+
+  it('shows hidden values as changed without their value, and notes a redacted diff', async () => {
+    const { user } = renderRoute('/timeline');
+    await screen.findByText(/Deployment shop\/web: image web/);
+    const row = item(/Deployment shop\/web: image web/);
+    await user.click(within(row).getByRole('button', { name: 'Show details and diff' }));
+
+    expect(within(row).getByText('registry.example/web:v1')).toBeInTheDocument();
+    expect(within(row).getByText('registry.example/web:v2')).toBeInTheDocument();
+    expect(within(row).getByText(/value changed \(hidden/)).toBeInTheDocument();
+    expect(within(row).getByText(/can't be rolled back automatically/)).toBeInTheDocument();
+  });
+
+  it('fetches a change record that is not in the window page when it is opened', async () => {
+    const { user, api } = renderRoute('/timeline', {
+      api: { 'GET /api/v1/changes': { body: { items: [], next_cursor: null } } },
+    });
+    await screen.findByText(/Deployment shop\/web: image web/);
+    const row = item(/Deployment shop\/web: image web/);
+    await user.click(within(row).getByRole('button', { name: 'Show details and diff' }));
+
+    // The fetched record fills in the tool, in the row and in the details.
+    expect(await within(row).findAllByText('kubectl-set')).toHaveLength(2);
+    expect(api.callsTo('GET', `/api/v1/changes/${imageChange.id}`)).toHaveLength(1);
+  });
+
+  it('filters by actor, type and window', async () => {
+    const { user, api } = renderRoute('/timeline');
+    await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
+
+    await user.selectOptions(screen.getByLabelText('Changes by'), 'all');
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('actor')).toBe('all'));
+
+    await user.click(screen.getByRole('checkbox', { name: 'Findings' }));
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('types')).toBe('change'));
+
+    await user.selectOptions(screen.getByLabelText('Time window'), '1');
+    await waitFor(() => {
+      const from = Date.parse(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('from') ?? '');
+      expect(Date.now() - from).toBeLessThan(1.1 * 3_600_000);
+    });
+
+    await user.click(screen.getByRole('checkbox', { name: 'Changes' }));
+    expect(screen.getByText('Nothing selected')).toBeInTheDocument();
+  });
+
+  it('updates live when a change is recorded', async () => {
+    const { api, stream } = renderRoute('/timeline');
+    await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
+    const before = api.callsTo('GET', '/api/v1/timeline').length;
+
+    stream.emit('change.recorded', { id: 'c_new', object: 'apps/Deployment/shop/web', actor: 'user' });
+
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').length).toBeGreaterThan(before));
+  });
+
+  it('shows loading, empty and error states', async () => {
+    const loading = renderRoute('/timeline', { api: { 'GET /api/v1/timeline': never } });
+    expect(screen.getByRole('status', { name: 'Loading the timeline' })).toBeInTheDocument();
+    loading.unmount();
+
+    const empty = renderRoute('/timeline', { api: { 'GET /api/v1/timeline': { body: { items: [], next_cursor: null } } } });
+    expect(await screen.findByText('Nothing in this window')).toBeInTheDocument();
+    empty.unmount();
+
+    renderRoute('/timeline', { api: { 'GET /api/v1/timeline': problem(400, 'invalid-parameter', 'from is after to') } });
+    expect(await screen.findByText('Could not load the timeline')).toBeInTheDocument();
+  });
+});

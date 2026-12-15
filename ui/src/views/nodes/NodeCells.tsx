@@ -2,7 +2,14 @@ import type { AgentStatus } from '../../api/types';
 import { NotReported } from '../../components/data/states';
 import { StateLabel } from '../../components/status/StateLabel';
 import { formatDuration, formatPercent } from '../../lib/format';
-import { agentState, leaseAgeNow, probeRatios, type ProbesView, type UpgradeWindowView } from './nodeModel';
+import {
+  agentState,
+  canaryPeers,
+  leaseAgeNow,
+  probeRatios,
+  type ReportView,
+  type UpgradeWindowView,
+} from './nodeModel';
 
 export function AgentCell({ agent, fetchedAt, now }: { agent: AgentStatus; fetchedAt: number; now: number }) {
   const { state, label } = agentState(agent);
@@ -16,20 +23,26 @@ export function AgentCell({ agent, fetchedAt, now }: { agent: AgentStatus; fetch
 }
 
 /**
- * Probe success ratios that are present, as plain values: the spec defines no health threshold
- * for them, so none is implied here. "No probe ratios yet" when the agent reports none.
+ * Probe health for one node: the success ratios as plain values (the spec defines no health
+ * threshold for them, so none is implied), Cross-node as "not reported" when the canary has no
+ * pod-to-pod data, and the CanaryPeers condition, which warns when the canary mesh is down.
  */
-export function ProbeSummary({ probes }: { probes: ProbesView | null }) {
-  const ratios = probeRatios(probes);
-  if (ratios.length === 0) return <NotReported>No probe ratios yet</NotReported>;
+export function ProbeSummary({ report }: { report: ReportView | null }) {
+  if (!report) return <NotReported />;
+  const ratios = probeRatios(report.probes);
+  const canary = canaryPeers(report);
   return (
-    <ul className="kp-inline-list" aria-label="Probe success">
-      {ratios.map(({ label, value }) => (
-        <li key={label}>
-          {label} <span className="kp-num">{formatPercent(value)}</span>
-        </li>
-      ))}
-    </ul>
+    <span className="kp-cell-stack">
+      <ul className="kp-inline-list" aria-label="Probe success">
+        {ratios.map(({ label, value }) => (
+          <li key={label}>
+            {label}{' '}
+            {value === null ? <NotReported>not reported</NotReported> : <span className="kp-num">{formatPercent(value)}</span>}
+          </li>
+        ))}
+      </ul>
+      {canary ? <StateLabel state={canary.state} label={canary.label} /> : null}
+    </span>
   );
 }
 

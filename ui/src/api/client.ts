@@ -157,11 +157,12 @@ async function request<T>(method: 'GET' | 'POST', url: string, body: unknown, si
   }
 
   if (!response.ok) {
-    let problem: Problem | null = null;
+    let problem: Problem | null;
     try {
       const parsed: unknown = await response.json();
       problem = isProblem(parsed) ? parsed : null;
     } catch {
+      // Not JSON (a proxy's HTML error page, say).
       problem = null;
     }
     throw new ApiError(response.status, problem, `${response.status} ${response.statusText}`.trim());

@@ -61,8 +61,8 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
     },
     {
       key: 'probes',
-      header: 'Probes',
-      render: (n) => <ProbeSummary probes={readReport(n.report)?.probes ?? null} />,
+      header: 'Probe health',
+      render: (n) => <ProbeSummary report={readReport(n.report)} />,
     },
     {
       key: 'window',
@@ -86,7 +86,7 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
   ];
 }
 
-const COLUMN_HEADERS = ['Name', 'Roles', 'Kubelet', 'Ready', 'Scheduling', 'Agent', 'Probes', 'Upgrade window', 'Open findings'];
+const COLUMN_HEADERS = ['Name', 'Roles', 'Kubelet', 'Ready', 'Scheduling', 'Agent', 'Probe health', 'Upgrade window', 'Open findings'];
 
 /** Route `/nodes`: every node with readiness, its agent's heartbeat, probes and upgrade window. */
 export function NodesView() {

@@ -141,15 +141,83 @@ export function readReport(report: Node['report']): ReportView | null {
   };
 }
 
-/** The probe ratios that are present: crossNodeSuccess, dnsSuccess, largePayloadSuccess. */
-export function probeRatios(probes: ProbesView | null): { label: string; value: number }[] {
-  if (!probes) return [];
-  const all: [string, number | null][] = [
-    ['Cross-node', probes.crossNodeSuccess],
-    ['DNS', probes.dnsSuccess],
-    ['Large payload', probes.largePayloadSuccess],
+/**
+ * Probe ratios to show. Cross-node is always listed, as null when absent: the agent reports it
+ * only when the canary's pod-to-pod data exists (crds.md, NodeReport "Probes"), so an absent value
+ * means "no data", never "healthy". DNS and large payload are listed only when present (they are
+ * omitted when their probe is disabled).
+ */
+export function probeRatios(probes: ProbesView | null): { label: string; value: number | null }[] {
+  const ratios: { label: string; value: number | null }[] = [
+    { label: 'Cross-node', value: probes?.crossNodeSuccess ?? null },
   ];
-  return all.filter((entry): entry is [string, number] => entry[1] !== null).map(([label, value]) => ({ label, value }));
+  if (probes?.dnsSuccess !== null && probes?.dnsSuccess !== undefined) ratios.push({ label: 'DNS', value: probes.dnsSuccess });
+  if (probes?.largePayloadSuccess !== null && probes?.largePayloadSuccess !== undefined) {
+    ratios.push({ label: 'Large payload', value: probes.largePayloadSuccess });
+  }
+  return ratios;
+}
+
+// ------------------------------------------------------------------ canary peers
+
+const CANARY_FAILURE: Readonly<Record<string, string>> = {
+  Forbidden: 'the canary refused the peer list (403, unexpected source address)',
+  Unauthorized: 'the canary refused the agent token (401)',
+  Unreachable: 'the local canary did not respond',
+  Rejected: 'the canary rejected the peer list (400, 413 or 415)',
+  Error: 'delivery failed',
+  NoLocalCanary: 'no canary pod is running on this node',
+};
+
+export interface CanaryPeersView {
+  state: StateKind;
+  /** Short label for tables: "Canary peers delivered", "Canary mesh down: Unreachable". */
+  label: string;
+  /** One sentence on what it means. */
+  explanation: string;
+  status: string;
+  reason: string | null;
+  message: string | null;
+}
+
+/**
+ * The `CanaryPeers` condition (crds.md, NodeReport "Conditions"): whether the agent delivered the
+ * peer list to the local canary. `False` means the canary mesh is down for this node and shows as
+ * a warning. Null when the condition is absent (canary disabled, or an older agent).
+ */
+export function canaryPeers(report: ReportView | null): CanaryPeersView | null {
+  const condition = report?.conditions.find((c) => c.type === 'CanaryPeers');
+  if (!condition) return null;
+  const { status, reason, message } = condition;
+  if (status === 'True') {
+    return {
+      state: 'ok',
+      label: 'Canary peers delivered',
+      explanation: 'The local canary has the current peer list.',
+      status,
+      reason,
+      message,
+    };
+  }
+  if (status === 'False') {
+    const why = (reason && CANARY_FAILURE[reason]) ?? 'delivery failed';
+    return {
+      state: 'investigate',
+      label: `Canary mesh down: ${reason ?? 'unknown reason'}`,
+      explanation: `The agent could not deliver the peer list to the local canary: ${why}. Pod-to-pod probes from this node have no data.`,
+      status,
+      reason,
+      message,
+    };
+  }
+  return {
+    state: 'progress',
+    label: 'Canary peers pending',
+    explanation: 'The agent has not delivered a peer list to the local canary yet.',
+    status,
+    reason,
+    message,
+  };
 }
 
 // ------------------------------------------------------------------ states

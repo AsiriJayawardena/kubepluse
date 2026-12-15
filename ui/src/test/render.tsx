@@ -36,7 +36,9 @@ export function createTestQueryClient(): QueryClient {
  * (src/test/fixtures.ts) and a fake live stream.
  */
 export function renderRoute(path: string, options: RenderRouteOptions = {}) {
-  const api = installApi({ ...defaultRoutes(), ...options.api });
+  // The test's own routes are matched first, so they win over parameterised defaults too.
+  const api = installApi(defaultRoutes());
+  if (options.api) api.use(options.api);
   const stream = options.stream ?? createFakeStream();
   const router = createMemoryRouter(createRoutes({ includeDevRoutes: options.includeDevRoutes }), {
     initialEntries: [path],

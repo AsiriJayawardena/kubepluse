@@ -25,6 +25,8 @@ export class SseParser {
   private data: string[] = [];
   private eventType = '';
   private idBuffer = '';
+  /** The previous chunk ended in CR: a LF that starts the next chunk completes that CRLF. */
+  private skipLeadingLf = false;
   /** Set when a message is dispatched, as EventSource's last event ID string is. */
   lastEventId = '';
 
@@ -33,14 +35,18 @@ export class SseParser {
   }
 
   push(chunk: string): void {
-    this.buffer += chunk;
+    let text = chunk;
+    if (this.skipLeadingLf && text.startsWith('\n')) text = text.slice(1);
+    if (text !== '') this.skipLeadingLf = false;
+    this.buffer += text;
     for (;;) {
       const match = LINE_END.exec(this.buffer);
       if (!match) return;
-      // A CR at the very end may be the first half of a CRLF split across chunks.
-      if (match[0] === '\r' && match.index === this.buffer.length - 1) return;
       const line = this.buffer.slice(0, match.index);
       this.buffer = this.buffer.slice(match.index + match[0].length);
+      // A CR that ends the chunk ends the line now (no waiting for the next chunk), but it may be
+      // the first half of a CRLF split across chunks.
+      if (match[0] === '\r' && this.buffer === '') this.skipLeadingLf = true;
       this.line(line);
     }
   }
