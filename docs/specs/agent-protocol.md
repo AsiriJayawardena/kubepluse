@@ -27,7 +27,9 @@ Read-only hostPath mounts. In the `agent` container each is mounted at its host 
 
 Single files use hostPath `type: File` and directories `type: Directory`. Never leave the type empty or use a `*OrCreate` type: with an empty type the runtime creates a missing source path on the host as a directory, which is a write to node files and would break a later `kubeadm join` that expects `kubeadm-flags.env` to be a file. A path that does not exist on a distribution is turned off in values; the fact it feeds is then `null` (unknown). The agent never mounts `/var/lib/kubelet` as a whole, because pod volumes, including projected tokens, live under it.
 
-Read-write hostPath mount: `/var/lib/kubepulse` (Drain state and the otelcol queue).
+Read-write hostPath mount: `/var/lib/kubepulse` (upgrade-window state, Drain state and the otelcol queue).
+
+When `canary.peersTokenSecret` is set, that Secret is also mounted read-only into the `agent` container at `/etc/kubepulse/peers/token` (a Secret volume, not a hostPath), and `KUBEPULSE_PEERS_TOKEN_FILE` points at it.
 
 The `otelcol` container also mounts the host root `/` **read-only** at `/hostfs`, which the `hostmetrics` receiver needs (`root_path: /hostfs`). The chart README documents this trade-off.
 
@@ -38,7 +40,7 @@ Kernel version, OS image, container runtime version and kubelet version come fro
 | Object | When | Requests |
 |---|---|---|
 | Lease `kubepulse-agent-<node>` (namespace `POD_NAMESPACE`) | Every `heartbeatSeconds`; each wait is drawn from [0.9, 1.0] × the interval, so a renewal is never late and agents started together spread out. On failure: retry after 1 s, doubling, capped at the interval | 1 update per renewal (the last Lease returned is updated in place). A conflict or a missing Lease costs one extra get, and a create |
-| `NodeFacts` `<node>` (cluster-scoped) | A check every minute: one Node get with `resourceVersion=0` (served from the API server's watch cache) plus a local `boot_id` read. A full collection at start, every `agent.facts.intervalMinutes`, and when the check sees `boot_id` or the kubelet version change | Status written only when the content, everything except `collected_at`, differs from what the object holds. After a restart the agent reads the object once and compares |
+| `NodeFacts` `<node>` (cluster-scoped) | A check every minute: one Node get with `resourceVersion=0` (served from the API server's watch cache), a local `boot_id` read, and a stat of the static-pod manifests (names, sizes, modification times; no read). A full collection at start, every `agent.facts.intervalMinutes`, and when the check sees `boot_id`, the kubelet version or the static-pod manifests change. Each check also feeds the upgrade window (cordon, kubelet version, `boot_id`, static-pod images), so nothing is read twice | Status written only when the content, everything except `collected_at`, differs from what the object holds. After a restart the agent reads the object once and compares |
 | `NodeReport` `<node>` (cluster-scoped) | Compared with the last report written every `heartbeatSeconds`. Written on a significant change (`docs/specs/crds.md`), at most once per `heartbeatSeconds`, and otherwise when the last write is `reportSeconds` old | 1 server-side apply of the status per write |
 
 - The heartbeat uses its own client and rate limiter (QPS 2, burst 4). Everything else shares one client at QPS 5, burst 10. Built-in types use protobuf; the custom resources use JSON.
@@ -62,7 +64,15 @@ The otelcol exporter must use `sending_queue` with persistent storage (the `file
 - The canary has **no API access**. Its peer list arrives by `PUT /peers` from the local agent, with body `{"peers": ["10.244.1.5", ...]}`. The agent sends it every 30 s and whenever the canary pods change.
   - IP literals only, at most 5,000, and the list is replaced atomically.
   - Accepted only from its own node's host IP (`status.hostIP` through the downward API). Check this on every CNI in the matrix. Where a CNI rewrites the source address, set `canary.peersTokenSecret`: the canary then requires that bearer token instead, and the Secret is mounted into both pods.
-  - Until the first PUT, the canary uses the headless Service when `canary.headlessService` is set, and otherwise probes nothing.
+  - Until the first PUT, the canary uses the headless Service when `canary.headlessService` is set, and otherwise probes nothing. (The headless-Service fallback is not built yet; until it is, the canary probes no peers before the first PUT, and the DNS probe still runs.)
+- **Agent side of discovery** (`agent/internal/peers`):
+  - The agent watches the pods in `POD_NAMESPACE` matching `KUBEPULSE_CANARY_SELECTOR` with one informer, keeping only name, labels, node, phase, pod IP, the `Ready` condition and timestamps of each pod (5,000 full Pods would not fit the memory budget). RBAC: `pods` `get`, `list`, `watch` in that namespace only.
+  - **Local canary:** the pod with `spec.nodeName` equal to `NODE_NAME`, phase `Running`, a pod IP and no deletion timestamp; the newest when a rollout briefly leaves two.
+  - **Remote canaries:** pods on other nodes with phase `Running`, `Ready=True`, no deletion timestamp, and a primary `status.podIP` that is a unicast IP literal without a zone (dual-stack clusters: the primary family only). `Ready` drops on a node that went `NotReady`, so a node reboot during an upgrade does not read as a network failure on every other node; the local kubelet's readiness check does not cross the pod network, so a CNI failure keeps canaries `Ready`. Duplicates and the local canary's own IP are removed, and the list is sorted.
+  - **More than 5,000 remote canaries:** each node keeps the 5,000 that rank lowest by an FNV-64a hash of (node name, IP): a stable subset that differs per node, so that together the nodes still cover every canary. Large-cluster mode (roadmap) replaces this cap with zone-aware sampling at the same point.
+  - **Sending:** only after the informer has synced and when a local canary exists. Pod events are coalesced for 1 s, and two PUTs are at least 1 s apart. An empty list is sent too (the canary then probes no peers). Timeout 5 s, no proxy, no redirects.
+  - **Token:** with `KUBEPULSE_PEERS_TOKEN_FILE` set, the agent reads the file before every PUT (so a rotated Secret is picked up), applies the canary's token rules and sends `Authorization: Bearer <token>`. When the file is unreadable or the token invalid, nothing is sent and the result is `error`; the agent keeps running.
+  - **Results** (`kubepulse_agent_peer_updates_total{result}`): `accepted` (204 or 200), `unauthorized` (401), `forbidden` (403: the CNI may rewrite the source address, so set `canary.peersTokenSecret`), `invalid` (400), `too_large` (413), `unsupported_media_type` (415), `unreachable` (no response), `error` (any other status, or no usable token). A change of result is logged at warn level with a hint; repeats are logged at debug level.
   - **`PUT /peers` contract** (implemented in Phase 0, `agent/internal/canary`):
     - Body: `Content-Type: application/json` only. Unknown fields and trailing data are rejected, and the body is capped at 512 KiB.
     - Peers: IP literals only. Unspecified, loopback and multicast addresses, and IPv6 addresses with a zone, are rejected. The list is deduplicated and sorted, then swapped in atomically.
@@ -74,6 +84,16 @@ The otelcol exporter must use `sending_queue` with persistent storage (the `file
 
 The agent also probes **remote canary pod IPs from the host network**. That tests the node routing table, which is the path that broke in the Reddit incident.
 
+**Probe rounds** (the canary's pod-to-pod probes and the agent's host probes follow the same rules; `agent/internal/probes`):
+- A round starts every `crossNode.intervalSeconds`; a round that overruns starts the next one at once. The timeout of one probe is `min(crossNode.timeoutMs, interval)`.
+- At most 32 probes are in flight. Every probe opens a new TCP connection (no keep-alive, no proxy, no redirects), so each one exercises the route to its peer.
+- A probe succeeds on HTTP 200 with the expected body within the timeout: `/ok` at most 64 bytes, `/large` exactly `largePayload.bytes`; a DNS lookup succeeds with at least one address.
+- **Round deadline:** no probe starts later than `max(interval − timeout, interval / 2)` into the round, so a round with thousands of unreachable peers still ends within about one interval. Peers not started are skipped, not counted as failures, and the next round starts where this one stopped, so successive rounds cover every peer.
+- **Ratio:** successes ÷ probes started in the last round. A probe with nothing to start (no peers yet, or disabled) has no ratio: the series is absent and the `NodeReport` field is omitted.
+- **Latency** (`kubepulse_probe_latency_seconds`): successful probes only, time to the end of the body, buckets 1 ms to 5 s (`0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5`).
+- **Canary:** `cross_node_pod` is `GET /ok` on every peer; `dns` resolves every name in `dns.names` through the pod's resolver (cluster DNS; names are used as given, so the search domains apply unless a name ends in `.`); `large_payload` fetches `/large` from one random peer, so its ratio is 0 or 1. The canary labels its series with `NODE_NAME` (downward API) and `source="canary"`.
+- **Agent:** `cross_node_host` is `GET /ok` on every remote canary from the host network (`source="agent"`), when `crossNode.enabled`. Each round the agent also scrapes the local canary's `/metrics` (same timeout, body capped at 1 MiB) and re-exports only its `cross_node_pod`, `dns` and `large_payload` series, with the agent's own `node` label and `source="canary"`. When the scrape fails or there is no local canary, those series are absent until it recovers, and the `NodeReport` ratios they feed are omitted.
+
 ## Metrics (Prometheus naming; all prefixed `kubepulse_`)
 
 | Metric | Type | Labels |
@@ -82,10 +102,11 @@ The agent also probes **remote canary pod IPs from the host network**. That test
 | `kubepulse_probe_latency_seconds` | histogram | `node`, `probe` |
 | `kubepulse_logtpl_events_total` | counter | `node`, `namespace`, `container`, `template_id`, `level` (`error`, `warn`, `info`, `unknown`) |
 | `kubepulse_logtpl_new_templates_total` | counter | `node`, `namespace`, `container` |
-| `kubepulse_upgrade_window` | gauge (0/1) | `node`, `reason` |
+| `kubepulse_upgrade_window` | gauge (0/1) | `node`, `reason` (`cordoned`, `kubelet-version-changed`, `boot-id-changed`, `static-pod-image-changed`) |
 | `kubepulse_agent_queue_bytes` | gauge | `node` |
 | `kubepulse_agent_heartbeat_failures_total` | counter | `node` |
 | `kubepulse_agent_dropped_log_lines_total` | counter | `node`, `reason` (`rate_cap`, `parse_error`) |
+| `kubepulse_agent_peer_updates_total` | counter | `node`, `result` (`accepted`, `unauthorized`, `forbidden`, `invalid`, `too_large`, `unsupported_media_type`, `unreachable`, `error`) |
 | `kubepulse_agent_build_info` | gauge | `version`, `commit` |
 | `kubepulse_canary_build_info` | gauge | `version`, `commit` |
 | `kubepulse_canary_peers` | gauge | none (number of peers in the current list) |
@@ -106,10 +127,20 @@ Flags win over environment variables, which win over defaults. An invalid config
 | agent | `KUBEPULSE_FACTS_INTERVAL_MINUTES` | 10 (`agent.facts.intervalMinutes`) | 1–1440 |
 | agent | `KUBEPULSE_FACTS_READ_KUBELET_CONFIG` | `true` (`agent.facts.readKubeletConfig`) | boolean; `false` makes `kubelet.config` and `kubelet.flags` null |
 | agent | `KUBEPULSE_FACTS_READ_STATIC_PODS` | `true` (`agent.facts.readStaticPods`) | boolean; `false` makes `static_pods` null |
-| canary | `KUBEPULSE_CANARY_PORT` | 8080 (`canary.port`) | |
+| agent | `KUBEPULSE_STATE_DIR` | `/var/lib/kubepulse` | a clean absolute path; the read-write hostPath. Holds `window.json` (upgrade-window state). When it is not writable the agent keeps the state in memory and logs a warning |
+| agent | `KUBEPULSE_CANARY_ENABLED` | `true` (`canary.enabled`) | boolean; `false` turns off canary discovery, `PUT /peers` and the probes (the chart then grants no `pods` access) |
+| agent | `KUBEPULSE_CANARY_SELECTOR` | `app.kubernetes.io/name=kubepulse,app.kubernetes.io/component=canary` | a non-empty label selector; the chart adds `app.kubernetes.io/instance=<release>` |
+| both | `KUBEPULSE_CANARY_PORT` | 8080 (`canary.port`) | 1–65535 |
+| both | `KUBEPULSE_PROBE_CROSS_NODE_ENABLED` | `true` (`agent.probes.crossNode.enabled`) | boolean; agent: host probes (the local canary is still scraped); canary: pod-to-pod probes |
+| both | `KUBEPULSE_PROBE_INTERVAL_SECONDS` | 15 (`agent.probes.crossNode.intervalSeconds`) | 1–3600 (the chart schema's bounds) |
+| both | `KUBEPULSE_PROBE_TIMEOUT_MS` | 2000 (`agent.probes.crossNode.timeoutMs`) | 1–60000; a timeout longer than the interval is capped at the interval rather than rejected, so every value the chart accepts starts the agent |
+| canary | `NODE_NAME` | from `spec.nodeName`; optional | labels the canary's probe series (the agent re-exports them with its own) |
+| canary | `KUBEPULSE_PROBE_DNS_ENABLED` | `true` (`agent.probes.dns.enabled`) | boolean |
+| canary | `KUBEPULSE_PROBE_DNS_NAMES` | `kubernetes.default.svc.cluster.local` (`agent.probes.dns.names`) | comma-separated; at most 32 names of at most 253 characters; at least one when the DNS probe is on |
+| canary | `KUBEPULSE_PROBE_LARGE_PAYLOAD_ENABLED` | `true` (`agent.probes.largePayload.enabled`) | boolean |
 | canary | `KUBEPULSE_LARGE_PAYLOAD_BYTES` | 65536 (`agent.probes.largePayload.bytes`) | 1 B – 1 MiB |
 | canary | `HOST_IP` | from `status.hostIP` | required unless a token file is set |
-| canary | `KUBEPULSE_PEERS_TOKEN_FILE` | unset | the Secret from `canary.peersTokenSecret`, mounted as a file |
+| both | `KUBEPULSE_PEERS_TOKEN_FILE` | unset | the Secret from `canary.peersTokenSecret`, mounted as a file. Canary: read at start, invalid is a configuration error. Agent: a clean absolute path; read before every `PUT /peers`, and a missing or invalid token only stops the PUT |
 | both | `KUBEPULSE_LOG_LEVEL` | `info` | |
 
 The agent listens on `127.0.0.1` on the host network, so its kubelet probes need `httpGet.host: 127.0.0.1`.
@@ -133,9 +164,18 @@ The agent sets `upgradeWindow.active=true` and `kubepulse_upgrade_window=1` when
 
 It clears the window 10 minutes after none of these conditions hold. Core combines these signals with its node informer to build the `RolloutContext` (data-formats §5).
 
+Rules (`agent/internal/window`):
+- **Reasons:** `cordoned` holds while the Node is cordoned. `kubelet-version-changed`, `boot-id-changed` and `static-pod-image-changed` each hold for 15 minutes after the change was observed; a second change extends the hold.
+- **Inputs:** the facts publisher's per-minute check (see "Control-channel writes"): `spec.unschedulable` and `status.nodeInfo.kubeletVersion` from the Node it reads anyway, the `boot_id` it reads anyway, and the static-pod images (`component=image`) of its latest collection. A manifest change triggers that collection at the next check. An unknown input (empty version, unreadable `boot_id`, static pods off) is skipped, never read as a change. Changes are therefore seen within about a minute.
+- **Listing and clearing:** a reason stays listed until 10 minutes after it stopped holding; the window is active while any reason is listed, so it clears 10 minutes after none holds. `reasons` are the listed reasons, in the order above.
+- **`since`:** when the window became active. Overlapping reasons keep one window and its start; a reason that begins after the window cleared opens a new one. `since` is omitted and `reasons` is `[]` while inactive.
+- **Metric:** `kubepulse_upgrade_window{node,reason}` has one series per reason, 1 while it is listed and 0 otherwise, so `max by (node)` equals `upgradeWindow.active`.
+- **Restarts:** the last inputs, the reason times and `since` are kept in `KUBEPULSE_STATE_DIR/window.json` (written on change, atomically, never containing more than the inputs above) and reloaded at start, so a reboot while the agent was down is still compared with the `boot_id` seen before, and an open window survives an agent restart. A file of another node or format version is ignored.
+- **Reporting:** a window change asks the reporter to compare at once, and the change is significant (`docs/specs/crds.md`). Before the first check of this process and without a saved state, the `NodeReport` omits `upgradeWindow`.
+
 ## Lifecycle and budgets
 
-- Start-up order: heartbeat, then facts, then probes, then log mining. A failed sub-system never blocks the heartbeat. Each sub-system runs in its own goroutine; one that panics or returns early is logged and restarted after 5 s.
+- Start-up order: heartbeat, then facts, then probes, then log mining. In detail: heartbeat, facts, upgrade window, report, canary discovery (`peers`), `PUT /peers`, probes, then log mining. A failed sub-system never blocks the heartbeat. Each sub-system runs in its own goroutine; one that panics or returns early is logged and restarted after 5 s. The canary's prober is restarted the same way, so its `/ok` keeps answering.
 - During a drain, DaemonSet pods normally keep running. On a reboot or kubelet restart the agent restarts and resumes from `/var/lib/kubepulse`.
 - Budget: the agent stays under 100m CPU and 128Mi at p95 on a 30-pod node, and otelcol under 100m and 128Mi. `make overhead` measures both, and E2 reports them.
 - API-server load: N nodes × (1 Lease renewal every 10 s, plus 1 `NodeReport` update every 60 s). Document the measured request rate.

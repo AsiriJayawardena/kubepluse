@@ -5,11 +5,13 @@
 // IPs with PUT /peers, which is accepted only from the node's host IP or, when a peers token is
 // configured, only with that bearer token.
 //
-// TODO(phase-2): probing. Every agent.probes.crossNode.intervalSeconds, GET /ok on every peer,
-// resolve agent.probes.dns.names and GET /large from one random peer; expose the results as
-// kubepulse_probe_success_ratio{source="canary"} and kubepulse_probe_latency_seconds. Before the
-// first accepted PUT /peers, use the headless Service when canary.headlessService is set, and
-// otherwise probe nothing. The prober reads Server.Peers.
+// Prober (prober.go) probes the peers every agent.probes.crossNode.intervalSeconds: GET /ok on
+// every peer, a lookup of agent.probes.dns.names and GET /large from one random peer, exported
+// as kubepulse_probe_success_ratio{source="canary"} and kubepulse_probe_latency_seconds. Before
+// the first accepted PUT /peers it probes no peers.
+//
+// TODO(phase-2): with canary.headlessService set, use the headless Service for peers until the
+// first PUT /peers (agent-protocol.md, "Canary"). Not built yet; the default is off.
 package canary
 
 import (
@@ -55,6 +57,8 @@ type Options struct {
 	PeersToken string
 	// Version and Commit label kubepulse_canary_build_info.
 	Version, Commit string
+	// Metrics, when set, adds families to /metrics (the prober's).
+	Metrics func() []metrics.Family
 	// Logger receives request rejections and peer-list changes; nil uses slog.Default().
 	Logger *slog.Logger
 }
@@ -79,6 +83,7 @@ type Server struct {
 	tokenHash []byte // sha256 of the peers token; nil in host-IP mode
 	version   string
 	commit    string
+	extra     func() []metrics.Family
 	logger    *slog.Logger
 
 	peers   atomic.Pointer[[]netip.Addr] // nil until the first accepted PUT /peers
@@ -98,6 +103,7 @@ func New(opts Options) (*Server, error) {
 		hostIP:  opts.HostIP.Unmap().WithZone(""),
 		version: opts.Version,
 		commit:  opts.Commit,
+		extra:   opts.Metrics,
 		logger:  opts.Logger,
 	}
 	if s.logger == nil {
@@ -288,9 +294,13 @@ func (s *Server) gather() []metrics.Family {
 		updates.Samples = append(updates.Samples,
 			metrics.CanaryPeerUpdatesTotal.Sample(float64(s.updates[res].Load()), resultNames[res]))
 	}
-	return []metrics.Family{
+	families := []metrics.Family{
 		metrics.BuildInfo(metrics.CanaryBuildInfo, s.version, s.commit),
 		peers,
 		updates,
 	}
+	if s.extra != nil {
+		families = append(families, s.extra()...)
+	}
+	return families
 }

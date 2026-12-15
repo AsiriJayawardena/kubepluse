@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fakeEnv(vars map[string]string) func(string) string {
@@ -26,6 +27,12 @@ func TestLoadAgent(t *testing.T) {
 		FactsIntervalMinutes:   DefaultFactsIntervalMinutes,
 		FactsReadKubeletConfig: true,
 		FactsReadStaticPods:    true,
+
+		StateDir:       DefaultStateDir,
+		CanaryEnabled:  true,
+		CanaryPort:     DefaultCanaryPort,
+		CanarySelector: DefaultCanarySelector,
+		Probes:         Probes{CrossNodeEnabled: true, IntervalSeconds: 15, TimeoutMs: 2000},
 	}
 	with := func(f func(*Agent)) Agent {
 		a := defaults
@@ -56,13 +63,38 @@ func TestLoadAgent(t *testing.T) {
 				"KUBEPULSE_FACTS_INTERVAL_MINUTES":    "30",
 				"KUBEPULSE_FACTS_READ_KUBELET_CONFIG": "false",
 				"KUBEPULSE_FACTS_READ_STATIC_PODS":    "0",
+
+				"KUBEPULSE_STATE_DIR":                "/var/lib/kp",
+				"KUBEPULSE_CANARY_ENABLED":           "false",
+				"KUBEPULSE_CANARY_PORT":              "9090",
+				"KUBEPULSE_CANARY_SELECTOR":          "app=canary,tier in (a,b)",
+				"KUBEPULSE_PEERS_TOKEN_FILE":         "/etc/kubepulse/peers/token",
+				"KUBEPULSE_PROBE_CROSS_NODE_ENABLED": "false",
+				"KUBEPULSE_PROBE_INTERVAL_SECONDS":   "30",
+				"KUBEPULSE_PROBE_TIMEOUT_MS":         "500",
 			},
 			want: Agent{
 				NodeName: "ip-10-0-0-5.ec2.internal", PodNamespace: "monitoring",
 				HeartbeatSeconds: 5, ReportSeconds: 30, MetricsAddr: "[::1]:9470", LogLevel: slog.LevelDebug,
 				HostRoot: "/hostfs", FactsIntervalMinutes: 30,
+				StateDir: "/var/lib/kp", CanaryPort: 9090, CanarySelector: "app=canary,tier in (a,b)",
+				PeersTokenFile: "/etc/kubepulse/peers/token",
+				Probes:         Probes{IntervalSeconds: 30, TimeoutMs: 500},
 			},
 		},
+		{
+			name: "probe bounds equal the chart schema's",
+			env:  node,
+			args: []string{"--probe-interval-seconds=3600", "--probe-timeout-ms=60000"},
+			want: with(func(a *Agent) { a.Probes.IntervalSeconds, a.Probes.TimeoutMs = 3600, 60000 }),
+		},
+		{name: "probe interval zero", env: node, args: []string{"--probe-interval-seconds=0"}, wantErr: []string{"probe interval 0s is outside 1-3600s"}},
+		{name: "probe timeout too long", env: node, args: []string{"--probe-timeout-ms=60001"}, wantErr: []string{"probe timeout 60001ms is outside"}},
+		{name: "canary port zero", env: node, args: []string{"--canary-port=0"}, wantErr: []string{"canary port 0 is outside"}},
+		{name: "canary selector invalid", env: node, args: []string{"--canary-selector=app in"}, wantErr: []string{"canary selector"}},
+		{name: "canary selector empty", env: node, args: []string{"--canary-selector= "}, wantErr: []string{"canary selector"}},
+		{name: "state dir relative", env: node, args: []string{"--state-dir=state"}, wantErr: []string{"state directory"}},
+		{name: "token file relative", env: node, args: []string{"--peers-token-file=token"}, wantErr: []string{"peers token file"}},
 		{
 			name: "facts flags",
 			env:  map[string]string{"NODE_NAME": "worker-1", "KUBEPULSE_FACTS_READ_STATIC_PODS": "false"},
@@ -187,6 +219,14 @@ func TestAgentDerivedValues(t *testing.T) {
 	a.FactsIntervalMinutes = 10
 	if got := a.FactsInterval().Minutes(); got != 10 {
 		t.Errorf("FactsInterval = %vm, want 10m", got)
+	}
+	p := Probes{IntervalSeconds: 15, TimeoutMs: 2000}
+	if p.Interval() != 15*time.Second || p.Timeout() != 2*time.Second {
+		t.Errorf("Probes interval %v timeout %v, want 15s and 2s", p.Interval(), p.Timeout())
+	}
+	p = Probes{IntervalSeconds: 1, TimeoutMs: 5000}
+	if p.Timeout() != time.Second {
+		t.Errorf("a timeout longer than the interval = %v, want it capped at 1s", p.Timeout())
 	}
 }
 

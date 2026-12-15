@@ -32,8 +32,8 @@ func (d Desc) Sample(value float64, labelValues ...string) Sample {
 }
 
 // The agent's metric families, exactly as in docs/specs/agent-protocol.md ("Metrics").
-// spec_test.go checks names, types and labels against the spec table. Phase 0 exposes only
-// AgentBuildInfo; the Phase 2 sub-systems expose the rest.
+// spec_test.go checks names, types and labels against the spec table. The canary also writes
+// ProbeSuccessRatio and ProbeLatencySeconds (source="canary"), which the agent re-exports.
 var (
 	ProbeSuccessRatio = Desc{
 		Name: "kubepulse_probe_success_ratio", Type: TypeGauge,
@@ -75,6 +75,11 @@ var (
 		Labels: []string{"node", "reason"},
 		Help:   "Log lines dropped before mining, by reason.",
 	}
+	AgentPeerUpdatesTotal = Desc{
+		Name: "kubepulse_agent_peer_updates_total", Type: TypeCounter,
+		Labels: []string{"node", "result"},
+		Help:   "PUT /peers requests the agent sent to its local canary, by result.",
+	}
 	AgentBuildInfo = Desc{
 		Name: "kubepulse_agent_build_info", Type: TypeGauge,
 		Labels: []string{"version", "commit"},
@@ -94,6 +99,7 @@ func Spec() []Desc {
 		AgentQueueBytes,
 		AgentHeartbeatFailuresTotal,
 		AgentDroppedLogLinesTotal,
+		AgentPeerUpdatesTotal,
 		AgentBuildInfo,
 		CanaryBuildInfo,
 		CanaryPeers,

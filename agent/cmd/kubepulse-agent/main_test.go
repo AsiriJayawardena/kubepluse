@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"kubepulse.example.io/agent/internal/config"
+	"kubepulse.example.io/agent/internal/facts"
 	"kubepulse.example.io/agent/internal/health"
 	"kubepulse.example.io/agent/internal/kube"
 	"kubepulse.example.io/agent/internal/kube/kubetest"
@@ -35,6 +36,8 @@ func testConfig() config.Agent {
 		HeartbeatSeconds: 1, ReportSeconds: 10, MetricsAddr: "127.0.0.1:0",
 		HostRoot: "/nonexistent-host-root", FactsIntervalMinutes: 10,
 		FactsReadKubeletConfig: true, FactsReadStaticPods: true,
+		CanaryEnabled: true, CanaryPort: 8080, CanarySelector: config.DefaultCanarySelector,
+		Probes: config.Probes{CrossNodeEnabled: true, IntervalSeconds: 1, TimeoutMs: 100},
 	}
 }
 
@@ -153,8 +156,57 @@ func TestServeLifecycle(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve did not stop after cancellation")
 	}
-	if !strings.Contains(logs.String(), `"pending":["probes","peers","logtpl","window"]`) {
-		t.Errorf("logs do not list the pending sub-systems:\n%s", logs.String())
+	if !strings.Contains(logs.String(), `"running":["heartbeat","facts","window","report","peers","peers-push","probes"]`) ||
+		!strings.Contains(logs.String(), `"pending":["logtpl"]`) {
+		t.Errorf("logs do not list the running and pending sub-systems:\n%s", logs.String())
+	}
+}
+
+func TestCanaryDisabledSkipsCanarySubsystems(t *testing.T) {
+	cfg := testConfig()
+	cfg.CanaryEnabled = false
+	clients, _ := fakeClients()
+	a := newAgent(cfg, clients, discard())
+	if a.peers != nil || a.pusher != nil || a.probes != nil {
+		t.Fatal("canary sub-systems built although canary.enabled is false")
+	}
+	var names []string
+	for _, s := range a.subsystems() {
+		names = append(names, s.name)
+	}
+	if strings.Join(names, ",") != "heartbeat,facts,window,report" {
+		t.Errorf("sub-systems = %v", names)
+	}
+	if a.reportProbes() != nil {
+		t.Error("probe ratios reported without probes")
+	}
+	for _, f := range a.gather() {
+		if strings.Contains(f.Name, "probe") || strings.Contains(f.Name, "peer") {
+			t.Errorf("family %s exported without the canary", f.Name)
+		}
+	}
+}
+
+func TestReportInputs(t *testing.T) {
+	clients, _ := fakeClients()
+	a := newAgent(testConfig(), clients, discard())
+	if a.reportWindow() != nil {
+		t.Error("window reported before the first observation")
+	}
+	if a.reportProbes() != nil {
+		t.Error("probes reported before the first round")
+	}
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	a.observe(facts.Observation{Time: at, Unschedulable: true, KubeletVersion: "v1.31.4", BootID: "b1"})
+	w := a.reportWindow()
+	if w == nil || !w.Active || len(w.Reasons) != 1 || w.Reasons[0] != "cordoned" {
+		t.Fatalf("window = %+v, want active and cordoned", w)
+	}
+	if w.Since == "" {
+		t.Error("an active window has no since")
+	}
+	if tg := a.targets(); tg.Local != "" || len(tg.Remote) != 0 {
+		t.Errorf("targets before the canary informer synced = %+v", tg)
 	}
 }
 

@@ -132,6 +132,47 @@ func (c *Collector) Collect(nodeName string, node *corev1.Node, now time.Time) (
 	return redactRecord(rec), n.list
 }
 
+// StaticPodStamp fingerprints the static pod manifests by name, size and modification time,
+// without reading them, so a per-minute check costs one directory listing and a stat per
+// manifest. It is "" when static pods are not read, and "unreadable" when the directory cannot be
+// listed. kubeadm rewrites a manifest when it changes a control-plane image.
+func (c *Collector) StaticPodStamp() string {
+	if !c.ReadStaticPods {
+		return ""
+	}
+	names, err := c.listDir(c.Paths.StaticPods)
+	if err != nil {
+		return "unreadable"
+	}
+	var b strings.Builder
+	for _, name := range names {
+		if !hasSuffix(name, staticPodSuffixes) {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(c.Paths.StaticPods, name))
+		if err != nil {
+			fmt.Fprintf(&b, "%s:?\n", name)
+			continue
+		}
+		fmt.Fprintf(&b, "%s:%d:%d\n", name, fi.Size(), fi.ModTime().UnixNano())
+	}
+	return b.String()
+}
+
+// StaticPodImages returns "component=image" for each static pod, sorted; nil when the static
+// pods are unknown.
+func StaticPodImages(pods []StaticPod) []string {
+	if pods == nil {
+		return nil
+	}
+	out := make([]string, 0, len(pods))
+	for _, p := range pods {
+		out = append(out, deref(p.Component)+"="+deref(p.Image))
+	}
+	slices.Sort(out)
+	return out
+}
+
 // BootID returns the host's boot ID, or nil when it cannot be read.
 func (c *Collector) BootID() *string {
 	b, err := c.read(c.Paths.BootID)

@@ -63,10 +63,12 @@ class NodeRequirementSpec:
         if has_default:
             if source != "node_facts":
                 raise NodeRequirementParamsError(
-                    "when_absent: only valid with source node_facts (an absent node_status path is no finding)"
+                    "when_absent: only valid with source node_facts (absent node_status is no finding)"
                 )
             if segments[-1][0] != "key":
-                raise NodeRequirementParamsError("when_absent: the last segment of field must be a key, not []")
+                raise NodeRequirementParamsError(
+                    "when_absent: the last segment of field must be a key, not []"
+                )
             if render_value(default) is None:
                 raise NodeRequirementParamsError(f"when_absent: {default!r} is not a scalar")
         unless: Exemption | None = None

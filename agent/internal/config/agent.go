@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"path"
 	"time"
+
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 // Agent defaults (docs/specs/config.md and docs/specs/agent-protocol.md).
@@ -18,6 +20,11 @@ const (
 	// host path under this root (agent-protocol.md, "Pod layout").
 	DefaultHostRoot             = "/host"
 	DefaultFactsIntervalMinutes = 10
+	// DefaultStateDir is the agent's read-write hostPath (agent-protocol.md, "Pod layout").
+	DefaultStateDir = "/var/lib/kubepulse"
+	// DefaultCanarySelector selects the canary pods by the chart's labels
+	// (charts/kubepulse/templates/canary-daemonset.yaml); the chart adds the release instance.
+	DefaultCanarySelector = "app.kubernetes.io/name=kubepulse,app.kubernetes.io/component=canary"
 )
 
 // Bounds on the agent's intervals. The report is the heavier write, so it may not run more
@@ -57,6 +64,19 @@ type Agent struct {
 	FactsReadKubeletConfig bool
 	// FactsReadStaticPods enables the static pod manifests (agent.facts.readStaticPods).
 	FactsReadStaticPods bool
+	// StateDir is the agent's read-write state directory (upgrade-window state, later Drain).
+	StateDir string
+	// CanaryEnabled turns on canary discovery, PUT /peers and the probes (canary.enabled).
+	CanaryEnabled bool
+	// CanaryPort is the canaries' port (canary.port).
+	CanaryPort int
+	// CanarySelector is the label selector of the canary pods in PodNamespace.
+	CanarySelector string
+	// PeersTokenFile is the mounted canary.peersTokenSecret; when set, PUT /peers carries it as a
+	// bearer token. It is re-read before every request, so a rotated Secret is picked up.
+	PeersTokenFile string
+	// Probes are the host-network probe settings (agent.probes.crossNode).
+	Probes Probes
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
 }
@@ -85,6 +105,17 @@ func LoadAgent(src Source) (Agent, error) {
 		"read the kubelet config file and flags into NodeFacts")
 	l.boolVar(&a.FactsReadStaticPods, "facts-read-static-pods", "KUBEPULSE_FACTS_READ_STATIC_PODS", true,
 		"read the static pod manifests into NodeFacts")
+	l.stringVar(&a.StateDir, "state-dir", "KUBEPULSE_STATE_DIR", DefaultStateDir,
+		"read-write directory for the agent's state")
+	l.boolVar(&a.CanaryEnabled, "canary-enabled", "KUBEPULSE_CANARY_ENABLED", true,
+		"discover the canary pods, send PUT /peers and probe the canaries")
+	l.intVar(&a.CanaryPort, "canary-port", "KUBEPULSE_CANARY_PORT", DefaultCanaryPort,
+		"port of the canary pods")
+	l.stringVar(&a.CanarySelector, "canary-selector", "KUBEPULSE_CANARY_SELECTOR", DefaultCanarySelector,
+		"label selector of the canary pods in the pod namespace")
+	l.stringVar(&a.PeersTokenFile, "peers-token-file", "KUBEPULSE_PEERS_TOKEN_FILE", "",
+		"file holding the bearer token for PUT /peers (canary.peersTokenSecret); re-read before every request")
+	l.probeVars(&a.Probes)
 	l.stringVar(&level, "log-level", "KUBEPULSE_LOG_LEVEL", "info", "debug, info, warn or error")
 	if err := l.parse(src.Args); err != nil {
 		return Agent{}, err
@@ -122,14 +153,33 @@ func (a Agent) Validate() error {
 	if err := validateListenAddr(a.MetricsAddr); err != nil {
 		errs = append(errs, fmt.Errorf("metrics address %q: %w", a.MetricsAddr, err))
 	}
-	if !path.IsAbs(a.HostRoot) || path.Clean(a.HostRoot) != a.HostRoot {
+	if !isCleanAbs(a.HostRoot) {
 		errs = append(errs, fmt.Errorf("host root %q must be a clean absolute path", a.HostRoot))
 	}
 	if a.FactsIntervalMinutes < MinFactsMinutes || a.FactsIntervalMinutes > MaxFactsMinutes {
 		errs = append(errs, fmt.Errorf("facts interval %dm is outside %d-%dm",
 			a.FactsIntervalMinutes, MinFactsMinutes, MaxFactsMinutes))
 	}
+	if !isCleanAbs(a.StateDir) {
+		errs = append(errs, fmt.Errorf("state directory %q must be a clean absolute path", a.StateDir))
+	}
+	if err := validatePort(a.CanaryPort); err != nil {
+		errs = append(errs, fmt.Errorf("canary %w", err))
+	}
+	if sel, err := labels.Parse(a.CanarySelector); err != nil {
+		errs = append(errs, fmt.Errorf("canary selector %q: %w", a.CanarySelector, err))
+	} else if sel.Empty() {
+		errs = append(errs, errors.New("canary selector is empty; it would select every pod in the namespace"))
+	}
+	if a.PeersTokenFile != "" && !isCleanAbs(a.PeersTokenFile) {
+		errs = append(errs, fmt.Errorf("peers token file %q must be a clean absolute path", a.PeersTokenFile))
+	}
+	errs = append(errs, a.Probes.validate()...)
 	return errors.Join(errs...)
+}
+
+func isCleanAbs(p string) bool {
+	return path.IsAbs(p) && path.Clean(p) == p
 }
 
 // HeartbeatInterval is HeartbeatSeconds as a duration.
@@ -164,6 +214,14 @@ func (a Agent) LogValue() slog.Value {
 		slog.Int("factsIntervalMinutes", a.FactsIntervalMinutes),
 		slog.Bool("factsReadKubeletConfig", a.FactsReadKubeletConfig),
 		slog.Bool("factsReadStaticPods", a.FactsReadStaticPods),
+		slog.String("stateDir", a.StateDir),
+		slog.Bool("canaryEnabled", a.CanaryEnabled),
+		slog.Int("canaryPort", a.CanaryPort),
+		slog.String("canarySelector", a.CanarySelector),
+		slog.String("peersTokenFile", a.PeersTokenFile),
+		slog.Bool("probeCrossNodeEnabled", a.Probes.CrossNodeEnabled),
+		slog.Int("probeIntervalSeconds", a.Probes.IntervalSeconds),
+		slog.Int("probeTimeoutMs", a.Probes.TimeoutMs),
 		slog.String("logLevel", a.LogLevel.String()),
 	)
 }

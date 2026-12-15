@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -32,12 +33,17 @@ func fakeFiles(files map[string]string) func(string) ([]byte, error) {
 func TestLoadCanary(t *testing.T) {
 	hostIP := map[string]string{"HOST_IP": "10.0.0.5"}
 	tokenEnv := map[string]string{"KUBEPULSE_PEERS_TOKEN_FILE": testTokenPath}
-	defaults := Canary{
+	probeDefaults := func(c Canary) Canary {
+		c.Probes = Probes{CrossNodeEnabled: true, IntervalSeconds: 15, TimeoutMs: 2000}
+		c.DNSEnabled, c.DNSNames, c.LargePayloadEnabled = true, []string{DefaultDNSNames}, true
+		return c
+	}
+	defaults := probeDefaults(Canary{
 		Port:              DefaultCanaryPort,
 		LargePayloadBytes: DefaultLargePayloadBytes,
 		HostIP:            netip.MustParseAddr("10.0.0.5"),
 		LogLevel:          slog.LevelInfo,
-	}
+	})
 	with := func(f func(*Canary)) Canary {
 		c := defaults
 		f(&c)
@@ -59,7 +65,7 @@ func TestLoadCanary(t *testing.T) {
 				"HOST_IP": "fd00::5", "KUBEPULSE_CANARY_PORT": "9090",
 				"KUBEPULSE_LARGE_PAYLOAD_BYTES": "9000", "KUBEPULSE_LOG_LEVEL": "error",
 			},
-			want: Canary{Port: 9090, LargePayloadBytes: 9000, HostIP: netip.MustParseAddr("fd00::5"), LogLevel: slog.LevelError},
+			want: probeDefaults(Canary{Port: 9090, LargePayloadBytes: 9000, HostIP: netip.MustParseAddr("fd00::5"), LogLevel: slog.LevelError}),
 		},
 		{
 			name: "flags override environment",
@@ -76,10 +82,10 @@ func TestLoadCanary(t *testing.T) {
 			name:  "token instead of host IP; surrounding whitespace trimmed",
 			env:   tokenEnv,
 			files: map[string]string{testTokenPath: "  " + testToken + "\n"},
-			want: Canary{
+			want: probeDefaults(Canary{
 				Port: DefaultCanaryPort, LargePayloadBytes: DefaultLargePayloadBytes, LogLevel: slog.LevelInfo,
 				PeersTokenFile: testTokenPath, PeersToken: Secret(testToken),
-			},
+			}),
 		},
 		{
 			name:  "token and host IP",
@@ -117,6 +123,36 @@ func TestLoadCanary(t *testing.T) {
 			args:    []string{fmt.Sprintf("--large-payload-bytes=%d", MaxLargePayloadBytes+1)},
 			wantErr: []string{"is outside 1-1048576"},
 		},
+		{
+			name: "probe settings",
+			env: map[string]string{
+				"HOST_IP": "10.0.0.5", "NODE_NAME": "worker-1",
+				"KUBEPULSE_PROBE_INTERVAL_SECONDS": "30", "KUBEPULSE_PROBE_TIMEOUT_MS": "750",
+				"KUBEPULSE_PROBE_CROSS_NODE_ENABLED": "false", "KUBEPULSE_PROBE_LARGE_PAYLOAD_ENABLED": "false",
+				"KUBEPULSE_PROBE_DNS_NAMES": " kubernetes.default.svc.cluster.local. , ,example.internal ",
+			},
+			want: with(func(c *Canary) {
+				c.NodeName = "worker-1"
+				c.Probes = Probes{IntervalSeconds: 30, TimeoutMs: 750}
+				c.LargePayloadEnabled = false
+				c.DNSNames = []string{"kubernetes.default.svc.cluster.local.", "example.internal"}
+			}),
+		},
+		{
+			name: "DNS off with no names",
+			env:  map[string]string{"HOST_IP": "10.0.0.5", "KUBEPULSE_PROBE_DNS_ENABLED": "false", "KUBEPULSE_PROBE_DNS_NAMES": ","},
+			want: with(func(c *Canary) { c.DNSEnabled, c.DNSNames = false, nil }),
+		},
+		{name: "DNS on with no names", env: hostIP, args: []string{"--probe-dns-names= , "}, wantErr: []string{"no DNS names"}},
+		{
+			name:    "too many DNS names",
+			env:     hostIP,
+			args:    []string{"--probe-dns-names=" + strings.TrimSuffix(strings.Repeat("a.example,", 33), ",")},
+			wantErr: []string{"33 DNS names exceed the limit of 32"},
+		},
+		{name: "DNS name too long", env: hostIP, args: []string{"--probe-dns-names=" + strings.Repeat("a", 254)}, wantErr: []string{"exceeds 253"}},
+		{name: "probe interval too long", env: hostIP, args: []string{"--probe-interval-seconds=3601"}, wantErr: []string{"probe interval 3601s"}},
+		{name: "node name invalid", env: map[string]string{"HOST_IP": "10.0.0.5", "NODE_NAME": "Worker_1"}, wantErr: []string{"DNS-1123 subdomain"}},
 		{name: "log level unknown", env: hostIP, args: []string{"--log-level=trace"}, wantErr: []string{`log level "trace"`}},
 		{name: "positional argument", env: hostIP, args: []string{"serve"}, wantErr: []string{"unexpected arguments"}},
 	}
@@ -142,7 +178,7 @@ func TestLoadCanary(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LoadCanary: %v", err)
 			}
-			if got != tc.want {
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("LoadCanary:\n got %+v\nwant %+v", got, tc.want)
 			}
 		})
@@ -157,6 +193,30 @@ func TestLoadCanaryHelp(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "[env HOST_IP]") {
 		t.Errorf("usage does not mention HOST_IP:\n%s", out.String())
+	}
+}
+
+func TestReadPeersToken(t *testing.T) {
+	files := fakeFiles(map[string]string{
+		"/ok":    "\n" + testToken + "  \n",
+		"/short": "tooshort",
+		"/space": "abcdefgh ijklmnopq",
+		"/big":   strings.Repeat("a", 4097),
+	})
+	tok, err := ReadPeersToken(files, "/ok")
+	if err != nil || tok.Value() != testToken {
+		t.Fatalf("ReadPeersToken = %v, %v", tok, err)
+	}
+	for path, want := range map[string]string{
+		"/missing": "file does not exist",
+		"/short":   "shorter than 16 bytes",
+		"/space":   "visible ASCII",
+		"/big":     "larger than 4096 bytes",
+	} {
+		_, err := ReadPeersToken(files, path)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ReadPeersToken(%s) error %v, want %q", path, err, want)
+		}
 	}
 }
 

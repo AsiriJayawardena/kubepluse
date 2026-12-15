@@ -91,7 +91,52 @@ func TestWriteTextRejectsInvalidFamilies(t *testing.T) {
 		{"name starts with digit", []Family{gauge("1kubepulse")}, "invalid name"},
 		{"name with dash", []Family{gauge("kubepulse-agent")}, "invalid name"},
 		{"missing type", []Family{{Name: "kubepulse_x"}}, "not supported"},
-		{"histogram", []Family{{Name: "kubepulse_x_seconds", Type: TypeHistogram}}, "not supported"},
+		{"summary", []Family{{Name: "kubepulse_x_seconds", Type: "summary"}}, "not supported"},
+		{
+			"histogram sample without a histogram value",
+			[]Family{{Name: "kubepulse_x_seconds", Type: TypeHistogram, Samples: []Sample{sample()}}},
+			"without a histogram value",
+		},
+		{
+			"gauge sample with a histogram value",
+			[]Family{gauge("kubepulse_x", Sample{Histogram: &HistogramValue{}})},
+			"only histogram samples",
+		},
+		{
+			"histogram with an le label",
+			[]Family{{Name: "kubepulse_x_seconds", Type: TypeHistogram, Samples: []Sample{
+				{Labels: []Label{{Name: "le", Value: "1"}}, Histogram: &HistogramValue{}},
+			}}},
+			`label "le"`,
+		},
+		{
+			"histogram with decreasing bounds",
+			[]Family{{Name: "kubepulse_x_seconds", Type: TypeHistogram, Samples: []Sample{
+				{Histogram: &HistogramValue{Buckets: []Bucket{{UpperBound: 1, Count: 1}, {UpperBound: 0.5, Count: 1}}, Count: 1}},
+			}}},
+			"bounds must increase",
+		},
+		{
+			"histogram with non-cumulative counts",
+			[]Family{{Name: "kubepulse_x_seconds", Type: TypeHistogram, Samples: []Sample{
+				{Histogram: &HistogramValue{Buckets: []Bucket{{UpperBound: 1, Count: 2}, {UpperBound: 2, Count: 1}}, Count: 2}},
+			}}},
+			"counts be cumulative",
+		},
+		{
+			"histogram with an infinite bound",
+			[]Family{{Name: "kubepulse_x_seconds", Type: TypeHistogram, Samples: []Sample{
+				{Histogram: &HistogramValue{Buckets: []Bucket{{UpperBound: math.Inf(1), Count: 1}}, Count: 1}},
+			}}},
+			"must be finite",
+		},
+		{
+			"histogram bucket above the total",
+			[]Family{{Name: "kubepulse_x_seconds", Type: TypeHistogram, Samples: []Sample{
+				{Histogram: &HistogramValue{Buckets: []Bucket{{UpperBound: 1, Count: 3}}, Count: 2}},
+			}}},
+			"exceeds the total",
+		},
 		{"counter without _total", []Family{{Name: "kubepulse_x", Type: TypeCounter}}, "_total"},
 		{"invalid help", []Family{{Name: "kubepulse_x", Type: TypeGauge, Help: "bad \xff"}}, "UTF-8"},
 		{"empty label name", []Family{gauge("kubepulse_x", sample(Label{Name: "", Value: "v"}))}, "invalid label name"},
@@ -202,26 +247,33 @@ var (
 
 // checkExposition checks text against the line grammar of the text format, version 0.0.4:
 // every line is a HELP, TYPE or sample line; each family has one TYPE line; and a family's
-// samples follow its TYPE line without interleaving with other families.
+// samples follow its TYPE line without interleaving with other families. A histogram family's
+// samples are its _bucket, _sum and _count series.
 func checkExposition(t *testing.T, text string) {
 	t.Helper()
 	if !strings.HasSuffix(text, "\n") {
 		t.Fatalf("exposition does not end with a newline")
 	}
 	typed := map[string]bool{}
-	current := ""
+	current, currentType := "", ""
 	for i, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
 		switch {
 		case helpLine.MatchString(line):
 		case typeLine.MatchString(line):
-			name := typeLine.FindStringSubmatch(line)[1]
+			m := typeLine.FindStringSubmatch(line)
+			name := m[1]
 			if typed[name] {
 				t.Errorf("line %d: second TYPE line for %s", i+1, name)
 			}
 			typed[name] = true
-			current = name
+			current, currentType = name, m[2]
 		case sampleLine.MatchString(line):
-			if name := sampleLine.FindStringSubmatch(line)[1]; name != current {
+			name := sampleLine.FindStringSubmatch(line)[1]
+			ok := name == current
+			if currentType == "histogram" {
+				ok = name == current+"_bucket" || name == current+"_sum" || name == current+"_count"
+			}
+			if !ok {
 				t.Errorf("line %d: sample of %s outside its family (current %q)", i+1, name, current)
 			}
 		default:

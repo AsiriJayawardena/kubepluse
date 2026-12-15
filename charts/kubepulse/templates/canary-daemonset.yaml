@@ -3,8 +3,11 @@ kubepulse-canary DaemonSet (docs/specs/agent-protocol.md, "Canary"): on the pod 
 measures the failure the agent survives. No API access (its ServiceAccount has no bindings and no
 token is mounted), non-root, read-only root filesystem, no capabilities. PUT /peers is accepted
 from the node's own IP (HOST_IP) or, when canary.peersTokenSecret is set, with that bearer token
-(the Secret needs the key "token" and is mounted into the canary pod only; agent-side use is
-rendered with the agent's probe sub-system).
+(the Secret needs the key "token"; it is mounted into this pod and into the agent, which sends it).
+Every agent.probes.crossNode.intervalSeconds the canary probes its peers (GET /ok), resolves
+agent.probes.dns.names and fetches GET /large from one random peer; the local agent scrapes the
+results from /metrics. The DNS probe is turned off when the name list is empty, because the canary
+refuses to start with the probe on and no names.
 */ -}}
 {{- if .Values.canary.enabled }}
 apiVersion: apps/v1
@@ -56,6 +59,22 @@ spec:
               value: {{ .Values.canary.port | quote }}
             - name: KUBEPULSE_LARGE_PAYLOAD_BYTES
               value: {{ .Values.agent.probes.largePayload.bytes | quote }}
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: KUBEPULSE_PROBE_CROSS_NODE_ENABLED
+              value: {{ .Values.agent.probes.crossNode.enabled | quote }}
+            - name: KUBEPULSE_PROBE_INTERVAL_SECONDS
+              value: {{ .Values.agent.probes.crossNode.intervalSeconds | quote }}
+            - name: KUBEPULSE_PROBE_TIMEOUT_MS
+              value: {{ .Values.agent.probes.crossNode.timeoutMs | quote }}
+            - name: KUBEPULSE_PROBE_DNS_ENABLED
+              value: {{ and .Values.agent.probes.dns.enabled (gt (len .Values.agent.probes.dns.names) 0) | quote }}
+            - name: KUBEPULSE_PROBE_DNS_NAMES
+              value: {{ join "," .Values.agent.probes.dns.names | quote }}
+            - name: KUBEPULSE_PROBE_LARGE_PAYLOAD_ENABLED
+              value: {{ .Values.agent.probes.largePayload.enabled | quote }}
             {{- if .Values.canary.peersTokenSecret }}
             - name: KUBEPULSE_PEERS_TOKEN_FILE
               value: /etc/kubepulse/peers/token

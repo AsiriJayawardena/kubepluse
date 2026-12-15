@@ -9,8 +9,9 @@
 // interval after the previous write. The API-server latency, log-template and data-channel
 // counters ride along with the next write.
 //
-// The sub-systems that feed probes, the upgrade window, log templates and the data channel arrive
-// in Phase 2 slice 2; until then those fields are omitted, which readers treat as unknown.
+// The probes and upgrade-window sub-systems feed probes and upgradeWindow, and trigger an
+// evaluation when they change. Log templates and the data channel arrive in a later Phase 2
+// slice; until then those fields are omitted, which readers treat as unknown.
 package report
 
 import (

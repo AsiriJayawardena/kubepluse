@@ -3,10 +3,10 @@
 // NodeFacts) and the data channel (/metrics, scraped by the otelcol sidecar).
 //
 // It loads and validates its configuration, serves /healthz, /readyz and /metrics on the metrics
-// address, starts the sub-systems in the spec's order, and shuts down gracefully on SIGTERM or
-// SIGINT. Each sub-system runs in its own goroutine and is restarted if it panics, so a failing
-// one never blocks the heartbeat. The probes, peers, log-template and upgrade-window sub-systems
-// arrive in Phase 2 slice 2 (docs/roadmap.md).
+// address, starts the sub-systems in the spec's order (heartbeat, facts, upgrade window, report,
+// canary peers, probes), and shuts down gracefully on SIGTERM or SIGINT. Each sub-system runs in
+// its own goroutine and is restarted if it panics or returns, so a failing one never blocks the
+// heartbeat. Log-template mining arrives in a later Phase 2 slice (docs/roadmap.md).
 package main
 
 import (
@@ -18,12 +18,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
 	"time"
 
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/rest"
 
 	"kubepulse.example.io/agent/internal/config"
@@ -33,8 +35,11 @@ import (
 	"kubepulse.example.io/agent/internal/httpserv"
 	"kubepulse.example.io/agent/internal/kube"
 	"kubepulse.example.io/agent/internal/metrics"
+	"kubepulse.example.io/agent/internal/peers"
+	"kubepulse.example.io/agent/internal/probes"
 	"kubepulse.example.io/agent/internal/report"
 	"kubepulse.example.io/agent/internal/version"
+	"kubepulse.example.io/agent/internal/window"
 )
 
 // Exit codes.
@@ -44,10 +49,9 @@ const (
 	exitUsage   = 2
 )
 
-// pendingSubsystems are the sub-systems not in this build yet (Phase 2 slice 2), in start-up
-// order (agent-protocol.md, "Lifecycle and budgets": heartbeat, then facts, then probes, then
-// log mining).
-var pendingSubsystems = []string{"probes", "peers", "logtpl", "window"}
+// pendingSubsystems are the sub-systems not in this build yet. Log mining waits for the
+// NodeReport template field (docs/specs/crds.md, "Open").
+var pendingSubsystems = []string{"logtpl"}
 
 // conditionFactsPublished is the NodeReport condition that carries the facts publisher's state.
 const conditionFactsPublished = "FactsPublished"
@@ -114,14 +118,25 @@ type agent struct {
 	logger    *slog.Logger
 	heartbeat *heartbeat.Heartbeat
 	facts     *facts.Publisher
+	window    *window.Window
 	report    *report.Reporter
+	// The canary sub-systems are nil when canary.enabled is false.
+	peers  *peers.Watcher
+	pusher *peers.Pusher
+	probes *probes.Prober
 }
 
 // newAgent builds the sub-systems from the configuration and clients.
 func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
-	labels := map[string]string{"app.kubernetes.io/name": "kubepulse-agent"}
+	objLabels := map[string]string{"app.kubernetes.io/name": "kubepulse-agent"}
 	nodes := kube.NewNodeGetter(c.Core, cfg.NodeName)
 	a := &agent{cfg: cfg, logger: logger}
+	a.window = window.New(window.Config{
+		NodeName: cfg.NodeName,
+		StateDir: cfg.StateDir,
+		OnChange: a.triggerReport,
+		Logger:   logger.With("subsystem", "window"),
+	})
 
 	a.heartbeat = heartbeat.New(heartbeat.Config{
 		Leases:    c.HeartbeatCoordination,
@@ -139,23 +154,121 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 			ReadStaticPods:    cfg.FactsReadStaticPods,
 		},
 		Nodes:    nodes,
-		Writer:   kube.NewStatusWriter(c.Dynamic, kube.NodeFactsResource, "NodeFacts", cfg.NodeName, labels, nodes),
+		Writer:   kube.NewStatusWriter(c.Dynamic, kube.NodeFactsResource, "NodeFacts", cfg.NodeName, objLabels, nodes),
 		NodeName: cfg.NodeName,
 		Interval: cfg.FactsInterval(),
+		Observe:  a.observe,
 		Logger:   logger.With("subsystem", "facts"),
 	})
 	a.report = report.New(report.Config{
-		Writer:        kube.NewStatusWriter(c.Dynamic, kube.NodeReportResource, "NodeReport", cfg.NodeName, labels, nodes),
+		Writer:        kube.NewStatusWriter(c.Dynamic, kube.NodeReportResource, "NodeReport", cfg.NodeName, objLabels, nodes),
 		AgentVersion:  version.Version,
 		MaxAge:        cfg.ReportInterval(),
 		CheckInterval: cfg.HeartbeatInterval(),
 		Inputs: report.Inputs{
 			APIServerLatency: a.heartbeat.LastLatency,
+			Probes:           a.reportProbes,
+			Window:           a.reportWindow,
 			Conditions:       a.factsCondition,
 		},
 		Logger: logger.With("subsystem", "report"),
 	})
+	if cfg.CanaryEnabled {
+		a.newCanarySubsystems(c)
+	}
 	return a
+}
+
+// newCanarySubsystems builds canary discovery, PUT /peers and the probes.
+func (a *agent) newCanarySubsystems(c *kube.Clients) {
+	cfg := a.cfg
+	sel, err := labels.Parse(cfg.CanarySelector)
+	if err != nil { // config.Validate rejects this; keep the rest of the agent running regardless
+		a.logger.Error("invalid canary selector; canary peers and probes are off", "err", err)
+		return
+	}
+	a.peers = peers.NewWatcher(peers.WatcherConfig{
+		Pods:      c.Core,
+		Namespace: cfg.PodNamespace,
+		Selector:  sel,
+		NodeName:  cfg.NodeName,
+		OnChange:  func() { a.pusher.Trigger() },
+		Logger:    a.logger.With("subsystem", "peers"),
+	})
+	a.pusher = peers.NewPusher(peers.PusherConfig{
+		Snapshot:  a.peers.Snapshot,
+		Port:      cfg.CanaryPort,
+		NodeName:  cfg.NodeName,
+		TokenFile: cfg.PeersTokenFile,
+		Logger:    a.logger.With("subsystem", "peers"),
+	})
+	a.probes = probes.New(probes.Config{
+		NodeName:  cfg.NodeName,
+		Targets:   a.targets,
+		CrossNode: cfg.Probes.CrossNodeEnabled,
+		Interval:  cfg.Probes.Interval(),
+		Timeout:   cfg.Probes.Timeout(),
+		OnRound:   a.triggerReport,
+		Logger:    a.logger.With("subsystem", "probes"),
+	})
+}
+
+// triggerReport asks the reporter to compare now; it writes only on a significant change.
+func (a *agent) triggerReport() {
+	if a.report != nil {
+		a.report.Trigger()
+	}
+}
+
+// observe feeds the facts publisher's per-minute check to the upgrade window.
+func (a *agent) observe(o facts.Observation) {
+	a.window.Observe(window.Observation{
+		Time:            o.Time,
+		Cordoned:        o.Unschedulable,
+		KubeletVersion:  o.KubeletVersion,
+		BootID:          o.BootID,
+		StaticPodImages: o.StaticPodImages,
+	})
+}
+
+// targets turns the canary snapshot into probe addresses.
+func (a *agent) targets() probes.Targets {
+	snap := a.peers.Snapshot()
+	port := uint16(a.cfg.CanaryPort) //nolint:gosec // G115: config.Validate keeps the port in 1-65535
+	var t probes.Targets
+	if snap.Local.IsValid() {
+		t.Local = netip.AddrPortFrom(snap.Local, port).String()
+	}
+	t.Remote = make([]string, len(snap.Remote))
+	for i, ip := range snap.Remote {
+		t.Remote[i] = netip.AddrPortFrom(ip, port).String()
+	}
+	return t
+}
+
+// reportProbes returns the NodeReport probe ratios, or nil when no probe has data.
+func (a *agent) reportProbes() *report.Probes {
+	if a.probes == nil {
+		return nil
+	}
+	r := a.probes.Ratios()
+	if r.CrossNode == nil && r.DNS == nil && r.LargePayload == nil {
+		return nil
+	}
+	return &report.Probes{CrossNodeSuccess: r.CrossNode, DNSSuccess: r.DNS, LargePayloadSuccess: r.LargePayload}
+}
+
+// reportWindow returns the NodeReport upgrade window, or nil before it is known.
+func (a *agent) reportWindow() *report.UpgradeWindow {
+	st, ok := a.window.Status()
+	if !ok {
+		return nil
+	}
+	w := &report.UpgradeWindow{Active: st.Active, Reasons: st.Reasons}
+	if !st.Since.IsZero() {
+		w.Since = st.Since.UTC().Format(time.RFC3339)
+	}
+	return w
 }
 
 // factsCondition turns the facts publisher's state into the FactsPublished condition.
@@ -171,22 +284,56 @@ func (a *agent) factsCondition() []report.ConditionInput {
 	return []report.ConditionInput{{Type: conditionFactsPublished, Status: status, Reason: st.Reason}}
 }
 
+// subsystem is one supervised goroutine.
+type subsystem struct {
+	name string
+	run  func(context.Context)
+}
+
+// subsystems lists the sub-systems in start-up order (agent-protocol.md, "Lifecycle and
+// budgets"): heartbeat first, then facts, the upgrade window and the report, then canary
+// discovery and the probes.
+func (a *agent) subsystems() []subsystem {
+	list := []subsystem{
+		{"heartbeat", a.heartbeat.Run},
+		{"facts", a.facts.Run},
+		{"window", a.window.Run},
+		{"report", a.report.Run},
+	}
+	if a.peers != nil {
+		list = append(list,
+			subsystem{"peers", a.peers.Run},
+			subsystem{"peers-push", a.pusher.Run},
+			subsystem{"probes", a.probes.Run},
+		)
+	}
+	return list
+}
+
 // start runs the sub-systems in start-up order until ctx is done. The returned WaitGroup is done
 // when all have stopped.
-func (a *agent) start(ctx context.Context) *sync.WaitGroup {
+func (a *agent) start(ctx context.Context) (*sync.WaitGroup, []string) {
 	var wg sync.WaitGroup
-	supervise(ctx, &wg, a.logger, "heartbeat", a.heartbeat.Run)
-	supervise(ctx, &wg, a.logger, "facts", a.facts.Run)
-	supervise(ctx, &wg, a.logger, "report", a.report.Run)
-	return &wg
+	var names []string
+	for _, s := range a.subsystems() {
+		supervise(ctx, &wg, a.logger, s.name, s.run)
+		names = append(names, s.name)
+	}
+	return &wg, names
 }
 
 // gather returns the agent's metric families.
 func (a *agent) gather() []metrics.Family {
-	return []metrics.Family{
+	families := []metrics.Family{
 		metrics.BuildInfo(metrics.AgentBuildInfo, version.Version, version.Commit),
 		a.heartbeat.Family(a.cfg.NodeName),
+		a.window.Family(),
 	}
+	if a.probes != nil {
+		families = append(families, a.pusher.Family())
+		families = append(families, a.probes.Families()...)
+	}
+	return families
 }
 
 // supervise runs fn in its own goroutine until ctx is done, restarting it after restartDelay
@@ -227,8 +374,8 @@ func serve(ctx context.Context, ln net.Listener, logger *slog.Logger, a *agent) 
 	var ready health.Readiness
 	srv := httpserv.New(newHandler(&ready, a.gather, logger), logger)
 
-	wg := a.start(ctx)
-	logger.Info("sub-systems started", "running", []string{"heartbeat", "facts", "report"}, "pending", pendingSubsystems)
+	wg, running := a.start(ctx)
+	logger.Info("sub-systems started", "running", running, "pending", pendingSubsystems)
 
 	go func() {
 		select {

@@ -63,6 +63,8 @@ rules:
     resources: ["leases"]
     verbs: ["get", "create", "update", "patch"]
   {{- if .Values.canary.enabled }}
+  # Canary discovery (agent/internal/peers): one informer on the canary pods of this namespace,
+  # by label selector. Namespaced on purpose: the agent never reads pods cluster-wide.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch"]

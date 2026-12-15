@@ -257,6 +257,39 @@ func TestSignificant(t *testing.T) {
 	}
 }
 
+func TestSignificantProbesAndWindow(t *testing.T) {
+	active := func(reasons ...string) *UpgradeWindow {
+		return &UpgradeWindow{Active: true, Since: "2026-12-15T10:00:00Z", Reasons: reasons}
+	}
+	probes := func(cross, dns, large *float64) *Probes {
+		return &Probes{CrossNodeSuccess: cross, DNSSuccess: dns, LargePayloadSuccess: large}
+	}
+	tests := []struct {
+		name    string
+		prev    *Status
+		cur     *Status
+		want    bool
+		wantWhy string
+	}{
+		{name: "window opens", prev: &Status{}, cur: &Status{UpgradeWindow: active("cordoned")}, want: true, wantWhy: "upgrade window"},
+		{name: "window clears", prev: &Status{UpgradeWindow: active("cordoned")}, cur: &Status{UpgradeWindow: &UpgradeWindow{Reasons: []string{}}}, want: true, wantWhy: "upgrade window"},
+		{name: "reason added", prev: &Status{UpgradeWindow: active("cordoned")}, cur: &Status{UpgradeWindow: active("cordoned", "kubelet-version-changed")}, want: true, wantWhy: "upgrade window"},
+		{name: "same window", prev: &Status{UpgradeWindow: active("cordoned")}, cur: &Status{UpgradeWindow: active("cordoned")}},
+		{name: "dns drops by 0.5", prev: &Status{Probes: probes(f64(1), f64(1), f64(1))}, cur: &Status{Probes: probes(f64(1), f64(0.5), f64(1))}, want: true, wantWhy: "probe dnsSuccess"},
+		{name: "large payload appears", prev: &Status{Probes: probes(f64(1), f64(1), nil)}, cur: &Status{Probes: probes(f64(1), f64(1), f64(1))}, want: true, wantWhy: "probe largePayloadSuccess"},
+		{name: "cross-node drops by 0.25 (S1)", prev: &Status{Probes: probes(f64(1), nil, nil)}, cur: &Status{Probes: probes(f64(0.75), nil, nil)}, want: true, wantWhy: "probe crossNodeSuccess"},
+		{name: "probes section appears with only latency", prev: &Status{}, cur: &Status{Probes: &Probes{APIServerLatencyMs: new(int64)}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			why, got := significant(tc.prev, tc.cur)
+			if got != tc.want || (tc.want && why != tc.wantWhy) {
+				t.Errorf("significant = %q %v, want %q %v", why, got, tc.wantWhy, tc.want)
+			}
+		})
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

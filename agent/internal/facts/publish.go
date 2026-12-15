@@ -3,6 +3,7 @@ package facts
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -25,9 +26,26 @@ const (
 	ReasonPublishFailed   = "PublishFailed"
 )
 
-// DefaultCheckInterval is how often the publisher compares boot_id and the kubelet version with
-// the published record, so a change is published without waiting for the full interval.
+// DefaultCheckInterval is how often the publisher compares boot_id, the kubelet version and the
+// static pod manifests with the published record, so a change is published without waiting for
+// the full interval.
 const DefaultCheckInterval = time.Minute
+
+// Observation is what one check saw. The upgrade-window sub-system consumes it, so the Node and
+// the host files are read once for both (agent-protocol.md, "Upgrade window marking").
+type Observation struct {
+	// Time is when the check ran.
+	Time time.Time
+	// Unschedulable is the Node's spec.unschedulable (cordoned).
+	Unschedulable bool
+	// KubeletVersion is status.nodeInfo.kubeletVersion; "" when unknown.
+	KubeletVersion string
+	// BootID is the host's boot ID; "" when unknown.
+	BootID string
+	// StaticPodImages are "component=image", sorted, from the latest collection in this process;
+	// nil when unknown (static pods not read, or unreadable).
+	StaticPodImages []string
+}
 
 // State is the outcome of the publisher's last attempt.
 type State struct {
@@ -51,6 +69,9 @@ type PublisherConfig struct {
 	Interval time.Duration
 	// CheckInterval defaults to DefaultCheckInterval.
 	CheckInterval time.Duration
+	// Observe, when set, receives every check's Observation (after any collection), whether or
+	// not the publish then succeeds. It must not block.
+	Observe func(Observation)
 	// Clock defaults to the real clock.
 	Clock clock.WithTicker
 	// Logger defaults to slog.Default().
@@ -58,10 +79,10 @@ type PublisherConfig struct {
 }
 
 // Publisher keeps the NodeFacts object of its node current. It collects at start, every
-// Interval, and as soon as a check sees boot_id or the kubelet version change. Each collection
-// reads the object once and writes only when the content (everything but collected_at) differs
-// from it, so an unchanged node costs one cached Node read per check, one object read per
-// Interval and no writes.
+// Interval, and as soon as a check sees boot_id, the kubelet version or the static pod manifests
+// change. Each collection reads the object once and writes only when the content (everything but
+// collected_at) differs from it, so an unchanged node costs one cached Node read and a few local
+// stats per check, one object read per Interval and no writes.
 type Publisher struct {
 	cfg PublisherConfig
 
@@ -71,6 +92,8 @@ type Publisher struct {
 	lastFull    time.Time
 	lastBoot    string
 	lastKubelet string
+	lastStamp   string
+	lastImages  []string
 
 	state atomic.Pointer[State]
 }
@@ -132,6 +155,9 @@ func (p *Publisher) tick(ctx context.Context) error {
 	}
 	boot := deref(p.cfg.Collector.BootID())
 	kubelet := node.Status.NodeInfo.KubeletVersion
+	stamp := p.cfg.Collector.StaticPodStamp()
+	// The observation goes out after any collection below, so it carries this check's images.
+	defer p.observe(now, node.Spec.Unschedulable, kubelet, boot)
 	var why string
 	switch {
 	case !p.published:
@@ -140,6 +166,8 @@ func (p *Publisher) tick(ctx context.Context) error {
 		why = "boot_id changed"
 	case kubelet != p.lastKubelet:
 		why = "kubelet version changed"
+	case stamp != p.lastStamp:
+		why = "static pod manifests changed"
 	case now.Sub(p.lastFull) >= p.cfg.Interval:
 		why = "interval"
 	default:
@@ -147,6 +175,7 @@ func (p *Publisher) tick(ctx context.Context) error {
 	}
 
 	rec, notes := p.cfg.Collector.Collect(p.cfg.NodeName, node, now)
+	p.lastImages = StaticPodImages(rec.StaticPods)
 	status, err := rec.Status()
 	if err != nil {
 		p.setState(false, ReasonPublishFailed)
@@ -185,8 +214,19 @@ func (p *Publisher) tick(ctx context.Context) error {
 	p.lastFull = now
 	p.lastBoot = boot
 	p.lastKubelet = kubelet
+	p.lastStamp = stamp
 	p.setState(true, ReasonPublished)
 	return nil
+}
+
+func (p *Publisher) observe(now time.Time, unschedulable bool, kubelet, boot string) {
+	if p.cfg.Observe == nil {
+		return
+	}
+	p.cfg.Observe(Observation{
+		Time: now, Unschedulable: unschedulable, KubeletVersion: kubelet, BootID: boot,
+		StaticPodImages: slices.Clone(p.lastImages),
+	})
 }
 
 func (p *Publisher) setState(ok bool, reason string) {

@@ -229,8 +229,12 @@ under `/host`, and single files use hostPath type `File`, directories `Directory
 | `/var/log/pods` | read-only | agent | log-template mining; raw lines never leave the node. Mounted only when `agent.logTemplates.enabled` (default `false` until log mining ships) |
 | `/etc/cni/net.d` | read-only | agent | CNI configuration file names and MTU |
 | `/proc/sys/kernel/random/boot_id` | read-only | agent | reboot detection (upgrade window) |
-| `/var/lib/kubepulse` | read-write | agent | Drain state (and later the otelcol persistent queue); `DirectoryOrCreate` |
+| `/var/lib/kubepulse` | read-write | agent | upgrade-window state (`window.json`), Drain state, and later the otelcol persistent queue; `DirectoryOrCreate` |
 | `/` at `/hostfs` | read-only | otelcol | the `hostmetrics` receiver (`root_path: /hostfs`); rendered with the otelcol sidecar |
+
+With `canary.peersTokenSecret` set (for CNIs that rewrite the agent's source address on its way to
+the canary), the kubelet also mounts that Secret, key `token`, read-only at `/etc/kubepulse/peers`
+in both the agent and the canary. It is a Secret volume, not a hostPath, and no RBAC rule reads it.
 
 `hack/check-chart.sh` fails when a rendered workload is privileged, adds a capability, has a
 writable root filesystem, mounts a hostPath read-write other than `/var/lib/kubepulse`, mounts a

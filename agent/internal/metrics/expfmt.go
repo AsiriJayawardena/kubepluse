@@ -1,12 +1,13 @@
 // Package metrics writes the Prometheus text exposition format (version 0.0.4) and declares
 // the metric families of docs/specs/agent-protocol.md ("Metrics").
 //
-// The writer is a small, dependency-free Phase 0 stand-in. Phase 2 replaces it with the
-// Prometheus Go client and keeps the names, types and labels declared in spec.go.
+// The writer is small and dependency-free: counters, gauges and histograms with fixed buckets
+// (histogram.go). The names, types and labels are declared in spec.go.
 package metrics
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,8 +25,8 @@ const ContentType = "text/plain; version=0.0.4; charset=utf-8"
 // Type is the type of a metric family.
 type Type string
 
-// Family types. The writer supports counters and gauges; histograms are declared for the
-// spec but only Phase 2's Prometheus client writes them.
+// Family types. A histogram family's samples carry a HistogramValue and are written as the
+// _bucket, _sum and _count series.
 const (
 	TypeCounter   Type = "counter"
 	TypeGauge     Type = "gauge"
@@ -38,10 +39,12 @@ type Label struct {
 	Value string
 }
 
-// Sample is one series of a family: its labels and current value.
+// Sample is one series of a family: its labels and current value. Samples of a histogram family
+// carry Histogram instead of Value.
 type Sample struct {
-	Labels []Label
-	Value  float64
+	Labels    []Label
+	Value     float64
+	Histogram *HistogramValue
 }
 
 // Family is a metric family: name, help text, type and samples.
@@ -115,26 +118,55 @@ func appendText(buf *bytes.Buffer, families []Family) error {
 		buf.WriteString(string(f.Type))
 		buf.WriteByte('\n')
 		for _, s := range f.Samples {
-			buf.WriteString(f.Name)
-			if len(s.Labels) > 0 {
-				buf.WriteByte('{')
-				for j, l := range s.Labels {
-					if j > 0 {
-						buf.WriteByte(',')
-					}
-					buf.WriteString(l.Name)
-					buf.WriteString(`="`)
-					buf.WriteString(labelEscaper.Replace(l.Value))
-					buf.WriteByte('"')
-				}
-				buf.WriteByte('}')
+			if f.Type == TypeHistogram {
+				appendHistogram(buf, f.Name, s.Labels, s.Histogram)
+				continue
 			}
-			buf.WriteByte(' ')
-			buf.WriteString(formatValue(s.Value))
-			buf.WriteByte('\n')
+			appendSample(buf, f.Name, s.Labels, nil, s.Value)
 		}
 	}
 	return nil
+}
+
+// appendSample writes one sample line; extra is appended after labels (the histogram's le).
+func appendSample(buf *bytes.Buffer, name string, labels []Label, extra *Label, value float64) {
+	buf.WriteString(name)
+	if len(labels) > 0 || extra != nil {
+		buf.WriteByte('{')
+		for j, l := range labels {
+			if j > 0 {
+				buf.WriteByte(',')
+			}
+			appendLabel(buf, l)
+		}
+		if extra != nil {
+			if len(labels) > 0 {
+				buf.WriteByte(',')
+			}
+			appendLabel(buf, *extra)
+		}
+		buf.WriteByte('}')
+	}
+	buf.WriteByte(' ')
+	buf.WriteString(formatValue(value))
+	buf.WriteByte('\n')
+}
+
+func appendLabel(buf *bytes.Buffer, l Label) {
+	buf.WriteString(l.Name)
+	buf.WriteString(`="`)
+	buf.WriteString(labelEscaper.Replace(l.Value))
+	buf.WriteByte('"')
+}
+
+// appendHistogram writes the cumulative _bucket series (ending with le="+Inf"), _sum and _count.
+func appendHistogram(buf *bytes.Buffer, name string, labels []Label, h *HistogramValue) {
+	for _, b := range h.Buckets {
+		appendSample(buf, name+"_bucket", labels, &Label{Name: "le", Value: formatValue(b.UpperBound)}, float64(b.Count))
+	}
+	appendSample(buf, name+"_bucket", labels, &Label{Name: "le", Value: "+Inf"}, float64(h.Count))
+	appendSample(buf, name+"_sum", labels, nil, h.Sum)
+	appendSample(buf, name+"_count", labels, nil, float64(h.Count))
 }
 
 func (f *Family) validate() error {
@@ -142,7 +174,7 @@ func (f *Family) validate() error {
 		return fmt.Errorf("metric family %q: invalid name", f.Name)
 	}
 	switch f.Type {
-	case TypeGauge:
+	case TypeGauge, TypeHistogram:
 	case TypeCounter:
 		if !strings.HasSuffix(f.Name, "_total") {
 			return fmt.Errorf("metric family %q: counter names must end in _total", f.Name)
@@ -163,6 +195,43 @@ func (f *Family) validate() error {
 			return fmt.Errorf("metric family %q, sample %d: duplicate label set", f.Name, i)
 		}
 		series[key] = struct{}{}
+		if err := validateHistogramSample(f.Type, s); err != nil {
+			return fmt.Errorf("metric family %q, sample %d: %w", f.Name, i, err)
+		}
+	}
+	return nil
+}
+
+// validateHistogramSample checks that exactly the histogram family's samples carry a histogram,
+// that it has no "le" label, and that its buckets are finite, strictly increasing and cumulative.
+func validateHistogramSample(t Type, s Sample) error {
+	if t != TypeHistogram {
+		if s.Histogram != nil {
+			return errors.New("only histogram samples carry a histogram value")
+		}
+		return nil
+	}
+	h := s.Histogram
+	if h == nil {
+		return errors.New("histogram sample without a histogram value")
+	}
+	for _, l := range s.Labels {
+		if l.Name == "le" {
+			return errors.New(`histogram samples may not use the label "le"`)
+		}
+	}
+	var prev Bucket
+	for j, b := range h.Buckets {
+		if math.IsNaN(b.UpperBound) || math.IsInf(b.UpperBound, 0) {
+			return fmt.Errorf("bucket %d: upper bound must be finite (+Inf is implied)", j)
+		}
+		if j > 0 && (b.UpperBound <= prev.UpperBound || b.Count < prev.Count) {
+			return fmt.Errorf("bucket %d: bounds must increase and counts be cumulative", j)
+		}
+		prev = b
+	}
+	if prev.Count > h.Count {
+		return errors.New("a bucket count exceeds the total count")
 	}
 	return nil
 }

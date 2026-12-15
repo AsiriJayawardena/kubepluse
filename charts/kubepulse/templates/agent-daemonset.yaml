@@ -7,7 +7,9 @@ Host access (README, "Agent host access"):
 - hostNetwork, so the control channel (Lease, NodeReport, NodeFacts) survives pod-network failure;
 - read-only hostPath mounts, each at its host path under /host, one per file or directory the
   agent reads; single files use type File and directories type Directory, never *OrCreate;
-- read-write /var/lib/kubepulse for the agent's own state (drain state; the otelcol queue later).
+- read-write /var/lib/kubepulse for the agent's own state (upgrade-window state; Drain state and
+  the otelcol queue later);
+- with canary.peersTokenSecret, that Secret as a read-only volume (not a hostPath) for PUT /peers.
 The agent runs as root (UID 0) with every capability dropped: /etc/cni/net.d is 0700 and
 /var/log/pods is 0750 root-owned on kubeadm and kind nodes, and the owner needs no capability
 to read its own files.
@@ -82,6 +84,25 @@ spec:
               value: {{ .Values.agent.facts.readStaticPods | quote }}
             - name: KUBEPULSE_HOST_ROOT
               value: /host
+            # Canary discovery, PUT /peers and probes (agent-protocol.md, "Canary").
+            - name: KUBEPULSE_CANARY_ENABLED
+              value: {{ .Values.canary.enabled | quote }}
+            {{- if .Values.canary.enabled }}
+            - name: KUBEPULSE_CANARY_PORT
+              value: {{ .Values.canary.port | quote }}
+            - name: KUBEPULSE_CANARY_SELECTOR
+              value: {{ include "kubepulse.canarySelector" . | quote }}
+            - name: KUBEPULSE_PROBE_CROSS_NODE_ENABLED
+              value: {{ .Values.agent.probes.crossNode.enabled | quote }}
+            - name: KUBEPULSE_PROBE_INTERVAL_SECONDS
+              value: {{ .Values.agent.probes.crossNode.intervalSeconds | quote }}
+            - name: KUBEPULSE_PROBE_TIMEOUT_MS
+              value: {{ .Values.agent.probes.crossNode.timeoutMs | quote }}
+            {{- if .Values.canary.peersTokenSecret }}
+            - name: KUBEPULSE_PEERS_TOKEN_FILE
+              value: /etc/kubepulse/peers/token
+            {{- end }}
+            {{- end }}
             {{- if not $hostNet }}
             # Off the host network the kubelet probes the pod IP, so listen on it.
             - name: KUBEPULSE_METRICS_ADDR
@@ -164,6 +185,11 @@ spec:
               mountPath: /var/lib/kubepulse
             - name: tmp
               mountPath: /tmp
+            {{- if and .Values.canary.enabled .Values.canary.peersTokenSecret }}
+            - name: peers-token
+              mountPath: /etc/kubepulse/peers
+              readOnly: true
+            {{- end }}
       volumes:
         - name: host-sys-fs-cgroup
           hostPath:
@@ -214,4 +240,14 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if and .Values.canary.enabled .Values.canary.peersTokenSecret }}
+        # The Secret needs the key "token"; the kubelet mounts it, the chart never reads it.
+        - name: peers-token
+          secret:
+            secretName: {{ .Values.canary.peersTokenSecret }}
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        {{- end }}
 {{- end }}

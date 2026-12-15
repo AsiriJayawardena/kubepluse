@@ -16,6 +16,14 @@
 //	--facts-interval-minutes  KUBEPULSE_FACTS_INTERVAL_MINUTES  10     agent.facts.intervalMinutes
 //	--facts-read-kubelet-config  KUBEPULSE_FACTS_READ_KUBELET_CONFIG  true  agent.facts.readKubeletConfig
 //	--facts-read-static-pods  KUBEPULSE_FACTS_READ_STATIC_PODS  true   agent.facts.readStaticPods
+//	--state-dir          KUBEPULSE_STATE_DIR          /var/lib/kubepulse  the read-write hostPath
+//	--canary-enabled     KUBEPULSE_CANARY_ENABLED     true             canary.enabled
+//	--canary-port        KUBEPULSE_CANARY_PORT        8080             canary.port
+//	--canary-selector    KUBEPULSE_CANARY_SELECTOR    app.kubernetes.io/name=kubepulse,app.kubernetes.io/component=canary
+//	--peers-token-file   KUBEPULSE_PEERS_TOKEN_FILE   (none)           canary.peersTokenSecret, re-read before every PUT /peers
+//	--probe-cross-node-enabled  KUBEPULSE_PROBE_CROSS_NODE_ENABLED  true  agent.probes.crossNode.enabled
+//	--probe-interval-seconds    KUBEPULSE_PROBE_INTERVAL_SECONDS    15    agent.probes.crossNode.intervalSeconds
+//	--probe-timeout-ms          KUBEPULSE_PROBE_TIMEOUT_MS          2000  agent.probes.crossNode.timeoutMs
 //	--log-level          KUBEPULSE_LOG_LEVEL          info
 //
 // # Canary (kubepulse-canary)
@@ -25,6 +33,11 @@
 //	--large-payload-bytes  KUBEPULSE_LARGE_PAYLOAD_BYTES  65536    agent.probes.largePayload.bytes
 //	--host-ip              HOST_IP                        (none)   downward API status.hostIP
 //	--peers-token-file     KUBEPULSE_PEERS_TOKEN_FILE     (none)   canary.peersTokenSecret, mounted as a file
+//	--node-name            NODE_NAME                      (none)   downward API spec.nodeName; labels the probe metrics
+//	--probe-cross-node-enabled, --probe-interval-seconds, --probe-timeout-ms  as for the agent
+//	--probe-dns-enabled    KUBEPULSE_PROBE_DNS_ENABLED    true     agent.probes.dns.enabled
+//	--probe-dns-names      KUBEPULSE_PROBE_DNS_NAMES      kubernetes.default.svc.cluster.local  agent.probes.dns.names, comma-separated
+//	--probe-large-payload-enabled  KUBEPULSE_PROBE_LARGE_PAYLOAD_ENABLED  true  agent.probes.largePayload.enabled
 //	--log-level            KUBEPULSE_LOG_LEVEL            info
 //
 // The canary accepts PUT /peers from HOST_IP or, when a peers token file is set, from any
@@ -122,6 +135,7 @@ func (l *loader) intVar(p *int, name, env string, def int, usage string) {
 	l.fs.IntVar(p, name, def, fmt.Sprintf("%s [env %s]", usage, env))
 }
 
+//nolint:unparam // def keeps the loader's uniform signature; every boolean so far defaults to true
 func (l *loader) boolVar(p *bool, name, env string, def bool, usage string) {
 	if v := strings.TrimSpace(l.getenv(env)); v != "" {
 		b, err := strconv.ParseBool(v)

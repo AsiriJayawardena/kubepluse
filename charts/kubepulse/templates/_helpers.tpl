@@ -69,6 +69,19 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
+{{/*
+Label selector of the canary pods as the agent's KUBEPULSE_CANARY_SELECTOR expects it
+("k=v,k=v", keys sorted), built from the canary DaemonSet's own selector labels so they cannot drift.
+*/}}
+{{- define "kubepulse.canarySelector" -}}
+{{- $labels := include "kubepulse.selectorLabels" (dict "root" . "component" "canary") | fromYaml -}}
+{{- $parts := list -}}
+{{- range $k := keys $labels | sortAlpha -}}
+{{- $parts = append $parts (printf "%s=%v" $k (get $labels $k)) -}}
+{{- end -}}
+{{- join "," $parts -}}
+{{- end -}}
+
 {{/* Core runs one replica on SQLite: the database file has a single writer (README, Core). */}}
 {{- define "kubepulse.coreReplicas" -}}
 {{- if eq .Values.core.storage.type "sqlite" -}}1{{- else -}}{{ .Values.core.replicas }}{{- end -}}

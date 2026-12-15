@@ -196,6 +196,8 @@ render_and_validate "ingress with token auth, pull-request mode, postgres, pull 
   --set remediation.mode=pull-request --set remediation.gitops.repo=example/gitops --set remediation.gitops.tokenSecret=kubepulse-git \
   --set core.storage.type=postgres --set core.storage.postgres.dsnSecret=kubepulse-pg \
   --set-json 'global.imagePullSecrets=["regcred",{"name":"other"}]'
+render_and_validate "canary.peersTokenSecret (token for PUT /peers in agent and canary)" "$TMP/peers-token.yaml" \
+  --set canary.peersTokenSecret=kubepulse-peers
 
 native_renders=()
 for r in "${RENDERS[@]}"; do native_renders+=("$(native "$r")"); done
@@ -240,6 +242,16 @@ expect_present "core.hostNetwork=true sets kubepulse-system enforce to privilege
 expect_present "defaults: kubepulse-system enforces restricted" "$TMP/defaults.yaml" \
   'pod-security.kubernetes.io/enforce: restricted'
 expect_present "imagePullSecrets accept strings and {name} objects" "$TMP/full.yaml" '- name: other'
+expect_present "defaults: the agent selects this release's canary pods" "$TMP/defaults.yaml" \
+  'value: "app.kubernetes.io/component=canary,app.kubernetes.io/instance=kubepulse,app.kubernetes.io/name=kubepulse"'
+expect_absent "defaults: no peers token anywhere" "$TMP/defaults.yaml" 'KUBEPULSE_PEERS_TOKEN_FILE'
+if [ "$(grep -c 'secretName: kubepulse-peers$' "$TMP/peers-token.yaml")" = 2 ] &&
+  [ "$(grep -c 'value: /etc/kubepulse/peers/token$' "$TMP/peers-token.yaml")" = 2 ]; then
+  pass "canary.peersTokenSecret mounts the token into the agent and the canary"
+else
+  fail "canary.peersTokenSecret mounts the token into the agent and the canary"
+fi
+expect_absent "canary disabled: the agent gets no canary settings" "$TMP/agent-only.yaml" 'KUBEPULSE_CANARY_SELECTOR'
 
 # ------------------------------------------------------------------ 6. render guards
 section "render guards: each one fails as intended"
