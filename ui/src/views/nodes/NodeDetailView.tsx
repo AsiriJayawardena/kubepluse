@@ -154,7 +154,15 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
           <KeyValueList
             items={[
               { label: 'State', value: <UpgradeWindowSummary window={report.upgradeWindow} now={now} /> },
-              { label: 'Since', value: report.upgradeWindow.since ? <Timestamp iso={report.upgradeWindow.since} /> : null },
+              {
+                label: 'Since',
+                // `since` is omitted while the window is inactive (crds.md, NodeReport).
+                value: report.upgradeWindow.since ? (
+                  <Timestamp iso={report.upgradeWindow.since} />
+                ) : report.upgradeWindow.active ? null : (
+                  <span className="kp-muted">Not active</span>
+                ),
+              },
               {
                 label: 'Reasons',
                 value: <List items={report.upgradeWindow.reasons} empty="None (inactive)" />,

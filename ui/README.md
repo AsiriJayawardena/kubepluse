@@ -6,7 +6,7 @@ The KubePulse dashboard: React 18, TypeScript (strict), Vite, TanStack Query, Re
 - API contract: [`docs/specs/api.md`](../docs/specs/api.md).
 - Decisions: ADR-0006 (stack) and ADR-0007 (design language).
 
-Phase 0 is the scaffold: the shell, the theme system, placeholder routes and the `Notice` wrapper. The seven views are built in Phase 4.
+Built so far: the shell, the theme system, the `Notice` wrapper, status labels, live updates over SSE, and five views against core's current API: Cluster overview, Nodes (list and detail), Upgrade readiness, Finding detail and Timeline. Rollouts, Incidents, Workloads, the Findings list and Settings are placeholders until core serves their endpoints (docs/specs/api.md, "Phasing").
 
 ## Commands
 
@@ -23,11 +23,18 @@ Requires Node 22.13 or newer (tested on 24.12) and pnpm 9.10.0 (`corepack enable
 
 `make test-ui` runs `pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build`.
 
-**Development against core.** The dev server proxies `/api/` (REST, the SSE stream and `/api/openapi.json`) to `http://localhost:8080`. Run core locally (`kubepulse serve`; see AGENTS.md "Commands") or `kubectl port-forward` core's Service on a kind cluster. In production, core serves `dist/` at `/`.
+**Development against core.** The dev server proxies `/api/` (REST, the SSE stream and `/api/openapi.json`) to `http://localhost:8080`. Run core locally (`kubepulse serve`; see AGENTS.md "Commands") or `kubectl port-forward` core's Service on a kind cluster. When 8080 is taken, forward another port and point the proxy at it with `KUBEPULSE_CORE_URL`:
+
+```bash
+kubectl --context kind-kubepulse-default -n kubepulse-system port-forward svc/kubepulse-core 28080:8080
+KUBEPULSE_CORE_URL=http://localhost:28080 pnpm dev
+```
+
+In production, core serves `dist/` at `/` with a strict Content-Security-Policy (`script-src 'self'`, `font-src 'self'`, `connect-src 'self'`, no other origins). The bundle has no inline scripts and Vite never inlines fonts as data: URLs; `scripts/check-dist.mjs` fails the build otherwise.
 
 ## API types
 
-`pnpm gen:api` needs no running core or cluster. It runs `cd ../core && uv run kubepulse openapi --out ../ui/node_modules/.openapi.json` (core's OpenAPI document, built offline with stub dependencies, sorted keys) and then `openapi-typescript` on that file. It writes `src/api/schema.d.ts`. Never hand-write API types: regenerate them whenever the API changes, and commit the generated file so builds don't need a running core. Phase 0 has no API yet, so the file does not exist. The typed fetch client and the TanStack Query hooks land with it (Phases 2 and 4).
+`pnpm gen:api` needs no running core or cluster. It runs `cd ../core && uv run kubepulse openapi --out ../ui/node_modules/.openapi.json` (core's OpenAPI document, built offline with stub dependencies, sorted keys) and then `openapi-typescript` on that file. It writes `src/api/schema.d.ts`. Never hand-write API types: regenerate them whenever the API changes, and commit the generated file so builds don't need a running core. Run it with `VIRTUAL_ENV=` set empty when another virtualenv is active. `src/api/client.ts` is a typed fetch client over the generated `paths` (a request that doesn't match the OpenAPI document fails to compile), `src/api/types.ts` only aliases generated types, and `src/api/hooks/` holds the TanStack Query hooks. SSE payloads and the free-form fields (`Node.facts`, `Node.report`, `Assessment.coverage`, `Finding.evidence`) aren't typed in OpenAPI, so the UI narrows them at runtime and treats anything missing as unknown.
 
 ## Layout
 
@@ -38,15 +45,25 @@ src/
   theme/        ThemeProvider, theme.ts, tokens.ts (--kp-*), palette.ts, contrast.ts,
                 themes.scss, fonts.scss, overrides.scss, favicon.svg
   components/
-    feedback/   Notice (Toast, Banner, NotificationPanel and notify() in Phase 4)
-    shell/      AppShell, AppHeader, AppSideNav, ThemeMenu, PageHeader, PlaceholderPage
-  views/        one folder per route; design/ is the dev-only /__design page
-  api/          queryClient.ts; schema.d.ts (generated)
-  test/         Vitest setup, matchMedia stub, renderRoute(), the ESLint rule test
+    feedback/   Notice (Toast, Banner, NotificationPanel and notify() later)
+    status/     SeverityLabel, StateLabel (icon shape + text + colour), status.scss
+    data/       KpTable, KeyValueList, Section, Timestamp, DataNotices (error, stale, offline), skeletons, empty states
+    shell/      AppShell, AppHeader, AppSideNav, ThemeMenu, LiveIndicator, PageHeader, PlaceholderPage
+  views/        one folder per route (views.scss); design/ is the dev-only /__design page
+  api/          schema.d.ts (generated), types.ts, client.ts, queryClient.ts, queryKeys.ts, access.ts, hooks/
+  sse/          parser.ts, stream.ts (fetch-based, reconnect, Last-Event-ID), invalidation.ts, LiveStreamProvider
+  lib/          format.ts, objects.ts, links.ts, useNow.ts
+  test/         Vitest setup, fetch mock (api.ts), typed fixtures, fake stream, renderRoute(), the ESLint rule test
 scripts/check-dist.mjs   post-build checks on dist/
 ```
 
-Routes: `/`, `/readiness`, `/rollouts/:id`, `/nodes`, `/nodes/:name`, `/workloads/:ns/:kind/:name`, `/timeline`, `/findings/:id` and `/settings`, plus `/__design` in dev builds only. `/rollouts`, `/workloads` and `/findings` are provisional list routes that give the side-nav entries in the spec a target.
+Routes: `/`, `/readiness`, `/nodes`, `/nodes/:name`, `/timeline` and `/findings/:id` are built. `/rollouts`, `/rollouts/:id`, `/incidents`, `/incidents/:id`, `/workloads`, `/workloads/:ns/:kind/:name`, `/findings` and `/settings` are placeholders. `/__design` exists in dev builds only.
+
+**Live updates.** One stream connection per app reads `/api/v1/stream` with `fetch` (so it can send `Last-Event-ID` after any reconnect, and `Authorization` in auth mode `token`), reconnects with exponential backoff and jitter, and invalidates the matching queries per event (`src/sse/invalidation.ts`). The header's live indicator shows Live, Connecting, Reconnecting or Offline (down for over 10 s); views then show a "Live updates paused" notice.
+
+**Auth.** Core doesn't report its auth mode yet, so the UI learns it from the first refused write: a 403 `writes-disabled` (auth mode `none`, the kind default) disables write controls for the session, and Upgrade readiness shows the `kubectl apply` alternative. A bearer token (auth mode `token`) is kept in memory only; the prompt for it isn't built yet.
+
+**Tests.** View and hook tests render the whole app with `renderRoute()` against a fetch mock (`src/test/api.ts`) answering from fixtures typed with the generated API types (`src/test/fixtures.ts`), and a fake live stream (`src/test/stream.ts`).
 
 ## Rules this scaffold enforces
 
@@ -65,4 +82,4 @@ Routes: `/`, `/readiness`, `/rollouts/:id`, `/nodes`, `/nodes/:name`, `/workload
 
 ## Not yet (later phases)
 
-Stylelint (no hex or `!important` outside `src/theme/`, no coloured start or top borders), Playwright (route smoke tests, the computed-style test for every notification surface × kind × theme, screenshots in both themes, a network check), MSW mocks from the OpenAPI examples, Carbon Charts, SSE live updates, auth modes, a rail SideNav below `lg`, and a trimmed Carbon CSS import list. All of these are Phase 4, except where Phase 2 needs them earlier.
+Stylelint (no hex or `!important` outside `src/theme/`, no coloured start or top borders), Playwright (route smoke tests, the computed-style test for every notification surface × kind × theme, screenshots in both themes, a network check), MSW mocks from the OpenAPI examples (a small fetch mock stands in for now), Carbon Charts, toasts, banners, the notification panel and the SSE event-to-notification rules, the token prompt and OIDC, a rail SideNav below `lg`, and a trimmed Carbon CSS import list. All of these are Phase 4, except where Phase 2 needs them earlier.

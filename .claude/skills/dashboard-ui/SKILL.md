@@ -26,11 +26,14 @@ ui/src/
   components/
     feedback/       Notice, Toast, ToastRegion, Banner, NotificationPanel, notify() store
     status/         SeverityLabel, StateLabel (icon shape + text + colour)
+    data/           KpTable (sortable Carbon table), KeyValueList, Section, Timestamp, DataNotices (error, stale, offline), skeletons and empty states
     charts/         CohortChart, RiskChart, SeriesChart (Carbon Charts with the palette applied)
-    shell/          AppHeader (HeaderName prefix=""), AppSideNav, ThemeMenu, LiveIndicator
-  views/            one folder per route
-  api/              schema.d.ts (generated), client.ts, hooks/
-  sse/              EventSource manager, event → query invalidation, event → notification rules
+    shell/          AppHeader (HeaderName prefix=""), AppSideNav, ThemeMenu, LiveIndicator, PageHeader
+  views/            one folder per route; untyped API fields (node facts and report, coverage) are read by small narrowing readers next to the view
+  api/              schema.d.ts (generated), types.ts (aliases only), client.ts, queryKeys.ts, access.ts, hooks/
+  sse/              stream client and parser, event → query invalidation, LiveStreamProvider; event → notification rules later
+  lib/              formatting, object keys, links, useNow
+  test/             fetch mock with typed fixtures, fake live stream, renderRoute()
 ```
 
 ## Theme implementation
@@ -95,12 +98,13 @@ ui/src/
 ## Data and state
 
 - Each view uses query hooks with a sensible `staleTime`. SSE events invalidate the matching queries: `finding.*` invalidates the findings lists and the overview; `recommendation.changed` and `rollout.updated` invalidate the rollout; `incident.*` and `analysis.updated` invalidate the incidents list, the incident and the overview; `change.recorded` invalidates the timeline and the affected workload or node.
-- One `EventSource` per app, with reconnect, backoff and `Last-Event-ID`. `LiveIndicator` shows live, reconnecting or offline.
-- Every view handles loading (Carbon skeletons), empty (empty-state text), error (`Notice`) and stale (`Notice` warning with the last update time).
+- One stream connection per app (`src/sse/stream.ts`), with reconnect, exponential backoff with jitter (base: core's `retry:`), and `Last-Event-ID`. It reads `/api/v1/stream` with `fetch`, not the browser's `EventSource`, because `EventSource` can't send `Last-Event-ID` after a manual reconnect or `Authorization` in `token` mode. After every reconnect all queries are invalidated, in case the replay buffer missed events. `LiveIndicator` shows Live, Connecting, Reconnecting or Offline (after 10 s down).
+- Every view handles loading (Carbon skeletons), empty (empty-state text), error (`Notice`) and stale (`Notice` warning with the last update time, also shown while the stream is offline).
+- Core serves `dist/` under a strict CSP (`script-src 'self'`, `font-src 'self'`, `connect-src 'self'`): no inline scripts, no data: fonts (Vite never inlines fonts), no other origins. `scripts/check-dist.mjs` checks the static part.
 
 ## Auth
 
-- `GET /api/v1/overview` returns the auth mode and capabilities. Write controls render only when allowed.
+- `GET /api/v1/overview` should return the auth mode and capabilities, so write controls render only when allowed. Until core reports them, the UI learns from the first refused write: a 403 `writes-disabled` (auth mode `none`) disables write controls for the session and shows the kubectl alternative.
 - `token` mode prompts for the token and keeps it in memory only, never in `localStorage`.
 - `oidc` mode relies on the proxy session.
 

@@ -11,11 +11,14 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff8144
 # uv is copied from the official image, pinned by multi-arch index digest (ghcr.io/astral-sh/uv:0.11.3,
 # pulled 2026-12-15), not installed with an unhashed pip.
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.3@sha256:90bbb3c16635e9627f49eec6539f956d70746c409209041800a0280b93152823
-FROM ${UV_IMAGE} AS uv
 
 # Node 22 LTS (node:22-bookworm-slim, multi-arch index digest, pulled 2026-12-15) builds the dashboard.
 # pnpm comes through corepack at the version pinned by ui/package.json "packageManager".
+# Every ARG used in a FROM line is declared here, before the first FROM (global scope).
 ARG NODE_IMAGE=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+
+FROM ${UV_IMAGE} AS uv
+
 FROM ${NODE_IMAGE} AS ui
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     CI=true

@@ -79,11 +79,15 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 
 | State | Colour | Icon | Label |
 |---|---|---|---|
-| Continue / healthy / passed | `--kp-accent` | Checkmark | Continue, Healthy, Passed |
-| Investigate | `$support-caution-minor` | Triangle | Investigate |
+| Continue / healthy / passed | `--kp-accent` | Checkmark | Continue, Healthy, Passed, Ready, Reporting, Live |
+| Investigate (needs attention) | `$support-caution-minor` | Triangle | Investigate, Silent, Cordoned, Offline, a `False` report condition |
 | Pause | `$support-error` | Pause | Pause rollout |
-| Unsafe suggestion | `$support-error` | Circle with × | Unsafe: reason |
-| Skipped or unknown | `$icon-secondary` | Outline circle | Skipped, Unknown |
+| Unsafe or failed | `$support-error` | Outline circle with × | Unsafe: reason, Failed, Not ready |
+| In progress | `$icon-secondary` | In-progress (half-filled) circle | Pending, Running, Connecting, Reconnecting |
+| Skipped or unknown | `$icon-secondary` | Outline circle | Skipped, Unknown, Missing |
+
+- `StateLabel` renders these six states; the text is always shown, so the label can name the specific condition ("Canary mesh down: Unreachable").
+- A value core hasn't reported is shown as "Not reported yet" (or "Not available yet" for features core doesn't serve), never as a default or zero.
 
 - A severity renders as icon plus text (`SeverityLabel`), never as a coloured badge alone.
 - **Diffs:** added lines get a `+` marker on `--kp-accent-subtle`; removed lines get a `−` marker in `$text-secondary` on `$layer-02`.
@@ -91,7 +95,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 ## Layout
 
 - **UI shell:**
-  - `Header` with global actions: live-status indicator, notifications, theme, and the token or user.
+  - `Header` with global actions: live-status indicator, notifications, theme, and the token or user. The live-status indicator is a `StateLabel` in a polite status region: Live, Connecting, Reconnecting, or Offline once the stream has been down for over 10 s.
   - `SideNav`, collapsing to a rail below `lg`, with entries Overview, Upgrade readiness, Rollouts, Incidents, Nodes, Workloads, Timeline, Findings and Settings.
 - **Content** sits on the Carbon 16-column grid. Usable from `md` (672 px); designed for `lg` and wider.
 - **Page header:** breadcrumb, title (`productive-heading-04`), at most one primary (blue) button on the right, and secondary actions as ghost or tertiary buttons.

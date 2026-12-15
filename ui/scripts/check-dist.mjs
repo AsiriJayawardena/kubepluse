@@ -128,4 +128,6 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exit(1);
 }
-console.log('check-dist: OK (no off-origin URLs in CSS or HTML; Plex bundled; no /__design in JS)');
+console.log(
+  'check-dist: OK (no off-origin URLs in CSS or HTML; no inline scripts or data: fonts for the CSP; Plex bundled; no /__design in JS)',
+);
