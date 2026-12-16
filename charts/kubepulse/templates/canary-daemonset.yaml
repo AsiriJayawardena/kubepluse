@@ -103,7 +103,7 @@ spec:
               cpu: {{ .Values.canary.resources.cpu | quote }}
               memory: {{ .Values.canary.resources.memory | quote }}
             limits:
-              cpu: {{ .Values.canary.resources.cpu | quote }}
+              cpu: {{ .Values.canary.resources.cpuLimit | default .Values.canary.resources.cpu | quote }}
               memory: {{ .Values.canary.resources.memory | quote }}
           securityContext:
             allowPrivilegeEscalation: false

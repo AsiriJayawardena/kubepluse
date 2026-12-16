@@ -503,10 +503,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["cpu", "memory"],
-      "description": "Requests = limits.",
+      "description": "Requests = limits, except the CPU limit when cpuLimit is set (only templates that support it read cpuLimit; today the canary).",
       "properties": {
         "cpu": {"$ref": "#/definitions/quantity"},
-        "memory": {"$ref": "#/definitions/quantity"}
+        "memory": {"$ref": "#/definitions/quantity"},
+        "cpuLimit": {"$ref": "#/definitions/quantity"}
       }
     },
     "requiredName": {

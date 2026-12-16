@@ -142,9 +142,12 @@ canary:
   peersTokenSecret: ""
   # Optional peer discovery before the agent's first PUT /peers.
   headlessService: false
+  # cpu is the request; cpuLimit lets probing bursts through. At a 10m limit the canary was
+  # throttled past its 3 s liveness timeout on kind (measured peak about 17m), so it restarted.
   resources:
     cpu: 10m
     memory: 16Mi
+    cpuLimit: 50m
 
 collection:
   # bundled (VictoriaMetrics and kube-state-metrics in kubepulse-system) | existing-prometheus

@@ -41,7 +41,7 @@ canary:
   port: 8080                      # /ok, /large, /metrics, PUT /peers
   peersTokenSecret: ""            # only for CNIs that rewrite the agent's source IP (agent-protocol.md)
   headlessService: false          # optional peer discovery before the agent's first PUT /peers
-  resources: {cpu: 10m, memory: 16Mi}
+  resources: {cpu: 10m, memory: 16Mi, cpuLimit: 50m}  # cpu = request; cpuLimit lets probing bursts through (at a 10m limit the canary was throttled past its 3 s liveness timeout on kind; measured peak about 17m)
 
 collection:
   mode: bundled                   # bundled | existing-prometheus
