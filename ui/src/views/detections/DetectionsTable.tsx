@@ -1,0 +1,78 @@
+import { Link } from '@carbon/react';
+import type { ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router';
+
+import type { Detection } from '../../api/detections';
+import { DETECTOR_LABEL } from '../../components/charts/detectionMarkers';
+import { KpTable } from '../../components/data/KpTable';
+import { Timestamp } from '../../components/data/Timestamp';
+import { RiskLabel } from '../../components/status/RiskLabel';
+import { nodeHref } from '../../lib/links';
+
+function deltaText(delta: number): string {
+  const rounded = Math.round(delta * 100) / 100;
+  return `${rounded > 0 ? '+' : ''}${rounded}`;
+}
+
+/** The signals behind a detection: feature, how far it moved, and how much it counted. */
+export function SignalList({ detection }: { detection: Detection }) {
+  if (detection.contributing_signals.length === 0) return <span className="kp-muted">None recorded</span>;
+  return (
+    <ul className="kp-code-list" aria-label="Contributing signals">
+      {detection.contributing_signals.map((s, i) => (
+        <li key={`${s.feature}-${s.entity}-${i}`}>
+          <code className="kp-code">{s.feature}</code>{' '}
+          <span className="kp-num">
+            change {deltaText(s.delta)}, weight {Math.round(s.weight * 100) / 100}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export interface DetectionsTableProps {
+  label: string;
+  detections: readonly Detection[];
+  /** Show the entity column (the all-detections page); node pages leave it out. */
+  showEntity?: boolean;
+  now?: number;
+  empty: ReactNode;
+}
+
+/** Detections newest first: time, detector, risk band, explanation and contributing signals. */
+export function DetectionsTable({ label, detections, showEntity = false, now, empty }: DetectionsTableProps) {
+  return (
+    <KpTable<Detection>
+      label={label}
+      rows={detections}
+      rowKey={(d) => d.id}
+      initialSort={{ key: 'time', direction: 'DESC' }}
+      columns={[
+        { key: 'time', header: 'Time', sortValue: (d) => d.ts, render: (d) => <Timestamp iso={d.ts} relativeTo={now} /> },
+        ...(showEntity
+          ? [
+              {
+                key: 'entity',
+                header: 'Entity',
+                sortValue: (d: Detection) => d.entity,
+                render: (d: Detection) =>
+                  d.entity_kind === 'node' ? (
+                    <Link as={RouterLink} to={nodeHref(d.entity, 'detections')}>
+                      {d.entity}
+                    </Link>
+                  ) : (
+                    <span>Cluster</span>
+                  ),
+              },
+            ]
+          : []),
+        { key: 'detector', header: 'Detector', sortValue: (d) => d.detector, render: (d) => DETECTOR_LABEL[d.detector] ?? d.detector },
+        { key: 'risk', header: 'Risk', sortValue: (d) => d.risk, render: (d) => <RiskLabel risk={d.risk} /> },
+        { key: 'explanation', header: 'Explanation', render: (d) => d.explanation || <span className="kp-muted">None</span> },
+        { key: 'signals', header: 'Contributing signals', render: (d) => <SignalList detection={d} /> },
+      ]}
+      empty={empty}
+    />
+  );
+}

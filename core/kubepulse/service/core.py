@@ -16,10 +16,12 @@ Nothing blocking runs on the event loop: store, file, PromQL and CPU-heavy work 
 The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
 - the UpgradeAssessment controller;
 - the change journal's writer (`core.changes`), which stores records and publishes `change.recorded`;
+- the runtime evaluation loop (`service/detections.py`): detections stored and published as
+  `detection.created`, on one worker thread, only with a metrics store configured;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
 - the daily retention job: remediation jobs past their deadline (failed as interrupted), audit,
-  provider calls and finished remediation jobs (`audit.retentionDays`), and changes
-  (`core.changes.retentionDays`).
+  provider calls and finished remediation jobs (`audit.retentionDays`), changes
+  (`core.changes.retentionDays`) and detections (`intelligence.runtime.detectionRetentionDays`).
 
 Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served. A new term
 waits for the previous term's tasks to finish first, so two journal runs never overlap.
@@ -50,10 +52,13 @@ from kubepulse.service.cache import ClusterCache
 from kubepulse.service.crds import (
     AGENT_NAMESPACE,
     API_VERSION,
+    GROUP,
     LEADER_LEASE_NAME,
+    NODE_REPORTS,
     RERUN_ANNOTATION,
     UPGRADE_ASSESSMENTS,
 )
+from kubepulse.service.detections import DetectionLoop
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.events import Broadcaster
 from kubepulse.service.heartbeats import HeartbeatTracker
@@ -209,6 +214,19 @@ class CoreService:
             identity=options.identity,
             api_key=ApiKeyFile(options.llm_api_key_file),
         )
+        # Always-on runtime evaluation (service/detections.py). Raises DetectorConfigError on a bad
+        # `intelligence.runtime.detectors` list, so core refuses to start.
+        self.detections = DetectionLoop(
+            settings.intelligence.runtime,
+            store=store,
+            promql=promql,
+            heartbeats=self.heartbeats,
+            node_names=self.node_names,
+            drain_states=self.drain_states,
+            publish=self.publish,
+            cluster=settings.global_.cluster_name or "default",
+            data_dir=options.data_dir,
+        )
         self.elector: LeaderElector | None = None
         self.discovered = asyncio.Event()
         self._stop = asyncio.Event()
@@ -289,6 +307,7 @@ class CoreService:
         self._stop.set()
         await self.remediations.stop()
         await self._stop_leading()
+        self.detections.close()
         tasks, self._tasks = self._tasks, []
         if tasks:
             # The loops end on their own once _stop is set; the elector releases the Lease on its way out.
@@ -334,6 +353,8 @@ class CoreService:
         self._spawn(self.assessments.run(), "assessment-controller", leader=True)
         if self.journal.enabled:
             self._spawn(self.journal.run(), "change-journal", leader=True)
+        if self.detections.enabled:
+            self._spawn(self.detections.run(), "runtime-detections", leader=True)
         self._spawn(self._snapshot_loop(), "snapshot-scheduler", leader=True)
         self._spawn(self._retention_loop(), "retention", leader=True)
 
@@ -390,6 +411,19 @@ class CoreService:
             for n in self.cache.list_objects("nodes")
             if n.get("metadata")
         )
+
+    def drain_states(self) -> dict[str, tuple[bool, bool]]:
+        """node -> (cordoned, upgrade window active), for the detectors' drain mask (blocking-safe:
+        reads the cache only)."""
+        states: dict[str, tuple[bool, bool]] = {}
+        for node in self.cache.list_objects("nodes"):
+            name = (node.get("metadata") or {}).get("name")
+            if not isinstance(name, str):
+                continue
+            report = self.cache.get(NODE_REPORTS.name, f"{GROUP}/NodeReport//{name}")
+            window = ((report or {}).get("status") or {}).get("upgradeWindow") or {}
+            states[name] = (bool((node.get("spec") or {}).get("unschedulable")), window.get("active") is True)
+        return states
 
     async def _heartbeat_loop(self) -> None:
         while not self._stop.is_set():
@@ -475,6 +509,14 @@ class CoreService:
                     log.info("change retention removed %d records", removed)
             except Exception:
                 log.exception("change retention failed")
+        try:
+            removed = await asyncio.to_thread(
+                self.store.prune_detections, self.settings.intelligence.runtime.detection_retention_days
+            )
+            if removed:
+                log.info("detection retention removed %d rows", removed)
+        except Exception:
+            log.exception("detection retention failed")
         # Provider calls are always recorded (AGENTS.md rule 16), so they are always pruned.
         try:
             calls, jobs = await asyncio.to_thread(self.remediations.prune, self.settings.audit.retention_days)
@@ -507,6 +549,7 @@ class CoreService:
         }
         loops = self.loop_health()
         checks["loops"] = loops
+        checks["detectors"] = self.detections.report()
         # The metrics store is reported but never gates readiness (api.md, decided 2026-12-15): a
         # metrics outage must not take the dashboard, findings and change history out of the Service.
         return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)
@@ -545,6 +588,8 @@ class CoreService:
                 failing.append("leader-election")
         if self.discovery_failures >= PERSISTENT_DISCOVERY_FAILURES:
             failing.append("discovery")
+        if self.detections.failing:
+            failing.append("detections")
         return {"ok": not stopped, "stopped": sorted(stopped)[:20], "failing": sorted(failing)[:20]}
 
     def _matching_assessment(self, key: tuple[str, str, tuple[str, ...], bool]) -> str | None:

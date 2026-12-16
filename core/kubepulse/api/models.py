@@ -330,12 +330,19 @@ class AgentCounts(_Out):
     missing: int = Field(description="Nodes without an agent heartbeat Lease.")
 
 
+class DetectionCounts(_Out):
+    last_24h: int = Field(description="Detections in the last 24 hours (every stored one has risk >= 0.3).")
+    investigate: int = Field(description="... with risk at or above thresholds.investigate.")
+    pause: int = Field(description="... with risk at or above thresholds.pause.")
+
+
 class Overview(_Out):
     cluster: ClusterOverview
     findings: SeverityCounts
     incidents: IncidentCounts
     rollouts: RolloutCounts
     agents: AgentCounts
+    detections: DetectionCounts
     last_assessment: LastAssessment | None = None
 
 
@@ -466,6 +473,43 @@ class AgentStatus(_Out):
     lease_age_seconds: float | None = None
 
 
+class DetectionSignal(_Out):
+    feature: str = Field(description="Runtime feature (runtime/features.yaml).")
+    entity: str
+    delta: float = Field(description="In the feature's unit: observed minus expected (or threshold).")
+    weight: float = Field(description="The signal's share of the entity's evidence.")
+    series_feature: str | None = Field(
+        default=None,
+        description="The series-catalogue feature that charts this signal (GET /series/features), or null.",
+    )
+
+
+class Detection(_Out):
+    """data-formats §5 Detection; each signal also carries `series_feature`."""
+
+    id: str
+    ts: str
+    detector: str
+    mode: Literal["baseline", "cohort", "step"]
+    entity_kind: Literal["node", "workload", "cluster"]
+    entity: str
+    risk: float
+    contributing_signals: list[DetectionSignal]
+    explanation: str
+    rollout_id: str | None = None
+    step_id: str | None = None
+
+
+class DetectionList(_Out):
+    items: list[Detection]
+    next_cursor: str | None = None
+
+
+class NodeDetections(_Out):
+    count: int = Field(description="Detections for the node in the last 24 hours.")
+    max_risk: float | None = Field(default=None, description="Highest risk among them; null when count is 0.")
+
+
 class Node(_Out):
     name: str
     ready: bool | None = None
@@ -479,6 +523,7 @@ class Node(_Out):
     report: dict[str, Any] | None = Field(default=None, description="NodeReport status (crds.md).")
     agent: AgentStatus
     open_findings: int
+    detections_24h: NodeDetections
     risk: float | None = Field(
         default=None, description="Runtime risk (Phase 2 runtime track); null until then."
     )
@@ -486,6 +531,9 @@ class Node(_Out):
 
 class NodeDetail(Node):
     findings: list[Finding]
+    detections: list[Detection] = Field(
+        description="The node's detections of the last 24 hours, newest first, at most 20."
+    )
 
 
 class NodeList(_Out):

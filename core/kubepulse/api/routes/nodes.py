@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Path
 
-from kubepulse.api.deps import DEFAULT_LIMIT, Core, Cursor, Limit, Reader, not_found, store_call
+from kubepulse.api.deps import DEFAULT_LIMIT, Core, Cursor, Limit, Reader, format_time, not_found, store_call
 from kubepulse.api.models import NodeDetail, NodeList
 from kubepulse.api.problems import ProblemError, responses
 from kubepulse.api.views import node_view
+from kubepulse.service.detections import api_detections
 from kubepulse.store.repo import CursorError, FindingFilter, decode_cursor, encode_cursor
 
 router = APIRouter(prefix="/api/v1", tags=["nodes"])
+DETECTION_WINDOW = timedelta(hours=24)
+NODE_DETECTIONS = 20
 
 
 @router.get("/nodes", response_model=NodeList, responses=responses(400, 401, 501))
@@ -33,8 +37,17 @@ async def list_nodes(core: Core, _: Reader, limit: Limit = DEFAULT_LIMIT, cursor
     )
     page = nodes[:limit]
     counts = await store_call(core.store.open_finding_counts_by_node)
+    since = format_time(datetime.now(UTC) - DETECTION_WINDOW)
+    stats = await store_call(lambda: core.store.detection_stats_by_node(since_ts=since))
     items = [
-        node_view(n, core.cache, core.heartbeats, counts.get(str(n["metadata"]["name"]), 0)) for n in page
+        node_view(
+            n,
+            core.cache,
+            core.heartbeats,
+            counts.get(str(n["metadata"]["name"]), 0),
+            stats.get(str(n["metadata"]["name"])),
+        )
+        for n in page
     ]
     next_cursor = encode_cursor([items[-1]["name"]]) if len(nodes) > limit else None
     return {"items": items, "next_cursor": next_cursor}
@@ -46,4 +59,13 @@ async def get_node(core: Core, _: Reader, name: Annotated[str, Path(max_length=2
     if node is None:
         raise not_found("node")
     findings = await store_call(lambda: core.store.list_findings(FindingFilter(node=name), limit=500))
-    return {**node_view(node, core.cache, core.heartbeats, len(findings.items)), "findings": findings.items}
+    since = format_time(datetime.now(UTC) - DETECTION_WINDOW)
+    detections = await store_call(
+        lambda: core.store.node_detections(name, since_ts=since, limit=NODE_DETECTIONS)
+    )
+    stats = await store_call(lambda: core.store.detection_stats_by_node(since_ts=since))
+    return {
+        **node_view(node, core.cache, core.heartbeats, len(findings.items), stats.get(name)),
+        "findings": findings.items,
+        "detections": api_detections(detections),
+    }

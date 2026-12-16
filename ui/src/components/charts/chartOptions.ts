@@ -10,6 +10,7 @@ import { ScaleTypes, ToolbarControlTypes, type LineChartOptions } from '@carbon/
 
 import { formatSeriesValue, unitAxisTitle } from '../../lib/seriesFormat';
 import type { CarbonThemeName } from '../../theme/tokens';
+import type { DetectionMarker } from './detectionMarkers';
 import type { ChartSeries, Interval } from './seriesModel';
 
 export interface ChartDatum {
@@ -32,6 +33,10 @@ export interface CanvasOptionsInput {
   domain?: readonly [number, number];
   /** Upgrade-window intervals, drawn as labelled vertical lines. */
   markers?: readonly Interval[];
+  /** Detections, drawn as vertical lines coloured by risk band (palette.ts riskColors). */
+  detections?: readonly DetectionMarker[];
+  /** Risk band → colour, from palette.ts. */
+  bandColors?: Readonly<Record<'low' | 'investigate' | 'high', string>>;
   /** A small multiple: no toolbar, no legend (its caption names the series). */
   compact?: boolean;
 }
@@ -50,6 +55,16 @@ function markerThresholds(markers: readonly Interval[], color: string) {
   ]);
 }
 
+function detectionThresholds(markers: readonly DetectionMarker[], colors: NonNullable<CanvasOptionsInput['bandColors']>) {
+  return markers.map((m) => ({
+    value: m.ts,
+    label: m.label,
+    fillColor: colors[m.band],
+    // Shown in the threshold's tooltip: the detector's explanation and the time.
+    valueFormatter: () => `${m.detail} (${formatTime(m.ts)})`,
+  }));
+}
+
 function formatTime(value: Date | number): string {
   return new Date(value).toISOString().slice(11, 19) + ' UTC';
 }
@@ -57,14 +72,17 @@ function formatTime(value: Date | number): string {
 export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
   const { unit, compact = false } = input;
   const maxPoints = Math.max(0, ...input.series.map((s) => s.points.length));
-  const thresholds = input.markers?.length ? markerThresholds(input.markers, input.markerColor) : undefined;
+  const thresholds = [
+    ...(input.markers?.length ? markerThresholds(input.markers, input.markerColor) : []),
+    ...(input.detections?.length && input.bandColors ? detectionThresholds(input.detections, input.bandColors) : []),
+  ];
   return {
     theme: input.theme,
     height: input.height,
     animations: false,
     resizable: true,
     axes: {
-      bottom: { mapsTo: 'date', scaleType: ScaleTypes.TIME, ...(thresholds ? { thresholds } : {}) },
+      bottom: { mapsTo: 'date', scaleType: ScaleTypes.TIME, ...(thresholds.length > 0 ? { thresholds } : {}) },
       left: {
         mapsTo: 'value',
         scaleType: ScaleTypes.LINEAR,

@@ -3,8 +3,9 @@ kubepulse-core: Deployment, Service and (SQLite) PVC. Restricted Pod Security le
 read-only root filesystem, no capabilities, seccomp RuntimeDefault. Writable paths are the data
 directory (the PVC) and /tmp (emptyDir).
 
-SQLite has a single writer, so with core.storage.type=sqlite the chart runs one replica with the
-Recreate strategy whatever core.replicas says (README, Core). Replicas above one need Postgres.
+SQLite has a single writer, so with core.storage.type=sqlite the Deployment uses the Recreate
+strategy, and the chart refuses core.replicas above one (kubepulse.validate). Replicas above one
+need Postgres.
 
 Credentials are Secret volumes the kubelet mounts; the chart never reads them: the dashboard token
 (key token) at /etc/kubepulse/auth/token and the LLM provider key (key apiKey) at
@@ -19,7 +20,7 @@ metadata:
   labels:
     {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
 spec:
-  replicas: {{ include "kubepulse.coreReplicas" . }}
+  replicas: {{ .Values.core.replicas }}
   {{- if $sqlite }}
   strategy:
     type: Recreate

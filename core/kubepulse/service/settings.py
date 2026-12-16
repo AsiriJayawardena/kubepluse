@@ -120,7 +120,7 @@ class LogTemplatesConfig(_Model):
 
 
 class OtelcolConfig(_Model):
-    enabled: bool = False
+    enabled: bool = True
     image: str = ""
     queue_dir: str = "/var/lib/kubepulse/otel-queue"
     queue_size_mi_b: int = Field(default=256, ge=1, alias="queueSizeMiB")
@@ -227,7 +227,7 @@ class ChangesConfig(_Model):
 
 
 class CoreConfig(_Model):
-    replicas: int = Field(default=2, ge=1)
+    replicas: int = Field(default=1, ge=1)
     host_network: bool = False
     resources: Resources = Field(default_factory=lambda: Resources(cpu="500m", memory="1Gi"))
     storage: StorageConfig = Field(default_factory=StorageConfig)
@@ -313,6 +313,7 @@ class RuntimeConfig(_Model):
     detectors: list[DetectorConfig] = Field(default_factory=_default_detectors)
     thresholds: Thresholds = Field(default_factory=Thresholds)
     hysteresis: Hysteresis = Field(default_factory=Hysteresis)
+    detection_retention_days: int = Field(default=14, ge=1)
 
 
 class IntelligenceConfig(_Model):

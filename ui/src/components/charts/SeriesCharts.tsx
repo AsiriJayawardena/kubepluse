@@ -5,11 +5,13 @@
  */
 import { useMemo } from 'react';
 
+import type { Detection } from '../../api/detections';
+
 import { useNodeSeriesSet } from '../../api/hooks/series';
 import type { TimeWindow } from '../../lib/timeWindow';
 import { SeriesPanel, type PanelStatus } from './SeriesPanel';
 import { toChartPoints, type ChartSeries, type Interval, type MultipleOrder } from './seriesModel';
-import { useClusterFeature, useFeatureInfo } from './seriesHooks';
+import { useClusterFeature, useDetectionMarkers, useFeatureInfo, useStableList } from './seriesHooks';
 
 const refIds = new WeakMap<object, number>();
 let nextRefId = 1;
@@ -29,6 +31,8 @@ export interface SeriesSpec {
 }
 
 interface CommonProps {
+  /** Detections to mark on charts whose feature a signal names. Pass a stable reference (query data). */
+  detections?: readonly Detection[] | null;
   title: string;
   description?: string;
   window: TimeWindow;
@@ -49,7 +53,7 @@ export interface NodeSeriesChartProps extends CommonProps {
   markers?: readonly Interval[];
 }
 
-export function NodeSeriesChart({ node, specs, markers, title, description, window, domain }: NodeSeriesChartProps) {
+export function NodeSeriesChart({ node, specs, markers, detections, title, description, window, domain }: NodeSeriesChartProps) {
   const info = useFeatureInfo();
   const usable = specs.filter((s) => info(s.feature).availability !== 'missing');
   const skipped = specs.filter((s) => info(s.feature).availability === 'missing');
@@ -71,6 +75,8 @@ export function NodeSeriesChart({ node, specs, markers, title, description, wind
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [names, refsKey],
   );
+  const features = useStableList(usable.map((s) => s.feature));
+  const detectionMarkers = useDetectionMarkers(detections, features, series);
 
   if (usable.length === 0) {
     return (
@@ -124,6 +130,7 @@ export function NodeSeriesChart({ node, specs, markers, title, description, wind
       window={window}
       domain={domain}
       markers={markers}
+      detections={detectionMarkers}
       notes={notes}
     />
   );
@@ -135,13 +142,15 @@ export interface ClusterSeriesChartProps extends CommonProps {
   order?: MultipleOrder;
 }
 
-export function ClusterSeriesChart({ feature, order, title, description, window, domain }: ClusterSeriesChartProps) {
+export function ClusterSeriesChart({ feature, order, detections, title, description, window, domain }: ClusterSeriesChartProps) {
   const { query, info } = useClusterFeature(feature, window);
   const data = query.data;
   const series = useMemo<ChartSeries[]>(
     () => (data ? data.series.map((s) => ({ name: s.node, points: toChartPoints(s.points) })) : []),
     [data],
   );
+  const features = useStableList([feature]);
+  const detectionMarkers = useDetectionMarkers(detections, features, series);
 
   if (info.availability === 'missing') {
     return (
@@ -172,6 +181,7 @@ export function ClusterSeriesChart({ feature, order, title, description, window,
       window={window}
       domain={domain}
       order={order}
+      detections={detectionMarkers}
     />
   );
 }

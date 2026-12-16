@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, TypeVar
 
-from sqlalchemy import ColumnElement, Engine, and_, delete, func, or_, select, text, true
+from sqlalchemy import ColumnElement, Engine, and_, case, delete, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import InstrumentedAttribute, Session, sessionmaker
@@ -40,6 +40,7 @@ from kubepulse.store.models import (
     Assessment,
     AuditRecord,
     Change,
+    Detection,
     Finding,
     ProviderCall,
     Remediation,
@@ -52,6 +53,7 @@ STATUSES: Final = ("open", "resolved")
 ACTIVE_STATES: Final = ("queued", "running")
 AUDIT_TYPES: Final = ("action", "provider_call")
 INTERRUPTED: Final = "interrupted"
+DETECTION_EPISODE_ROWS: Final = 200_000  # rows read to find episode starts in one timeline request
 # `pg_advisory_xact_lock` key that serialises remediation starts across replicas on Postgres
 # (ASCII "kprm" as a 32-bit integer). SQLite needs none: core's write lock and SQLite's single
 # writer already serialise them, and SQLite runs a single replica.
@@ -121,6 +123,17 @@ class ChangeFilter:
     object_key: str | None = None
     actors: tuple[str, ...] = ()  # empty = every actor
     categories: tuple[str, ...] = ()  # empty = every category
+
+
+@dataclass(frozen=True)
+class DetectionFilter:
+    entity_kind: str | None = None
+    entity: str | None = None
+    feature: str | None = None  # any contributing signal with this feature
+    detector: str | None = None
+    min_risk: float | None = None  # inclusive
+    from_ts: str | None = None  # inclusive, YYYY-MM-DDTHH:MM:SSZ
+    to_ts: str | None = None  # inclusive
 
 
 @dataclass
@@ -295,6 +308,46 @@ def change_document(row: Change) -> dict[str, Any]:
         "fields": list(row.fields),
         "diff": dict(row.diff),
     }
+
+
+def detection_document(row: Detection) -> dict[str, Any]:
+    """The data-formats §5 document (without the API's `series_feature`)."""
+    return {
+        "id": row.id,
+        "ts": row.ts,
+        "detector": row.detector,
+        "mode": row.mode,
+        "entity_kind": row.entity_kind,
+        "entity": row.entity,
+        "risk": row.risk,
+        "contributing_signals": [dict(s) for s in row.contributing_signals],
+        "explanation": row.explanation,
+        "rollout_id": row.rollout_id,
+        "step_id": row.step_id,
+    }
+
+
+def _detection_row(doc: Mapping[str, Any], now: str) -> dict[str, Any]:
+    signals = [dict(s) for s in doc.get("contributing_signals") or []]
+    return {
+        "id": str(doc["id"]),
+        "ts": str(doc["ts"]),
+        "detector": str(doc["detector"]),
+        "mode": str(doc["mode"]),
+        "entity_kind": str(doc["entity_kind"]),
+        "entity": str(doc["entity"]),
+        "risk": float(doc["risk"]),
+        "contributing_signals": signals,
+        "features": "|" + "|".join(str(s.get("feature", "")) for s in signals) + "|" if signals else "",
+        "explanation": str(doc.get("explanation") or ""),
+        "rollout_id": doc.get("rollout_id"),
+        "step_id": doc.get("step_id"),
+        "created_at": now,
+    }
+
+
+def _parse_ts(value: str) -> float:
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
 
 
 def _change_row(doc: Mapping[str, Any], now: str) -> dict[str, Any]:
@@ -1160,3 +1213,163 @@ class Store:
                 query.order_by(Remediation.completed_at.desc(), Remediation.id).limit(limit)
             ).all()
             return [(remediation_document(row), key) for row, key in rows]
+
+    # ------------------------------------------------------------ runtime detections
+
+    def add_detections(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Insert §5 documents in one transaction; skip ids already stored.
+
+        Returns the documents that were new, in input order. Duplicates within the batch count once.
+        """
+        if not records:
+            return []
+        now = self._clock()
+        unique: dict[str, Mapping[str, Any]] = {}
+        for doc in records:
+            unique.setdefault(str(doc["id"]), doc)
+        with self._write("detections_add") as session:
+            existing = set(session.scalars(select(Detection.id).where(Detection.id.in_(list(unique)))))
+            fresh = [doc for detection_id, doc in unique.items() if detection_id not in existing]
+            if fresh:
+                rows = [_detection_row(doc, now) for doc in fresh]
+                insert = postgres_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+                session.execute(insert(Detection).on_conflict_do_nothing(index_elements=["id"]), rows)
+        return [dict(doc) for doc in fresh]
+
+    def get_detection(self, detection_id: str) -> dict[str, Any] | None:
+        with self._read("detection_get") as session:
+            row = session.get(Detection, detection_id)
+            return detection_document(row) if row is not None else None
+
+    def list_detections(self, flt: DetectionFilter, *, limit: int, cursor: str | None = None) -> Page:
+        """Newest first, ordered by (ts desc, id asc); the cursor is that pair."""
+        with self._read("detection_list") as session:
+            query = select(Detection)
+            if flt.entity_kind:
+                query = query.where(Detection.entity_kind == flt.entity_kind)
+            if flt.entity is not None:
+                query = query.where(Detection.entity == flt.entity)
+            if flt.detector:
+                query = query.where(Detection.detector == flt.detector)
+            if flt.feature:
+                query = query.where(Detection.features.like(f"%|{_escape_like(flt.feature)}|%", escape="\\"))
+            if flt.min_risk is not None:
+                query = query.where(Detection.risk >= flt.min_risk)
+            if flt.from_ts:
+                query = query.where(Detection.ts >= flt.from_ts)
+            if flt.to_ts:
+                query = query.where(Detection.ts <= flt.to_ts)
+            if cursor:
+                ts, detection_id = decode_cursor(cursor, 2)
+                query = query.where(
+                    or_(
+                        Detection.ts < str(ts),
+                        and_(Detection.ts == str(ts), Detection.id > str(detection_id)),
+                    )
+                )
+            rows = session.scalars(query.order_by(Detection.ts.desc(), Detection.id).limit(limit + 1)).all()
+            items = [detection_document(r) for r in rows[:limit]]
+            next_cursor = (
+                encode_cursor([rows[limit - 1].ts, rows[limit - 1].id]) if len(rows) > limit else None
+            )
+            return Page(items, next_cursor)
+
+    def prune_detections(self, retention_days: int, *, now: datetime | None = None) -> int:
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("detections_prune") as session:
+            result = session.execute(delete(Detection).where(Detection.ts < cutoff))
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    def node_detections(self, node: str, *, since_ts: str, limit: int = 20) -> list[dict[str, Any]]:
+        """The node's detections since `since_ts`, newest first."""
+        with self._read("detection_node") as session:
+            rows = session.scalars(
+                select(Detection)
+                .where(Detection.entity_kind == "node", Detection.entity == node, Detection.ts >= since_ts)
+                .order_by(Detection.ts.desc(), Detection.id)
+                .limit(limit)
+            ).all()
+            return [detection_document(r) for r in rows]
+
+    def detection_stats_by_node(self, *, since_ts: str) -> dict[str, tuple[int, float]]:
+        """node -> (detections since `since_ts`, highest risk)."""
+        with self._read("detection_stats") as session:
+            rows = session.execute(
+                select(Detection.entity, func.count(), func.max(Detection.risk))
+                .where(Detection.entity_kind == "node", Detection.ts >= since_ts)
+                .group_by(Detection.entity)
+            ).all()
+            return {str(entity): (int(count), float(top)) for entity, count, top in rows}
+
+    def detection_counts(self, *, since_ts: str, investigate: float, pause: float) -> dict[str, int]:
+        """Detections since `since_ts` (all have risk >= 0.3) and those past the thresholds."""
+        with self._read("detection_counts") as session:
+            total, high, top = session.execute(
+                select(
+                    func.count(),
+                    func.coalesce(func.sum(case((Detection.risk >= investigate, 1), else_=0)), 0),
+                    func.coalesce(func.sum(case((Detection.risk >= pause, 1), else_=0)), 0),
+                ).where(Detection.ts >= since_ts)
+            ).one()
+            return {"last_24h": int(total), "investigate": int(high), "pause": int(top)}
+
+    def timeline_detections(
+        self, *, from_ts: str, to_ts: str, gap_seconds: float, after: Sequence[Any] | None, limit: int
+    ) -> list[dict[str, Any]]:
+        """Episode starts in the window, in timeline order (ts desc, id asc), after the cursor.
+
+        An episode is consecutive detections for the same (detector, entity kind, entity, top
+        contributing feature); one more than `gap_seconds` after the previous starts a new episode.
+        A detection that starts an episode inside the window has its predecessor (if any) at most
+        `gap_seconds` earlier, so reading that far back before `from_ts` is enough.
+        """
+        lead = (datetime.fromtimestamp(_parse_ts(from_ts) - gap_seconds, UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._read("timeline_detections") as session:
+            rows = session.execute(
+                select(
+                    Detection.id,
+                    Detection.ts,
+                    Detection.detector,
+                    Detection.entity_kind,
+                    Detection.entity,
+                    Detection.risk,
+                    Detection.contributing_signals,
+                )
+                .where(Detection.ts >= lead, Detection.ts <= to_ts)
+                .order_by(Detection.ts, Detection.id)
+                .limit(DETECTION_EPISODE_ROWS)
+            ).all()
+        last: dict[tuple[str, str, str, str], float] = {}
+        starts: list[dict[str, Any]] = []
+        for detection_id, ts, detector, kind, entity, risk, signals in rows:
+            top = str((signals[0] if signals else {}).get("feature", ""))
+            key = (str(detector), str(kind), str(entity), top)
+            at = _parse_ts(str(ts))
+            previous = last.get(key)
+            last[key] = at
+            if (previous is None or at - previous > gap_seconds) and str(ts) >= from_ts:
+                starts.append(
+                    {
+                        "id": str(detection_id),
+                        "ts": str(ts),
+                        "detector": key[0],
+                        "entity_kind": key[1],
+                        "entity": key[2],
+                        "feature": top,
+                        "risk": float(risk),
+                    }
+                )
+        if after is not None:
+            c_ts, c_type, c_ref = (str(v) for v in after)
+
+            def is_after(d: dict[str, Any]) -> bool:  # `keyset_after`, for an in-memory item
+                if c_type < "detection":
+                    return bool(d["ts"] <= c_ts)
+                if c_type > "detection":
+                    return bool(d["ts"] < c_ts)
+                return bool(d["ts"] < c_ts or (d["ts"] == c_ts and d["id"] > c_ref))
+
+            starts = [d for d in starts if is_after(d)]
+        starts.sort(key=lambda d: d["id"])
+        starts.sort(key=lambda d: d["ts"], reverse=True)
+        return starts[:limit]

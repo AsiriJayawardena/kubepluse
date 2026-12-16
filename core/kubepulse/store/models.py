@@ -230,3 +230,34 @@ class AuditRecord(Base):
     target: Mapped[str | None] = mapped_column(String(512))
     request_id: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class Detection(Base):
+    """A runtime detection (data-formats §5; revision 0004). `id` is the deterministic §5 id.
+
+    `features` is a helper column: the contributing signals' feature names between pipes
+    (`|a|b|`), so the API can filter on "any signal has this feature" with a portable LIKE. It
+    never leaves the store.
+    """
+
+    __tablename__ = "detections"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ts: Mapped[str] = mapped_column(TS)
+    detector: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(16))
+    entity_kind: Mapped[str] = mapped_column(String(16))
+    entity: Mapped[str] = mapped_column(String(512))
+    risk: Mapped[float] = mapped_column(Float)
+    contributing_signals: Mapped[list[Any]] = mapped_column(default=list)
+    features: Mapped[str] = mapped_column(Text, default="")
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    rollout_id: Mapped[str | None] = mapped_column(String(64))
+    step_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_detections_ts", "ts"),
+        Index("ix_detections_entity", "entity_kind", "entity", "ts"),
+        Index("ix_detections_detector", "detector", "ts"),
+    )

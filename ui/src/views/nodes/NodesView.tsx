@@ -2,6 +2,8 @@ import { Column, Grid, Link } from '@carbon/react';
 import { useMemo } from 'react';
 import { Link as RouterLink } from 'react-router';
 
+import { readDetectionSummary } from '../../api/detections';
+import { RiskLabel } from '../../components/status/RiskLabel';
 import { useNodes } from '../../api/hooks';
 import type { Node } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
@@ -71,6 +73,24 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
       render: (n) => <UpgradeWindowSummary window={readReport(n.report)?.upgradeWindow ?? null} now={now} />,
     },
     {
+      key: 'detections',
+      header: 'Detections (24 h)',
+      sortValue: (n) => readDetectionSummary((n as { detections_24h?: unknown }).detections_24h)?.max_risk ?? -1,
+      render: (n) => {
+        const summary = readDetectionSummary((n as { detections_24h?: unknown }).detections_24h);
+        if (!summary) return <NotReported />;
+        if (summary.count === 0 || summary.max_risk === null) return <span className="kp-muted">None</span>;
+        return (
+          <span className="kp-cell-stack">
+            <Link as={RouterLink} to={nodeHref(n.name, 'detections')}>
+              {summary.count}
+            </Link>
+            <RiskLabel risk={summary.max_risk} />
+          </span>
+        );
+      },
+    },
+    {
       key: 'findings',
       header: 'Open findings',
       sortValue: (n) => -n.open_findings,
@@ -86,7 +106,7 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
   ];
 }
 
-const COLUMN_HEADERS = ['Name', 'Roles', 'Kubelet', 'Ready', 'Scheduling', 'Agent', 'Probe health', 'Upgrade window', 'Open findings'];
+const COLUMN_HEADERS = ['Name', 'Roles', 'Kubelet', 'Ready', 'Scheduling', 'Agent', 'Probe health', 'Upgrade window', 'Detections (24 h)', 'Open findings'];
 
 /** Route `/nodes`: every node with readiness, its agent's heartbeat, probes and upgrade window. */
 export function NodesView() {

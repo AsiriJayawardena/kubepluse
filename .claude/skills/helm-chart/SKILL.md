@@ -59,6 +59,9 @@ A ValidatingAdmissionPolicy that restricts agents to their own node's `NodeFacts
 
 ## Render guards (`fail` in templates, each with a test)
 
+- `core.replicas > 1` with `core.storage.type: sqlite` (one writer; Postgres allows more). Default replicas is 1.
+- Bundled VictoriaMetrics reachable from any address: otelcol on, host-network agents, empty `platform.nodeCidrs` and `platform.metricsAuth.enabled=false`. Auth is on by default.
+
 - `dashboard.ingress.enabled` with `dashboard.auth.mode: none`.
 - `remediation.validation.dryRun` when `admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` is not in `.Capabilities.APIVersions`, because the dry-run-only guard can't be enforced (`security-privacy` skill).
 - `remediation.mode: pull-request` without `gitops.repo` and `gitops.tokenSecret`.

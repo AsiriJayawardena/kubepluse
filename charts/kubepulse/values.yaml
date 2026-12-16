@@ -64,9 +64,9 @@ platform:
   # Basic auth on the bundled VictoriaMetrics (collection.mode bundled): -httpAuth.username and
   # -httpAuth.password, plus auth keys on the admin endpoints, from the chart-generated Secret
   # kubepulse-vm-auth (random, kept across helm upgrade). otelcol and core authenticate with it.
-  # Needs a core build with --metrics-auth-dir (docs/specs/config.md, Runtime options).
+  # Core reads the credentials through --metrics-auth-dir (docs/specs/config.md, Runtime options).
   metricsAuth:
-    enabled: false
+    enabled: true
   # How otelcol's kubelet_stats receiver checks the kubelet's serving certificate.
   kubeletTls:
     # "" = the cluster CA (the ServiceAccount's ca.crt), for kubelets whose serving certificates
@@ -125,8 +125,9 @@ agent:
   otelcol:
     # The data channel: true adds the otelcol sidecar to the agent pod (scrapes the agent, reads
     # kubelet stats, remote-writes with an on-disk write-ahead log) and grants nodes/stats.
-    # Without it the metrics store gets no agent data. ci/kind-values.yaml turns it on.
-    enabled: false
+    # Without it the metrics store gets no agent data. With bundled VictoriaMetrics it needs
+    # platform.metricsAuth.enabled (the default) or platform.nodeCidrs.
+    enabled: true
     # Pinned by tag and multi-arch index digest (linux/amd64 and linux/arm64 included). The
     # sidecar's configuration is written for this version (templates/agent-otelcol-config.yaml).
     image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
@@ -181,8 +182,9 @@ collection:
     retentionDays: 30
 
 core:
-  # Leader-elected; one active.
-  replicas: 2
+  # Leader-elected; one active. More than 1 needs storage.type postgres: the chart refuses to
+  # render sqlite with replicas > 1 (one writer).
+  replicas: 1
   # true keeps API watching alive during CNI failure (ADR-0004).
   hostNetwork: false
   resources:
@@ -285,6 +287,8 @@ intelligence:
     hysteresis:
       raiseWindows: 2
       clearWindows: 5
+    # Stored runtime detections older than this are deleted by the daily retention job.
+    detectionRetentionDays: 14
 
 remediation:
   # none | advise | pull-request (pull-request needs gitops.repo and gitops.tokenSecret)

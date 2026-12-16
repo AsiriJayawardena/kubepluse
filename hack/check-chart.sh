@@ -190,8 +190,9 @@ render_and_validate "networkPolicies off" "$TMP/no-netpol.yaml" --set security.n
 render_and_validate "agent.otelcol.enabled and agent.logTemplates.enabled" "$TMP/mining.yaml" \
   --set agent.otelcol.enabled=true --set agent.logTemplates.enabled=true \
   --set-json 'platform.nodeCidrs=["10.0.0.0/8"]'
-render_and_validate "bundled VictoriaMetrics basic auth (metricsAuth, no nodeCidrs)" "$TMP/vm-auth.yaml" \
-  --set agent.otelcol.enabled=true --set platform.metricsAuth.enabled=true
+render_and_validate "bundled VictoriaMetrics basic auth (defaults: metricsAuth on, otelcol on, no nodeCidrs)" "$TMP/vm-auth.yaml"
+render_and_validate "metricsAuth off with nodeCidrs" "$TMP/vm-noauth.yaml" \
+  --set platform.metricsAuth.enabled=false --set-json 'platform.nodeCidrs=["10.0.0.0/8"]'
 render_and_validate "cpuLimit on every resources block" "$TMP/cpu-limit.yaml" \
   --set agent.otelcol.enabled=true --set-json 'platform.nodeCidrs=["10.0.0.0/8"]' \
   --set agent.resources.cpuLimit=777m --set agent.otelcol.resources.cpuLimit=777m \
@@ -229,7 +230,9 @@ py_check "kube-state-metrics in every render: explicit --resources, no secrets o
   hack/chart_checks.py ksm "${native_renders[@]}"
 py_check "metricsAuth on: VictoriaMetrics basic auth and admin keys from the Secret by environment variable, otelcol and core authenticate" \
   hack/chart_checks.py vm-auth "$(native "$TMP/vm-auth.yaml")" on
-py_check "metricsAuth off (kind values): no auth flags, no Secret" hack/chart_checks.py vm-auth "$(native "$TMP/ci-kind.yaml")" off
+py_check "defaults: VictoriaMetrics auth and the otelcol sidecar are on" hack/chart_checks.py vm-auth "$(native "$TMP/defaults.yaml")" on
+py_check "kind values: VictoriaMetrics auth on" hack/chart_checks.py vm-auth "$(native "$TMP/ci-kind.yaml")" on
+py_check "metricsAuth off (with nodeCidrs): no auth flags, no Secret" hack/chart_checks.py vm-auth "$(native "$TMP/vm-noauth.yaml")" off
 py_check "cpuLimit sets the CPU limit of core, agent, otelcol, canary and VictoriaMetrics" \
   hack/chart_checks.py cpu-limit "$(native "$TMP/cpu-limit.yaml")"
 py_check "VictoriaMetrics, kube-state-metrics and otelcol images pinned by digest (IfNotPresent)" \
@@ -264,7 +267,7 @@ expect_present "API-only render still has the core Deployment" "$TMP/api-only.ya
 expect_absent "core ConfigMap omits chart-only keys (images, hostPaths)" "$TMP/defaults.yaml" '^    (images|hostPaths):'
 expect_absent "API-only render has no kubepulse-agent namespace" "$TMP/api-only.yaml" '^  name: kubepulse-agent$'
 expect_absent "API-only render has no PriorityClass" "$TMP/api-only.yaml" '^kind: PriorityClass$'
-expect_absent "defaults: agent gets no nodes/stats (otelcol off)" "$TMP/defaults.yaml" 'nodes/stats'
+expect_present "defaults: agent gets nodes/stats (otelcol on)" "$TMP/defaults.yaml" 'nodes/stats'
 expect_present "agent.otelcol.enabled grants nodes/stats" "$TMP/mining.yaml" 'nodes/stats'
 expect_absent "defaults: no /var/log/pods mount (log mining off)" "$TMP/defaults.yaml" 'path: /var/log/pods'
 expect_present "agent.logTemplates.enabled mounts /var/log/pods" "$TMP/mining.yaml" 'path: /var/log/pods'
@@ -315,7 +318,8 @@ expect_present "kube-state-metrics --resources keeps nodes, pods, deployments, d
   "$TMP/defaults.yaml" '--resources=daemonsets,deployments,nodes,pods,statefulsets'
 expect_absent "kubeStateMetrics.enabled=false renders no kube-state-metrics" "$TMP/no-ksm.yaml" 'kubepulse-kube-state-metrics'
 expect_present "kubeStateMetrics.enabled=false still renders VictoriaMetrics" "$TMP/no-ksm.yaml" '^kind: StatefulSet$'
-expect_absent "defaults: no otelcol sidecar (agent.otelcol.enabled=false)" "$TMP/defaults.yaml" 'name: otelcol$'
+expect_present "defaults: otelcol sidecar present (agent.otelcol.enabled=true)" "$TMP/defaults.yaml" 'name: otelcol$'
+expect_absent "agent.otelcol.enabled=false: no otelcol sidecar" "$TMP/agent-only.yaml" 'name: otelcol$'
 expect_present "kind values: otelcol verifies the kubelet with its own CA file" "$TMP/ci-kind.yaml" \
   'path: /var/lib/kubelet/pki/kubelet.crt$'
 insecure_renders=""
@@ -373,7 +377,16 @@ expect_render_failure "release namespace kubepulse-system (chart-managed)" \
   --namespace kubepulse-system
 expect_render_failure "bundled VictoriaMetrics open to any address (otelcol, host-network agents, no nodeCidrs, no metricsAuth)" \
   'kubepulse: the bundled VictoriaMetrics would accept remote write' \
-  --set agent.otelcol.enabled=true
+  --set platform.metricsAuth.enabled=false
+expect_render_failure "core.replicas=2 with SQLite" \
+  'kubepulse: core.replicas=2 needs core.storage.type=postgres' \
+  --set core.replicas=2
+if render "$TMP/replicas-pg.yaml" --set core.replicas=2 --set core.storage.type=postgres --set core.storage.postgres.dsnSecret=kubepulse-pg \
+  && grep -Eq '^  replicas: 2$' "$TMP/replicas-pg.yaml"; then
+  pass "core.replicas=2 with Postgres renders two replicas"
+else
+  fail "core.replicas=2 with Postgres renders two replicas"
+fi
 expect_render_failure "release namespace kubepulse-agent (chart-managed)" \
   'kubepulse: release namespace "kubepulse-agent" is managed by the chart' \
   --namespace kubepulse-agent

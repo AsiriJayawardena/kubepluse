@@ -32,10 +32,11 @@ Open the API (auth mode {{ .Values.dashboard.auth.mode }}):
 agent.otelcol.enabled=false: the agents send no metrics, so the runtime detectors have no node
 data. Turn it on (the chart README, Data channel).
 {{- end }}
-{{- if and (include "kubepulse.bundled" .) .Values.security.networkPolicies (not .Values.platform.nodeCidrs) }}
+{{- if and (include "kubepulse.bundled" .) .Values.security.networkPolicies (not .Values.platform.nodeCidrs) (include "kubepulse.otelcolEnabled" .) .Values.agent.hostNetwork }}
 
 platform.nodeCidrs is empty: the kubepulse-vm NetworkPolicy admits port 8428 from any address,
-because the host-network agents' node addresses are unknown. Set the node ranges to narrow it.
+because the host-network agents' node addresses are unknown.{{ if include "kubepulse.metricsAuth" . }} Every request still needs the
+basic-auth credentials in Secret kubepulse-vm-auth.{{ end }} Set the node ranges to narrow it.
 {{- end }}
 {{- if and (not (include "kubepulse.bundled" .)) .Values.agent.otelcol.enabled (not .Values.collection.remoteWriteUrl) }}
 

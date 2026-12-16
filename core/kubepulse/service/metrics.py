@@ -128,3 +128,26 @@ LOG_DROPPED: Final = Counter(
     "kubepulse_core_log_records_dropped_total",
     "Log records dropped because the log writer fell behind (stderr blocked); logging never blocks.",
 )
+
+# Runtime detection loop (service/detections.py).
+DETECTOR_WINDOWS: Final = Counter(
+    "kubepulse_core_detector_windows_total",
+    "Evaluation windows by result: ok, skipped_metrics_store (the store was unreachable) or error.",
+    ["result"],
+)
+DETECTIONS: Final = Counter(
+    "kubepulse_core_detections_total",
+    "Runtime detections newly stored by the leader (re-scored duplicates excluded).",
+    ["detector"],
+)
+_DETECTOR_BUCKETS: Final = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120)
+DETECTOR_FIT_SECONDS: Final = Histogram(
+    "kubepulse_core_detector_fit_seconds",
+    "Duration of a detector refit, including reading the history from the metrics store.",
+    buckets=_DETECTOR_BUCKETS,
+)
+DETECTOR_EVAL_SECONDS: Final = Histogram(
+    "kubepulse_core_detector_eval_seconds",
+    "Duration of one evaluation window: reading the recent features and scoring them.",
+    buckets=_DETECTOR_BUCKETS,
+)

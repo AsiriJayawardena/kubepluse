@@ -41,10 +41,29 @@ const RULES: readonly [string, unknown, readonly (readonly unknown[])[]][] = [
   ['incident.updated', {}, [queryKeys.overview, queryKeys.incidents.all]],
   ['incident.resolved', {}, [queryKeys.overview, queryKeys.incidents.all]],
   ['analysis.updated', {}, [queryKeys.overview, queryKeys.incidents.all]],
-  ['detection.created', {}, [queryKeys.detections.all, queryKeys.rollouts.all, queryKeys.timeline.all]],
+  [
+    'detection.created',
+    { id: 'd_1', entity_kind: 'node', entity: 'cp-1', risk: 0.8 },
+    [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.list(), queryKeys.nodes.detail('cp-1')],
+  ],
+  [
+    'detection.created',
+    { id: 'd_2', entity_kind: 'cluster', entity: 'cluster', risk: 0.7 },
+    [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all],
+  ],
+  ['detection.created', {}, [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all]],
   ['remediation.updated', {}, [queryKeys.remediations.all, queryKeys.findings.all]],
   ['something.else', {}, []],
 ];
+
+describe('detection.created and the series queries', () => {
+  it('never invalidates a series query, so no chart is refetched or redrawn by it', () => {
+    for (const data of [{ entity_kind: 'node', entity: 'cp-1' }, {}, 'junk']) {
+      const keys = invalidationsFor({ type: 'detection.created', id: '1', data });
+      expect(keys.some((k) => k[0] === 'series')).toBe(false);
+    }
+  });
+});
 
 describe('invalidationsFor', () => {
   it.each(RULES)('%s %j invalidates the matching queries', (type, data, keys) => {

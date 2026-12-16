@@ -5,11 +5,13 @@ import { lazy, Suspense, useId, useMemo, useState } from 'react';
 import { formatTimestamp } from '../../lib/format';
 import { formatSeriesValue } from '../../lib/seriesFormat';
 import type { TimeWindow } from '../../lib/timeWindow';
-import { colorScale, contextColor, paletteSlots } from '../../theme/palette';
+import { RISK_BAND_LABEL, formatRisk, riskBand } from '../../lib/risk';
+import { colorScale, contextColor, paletteSlots, riskColors } from '../../theme/palette';
 import { useTheme } from '../../theme/theme-context';
 import { EmptyState, Loading } from '../data/states';
 import { Notice } from '../feedback';
 import { describeSeriesError } from './seriesErrors';
+import type { DetectionMarker } from './detectionMarkers';
 import { hasData, latest, layoutSeries, type ChartSeries, type Interval, type MultipleOrder } from './seriesModel';
 import { SeriesTable } from './SeriesTable';
 
@@ -37,6 +39,8 @@ export interface SeriesPanelProps {
   domain?: readonly [number, number];
   /** Upgrade windows, drawn as markers. */
   markers?: readonly Interval[];
+  /** Detections to mark, coloured by risk band (components/charts/detectionMarkers.ts). */
+  detections?: readonly DetectionMarker[];
   /** Which series come first when there are more than four (small multiples). */
   order?: MultipleOrder;
   /** Plain-text notes under the chart, such as probes that are not reported. */
@@ -44,6 +48,7 @@ export interface SeriesPanelProps {
 }
 
 const NO_MARKERS: readonly Interval[] = [];
+const NO_DETECTIONS: readonly DetectionMarker[] = [];
 const CHART_HEIGHT = '260px';
 const MULTIPLE_HEIGHT = '150px';
 
@@ -62,6 +67,7 @@ export function SeriesPanel({
   window,
   domain,
   markers = NO_MARKERS,
+  detections = NO_DETECTIONS,
   order = 'lowest-first',
   notes = [],
 }: SeriesPanelProps) {
@@ -134,6 +140,8 @@ export function SeriesPanel({
                     height={CHART_HEIGHT}
                     domain={domain}
                     markers={markers}
+                    detections={detections}
+                    bandColors={riskColors[resolved]}
                   />
                 ) : (
                   <div className="kp-chart__multiples">
@@ -147,6 +155,8 @@ export function SeriesPanel({
                         markerColor={contextColor[resolved]}
                         domain={domain}
                         markers={markers}
+                        detections={detections}
+                        bandColors={riskColors[resolved]}
                       />
                     ))}
                   </div>
@@ -161,6 +171,7 @@ export function SeriesPanel({
             </div>
           )}
           {markers.length > 0 ? <p className="kp-chart__note">{markerNote(markers)}</p> : null}
+          {detections.length > 0 ? <p className="kp-chart__note">{detectionNote(detections)}</p> : null}
           {notes.map((note) => (
             <p key={note} className="kp-chart__note">
               {note}
@@ -180,6 +191,8 @@ function Multiple({
   markerColor,
   domain,
   markers,
+  detections,
+  bandColors,
 }: {
   series: ChartSeries;
   unit: string;
@@ -188,10 +201,14 @@ function Multiple({
   markerColor: string;
   domain?: readonly [number, number];
   markers: readonly Interval[];
+  detections: readonly DetectionMarker[];
+  bandColors: (typeof riskColors)['dark'];
 }) {
   const last = latest(series);
   const one = useMemo(() => [series], [series]);
   const colors = useMemo(() => ({ [series.name]: color }), [series.name, color]);
+  // One chart per node: only that node's detections.
+  const mine = useMemo(() => detections.filter((d) => d.entity === series.name), [detections, series.name]);
   return (
     <figure className="kp-chart__multiple">
       <figcaption className="kp-chart__multiple-caption">
@@ -207,10 +224,18 @@ function Multiple({
         height={MULTIPLE_HEIGHT}
         domain={domain}
         markers={markers}
+        detections={mine}
+        bandColors={bandColors}
         compact
       />
     </figure>
   );
+}
+
+/** The same information as the coloured lines, in text. */
+function detectionNote(detections: readonly DetectionMarker[]): string {
+  const top = detections.reduce((a, b) => (b.risk > a.risk ? b : a));
+  return `${detections.length} ${detections.length === 1 ? 'detection is' : 'detections are'} marked on the chart; the highest is ${RISK_BAND_LABEL[riskBand(top.risk)].toLowerCase()} risk (${formatRisk(top.risk)}): ${top.detail}`;
 }
 
 function markerNote(markers: readonly Interval[]): string {

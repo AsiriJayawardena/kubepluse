@@ -23,6 +23,7 @@ from typing import Final
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import KBError, load_kb
+from kubepulse.runtime.registry import DetectorConfigError
 from kubepulse.service import logs
 from kubepulse.service.core import CoreService, RuntimeOptions, default_identity
 from kubepulse.service.defaults import (
@@ -157,7 +158,10 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         llm_api_key_file=args.llm_api_key_file,
         metrics_auth_dir=args.metrics_auth_dir,
     )
-    core = CoreService(settings, options, kube, store, kb)
+    try:
+        core = CoreService(settings, options, kube, store, kb)
+    except DetectorConfigError as exc:
+        raise ServeError(f"intelligence.runtime.detectors: {exc}") from None
     return core, Authenticator(auth_mode, token_file), pod
 
 

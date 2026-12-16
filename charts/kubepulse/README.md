@@ -26,7 +26,7 @@ Every value in `docs/specs/config.md` is accepted and validated. The KubePulse i
 published yet: build them and load them into kind with `make images CONTEXT=kind-kubepulse-default`
 (`hack/images.sh`), then `make install CONTEXT=kind-kubepulse-default`. `ci/kind-values.yaml` points
 the chart at those local images (`global.imageRegistry: kubepulse.local`, `images.pullPolicy: Never`)
-and turns on the otelcol sidecar.
+(the sidecar and VictoriaMetrics auth are on by default, so the file only sets what differs).
 
 ## Install, upgrade, uninstall
 
@@ -156,8 +156,9 @@ digest once they are published (ADR-0006).
   (`core.storage.sqlite.size`, `storageClass`). Container: UID 65532, read-only root filesystem,
   capabilities dropped, seccomp `RuntimeDefault`; writable paths are the PVC and `/tmp`.
 - **Replicas and SQLite.** SQLite has one writer, so with `core.storage.type: sqlite` the chart runs
-  **one** replica with the `Recreate` strategy whatever `core.replicas` says (the spec default is 2).
-  More than one replica needs Postgres (not available in core yet).
+  **one** replica with the `Recreate` strategy. `core.replicas` defaults to 1, and the chart
+  **refuses to render** SQLite with `core.replicas` above 1 (no silent override). More than one
+  replica needs `core.storage.type: postgres`.
 - The pod rolls when `kubepulse-core-config` changes (checksum annotation).
 - Mounts a `dashboard.auth.tokenSecret` Secret (key `token`) at `/etc/kubepulse/auth` in token
   mode, and a `remediation.provider.apiKeySecret` Secret (key `apiKey`) at `/etc/kubepulse/llm`
@@ -189,7 +190,7 @@ ADR-0004: the agent's data channel and a reused metrics store; KubePulse builds 
 - `ci/kind-values.yaml` uses 2 days of retention, 2Gi of storage and 100m/256Mi.
 - **Every `resources` block accepts `cpuLimit`** (core, agent, otelcol, canary, VictoriaMetrics):
   the CPU request stays `cpu`, the limit becomes `cpuLimit` when set. Memory is always request = limit.
-- **Authentication (`platform.metricsAuth.enabled`, default `false`).** Port 8428 accepts remote
+- **Authentication (`platform.metricsAuth.enabled`, default `true`).** Port 8428 accepts remote
   write, queries and admin calls, so a pod that reaches it could write fake `kubepulse_*` series that
   feed the dashboard and the runtime detectors, read every series, or delete data. Two layers:
   the NetworkPolicy (below), and, when enabled, HTTP basic auth on every endpoint
@@ -200,8 +201,8 @@ ADR-0004: the agent's data channel and a reused metrics store; KubePulse builds 
   `kubepulse-vm-auth` that the chart generates (also in `kubepulse-agent` for the sidecars), kept
   across `helm upgrade` through `lookup`, and handed to the containers as environment variables
   (VictoriaMetrics expands `%{ENV}` in its flags itself), so no value appears in a manifest argument.
-  otelcol authenticates through the `basicauth` extension. Core needs `--metrics-auth-dir`, which is
-  specified in `docs/specs/config.md` but **not yet implemented in core**: keep this off until it is.
+  otelcol authenticates through the `basicauth` extension. Core reads the credentials from the
+  mounted Secret through `--metrics-auth-dir` (`docs/specs/config.md`).
   Probes switch to TCP, because `httpGet` cannot carry the credentials. To read the password:
   `kubectl -n kubepulse-system get secret kubepulse-vm-auth` (decode it yourself; the chart and its
   checks never print it). This is the one Secret the chart renders; helm uninstall removes it.
@@ -463,7 +464,7 @@ unless your CNI loses the SNAT path to the API server.
 | Platform | Values and limits |
 |---|---|
 | kind | `ci/kind-values.yaml`: small resources, SQLite, bundled metrics with the otelcol sidecar, one core replica, `platform.nodeCidrs: [172.16.0.0/12]` and the kubelet's own CA file. Every testbed profile. With Podman instead of Docker, the node addresses are elsewhere: override `platform.nodeCidrs` |
-| Cloud (all), otelcol | Turn `agent.otelcol.enabled` on yourself. Whether the cluster CA signs kubelet serving certificates is UNVERIFIED per provider; if `kubelet_stats` logs certificate errors, set `platform.kubeletTls.caFile` to the CA file on the node (AKS: `/etc/kubernetes/certs/kubeletserver.crt`, per the receiver's README; UNVERIFIED here). Set `platform.nodeCidrs` to the node subnets. The VictoriaMetrics PVC uses the default StorageClass |
+| Cloud (all), otelcol | The sidecar is on by default. Whether the cluster CA signs kubelet serving certificates is UNVERIFIED per provider; if `kubelet_stats` logs certificate errors, set `platform.kubeletTls.caFile` to the CA file on the node (AKS: `/etc/kubernetes/certs/kubeletserver.crt`, per the receiver's README; UNVERIFIED here). Optionally set `platform.nodeCidrs` to the node subnets (defence in depth next to the VictoriaMetrics basic auth). The VictoriaMetrics PVC uses the default StorageClass |
 | GKE Standard | `ci/gke-values.yaml` (turns off `hostPaths.*` and `agent.facts.readKubeletConfig`: the kubelet configuration is not at `/var/lib/kubelet/config.yaml` on COS; the preset's comments cite the source and mark what is UNVERIFIED). The managed control plane hides control-plane nodes: no static-pod facts, scenarios S1 and S11 do not apply |
 | GKE Autopilot | `agent.enabled=false`, `canary.enabled=false`: Autopilot rejects hostNetwork and allows hostPath only under `/var/log/`. API-level analysis and kube-state-metrics features still work; node-level checks report `unknown`. Check current GKE docs |
 | EKS (node groups) | `ci/eks-values.yaml` (turns off `hostPaths.*` and `agent.facts.readKubeletConfig`: on AL2023 the kubelet configuration is `/etc/kubernetes/kubelet/config.json`; Bottlerocket and AL2 paths are UNVERIFIED). Needs a working StorageClass for the SQLite PVC (the file assumes the EBS CSI driver and a `gp3` class); check `kubectl get storageclass` on your cluster. Managed control plane as for GKE |
@@ -476,12 +477,13 @@ unless your CNI loses the SNAT path to the API server.
 
 - `security.admissionPolicy` defaults to `true` but renders nothing yet, so any agent can write
   another node's NodeFacts and NodeReport. There is no canary NetworkPolicy yet.
-- `agent.otelcol.enabled` defaults to `false` (config.md), so a default install runs
-  VictoriaMetrics and kube-state-metrics without agent data; turn it on (the kind values do).
+- `agent.otelcol.enabled` defaults to `true`, so every agent pod gets a second (root) container, and
+  `kubelet_stats` needs the kubelet's serving certificate to verify (cluster CA by default; whether each
+  cloud's kubelets use it is UNVERIFIED, see Platform limits). Set it `false` for API-only installs.
 - The otelcol write-ahead log has no size cap (`queueSizeMiB` is not enforced); see Data channel.
 - kube-state-metrics resources are fixed in the chart; large clusters need more memory. The
   VictoriaMetrics PVC has no StorageClass value (it uses the default class).
-- `platform.nodeCidrs: []` with the otelcol sidecar is refused unless `platform.metricsAuth.enabled`, which needs core's `--metrics-auth-dir` (specified, not yet implemented).
+- `platform.nodeCidrs: []` with the otelcol sidecar is refused unless `platform.metricsAuth.enabled` (the default).
 - Core is scraped through its Service, so with more than one core replica the scrapes alternate
   between pods.
 - Single-node SQLite means core is not highly available (see Core).

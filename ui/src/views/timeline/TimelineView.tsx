@@ -1,5 +1,5 @@
 import { Button, Checkbox, CheckboxGroup, Column, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
-import { ChevronDown, ChevronRight, Edit, MagicWand, Report } from '@carbon/icons-react';
+import { Activity, ChevronDown, ChevronRight, Edit, MagicWand, Report } from '@carbon/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 
@@ -10,11 +10,12 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { EmptyState, Loading } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
+import { RiskLabel } from '../../components/status/RiskLabel';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatTimestamp } from '../../lib/format';
-import { findingHref } from '../../lib/links';
-import { objectKeyLabel } from '../../lib/objects';
+import { findingHref, nodeHref } from '../../lib/links';
+import { nodeNameOf, objectKeyLabel } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
 import { ChangeDetails } from './ChangeDetails';
 
@@ -36,6 +37,7 @@ const TYPE_LABEL: Readonly<Record<(typeof LIVE_TIMELINE_TYPES)[number], string>>
   change: 'Changes',
   finding: 'Findings',
   remediation: 'Suggestions',
+  detection: 'Detections',
 };
 
 function ChangeRow({ item, change, now }: { item: TimelineItem; change: Change | undefined; now: number }) {
@@ -137,6 +139,35 @@ function RemediationRow({ item, now }: { item: TimelineItem; now: number }) {
             · finding on <code className="kp-code">{objectKeyLabel(item.object)}</code>
           </>
         ) : null}
+      </p>
+    </>
+  );
+}
+
+/** `risk 0.84` in a detection item's title (the timeline item has no risk field of its own). */
+function riskFromTitle(title: string): number | null {
+  const match = /risk (\d(?:\.\d+)?)/.exec(title);
+  return match?.[1] ? Number(match[1]) : null;
+}
+
+/** One detection episode start; the title links to the node's detections, or to the list for the cluster. */
+function DetectionRow({ item, now }: { item: TimelineItem; now: number }) {
+  const risk = riskFromTitle(item.title);
+  const node = item.object && !item.object.includes('/') ? item.object : item.object ? nodeNameOf(item.object) : null;
+  return (
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <Activity size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Detection
+        </span>
+        {risk !== null ? <RiskLabel risk={risk} /> : null}
+        <Link as={RouterLink} to={node ? nodeHref(node, 'detections') : '/detections'} className="kp-timeline__title">
+          {item.title}
+        </Link>
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} />
       </p>
     </>
   );
@@ -249,6 +280,8 @@ export function TimelineView() {
                               <ChangeRow item={item} change={changeById.get(item.ref)} now={now} />
                             ) : item.type === 'finding' ? (
                               <FindingRow item={item} now={now} />
+                            ) : item.type === 'detection' ? (
+                              <DetectionRow item={item} now={now} />
                             ) : item.type === 'remediation' ? (
                               <RemediationRow item={item} now={now} />
                             ) : (

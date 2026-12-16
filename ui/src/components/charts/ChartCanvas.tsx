@@ -21,13 +21,15 @@ function ChartCanvasImpl({
   height,
   domain,
   markers,
+  detections,
+  bandColors,
   compact,
 }: ChartCanvasProps) {
   const data = useMemo(() => buildChartData(series), [series]);
   // Memoised so a parent re-render (a clock tick, say) doesn't make the chart redraw.
   const options = useMemo(
-    () => buildChartOptions({ series, unit, theme, colors, markerColor, height, domain, markers, compact }),
-    [series, unit, theme, colors, markerColor, height, domain, markers, compact],
+    () => buildChartOptions({ series, unit, theme, colors, markerColor, height, domain, markers, detections, bandColors, compact }),
+    [series, unit, theme, colors, markerColor, height, domain, markers, detections, bandColors, compact],
   );
   return <LineChart data={data} options={options} />;
 }

@@ -36,7 +36,7 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | Method | Path | Purpose | Response |
 |---|---|---|---|
 | GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store connectivity, and no background loop that has stopped. The metrics store does **not** gate readiness (decided 2026-12-15): when it is down, core stays ready and degrades, `checks.metrics_store.ok` is `false`, and only the series endpoints fail (503), so the dashboard, findings and change history stay reachable during a metrics outage. `checks.loops` is `{ok, stopped, failing}`: `stopped` names loops (informers, discovery, heartbeats, leader tasks) that ended on their own and makes the replica not ready; `failing` names loops that keep failing (five rounds in a row: an informer, discovery, the elector) and is reported without changing readiness, so one broken API group cannot take a replica out. Loops survive any exception and retry with backoff | 200 or 503 |
-| GET | `/api/v1/overview` | Cluster overview view | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, last_assessment}` |
+| GET | `/api/v1/overview` | Cluster overview view. `detections` counts the runtime detections of the last 24 h (see "Runtime detections") | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, detections:{last_24h, investigate, pause}, last_assessment}` |
 | GET | `/api/v1/findings?severity=&phase=&kb_id=&namespace=&kind=&q=&status=open\|resolved` | List findings | `{items: Finding[], next_cursor}` |
 | GET | `/api/v1/findings/{id}` | Finding detail. `remediations` holds the finding's 20 newest remediation jobs, newest first, in the `GET /remediations/{id}` shape | `Finding` + `{kb_entry, remediations: Remediation[], history}` |
 | POST | `/api/v1/assessments` | `{target_version, scope, namespaces?, include_readiness?}`; creates or reruns an `UpgradeAssessment`. When an existing object (made through the API or with `kubectl`) has the same `targetVersion`, `scope`, sorted `namespaces` and `includeReadiness`, core sets its rerun annotation and returns its id, so findings that have disappeared are resolved; the newest match wins. It creates a new object only when none matches. The audit action is `assessment.rerun` or `assessment.create` | 202 `{id}` |
@@ -44,7 +44,9 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/rollouts`, `/api/v1/rollouts/{id}` | Rollout monitors with context, recommendation and steps | |
 | GET | `/api/v1/rollouts/{id}/cohorts?feature=&from=&to=` | Per-cohort series | `{feature, series: [{cohort, points: [[ts, value]]}], steps: [...]}` |
 | GET | `/api/v1/rollouts/{id}/detections` | Detections for this rollout | `Detection[]` |
-| GET | `/api/v1/nodes`, `/api/v1/nodes/{name}` | Node with facts, report, risk and findings | |
+| GET | `/api/v1/detections?entity_kind=&entity=&feature=&detector=&min_risk=&from=&to=&limit=&cursor=` | Runtime detections, newest first (see "Runtime detections") | `{items: Detection[], next_cursor}` |
+| GET | `/api/v1/detections/{id}` | One detection | `Detection` |
+| GET | `/api/v1/nodes`, `/api/v1/nodes/{name}` | Node with facts, report, risk and findings. Every node carries `detections_24h: {count, max_risk}`; the detail adds `detections` (the node's last 24 h, newest first, at most 20) | |
 | GET | `/api/v1/nodes/{name}/series?feature=&from=&to=&step=` | One node's series for a catalogue feature (see "Series catalogue"). `from` defaults to `to` minus 1 h, `to` to now; the window is at most 7 d | `{feature, unit, from, to, step, points: [[ts, value]]}` |
 | GET | `/api/v1/series?feature=&from=&to=&step=` | The same feature for every node, for the overview. Same window and `step` rules | `{feature, unit, from, to, step, series: [{node, points: [[ts, value]]}]}` |
 | GET | `/api/v1/series/features` | The catalogue with each feature's availability in this cluster | `{items: [{feature, unit, description, availability}], checked_at}` |
@@ -65,7 +67,7 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/audit?from=&to=&type=provider_call,action` | Provider calls (data-formats §6 ProviderCall, redacted) and audited API actions (settings changes, assessment and remediation requests), newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive and optional (no bound by default); `type` takes a comma-separated list and defaults to both | `{items: [{ts, type, ref, provider_call, action}], next_cursor}`; `provider_call` is set on `provider_call` items and `action` (`{id, ts, actor, action, target, request_id, detail}`) on `action` items |
 | GET | `/api/v1/stream` | Server-Sent Events | see below |
 
-**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land. As of Phase 3 track A1, `POST /findings/{id}/remediations`, `GET /remediations/{id}` and `GET /audit` are registered, and the timeline's `remediation` type returns one item per finished remediation job (at `completed_at`; `ref` is the remediation id, `object` the finding's object key). Its title ends in `failed`, `insufficient context`, `schema and evidence checks passed` or `validation failed`, never a bare "valid" (ADR-0010).
+**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land. As of Phase 2 slice 3a (track D2), `GET /detections` and `GET /detections/{id}` are registered and the timeline's `detection` type returns one item per detection **episode start** (not per window): an episode is consecutive windows with a detection for the same (`detector`, `entity_kind`, `entity`, top contributing feature), and a new episode starts after a gap of more than 2 windows (`intelligence.runtime.windowSeconds`). `ref` is the detection id of the episode's first window, `object` the entity, and `title` is `"<detector>: <entity> <top feature> (risk 0.84)"` (the first window's risk, two decimals). A flapping fault therefore adds one item per episode, not one per window. As of Phase 3 track A1, `POST /findings/{id}/remediations`, `GET /remediations/{id}` and `GET /audit` are registered, and the timeline's `remediation` type returns one item per finished remediation job (at `completed_at`; `ref` is the remediation id, `object` the finding's object key). Its title ends in `failed`, `insufficient context`, `schema and evidence checks passed` or `validation failed`, never a bare "valid" (ADR-0010).
 
 ## Series catalogue (`/series`, `/nodes/{name}/series`)
 
@@ -91,6 +93,28 @@ Core queries the metrics store (`collection.prometheusUrl`; the chart renders th
 - `availability` in `/series/features` is `available`, `missing` (the series has no sample in the last 5 minutes) or `unknown` (not checked yet, or the store was unreachable). Core checks at start-up and hourly.
 - `/readyz` `checks.metrics_store` is `{ok, checked, configured, missing: [feature], checked_at, pinged_at}`. With no `prometheusUrl` it is `{ok: true, checked: false, configured: false}`. When one is set, a background loop pings the store every 10 s (one ping at a time, each bounded to 1 s, with the `--metrics-auth-dir` credentials when set), and `/readyz` only reads the last result: it never waits on the store. `ok` is true when the last ping got a live answer within the last 31 s; it is false before the first ping finishes. `pinged_at` is when the last ping finished (null before). It never blocks readiness (see the endpoint table). Missing series are reported and never block readiness either.
 - The findings-store ping in `/readyz` (`checks.store`) runs on its own health threads and is bounded to 2 s, so a slow store answers 503 within the kubelet's 3 s probe timeout instead of timing out.
+
+## Runtime detections (`/detections`)
+
+The leader scores every node (and, later, workload and the cluster) every `intelligence.runtime.windowSeconds` (always-on, baseline mode: `rules` and `holt-winters`) and stores each detection with risk at least 0.3. The store keeps one row per detection id (data-formats §5: detector, mode, entity and window), so a window scored twice, or by a new leader, is stored once. Rows are kept for `intelligence.runtime.detectionRetentionDays` (default 14). Every replica serves the reads. The loop runs only on the leader, and only when `collection.prometheusUrl` is set. It runs its PromQL, fits and scoring on one worker thread, never on the event loop.
+
+- **Detection** (the API form of data-formats §5): `{id, ts, detector, mode, entity_kind, entity, risk, contributing_signals: [{feature, entity, delta, weight, series_feature}], explanation, rollout_id, step_id}`. `series_feature` is added by core: the series-catalogue feature (see "Series catalogue") that charts the signal, so the UI can mark the right chart, or `null` when no catalogue series matches. Core keeps the mapping in one table:
+
+  | Runtime feature | `series_feature` |
+  |---|---|
+  | `probe_cross_node_success` | `probe_success:cross_node_pod` |
+  | `probe_dns_success` | `probe_success:dns` |
+  | `probe_large_payload_success` | `probe_success:large_payload` |
+  | `cpu_saturation` | `node_cpu` |
+  | `memory_pressure` | `node_memory` |
+  | `pod_restart_rate` | `pod_restarts` |
+  | `node_ready`, `agent_silent`, `pending_pods` | `null` |
+
+- **`GET /detections`** takes `entity_kind` (`node`, `workload` or `cluster`), `entity` (exact), `feature` (matches when **any** contributing signal has that feature), `detector` (exact), `min_risk` (0 to 1, inclusive), `from` and `to` (RFC 3339, inclusive; the window defaults to the 24 hours before `to`, and `to` to now), `limit` and `cursor`. It answers `{items: Detection[], next_cursor}`, newest first, ordered by (`ts` desc, `id` asc); the cursor is that pair. An unknown `entity_kind`, a malformed time, `from` after `to` or a bad cursor answers 400 (`invalid-parameter`, `invalid-cursor`); a `min_risk` outside 0 to 1 answers 422. Reads follow the auth mode like the other reads.
+- **`GET /detections/{id}`** answers one `Detection`; an id that is not `d_` plus 16 hex digits answers 422, an unknown id 404.
+- **`/nodes`, `/nodes/{name}`, `/overview`:** `detections_24h` on a node is `{count, max_risk}` over the last 24 hours (`max_risk` is `null` when `count` is 0). `detections` on the node detail lists that node's detections of the last 24 hours, newest first, at most 20 (same shape as above). The overview's `detections` is `{last_24h, investigate, pause}`: the number of detections in the last 24 hours with risk at least 0.3, at least `intelligence.runtime.thresholds.investigate` and at least `thresholds.pause`.
+- **SSE `detection.created`:** for each newly stored detection (not for a re-scored duplicate). Data: `{id, ts, detector, entity_kind, entity, risk}`; fetch the rest from `/detections/{id}`.
+- **Self-metrics:** `kubepulse_core_detector_windows_total{result}` (`ok`, `skipped_metrics_store`, `error`), `kubepulse_core_detections_total{detector}` (new detections stored), `kubepulse_core_detector_fit_seconds` and `kubepulse_core_detector_eval_seconds` (histograms). `/readyz` `checks.detectors` is `{enabled, running, windows, last_window_at, last_result, consecutive_failures, errors: {detector: exception class}, costs: {detector: DetectorCost}}` as of the last window (data-formats §5 `DetectorCost`: `cpu_seconds`, `peak_rss_mb`, `latency_ms`, `windows`, `fit_*`). It is read-only and never gates readiness. When the metrics store is unreachable the window is skipped (`last_result: "skipped_metrics_store"`), and after five skipped or failed windows in a row `detectors` appears in `checks.loops.failing`. The loop itself never stops.
 
 ## Remediation jobs (`/findings/{id}/remediations`, `/remediations/{id}`)
 
@@ -124,7 +148,7 @@ Format: `event: <type>` followed by `data: <json>`. Types:
 - `finding.created`, `finding.resolved`
 - `assessment.updated`
 - `rollout.updated`, `recommendation.changed`
-- `detection.created`
+- `detection.created`: sent by the leader for each newly stored runtime detection. Data: `{id, ts, detector, entity_kind, entity, risk}`. Fetch the detection from `/api/v1/detections/{id}`
 - `agent.silent`, `agent.recovered`
 - `remediation.updated`: on every state change of a remediation job. Data: `{id, finding_id, state, valid}`; `valid` is null until the job completes. Fetch the job from `/api/v1/remediations/{id}`
 - `change.recorded`: sent by the leader for each new record whose `actor` is `user` or `unknown`. Data: `{id, ts, object, op, actor, manager, category}`, never the diff. Fetch the record from `/api/v1/changes/{id}`

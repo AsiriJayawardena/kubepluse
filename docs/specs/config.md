@@ -29,7 +29,7 @@ agent:
     depth: 4                      # Drain parse-tree depth
     redact: [ips, hostnames, uuids, numbers, emails, tokens]
   otelcol:
-    enabled: false                # true adds the otelcol sidecar (the data channel; agent-protocol.md) and grants nodes/stats. ci/kind-values.yaml turns it on
+    enabled: true                 # the otelcol sidecar (the data channel; agent-protocol.md); grants nodes/stats. false = the agents send no metrics. With bundled VictoriaMetrics it needs platform.metricsAuth.enabled or platform.nodeCidrs
     image: otel/opentelemetry-collector-contrib:<pinned>
     queueDir: /var/lib/kubepulse/otel-queue    # the remote-write write-ahead log (agent-protocol.md, Channels)
     queueSizeMiB: 256             # not enforced by the pinned collector: its remote-write WAL has no size cap
@@ -53,7 +53,7 @@ collection:
   events: {retentionDays: 30}     # core stores Kubernetes Events
 
 core:
-  replicas: 2                     # leader-elected; one active
+  replicas: 1                     # leader-elected; one active. More than 1 needs core.storage.type: postgres: the chart refuses to render sqlite with replicas > 1
   hostNetwork: false              # true keeps API watching alive during CNI failure (ADR-0004)
   resources: {cpu: 500m, memory: 1Gi}
   storage:
@@ -102,6 +102,7 @@ intelligence:
       - {name: chronos, modelPath: /models/chronos, device: cpu, enabled: false} # not built yet; offline in E2 first
     thresholds: {investigate: 0.6, pause: 0.8}
     hysteresis: {raiseWindows: 2, clearWindows: 5}
+    detectionRetentionDays: 14    # stored detections older than this are deleted by the daily retention job (integer >= 1)
 
 remediation:
   mode: advise                    # none | advise | pull-request
@@ -168,7 +169,7 @@ The top-level key `platform` holds facts about the cluster that the chart cannot
 ```yaml
 platform:
   nodeCidrs: []                   # node (host-network) address ranges; the kubepulse-vm NetworkPolicy admits the agents' remote write from them. [] with agent.otelcol.enabled and agent.hostNetwork: the chart refuses to render unless metricsAuth.enabled
-  metricsAuth: {enabled: false}   # bundled VictoriaMetrics basic auth (-httpAuth.*) and admin auth keys, from the chart-generated Secret kubepulse-vm-auth (random, kept by lookup across upgrades). otelcol (basicauth extension) and core (--metrics-auth-dir) authenticate with it. Needs a core build with --metrics-auth-dir
+  metricsAuth: {enabled: true}    # bundled VictoriaMetrics basic auth (-httpAuth.*) and admin auth keys, from the chart-generated Secret kubepulse-vm-auth (random, kept by lookup across upgrades). otelcol (basicauth extension) and core (--metrics-auth-dir) authenticate with it. core reads it through --metrics-auth-dir
   kubeletTls:                     # how otelcol's kubelet_stats receiver verifies the kubelet's serving certificate
     caFile: ""                    # "" = the cluster CA (ServiceAccount ca.crt); else a CA file on the node, mounted read-only (kind/kubeadm: /var/lib/kubelet/pki/kubelet.crt)
     endpointHost: hostIP          # hostIP | nodeName (a self-signed kubelet certificate names only the host name)
@@ -209,6 +210,8 @@ Process options that are not part of the configuration file. The chart sets them
   - `history_hours` (integer ≥ 1, and at least `min_history_minutes`): the trailing history each fit uses. Keep it at least 2 seasons long (48 hours at the defaults) so seasonality can start; core logs a warning when it is shorter. Fits leave out drain windows, the windows that detections at or above `investigate` named, and the newest window (detector-plugin skill, "Clean-history fits").
   - `refit_minutes` (integer ≥ 1): how often the leader refits. Between fits, scoring updates each model's state with new data, without re-estimating its parameters.
   - Model metadata (fit window, points, parameters, seed, statsmodels version) is written to `<--data-dir>/models/holt-winters/<global.clusterName or "default">/metadata.json`. The models themselves are refit from the metrics store at start-up.
+
+**The evaluation loop** (`service/detections.py`): the leader runs it every `windowSeconds` when `intelligence.runtime.enabled` is true, `baseline` is in `modes` and `collection.prometheusUrl` is set. Extraction, fits and scoring run on one dedicated worker thread, so a fit of several seconds never stalls the API. Core builds the detectors at start-up and refuses to start on a `DetectorConfigError`, with its message. Detections are stored (`detectionRetentionDays`, pruned daily) and published as SSE `detection.created` (api.md, "Runtime detections").
 
 ## Rules
 

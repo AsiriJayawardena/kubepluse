@@ -1,4 +1,5 @@
 import {
+  Activity,
   Application,
   Dashboard,
   Deploy,
@@ -24,6 +25,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Rollouts', to: '/rollouts', icon: Deploy },
   { label: 'Incidents', to: '/incidents', icon: EventIncident },
   { label: 'Nodes', to: '/nodes', icon: KubernetesWorkerNode },
+  { label: 'Detections', to: '/detections', icon: Activity },
   { label: 'Workloads', to: '/workloads', icon: Application },
   { label: 'Timeline', to: '/timeline', icon: Time },
   { label: 'Findings', to: '/findings', icon: Report },

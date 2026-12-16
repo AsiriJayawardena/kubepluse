@@ -197,6 +197,14 @@ export function apiGet<P extends PathsWith<'get'>>(
   return request('GET', buildUrl(path, opts.params, opts.query), undefined, opts.signal);
 }
 
+/**
+ * GET a path that is not in the generated OpenAPI types yet (core's detections API while it lands).
+ * The caller narrows the body at runtime. Replace with `apiGet` once `pnpm gen:api` has the path.
+ */
+export function apiGetLoose<T>(path: string, query: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
+  return request('GET', buildUrl(path, undefined, query), undefined, signal);
+}
+
 /** POST a typed `/api/v1` path with its JSON body. */
 export function apiPost<P extends PathsWith<'post'>>(
   path: P,

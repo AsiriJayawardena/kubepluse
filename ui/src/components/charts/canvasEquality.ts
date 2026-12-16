@@ -15,6 +15,8 @@ export function canvasPropsEqual(a: CanvasOptionsInput, b: CanvasOptionsInput): 
   return (
     a.series === b.series &&
     a.markers === b.markers &&
+    a.detections === b.detections &&
+    a.bandColors === b.bandColors &&
     a.unit === b.unit &&
     a.theme === b.theme &&
     a.height === b.height &&

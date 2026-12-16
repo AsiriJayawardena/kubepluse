@@ -61,6 +61,7 @@ def node_view(
     cache: ClusterCache,
     heartbeats: HeartbeatTracker,
     open_findings: int,
+    detections: tuple[int, float] | None = None,
 ) -> dict[str, Any]:
     metadata = node.get("metadata") or {}
     name = str(metadata.get("name"))
@@ -96,6 +97,10 @@ def node_view(
             "lease_age_seconds": round(agent.age_seconds, 1) if agent.age_seconds is not None else None,
         },
         "open_findings": open_findings,
+        "detections_24h": {
+            "count": detections[0] if detections else 0,
+            "max_risk": detections[1] if detections else None,
+        },
         "risk": None,
     }
 

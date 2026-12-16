@@ -368,7 +368,8 @@ def test_a_stall_is_measured_counted_and_located(tmp_path: Path, cores: list[Cor
         assert sample("kubepulse_core_event_loop_stalls_total") == stalls + 1
         where = env.core.loopwatch.last_stall or []
         assert any("blocking_call_on_the_loop" in frame for frame in where), where
-        assert env.core.loopwatch.max_lag >= 1.0
+        # The lag is recorded when the tick task runs again, just after the loop is released.
+        poll(lambda: env.core.loopwatch.max_lag >= 1.0, timeout=5)
         assert sample("kubepulse_core_event_loop_lag_seconds_bucket", {"le": "+Inf"}) > sample(
             "kubepulse_core_event_loop_lag_seconds_bucket", {"le": "1.0"}
         )

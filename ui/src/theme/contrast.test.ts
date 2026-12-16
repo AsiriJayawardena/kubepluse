@@ -2,7 +2,7 @@ import { g10, g100 } from '@carbon/themes';
 import { describe, expect, it } from 'vitest';
 
 import { contrastRatio, WCAG_AA_GRAPHICS, WCAG_AA_TEXT } from './contrast';
-import { colorScale, contextColor, MAX_SERIES, paletteSlots } from './palette';
+import { colorScale, contextColor, MAX_SERIES, paletteSlots, riskColors } from './palette';
 import { kpTokens, type ResolvedTheme } from './tokens';
 
 // WCAG 2.1 AA in both themes (docs/specs/ui-design.md, "Accessibility" and "Enforcement").
@@ -29,6 +29,14 @@ describe.each(THEMES)('contrast, %s theme', (theme) => {
 
   it('palette slots and the context colour reach 3:1 against $background and $layer-01', () => {
     for (const color of [...paletteSlots[theme], contextColor[theme]]) {
+      for (const surface of Object.values(surfaces)) {
+        expect(contrastRatio(color, surface)).toBeGreaterThanOrEqual(WCAG_AA_GRAPHICS);
+      }
+    }
+  });
+
+  it('detection risk colours reach 3:1 against $background and $layer-01', () => {
+    for (const color of Object.values(riskColors[theme])) {
       for (const surface of Object.values(surfaces)) {
         expect(contrastRatio(color, surface)).toBeGreaterThanOrEqual(WCAG_AA_GRAPHICS);
       }

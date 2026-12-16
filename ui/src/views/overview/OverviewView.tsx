@@ -4,7 +4,9 @@ import { ArrowRight } from '@carbon/icons-react';
 import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
+import { readOverviewDetections } from '../../api/detections';
 import { useOverview } from '../../api/hooks';
+import { useDetectionFeed } from '../../api/hooks/detections';
 import type { Overview, SeverityCounts } from '../../api/types';
 import { ClusterSeriesChart } from '../../components/charts/SeriesCharts';
 import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
@@ -67,6 +69,7 @@ function Tiles({ data, now }: { data: Overview; now: number }) {
   const { cluster, agents, findings, rollouts, last_assessment: last } = data;
   const notReady = cluster.nodes - cluster.nodes_ready;
   const open = totalFindings(findings);
+  const detections = readOverviewDetections((data as { detections?: unknown }).detections);
   const lastState = last ? assessmentState(last.phase) : null;
 
   const tiles: ReactNode[] = [
@@ -112,6 +115,33 @@ function Tiles({ data, now }: { data: Overview; now: number }) {
       link={{ to: '/readiness', label: 'View in Upgrade readiness' }}
     >
       <SeverityBreakdown counts={findings} />
+    </OverviewTile>,
+    <OverviewTile
+      key="detections"
+      label="Detections (24 h)"
+      value={detections ? detections.last_24h : <NotReported>Not available yet</NotReported>}
+      link={{ to: '/detections?min_risk=0.6', label: 'View detections' }}
+    >
+      {detections ? (
+        <ul className="kp-state-list">
+          <li>
+            {detections.investigate > 0 ? (
+              <StateLabel state="investigate" label={`${detections.investigate} to investigate`} />
+            ) : (
+              <StateLabel state="ok" label="0 to investigate" />
+            )}
+          </li>
+          <li>
+            {detections.pause > 0 ? (
+              <StateLabel state="pause" label={`${detections.pause} high`} />
+            ) : (
+              <StateLabel state="ok" label="0 high" />
+            )}
+          </li>
+        </ul>
+      ) : (
+        'This core does not report detections.'
+      )}
     </OverviewTile>,
     <OverviewTile key="rollouts" label="Active rollouts" value={rollouts.active}>
       {rollouts.active === 0 ? 'No upgrade rollout is being watched.' : 'Rollout monitors are watching an upgrade.'}
@@ -162,6 +192,9 @@ const RATIO_DOMAIN = [0, 1] as const;
 // memo: the page clock (useNow) re-renders its parent every few seconds; the charts must not follow.
 const ClusterMetrics = memo(function ClusterMetrics() {
   const [window, setWindow] = useTimeWindow();
+  // One feed for the three charts; the reference is stable while the data is unchanged.
+  const feed = useDetectionFeed(Math.max(1, Math.ceil(window.seconds / 3_600)));
+  const detections = feed.data ?? null;
   return (
     <Section
       id="metrics"
@@ -179,14 +212,15 @@ const ClusterMetrics = memo(function ClusterMetrics() {
           description="Share of successful cross-node pod probes, by node."
           domain={RATIO_DOMAIN}
           order="lowest-first"
+          detections={detections}
         />
-        <ClusterSeriesChart feature="node_cpu" window={window} title="Node CPU" description="Cores in use, by node." order="highest-first" />
+        <ClusterSeriesChart feature="node_cpu" window={window} title="Node CPU" description="Cores in use, by node." order="highest-first" detections={detections} />
         <ClusterSeriesChart
           feature="node_memory"
           window={window}
           title="Node memory"
           description="Working set, by node."
-          order="highest-first"
+          order="highest-first" detections={detections}
         />
       </div>
     </Section>

@@ -17,9 +17,15 @@ import {
   gray50,
   gray60,
   purple40,
+  orange40,
+  orange60,
   purple60,
+  red40,
+  red60,
   teal40,
   teal60,
+  yellow30,
+  yellow50,
 } from '@carbon/colors';
 
 import type { ResolvedTheme } from './tokens';
@@ -63,3 +69,13 @@ export function colorScale(theme: ResolvedTheme, seriesNames: readonly string[])
   const slots = paletteSlots[theme];
   return Object.fromEntries(seriesNames.map((name, i) => [name, slots[i] as string]));
 }
+
+/**
+ * Detection markers on charts, by risk band (lib/risk.ts). Warm hues are for attention states only:
+ * yellow for low, orange for investigate, red for high. The band's name is always in the marker's
+ * label and in the page's detections list, so colour is never the only signal.
+ */
+export const riskColors: Readonly<Record<ResolvedTheme, Readonly<Record<'low' | 'investigate' | 'high', string>>>> = {
+  dark: { low: yellow30, investigate: orange40, high: red40 },
+  light: { low: yellow50, investigate: orange60, high: red60 },
+};

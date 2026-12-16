@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { Column, Grid } from '@carbon/react';
 import { useParams } from 'react-router';
 
@@ -16,6 +16,8 @@ import { useUpgradeMarkers } from '../../components/charts/seriesHooks';
 import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
 import { useTimeWindow } from '../../components/charts/useTimeWindow';
 import { Notice } from '../../components/feedback';
+import { readDetections, type Detection } from '../../api/detections';
+import { DetectionsTable } from '../detections/DetectionsTable';
 import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatPercent } from '../../lib/format';
@@ -58,7 +60,7 @@ const RATIO_DOMAIN = [0, 1] as const;
 
 /** Live series from the metrics store. One time window for the whole section. */
 // memo: the page clock (useNow) re-renders the parent every few seconds; the charts must not follow.
-const NodeMetrics = memo(function NodeMetrics({ node }: { node: string }) {
+const NodeMetrics = memo(function NodeMetrics({ node, detections }: { node: string; detections: readonly Detection[] | null }) {
   const [window, setWindow] = useTimeWindow();
   const markers = useUpgradeMarkers(node, window);
   return (
@@ -79,6 +81,7 @@ const NodeMetrics = memo(function NodeMetrics({ node }: { node: string }) {
           specs={PROBE_SUCCESS}
           domain={RATIO_DOMAIN}
           markers={markers}
+          detections={detections}
         />
         <NodeSeriesChart
           node={node}
@@ -87,8 +90,17 @@ const NodeMetrics = memo(function NodeMetrics({ node }: { node: string }) {
           description="95th percentile, all probes."
           specs={PROBE_LATENCY}
           markers={markers}
+          detections={detections}
         />
-        <NodeSeriesChart node={node} window={window} title="CPU" description="Cores in use." specs={NODE_CPU} markers={markers} />
+        <NodeSeriesChart
+          node={node}
+          window={window}
+          title="CPU"
+          description="Cores in use."
+          specs={NODE_CPU}
+          markers={markers}
+          detections={detections}
+        />
         <NodeSeriesChart
           node={node}
           window={window}
@@ -96,6 +108,7 @@ const NodeMetrics = memo(function NodeMetrics({ node }: { node: string }) {
           description="Working set."
           specs={NODE_MEMORY}
           markers={markers}
+          detections={detections}
         />
       </div>
     </Section>
@@ -106,6 +119,9 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
   const facts = readFacts(node.facts);
   const report = readReport(node.report);
   const probes = report?.probes ?? null;
+  // Same reference while the node query returns identical data, so chart markers are not rebuilt.
+  const rawDetections = (node as { detections?: unknown }).detections;
+  const detections = useMemo(() => readDetections(rawDetections), [rawDetections]);
   const canary = canaryPeers(report);
 
   return (
@@ -212,7 +228,24 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
         )}
       </Section>
 
-      <NodeMetrics node={node.name} />
+      <NodeMetrics node={node.name} detections={detections} />
+
+      <Section
+        id="detections"
+        title="Detections"
+        description="Unusual behaviour in the last 24 hours, found by comparing this node with its own history."
+      >
+        {detections === null ? (
+          <EmptyState title="Not reported yet">This core does not report detections for nodes.</EmptyState>
+        ) : (
+          <DetectionsTable
+            label={`Detections for ${node.name}`}
+            detections={detections}
+            now={now}
+            empty={<EmptyState title="No unusual behaviour in the last 24 h">The detectors found nothing unusual on this node.</EmptyState>}
+          />
+        )}
+      </Section>
 
       <Section id="upgrade-window" title="Upgrade window">
         {report?.upgradeWindow ? (

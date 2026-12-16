@@ -27,6 +27,7 @@ vi.mock('../components/charts/ChartCanvas', async () => {
     colors: Record<string, string>;
     domain?: readonly number[];
     markers?: unknown[];
+    detections?: { id: string; band: string; label: string; detail: string }[];
     compact?: boolean;
   }) => {
     chartRenders.count += 1;
@@ -39,6 +40,8 @@ vi.mock('../components/charts/ChartCanvas', async () => {
       'data-colors': JSON.stringify(props.colors),
       'data-domain': props.domain?.join(','),
       'data-markers': props.markers?.length ?? 0,
+      'data-detections': (props.detections ?? []).map((d) => d.id).join('|'),
+      'data-detection-bands': (props.detections ?? []).map((d) => d.band).join('|'),
       'data-compact': String(Boolean(props.compact)),
     });
   };

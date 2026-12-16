@@ -68,6 +68,7 @@ async def get_timeline(
         actors=parse_choices(actor, ACTORS, "actor"),
         limit=limit,
         after=after,
+        detection_gap_seconds=2.0 * core.settings.intelligence.runtime.window_seconds,
     )
     page = await store_call(lambda: timeline(core.store, query))
     return {"items": page.items, "next_cursor": page.next_cursor}

@@ -85,7 +85,7 @@ def test_v0003_upgrades_a_populated_v0002_store_and_downgrades_cleanly(tmp_path:
     old = Store(engine, clock=clock())
     old.add_audit(actor="token", action="assessment.create")
 
-    upgrade(engine)
+    upgrade(engine, "0003")
     assert current_revision(engine) == "0003"
     assert set(inspect(engine).get_table_names()) >= NEW_TABLES
     assert {i["name"] for i in inspect(engine).get_indexes("remediations")} == {

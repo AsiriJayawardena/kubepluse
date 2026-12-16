@@ -51,7 +51,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": {"type": "boolean", "description": "Basic auth and admin auth keys on the bundled VictoriaMetrics, from the generated Secret kubepulse-vm-auth. Needs a core build with --metrics-auth-dir."}
+            "enabled": {"type": "boolean", "description": "Basic auth and admin auth keys on the bundled VictoriaMetrics, from the generated Secret kubepulse-vm-auth (core reads it through --metrics-auth-dir)."}
           }
         },
         "kubeletTls": {
@@ -356,7 +356,8 @@
                 "raiseWindows": {"type": "integer", "minimum": 1},
                 "clearWindows": {"type": "integer", "minimum": 1}
               }
-            }
+            },
+            "detectionRetentionDays": {"type": "integer", "minimum": 1}
           }
         }
       }

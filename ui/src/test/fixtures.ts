@@ -18,6 +18,7 @@ import type {
   SeriesFeatureList,
   Timeline,
 } from '../api/types';
+import type { Detection } from '../api/detections';
 import { problem, type Routes } from './api';
 
 export const overviewFixture: Overview = {
@@ -195,6 +196,57 @@ export const kbEntry: KbEntry = {
   when_detected: null,
   unless_detected: null,
 };
+
+// ------------------------------------------------------------------ detections (docs/specs/api.md)
+
+export const podProbeDetection: Detection = {
+  id: 'd_hw_1',
+  ts: '2026-12-15T12:55:00Z',
+  detector: 'holt-winters',
+  mode: 'baseline',
+  entity_kind: 'node',
+  entity: 'cp-1',
+  risk: 0.84,
+  contributing_signals: [
+    { feature: 'probe_cross_node_success', entity: 'cp-1', delta: -0.62, weight: 0.7, series_feature: 'probe_success:cross_node_pod' },
+    { feature: 'node_ready', entity: 'cp-1', delta: -1, weight: 0.3, series_feature: null },
+  ],
+  explanation: 'Pod-to-pod probe success fell far below this node\'s own seasonal forecast.',
+  rollout_id: null,
+  step_id: null,
+};
+
+export const cpuDetection: Detection = {
+  id: 'd_rules_1',
+  ts: '2026-12-15T12:52:00Z',
+  detector: 'rules',
+  mode: 'baseline',
+  entity_kind: 'node',
+  entity: 'cp-1',
+  risk: 0.65,
+  contributing_signals: [{ feature: 'node_cpu', entity: 'cp-1', delta: 1.4, weight: 1, series_feature: 'node_cpu' }],
+  explanation: 'CPU use is well above the usual level for this node.',
+  rollout_id: null,
+  step_id: null,
+};
+
+export const readyDetection: Detection = {
+  id: 'd_rules_2',
+  ts: '2026-12-15T12:58:00Z',
+  detector: 'rules',
+  mode: 'baseline',
+  entity_kind: 'node',
+  entity: 'cp-1',
+  risk: 0.4,
+  contributing_signals: [{ feature: 'agent_silent', entity: 'cp-1', delta: 1, weight: 1, series_feature: null }],
+  explanation: 'The node agent was silent for a while.',
+  rollout_id: null,
+  step_id: null,
+};
+
+export const DETECTIONS: readonly Detection[] = [readyDetection, podProbeDetection, cpuDetection];
+
+export const overviewDetections = { last_24h: 3, investigate: 2, pause: 1 };
 
 // ------------------------------------------------------------------ remediation jobs
 
@@ -516,11 +568,31 @@ function seriesValues(feature: string): number[] {
 /** Every endpoint the dashboard calls, answered from the fixtures. POST answers 403 as auth mode `none` does. */
 export function defaultRoutes(): Routes {
   return {
-    'GET /api/v1/overview': { body: overviewFixture },
-    'GET /api/v1/nodes': { body: { items: NODES, next_cursor: null } },
+    'GET /api/v1/overview': { body: { ...overviewFixture, detections: overviewDetections } },
+    'GET /api/v1/nodes': {
+      body: {
+        items: NODES.map((n) =>
+          n.name === 'cp-1' ? { ...n, detections_24h: { count: 3, max_risk: 0.84 } } : { ...n, detections_24h: { count: 0, max_risk: null } },
+        ),
+        next_cursor: null,
+      },
+    },
+    'GET /api/v1/detections': ({ query }) => {
+      const min = Number(query.get('min_risk') ?? 0);
+      const entity = query.get('entity');
+      const detector = query.get('detector');
+      const items = DETECTIONS.filter((d) => d.risk >= min && (!entity || d.entity === entity) && (!detector || d.detector === detector));
+      return { body: { items, next_cursor: null } };
+    },
+    'GET /api/v1/detections/:id': ({ params }) => {
+      const d = DETECTIONS.find((x) => x.id === params.id);
+      return d ? { body: d } : problem(404, 'not-found', 'detection not found', 'Not Found');
+    },
     'GET /api/v1/nodes/:name': ({ params }) => {
       const node = NODES.find((n) => n.name === params.name);
-      return node ? { body: nodeDetail(node) } : problem(404, 'not-found', 'node not found', 'Not Found');
+      return node
+        ? { body: { ...nodeDetail(node), detections: node.name === 'cp-1' ? DETECTIONS : [] } }
+        : problem(404, 'not-found', 'node not found', 'Not Found');
     },
     'GET /api/v1/findings/:id': ({ params }) =>
       params.id === criticalFinding.id

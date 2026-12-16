@@ -42,7 +42,12 @@ export const queryKeys = {
   // have invalidation rules.
   rollouts: { all: ['rollouts'] as const },
   incidents: { all: ['incidents'] as const },
-  detections: { all: ['detections'] as const },
+  detections: {
+    all: ['detections'] as const,
+    list: (filters: object) => ['detections', 'list', filters] as const,
+    feed: (windowHours: number) => ['detections', 'feed', windowHours] as const,
+    detail: (id: string) => ['detections', 'detail', id] as const,
+  },
   remediations: {
     all: ['remediations'] as const,
     detail: (id: string) => ['remediations', 'detail', id] as const,

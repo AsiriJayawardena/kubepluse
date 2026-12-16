@@ -7,7 +7,7 @@ description: How KubePulse collects runtime data without building a TSDB - the o
 
 The decision is ADR-0004, the contract is `docs/specs/agent-protocol.md` ("Channels"), and the values are `docs/specs/config.md` under `collection`, `agent.otelcol` and the chart-only `platform` and `images`. We don't build a TSDB. The chart README ("Metrics stack") is the user-facing description.
 
-## otelcol sidecar (agent pod; `agent.otelcol.enabled`)
+## otelcol sidecar (agent pod; `agent.otelcol.enabled`, default true)
 
 Pinned: `otel/opentelemetry-collector-contrib:0.166.0` by index digest. Template: `charts/kubepulse/templates/agent-otelcol-config.yaml`. Every key there was checked against that version's READMEs and sources (tag `v0.166.0`); re-check them when the pin moves.
 
@@ -30,7 +30,8 @@ Pinned: `otel/opentelemetry-collector-contrib:0.166.0` by index digest. Template
 - **VictoriaMetrics single-node** (`images.victoriametrics`, `-scratch` variant): StatefulSet and Service `kubepulse-vm`, PVC `kubepulse-vm-data` (a separate object, not a `volumeClaimTemplate`), `-retentionPeriod` from values. Remote write at `/api/v1/write`; PromQL (MetricsQL is a superset) at `/api/v1/query` and `/api/v1/query_range`. Scrapes kube-state-metrics and core's `:8081/metrics` through `-promscrape.config` (ConfigMap `kubepulse-vm-scrape`, static targets).
 - **kube-state-metrics** (`images.kubeStateMetrics`): `--resources` and its ClusterRole come from one list (`kubepulse.ksmResources`); never `secrets` or `configmaps`; list and watch only. `hack/chart_checks.py ksm` enforces it.
 - Core queries `http://kubepulse-vm.kubepulse-system.svc:8428`: the chart renders it into core's config as `collection.prometheusUrl` (which must be empty in the values). Agents remote-write to the same Service.
-- NetworkPolicy: 8428 only from core, agent pods and `platform.nodeCidrs` (the host-network agents' source addresses; `[]` = any address).
+- Auth (`platform.metricsAuth.enabled`, default true): VictoriaMetrics `-httpAuth.*` and admin auth keys from the generated Secret `kubepulse-vm-auth` (env vars, `%{ENV}` expansion); otelcol uses the `basicauth/vm` extension; core gets `--metrics-auth-dir`. Probes are TCP. The chart refuses to render otelcol with `nodeCidrs: []` and auth off.
+- NetworkPolicy: 8428 only from core, agent pods and `platform.nodeCidrs` (the host-network agents' source addresses; `[]` = any address, hence the auth).
 
 ## Existing-Prometheus mode (`collection.mode: existing-prometheus`)
 

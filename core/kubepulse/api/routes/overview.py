@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter
 
-from kubepulse.api.deps import Core, Reader, store_call
+from kubepulse.api.deps import Core, Reader, format_time, store_call
 from kubepulse.api.models import Overview
 from kubepulse.api.problems import responses
 from kubepulse.api.views import active_rollouts, node_ready
@@ -21,6 +22,13 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
     agents = core.heartbeats.summary(names)
     findings = await store_call(core.store.severity_counts)
     last = await store_call(core.store.latest_assessment)
+    since = format_time(datetime.now(UTC) - timedelta(hours=24))
+    thresholds = core.settings.intelligence.runtime.thresholds
+    detections = await store_call(
+        lambda: core.store.detection_counts(
+            since_ts=since, investigate=thresholds.investigate, pause=thresholds.pause
+        )
+    )
     return {
         "cluster": {
             "version": core.cache.server_version,
@@ -32,6 +40,7 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
         "incidents": {"open": 0, "critical": 0},
         "rollouts": {"active": active_rollouts(core.cache)},
         "agents": agents,
+        "detections": detections,
         "last_assessment": (
             {
                 "id": last["id"],

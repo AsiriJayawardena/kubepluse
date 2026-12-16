@@ -7,7 +7,7 @@
  * - `agent.silent` / `agent.recovered`: the overview and the node
  * - `rollout.updated`, `recommendation.changed`: rollouts and the overview
  * - `incident.*`, `analysis.updated`: incidents and the overview
- * - `detection.created`: detections, rollouts and the timeline
+ * - `detection.created`: detections, the overview, the timeline, the nodes list and that node (never series)
  * - `remediation.updated`: remediations and findings
  *
  * Event data is untrusted input; fields are read defensively.
@@ -57,8 +57,12 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     case 'incident.resolved':
     case 'analysis.updated':
       return [queryKeys.overview, queryKeys.incidents.all];
-    case 'detection.created':
-      return [queryKeys.detections.all, queryKeys.rollouts.all, queryKeys.timeline.all];
+    case 'detection.created': {
+      // Never the series queries: markers come from the detections list, and refetching a series
+      // would redraw its chart.
+      const node = field(event.data, 'entity_kind') === 'node' ? field(event.data, 'entity') : null;
+      return [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, ...nodeKeys(node)];
+    }
     case 'remediation.updated':
       return [queryKeys.remediations.all, queryKeys.findings.all];
     default:

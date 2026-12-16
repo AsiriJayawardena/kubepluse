@@ -17,7 +17,7 @@ describe('TimelineView', () => {
     await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
 
     const [call] = api.callsTo('GET', '/api/v1/timeline');
-    expect(call?.searchParams.get('types')).toBe('change,finding,remediation');
+    expect(call?.searchParams.get('types')).toBe('change,finding,remediation,detection');
     expect(call?.searchParams.get('actor')).toBe('user,unknown');
     const from = Date.parse(call?.searchParams.get('from') ?? '');
     expect(Date.now() - from).toBeGreaterThan(23.9 * 3_600_000);
@@ -82,6 +82,7 @@ describe('TimelineView', () => {
 
     await user.click(screen.getByRole('checkbox', { name: 'Findings' }));
     await user.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Detections' }));
     await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('types')).toBe('change'));
 
     await user.selectOptions(screen.getByLabelText('Time window'), '1');
@@ -146,5 +147,47 @@ describe('TimelineView: remediation items', () => {
     await user.click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/findings/${criticalFinding.id}`));
     expect(router.state.location.hash).toBe('#suggestion-s_done');
+  });
+});
+
+describe('TimelineView: detection items', () => {
+  it('shows a risk label and links to the node detections', async () => {
+    renderRoute('/timeline', {
+      api: {
+        'GET /api/v1/timeline': {
+          body: {
+            items: [
+              {
+                ts: '2026-12-15T12:55:00Z',
+                type: 'detection',
+                title: 'holt-winters: worker probe_cross_node_success (risk 0.84)',
+                ref: 'd_hw_1',
+                object: 'cp-1',
+                actor: null,
+                severity: null,
+              },
+              {
+                ts: '2026-12-15T12:40:00Z',
+                type: 'detection',
+                title: 'rules: cluster pending_pods (risk 0.45)',
+                ref: 'd_c',
+                object: null,
+                actor: null,
+                severity: null,
+              },
+            ],
+            next_cursor: null,
+          },
+        },
+      },
+    });
+    const link = await screen.findByRole('link', { name: 'holt-winters: worker probe_cross_node_success (risk 0.84)' });
+    expect(link).toHaveAttribute('href', '/nodes/cp-1#detections');
+    const row = link.closest('li')!;
+    expect(within(row).getByText('High · 0.84')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Detections' })).toBeChecked();
+    const cluster = screen.getByRole('link', { name: 'rules: cluster pending_pods (risk 0.45)' });
+    expect(cluster).toHaveAttribute('href', '/detections');
+    expect(within(cluster.closest('li')!).getByText('Low · 0.45')).toBeInTheDocument();
   });
 });

@@ -13,6 +13,9 @@ platform:
   # address pools (172.17.0.0/16 to 172.31.0.0/16; usually 172.18.0.0/16 for the "kind" network).
   # Check yours with `docker network inspect kind`. Podman uses other ranges: override this there.
   nodeCidrs: [172.16.0.0/12]
+  # Basic auth on the bundled VictoriaMetrics (the chart default; stated here so the smoke install covers it).
+  metricsAuth:
+    enabled: true
   kubeletTls:
     # kind (kubeadm) kubelets serve a self-signed certificate; this file holds it and its own CA,
     # and the certificate names only the node's host name (resolved through the node's /etc/hosts,

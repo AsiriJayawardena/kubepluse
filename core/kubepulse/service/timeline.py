@@ -6,8 +6,9 @@ can resume after it on its own (`store.repo.keyset_after`) and the merge stays e
 
 Sources by type: `change` (the change journal, data-formats §8), `finding` (a finding opening at
 `first_seen` and resolving at `resolved_at`) and, from Phase 3, `remediation` (a remediation job
-finishing at `completed_at`). `event`, `detection`, `step` and `incident` are accepted and return
-nothing until their stores land.
+finishing at `completed_at`) and `detection` (one item per detection episode start: consecutive
+windows for the same detector, entity and top feature, a new episode after a gap of more than 2
+windows). `event`, `step` and `incident` are accepted and return nothing until their stores land.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Any, Final
 from kubepulse.store.repo import Page, Store, encode_cursor, object_key_of
 
 TYPES: Final = ("event", "change", "finding", "detection", "step", "remediation", "incident")
-LIVE_TYPES: Final = frozenset({"change", "finding", "remediation"})
+LIVE_TYPES: Final = frozenset({"change", "finding", "remediation", "detection"})
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class TimelineQuery:
     actors: tuple[str, ...]  # change items only; empty = every actor
     limit: int
     after: tuple[str, str, str] | None = None
+    detection_gap_seconds: float = 120.0  # an episode ends after more than 2 windows without a detection
 
 
 def object_label(key: str) -> str:
@@ -105,6 +107,19 @@ def remediation_item(doc: Mapping[str, Any], object_key: str | None) -> dict[str
     }
 
 
+def detection_item(doc: Mapping[str, Any]) -> dict[str, Any]:
+    """One item per episode start (`store.timeline_detections`), not per window."""
+    return {
+        "ts": doc["ts"],
+        "type": "detection",
+        "title": f"{doc['detector']}: {doc['entity']} {doc['feature']} (risk {doc['risk']:.2f})",
+        "ref": doc["id"],
+        "object": doc["entity"],
+        "actor": None,
+        "severity": None,
+    }
+
+
 def _order(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ordered = sorted(items, key=lambda i: (i["type"], i["ref"]))
     return sorted(ordered, key=lambda i: i["ts"], reverse=True)
@@ -129,6 +144,15 @@ def timeline(store: Store, query: TimelineQuery) -> Page:
             from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch
         )
         items.extend(remediation_item(doc, key) for doc, key in jobs)
+    if "detection" in query.types:
+        starts = store.timeline_detections(
+            from_ts=query.from_ts,
+            to_ts=query.to_ts,
+            gap_seconds=query.detection_gap_seconds,
+            after=query.after,
+            limit=fetch,
+        )
+        items.extend(detection_item(d) for d in starts)
     ordered = _order(items)
     page = ordered[: query.limit]
     next_cursor = None
