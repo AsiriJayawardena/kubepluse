@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-import time
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,6 +30,11 @@ MIN_DEFAULT_STEP: Final = 15
 TARGET_DEFAULT_POINTS: Final = 300
 MIN_WINDOW_SECONDS: Final = 300
 AVAILABILITY_INTERVAL: Final = 3600.0
+# The readiness ping (`/readyz` `checks.metrics_store`): sent by a background loop every
+# PING_INTERVAL, each bounded by PING_TIMEOUT; a result older than PING_STALE_AFTER reads as not ok.
+PING_INTERVAL: Final = 10.0
+PING_TIMEOUT: Final = 1.0
+PING_STALE_AFTER: Final = timedelta(seconds=3 * PING_INTERVAL + PING_TIMEOUT)
 
 PROBES: Final = ("cross_node_host", "cross_node_pod", "dns", "large_payload")
 
@@ -158,6 +163,8 @@ def parse_step(raw: str | None) -> float | None:
     if match is None:
         raise InvalidSeriesRequest("step must be seconds or a duration such as 30s, 5m or 1h")
     seconds = float(match.group(1)) * _UNIT_SECONDS[match.group(2)]
+    if not math.isfinite(seconds):
+        raise InvalidSeriesRequest("step must be seconds or a duration such as 30s, 5m or 1h")
     if seconds <= 0:
         raise InvalidSeriesRequest("step must be greater than zero")
     return seconds
@@ -166,7 +173,9 @@ def parse_step(raw: str | None) -> float | None:
 def plan_range(
     start: datetime | None, end: datetime | None, step: float | None, now: datetime | None = None
 ) -> RangePlan:
-    """Resolve the window and bound `step` so the range returns at most `MAX_POINTS` points."""
+    """Resolve the window and bound `step`: at least what keeps the range under `MAX_POINTS`
+    points, at most the window's span (one point). The rate window `max(step, 5m)` is therefore
+    never longer than the 7-day maximum window, whatever `step` a client sends."""
     end = end or now or datetime.now(UTC)
     start = start or end - DEFAULT_RANGE
     if start > end:
@@ -175,12 +184,13 @@ def plan_range(
     if span > MAX_RANGE.total_seconds():
         raise InvalidSeriesRequest("the window is longer than 7 days")
     lowest = max(1, math.ceil(span / (MAX_POINTS - 1)))
+    highest = max(1, math.ceil(span))
     wanted = (
         math.ceil(step)
         if step is not None
         else max(MIN_DEFAULT_STEP, math.ceil(span / TARGET_DEFAULT_POINTS))
     )
-    bounded = max(wanted, lowest)
+    bounded = min(max(wanted, lowest), highest)
     return RangePlan(start, end, bounded, f"{max(MIN_WINDOW_SECONDS, bounded)}s")
 
 
@@ -254,6 +264,20 @@ class ClusterSeries:
     series: list[tuple[str, list[Point]]]
 
 
+@dataclass(frozen=True)
+class PingState:
+    """The last readiness ping: `at` is when it finished (None before the first)."""
+
+    ok: bool = False
+    at: datetime | None = None
+
+    def fresh_ok(self, now: datetime | None = None) -> bool:
+        """ok, and recent enough: a ping stuck past PING_STALE_AFTER reads as not ok."""
+        if not self.ok or self.at is None:
+            return False
+        return (now or datetime.now(UTC)) - self.at <= PING_STALE_AFTER
+
+
 class SeriesService:
     """Runs catalogue queries. `client` is None when no metrics store is configured."""
 
@@ -261,8 +285,8 @@ class SeriesService:
         self.client = client
         self.availability = FeatureAvailability()
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._ping_at = -1e9
-        self._ping_ok = False
+        self._ping = PingState()
+        self._ping_lock = threading.Lock()
 
     @property
     def configured(self) -> bool:
@@ -305,12 +329,23 @@ class SeriesService:
             self.availability = check_availability(self.client)
         return self.availability
 
-    def ping(self, ttl: float = 10.0) -> bool:
-        """A live answer from the store, cached for `ttl` seconds so probes cannot hammer it."""
+    def ping(self) -> PingState:
+        """Ask the store for a live answer (blocking, at most `PING_TIMEOUT`) and keep the result.
+
+        Single-flight: a call while another ping is in flight returns the last result at once.
+        Only core's background ping loop calls this; `/readyz` reads `last_ping()`.
+        """
         assert self.client is not None  # noqa: S101 - callers check `configured`
-        now = time.monotonic()
-        if now - self._ping_at >= ttl:
-            self._ping_ok = self.client.ping()
-            self._ping_at = now
-            METRICS_STORE_UP.set(1 if self._ping_ok else 0)
-        return self._ping_ok
+        if not self._ping_lock.acquire(blocking=False):
+            return self._ping
+        try:
+            ok = self.client.ping(timeout=PING_TIMEOUT)
+            self._ping = PingState(ok, self._clock())
+            METRICS_STORE_UP.set(1 if ok else 0)
+            return self._ping
+        finally:
+            self._ping_lock.release()
+
+    def last_ping(self) -> PingState:
+        """The last ping's result. Never blocks and never touches the store."""
+        return self._ping

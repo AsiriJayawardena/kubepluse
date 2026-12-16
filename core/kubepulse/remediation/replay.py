@@ -19,6 +19,7 @@ from typing import Any, Final
 
 from kubepulse.remediation.provider import (
     Attempt,
+    AttemptSink,
     JsonSchema,
     LLMProvider,
     Message,
@@ -91,6 +92,7 @@ class ReplayProvider:
         temperature: float,
         max_tokens: int,
         seed: int | None,
+        on_attempt: AttemptSink | None = None,
     ) -> ProviderResult:
         key = prompt_sha256(messages)
         self.calls.append(key)
@@ -103,6 +105,8 @@ class ReplayProvider:
                 structured_output=False,
                 error=f"no recording for prompt {key[:12]}",
             )
+            if on_attempt is not None:
+                await on_attempt(attempt)
             raise ProviderError("no_recording", f"no recording for prompt {key[:12]}", (attempt,))
         attempt = Attempt(
             ts=utc_now(),
@@ -112,7 +116,10 @@ class ReplayProvider:
             response=recording.content,
             tokens_in=recording.tokens_in,
             tokens_out=recording.tokens_out,
+            model=recording.model,
         )
+        if on_attempt is not None:
+            await on_attempt(attempt)
         return ProviderResult(
             content=recording.content,
             model=recording.model,
@@ -140,9 +147,10 @@ class RecordingProvider:
         temperature: float,
         max_tokens: int,
         seed: int | None,
+        on_attempt: AttemptSink | None = None,
     ) -> ProviderResult:
         result = await self.inner.complete(
-            messages, schema, temperature=temperature, max_tokens=max_tokens, seed=seed
+            messages, schema, temperature=temperature, max_tokens=max_tokens, seed=seed, on_attempt=on_attempt
         )
         self.into.add(
             messages,

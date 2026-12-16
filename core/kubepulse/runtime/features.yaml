@@ -1,0 +1,179 @@
+# Feature catalogue v1 (docs/specs/data-formats.md §5). features.py loads and checks this file.
+#
+# Every available feature has PromQL per entity kind, or a provider (core supplies the value).
+# features.py runs one range query per (feature, entity kind) for every node at once, with
+# step = intelligence.runtime.windowSeconds.
+#
+# Template variables (string.Template; nothing else may start with $):
+#   $node    a node matcher: node!="" for every node (the default, which also drops pods that are
+#            not bound to a node), or node="<name>" (quoted and escaped)
+#   $window  the range of rate() and increase(): max(2 x windowSeconds, 120) seconds, for example
+#            120s. kube-state-metrics is scraped every 15 s (vm-scrape-config.yaml), so a range
+#            holds at least 8 samples
+#
+# Fields:
+#   description, unit, source  documentation
+#   queries      {node | cluster: PromQL}; omitted for provider-backed features
+#   provider     heartbeat | drain_state: supplied by core (features.py, FeatureExtractor)
+#   role         signal (scored) or mask (drain-masking input, never scored)
+#   baseline     true: baseline-mode detectors (holt-winters) model it per entity
+#   churn        true: a pod-churn feature, dropped for draining nodes (masking.py)
+#   noise_floor  the smallest deviation that matters, in the feature's unit. holt-winters never
+#                standardises by a spread below it, so a flat series (all probes succeed) does not
+#                turn a single failed probe into an alarm. Chosen by unit, not fitted; E2 freezes them
+#
+# Unavailable features are listed with the reason; features.py never queries them.
+
+version: 1
+
+features:
+  - name: node_ready
+    description: 1 while the Node's Ready condition is True, else 0.
+    unit: bool
+    source: kube-state-metrics
+    queries:
+      node: 'max by (node) (kube_node_status_condition{condition="Ready",status="true",$node})'
+
+  - name: pod_restart_rate
+    description: Container restarts per minute on the node (pods joined to nodes through kube_pod_info).
+    unit: restarts/min
+    source: kube-state-metrics
+    baseline: true
+    churn: true
+    noise_floor: 0.5
+    queries:
+      node: >-
+        60 * sum by (node) (rate(kube_pod_container_status_restarts_total[$window])
+        * on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{$node}))
+
+  - name: pending_pods
+    description: Pods in phase Pending bound to the node; for the cluster, every Pending pod.
+    unit: pods
+    source: kube-state-metrics
+    baseline: true
+    churn: true
+    noise_floor: 1.0
+    queries:
+      node: >-
+        sum by (node) (kube_pod_status_phase{phase="Pending"}
+        * on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{$node}))
+      cluster: 'sum(kube_pod_status_phase{phase="Pending"})'
+
+  - name: probe_cross_node_success
+    description: Mean success ratio of the canary's pod-to-pod probes from the node.
+    unit: ratio
+    source: canary via agent
+    baseline: true
+    noise_floor: 0.05
+    queries:
+      node: 'avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_pod",$node})'
+
+  - name: probe_dns_success
+    description: Mean success ratio of the canary's DNS lookups on the node.
+    unit: ratio
+    source: canary via agent
+    baseline: true
+    noise_floor: 0.05
+    queries:
+      node: 'avg by (node) (kubepulse_probe_success_ratio{probe="dns",$node})'
+
+  - name: probe_large_payload_success
+    description: Success ratio of the canary's large-payload (MTU) probe on the node.
+    unit: ratio
+    source: canary via agent (MTU)
+    baseline: true
+    noise_floor: 0.05
+    queries:
+      node: 'avg by (node) (kubepulse_probe_success_ratio{probe="large_payload",$node})'
+
+  - name: cpu_saturation
+    description: CPU cores used on the node divided by its allocatable cores.
+    unit: ratio
+    source: kubeletstats, kube-state-metrics
+    baseline: true
+    noise_floor: 0.05
+    queries:
+      node: >-
+        max by (node) (k8s_node_cpu_usage{$node})
+        / on (node) max by (node) (kube_node_status_allocatable{resource="cpu",$node})
+
+  - name: memory_pressure
+    description: Working-set memory of the node divided by its allocatable memory.
+    unit: ratio
+    source: kubeletstats, kube-state-metrics
+    baseline: true
+    noise_floor: 0.05
+    queries:
+      node: >-
+        max by (node) (k8s_node_memory_working_set{$node})
+        / on (node) max by (node) (kube_node_status_allocatable{resource="memory",$node})
+
+  - name: agent_silent
+    description: 1 while the node's agent Lease is older than 3 x agent.heartbeatSeconds, 0 while it reports.
+    unit: bool
+    source: heartbeat Lease age (core's heartbeat tracker)
+    provider: heartbeat
+
+  # Drain-masking inputs (never scored).
+  - name: upgrade_window
+    description: 1 while the agent has an upgrade window open on the node (cordon, kubelet or boot change).
+    unit: bool
+    source: agent
+    role: mask
+    queries:
+      node: 'max by (node) (kubepulse_upgrade_window{$node})'
+
+  - name: drain_state
+    description: 1 while core's cache sees the Node cordoned or its NodeReport upgradeWindow active.
+    unit: bool
+    source: core cache (Node spec.unschedulable, NodeReport)
+    provider: drain_state
+    role: mask
+
+unavailable:
+  - name: pod_restart_rate
+    entities: [workload]
+    source: kube-state-metrics
+    reason: workload entities need the owner join (Pod to ReplicaSet to Deployment) from core's cache
+  - name: net_drops_rate
+    entities: [node]
+    source: otelcol hostmetrics
+    reason: the otelcol sidecar has no hostmetrics receiver (chart README, No hostmetrics)
+  - name: tcp_retrans_rate
+    entities: [node]
+    source: otelcol hostmetrics
+    reason: the otelcol sidecar has no hostmetrics receiver (chart README, No hostmetrics)
+  - name: logtpl_error_rate
+    entities: [node, workload]
+    source: agent
+    reason: the agent's log mining has not shipped (agent/internal/logtpl is a placeholder)
+  - name: logtpl_new_templates
+    entities: [node, workload]
+    source: agent
+    reason: the agent's log mining has not shipped (agent/internal/logtpl is a placeholder)
+  - name: apiserver_p99_latency
+    entities: [cluster]
+    source: metrics store (when exposed)
+    reason: the bundled metrics stack does not scrape the API server
+  - name: etcd_p99_latency
+    entities: [cluster]
+    source: metrics store (when exposed)
+    reason: the bundled metrics stack does not scrape etcd
+  - name: oom_kills_rate
+    entities: [node]
+    source: kube-state-metrics
+    reason: >-
+      kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} is not verified on the
+      testbed yet
+  - name: eviction_failures
+    entities: [cluster, node]
+    source: core Events store
+    reason: Events-store counts are not joined into feature frames yet
+  - name: webhook_failures
+    entities: [cluster, node]
+    source: core Events store
+    reason: Events-store counts are not joined into feature frames yet
+  - name: image_pull_failures
+    entities: [cluster, node]
+    source: core Events store
+    reason: Events-store counts are not joined into feature frames yet

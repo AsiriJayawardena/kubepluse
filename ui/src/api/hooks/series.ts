@@ -23,7 +23,7 @@ function refreshInterval(window: TimeWindow) {
 
 function rangeQuery(window: TimeWindow) {
   const { from, to } = windowRange(window, Date.now());
-  return { from: toRfc3339(from), to: toRfc3339(to), step: stepFor(window) };
+  return { from: toRfc3339(from), to: toRfc3339(to), step: String(stepFor(window)) };
 }
 
 /** One node's series for a catalogue feature. */

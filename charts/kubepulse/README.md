@@ -187,6 +187,24 @@ ADR-0004: the agent's data channel and a reused metrics store; KubePulse builds 
   `/api/v1/query_range`); the chart renders this URL into core's config as `collection.prometheusUrl`.
 - **Agents remote-write** to `http://kubepulse-vm.kubepulse-system.svc:8428/api/v1/write`.
 - `ci/kind-values.yaml` uses 2 days of retention, 2Gi of storage and 100m/256Mi.
+- **Every `resources` block accepts `cpuLimit`** (core, agent, otelcol, canary, VictoriaMetrics):
+  the CPU request stays `cpu`, the limit becomes `cpuLimit` when set. Memory is always request = limit.
+- **Authentication (`platform.metricsAuth.enabled`, default `false`).** Port 8428 accepts remote
+  write, queries and admin calls, so a pod that reaches it could write fake `kubepulse_*` series that
+  feed the dashboard and the runtime detectors, read every series, or delete data. Two layers:
+  the NetworkPolicy (below), and, when enabled, HTTP basic auth on every endpoint
+  (`-httpAuth.username`/`-httpAuth.password`) plus auth keys on the admin endpoints
+  (`-deleteAuthKey`, `-snapshotAuthKey`, `-forceMergeAuthKey`, `-forceFlushAuthKey`, `-reloadAuthKey`,
+  `-configAuthKey`, `-flagsAuthKey`, `-pprofAuthKey`, `-metricsAuthKey`, `-search.resetCacheAuthKey`;
+  names checked against the v1.158.0 documentation). The credentials are a random Secret
+  `kubepulse-vm-auth` that the chart generates (also in `kubepulse-agent` for the sidecars), kept
+  across `helm upgrade` through `lookup`, and handed to the containers as environment variables
+  (VictoriaMetrics expands `%{ENV}` in its flags itself), so no value appears in a manifest argument.
+  otelcol authenticates through the `basicauth` extension. Core needs `--metrics-auth-dir`, which is
+  specified in `docs/specs/config.md` but **not yet implemented in core**: keep this off until it is.
+  Probes switch to TCP, because `httpGet` cannot carry the credentials. To read the password:
+  `kubectl -n kubepulse-system get secret kubepulse-vm-auth` (decode it yourself; the chart and its
+  checks never print it). This is the one Secret the chart renders; helm uninstall removes it.
 
 ### Existing Prometheus (`collection.mode: existing-prometheus`)
 
@@ -325,7 +343,7 @@ No identity can read Secrets, no rule uses a wildcard, and no binding references
 | `kubepulse-core` (Role, `kubepulse-agent`) | `get`, `list`, `watch` Leases (agent heartbeats; silent nodes) |
 | `kubepulse-agent` (ClusterRole) | `get`, `list`, `watch` nodes; `get` `nodes/stats` (the otelcol `kubelet_stats` receiver, only when `agent.otelcol.enabled`); `get`, `create`, `update`, `patch` `nodefacts`, `nodereports` and their status |
 | `kubepulse-agent` (Role, `kubepulse-agent`) | `get`, `create`, `update`, `patch` Leases (heartbeat `kubepulse-agent-<node>`); `get`, `list`, `watch` pods (canary discovery, only when `canary.enabled`) |
-| `kubepulse-kube-state-metrics` (ClusterRole; bundled) | `list`, `watch` only, on exactly the collectors in its `--resources` flag (both come from one list in `_helpers.tpl`): namespaces, nodes, PVs and PVCs, pods, resource quotas, services, daemon/replica/stateful sets and deployments, HPAs, jobs and cron jobs, endpoint slices, PDBs, volume attachments. **Not** `secrets` (kube-state-metrics enables that collector by default; the chart sets `--resources` explicitly and adds `--metric-denylist=kube_secret_.*`) and not `configmaps`. `chart_checks.py ksm` enforces all of this |
+| `kubepulse-kube-state-metrics` (ClusterRole; bundled) | `list`, `watch` only, on exactly the collectors in its `--resources` flag (both come from one list in `_helpers.tpl`): nodes, pods, and the daemon sets, stateful sets and deployments that own them. Only what the series catalogue and the detector features use (`kube_pod_info`, `kube_pod_container_status_restarts_total`); add a resource only together with the series that needs it. **Not** `secrets` (kube-state-metrics enables that collector by default; the chart sets `--resources` explicitly and adds `--metric-denylist=kube_secret_.*`) and not `configmaps`. `chart_checks.py ksm` enforces all of this |
 | `kubepulse-vm` (VictoriaMetrics) | none: no bindings, no token |
 | `kubepulse-canary` | none: no bindings, no token |
 
@@ -418,14 +436,18 @@ unless your CNI loses the SNAT path to the API server.
 
 - **Why core egress is by port.** Kubernetes NetworkPolicy matches IP addresses and ports, never
   host names. The API server's address is not known to the chart, and egress to a hosted provider
-  or a Git host can only be narrowed to its port, which then opens that port to every address. To
+  or a Git host can only be narrowed to its port, which then opens that port to every address
+  except the link-local ranges (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254/128`), so a base URL
+  without a port cannot reach the cloud metadata service. DNS stays open to any address (node-local
+  DNS caches sit on a link-local address). To
   restrict by host name, use an egress proxy or a CNI-specific policy (for example Cilium's
   `toFQDNs` or Calico's domain-based rules).
 - **Agents and VictoriaMetrics.** The agents run on the host network, so their remote write
   reaches VictoriaMetrics from node addresses, which a podSelector cannot match. List the node
-  ranges in `platform.nodeCidrs`. With the default `[]` the policy admits port 8428 from **any**
-  address, because the chart cannot know the ranges: then any pod that can reach the Service can
-  read metrics or write fake ones. `ci/kind-values.yaml` sets `172.16.0.0/12` (Docker's default
+  ranges in `platform.nodeCidrs`. With `[]`, the otelcol sidecar and `agent.hostNetwork` the policy
+  would have to admit port 8428 from **any** address, so the chart **refuses to render** unless
+  `platform.metricsAuth.enabled` is set. Without the sidecar nothing remote-writes, and the
+  policy admits core and the agent pods only. `ci/kind-values.yaml` sets `172.16.0.0/12` (Docker's default
   bridge pools, where kind nodes get their addresses).
 - **No agent or canary policy.** The agent is on the host network, outside NetworkPolicy on most
   CNIs, so its egress is not restricted and needs no rule. A canary policy is not written yet.
@@ -459,7 +481,7 @@ unless your CNI loses the SNAT path to the API server.
 - The otelcol write-ahead log has no size cap (`queueSizeMiB` is not enforced); see Data channel.
 - kube-state-metrics resources are fixed in the chart; large clusters need more memory. The
   VictoriaMetrics PVC has no StorageClass value (it uses the default class).
-- `platform.nodeCidrs: []` leaves VictoriaMetrics port 8428 open to any address (see NetworkPolicies).
+- `platform.nodeCidrs: []` with the otelcol sidecar is refused unless `platform.metricsAuth.enabled`, which needs core's `--metrics-auth-dir` (specified, not yet implemented).
 - Core is scraped through its Service, so with more than one core replica the scrapes alternate
   between pods.
 - Single-node SQLite means core is not highly available (see Core).

@@ -10,7 +10,8 @@ before the evidence check.
 Masks (`remediation.redaction.mask`, docs/specs/config.md):
 
 - `tokens`: PEM blocks, JWTs, well-known credential prefixes (GitHub, GitLab, Slack, OpenAI-style,
-  AWS access keys), `Bearer` values, `password=`/`token:`-style values, URL user-info, kubeadm
+  AWS access keys), `Bearer` and `Basic` credentials (a `Basic` value that is a plain word is
+  prose: "basic authentication" stays), `password=`/`token:`-style values, URL user-info, kubeadm
   bootstrap tokens, cloud resource ids (AWS ARNs, GCP project ids, Azure subscription ids) and long
   random strings (32+ hex characters, or 32+ characters mixing letters and digits with high entropy).
 - `ips`: IPv4 and IPv6 addresses, CIDRs included (the prefix length stays: `IP_1/24`).
@@ -35,6 +36,8 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any, Final
+
+from kubepulse.redaction.structural import scrub_credentials
 
 MASK_KINDS: Final = ("ips", "hostnames", "uuids", "emails", "tokens", "namespaces", "labels")
 DEFAULT_MASK: Final = ("ips", "hostnames", "tokens")
@@ -140,7 +143,8 @@ _PREFIXED = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}"
     r"|xox[abposr]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b"
 )
-_BEARER = re.compile(r"(?i)\b(bearer[ \t]+)([A-Za-z0-9._~+/-]{8,}=*)")
+# `Authorization` schemes that carry the credential itself: `Bearer <token>` and `Basic <base64>`.
+_BEARER = re.compile(r"(?i)\b((?:bearer|basic)[ \t]+)([A-Za-z0-9._~+/-]{8,}=*)")
 _KEY_VALUE = re.compile(
     r"(?i)(\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key|client[_-]?secret)"
     r"[\"']?[ \t]*[:=][ \t]*[\"']?)((?![{\[])[^\s\"',;&<>{}\[\]]{4,})"
@@ -346,7 +350,7 @@ class Redactor:
         if "tokens" in self.mask:
             for pattern in (_PEM, _JWT, _PREFIXED):
                 out = self._sub(pattern, out, "token")
-            out = _BEARER.sub(lambda m: m.group(1) + self._placeholder("token", m.group(2)), out)
+            out = _BEARER.sub(self._scheme, out)
             out = _KEY_VALUE.sub(self._key_value, out)
             for pattern in (_USERINFO, _BOOTSTRAP, _ARN, _GCP_PROJECT, _AZURE_SUB):
                 out = self._sub(pattern, out, "token")
@@ -366,6 +370,17 @@ class Redactor:
 
     def _sub(self, pattern: re.Pattern[str], text: str, kind: str) -> str:
         return pattern.sub(lambda m: self._placeholder(kind, m.group(0)), text)
+
+    def _scheme(self, match: re.Match[str]) -> str:
+        """`Bearer x`/`Basic x` with `x` masked. A `Basic` value is base64, never a plain word, so
+        prose such as "basic authentication" stays readable; any `Bearer` value is masked."""
+        value = match.group(2)
+        if PLACEHOLDER_RE.fullmatch(value):
+            return match.group(0)
+        word = value.isalpha() and (value.islower() or value.isupper() or value.istitle())
+        if word and match.group(1).strip().lower() == "basic":
+            return match.group(0)
+        return match.group(1) + self._placeholder("token", value)
 
     def _key_value(self, match: re.Match[str]) -> str:
         value = match.group(2)
@@ -410,8 +425,13 @@ class Redactor:
     # ------------------------------------------------------------ objects
 
     def value(self, value: Any) -> Any:
-        """A deep copy of a JSON-like value with every key and string masked."""
-        return self._value(value, in_label_map=False)
+        """A deep copy of a JSON-like value with every key and string masked.
+
+        Credential-bearing values found by position (`scrub_credentials`: flag values in
+        `command`/`args`, credential-named `{name, value}` entries) become "<redacted>" first,
+        even when redaction is disabled: they are never restored by `rehydrate`.
+        """
+        return self._value(scrub_credentials(value), in_label_map=False)
 
     def _value(self, value: Any, *, in_label_map: bool) -> Any:
         if isinstance(value, str):

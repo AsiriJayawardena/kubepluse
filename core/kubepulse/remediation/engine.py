@@ -3,13 +3,21 @@
 `suggest` is what a remediation job runs and what the E3/E4 harness can call directly. It has no
 store, no cluster client and no write path: it reads a snapshot and a KB entry, talks to the
 provider through redacted messages, and returns everything the caller needs to store and audit.
-Provider failures are returned, never raised, so a failure stays in the metrics' denominators.
+Provider failures and validation crashes are returned (`Outcome.error`), never raised, so a failure
+stays in the metrics' denominators.
+
+Two hooks let a caller persist as it goes, so nothing is lost when the job is cancelled or a later
+step fails: `on_pack` gets the pack once it is built, before any provider call; `on_attempt` gets
+every provider attempt as soon as the provider records it (numbered from 1), plus, after the call,
+any attempt the provider returned without reporting. A hook that raises stops the job: no further
+request is sent when the audit cannot be written (AGENTS.md rule 16).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,6 +36,8 @@ from kubepulse.remediation.provider import (
 )
 from kubepulse.remediation.validate import ChainConfig, ChainResult, run_chain
 from kubepulse.snapshot.model import Snapshot
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -64,11 +74,15 @@ class Outcome:
     attempts: tuple[Attempt, ...]
     result: ProviderResult | None = None
     chain: ChainResult | None = None
-    error: str | None = None  # why there is no answer (provider failure); safe to store
+    error: str | None = None  # why there is no validated answer (provider or validation failure); safe to store
 
     @property
     def model(self) -> str | None:
         return self.result.model if self.result is not None else None
+
+
+PackHook = Callable[[GroundingPack], Awaitable[None]]
+AttemptHook = Callable[[Outcome, Attempt, int], Awaitable[None]]
 
 
 def build(
@@ -102,6 +116,8 @@ async def suggest(
     *,
     grounded: bool,
     config: EngineConfig,
+    on_pack: PackHook | None = None,
+    on_attempt: AttemptHook | None = None,
 ) -> Outcome:
     pack, redactor, messages = await asyncio.to_thread(
         build, finding, entry, snapshot, grounded=grounded, config=config
@@ -113,7 +129,23 @@ async def suggest(
         prompt_redacted=prompt_text(messages),
         attempts=(),
     )
+    if on_pack is not None:
+        await on_pack(pack)
     template = load_prompt(config.prompt_version)
+    reported: list[Attempt] = []
+
+    async def report(attempt: Attempt) -> None:
+        reported.append(attempt)
+        outcome.attempts = tuple(reported)
+        if on_attempt is not None:
+            await on_attempt(outcome, attempt, len(reported))
+
+    async def report_rest(attempts: Iterable[Attempt]) -> None:
+        """Attempts a provider returned without reporting them (a provider without the hook)."""
+        for attempt in attempts:
+            if not any(attempt is seen for seen in reported):
+                await report(attempt)
+
     try:
         result = await provider.complete(
             messages,
@@ -121,21 +153,26 @@ async def suggest(
             temperature=config.temperature,
             max_tokens=config.max_tokens,
             seed=config.seed,
+            on_attempt=report,
         )
     except ProviderError as exc:
-        outcome.attempts = exc.attempts
+        await report_rest(exc.attempts)
         outcome.error = f"{exc.kind}: {exc.message}"
         return outcome
+    await report_rest(result.attempts)
     outcome.result = result
-    outcome.attempts = result.attempts
-    outcome.chain = run_chain(
-        result.content,
-        pack=pack,
-        redactor=redactor,
-        schema=template.schema,
-        finding_object=dict(finding.get("object") or {}),
-        config=config.chain,
-    )
+    try:
+        outcome.chain = run_chain(
+            result.content,
+            pack=pack,
+            redactor=redactor,
+            schema=template.schema,
+            finding_object=dict(finding.get("object") or {}),
+            config=config.chain,
+        )
+    except Exception as exc:  # noqa: BLE001 - a crash in validation is a stored failure, not a lost call
+        log.warning("validation failed with %s", exc.__class__.__name__)
+        outcome.error = f"validation: internal error ({exc.__class__.__name__})"
     return outcome
 
 

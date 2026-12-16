@@ -152,7 +152,7 @@ spec:
               cpu: {{ .Values.agent.resources.cpu | quote }}
               memory: {{ .Values.agent.resources.memory | quote }}
             limits:
-              cpu: {{ .Values.agent.resources.cpu | quote }}
+              cpu: {{ .Values.agent.resources.cpuLimit | default .Values.agent.resources.cpu | quote }}
               memory: {{ .Values.agent.resources.memory | quote }}
           securityContext:
             runAsUser: 0
@@ -225,6 +225,19 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- if include "kubepulse.metricsAuth" . }}
+            # Basic auth to the bundled VictoriaMetrics (read by the basicauth extension).
+            - name: VM_HTTP_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: kubepulse-vm-auth
+                  key: username
+            - name: VM_HTTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kubepulse-vm-auth
+                  key: password
+            {{- end }}
             {{- with include "kubepulse.gomemlimit" .Values.agent.otelcol.resources.memory }}
             - name: GOMEMLIMIT
               value: {{ . | quote }}
@@ -261,7 +274,7 @@ spec:
               cpu: {{ .Values.agent.otelcol.resources.cpu | quote }}
               memory: {{ .Values.agent.otelcol.resources.memory | quote }}
             limits:
-              cpu: {{ .Values.agent.otelcol.resources.cpu | quote }}
+              cpu: {{ .Values.agent.otelcol.resources.cpuLimit | default .Values.agent.otelcol.resources.cpu | quote }}
               memory: {{ .Values.agent.otelcol.resources.memory | quote }}
           securityContext:
             runAsUser: 0

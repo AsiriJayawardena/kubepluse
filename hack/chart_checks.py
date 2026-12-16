@@ -9,6 +9,8 @@
                                                      object sets additionalProperties: false
     chart_checks.py config-contract RENDERED VALUES  the core ConfigMap's config.yaml equals the values
                                                      (plus the derived bundled PromQL URL)
+    chart_checks.py vm-auth RENDERED.yaml on|off     bundled VictoriaMetrics basic auth wiring (never prints values)
+    chart_checks.py cpu-limit RENDERED.yaml          cpuLimit honoured by every template that renders resources
     chart_checks.py ksm RENDERED.yaml...             kube-state-metrics: explicit --resources without
                                                      secrets or configmaps, RBAC = list/watch on exactly those
     chart_checks.py pinned-images RENDERED.yaml...   third-party images (VictoriaMetrics, kube-state-metrics,
@@ -25,6 +27,7 @@ Each command prints one line per problem and exits 1 if there is any.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import sys
@@ -89,7 +92,9 @@ def check_rbac(paths: list[str]) -> list[str]:
         for doc in docs:
             kind = doc.get("kind")
             where = f"{Path(path).name}: {ident(doc)}"
-            if kind == "Secret":
+            # The one Secret the chart generates: the bundled VictoriaMetrics credentials (platform.metricsAuth).
+            # Everything else (tokens, keys, DSNs) is created by the user and only referenced.
+            if kind == "Secret" and (doc.get("metadata") or {}).get("name") != "kubepulse-vm-auth":
                 problems.append(f"{where}: the chart must not render Secrets")
             if kind in ("Role", "ClusterRole"):
                 roles_checked += 1
@@ -461,10 +466,116 @@ def check_netpols(rendered: str) -> list[str]:
     core_out = pols["kubepulse-core"].get("egress") or []
     if not any(r.get("to") and all(selects(p, "victoriametrics") for p in r["to"]) and rule_ports(r) == {8428} for r in core_out):
         problems.append("kubepulse-core: no egress rule to VictoriaMetrics on 8428")
-    if not any(not r.get("to") and {443, 6443} <= rule_ports(r) for r in core_out):
+    # Egress to external addresses: never every address. Only the DNS rule (53, which may be a link-local
+    # node-local cache) has no `to`; every 0.0.0.0/0 or ::/0 block excepts the link-local range, so a
+    # URL without a port cannot open port 80 to the cloud metadata service (169.254.169.254).
+    for i, rule in enumerate(core_out):
+        if not rule.get("to") and rule_ports(rule) != {53}:
+            problems.append(f"kubepulse-core: egress[{i}] on {sorted(rule_ports(rule))} is open to every address")
+        for peer in rule.get("to") or []:
+            block = peer.get("ipBlock") or {}
+            if block.get("cidr") == "0.0.0.0/0" and "169.254.0.0/16" not in (block.get("except") or []):
+                problems.append(f"kubepulse-core: egress[{i}] ipBlock 0.0.0.0/0 does not except 169.254.0.0/16")
+            if block.get("cidr") == "::/0" and "fe80::/10" not in (block.get("except") or []):
+                problems.append(f"kubepulse-core: egress[{i}] ipBlock ::/0 does not except fe80::/10")
+    if not any(
+        any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in r.get("to") or []) and {443, 6443} <= rule_ports(r)
+        for r in core_out
+    ):
         problems.append("kubepulse-core: no egress rule for the API server (443, 6443)")
     if not problems:
         print("chart_checks: netpols: core, VictoriaMetrics and kube-state-metrics admit only their clients")
+    return problems
+
+
+# --------------------------------------------------------------------------- VictoriaMetrics auth
+def check_vm_auth(rendered: str, expect: str) -> list[str]:
+    """Bundled render. EXPECT: on (basic auth and admin keys from the Secret, by environment variable,
+    never a literal; otelcol and core authenticate with it; the Secret exists in both namespaces with
+    the same password) or off (no auth flags, no Secret). Never prints a value from the Secret."""
+    problems: list[str] = []
+    docs = load_docs(rendered)
+    vm = find(docs, "StatefulSet", "kubepulse-vm")
+    secrets = [d for d in docs if d.get("kind") == "Secret" and d["metadata"]["name"] == "kubepulse-vm-auth"]
+    if vm is None:
+        return ["no kubepulse-vm StatefulSet"]
+    ctr = pod_spec(vm)["containers"][0]
+    args = [str(a) for a in ctr.get("args") or []]
+    flags = {a.split("=", 1)[0] for a in args}
+    if expect == "off":
+        if secrets:
+            problems.append("kubepulse-vm-auth Secret rendered with platform.metricsAuth off")
+        if flags & {"-httpAuth.username", "-httpAuth.password", "-deleteAuthKey"}:
+            problems.append("VictoriaMetrics auth flags set with platform.metricsAuth off")
+        return problems
+    need = {"-httpAuth.username", "-httpAuth.password", "-deleteAuthKey", "-snapshotAuthKey"}
+    for flag in sorted(need - flags):
+        problems.append(f"VictoriaMetrics lacks {flag}")
+    for a in args:
+        if "=" in a and a.split("=", 1)[0].endswith(("password", "AuthKey")) and not a.split("=", 1)[1].startswith("%{"):
+            problems.append(f"VictoriaMetrics flag {a.split('=', 1)[0]} carries a literal value, not %{{ENV}}")
+    if sorted(s["metadata"]["namespace"] for s in secrets) != ["kubepulse-agent", "kubepulse-system"]:
+        problems.append("kubepulse-vm-auth Secret must exist in kubepulse-system and kubepulse-agent")
+    elif len({s["data"]["password"] for s in secrets}) != 1 or len({s["data"]["adminKey"] for s in secrets}) != 1:
+        problems.append("kubepulse-vm-auth differs between the two namespaces")
+    elif any(len(base64.b64decode(s["data"]["password"])) < 32 for s in secrets):
+        problems.append("kubepulse-vm-auth password shorter than 32 characters")
+    ds = find(docs, "DaemonSet", "kubepulse-agent")
+    cm = find(docs, "ConfigMap", "kubepulse-otelcol")
+    if ds is None or cm is None:
+        problems.append("no agent DaemonSet or otelcol ConfigMap to check")
+    else:
+        otel = next((c for c in pod_spec(ds)["containers"] if c["name"] == "otelcol"), {})
+        env = {e["name"]: e for e in otel.get("env") or []}
+        for name in ("VM_HTTP_USERNAME", "VM_HTTP_PASSWORD"):
+            ref = ((env.get(name) or {}).get("valueFrom") or {}).get("secretKeyRef") or {}
+            if ref.get("name") != "kubepulse-vm-auth":
+                problems.append(f"otelcol env {name} is not from the Secret kubepulse-vm-auth")
+        cfg = yaml.safe_load(cm["data"]["config.yaml"])
+        rw = (cfg.get("exporters") or {}).get("prometheus_remote_write") or {}
+        if ((rw.get("http") or {}).get("auth") or {}).get("authenticator") != "basicauth/vm":
+            problems.append("otelcol remote write does not use the basicauth/vm authenticator")
+        if "basicauth/vm" not in (cfg.get("service") or {}).get("extensions", []):
+            problems.append("basicauth/vm is not enabled in service.extensions")
+        client = ((cfg.get("extensions") or {}).get("basicauth/vm") or {}).get("client_auth") or {}
+        if not all(str(client.get(k, "")).startswith("${env:") for k in ("username", "password")):
+            problems.append("otelcol basicauth client_auth must read username and password from the environment")
+    dep = find(docs, "Deployment", "kubepulse-core")
+    cargs = [str(a) for a in pod_spec(dep)["containers"][0].get("args") or []] if dep else []
+    if "--metrics-auth-dir" not in cargs:
+        problems.append("core is not started with --metrics-auth-dir")
+    if not problems:
+        print("chart_checks: vm-auth: basic auth and admin keys from env, otelcol and core authenticate, Secrets match")
+    return problems
+
+
+# --------------------------------------------------------------------------- cpuLimit
+def check_cpu_limit(rendered: str) -> list[str]:
+    """Render with cpuLimit set on every resources block (marker 777m): every container the chart
+    renders for them (core, agent, otelcol, canary, VictoriaMetrics) has that CPU limit, request unchanged."""
+    problems: list[str] = []
+    docs = load_docs(rendered)
+    seen = 0
+    for kind, name, ctr in (
+        ("Deployment", "kubepulse-core", "core"),
+        ("DaemonSet", "kubepulse-agent", "agent"),
+        ("DaemonSet", "kubepulse-agent", "otelcol"),
+        ("DaemonSet", "kubepulse-canary", "canary"),
+        ("StatefulSet", "kubepulse-vm", "victoriametrics"),
+    ):
+        obj = find(docs, kind, name)
+        container = next((c for c in pod_spec(obj)["containers"] if c["name"] == ctr), None) if obj else None
+        if container is None:
+            problems.append(f"{kind}/{name} container {ctr} not found")
+            continue
+        seen += 1
+        res = container.get("resources") or {}
+        if (res.get("limits") or {}).get("cpu") != "777m":
+            problems.append(f"{name}/{ctr}: cpu limit {(res.get('limits') or {}).get('cpu')!r}, expected 777m (cpuLimit ignored)")
+        if (res.get("requests") or {}).get("cpu") == "777m":
+            problems.append(f"{name}/{ctr}: cpuLimit leaked into the request")
+    if not problems:
+        print(f"chart_checks: cpu-limit: cpuLimit honoured in {seen} containers")
     return problems
 
 
@@ -665,6 +776,10 @@ def main(argv: list[str]) -> int:
         problems = check_schema_coverage(*args)
     elif cmd == "config-contract" and len(args) == 2:
         problems = check_config_contract(*args)
+    elif cmd == "vm-auth" and len(args) == 2:
+        problems = check_vm_auth(args[0], args[1])
+    elif cmd == "cpu-limit" and args:
+        problems = check_cpu_limit(args[0])
     elif cmd == "ksm" and args:
         problems = check_ksm(args)
     elif cmd == "pinned-images" and args:

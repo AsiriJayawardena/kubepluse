@@ -156,9 +156,9 @@ function Tiles({ data, now }: { data: Overview; now: number }) {
   );
 }
 
-/** Probe health and node load across the cluster. One time window for the section. */
 const RATIO_DOMAIN = [0, 1] as const;
 
+/** Probe health and node load across the cluster. One time window for the section. */
 // memo: the page clock (useNow) re-renders its parent every few seconds; the charts must not follow.
 const ClusterMetrics = memo(function ClusterMetrics() {
   const [window, setWindow] = useTimeWindow();

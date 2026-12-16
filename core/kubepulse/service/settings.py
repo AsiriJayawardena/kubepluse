@@ -273,9 +273,20 @@ class DetectorConfig(_Model):
 
 
 def _default_detectors() -> list[DetectorConfig]:
+    # `params` stays a free-form map here: kubepulse.runtime.registry checks each detector's keys
+    # (config.md, "Runtime detectors").
     return [
         DetectorConfig(name="rules"),
-        DetectorConfig(name="holt-winters", params={"seasonal_periods": 1440}),
+        DetectorConfig(
+            name="holt-winters",
+            params={
+                "seasonal_periods": 1440,
+                "trend": False,
+                "min_history_minutes": 120,
+                "history_hours": 72,
+                "refit_minutes": 60,
+            },
+        ),
         DetectorConfig(name="isolation-forest", params={"contamination": 0.01}),
         DetectorConfig(name="toto", model_path="/models/toto", device="cpu", enabled=False),
         DetectorConfig(name="chronos", model_path="/models/chronos", device="cpu", enabled=False),

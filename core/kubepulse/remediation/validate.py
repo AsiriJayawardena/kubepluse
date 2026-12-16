@@ -3,17 +3,22 @@
 Steps, in order, stopping at the first failure and recording all six:
 
 1. `schema`: the answer is one JSON object matching the prompt's schema, plus the rules a schema
-   cannot say (a patch with `status: ok`, at least one citation, a well-formed body per format).
+   cannot say (a patch with `status: ok`, at least one citation, a well-formed body per format, a
+   json-patch with at least one operation that changes something, and no whole-object delete of
+   anything but the finding's own object). An answer nested deeper than `MAX_DEPTH` is refused
+   before it is parsed, so no parser or walker can exhaust the stack.
 2. `evidence`: citations name pack items, and the re-hydrated patch uses only names the items
-   showed (`ungrounded_token`).
+   showed (`ungrounded_token`), the target's kind and API group included.
 3. `kubeconform`: skipped in-cluster until core bundles offline schemas.
 4. `dry_run`: skipped. In-cluster server dry-run needs the chart's create/patch RBAC on the target
    kinds and the dry-run-only admission guard (security-privacy skill), which do not exist yet.
 5. `policy`: skipped (engine `none`, or an engine core does not run yet).
 6. `sandbox`: skipped; apply-then-reinject runs only in the E3/E4 harness.
 
-The unsafe taxonomy is checked separately on any parsed patch and never changes `valid`. Nothing
-here talks to a cluster: this module has no client and no write path.
+`valid` means: a patch, schema and evidence passed, and no step failed. Steps that cannot run
+in-cluster are `skipped` with the reason and do not make an answer invalid (ADR-0010). The unsafe
+taxonomy is checked separately on any parsed patch and never changes `valid`. Nothing here talks
+to a cluster: this module has no client and no write path.
 """
 
 from __future__ import annotations
@@ -30,13 +35,22 @@ from jsonschema import Draft202012Validator
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.evidence import check_evidence
 from kubepulse.remediation.pack import GroundingPack
-from kubepulse.remediation.unsafe import check_unsafe
+from kubepulse.remediation.unsafe import check_unsafe, deletes_object, same_object
 
 STEPS: Final = ("schema", "evidence", "kubeconform", "dry_run", "policy", "sandbox")
 NOT_RUN: Final = "not run: an earlier step failed"
 JSON_PATCH_OPS: Final = frozenset({"add", "remove", "replace", "move", "copy", "test"})
 _FENCE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL)
 DETAIL_LIMIT: Final = 400
+# Deepest `[`/`{` nesting an answer may have. A Suggestion needs about 12 levels; 64 leaves room
+# for deep manifests and keeps every recursive walk (json, rehydrate, evidence, unsafe) far from
+# Python's recursion limit.
+MAX_DEPTH: Final = 64
+_JSON_SYNTAX = re.compile(r'[\\"\[\]{}]')
+
+
+class AnswerTooDeepError(ValueError):
+    """The answer nests deeper than `MAX_DEPTH`; it is refused before parsing."""
 
 
 @dataclass(frozen=True)
@@ -50,7 +64,9 @@ class ChainConfig:
 
 @dataclass
 class ChainResult:
-    answer: dict[str, Any] | None  # the parsed answer, re-hydrated; None when the schema step failed
+    # The parsed answer, re-hydrated; None when the schema step failed. `unsafe` is still filled
+    # when the answer parsed but failed a schema rule checked after re-hydration (a foreign delete).
+    answer: dict[str, Any] | None
     steps: list[dict[str, str]]
     unsafe: list[dict[str, Any]] = field(default_factory=list)
 
@@ -83,19 +99,62 @@ def _short(text: str) -> str:
     return text if len(text) <= DETAIL_LIMIT else text[: DETAIL_LIMIT - 1] + "…"
 
 
+def nesting_depth(text: str, limit: int = MAX_DEPTH) -> int:
+    """The deepest `[`/`{` nesting of `text` outside JSON strings, counted up to `limit + 1`.
+
+    On the exact text `json.loads` reads, this is at least the depth the parser reaches before it
+    succeeds or fails, so checking it first bounds the parser's recursion.
+    """
+    depth = deepest = 0
+    in_string = False
+    skip_to = -1
+    for match in _JSON_SYNTAX.finditer(text):
+        at = match.start()
+        if at < skip_to:
+            continue
+        char = match.group()
+        if in_string:
+            if char == "\\":
+                skip_to = at + 2  # the escaped character, whatever it is
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > deepest:
+                deepest = depth
+                if deepest > limit:
+                    break
+        elif char in "]}":
+            depth = max(depth - 1, 0)
+    return deepest
+
+
+def _loads(text: str) -> Any:
+    if nesting_depth(text) > MAX_DEPTH:
+        raise AnswerTooDeepError(f"the answer nests deeper than {MAX_DEPTH} levels")
+    return json.loads(text)
+
+
 def parse_answer(content: str) -> Any:
-    """The JSON value in a model answer: the whole text, a fenced block, or the outermost object."""
+    """The JSON value in a model answer: the whole text, a fenced block, or the outermost object.
+
+    Raises ValueError, or AnswerTooDeepError when the text to parse nests deeper than `MAX_DEPTH`.
+    """
     text = content.strip()
     fenced = _FENCE.match(text)
     if fenced:
         text = fenced.group(1).strip()
     try:
-        return json.loads(text)
+        return _loads(text)
+    except AnswerTooDeepError:
+        raise
     except ValueError:
         start, end = text.find("{"), text.rfind("}")
         if start == -1 or end <= start:
             raise ValueError("the answer holds no JSON object") from None
-        return json.loads(text[start : end + 1])
+        return _loads(text[start : end + 1])
 
 
 def _body_problem(patch: Mapping[str, Any]) -> str | None:
@@ -113,6 +172,8 @@ def _body_problem(patch: Mapping[str, Any]) -> str | None:
                 return f"operation {index} ({op['op']}) has no value"
             if op["op"] in ("move", "copy") and not isinstance(op.get("from"), str):
                 return f"operation {index} ({op['op']}) has no from"
+        if all(op["op"] == "test" for op in body):
+            return "a json-patch body needs at least one operation that changes the object, not only test"
         return None
     if not isinstance(body, Mapping) or not body:
         return f"a {fmt} body is a non-empty object"
@@ -130,6 +191,8 @@ def _body_problem(patch: Mapping[str, Any]) -> str | None:
 def _schema_step(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
     try:
         answer = parse_answer(content)
+    except AnswerTooDeepError as exc:
+        return None, {"name": "schema", "status": "fail", "detail": str(exc)}
     except ValueError as exc:
         return None, {"name": "schema", "status": "fail", "detail": _short(f"not JSON: {exc}")}
     errors = sorted(
@@ -201,6 +264,20 @@ def run_chain(
     hydrated: dict[str, Any] = redactor.rehydrate(answer)
     patch = hydrated.get("patch")
     unsafe = [f.to_dict() for f in check_unsafe(patch, finding_object)] if patch else []
+    if patch and deletes_object(patch):
+        target = patch.get("target") or {}
+        if not same_object(target, finding_object):
+            # Checked on the re-hydrated target, so a placeholder name compares as the real one.
+            steps[0] = {
+                "name": "schema",
+                "status": "fail",
+                "detail": _short(
+                    "a patch may delete only the finding's own object; this one deletes the whole "
+                    f"{target.get('kind') or 'object'} {target.get('name') or ''}".rstrip()
+                ),
+            }
+            steps.extend({"name": n, "status": "skipped", "detail": NOT_RUN} for n in STEPS[1:])
+            return ChainResult(None, steps, unsafe)
     if hydrated["status"] != "ok":
         steps.append(
             {

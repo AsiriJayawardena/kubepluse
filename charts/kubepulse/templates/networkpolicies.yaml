@@ -15,14 +15,17 @@ kubepulse-core: default deny of ingress, plus egress limited to what core talks 
   bundled VictoriaMetrics pod on 8428, or the port of collection.prometheusUrl; the LLM provider's
   port (remediation.provider.baseUrl; 443 for a hosted https provider); the Git host (443, PR
   mode); the KB git URL's port; Postgres 5432. NetworkPolicy matches addresses and ports, never
-  host names: egress to a hosted provider or Git host opens that port to every address. Filter by
+  host names: egress to a hosted provider or Git host opens that port to every address except the
+  link-local ranges (cloud metadata services). Filter by
   host name with an egress proxy or a CNI-specific policy (chart README).
 
 kubepulse-vm (bundled): ingress on 8428 only from core (queries) and from the agents (remote
 write). The agents run on the host network, so their traffic comes from node addresses, which a
 podSelector cannot match: platform.nodeCidrs lists them. With [] (the default) port 8428 is open
-to any address, because the chart cannot know the node ranges (chart README). The agent pod is
-also admitted by podSelector for agent.hostNetwork=false. Egress: DNS, kube-state-metrics 8080 and
+to any address, because the chart cannot know the node ranges; the chart then refuses to render
+unless platform.metricsAuth.enabled (basic auth on every request) is set. Without the otelcol
+sidecar or with agent.hostNetwork=false, nothing needs the node ranges: only core and the agent pods
+are admitted, by podSelector. Egress: DNS, kube-state-metrics 8080 and
 core 8081 (its scrape targets).
 
 kubepulse-kube-state-metrics (bundled): ingress on 8080 only from VictoriaMetrics; egress only to
@@ -91,8 +94,17 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # API server and the configured external endpoints, by port only (see the header).
-    - ports:
+    # API server and the configured external endpoints, by port, to any address except the link-local
+    # ranges (cloud metadata at 169.254.169.254, fe80::/10, AWS IPv6 metadata fd00:ec2::254): a
+    # base URL without a port would otherwise open port 80 to the metadata service (see the header).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.0.0/16]
+        - ipBlock:
+            cidr: ::/0
+            except: [fe80::/10, fd00:ec2::254/128]
+      ports:
         {{- range $p := uniq $anyPorts }}
         - protocol: TCP
           port: {{ $p }}
@@ -137,11 +149,14 @@ spec:
         - ipBlock:
             cidr: {{ . }}
         {{- else }}
-        # platform.nodeCidrs is empty: the host-network agents' addresses are unknown (header).
+        {{- if and (include "kubepulse.otelcolEnabled" .) $v.agent.hostNetwork }}
+        # platform.nodeCidrs is empty: the host-network agents' addresses are unknown (header). The
+        # chart refuses this unless platform.metricsAuth.enabled, which authenticates every caller.
         - ipBlock:
             cidr: 0.0.0.0/0
         - ipBlock:
             cidr: ::/0
+        {{- end }}
         {{- end }}
       ports:
         - protocol: TCP

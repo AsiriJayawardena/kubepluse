@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
-import { createElement } from 'react';
+import { createElement, memo } from 'react';
 import { afterEach, vi } from 'vitest';
 
 import { resetAuth } from '../api/auth';
@@ -14,8 +14,13 @@ configure({ asyncUtilTimeout: 5000 });
 // Carbon Charts draws SVG with measurements jsdom doesn't have, and it is a lazy chunk in the app. Tests
 // replace the canvas with a stand-in that exposes what it was given (src/components/charts/ChartCanvas.tsx);
 // the real option builder is tested on its own (chartOptions.test.ts).
-vi.mock('../components/charts/ChartCanvas', () => ({
-  default: (props: {
+// The stand-in uses the app's own redraw policy and counts renders (chartRenders), so a test can
+// assert that unrelated re-renders never reach the chart.
+export const chartRenders = { count: 0 };
+
+vi.mock('../components/charts/ChartCanvas', async () => {
+  const { canvasPropsEqual } = await import('../components/charts/canvasEquality');
+  const Stub = (props: {
     series: { name: string; points: unknown[] }[];
     unit: string;
     theme: string;
@@ -23,8 +28,9 @@ vi.mock('../components/charts/ChartCanvas', () => ({
     domain?: readonly number[];
     markers?: unknown[];
     compact?: boolean;
-  }) =>
-    createElement('div', {
+  }) => {
+    chartRenders.count += 1;
+    return createElement('div', {
       'data-testid': 'chart-canvas',
       'data-series': props.series.map((s) => s.name).join('|'),
       'data-points': props.series.map((s) => s.points.length).join('|'),
@@ -34,8 +40,10 @@ vi.mock('../components/charts/ChartCanvas', () => ({
       'data-domain': props.domain?.join(','),
       'data-markers': props.markers?.length ?? 0,
       'data-compact': String(Boolean(props.compact)),
-    }),
-}));
+    });
+  };
+  return { default: memo(Stub as never, canvasPropsEqual as never) };
+});
 
 // Some test files run in the node environment (the ESLint rule test), where there is no DOM.
 const hasDom = typeof window !== 'undefined';
@@ -53,6 +61,7 @@ if (hasDom && typeof window.ResizeObserver === 'undefined') {
 }
 
 afterEach(() => {
+  chartRenders.count = 0;
   // The API mock (src/test/api.ts) stubs the global fetch.
   vi.unstubAllGlobals();
   if (!hasDom) return;

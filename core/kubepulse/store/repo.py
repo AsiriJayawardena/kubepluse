@@ -51,6 +51,11 @@ HISTORY_LIMIT: Final = 100
 STATUSES: Final = ("open", "resolved")
 ACTIVE_STATES: Final = ("queued", "running")
 AUDIT_TYPES: Final = ("action", "provider_call")
+INTERRUPTED: Final = "interrupted"
+# `pg_advisory_xact_lock` key that serialises remediation starts across replicas on Postgres
+# (ASCII "kprm" as a 32-bit integer). SQLite needs none: core's write lock and SQLite's single
+# writer already serialise them, and SQLite runs a single replica.
+REMEDIATION_START_LOCK: Final = 0x6B70726D
 
 
 class LimitError(Exception):
@@ -343,6 +348,18 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def lock_remediation_starts(session: Session) -> None:
+    """Serialise remediation starts across replicas for the rest of this transaction.
+
+    A row lock (`SELECT ... FOR UPDATE`) cannot lock the absence of rows, so the limit check
+    (count, then insert) takes a transaction-scoped advisory lock on Postgres, released at commit or
+    rollback. SQLite needs nothing more: core's write lock serialises writers in the process, and
+    SQLite runs one replica.
+    """
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": REMEDIATION_START_LOCK})
+
+
 # ---------------------------------------------------------------- the store
 
 
@@ -377,6 +394,12 @@ class Store:
     def ping(self) -> bool:
         with self._read("ping") as session:
             return session.execute(text("SELECT 1")).scalar() == 1
+
+    @property
+    def single_writer(self) -> bool:
+        """True for SQLite: one process (the chart runs one replica) owns the store, so a job left
+        queued or running when that process started belongs to a process that is gone."""
+        return self.engine.dialect.name == "sqlite"
 
     # ------------------------------------------------------------ assessments
 
@@ -945,20 +968,15 @@ class Store:
         Jobs still queued or running with `updated_at` before `stale_before` are failed first as
         `interrupted` (a replica that died mid-job), so they never block the limits forever.
         Returns (the new job, the jobs just failed as interrupted).
+
+        Counting and inserting happen in one transaction that holds the start lock: core's write
+        lock in this process, plus a transaction-scoped advisory lock on Postgres, so two replicas
+        cannot both see room under a limit and both insert.
         """
         now = self._clock()
-        with self._write("remediation_sweep") as session:  # kept even when a limit refuses below
-            stale = session.scalars(
-                select(Remediation).where(
-                    Remediation.state.in_(ACTIVE_STATES), Remediation.updated_at < stale_before
-                )
-            ).all()
-            swept = []
-            for stale_row in stale:
-                stale_row.state, stale_row.error = "failed", "interrupted"
-                stale_row.completed_at, stale_row.updated_at = now, now
-                swept.append(remediation_document(stale_row))
+        swept = self.sweep_remediations(stale_before=stale_before)  # kept even when a limit refuses
         with self._write("remediation_start") as session:
+            lock_remediation_starts(session)
             active = session.scalars(
                 select(Remediation)
                 .where(Remediation.state.in_(ACTIVE_STATES))
@@ -988,15 +1006,39 @@ class Store:
             session.flush()
             return remediation_document(row), swept
 
+    def sweep_remediations(self, *, stale_before: str | None) -> list[dict[str, Any]]:
+        """Fail queued or running jobs as `interrupted` and return them.
+
+        With `stale_before`, only jobs not updated since then (past their deadline). With None,
+        every active job: only at start-up of a single-writer (SQLite) store, where no other
+        process can be running one.
+        """
+        now = self._clock()
+        with self._write("remediation_sweep") as session:
+            query = select(Remediation).where(Remediation.state.in_(ACTIVE_STATES))
+            if stale_before is not None:
+                query = query.where(Remediation.updated_at < stale_before)
+            swept = []
+            for row in session.scalars(query).all():
+                row.state, row.error = "failed", INTERRUPTED
+                row.completed_at, row.updated_at = now, now
+                swept.append(remediation_document(row))
+            return swept
+
     def update_remediation(self, remediation_id: str, **values: Any) -> dict[str, Any] | None:
-        """Set columns of a job (unknown columns raise TypeError); `updated_at` follows."""
+        """Set columns of a job that is still queued or running (unknown columns raise TypeError);
+        `updated_at` follows.
+
+        Returns None, changing nothing, when the job is missing or already finished: a job that a
+        sweep failed as `interrupted` never flips back to running or completed.
+        """
         allowed = set(Remediation.__table__.columns.keys()) - {"id", "finding_id", "created_at", "updated_at"}
         unknown = set(values) - allowed
         if unknown:
             raise TypeError(f"unknown remediation fields {sorted(unknown)}")
         with self._write("remediation_update") as session:
             row = session.get(Remediation, remediation_id)
-            if row is None:
+            if row is None or row.state not in ACTIVE_STATES:
                 return None
             for key, value in values.items():
                 setattr(row, key, value)

@@ -13,7 +13,7 @@ agent:
   hostNetwork: true               # failure-aware reporting (ADR-0004); documented trade-off
   tolerateControlPlane: true
   priorityClass: {create: true, name: kubepulse-agent-critical, value: 1000000}
-  resources: {cpu: 100m, memory: 128Mi}         # requests = limits
+  resources: {cpu: 100m, memory: 128Mi}         # requests = limits; every resources block also accepts cpuLimit (the CPU limit when it differs from the request)
   heartbeatSeconds: 10
   reportSeconds: 60
   facts: {intervalMinutes: 10, readKubeletConfig: true, readStaticPods: true}
@@ -86,14 +86,20 @@ intelligence:
   runtime:
     enabled: true
     autoDetect: true              # create RolloutMonitor when versions diverge
-    modes: [step, cohort, baseline]
+    modes: [step, cohort, baseline]   # step and cohort: not built yet (next slice); always-on evaluation uses baseline
     windowSeconds: 60
-    detectors:
-      - {name: rules}
-      - {name: holt-winters, params: {seasonal_periods: 1440}}
-      - {name: isolation-forest, params: {contamination: 0.01}}
-      - {name: toto, modelPath: /models/toto, device: cpu, enabled: false}
-      - {name: chronos, modelPath: /models/chronos, device: cpu, enabled: false}
+    detectors:                    # known names below; any other name, or an unknown param, stops start-up
+      - {name: rules}             # static thresholds (detector-plugin skill); takes no params
+      - name: holt-winters
+        params:
+          seasonal_periods: 1440      # windows per season: one day at windowSeconds 60
+          trend: false                # additive trend
+          min_history_minutes: 120    # observed history a series needs before it is scored; less = no score, never an alarm
+          history_hours: 72           # trailing history each fit uses; seasonality needs 2 full seasons of it
+          refit_minutes: 60           # refit interval; between fits the model follows new data with fixed parameters
+      - {name: isolation-forest, params: {contamination: 0.01}}         # not built yet: accepted, logged once, never run
+      - {name: toto, modelPath: /models/toto, device: cpu, enabled: false}       # not built yet; offline in E2 first
+      - {name: chronos, modelPath: /models/chronos, device: cpu, enabled: false} # not built yet; offline in E2 first
     thresholds: {investigate: 0.6, pause: 0.8}
     hysteresis: {raiseWindows: 2, clearWindows: 5}
 
@@ -161,7 +167,8 @@ The top-level key `platform` holds facts about the cluster that the chart cannot
 
 ```yaml
 platform:
-  nodeCidrs: []                   # node (host-network) address ranges; the kubepulse-vm NetworkPolicy admits the agents' remote write from them. [] = from any address
+  nodeCidrs: []                   # node (host-network) address ranges; the kubepulse-vm NetworkPolicy admits the agents' remote write from them. [] with agent.otelcol.enabled and agent.hostNetwork: the chart refuses to render unless metricsAuth.enabled
+  metricsAuth: {enabled: false}   # bundled VictoriaMetrics basic auth (-httpAuth.*) and admin auth keys, from the chart-generated Secret kubepulse-vm-auth (random, kept by lookup across upgrades). otelcol (basicauth extension) and core (--metrics-auth-dir) authenticate with it. Needs a core build with --metrics-auth-dir
   kubeletTls:                     # how otelcol's kubelet_stats receiver verifies the kubelet's serving certificate
     caFile: ""                    # "" = the cluster CA (ServiceAccount ca.crt); else a CA file on the node, mounted read-only (kind/kubeadm: /var/lib/kubelet/pki/kubelet.crt)
     endpointHost: hostIP          # hostIP | nodeName (a self-signed kubelet certificate names only the host name)
@@ -187,7 +194,21 @@ Process options that are not part of the configuration file. The chart sets them
 | `--kb DIR` | `/opt/kubepulse/kb` | The bundled KB |
 | `--token-file FILE` | `/etc/kubepulse/auth/token` | Dashboard token for `dashboard.auth.mode: token`. Core refuses to start in that mode without it |
 | `--llm-api-key-file FILE` | `/etc/kubepulse/llm/apiKey` | The provider API key, from the Secret named by `remediation.provider.apiKeySecret`. When that key is set, core refuses to start without the file (unless `remediation.mode` is `none`). Without the file, requests carry no `Authorization` header, which suits local endpoints. Core re-reads the file when it changes, sends the key only to `remediation.provider.baseUrl` (no redirects are followed), and never logs or returns it; `/api/v1/settings` shows only `apiKeySecret` |
+| `--metrics-auth-dir DIR` | unset | Directory with the files `username` and `password` for the metrics store (`collection.prometheusUrl`). When set, core sends `Authorization: Basic ...` on every PromQL request to that URL only, follows no redirects, re-reads the files when they change, and never logs or returns them. Core refuses to start when the flag is set and a file is missing. Unset = no credentials (the default; existing Prometheus setups behind their own proxy are out of scope). The chart passes it only with `platform.metricsAuth.enabled`, mounting the Secret `kubepulse-vm-auth` there. Needed in `PromqlClient` (`service/promql.py`, a `urllib` opener: add an `Authorization` header in `_get`) and `/readyz`'s metrics check |
 | `--namespace NS` | `$POD_NAMESPACE` | Core's namespace, for the leader Lease |
+
+## Runtime detectors (`intelligence.runtime.detectors`)
+
+`kubepulse.runtime.registry` builds the detectors from this list at start-up.
+- **Names:** `rules` and `holt-winters` run. `isolation-forest`, `toto` and `chronos` are accepted, logged once as not implemented yet, and never run or fail start-up. Entries with `enabled: false` are skipped silently. Any other name, a duplicate name, an unknown param, a param of the wrong type or out of range, or a `modelPath`/`device` on `rules` or `holt-winters`, stops start-up. Params of the detectors not built yet are not checked until they are built.
+- **`rules`:** no params. Its thresholds are fixed, documented in the detector-plugin skill, and double as E2's static-alert baseline.
+- **`holt-winters`** (statsmodels `ExponentialSmoothing`, baseline mode, one model per entity and feature for the features marked `baseline` in `features.yaml`):
+  - `seasonal_periods` (integer ≥ 2): additive seasonality, used only once a series has 2 full seasons of observed history. The value counts windows, so change it together with `windowSeconds`.
+  - `trend` (boolean): an additive trend term. Off by default.
+  - `min_history_minutes` (integer ≥ 1): below this much observed history a series has no model and no score.
+  - `history_hours` (integer ≥ 1): the trailing history each fit uses. Keep it at least 2 seasons long (48 hours at the defaults) so seasonality can start.
+  - `refit_minutes` (integer ≥ 1): how often the leader refits. Between fits, scoring updates each model's state with new data, without re-estimating its parameters.
+  - Model metadata (fit window, points, parameters, seed, statsmodels version) is written to `<--data-dir>/models/holt-winters/<global.clusterName or "default">/metadata.json`. The models themselves are refit from the metrics store at start-up.
 
 ## Rules
 

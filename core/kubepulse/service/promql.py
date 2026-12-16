@@ -98,12 +98,19 @@ class PromqlClient:
 
     # ------------------------------------------------------------ public calls
 
-    def query(self, expr: str, *, at: float | None = None, attempts: int | None = None) -> list[Sample]:
-        """An instant query. Only vector results are accepted."""
+    def query(
+        self,
+        expr: str,
+        *,
+        at: float | None = None,
+        attempts: int | None = None,
+        timeout: float | None = None,
+    ) -> list[Sample]:
+        """An instant query. Only vector results are accepted. `timeout` overrides the client's."""
         params = {"query": expr}
         if at is not None:
             params["time"] = f"{at:.3f}"
-        data = self._get("query", "/api/v1/query", params, attempts)
+        data = self._get("query", "/api/v1/query", params, attempts, timeout)
         if data.get("resultType") != "vector":
             raise PromqlError("bad_response", "the metrics store did not return a vector")
         samples: list[Sample] = []
@@ -120,7 +127,7 @@ class PromqlClient:
     def query_range(self, expr: str, start: float, end: float, step: float) -> list[Series]:
         """A range query. Only matrix results are accepted."""
         params = {"query": expr, "start": f"{start:.3f}", "end": f"{end:.3f}", "step": f"{step:g}"}
-        data = self._get("query_range", "/api/v1/query_range", params, None)
+        data = self._get("query_range", "/api/v1/query_range", params, None, None)
         if data.get("resultType") != "matrix":
             raise PromqlError("bad_response", "the metrics store did not return a matrix")
         series: list[Series] = []
@@ -138,24 +145,27 @@ class PromqlClient:
             series.append(Series(_labels(element), points))
         return series
 
-    def ping(self) -> bool:
-        """True when the store answers a trivial query. One attempt, for the readiness probe."""
+    def ping(self, *, timeout: float | None = None) -> bool:
+        """True when the store answers a trivial query. One attempt, bounded by `timeout` (the
+        client's own when None), for the readiness check."""
         try:
-            self.query("vector(1)", attempts=1)
+            self.query("vector(1)", attempts=1, timeout=timeout)
         except PromqlError:
             return False
         return True
 
     # ------------------------------------------------------------ transport
 
-    def _get(self, op: str, path: str, params: dict[str, str], attempts: int | None) -> dict[str, Any]:
+    def _get(
+        self, op: str, path: str, params: dict[str, str], attempts: int | None, timeout: float | None
+    ) -> dict[str, Any]:
         url = f"{self.base_url}{path}?{urllib.parse.urlencode(params)}"
         total = max(1, attempts if attempts is not None else self.retry.attempts)
         last: PromqlError | None = None
         for attempt in range(total):
             started = time.monotonic()
             try:
-                data = self._once(url)
+                data = self._once(url, self.timeout if timeout is None else timeout)
             except PromqlError as exc:
                 PROMQL_REQUEST_SECONDS.labels(op=op).observe(time.monotonic() - started)
                 PROMQL_REQUESTS.labels(op=op, result="error").inc()
@@ -170,10 +180,10 @@ class PromqlClient:
             return data
         raise last or PromqlError("unavailable", "the metrics store did not answer")  # pragma: no cover
 
-    def _once(self, url: str) -> dict[str, Any]:
+    def _once(self, url: str, timeout: float) -> dict[str, Any]:
         request = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")  # noqa: S310
         try:
-            with self._opener.open(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=timeout) as response:
                 body = response.read(MAX_BODY_BYTES + 1)
         except urllib.error.HTTPError as exc:
             exc.close()

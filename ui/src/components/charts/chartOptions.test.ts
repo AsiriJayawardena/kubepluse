@@ -80,8 +80,13 @@ describe('buildChartOptions', () => {
     expect(thresholds.every((t) => t.fillColor === 'context')).toBe(true);
   });
 
-  it('shows points when there are too few samples to draw a line', () => {
-    expect(buildChartOptions(input({ series: [{ name: 'DNS', points: series[0]!.points.slice(0, 2) }] })).points?.enabled).toBe(true);
+  it('has animations off', () => {
+    expect(buildChartOptions(input()).animations).toBe(false);
+  });
+
+  it('draws lines only, except for a lone sample that cannot make a line', () => {
+    expect(buildChartOptions(input({ series: [{ name: 'DNS', points: series[0]!.points.slice(0, 1) }] })).points?.enabled).toBe(true);
+    expect(buildChartOptions(input({ series: [{ name: 'DNS', points: series[0]!.points.slice(0, 2) }] })).points?.enabled).toBe(false);
     expect(buildChartOptions(input()).points?.enabled).toBe(false);
   });
 });

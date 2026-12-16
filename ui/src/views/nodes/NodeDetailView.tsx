@@ -54,10 +54,10 @@ const PROBE_LATENCY: readonly SeriesSpec[] = [{ feature: 'probe_latency_p95', na
 const NODE_CPU: readonly SeriesSpec[] = [{ feature: 'node_cpu', name: 'CPU' }];
 const NODE_MEMORY: readonly SeriesSpec[] = [{ feature: 'node_memory', name: 'Memory (working set)' }];
 
-/** Live series from the metrics store. One time window for the whole section. */
 const RATIO_DOMAIN = [0, 1] as const;
 
-// memo: the page clock (useNow) re-renders its parent every few seconds; the charts must not follow.
+/** Live series from the metrics store. One time window for the whole section. */
+// memo: the page clock (useNow) re-renders the parent every few seconds; the charts must not follow.
 const NodeMetrics = memo(function NodeMetrics({ node }: { node: string }) {
   const [window, setWindow] = useTimeWindow();
   const markers = useUpgradeMarkers(node, window);

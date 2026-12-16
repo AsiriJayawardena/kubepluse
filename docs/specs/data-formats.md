@@ -460,24 +460,37 @@ findings:                      # [] for negative fixtures
 
 ## 5. Runtime formats
 
-**FeatureFrame** (Arrow/Parquet, long format): `ts` (UTC), `entity_kind` (`node`, `workload` or `cluster`), `entity`, `feature`, `value`. A side table maps each entity to attributes: `kubelet_version`, `cohort`, `node_pool`, `zone`, `role`.
+**FeatureFrame** (pandas in core; Arrow/Parquet when exported, long format): `ts` (UTC timestamp), `entity_kind` (`node`, `workload` or `cluster`), `entity` (a node name, a workload key, or `cluster`), `feature`, `value` (float64). A side table maps each entity to attributes: `kubelet_version`, `cohort`, `node_pool`, `zone`, `role` (not built in v1).
+- One row per (ts, entity, feature). Timestamps are multiples of `intelligence.runtime.windowSeconds`: `features.py` runs one range query per (feature, entity kind) for every node at once, with `step = windowSeconds`, start and end aligned down to a multiple of the step, and at most 10,000 points per query (longer ranges are split).
+- Only observed values. A missing sample (no series, NaN, infinite) is no row, never an imputed value. A query that fails leaves its feature out of that frame, and the extractor records the error.
+- Provider-backed features (`agent_silent`, `drain_state`) come from core, not the metrics store. Core samples them at the end of each extraction that reaches the present, and keeps the samples for 2 hours, so a frame holds them only for windows core was running.
 
-**Feature catalogue (v1).** Each feature's PromQL lives in `core/kubepulse/runtime/features.yaml`:
+**Feature catalogue (v1).** Each feature's PromQL lives in `core/kubepulse/runtime/features.yaml`, which also lists the unavailable features with the reason:
 
-| Feature | Entity | Source |
-|---|---|---|
-| `node_ready` | node | kube-state-metrics |
-| `pod_restart_rate` | node, workload | kube-state-metrics |
-| `pending_pods` | cluster, node | kube-state-metrics |
-| `probe_cross_node_success` | node | canary via agent |
-| `probe_dns_success` | node | canary via agent |
-| `probe_large_payload_success` | node | canary via agent (MTU) |
-| `net_drops_rate`, `tcp_retrans_rate` | node | otelcol hostmetrics |
-| `logtpl_error_rate`, `logtpl_new_templates` | node, workload | agent |
-| `apiserver_p99_latency`, `etcd_p99_latency` | cluster | metrics store (when exposed) |
-| `cpu_saturation`, `memory_pressure`, `oom_kills_rate` | node | kubeletstats, kube-state-metrics |
-| `eviction_failures`, `webhook_failures`, `image_pull_failures` | cluster, node | core Events store |
-| `agent_silent` | node | heartbeat Lease age |
+| Feature | Entity | Source | v1 |
+|---|---|---|---|
+| `node_ready` | node | kube-state-metrics | yes |
+| `pod_restart_rate` | node, workload | kube-state-metrics | node only: workloads need the owner join (Pod → ReplicaSet → Deployment) from core's cache |
+| `pending_pods` | cluster, node | kube-state-metrics | yes |
+| `probe_cross_node_success` | node | canary via agent | yes (`probe="cross_node_pod"`) |
+| `probe_dns_success` | node | canary via agent | yes |
+| `probe_large_payload_success` | node | canary via agent (MTU) | yes |
+| `net_drops_rate`, `tcp_retrans_rate` | node | otelcol hostmetrics | no: the sidecar has no hostmetrics receiver (chart README, "No hostmetrics") |
+| `logtpl_error_rate`, `logtpl_new_templates` | node, workload | agent | no: the agent's log mining has not shipped |
+| `apiserver_p99_latency`, `etcd_p99_latency` | cluster | metrics store (when exposed) | no: the bundled stack scrapes neither |
+| `cpu_saturation`, `memory_pressure`, `oom_kills_rate` | node | kubeletstats, kube-state-metrics | `cpu_saturation` and `memory_pressure` yes; `oom_kills_rate` no: its kube-state-metrics series is not verified on the testbed |
+| `eviction_failures`, `webhook_failures`, `image_pull_failures` | cluster, node | core Events store | no: Events-store counts are not joined into frames yet |
+| `agent_silent` | node | heartbeat Lease age | yes, from core's heartbeat tracker (not PromQL) |
+
+v1 definitions:
+- `node_ready`: 1 while the Node's `Ready` condition is `True`, else 0.
+- `pod_restart_rate`: container restarts per minute on the node, from `rate()` over `max(2 × windowSeconds, 120)` seconds, joined to the node through `kube_pod_info`.
+- `pending_pods`: pods in phase `Pending` bound to the node; for `cluster`, every Pending pod, scheduled or not.
+- `probe_*_success`: the mean success ratio of the node's probes in the window (0 to 1).
+- `cpu_saturation`, `memory_pressure`: CPU cores used ÷ allocatable cores, and working-set bytes ÷ allocatable memory.
+- `agent_silent`: 1 while the node's agent Lease is older than 3 × `agent.heartbeatSeconds`, 0 while it reports; no row for a node without a Lease.
+
+**Drain masking inputs** (in the frame, never scored): `upgrade_window` (node; `max by (node) (kubepulse_upgrade_window)`, which includes cordons) and `drain_state` (node; 1 while core's cache sees the Node cordoned or its `NodeReport` `upgradeWindow` active). Before any detector sees a frame, the pod-churn features (`pod_restart_rate`, `pending_pods`) of a node are dropped while either input is 1 and for 120 s after. The cluster's `pending_pods` is dropped while any node is masked. Drains cause restarts and pending pods by design.
 
 **RolloutContext:**
 
@@ -491,10 +504,23 @@ findings:                      # [] for negative fixtures
 **Detection:**
 
 ```json
-{"id": "d_…", "ts": "…", "detector": "holt-winters", "mode": "baseline | cohort | step", "entity": "cluster",
+{"id": "d_…", "ts": "…", "detector": "holt-winters", "mode": "baseline | cohort | step",
+ "entity_kind": "node | workload | cluster", "entity": "cluster",
  "risk": 0.87, "contributing_signals": [{"feature": "probe_cross_node_success", "entity": "cluster", "delta": -0.92, "weight": 0.7}],
  "explanation": "…", "rollout_id": "r_…", "step_id": "s_1"}
 ```
+
+- **`id`:** `d_` plus 16 hex digits of a sha256 over detector, mode, entity kind, entity and `ts`. Re-scoring a window yields the same id, so the store keeps one detection per (detector, entity, window).
+- **`ts`:** the end of the scored window (the frame's latest timestamp), UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+- **`entity_kind`, `entity`:** the scored entity: a node name, a workload key, or `cluster`. Incidents (§9) use the pair as their entity.
+- **`contributing_signals`:** at most 3 signals, by risk (descending) then feature name. `delta` is in the feature's unit: observed minus expected for `holt-winters` (its one-step forecast), observed minus threshold for `rules`. `weight` is the signal's share of the entity's evidence: its own risk divided by the sum over every feature that crossed, so the listed weights add up to at most 1.
+- **`explanation`:** one sentence from a fixed template (no LLM), for example `Node worker-1 is unlike its own history: probe_cross_node_success fell to 0.6 (expected 0.99; -7.8σ and -7.6σ in the last two windows).`
+- **`rollout_id`, `step_id`:** `null` for always-on detections, which come from `runtime.evaluate(window, None)` with `rules` and baseline-mode detectors. Only step- and cohort-mode detections from a RolloutMonitor's evaluation carry them.
+- Only detections with `risk ≥ 0.3` are reported.
+
+**Risk mapping (v1 defaults).** E2 replaces these with a per-detector empirical-CDF calibration on control runs (experiment-run skill), so `investigate` and `pause` mean the same for every detector.
+- `rules`: a rule that fires gives `0.6 + 0.4 × d`. `d` (0 to 1) is how far past its threshold the value is, as a fraction of the distance from the threshold to the end of the feature's range. A value at the threshold gives `investigate` (0.6). A probe ratio of 0.25 gives 0.8, and binary rules (`node_ready == 0`, `agent_silent == 1`) give 1.0.
+- `holt-winters`: `z = (observed − one-step forecast) / max(σ, noise_floor)`. `σ` is 1.4826 × the median absolute deviation of the fit's residuals at observed points, and `noise_floor` is per feature, in `features.yaml`. The sustained score is `s = min(|z_t|, |z_t−1|)` when the last two windows deviate in the same direction, else 0. Risk is piecewise linear in `s` through (2, 0), (4, 0.6), (6, 0.8) and (10, 1.0). So `investigate` means a deviation of at least 4σ for two consecutive windows, and `pause` means at least 6σ. A one-window spike scores 0; the static rules cover those.
 
 **Recommendation:**
 

@@ -1,0 +1,110 @@
+"""Risk mapping, contributing signals, explanations and ids for Detections (data-formats §5).
+
+The mappings are the uncalibrated v1 defaults. E2 replaces them with a per-detector empirical-CDF
+calibration on control runs (experiment-run skill), so that `investigate` and `pause` mean the same
+for every detector.
+
+- `rule_risk`: a rule that fires gives 0.6 + 0.4 x d, d in [0, 1] = how far past the threshold the
+  value is, as a fraction of the distance from the threshold to the end of the feature's range.
+- `sigma_risk`: piecewise linear through (2, 0), (4, 0.6), (6, 0.8), (10, 1.0) in the sustained
+  deviation s (in sigmas): `investigate` (0.6) = 4 sigma for two windows, `pause` (0.8) = 6 sigma.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final
+
+import numpy as np
+
+from kubepulse.runtime.types import Detection, EntityKind, Mode, Signal
+
+MIN_REPORTED_RISK: Final = 0.3
+MAX_SIGNALS: Final = 3
+RULE_FLOOR: Final = 0.6
+SIGMA_ANCHORS: Final = ((2.0, 0.0), (4.0, 0.6), (6.0, 0.8), (10.0, 1.0))
+
+
+def rule_risk(past_fraction: float) -> float:
+    """Risk of a rule that fires, `past_fraction` of the way from its threshold to the range end."""
+    return round(RULE_FLOOR + (1.0 - RULE_FLOOR) * float(np.clip(past_fraction, 0.0, 1.0)), 4)
+
+
+def sigma_risk(sustained_sigmas: float) -> float:
+    """Risk of a sustained standardised deviation (piecewise linear through SIGMA_ANCHORS)."""
+    xs = [x for x, _ in SIGMA_ANCHORS]
+    ys = [y for _, y in SIGMA_ANCHORS]
+    return round(float(np.interp(abs(sustained_sigmas), xs, ys)), 4)
+
+
+def detection_id(detector: str, mode: str, entity_kind: str, entity: str, ts: str) -> str:
+    digest = hashlib.sha256("\x00".join((detector, mode, entity_kind, entity, ts)).encode()).hexdigest()
+    return f"d_{digest[:16]}"
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """One feature's contribution to an entity's detection; `phrase` goes into the explanation."""
+
+    feature: str
+    risk: float
+    delta: float
+    phrase: str
+
+
+def _subject(entity_kind: EntityKind, entity: str) -> str:
+    if entity_kind == "cluster":
+        return "The cluster"
+    return f"{entity_kind.capitalize()} {entity}"
+
+
+def build_detection(
+    *,
+    detector: str,
+    mode: Mode,
+    entity_kind: EntityKind,
+    entity: str,
+    ts: str,
+    evidence: Sequence[Evidence],
+    lead: str,
+    rollout_id: str | None = None,
+    step_id: str | None = None,
+) -> Detection | None:
+    """One Detection for an entity from its features' evidence; None when nothing crossed.
+
+    Risk = the largest feature risk. Signals: the top 3 by risk then feature name; weight = the
+    feature's risk over the sum of every crossing feature's risk.
+    """
+    crossing = [e for e in evidence if e.risk > 0]
+    if not crossing:
+        return None
+    ranked = sorted(crossing, key=lambda e: (-e.risk, e.feature))
+    total = sum(e.risk for e in ranked)
+    top = ranked[:MAX_SIGNALS]
+    signals = tuple(
+        Signal(feature=e.feature, entity=entity, delta=round(e.delta, 6), weight=round(e.risk / total, 3))
+        for e in top
+    )
+    more = len(ranked) - len(top)
+    explanation = f"{_subject(entity_kind, entity)} {lead}: " + "; ".join(e.phrase for e in top)
+    explanation += f" (and {more} more)." if more else "."
+    return Detection(
+        id=detection_id(detector, mode, entity_kind, entity, ts),
+        ts=ts,
+        detector=detector,
+        mode=mode,
+        entity_kind=entity_kind,
+        entity=entity,
+        risk=ranked[0].risk,
+        contributing_signals=signals,
+        explanation=explanation,
+        rollout_id=rollout_id,
+        step_id=step_id,
+    )
+
+
+def fmt(value: float) -> str:
+    """A short number for explanations: 3 significant digits, no exponent for everyday values."""
+    return f"{value:.3g}"

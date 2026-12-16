@@ -129,16 +129,19 @@ http://kubepulse-vm.{{ include "kubepulse.systemNamespace" . }}.svc:8428
 {{/*
 kube-state-metrics resources, by API group. One list feeds both the --resources flag and the
 ClusterRole, so the two cannot drift. Never secrets or configmaps (security-privacy skill);
-hack/chart_checks.py ksm enforces it.
+hack/chart_checks.py ksm enforces it. Only what the series catalogue (docs/specs/api.md) and the
+detector features use: kube_pod_info and kube_pod_container_status_restarts_total (pods), plus
+nodes and the workload controllers for restart attribution. Add a resource here only with the
+series that needs it.
 */}}
 {{- define "kubepulse.ksmResources" -}}
-"": [namespaces, nodes, persistentvolumeclaims, persistentvolumes, pods, resourcequotas, services]
-apps: [daemonsets, deployments, replicasets, statefulsets]
-autoscaling: [horizontalpodautoscalers]
-batch: [cronjobs, jobs]
-discovery.k8s.io: [endpointslices]
-policy: [poddisruptionbudgets]
-storage.k8s.io: [volumeattachments]
+"": [nodes, pods]
+apps: [daemonsets, deployments, statefulsets]
+{{- end -}}
+
+{{/* Bundled VictoriaMetrics basic auth (platform.metricsAuth.enabled; chart README, Metrics stack). */}}
+{{- define "kubepulse.metricsAuth" -}}
+{{- if and (include "kubepulse.bundled" .) .Values.platform.metricsAuth.enabled -}}true{{- end -}}
 {{- end -}}
 
 {{/*
@@ -183,6 +186,9 @@ matches on the text after "kubepulse:"; keep the messages stable.
 {{- $managed := list (include "kubepulse.systemNamespace" .) (include "kubepulse.agentNamespace" .) -}}
 {{- if has .Release.Namespace $managed -}}
 {{- fail (printf "kubepulse: release namespace %q is managed by the chart. The chart creates and owns kubepulse-system and kubepulse-agent with Pod Security labels; keep the Helm release record in another namespace (for example --namespace default) and do not use --create-namespace for them. See the chart README, section Namespaces." .Release.Namespace) -}}
+{{- end -}}
+{{- if and (include "kubepulse.bundled" .) (include "kubepulse.otelcolEnabled" .) $v.agent.hostNetwork (not $v.platform.nodeCidrs) (not $v.platform.metricsAuth.enabled) -}}
+{{- fail "kubepulse: the bundled VictoriaMetrics would accept remote write, queries and admin calls from any pod (agent.otelcol.enabled with agent.hostNetwork and no platform.nodeCidrs). Set platform.nodeCidrs to the node address ranges, or platform.metricsAuth.enabled=true (basic auth; needs a core build with --metrics-auth-dir, docs/specs/config.md)." -}}
 {{- end -}}
 {{- if and $v.dashboard.ingress.enabled (eq $v.dashboard.auth.mode "none") -}}
 {{- fail "kubepulse: dashboard.ingress.enabled=true requires dashboard.auth.mode token or oidc. Auth mode none is read-only and meant for kubectl port-forward only." -}}

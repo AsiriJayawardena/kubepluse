@@ -121,7 +121,12 @@ helm_install() { # extra helm args...
 # Create the dashboard token Secret unless it exists. The token exists only inside the pipe from
 # Python to kubectl (header of this file); kubectl prints the object name, which is discarded.
 create_token_secret() {
-  local err="${TMPDIR:-/tmp}/kubepulse-install-token.$$"
+  # A private, unpredictable file (mode 600 from umask 077) that holds only kubectl's error text, never
+  # the token; removed on every exit path.
+  local err
+  err="$(umask 077 && mktemp "${TMPDIR:-/tmp}/kubepulse-install-token.XXXXXX")" || die "could not create a temporary file"
+  # shellcheck disable=SC2064
+  trap "rm -f '$err'" EXIT
   if kp_py -c '
 import json, secrets, sys
 json.dump({

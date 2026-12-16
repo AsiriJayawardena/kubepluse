@@ -10,12 +10,15 @@ Bundled metrics store (collection.mode: bundled; ADR-0004): VictoriaMetrics sing
   (rendered into its config as collection.prometheusUrl); agents remote-write to /api/v1/write.
 - Scrapes kube-state-metrics and core's metrics port through -promscrape.config (static targets,
   so VictoriaMetrics needs no Kubernetes API access and gets no token).
+- platform.metricsAuth.enabled: HTTP basic auth and admin auth keys from the Secret kubepulse-vm-auth
+  (vm-auth-secret.yaml). Without it, port 8428 is protected only by the NetworkPolicy.
 - Restricted Pod Security: UID 65532, read-only root filesystem (the -scratch image has no shell;
   writes go to the PVC and /tmp), no capabilities, seccomp RuntimeDefault.
 */ -}}
 {{- if include "kubepulse.bundled" . }}
 {{- $vm := .Values.collection.bundled.victoriametrics -}}
 {{- $ns := include "kubepulse.systemNamespace" . -}}
+{{- $auth := include "kubepulse.metricsAuth" . -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -91,20 +94,65 @@ spec:
             - -retentionPeriod={{ $vm.retention }}
             - -httpListenAddr=:8428
             - -promscrape.config=/etc/vm/scrape.yaml
+            {{- if $auth }}
+            # Basic auth on every endpoint, plus auth keys on the admin endpoints. VictoriaMetrics
+            # expands %{ENV} itself, so the values stay out of the arguments (vm-auth-secret.yaml).
+            - -httpAuth.username=%{VM_HTTP_USERNAME}
+            - -httpAuth.password=%{VM_HTTP_PASSWORD}
+            - -deleteAuthKey=%{VM_ADMIN_KEY}
+            - -snapshotAuthKey=%{VM_ADMIN_KEY}
+            - -forceMergeAuthKey=%{VM_ADMIN_KEY}
+            - -forceFlushAuthKey=%{VM_ADMIN_KEY}
+            - -search.resetCacheAuthKey=%{VM_ADMIN_KEY}
+            - -reloadAuthKey=%{VM_ADMIN_KEY}
+            - -configAuthKey=%{VM_ADMIN_KEY}
+            - -flagsAuthKey=%{VM_ADMIN_KEY}
+            - -pprofAuthKey=%{VM_ADMIN_KEY}
+            - -metricsAuthKey=%{VM_ADMIN_KEY}
+            {{- end }}
+          {{- if $auth }}
+          env:
+            - name: VM_HTTP_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: kubepulse-vm-auth
+                  key: username
+            - name: VM_HTTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kubepulse-vm-auth
+                  key: password
+            - name: VM_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: kubepulse-vm-auth
+                  key: adminKey
+          {{- end }}
           ports:
             - name: http
               containerPort: 8428
               protocol: TCP
+          # With basic auth on, probe the TCP port: kubelet httpGet would need the credentials.
           readinessProbe:
+            {{- if $auth }}
+            tcpSocket:
+              port: http
+            {{- else }}
             httpGet:
               path: /health
               port: http
+            {{- end }}
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
+            {{- if $auth }}
+            tcpSocket:
+              port: http
+            {{- else }}
             httpGet:
               path: /health
               port: http
+            {{- end }}
             initialDelaySeconds: 30
             periodSeconds: 15
             timeoutSeconds: 5
@@ -114,7 +162,7 @@ spec:
               cpu: {{ $vm.resources.cpu | quote }}
               memory: {{ $vm.resources.memory | quote }}
             limits:
-              cpu: {{ $vm.resources.cpu | quote }}
+              cpu: {{ $vm.resources.cpuLimit | default $vm.resources.cpu | quote }}
               memory: {{ $vm.resources.memory | quote }}
           securityContext:
             allowPrivilegeEscalation: false

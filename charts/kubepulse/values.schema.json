@@ -44,8 +44,15 @@
         "nodeCidrs": {
           "type": "array",
           "uniqueItems": true,
-          "description": "Node (host-network) address ranges; [] = the VictoriaMetrics NetworkPolicy admits remote write from any address.",
+          "description": "Node (host-network) address ranges for the VictoriaMetrics NetworkPolicy. [] with agent.otelcol.enabled and agent.hostNetwork needs metricsAuth.enabled (the chart refuses to render otherwise).",
           "items": {"type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$|^[0-9A-Fa-f:]+/[0-9]{1,3}$"}
+        },
+        "metricsAuth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean", "description": "Basic auth and admin auth keys on the bundled VictoriaMetrics, from the generated Secret kubepulse-vm-auth. Needs a core build with --metrics-auth-dir."}
+          }
         },
         "kubeletTls": {
           "type": "object",
@@ -503,7 +510,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["cpu", "memory"],
-      "description": "Requests = limits, except the CPU limit when cpuLimit is set (only templates that support it read cpuLimit; today the canary).",
+      "description": "Requests = limits, except the CPU limit when cpuLimit is set (every template that renders resources honours it).",
       "properties": {
         "cpu": {"$ref": "#/definitions/quantity"},
         "memory": {"$ref": "#/definitions/quantity"},

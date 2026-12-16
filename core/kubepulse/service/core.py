@@ -56,7 +56,7 @@ from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, server
 from kubepulse.service.leader import PERSISTENT_ERRORS, LeaderElector, LeaseClient
 from kubepulse.service.metrics import AGENTS
 from kubepulse.service.promql import PromqlClient
-from kubepulse.service.series import AVAILABILITY_INTERVAL, SeriesService
+from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
 from kubepulse.snapshot.formats import utc_now
@@ -224,9 +224,15 @@ class CoreService:
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
+        try:
+            # Jobs a crashed process left queued or running would keep "Suggest a fix" busy.
+            await self.remediations.sweep(at_startup=True)
+        except Exception as exc:  # noqa: BLE001 - the retention job and the next POST sweep again
+            log.warning("remediation start-up sweep failed (%s)", exc.__class__.__name__)
         self._spawn(self._discovery_loop(), "discovery")
         if self.series.configured:
             self._spawn(self._availability_loop(), "feature-availability")
+            self._spawn(self._metrics_ping_loop(), "metrics-store-ping")
         if self.heartbeat_informer is not None:
             self.heartbeat_informer.start()
             self._spawn(self._heartbeat_loop(), "heartbeats")
@@ -369,6 +375,22 @@ class CoreService:
             if await self._sleep(AVAILABILITY_INTERVAL):
                 return
 
+    async def _metrics_ping_loop(self) -> None:
+        """Ping the metrics store in the background; `/readyz` only reads the last result.
+
+        One ping at a time (this loop is the only caller), each bounded by `PING_TIMEOUT`, so a
+        hanging store can neither block a probe nor pile up requests.
+        """
+        while not self._stop.is_set():
+            try:
+                await asyncio.to_thread(self.series.ping)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
+                log.warning("metrics-store ping failed (%s)", exc.__class__.__name__)
+            if await self._sleep(PING_INTERVAL):
+                return
+
     async def _snapshot_loop(self) -> None:
         interval = self.settings.core.snapshots.interval_minutes * 60.0
         if interval <= 0:
@@ -390,6 +412,10 @@ class CoreService:
 
     async def run_retention(self) -> None:
         """One pass of the daily retention job (security-privacy skill, "Retention")."""
+        try:
+            await self.remediations.sweep()  # jobs past their deadline whose replica is gone
+        except Exception:
+            log.exception("remediation sweep failed")
         if self.settings.audit.enabled:
             try:
                 removed = await asyncio.to_thread(self.store.prune_audit, self.settings.audit.retention_days)
@@ -440,22 +466,21 @@ class CoreService:
         return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)
 
     async def _metrics_store_check(self) -> dict[str, Any]:
-        """`checks.metrics_store` (api.md): a live query decides `ok`; it never gates readiness."""
+        """`checks.metrics_store` (api.md): the background ping's last result; it never gates
+        readiness and never waits on the store."""
         if not self.series.configured:
             return {"ok": True, "checked": False, "configured": False}
-        try:
-            ok = await asyncio.wait_for(asyncio.to_thread(self.series.ping), timeout=5.0)
-        except Exception:  # noqa: BLE001 - any failure to reach the store means not ok
-            ok = False
+        ping = self.series.last_ping()
         availability = self.series.availability
         return {
-            "ok": ok,
+            "ok": ping.fresh_ok(),
             "checked": True,
             "configured": True,
             "missing": availability.missing(),
             "checked_at": availability.checked_at.strftime("%Y-%m-%dT%H:%M:%SZ")
             if availability.checked_at
             else None,
+            "pinged_at": ping.at.strftime("%Y-%m-%dT%H:%M:%SZ") if ping.at else None,
         }
 
     def loop_health(self) -> dict[str, Any]:

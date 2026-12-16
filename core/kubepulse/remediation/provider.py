@@ -6,13 +6,19 @@ the validation chain does that.
 
 Every HTTP request a provider sends is one `Attempt`. The job writes one ProviderCall audit record
 per attempt (data-formats §6), so retries and the structured-output fallback are all audited.
+
+A provider hands each attempt to `on_attempt` as soon as it is recorded, and awaits it before
+sending the next request, raising or returning. The job writes the audit record there, so an
+attempt is stored even when the call is cancelled later (a stop during a 429 backoff) or the
+answer breaks validation. A request cancelled before the provider answered is an attempt too
+(`cancelled`): the prompt may already have left the cluster.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, TypedDict
 
@@ -47,12 +53,16 @@ class Attempt:
 
     ts: str
     latency_ms: int
-    outcome: str  # ok | http_<status> | timeout | transport_error | malformed | no_recording
+    outcome: str  # ok | http_<status> | timeout | transport_error | malformed | no_recording | cancelled
     structured_output: bool
     response: str | None = None  # the model's message content, only when outcome is ok
     error: str | None = None  # short; never a response body, prompt or credential
     tokens_in: int | None = None
     tokens_out: int | None = None
+    model: str | None = None  # the model the server named, when it answered
+
+
+AttemptSink = Callable[[Attempt], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -77,7 +87,10 @@ class ProviderError(Exception):
 
 
 class LLMProvider(Protocol):
-    """`name` is the provider type (`openai-compatible`, `replay`); `model` the model id sent."""
+    """`name` is the provider type (`openai-compatible`, `replay`); `model` the model id sent.
+
+    `on_attempt`, when given, is awaited with every attempt as soon as it is recorded (see above).
+    """
 
     name: str
     model: str
@@ -90,4 +103,5 @@ class LLMProvider(Protocol):
         temperature: float,
         max_tokens: int,
         seed: int | None,
+        on_attempt: AttemptSink | None = None,
     ) -> ProviderResult: ...

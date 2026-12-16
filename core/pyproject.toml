@@ -27,6 +27,16 @@ license = "Apache-2.0"
 #   (FastAPI's TestClient), so moving it here adds no new package to the lock.
 # - certifi (already locked through httpx) is the CA bundle the provider verifies TLS with; core imports
 #   it to build the TLS context once per process instead of once per request.
+#
+# Runtime detectors (RQ2; Phase 2 slice 3, detector-plugin skill):
+# - numpy holds every per-series array the detectors score (residuals, z-scores, the Holt-Winters
+#   state); pandas and statsmodels need it anyway, pinned here because core imports it directly.
+# - pandas is the FeatureFrame (data-formats §5: a long-format table of ts, entity_kind, entity,
+#   feature, value) that features.py builds and every detector reads; E2 exports it as Parquet.
+# - statsmodels provides ExponentialSmoothing, the Holt-Winters fit (parameters and initial states)
+#   of the `holt-winters` detector (the user chose it over a hand-written fit). It brings scipy,
+#   patsy and formulaic (with narwhals, interface-meta and wrapt) into the lock; core imports none
+#   of them directly.
 dependencies = [
     "alembic==1.20.1",
     "certifi==2026.11.20",
@@ -34,10 +44,13 @@ dependencies = [
     "httpx==0.29.0",
     "jsonschema==4.26.0",
     "kubernetes==37.0.3",
+    "numpy==2.5.5",
+    "pandas==3.1.2",
     "prometheus-client==0.26.0",
     "pydantic==2.14.4",
     "PyYAML==6.0.4",
     "SQLAlchemy==2.1.10",
+    "statsmodels==0.15.0",
     "uvicorn==0.56.0",
 ]
 
@@ -46,8 +59,10 @@ kubepulse = "kubepulse.cli:main"
 
 [dependency-groups]
 # httpx (a runtime dependency above) also backs FastAPI's TestClient in the API tests.
+# pandas-stubs types pandas for mypy (pandas ships no py.typed marker); its version tracks pandas.
 dev = [
     "mypy==2.4.1",
+    "pandas-stubs==3.1.2.261202",
     "pytest==9.2.0",
     "ruff==0.17.7",
     "types-jsonschema==4.26.0.20261006",
@@ -112,3 +127,8 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 files = ["kubepulse"]
+
+# statsmodels ships no type information; the holt-winters detector wraps its one call site.
+[[tool.mypy.overrides]]
+module = ["statsmodels", "statsmodels.*"]
+ignore_missing_imports = true

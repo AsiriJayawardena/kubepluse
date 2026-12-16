@@ -1,8 +1,11 @@
 """The evidence step (ADR-0005 §3.2; data-formats §6): a patch may only use names the pack showed.
 
-Every label key, field name, object name and namespace in the re-hydrated patch must appear, as a
-whole token, in the text of an item that was sent to the model. Otherwise the step fails with
-`ungrounded_token`. Citations must name items of the pack (`unknown_citation`).
+Every label key, field name, object name and namespace in the re-hydrated patch, and the target's
+kind and API group, must appear, as a whole token, in the text of an item that was sent to the
+model. Otherwise the step fails with `ungrounded_token`. The kind and group close a retargeting
+gap: without them, a patch could aim at another kind that happens to share a grounded name (a
+`Namespace kube-system` next to a ConfigMap in `kube-system`). The core group (`v1`) has no group
+token. Citations must name items of the pack (`unknown_citation`).
 
 Values are not checked: a fix sets new values by nature. Placeholders the redactor does not know
 (a model inventing `HOST_9`) stay in the patch and fail here.
@@ -16,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from kubepulse.graph.selectors import SelectorError, parse_calico_selector, parse_label_selector
+from kubepulse.snapshot.formats import api_group
 
 LABEL_MAP_KEYS: Final = frozenset({"labels", "matchLabels", "nodeSelector", "annotations"})
 KEYED_LISTS: Final = frozenset({"matchExpressions", "tolerations", "taints", "matchFields"})
@@ -29,7 +33,7 @@ _SELECTOR_KEY = re.compile(
 
 @dataclass(frozen=True)
 class Token:
-    category: str  # label key | field | object name | namespace
+    category: str  # label key | field | object name | namespace | kind | api group
     value: str
     where: str  # a JSON pointer into the patch, for the report
 
@@ -89,6 +93,8 @@ def patch_tokens(patch: Mapping[str, Any]) -> list[Token]:
     """The names a re-hydrated patch uses (target, paths, keys, selector label keys)."""
     walker = _Walker()
     target = patch.get("target") or {}
+    walker.add("kind", str(target.get("kind") or ""), "/target/kind")
+    walker.add("api group", api_group(str(target.get("apiVersion") or "")), "/target/apiVersion")
     walker.add("object name", str(target.get("name") or ""), "/target/name")
     if target.get("namespace"):
         walker.add("namespace", str(target["namespace"]), "/target/namespace")
@@ -125,8 +131,11 @@ def patch_tokens(patch: Mapping[str, Any]) -> list[Token]:
 
 def _pattern(token: Token) -> re.Pattern[str]:
     escaped = re.escape(token.value)
-    if token.category == "field":
+    if token.category in ("field", "kind"):
         return re.compile(rf"(?<![A-Za-z0-9_$-]){escaped}(?![A-Za-z0-9_-])")
+    if token.category == "api group":
+        # As items show it: the group part of an apiVersion (`crd.projectcalico.org/v1`).
+        return re.compile(rf"(?<![A-Za-z0-9_./-]){escaped}(?![A-Za-z0-9_-]|\.[A-Za-z0-9])")
     return re.compile(rf"(?<![A-Za-z0-9_./-]){escaped}(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
 
 

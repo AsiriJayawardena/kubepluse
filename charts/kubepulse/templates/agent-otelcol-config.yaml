@@ -41,6 +41,12 @@ metadata:
 data:
   config.yaml: |
     extensions:
+      {{- if include "kubepulse.metricsAuth" . }}
+      basicauth/vm:
+        client_auth:
+          username: ${env:VM_HTTP_USERNAME}
+          password: ${env:VM_HTTP_PASSWORD}
+      {{- end }}
       health_check:
         endpoint: {{ ternary "127.0.0.1:13133" "0.0.0.0:13133" $hostNet | quote }}
 
@@ -95,6 +101,10 @@ data:
       prometheus_remote_write:
         http:
           endpoint: {{ $rw | quote }}
+          {{- if include "kubepulse.metricsAuth" . }}
+          auth:
+            authenticator: basicauth/vm
+          {{- end }}
         timeout: 10s
         translation_strategy: UnderscoreEscapingWithoutSuffixes
         resource_constant_labels:
@@ -123,7 +133,7 @@ data:
       {{- end }}
 
     service:
-      extensions: [health_check]
+      extensions: [{{ if include "kubepulse.metricsAuth" . }}basicauth/vm, {{ end }}health_check]
       telemetry:
         logs:
           level: info

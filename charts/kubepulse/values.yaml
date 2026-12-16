@@ -57,8 +57,16 @@ hostPaths:
 # Chart-only: facts about the cluster that the chart cannot discover. Not passed to core.
 platform:
   # Address ranges of the nodes (their host network). The kubepulse-vm NetworkPolicy admits the
-  # host-network agents' remote write from these. [] = from any address (chart README).
+  # host-network agents' remote write from these. With [], agent.otelcol.enabled and
+  # agent.hostNetwork the chart refuses to render unless metricsAuth.enabled is set (the policy
+  # would admit any address; chart README, Metrics stack).
   nodeCidrs: []
+  # Basic auth on the bundled VictoriaMetrics (collection.mode bundled): -httpAuth.username and
+  # -httpAuth.password, plus auth keys on the admin endpoints, from the chart-generated Secret
+  # kubepulse-vm-auth (random, kept across helm upgrade). otelcol and core authenticate with it.
+  # Needs a core build with --metrics-auth-dir (docs/specs/config.md, Runtime options).
+  metricsAuth:
+    enabled: false
   # How otelcol's kubelet_stats receiver checks the kubelet's serving certificate.
   kubeletTls:
     # "" = the cluster CA (the ServiceAccount's ca.crt), for kubelets whose serving certificates
@@ -245,11 +253,21 @@ intelligence:
     autoDetect: true
     modes: [step, cohort, baseline]
     windowSeconds: 60
+    # Names: rules, holt-winters; isolation-forest, toto and chronos are not built yet (accepted,
+    # logged once, never run). Core refuses other names and unknown params (docs/specs/config.md,
+    # Runtime detectors).
     detectors:
       - name: rules
       - name: holt-winters
         params:
+          # Windows per season (one day at windowSeconds 60); used once 2 seasons of history exist.
           seasonal_periods: 1440
+          trend: false
+          # Observed history a series needs before it is scored (less = no score, never an alarm).
+          min_history_minutes: 120
+          # Trailing history per fit; keep it at least 2 seasons long.
+          history_hours: 72
+          refit_minutes: 60
       - name: isolation-forest
         params:
           contamination: 0.01

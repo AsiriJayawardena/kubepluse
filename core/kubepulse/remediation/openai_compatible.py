@@ -12,9 +12,14 @@
 - **Retries:** only 429 and 5xx, at most `max_retries` times, after `Retry-After` (seconds) or an
   exponential backoff, capped. Timeouts, transport errors, 401/403 and other 4xx are not retried.
 - **Credentials:** `Authorization: Bearer <key>` only when the key file holds a key. Redirects are
-  not followed, so the key goes to `baseUrl` and nowhere else. Errors never carry the key, the
-  prompt or a response body.
+  not followed, so the key goes to `baseUrl` and nowhere else. Environment settings are not used
+  either (`trust_env=False`): no `HTTP(S)_PROXY`, no `.netrc` credentials, no `SSL_CERT_FILE`, so
+  neither a proxy nor a netrc entry injected into the pod's environment can see or change what is
+  sent. Errors never carry the key, the prompt or a response body.
 - **Usage:** `usage.prompt_tokens` and `usage.completion_tokens` when the server returns them.
+- **Audit:** every attempt goes to `on_attempt` as soon as it is recorded, before the next request,
+  the backoff sleep, a raise or the return. A request cancelled before the server answered is
+  recorded as `cancelled`.
 """
 
 from __future__ import annotations
@@ -31,7 +36,14 @@ import certifi
 import httpx
 
 from kubepulse import __version__
-from kubepulse.remediation.provider import Attempt, JsonSchema, Message, ProviderError, ProviderResult
+from kubepulse.remediation.provider import (
+    Attempt,
+    AttemptSink,
+    JsonSchema,
+    Message,
+    ProviderError,
+    ProviderResult,
+)
 from kubepulse.snapshot.formats import utc_now
 
 NAME: Final = "openai-compatible"
@@ -115,7 +127,7 @@ class OpenAICompatibleProvider:
         backoff_seconds: float = 1.0,
         max_backoff_seconds: float = 30.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        trust_env: bool = True,
+        trust_env: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -195,11 +207,17 @@ class OpenAICompatibleProvider:
         temperature: float,
         max_tokens: int,
         seed: int | None,
+        on_attempt: AttemptSink | None = None,
     ) -> ProviderResult:
         attempts: list[Attempt] = []
         structured = self.structured_output is not False
         retries = 0
         timeout = httpx.Timeout(self.timeout_seconds)
+
+        async def emit(record: Attempt) -> None:
+            if on_attempt is not None:
+                await on_attempt(record)
+
         async with httpx.AsyncClient(
             timeout=timeout, follow_redirects=False, trust_env=self._trust_env, verify=_tls_context()
         ) as client:
@@ -216,15 +234,19 @@ class OpenAICompatibleProvider:
                 try:
                     status, raw, retry_after = await self._post(client, body)
                 except (TimeoutError, httpx.TimeoutException):
-                    attempt("timeout", error=f"no answer within {self.timeout_seconds:g}s")
+                    await emit(attempt("timeout", error=f"no answer within {self.timeout_seconds:g}s"))
                     raise ProviderError(
                         "timeout", f"the provider did not answer within {self.timeout_seconds:g}s", attempts
                     ) from None
                 except httpx.HTTPError as exc:
-                    attempt("transport_error", error=exc.__class__.__name__)
+                    await emit(attempt("transport_error", error=exc.__class__.__name__))
                     raise ProviderError(
                         "transport", f"cannot reach the provider ({exc.__class__.__name__})", attempts
                     ) from None
+                except asyncio.CancelledError:
+                    # The request may have reached the provider: audit it, then keep cancelling.
+                    await emit(attempt("cancelled", error="cancelled before the provider answered"))
+                    raise
 
                 if 200 <= status < 300:
                     try:
@@ -232,13 +254,21 @@ class OpenAICompatibleProvider:
                             raise ValueError("empty or oversized body")
                         content, model, tokens_in, tokens_out = _content(json.loads(raw))
                     except (ValueError, UnicodeDecodeError):
-                        attempt("malformed", error="the response is not a chat-completions document")
+                        await emit(attempt("malformed", error="the response is not a chat-completions document"))
                         raise ProviderError(
                             "malformed",
                             "the provider's response is not a chat-completions document",
                             attempts,
                         ) from None
-                    attempt("ok", response=content, tokens_in=tokens_in, tokens_out=tokens_out)
+                    await emit(
+                        attempt(
+                            "ok",
+                            response=content,
+                            tokens_in=tokens_in,
+                            tokens_out=tokens_out,
+                            model=model or self.model,
+                        )
+                    )
                     if structured:
                         self.structured_output = True
                     return ProviderResult(
@@ -250,7 +280,7 @@ class OpenAICompatibleProvider:
                         tokens_out=tokens_out,
                     )
 
-                attempt(f"http_{status}", error=f"HTTP {status}")
+                await emit(attempt(f"http_{status}", error=f"HTTP {status}"))
                 if status in (401, 403):
                     raise ProviderError(
                         "auth",

@@ -10,7 +10,10 @@ never touches the cluster. Order and budget follow data-formats §6:
   objects whose selectors use the entry's label key;
 - R1..n: not built yet (release-note BM25 index); `metadata.r_items` says so.
 
-Every item is redacted with the job's `Redactor` before its size is counted. F1 and K1 always go in
+Objects and F1 first lose credential-bearing values by position (`scrub_credentials`: flag values in
+`command`/`args`, credential-named `{name, value}` entries such as probe headers), whatever the
+redaction settings. Every item is then redacted with the job's `Redactor` before its size is
+counted. F1 and K1 always go in
 (truncated only when they alone exceed the budget); a G item that does not fit is named in
 `metadata.dropped`. The ungrounded baseline (E3) has F1 and the finding's object only.
 """
@@ -29,7 +32,7 @@ from kubepulse.graph.graph import ContextGraph
 from kubepulse.graph.paths import get_path
 from kubepulse.graph.selectors import SelectorError, label_selector_from_dict, label_selector_from_map
 from kubepulse.kb.model import KBEntry
-from kubepulse.redaction import Redactor
+from kubepulse.redaction import Redactor, scrub_credentials
 from kubepulse.snapshot.formats import api_group
 from kubepulse.snapshot.model import Snapshot
 
@@ -104,7 +107,9 @@ def _dump(value: Any) -> str:
 
 
 def clean_object(obj: Mapping[str, Any]) -> dict[str, Any]:
-    """The object as a G item shows it: no status, no bookkeeping metadata, no last-applied copy."""
+    """The object as a G item shows it: no status, no bookkeeping metadata, no last-applied copy,
+    and no credential-bearing values (flag values in `command`/`args`, `{name, value}` entries such
+    as probe headers whose name names a credential: `scrub_credentials`, data-formats §6)."""
     out = copy.deepcopy(dict(obj))
     out.pop("status", None)
     metadata = out.get("metadata")
@@ -116,7 +121,8 @@ def clean_object(obj: Mapping[str, Any]) -> dict[str, Any]:
             annotations.pop(LAST_APPLIED, None)
             if not annotations:
                 metadata.pop("annotations", None)
-    return out
+    scrubbed: dict[str, Any] = scrub_credentials(out)
+    return scrubbed
 
 
 # F1 is what the analyzer observed (llm-remediation skill: KB id, object, field, evidence, severity)
@@ -136,7 +142,11 @@ F1_KEYS: Final = (
 
 
 def finding_view(finding: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: finding.get(k) for k in F1_KEYS if finding.get(k) is not None}
+    """F1: the finding's own keys, with credential-bearing evidence values scrubbed like G objects."""
+    view: dict[str, Any] = scrub_credentials(
+        {k: finding.get(k) for k in F1_KEYS if finding.get(k) is not None}
+    )
+    return view
 
 
 def kb_view(entry: KBEntry) -> dict[str, Any]:

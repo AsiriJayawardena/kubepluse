@@ -188,7 +188,15 @@ render_and_validate "core.hostNetwork=true (token auth)" "$TMP/core-hostnet.yaml
   --set dashboard.auth.mode=token --set dashboard.auth.tokenSecret=kubepulse-dashboard
 render_and_validate "networkPolicies off" "$TMP/no-netpol.yaml" --set security.networkPolicies=false
 render_and_validate "agent.otelcol.enabled and agent.logTemplates.enabled" "$TMP/mining.yaml" \
-  --set agent.otelcol.enabled=true --set agent.logTemplates.enabled=true
+  --set agent.otelcol.enabled=true --set agent.logTemplates.enabled=true \
+  --set-json 'platform.nodeCidrs=["10.0.0.0/8"]'
+render_and_validate "bundled VictoriaMetrics basic auth (metricsAuth, no nodeCidrs)" "$TMP/vm-auth.yaml" \
+  --set agent.otelcol.enabled=true --set platform.metricsAuth.enabled=true
+render_and_validate "cpuLimit on every resources block" "$TMP/cpu-limit.yaml" \
+  --set agent.otelcol.enabled=true --set-json 'platform.nodeCidrs=["10.0.0.0/8"]' \
+  --set agent.resources.cpuLimit=777m --set agent.otelcol.resources.cpuLimit=777m \
+  --set core.resources.cpuLimit=777m --set canary.resources.cpuLimit=777m \
+  --set collection.bundled.victoriametrics.resources.cpuLimit=777m
 render_and_validate "dryRun with ValidatingAdmissionPolicy served" "$TMP/dryrun.yaml" \
   --set remediation.validation.dryRun=true --api-versions "$VAP_API"
 render_and_validate "ingress with token auth, pull-request mode, postgres, pull secrets" "$TMP/full.yaml" \
@@ -219,6 +227,11 @@ py_check "core config contract: kubepulse-core-config/config.yaml equals the val
   hack/chart_checks.py config-contract "$(native "$TMP/defaults.yaml")" "$CHART/values.yaml"
 py_check "kube-state-metrics in every render: explicit --resources, no secrets or configmaps, RBAC list/watch on exactly those" \
   hack/chart_checks.py ksm "${native_renders[@]}"
+py_check "metricsAuth on: VictoriaMetrics basic auth and admin keys from the Secret by environment variable, otelcol and core authenticate" \
+  hack/chart_checks.py vm-auth "$(native "$TMP/vm-auth.yaml")" on
+py_check "metricsAuth off (kind values): no auth flags, no Secret" hack/chart_checks.py vm-auth "$(native "$TMP/ci-kind.yaml")" off
+py_check "cpuLimit sets the CPU limit of core, agent, otelcol, canary and VictoriaMetrics" \
+  hack/chart_checks.py cpu-limit "$(native "$TMP/cpu-limit.yaml")"
 py_check "VictoriaMetrics, kube-state-metrics and otelcol images pinned by digest (IfNotPresent)" \
   hack/chart_checks.py pinned-images "${native_renders[@]}"
 py_check "apiKeySecret: core mounts key apiKey read-only at /etc/kubepulse/llm/apiKey" \
@@ -296,6 +309,10 @@ expect_absent "existing-prometheus renders no VictoriaMetrics" "$TMP/ci-existing
 expect_absent "existing-prometheus renders no kube-state-metrics" "$TMP/ci-existing-prometheus.yaml" 'kubepulse-kube-state-metrics'
 expect_present "existing-prometheus: core queries prometheusUrl" "$TMP/ci-existing-prometheus.yaml" \
   'prometheusUrl: http://prometheus-operated.monitoring.svc:9090$'
+expect_absent "kube-state-metrics --resources omits endpointslices, persistentvolumes, volumeattachments (unused by the series catalogue)" \
+  "$TMP/defaults.yaml" '--resources=.*(endpointslices|persistentvolumes|volumeattachments)'
+expect_present "kube-state-metrics --resources keeps nodes, pods, deployments, daemonsets, statefulsets" \
+  "$TMP/defaults.yaml" '--resources=daemonsets,deployments,nodes,pods,statefulsets'
 expect_absent "kubeStateMetrics.enabled=false renders no kube-state-metrics" "$TMP/no-ksm.yaml" 'kubepulse-kube-state-metrics'
 expect_present "kubeStateMetrics.enabled=false still renders VictoriaMetrics" "$TMP/no-ksm.yaml" '^kind: StatefulSet$'
 expect_absent "defaults: no otelcol sidecar (agent.otelcol.enabled=false)" "$TMP/defaults.yaml" 'name: otelcol$'
@@ -354,6 +371,9 @@ expect_render_failure "existing-prometheus without prometheusUrl" \
 expect_render_failure "release namespace kubepulse-system (chart-managed)" \
   'kubepulse: release namespace "kubepulse-system" is managed by the chart' \
   --namespace kubepulse-system
+expect_render_failure "bundled VictoriaMetrics open to any address (otelcol, host-network agents, no nodeCidrs, no metricsAuth)" \
+  'kubepulse: the bundled VictoriaMetrics would accept remote write' \
+  --set agent.otelcol.enabled=true
 expect_render_failure "release namespace kubepulse-agent (chart-managed)" \
   'kubepulse: release namespace "kubepulse-agent" is managed by the chart' \
   --namespace kubepulse-agent
