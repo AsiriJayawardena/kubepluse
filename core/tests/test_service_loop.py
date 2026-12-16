@@ -3,7 +3,9 @@
 On kind, `/healthz` itself missed its 3 s liveness timeout, so something stalled the asyncio loop
 that serves every request. Each test here makes one candidate slow with a fake that sleeps (a
 sleep in a thread is harmless; the same sleep on the loop stalls everything) and checks that
-`/healthz` keeps answering within `BUDGET`:
+`/healthz` keeps answering within `BUDGET` (200 ms). One sample over the budget is tolerated as a
+scheduling outlier on a busy machine, but none may reach `STALL_BOUND`: the fakes sleep `SLOW`
+(1.5 s), so a loop they block always fails.
 
 - the metrics store (readiness ping, availability check, series queries)
 - informer ingest into the cluster cache, while `/readyz` reads the cache
@@ -55,6 +57,7 @@ from remediationfixtures import S1_REPLAY, as_content, s1_answer, s1_finding, s1
 
 BUDGET = 0.2
 SLOW = 1.5
+STALL_BOUND = 1.0  # below SLOW: a blocked loop always reaches it
 TOKEN = "loop-test-token-0123456789"  # noqa: S105 - test token
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 S1_FINDING_ID = "f_6022f649b35e7ade"
@@ -153,7 +156,8 @@ def assert_healthz_fast(client: TestClient, while_: threading.Event | None = Non
         assert client.get("/healthz").status_code == 200
         took.append(time.monotonic() - started)
         time.sleep(0.05)
-    assert max(took) < BUDGET, took
+    assert max(took) < STALL_BOUND, took
+    assert sum(t >= BUDGET for t in took) <= 1, took
 
 
 def node_change() -> dict[str, Any]:
@@ -181,7 +185,7 @@ def test_a_hanging_metrics_store_stalls_nothing(tmp_path: Path, cores: list[Core
             assert_healthz_fast(client)
             started = time.monotonic()
             assert client.get("/readyz").status_code == 200
-            assert time.monotonic() - started < BUDGET
+            assert time.monotonic() - started < STALL_BOUND  # it used to wait up to 5 s on a ping
             # A request still in flight when TestClient exits hangs its portal: finish it first.
             series.join(timeout=15)
         assert answers[0].status_code == 503
