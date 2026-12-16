@@ -37,17 +37,14 @@ var (
 	reIPv6  = regexp.MustCompile(`[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}`)
 	reHost  = regexp.MustCompile(`\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{1,23}\b`)
 
-	reJWT       = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]*)?`)
-	reURLCreds  = regexp.MustCompile(`(://[^/\s:@]*:)[^/\s@]+@`)
-	reBearer    = regexp.MustCompile(`(?i)\b(bearer)\s+\S+`)
-	reBasic     = regexp.MustCompile(`(?i)\b(basic)\s+[A-Za-z0-9+/]{12,}={0,2}`)
-	reAWSKey    = regexp.MustCompile(`\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{16}\b`)
-	reSecretKV  = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:orization)?|credentials?|access[_-]?key|private[_-]?key|session[_-]?id|cookie|signature)(?:[_.-][a-z0-9_.-]*)?["']?\s*[=:]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
-	reBlob      = regexp.MustCompile(`[A-Za-z0-9+/_=-]{20,}`)
-	reHexLong   = regexp.MustCompile(`\b[0-9A-Fa-f]{16,}\b`)
-	reHexLit    = regexp.MustCompile(`\b0[xX][0-9A-Fa-f]+\b`)
-	reMixedWord = regexp.MustCompile(`\b[A-Za-z0-9]{8,}\b`)
-	reNumber    = regexp.MustCompile(`\b\d+(?:[.:]\d+)*`)
+	reJWT      = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]*)?`)
+	reURLCreds = regexp.MustCompile(`(://[^/\s:@]*:)[^/\s@]+@`)
+	reBearer   = regexp.MustCompile(`(?i)\b(bearer)\s+\S+`)
+	reBasic    = regexp.MustCompile(`(?i)\b(basic)\s+[A-Za-z0-9+/]{12,}={0,2}`)
+	reAWSKey   = regexp.MustCompile(`\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{16}\b`)
+	reSecretKV = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:orization)?|credentials?|access[_-]?key|private[_-]?key|session[_-]?id|cookie|signature)(?:[_.-][a-z0-9_.-]*)?["']?\s*[=:]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
+	reBlob     = regexp.MustCompile(`[A-Za-z0-9+/_=-]{20,}`)
+	reHexLong  = regexp.MustCompile(`\b[0-9A-Fa-f]{16,}\b`)
 )
 
 // secretKeywords prefilter the key=value mask: a line without one cannot match it.
@@ -81,35 +78,83 @@ func NewMasker(classes []string, nodeName string) *Masker {
 	return m
 }
 
-// Mask returns s with the enabled classes replaced by placeholders. Order matters: structured
-// values go first, so the generic number and word masks never see half of one.
+// Mask returns s with the enabled classes replaced by placeholders. Credentials with a
+// recognisable key or shape (key=value secrets, Bearer, JWT, URL userinfo) are masked on the
+// whole line first, because they can span words. Then every word that could hold a value (one
+// with a digit, '@', ':', '.' or 20 or more characters) goes through the per-value masks in
+// order, so the generic number and word masks never see half of a structured value. Plain words
+// are copied, which keeps the cost of a typical line low.
 func (m *Masker) Mask(s string) string {
 	if s == "" {
 		return s
 	}
-	lower := strings.ToLower(s)
-	if m.on[classUUIDs] && strings.IndexByte(s, '-') >= 0 {
-		s = reUUID.ReplaceAllLiteralString(s, maskUUID)
-	}
 	if m.on[classTokens] {
-		s = maskSecrets(s, lower)
+		s = maskSecrets(s, strings.ToLower(s))
 	}
-	if m.on[classEmails] && strings.IndexByte(s, '@') >= 0 {
-		s = reEmail.ReplaceAllLiteralString(s, maskEmail)
+	if m.node != "" && m.on[classHostnames] && strings.Contains(s, m.node) {
+		s = strings.ReplaceAll(s, m.node, maskHost)
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		j := i
+		for j < len(s) && !isSpace(s[j]) {
+			j++
+		}
+		if j > i {
+			w := s[i:j]
+			if needsMasking(w) {
+				w = m.maskWord(w)
+			}
+			b.WriteString(w)
+		}
+		k := j
+		for k < len(s) && isSpace(s[k]) {
+			k++
+		}
+		b.WriteString(s[j:k])
+		i = k
+	}
+	return b.String()
+}
+
+func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+// needsMasking is the cheap test that lets plain words skip the regular expressions.
+func needsMasking(w string) bool {
+	if len(w) >= 20 {
+		return true
+	}
+	for i := 0; i < len(w); i++ {
+		switch c := w[i]; {
+		case c >= '0' && c <= '9', c == '@', c == ':', c == '.':
+			return true
+		}
+	}
+	return false
+}
+
+// maskWord applies the per-value masks to one word.
+func (m *Masker) maskWord(w string) string {
+	if m.on[classUUIDs] && len(w) >= 36 && strings.IndexByte(w, '-') >= 0 {
+		w = reUUID.ReplaceAllLiteralString(w, maskUUID)
+	}
+	if m.on[classEmails] && strings.IndexByte(w, '@') >= 0 {
+		w = reEmail.ReplaceAllLiteralString(w, maskEmail)
 	}
 	if m.on[classIPs] {
-		s = maskIPs(s)
+		w = maskIPs(w)
 	}
 	if m.on[classHostnames] {
-		s = m.maskHosts(s)
+		w = maskHosts(w)
 	}
-	if m.on[classTokens] && len(s) >= 16 {
-		s = maskBlobs(s)
+	if m.on[classTokens] && len(w) >= 16 {
+		w = maskBlobs(w)
 	}
 	if m.on[classNumbers] {
-		s = maskNumbers(s)
+		w = maskNumbers(w)
 	}
-	return s
+	return w
 }
 
 // maskSecrets masks credentials that have a recognisable shape or key. lower is the lower-cased
@@ -161,12 +206,18 @@ func containsAny(s string, subs []string) bool {
 
 // maskIPs masks IPv4, IPv6 and MAC addresses, with any port or prefix length left to the number mask.
 func maskIPs(s string) string {
-	if strings.IndexByte(s, '.') >= 0 {
+	if strings.Count(s, ".") >= 3 && hasDigit(s) {
 		s = reIPv4.ReplaceAllLiteralString(s, maskIP)
 	}
-	if strings.Count(s, ":") >= 2 {
-		s = reMAC.ReplaceAllLiteralString(s, maskMAC)
-		s = maskIPv6(s)
+	// An IPv6 address has seven colons or a "::"; a MAC has five. Anything else (a clock time,
+	// "a:b") is not one, so the expressions are skipped.
+	if n := strings.Count(s, ":"); n >= 2 {
+		if n == 5 {
+			s = reMAC.ReplaceAllLiteralString(s, maskMAC)
+		}
+		if n >= 7 || strings.Contains(s, "::") {
+			s = maskIPv6(s)
+		}
 	}
 	return s
 }
@@ -216,11 +267,8 @@ func isWordOrColon(c byte) bool {
 	return c == ':' || c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// maskHosts masks this node's name and fully qualified names.
-func (m *Masker) maskHosts(s string) string {
-	if m.node != "" && strings.Contains(s, m.node) {
-		s = strings.ReplaceAll(s, m.node, maskHost)
-	}
+// maskHosts masks fully qualified names in one word.
+func maskHosts(s string) string {
 	if strings.IndexByte(s, '.') < 0 {
 		return s
 	}
@@ -245,6 +293,9 @@ func maskBlobs(s string) string {
 		}
 		return maskToken
 	})
+	if len(s) < 20 {
+		return s
+	}
 	return reBlob.ReplaceAllStringFunc(s, maskBlob)
 }
 
@@ -299,18 +350,72 @@ func looksSecret(s string, minLen int) bool {
 }
 
 // maskNumbers masks hex literals, words that mix letters and digits (ids, hashes) and numbers.
+// It scans runs of letters and digits with the same boundary rule as the regular expressions
+// it replaces (\b: the neighbours are not letters, digits or '_'), because a regular
+// expression per value was the dominant cost of mining.
 func maskNumbers(s string) string {
 	if !hasDigit(s) {
 		return s
 	}
-	s = reHexLit.ReplaceAllLiteralString(s, maskNum)
-	s = reMixedWord.ReplaceAllStringFunc(s, func(w string) string {
-		if hasDigit(w) && hasLetter(w) {
-			return maskID
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if !isAlnum(s[i]) {
+			b.WriteByte(s[i])
+			i++
+			continue
 		}
-		return w
-	})
-	return reNumber.ReplaceAllLiteralString(s, maskNum)
+		j := i
+		for j < len(s) && isAlnum(s[j]) {
+			j++
+		}
+		run := s[i:j]
+		prevWord := i > 0 && s[i-1] == '_'
+		nextWord := j < len(s) && s[j] == '_'
+		switch {
+		case prevWord:
+			b.WriteString(run)
+			i = j
+		case len(run) > 2 && run[0] == '0' && (run[1] == 'x' || run[1] == 'X') && isHex(run[2:]) && !nextWord:
+			b.WriteString(maskNum)
+			i = j
+		case len(run) >= 8 && !nextWord && hasDigit(run) && hasLetter(run):
+			b.WriteString(maskID)
+			i = j
+		case run[0] >= '0' && run[0] <= '9':
+			k := i
+			for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+				k++
+			}
+			for k+1 < len(s) && (s[k] == '.' || s[k] == ':') && s[k+1] >= '0' && s[k+1] <= '9' {
+				k++
+				for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+					k++
+				}
+			}
+			b.WriteString(maskNum)
+			// What follows the number inside the run (letters of "5s", "3abc") is copied; the tail
+			// of a "1.5s" style number may have run past the run into the next one.
+			i = k
+		default:
+			b.WriteString(run)
+			i = j
+		}
+	}
+	return b.String()
+}
+
+func isAlnum(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func hasLetter(s string) bool {

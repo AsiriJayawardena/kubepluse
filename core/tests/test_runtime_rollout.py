@@ -97,7 +97,8 @@ def test_step_ids_and_the_rollout_id_are_stable_as_history_grows() -> None:
     h = kubeadm_history()
     early = build_rollout_context(h.snapshots, now=ts(25))
     later = build_rollout_context(h.snapshots, now=ts(40))
-    assert early is not None and later is not None
+    assert early is not None
+    assert later is not None
     assert later.rollout_id == early.rollout_id
     assert later.rollout_id.startswith("r_")
     ids = {(s.kind, s.node, s.ts_start): s.id for s in later.steps}
@@ -119,7 +120,8 @@ def test_an_open_step_has_no_end_and_the_node_is_still_pending() -> None:
 def test_rollout_ends_after_the_grace_period_once_every_node_is_upgraded() -> None:
     h = kubeadm_history()
     within = build_rollout_context(h.snapshots, now=ts(34) + GRACE - 1)
-    assert within is not None and within.ended_at is None
+    assert within is not None
+    assert within.ended_at is None
     done = build_rollout_context(h.snapshots, now=ts(34) + GRACE)
     assert done is not None
     assert done.ended_at == iso(ts(34) + GRACE)
@@ -131,9 +133,11 @@ def test_an_open_upgrade_window_holds_the_end() -> None:
     h.at(35, {"w2": {"upgrade_window": True}})
     h.at(45, {"w2": {"upgrade_window": False}})
     held = build_rollout_context(h.snapshots, now=ts(34) + GRACE + 60)
-    assert held is not None and held.ended_at is None
+    assert held is not None
+    assert held.ended_at is None
     done = build_rollout_context(h.snapshots, now=ts(45) + GRACE)
-    assert done is not None and done.ended_at == iso(ts(45) + GRACE)
+    assert done is not None
+    assert done.ended_at == iso(ts(45) + GRACE)
 
 
 def test_managed_nodepool_surge_replaces_nodes() -> None:
@@ -161,7 +165,8 @@ def test_managed_nodepool_surge_replaces_nodes() -> None:
     h.at(17, {"n2": {"unschedulable": True}})
     h.at(19, {"n2": None})
     done = build_rollout_context(h.snapshots, now=ts(19) + GRACE)
-    assert done is not None and done.ended_at == iso(ts(19) + GRACE)
+    assert done is not None
+    assert done.ended_at == iso(ts(19) + GRACE)
 
 
 def test_manual_in_place_upgrade_starts_where_the_node_went_down() -> None:
@@ -189,7 +194,8 @@ def test_a_patch_upgrade_keeps_full_versions() -> None:
 def test_cluster_api_crds_set_the_kind() -> None:
     h = kubeadm_history()
     ctx = build_rollout_context(h.snapshots, now=ts(25), cluster_api=True)
-    assert ctx is not None and ctx.kind == "cluster-api"
+    assert ctx is not None
+    assert ctx.kind == "cluster-api"
 
 
 # ---------------------------------------------------------------- what is not a rollout
@@ -229,10 +235,12 @@ def test_an_explicit_monitor_starts_a_rollout_before_any_change() -> None:
     assert ctx.steps == ()
     assert dict(ctx.cohorts) == {"upgraded": (), "pending": ("w1", "w2")}
     again = build_rollout_context(h.snapshots, spec=spec, now=ts(60))
-    assert again is not None and again.rollout_id == ctx.rollout_id
+    assert again is not None
+    assert again.rollout_id == ctx.rollout_id
     pinned = RolloutSpec(name="to-1-24", created_at=ts(5), to_version="1.24", rollout_id="r_7d1e")
     pinned_ctx = build_rollout_context(h.snapshots, spec=pinned, now=ts(6))
-    assert pinned_ctx is not None and pinned_ctx.rollout_id == "r_7d1e"
+    assert pinned_ctx is not None
+    assert pinned_ctx.rollout_id == "r_7d1e"
 
 
 def test_step_events_give_fault_equivalent_steps_and_cohorts() -> None:
@@ -255,13 +263,10 @@ def test_the_latest_of_two_rollouts_is_returned() -> None:
     h.at(5, {"w1": {"kubelet_version": V24}})
     h.at(6, {"w2": {"kubelet_version": V24}})
     first = build_rollout_context(h.snapshots, now=ts(6) + GRACE)
-    assert first is not None and first.ended_at is not None
+    assert first is not None
+    assert first.ended_at is not None
     later = ts(6) + GRACE + 600
-    h.snapshots.append(
-        NodeListSnapshot(
-            later, (node_state("w1", "v1.25.3"), node_state("w2", V24))
-        )
-    )
+    h.snapshots.append(NodeListSnapshot(later, (node_state("w1", "v1.25.3"), node_state("w2", V24))))
     second = build_rollout_context(h.snapshots, now=later + 60)
     assert second is not None
     assert second.rollout_id != first.rollout_id
@@ -277,9 +282,11 @@ def test_a_change_during_the_grace_period_keeps_the_rollout_open() -> None:
     h.at(8, {"w2": {"unschedulable": True}})  # a straggler is drained again inside the grace period
     h.at(9, {"w2": {"unschedulable": False}})
     ctx = build_rollout_context(h.snapshots, now=ts(6) + GRACE)
-    assert ctx is not None and ctx.ended_at is None
+    assert ctx is not None
+    assert ctx.ended_at is None
     done = build_rollout_context(h.snapshots, now=ts(9) + GRACE)
-    assert done is not None and done.ended_at == iso(ts(9) + GRACE)
+    assert done is not None
+    assert done.ended_at == iso(ts(9) + GRACE)
 
 
 # ---------------------------------------------------------------- helpers and format
@@ -333,5 +340,6 @@ def test_building_is_deterministic() -> None:
     h = kubeadm_history()
     a = build_rollout_context(h.snapshots, now=ts(40))
     b = build_rollout_context(list(reversed(h.snapshots)), now=ts(40))
-    assert a is not None and b is not None
+    assert a is not None
+    assert b is not None
     assert a.to_dict() == b.to_dict()

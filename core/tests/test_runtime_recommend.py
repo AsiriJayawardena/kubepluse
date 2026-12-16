@@ -4,6 +4,7 @@ hysteresis (raise after raiseWindows, clear after clearWindows), and the S8 attr
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from kubepulse.runtime.detectors.rules import RulesDetector
 from kubepulse.runtime.recommend import HysteresisState, Recommender, advance, attribute, rollout_risk
@@ -102,7 +103,7 @@ def test_cluster_risk_is_the_weighted_max_over_tied_detections() -> None:
     risk, ranked = rollout_risk(found, ROLLOUT, weights)
     assert risk == 0.85
     assert [d.id for _, d in ranked] == ["d_step", "d_base"]
-    assert dict((d.id, w) for w, d in ranked) == {"d_step": 0.85, "d_base": 0.75}
+    assert {d.id: w for w, d in ranked} == {"d_step": 0.85, "d_base": 0.75}
 
 
 def test_a_tied_baseline_detection_alone_counts_as_investigate() -> None:
@@ -187,11 +188,13 @@ def test_the_window_time_defaults_to_the_newest_detection_and_state_is_per_rollo
     rec = recommender()
     first = context([], upgraded=(), pending=NODES, started=0, rollout_id="r_a")
     second = context([], upgraded=(), pending=NODES, started=0, rollout_id="r_b")
+    tied = replace(detection(0.9), rollout_id="r_a")
     for _ in range(2):
-        rec.update(first, [detection(0.9)])
+        result = rec.update(first, [tied])
+    assert result.ts == tied.ts
     assert rec.state("r_a").action == "pause"
     result = rec.update(second, [])
-    assert result.ts is None or isinstance(result.ts, str)
+    assert result.ts is None
     assert result.action == "continue"
     assert rec.state("r_b").action == "continue"
     restored = recommender()

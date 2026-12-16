@@ -143,7 +143,6 @@ func (l *loader) intVar(p *int, name, env string, def int, usage string) {
 	l.fs.IntVar(p, name, def, fmt.Sprintf("%s [env %s]", usage, env))
 }
 
-//nolint:unparam // def keeps the loader's uniform signature; every boolean so far defaults to true
 func (l *loader) boolVar(p *bool, name, env string, def bool, usage string) {
 	if v := strings.TrimSpace(l.getenv(env)); v != "" {
 		b, err := strconv.ParseBool(v)

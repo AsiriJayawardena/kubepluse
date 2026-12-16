@@ -279,7 +279,11 @@
   color: $text-secondary;
 }
 
+// Carbon's DataTableSkeleton is as wide as all its columns; a skeleton is decorative, so it is
+// clipped to the page width instead of making the page scroll sideways while data loads.
 .kp-loading {
+  overflow: hidden;
+  max-inline-size: 100%;
   margin-block: $spacing-05;
 }
 
@@ -336,9 +340,14 @@
 }
 
 .kp-cards {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: $spacing-03;
+
+  // Tablets (tables with cardsBelowLg): two cards per row.
+  @include breakpoint(md) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .kp-card {

@@ -201,6 +201,13 @@ def test_s1_end_to_end(replay_env: Env, caplog: pytest.LogCaptureFixture) -> Non
             ("G1", f"object {S1_KEY}"),
             ("G2", "nodes cp-1"),
             ("G3", "object crd.projectcalico.org/BGPConfiguration//default"),
+            *[
+                (
+                    f"R{n}",
+                    f"https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.24.md#{a}",
+                )
+                for n, a in ((1, "v1240"), (2, "v1241"), (3, "v1240"))
+            ],
         ]
         assert "text_or_yaml" not in str(job["pack"])
 

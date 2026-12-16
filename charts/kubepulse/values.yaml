@@ -297,6 +297,30 @@ intelligence:
     hysteresis:
       raiseWindows: 2
       clearWindows: 5
+    # Rollout context, step and cohort modes, masking during rollouts (docs/specs/data-formats.md §5,
+    # "Rollout evaluation"). Uncalibrated defaults until E2 freezes them.
+    rollout:
+      # A rollout ends this long after every node is on toVersion, schedulable, Ready and without an
+      # open upgrade window.
+      endGraceMinutes: 10
+      # node_ready and agent_silent stay masked this long after a node's own upgrade step ends...
+      upgradeGraceSeconds: 180
+      # ...and at most this long after it began, so a node that never comes back fires again.
+      maxUpgradeMaskMinutes: 10
+      # Windows before a step (step mode) or before the rollout (cohort mode) used as the reference.
+      preWindows: 30
+      # A change must begin within this many windows of a step to be blamed on it.
+      stepHorizonWindows: 15
+      # Cohort mode compares the median of the latest this-many windows with the reference.
+      cohortPostWindows: 5
+      # Cohort mode's permutation p-value: label arrangements (seeded sample when there are more).
+      permutations: 1000
+      alpha: 0.05
+      # How much each mode's detections tied to the rollout count toward its risk.
+      weights:
+        step: 1.0
+        cohort: 1.0
+        baseline: 0.75
     # Stored runtime detections older than this are deleted by the daily retention job.
     detectionRetentionDays: 14
 

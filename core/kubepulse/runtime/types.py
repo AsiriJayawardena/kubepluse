@@ -112,7 +112,13 @@ class RolloutStep:
     ts_end: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "kind": self.kind, "node": self.node, "ts_start": self.ts_start, "ts_end": self.ts_end}
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "node": self.node,
+            "ts_start": self.ts_start,
+            "ts_end": self.ts_end,
+        }
 
 
 @dataclass(frozen=True)

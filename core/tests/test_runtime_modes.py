@@ -136,7 +136,9 @@ def test_a_node_that_joined_during_the_rollout_is_compared_with_the_pre_rollout_
     surge[:110] = np.nan  # n4 joins at 110
     surge[130:] = 0.2
     series[node("n4", "probe_cross_node_success")] = surge
-    ctx = context([step("node_replace", "n4", 110, 111)], upgraded=("n4",), pending=("n1", "n2", "n3"), started=110)
+    ctx = context(
+        [step("node_replace", "n4", 110, 111)], upgraded=("n4",), pending=("n1", "n2", "n3"), started=110
+    )
     found = of_mode(run(frame_of(series), ctx, range(111, 150), detectors=MODES), "cohort")
     assert not any(found[i] for i in range(111, 130))
     assert {d.entity for d in flat(found)} == {"n4"}
@@ -186,8 +188,8 @@ def test_cohort_scores_are_deterministic_with_a_seed() -> None:
     upgraded, pending = names[:10], names[10:]
     steps = [s for k, name in enumerate(upgraded) for s in upgrade(name, 60 + 2 * k)]
     series = healthy_cluster(150, nodes=names, seed=9)
-    for k, name in enumerate(upgraded[:4]):  # a weaker, partial regression: p is not trivially minimal
-        series[node(name, "probe_dns_success")][100:] = 0.85 + noise(50, 0.03, 300 + k)
+    for k, name in enumerate(upgraded[:4]):  # a partial regression: the sampled p is not minimal
+        series[node(name, "probe_dns_success")][100:] = 0.75 + noise(50, 0.03, 300 + k)
     frame = frame_of(series)
     ctx = context(steps, upgraded=upgraded, pending=pending, started=55)
     window = between(frame, ts(140) - LOOKBACK, ts(140))
@@ -196,7 +198,8 @@ def test_cohort_scores_are_deterministic_with_a_seed() -> None:
         return [d.to_dict() for d in evaluate(window, ctx, detectors=[DidDetector(seed=seed)])]
 
     first, second = score(7), score(7)
-    assert first
+    assert {d["entity"] for d in first} == set(upgraded[:4])
+    assert "p=0.001" not in str(first[0]["explanation"])  # sampling decided p, not the floor
     assert first == second
 
 

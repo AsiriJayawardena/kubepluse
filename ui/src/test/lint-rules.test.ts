@@ -63,6 +63,22 @@ describe('no-restricted-imports: Carbon notifications', { timeout: 60_000 }, () 
     expect(await restrictedImports(code, FEEDBACK)).toHaveLength(0);
   });
 
+  it('blocks app code from importing the test helpers or the dev-only mock API', async () => {
+    const mock = await restrictedImports(`import { demoRoutes } from '../../mock/demoData';\nexport const used = demoRoutes;\n`, VIEW);
+    const fixtures = await restrictedImports(`import { NODES } from '../../test/fixtures';\nexport const used = NODES;\n`, VIEW);
+
+    expect(mock).toHaveLength(1);
+    expect(mock[0]?.message).toContain('never in the production bundle');
+    expect(fixtures).toHaveLength(1);
+  });
+
+  it('lets tests and the mock use the fixtures', async () => {
+    const code = `import { NODES } from '../test/fixtures';\nexport const used = NODES;\n`;
+
+    expect(await restrictedImports(code, 'src/mock/LintFixture.ts')).toHaveLength(0);
+    expect(await restrictedImports(code, 'src/views/LintFixture.test.ts')).toHaveLength(0);
+  });
+
   it('allows other Carbon components in views', async () => {
     const code = `import { Button, DataTable } from '@carbon/react';\nexport const used = [Button, DataTable];\n`;
 

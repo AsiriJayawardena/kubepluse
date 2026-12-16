@@ -328,10 +328,10 @@ def _find_end(
         ts = snapshots[k].ts
         if done is not None and ts >= done + grace:
             return done + grace, k
-        if _settled(snapshots[k], to_version):
-            done = ts if done is None else done
-        else:
-            done = None
+        if not _settled(snapshots[k], to_version):
+            done = None  # a change inside the grace period starts the wait again
+        elif done is None:
+            done = ts
     if done is not None and now >= done + grace:
         return done + grace, len(snapshots)
     return None, len(snapshots)
@@ -486,7 +486,7 @@ def _to_steps(raw: Iterable[_Step]) -> tuple[RolloutStep, ...]:
             ts_start=start,
             ts_end=iso(step.end) if step.end is not None else None,
         )
-    order = {kind: i for i, kind in enumerate(STEP_ORDER)}
+    order: dict[str, int] = {kind: i for i, kind in enumerate(STEP_ORDER)}
     return tuple(sorted(out.values(), key=lambda s: (s.ts_start, order.get(s.kind, 99), s.node)))
 
 
@@ -673,4 +673,6 @@ def upgrade_step_of(ctx: RolloutContext, node: str, at: float) -> RolloutStep | 
 
 
 def with_window(params: RolloutParams, window_seconds: int) -> RolloutParams:
-    return params if params.window_seconds == window_seconds else replace(params, window_seconds=window_seconds)
+    return (
+        params if params.window_seconds == window_seconds else replace(params, window_seconds=window_seconds)
+    )

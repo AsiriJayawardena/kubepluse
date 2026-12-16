@@ -67,6 +67,17 @@ describe('KpTable responsive modes', () => {
     expect(cards[0]).toHaveTextContent('beta');
   });
 
+  it('with cardsBelowLg, also uses cards on a tablet (md), and a table from lg', () => {
+    setViewportWidth(800);
+    const { unmount } = render(<Things cardsBelowMd={false} cardsBelowLg />);
+    expect(screen.getByRole('list', { name: 'Things' })).toBeInTheDocument();
+    unmount();
+
+    setViewportWidth(1280);
+    render(<Things cardsBelowMd={false} cardsBelowLg />);
+    expect(screen.getByRole('table', { name: 'Things' })).toBeInTheDocument();
+  });
+
   it('without cardsBelowMd, stays a table (scrolling in its own container) on small screens', () => {
     setViewportWidth(360);
     render(<Things cardsBelowMd={false} />);

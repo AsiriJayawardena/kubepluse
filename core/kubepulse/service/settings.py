@@ -117,6 +117,8 @@ class LogTemplatesConfig(_Model):
     similarity_threshold: float = Field(default=0.5, ge=0, le=1)
     depth: int = Field(default=4, ge=1)
     redact: list[LogRedaction] = Field(default_factory=_default_log_redaction)
+    max_lines_per_second: int = Field(default=1000, ge=1, le=1_000_000)
+    max_open_files: int = Field(default=256, ge=1, le=4096)
 
 
 class OtelcolConfig(_Model):
@@ -229,7 +231,7 @@ class ChangesConfig(_Model):
 class CoreConfig(_Model):
     replicas: int = Field(default=1, ge=1)
     host_network: bool = False
-    resources: Resources = Field(default_factory=lambda: Resources(cpu="500m", memory="1Gi"))
+    resources: Resources = Field(default_factory=lambda: Resources(cpu="500m", memory="1Gi", cpu_limit="2"))
     storage: StorageConfig = Field(default_factory=StorageConfig)
     snapshots: SnapshotsConfig = Field(default_factory=SnapshotsConfig)
     watch: WatchConfig = Field(default_factory=WatchConfig)
@@ -305,6 +307,28 @@ class Hysteresis(_Model):
     clear_windows: int = Field(default=5, ge=1)
 
 
+class ModeWeights(_Model):
+    """How much each mode's tied detections count toward a rollout's risk (data-formats §5)."""
+
+    step: float = Field(default=1.0, ge=0, le=1)
+    cohort: float = Field(default=1.0, ge=0, le=1)
+    baseline: float = Field(default=0.75, ge=0, le=1)
+
+
+class RolloutConfig(_Model):
+    """`intelligence.runtime.rollout`: rollout context, step and cohort modes (config.md)."""
+
+    end_grace_minutes: int = Field(default=10, ge=0)
+    upgrade_grace_seconds: int = Field(default=180, ge=0)
+    max_upgrade_mask_minutes: int = Field(default=10, ge=1)
+    pre_windows: int = Field(default=30, ge=5)
+    step_horizon_windows: int = Field(default=15, ge=2)
+    cohort_post_windows: int = Field(default=5, ge=1)
+    permutations: int = Field(default=1000, ge=10, le=100000)
+    alpha: float = Field(default=0.05, gt=0, lt=1)
+    weights: ModeWeights = Field(default_factory=ModeWeights)
+
+
 class RuntimeConfig(_Model):
     enabled: bool = True
     auto_detect: bool = True
@@ -313,6 +337,7 @@ class RuntimeConfig(_Model):
     detectors: list[DetectorConfig] = Field(default_factory=_default_detectors)
     thresholds: Thresholds = Field(default_factory=Thresholds)
     hysteresis: Hysteresis = Field(default_factory=Hysteresis)
+    rollout: RolloutConfig = Field(default_factory=RolloutConfig)
     detection_retention_days: int = Field(default=14, ge=1)
 
 

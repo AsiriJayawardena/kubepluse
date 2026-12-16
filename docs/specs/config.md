@@ -88,7 +88,7 @@ intelligence:
   runtime:
     enabled: true
     autoDetect: true              # create RolloutMonitor when versions diverge
-    modes: [step, cohort, baseline]   # step and cohort: not built yet (next slice); always-on evaluation uses baseline
+    modes: [step, cohort, baseline]   # always-on evaluation uses baseline; step and cohort run with a rollout context (RolloutMonitor loop: not wired yet)
     windowSeconds: 60
     detectors:                    # known names below; any other name, or an unknown param, stops start-up
       - {name: rules}             # static thresholds (detector-plugin skill); takes no params
@@ -104,6 +104,16 @@ intelligence:
       - {name: chronos, modelPath: /models/chronos, device: cpu, enabled: false} # not built yet; offline in E2 first
     thresholds: {investigate: 0.6, pause: 0.8}
     hysteresis: {raiseWindows: 2, clearWindows: 5}
+    rollout:                      # rollout context, step and cohort modes, masking during rollouts (data-formats §5, "Rollout evaluation"); uncalibrated until E2 freezes them
+      endGraceMinutes: 10         # a rollout ends this long after every node is on toVersion, schedulable, Ready and without an open upgrade window (integer >= 0)
+      upgradeGraceSeconds: 180    # node_ready and agent_silent stay masked this long after a node's own upgrade step ends (integer >= 0)
+      maxUpgradeMaskMinutes: 10   # ... and at most this long after the step began, grace included, so a node that never comes back fires again (integer >= 1)
+      preWindows: 30              # reference windows before a step (step mode) or before the rollout (cohort mode) (integer >= 5)
+      stepHorizonWindows: 15      # a change must begin within this many windows of a step to be blamed on it; also how long after an upgrade step a baseline detection on that node is tied to it (integer >= 2)
+      cohortPostWindows: 5        # cohort mode compares the median of the latest this-many settled windows with the reference (integer >= 1)
+      permutations: 1000          # cohort mode's permutation p-value: every label arrangement up to this many, else this many seeded random ones (10 to 100000)
+      alpha: 0.05                 # a permutation p-value gates only when the cluster has enough nodes to reach it (0 < alpha < 1)
+      weights: {step: 1.0, cohort: 1.0, baseline: 0.75}   # how much each mode's tied detections count toward the rollout's risk (each 0 to 1)
     detectionRetentionDays: 14    # stored detections older than this are deleted by the daily retention job (integer >= 1)
 
 remediation:
@@ -212,6 +222,8 @@ Process options that are not part of the configuration file. The chart sets them
   - `history_hours` (integer ≥ 1, and at least `min_history_minutes`): the trailing history each fit uses. Keep it at least 2 seasons long (48 hours at the defaults) so seasonality can start; core logs a warning when it is shorter. Fits leave out drain windows, the windows that detections at or above `investigate` named, and the newest window (detector-plugin skill, "Clean-history fits").
   - `refit_minutes` (integer ≥ 1): how often the leader refits. Between fits, scoring updates each model's state with new data, without re-estimating its parameters.
   - Model metadata (fit window, points, parameters, seed, statsmodels version) is written to `<--data-dir>/models/holt-winters/<global.clusterName or "default">/metadata.json`. The models themselves are refit from the metrics store at start-up.
+
+**Step and cohort modes** are not configured under `detectors`. Each enabled mode always runs its reference method, `mean-shift` for `step` and `did` for `cohort` (data-formats §5, "Rollout evaluation"), with the parameters under `intelligence.runtime.rollout`, and only when a rollout context is evaluated. Listing either name under `detectors` is an unknown detector and stops start-up. Remove a mode from `modes` to turn its method off.
 
 **The evaluation loop** (`service/detections.py`): the leader runs it every `windowSeconds` when `intelligence.runtime.enabled` is true, `baseline` is in `modes` and `collection.prometheusUrl` is set. Extraction, fits and scoring run on one dedicated worker thread, so a fit of several seconds never stalls the API. Core builds the detectors at start-up and refuses to start on a `DetectorConfigError`, with its message. Detections are stored (`detectionRetentionDays`, pruned daily) and published as SSE `detection.created` (api.md, "Runtime detections").
 

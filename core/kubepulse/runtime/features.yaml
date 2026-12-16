@@ -18,9 +18,15 @@
 #   role         signal (scored) or mask (drain-masking input, never scored)
 #   baseline     true: baseline-mode detectors (holt-winters) model it per entity
 #   churn        true: a pod-churn feature, dropped for draining nodes (masking.py)
-#   noise_floor  the smallest deviation that matters, in the feature's unit. holt-winters never
-#                standardises by a spread below it, so a flat series (all probes succeed) does not
-#                turn a single failed probe into an alarm. Chosen by unit, not fitted; E2 freezes them
+#   rollout      true: step and cohort modes score it, and a baseline detection on it can be tied to
+#                a node's upgrade step (data-formats §5, "Rollout evaluation"). cpu_saturation and
+#                memory_pressure are left out: drains move pods between nodes by design
+#   worse        low | high: the direction in which a rollout feature gets worse. Step and cohort
+#                modes are one-sided; an improvement is never a rollout risk
+#   noise_floor  the smallest deviation that matters, in the feature's unit. holt-winters, step and
+#                cohort modes never standardise by a spread below it, so a flat series (all probes
+#                succeed) does not turn a single failed probe into an alarm. Chosen by unit, not
+#                fitted; E2 freezes them
 #
 # Unavailable features are listed with the reason; features.py never queries them.
 
@@ -31,6 +37,9 @@ features:
     description: 1 while the Node's Ready condition is True, else 0.
     unit: bool
     source: kube-state-metrics
+    rollout: true
+    worse: low
+    noise_floor: 0.1
     queries:
       node: 'max by (node) (kube_node_status_condition{condition="Ready",status="true",$node})'
 
@@ -40,6 +49,8 @@ features:
     source: kube-state-metrics
     baseline: true
     churn: true
+    rollout: true
+    worse: high
     noise_floor: 0.5
     queries:
       node: >-
@@ -52,6 +63,8 @@ features:
     source: kube-state-metrics
     baseline: true
     churn: true
+    rollout: true
+    worse: high
     noise_floor: 1.0
     queries:
       node: >-
@@ -64,6 +77,8 @@ features:
     unit: ratio
     source: canary via agent
     baseline: true
+    rollout: true
+    worse: low
     noise_floor: 0.05
     queries:
       node: 'avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_pod",$node})'
@@ -73,6 +88,8 @@ features:
     unit: ratio
     source: canary via agent
     baseline: true
+    rollout: true
+    worse: low
     noise_floor: 0.05
     queries:
       node: 'avg by (node) (kubepulse_probe_success_ratio{probe="dns",$node})'
@@ -82,6 +99,8 @@ features:
     unit: ratio
     source: canary via agent (MTU)
     baseline: true
+    rollout: true
+    worse: low
     noise_floor: 0.05
     queries:
       node: 'avg by (node) (kubepulse_probe_success_ratio{probe="large_payload",$node})'
@@ -113,6 +132,9 @@ features:
     unit: bool
     source: heartbeat Lease age (core's heartbeat tracker)
     provider: heartbeat
+    rollout: true
+    worse: high
+    noise_floor: 0.1
 
   # Drain-masking inputs (never scored).
   - name: upgrade_window

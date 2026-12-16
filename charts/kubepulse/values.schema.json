@@ -359,6 +359,29 @@
                 "clearWindows": {"type": "integer", "minimum": 1}
               }
             },
+            "rollout": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "endGraceMinutes": {"type": "integer", "minimum": 0},
+                "upgradeGraceSeconds": {"type": "integer", "minimum": 0},
+                "maxUpgradeMaskMinutes": {"type": "integer", "minimum": 1},
+                "preWindows": {"type": "integer", "minimum": 5},
+                "stepHorizonWindows": {"type": "integer", "minimum": 2},
+                "cohortPostWindows": {"type": "integer", "minimum": 1},
+                "permutations": {"type": "integer", "minimum": 10, "maximum": 100000},
+                "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+                "weights": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "step": {"$ref": "#/definitions/ratio"},
+                    "cohort": {"$ref": "#/definitions/ratio"},
+                    "baseline": {"$ref": "#/definitions/ratio"}
+                  }
+                }
+              }
+            },
             "detectionRetentionDays": {"type": "integer", "minimum": 1}
           }
         }

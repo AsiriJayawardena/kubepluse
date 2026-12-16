@@ -161,16 +161,16 @@ def test_evaluate_is_pure() -> None:
     assert first == second
 
 
-def test_a_rollout_context_is_accepted_and_still_gives_always_on_detections(
+def test_with_a_rollout_context_always_on_detections_outside_its_steps_stay_untied(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     ctx = RolloutContext("r_1", "kubeadm", "1.33", "1.34", "2025-12-15T10:00:00Z")
     frame = frame_of({CROSS: [0.0]})
     with caplog.at_level(logging.WARNING, logger="kubepulse.runtime.engine"):
         found = evaluate(frame, ctx, detectors=[RulesDetector()])
-        evaluate(frame, ctx, detectors=[RulesDetector()])
-    assert [d.rollout_id for d in found] == [None]
-    assert sum("not implemented yet" in r.message for r in caplog.records) <= 1
+    assert [(d.rollout_id, d.step_id) for d in found] == [(None, None)]
+    assert caplog.records == []
+    assert evaluate(frame, None, detectors=[RulesDetector()]) == found
 
 
 def test_without_baseline_mode_always_on_evaluation_is_empty() -> None:
@@ -241,10 +241,27 @@ def test_fit_masks_drains_and_passes_run_ids_to_the_metadata(tmp_path: object) -
 def test_from_settings_builds_the_default_detectors(tmp_path: object) -> None:
     eng = RuntimeEngine.from_settings(Settings().intelligence.runtime, cluster="kind")
     assert [d.name for d in eng.detectors] == ["rules", "holt-winters"]
+    assert [d.name for d in eng.mode_detectors] == ["mean-shift", "did"]
     assert eng.window_seconds == 60
     assert eng.investigate == 0.6
+    assert (eng.recommender.pause, eng.recommender.raise_windows, eng.recommender.clear_windows) == (
+        0.8,
+        2,
+        5,
+    )
+    assert eng.rollout.end_grace_seconds == 600
+    assert eng.rollout.weights == {"step": 1.0, "cohort": 1.0, "baseline": 0.75}
     assert eng.history_seconds() == 72 * 3600
-    assert set(eng.costs()) == {"rules", "holt-winters"}
+    assert set(eng.costs()) == {"rules", "holt-winters"}  # the mode methods appear once they score
+
+
+def test_lookback_with_a_rollout_reaches_the_reference_before_its_start() -> None:
+    eng = engine(refit_minutes=60)
+    ctx = RolloutContext("r_1", "kubeadm", "1.33", "1.34", "2025-12-15T10:00:00Z")
+    assert eng.lookback_seconds(ctx, ts(20)) == 60 * 60 + 2 * STEP  # the refit span is longer
+    assert eng.lookback_seconds(ctx, ts(300)) == 300 * STEP + 31 * STEP
+    assert eng.lookback_seconds(ctx, ts(10_000)) == 24 * 3600
+    assert eng.lookback_seconds() == 60 * 60 + 2 * STEP
 
 
 def test_frames_are_normalised_once_and_reused() -> None:

@@ -364,3 +364,37 @@ func TestCanaryPeersConditionIsSignificant(t *testing.T) {
 		t.Errorf("significant = %q %v", why, ok)
 	}
 }
+
+func TestLogTemplatesSectionIsCapped(t *testing.T) {
+	tpl := make([]LogTemplate, 80)
+	for i := range tpl {
+		tpl[i] = LogTemplate{ID: "id", Namespace: "ns", Container: "c", Level: "info", Text: "x", FirstSeen: "2026-12-13T10:00:00Z"}
+	}
+	long := make([]rune, 2000)
+	for i := range long {
+		long[i] = 'a'
+	}
+	tpl[0].Text = string(long)
+	in := &LogTemplates{NewTemplates5m: 80, Templates: tpl}
+	got := capLogTemplates(in)
+	if len(got.Templates) != MaxLogTemplates || got.NewTemplates5m != 80 {
+		t.Fatalf("%d templates, newTemplates5m %d", len(got.Templates), got.NewTemplates5m)
+	}
+	if n := len([]rune(got.Templates[0].Text)); n != MaxLogTemplateText {
+		t.Errorf("text is %d characters, want %d", n, MaxLogTemplateText)
+	}
+	if len(in.Templates) != 80 || len([]rune(in.Templates[0].Text)) != 2000 {
+		t.Error("the input was modified")
+	}
+	if capLogTemplates(nil) != nil {
+		t.Error("nil must stay nil")
+	}
+}
+
+func TestLogTemplatesRideAlongWithoutBeingSignificant(t *testing.T) {
+	prev := &Status{LogTemplates: &LogTemplates{NewTemplates5m: 0}}
+	cur := &Status{LogTemplates: &LogTemplates{NewTemplates5m: 40, ErrorRate5m: 0.9, Templates: []LogTemplate{{ID: "a"}}}}
+	if why, changed := significant(prev, cur); changed {
+		t.Errorf("log templates alone are significant: %s", why)
+	}
+}

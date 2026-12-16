@@ -56,15 +56,19 @@ class FeatureDef(_Strict):
     role: Literal["signal", "mask"] = "signal"
     baseline: bool = False
     churn: bool = False
+    rollout: bool = False
+    worse: Literal["low", "high"] | None = None
     noise_floor: float = Field(default=0.0, ge=0)
 
     @model_validator(mode="after")
     def _check(self) -> FeatureDef:
         if bool(self.queries) == (self.provider is not None):
             raise ValueError(f"{self.name}: give either queries or a provider")
-        if self.baseline and self.noise_floor <= 0:
-            raise ValueError(f"{self.name}: a baseline feature needs a noise_floor above 0")
-        if self.role == "mask" and (self.baseline or self.churn):
+        if (self.baseline or self.rollout) and self.noise_floor <= 0:
+            raise ValueError(f"{self.name}: a baseline or rollout feature needs a noise_floor above 0")
+        if self.rollout and self.worse is None:
+            raise ValueError(f"{self.name}: a rollout feature needs worse: low or high")
+        if self.role == "mask" and (self.baseline or self.churn or self.rollout):
             raise ValueError(f"{self.name}: a mask feature is never scored")
         for kind, template in self.queries.items():
             try:
@@ -120,8 +124,18 @@ class Catalogue(_Strict):
     def mask_features(self) -> frozenset[str]:
         return frozenset(f.name for f in self.features if f.role == "mask")
 
+    @property
+    def rollout_features(self) -> frozenset[str]:
+        """Features step and cohort modes score (and tie baseline detections to a rollout)."""
+        return frozenset(f.name for f in self.features if f.rollout)
+
     def noise_floor(self, name: str) -> float:
         return self.get(name).noise_floor
+
+    def worse_sign(self, name: str) -> float:
+        """-1 when lower is worse, +1 when higher is worse, 0 when the feature has no direction."""
+        worse = self.get(name).worse
+        return -1.0 if worse == "low" else 1.0 if worse == "high" else 0.0
 
 
 def parse_catalogue(data: Any) -> Catalogue:

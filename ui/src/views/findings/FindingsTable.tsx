@@ -149,7 +149,7 @@ export function FindingsTable({ label, findings, toolbar, empty, showStatus = fa
         initialSort={{ key: 'severity', direction: 'ASC' }}
         toolbar={toolbar}
         empty={empty}
-        cardsBelowMd
+        cardsBelowLg
         cardTitleKey="finding"
         renderExpanded={
           anyGroup && grouped ? (g) => (g.findings.length > 1 ? <GroupObjects group={g} showStatus={showStatus} /> : null) : undefined

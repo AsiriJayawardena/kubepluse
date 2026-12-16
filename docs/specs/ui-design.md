@@ -122,7 +122,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 
 ### Responsive layout
 
-- **Tables** below `md`: the findings, detections, nodes, assessments and report-conditions tables become stacked cards (the row's main value as the card title, then label and value rows) with a "Sort by" menu. Other tables scroll inside their own container, never the page.
+- **Tables** below `md`: the findings, detections, nodes, assessments and report-conditions tables become stacked cards (the row's main value as the card title, then label and value rows) with a "Sort by" menu. The findings and nodes tables, too wide for a tablet, stay cards at `md` (two per row). Other tables scroll inside their own container, never the page.
 - **Filters** collapse behind a "Filters" disclosure below `md` (with the number of filters set); from `md` they show inline.
 - **Key-value lists** stack the label above the value below `md`.
 - **Charts** are full width on small screens and keep their redraw rules (memoized; never redrawn on clock ticks). Legends keep the end of a long series name, where node names differ.

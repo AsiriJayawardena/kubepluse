@@ -164,23 +164,25 @@ export function AppSideNav({ mode, onToggle, onClose, onNavigate }: AppSideNavPr
         onOverlayClick={onClose}
       >
         <ul className="cds--side-nav__items kp-nav__items">{groups}</ul>
-        <div className="kp-nav__foot">
-          <button
-            type="button"
-            className="cds--side-nav__link kp-nav__toggle"
-            aria-label={toggleLabel}
-            aria-expanded={expanded}
-            aria-controls="kp-side-nav"
-            title={rail ? toggleLabel : undefined}
-            tabIndex={focusable ? 0 : -1}
-            onClick={onToggle}
-          >
-            <SideNavIcon small>
-              <ToggleIcon />
-            </SideNavIcon>
-            <SideNavLinkText>{rail ? toggleLabel : mode === 'drawer' ? 'Close' : 'Collapse'}</SideNavLinkText>
-          </button>
-        </div>
+        {/* Hidden (small screens, closed): the header menu button opens the nav, so no toggle here. */}
+        {mode === 'hidden' ? null : (
+          <div className="kp-nav__foot">
+            <button
+              type="button"
+              className="cds--side-nav__link kp-nav__toggle"
+              aria-label={toggleLabel}
+              aria-expanded={expanded}
+              aria-controls="kp-side-nav"
+              title={rail ? toggleLabel : undefined}
+              onClick={onToggle}
+            >
+              <SideNavIcon small>
+                <ToggleIcon />
+              </SideNavIcon>
+              <SideNavLinkText>{rail ? toggleLabel : mode === 'drawer' ? 'Close' : 'Collapse'}</SideNavLinkText>
+            </button>
+          </div>
+        )}
       </SideNav>
     </div>
   );

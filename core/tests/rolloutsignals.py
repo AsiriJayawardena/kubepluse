@@ -138,7 +138,9 @@ class History:
         self.state: dict[str, NodeState] = {n.name: n for n in nodes}
         self.snapshots: list[NodeListSnapshot] = []
 
-    def at(self, i: int, changes: Mapping[str, Mapping[str, object] | NodeState | None] | None = None) -> History:
+    def at(
+        self, i: int, changes: Mapping[str, Mapping[str, object] | NodeState | None] | None = None
+    ) -> History:
         """Apply `changes` (node -> fields, a new NodeState, or None to remove it) and snapshot at ts(i)."""
         for name, change in (changes or {}).items():
             if change is None:
@@ -151,7 +153,9 @@ class History:
         return self
 
 
-def static_images(version: str, components: Sequence[str]) -> Callable[[NodeState], tuple[tuple[str, str], ...]]:
+def static_images(
+    version: str, components: Sequence[str]
+) -> Callable[[NodeState], tuple[tuple[str, str], ...]]:
     def apply(state: NodeState) -> tuple[tuple[str, str], ...]:
         current = dict(state.static_pod_images)
         for component in components:

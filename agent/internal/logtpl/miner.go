@@ -101,13 +101,12 @@ type Miner struct {
 	started      atomic.Bool
 
 	// mu guards the fields below, which Families and Summary read from other goroutines.
-	mu        sync.Mutex
-	trees     map[treeKey]*tree
-	budget    budget
-	recent    []*cluster // templates created in the last 5 minutes, oldest first
-	buckets   []rateBucket
-	removed   []string // state files of dropped trees, deleted at the next save
-	stateInit bool
+	mu      sync.Mutex
+	trees   map[treeKey]*tree
+	budget  budget
+	recent  []*cluster // templates created in the last 5 minutes, oldest first
+	buckets []rateBucket
+	removed []string // state files of dropped trees, deleted at the next save
 
 	// Only the Run goroutine touches these.
 	tailers      map[string]*tailer
@@ -170,6 +169,7 @@ func New(cfg Config) (*Miner, error) {
 		lim:        limiter{rate: float64(cfg.MaxLinesPerSecond)},
 		readBuf:    make([]byte, readChunk),
 	}
+	m.budget.victim = m.victimLocked
 	for _, class := range []string{classIPs, classHostnames, classUUIDs, classNumbers, classEmails, classTokens} {
 		if !slices.Contains(cfg.Redact, class) {
 			m.logger.Warn("a log-template mask class is off, so values of that kind can appear in template text", "class", class)
@@ -246,7 +246,7 @@ func validName(s string, limit int, dots bool) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || (dots && c == '.')) {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && (!dots || c != '.') {
 			return false
 		}
 	}
@@ -259,7 +259,7 @@ func validUID(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !(c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c >= '0' && c <= '9' || c == '-') {
+		if (c < 'a' || c > 'f') && (c < 'A' || c > 'F') && (c < '0' || c > '9') && c != '-' {
 			return false
 		}
 	}
@@ -563,8 +563,8 @@ func (m *Miner) consume(t *tailer, data []byte, now time.Time) {
 			t.carry = append(t.carry, data...)
 			return
 		}
-		line := append(t.carry, data[:i]...)
-		m.handleLine(t, line, now)
+		t.carry = append(t.carry, data[:i]...)
+		m.handleLine(t, t.carry, now)
 		t.carry = t.carry[:0]
 		data = data[i+1:]
 	}
@@ -682,6 +682,17 @@ func (m *Miner) treeLocked(namespace, container string, now time.Time) *tree {
 	tr.lastActive = now
 	m.trees[key] = tr
 	return tr
+}
+
+// victimLocked picks the least recently active tree, other than except, that holds a template.
+func (m *Miner) victimLocked(except *tree) *tree {
+	var best *tree
+	for _, tr := range m.trees {
+		if tr != except && tr.lru.Len() > 0 && (best == nil || tr.lastActive.Before(best.lastActive)) {
+			best = tr
+		}
+	}
+	return best
 }
 
 func (m *Miner) dropTreeLocked(tr *tree) {

@@ -54,6 +54,11 @@ export interface KpTableProps<T> {
    * column is the card's title). Without it, a narrow table scrolls inside its own container.
    */
   cardsBelowMd?: boolean;
+  /**
+   * Cards below lg too, for tables too wide for a tablet (findings, nodes): at md their right-hand
+   * columns would otherwise sit off screen in the scroll container.
+   */
+  cardsBelowLg?: boolean;
   /** Expandable rows: the content under an expanded row, or null when the row doesn't expand. */
   renderExpanded?: (row: T) => ReactNode | null;
   /** The expand button's label for a row, e.g. "Show the 3 nodes". */
@@ -108,6 +113,7 @@ export function KpTable<T>({
   size = 'sm',
   isSelected,
   cardsBelowMd = false,
+  cardsBelowLg = false,
   renderExpanded,
   expandLabel,
   cardTitleKey,
@@ -116,7 +122,7 @@ export function KpTable<T>({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const breakpoint = useBreakpoint();
   const small = breakpoint === 'sm';
-  const cards = cardsBelowMd && small;
+  const cards = ((cardsBelowMd || cardsBelowLg) && small) || (cardsBelowLg && breakpoint === 'md');
   const baseId = useId();
   const expandHeaderId = `${baseId}-expand`;
 
@@ -146,6 +152,11 @@ export function KpTable<T>({
           {toolbar}
         </div>
       </Disclosure>
+    ) : cards ? (
+      // Cards on a tablet: the filters as a plain row above them (no table to hang a toolbar on).
+      <div className="kp-filters" role="group" aria-label={`${label} filters`}>
+        {toolbar}
+      </div>
     ) : (
       <TableToolbar aria-label={`${label} filters`}>
         <TableToolbarContent className="kp-table__toolbar">{toolbar}</TableToolbarContent>

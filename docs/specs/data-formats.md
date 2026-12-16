@@ -476,7 +476,7 @@ findings:                      # [] for negative fixtures
 | `probe_dns_success` | node | canary via agent | yes |
 | `probe_large_payload_success` | node | canary via agent (MTU) | yes |
 | `net_drops_rate`, `tcp_retrans_rate` | node | otelcol hostmetrics | no: the sidecar has no hostmetrics receiver (chart README, "No hostmetrics") |
-| `logtpl_error_rate`, `logtpl_new_templates` | node, workload | agent | no: the agent's log mining has not shipped |
+| `logtpl_error_rate`, `logtpl_new_templates` | node, workload | agent | no: needs `agent.logTemplates.enabled`; core does not read the `NodeReport` `logTemplates` section yet |
 | `apiserver_p99_latency`, `etcd_p99_latency` | cluster | metrics store (when exposed) | no: the bundled stack scrapes neither |
 | `cpu_saturation`, `memory_pressure`, `oom_kills_rate` | node | kubeletstats, kube-state-metrics | `cpu_saturation` and `memory_pressure` yes; `oom_kills_rate` no: its kube-state-metrics series is not verified on the testbed |
 | `eviction_failures`, `webhook_failures`, `image_pull_failures` | cluster, node | core Events store | no: Events-store counts are not joined into frames yet |
@@ -490,7 +490,9 @@ v1 definitions:
 - `cpu_saturation`, `memory_pressure`: CPU cores used ÷ allocatable cores, and working-set bytes ÷ allocatable memory.
 - `agent_silent`: 1 while the node's agent Lease is older than 3 × `agent.heartbeatSeconds`, 0 while it reports; no row for a node without a Lease.
 
-**Drain masking inputs** (in the frame, never scored): `upgrade_window` (node; `max by (node) (kubepulse_upgrade_window)`, which includes cordons) and `drain_state` (node; 1 while core's cache sees the Node cordoned or its `NodeReport` `upgradeWindow` active). Before any detector sees a frame, the pod-churn features (`pod_restart_rate`, `pending_pods`) of a node are dropped while either input is 1 and for 120 s after. The cluster's `pending_pods` is dropped while any node is masked. Drains cause restarts and pending pods by design.
+**Rollout features** (`rollout: true` in `features.yaml`, with the direction in which each gets worse): `node_ready` (low), `agent_silent` (high), `probe_cross_node_success`, `probe_dns_success`, `probe_large_payload_success` (low), `pod_restart_rate`, `pending_pods` (high). Step and cohort modes score only these, one-sided; an improvement is never a rollout risk. `cpu_saturation` and `memory_pressure` are left out, because drains move pods between nodes by design. Each rollout feature has a `noise_floor` (`node_ready` and `agent_silent`: 0.1).
+
+**Drain masking inputs** (in the frame, never scored): `upgrade_window` (node; `max by (node) (kubepulse_upgrade_window)`, which includes cordons) and `drain_state` (node; 1 while core's cache sees the Node cordoned or its `NodeReport` `upgradeWindow` active). Before any detector sees a frame, the pod-churn features (`pod_restart_rate`, `pending_pods`) of a node are dropped while either input is 1 and for 120 s after. The cluster's `pending_pods` is dropped while any node is masked. Drains cause restarts and pending pods by design. Outside a rollout, `node_ready` and `agent_silent` are never masked; during one, see "Masking during rollouts".
 
 **RolloutContext:**
 
@@ -500,6 +502,70 @@ v1 definitions:
  "steps": [{"id": "s_1", "kind": "cp_upgrade | node_cordon | node_drain | node_upgrade | node_uncordon | node_replace", "node": "cp-1", "ts_start": "…", "ts_end": "…"}],
  "cohorts": {"upgraded": ["cp-1"], "pending": ["worker-1", "worker-2"]}}
 ```
+
+**Rollout evaluation** (`core/kubepulse/runtime/`: `rollout.py`, `masking.py`, `detectors/mean_shift.py`, `detectors/did.py`, `recommend.py`). Parameters are `intelligence.runtime.rollout` (config.md); the defaults are uncalibrated until E2 freezes them.
+
+*Building the context* (`build_rollout_context`): a pure function of node-list snapshots over time (per node: kubelet version, `spec.unschedulable`, Ready, control-plane role, the `NodeReport` `upgradeWindow` and its reasons, and the `NodeFacts` static-pod images), an optional RolloutMonitor and optional explicit step events (Tier 2 `step_*` events, fault-equivalent replays). Snapshots are taken whenever a node changes, at the informer event time. The result is the latest rollout in the history, ongoing or ended, or nothing.
+- **Start.** Without a RolloutMonitor, at the first snapshot where a node's kubelet version changes, a node joins on a version newer than every existing node's, or a control-plane node's `kube-apiserver`, `kube-controller-manager` or `kube-scheduler` image changes to a version tag. When the node that changed had been cordoned or NotReady without a break just before (at most 1 hour), the rollout starts there. A cordon, an outage, an older node joining, or a version that becomes known are not starts, and history that begins with mixed versions starts nothing on its own. With a RolloutMonitor, the rollout starts when the monitor was created (or at its recorded start).
+- **Versions.** Kubelet versions are compared without the leading `v`. `from_version` and `to_version` are `major.minor` when the minors differ (`1.23`, `1.24`), else the full versions (`1.24.16`, `1.24.17`). A node is on `to_version` when its version equals it or extends it after `.`, `-` or `+`, so `1.24` covers every 1.24 patch and vendor build. A RolloutMonitor's versions are used as written.
+- **Steps**, per node, from consecutive snapshots inside the rollout:
+  - `cp_upgrade`: static-pod image changes on a control-plane node; changes at most 10 minutes apart extend one step.
+  - `node_cordon`: from the cordon to the uncordon (open while cordoned).
+  - `node_drain`: from the cordon until the upgrade starts or the node is uncordoned. Node lists do not show when evictions begin, so it starts with the cordon. Explicit `node_drain` events give its real start.
+  - `node_upgrade`: from the first NotReady sample while cordoned, or else the version change, until the node is Ready again. A version change after an uncordoned NotReady run starts at that run.
+  - `node_uncordon`: the uncordon, an instant.
+  - `node_replace`: a node that joins during the rollout (until it is Ready) or leaves it (an instant).
+  - Explicit step events are added as given. Step ids are `s_` plus 10 hex digits of a sha256 over kind, node and start, so rebuilding from a longer history keeps them. Steps are sorted by start, then kind in the order above, then node.
+- **Cohorts.** `upgraded` holds the current nodes on `to_version`, plus nodes whose explicit `node_upgrade` or `node_replace` event has ended (fault-equivalent replays, where versions do not change). `pending` holds the other current nodes.
+- **Kind.** `cluster-api` when the Cluster API CRDs are present; `kubeadm` when a `cp_upgrade` comes before any step on another node; `managed-nodepool` when nodes are replaced; else `manual`.
+- **End.** The first snapshot from which every node is on `to_version`, schedulable, not NotReady and without an active upgrade window, held through `endGraceMinutes`. `ended_at` is that snapshot's time plus the grace period, and a change inside the grace period restarts the wait.
+- **`rollout_id`:** the RolloutMonitor's recorded id when given; else `r_` plus 12 hex digits of a sha256 over the monitor's name, or over the start time for an auto-detected rollout.
+
+*Masking during rollouts.* With a context, before any detector sees the frame (fits included), the rows the steps explain are dropped, as well as those the drain-masking inputs drop. Replays without mask inputs therefore behave the same as the live path.
+- Churn features of a node from each of its steps' start to its end plus 120 s (open steps: through the window). The cluster's churn features are dropped while any node's are.
+- `node_ready` and `agent_silent` of a node inside its own upgrade step (`cp_upgrade`, `node_upgrade`, `node_replace`), until the step ends plus `upgradeGraceSeconds`, and never later than `maxUpgradeMaskMinutes` after it began, grace included. A rebooting node is expected to go NotReady and silent briefly, but one that never comes back (S9) fires again after the cap.
+- `agent_silent` on every node during a `cp_upgrade`, with the same rule, because a single API server restarts and every Lease ages.
+- A node that goes NotReady outside its own steps (S15 during a rollout) is never masked.
+
+*Step mode* (`mean-shift`). It asks whether the cluster changed when a step began, using a robust z-score of the mean shift.
+- **Cluster series:** for each rollout feature, its own cluster series when it has one (`pending_pods`), else the per-window median over nodes. Nodes inside their own upgrade step are left out of the median, and so are churn features while any node is drain-masked.
+- **Change points:** each distinct step start, named after the step that acts first when several share it (`cp_upgrade`, `node_upgrade`, `node_replace`, `node_drain`, `node_cordon`, `node_uncordon`).
+- **Score** at window end `e` for change point `s`, signed so that worse is positive. The reference is the points in `(s − preWindows, s]` (at least 5), with `m` their median and `scale = max(1.4826 × MAD, noise_floor)`.
+  - `z_mean` = (mean of the post-step points within `stepHorizonWindows` of `s` − `m`) / `scale`.
+  - `z_now` = the smaller of the last two post-step points' deviations.
+  - The score is `min(z_mean, z_now)` when both are positive, else 0. A break right at a step is therefore found two windows after it, a one-window dip scores 0, and a break keeps its detection while it lasts.
+  - When the last reference point already deviates by 4 scales, the change began before the step and is not blamed on it.
+- **Output:** per feature, the change point with the highest score (ties go to the latest), with risk through the `holt-winters` anchors (2 → 0, 4 → 0.6, 6 → 0.8, 10 → 1). One `cluster` detection per window, whose `step_id` comes from its top signal and whose `delta` is the latest value minus `m`.
+
+*Cohort mode* (`did`). It asks whether upgraded nodes behave worse than pending ones now, using a difference-in-differences.
+- **Per node:** `pre` is the median of the node's points in `(started_at − preWindows, started_at]`, at least 5. A node without them (it joined during the rollout) takes the median `pre` of the nodes that have one. `post` is the median of its points in the last `cohortPostWindows` windows after its own steps settled (end + max(`upgradeGraceSeconds`, 120 s)), with at least a majority of those windows present. The node's change is `Δ = post − pre`. A node still in its steps is left out of both cohorts. Churn features leave out windows in which any node is drain-masked.
+- **Spread:** `s = max(1.4826 × MAD of the pending deltas, noise_floor)`. The pending cohort is the control group.
+- **Shared-shift guard:** when the pending cohort's median Δ is itself at least 4 `s` in either direction, the change is cluster-wide. Cohort mode then says nothing about that feature and leaves it to step and baseline modes (the S1 lesson).
+- **Cohort statistic:**
+  - `T = mean(upgraded Δ) − mean(pending Δ)`, signed so that worse is positive, and `z_T = T / (s × √(1/n_u + 1/n_p))`.
+  - A one-sided permutation p-value over node labels uses every arrangement when there are at most `permutations` of them. Otherwise it draws `permutations` random arrangements, seeded with `(seed, crc32(feature), window end)`, and `p = (1 + count) / (1 + permutations)`.
+- **Per upgraded node:**
+  - `z_u = (Δ_u − median pending Δ) / (s × √(1 + 1/n_p))` in the worse direction, with the exact rank p-value among itself and the pending nodes.
+  - A node is named only when `z_u ≥ 2`.
+  - Risk is `sigma_risk(max(z_u, z_T))`, each term counting only when its p-value passes `alpha`. A p-value gates only when the cluster has enough nodes for it to reach `alpha`; on kind (4 nodes, p ≥ 0.25) the z-score decides and the explanation shows p.
+- **Output:** one `node` detection per named node, with `step_id` its latest upgrade step and `delta` = `Δ_u` − median pending Δ.
+- With no upgraded or no pending node (before the first upgrade, after the last), cohort mode is silent.
+
+*Attribution (S8).* Only detections tied to the rollout affect its recommendation.
+- Step- and cohort-mode detections are tied by construction.
+- A baseline-mode detection on a node is tied when all of these hold, and it then gets that step's id:
+  - the node has an upgrade step that started at or before the detection;
+  - the step ended at most `stepHorizonWindows` before the detection, or is still open;
+  - one of the detection's signals is a rollout feature moving in its worse direction.
+- Every other detection is still reported with `rollout_id` and `step_id` null (incidents use it), but never changes a recommendation.
+
+*Recommendation:*
+- **Window risk:** the maximum over tied detections of `weights[mode] × risk`, rounded to 4 places, with defaults step 1.0, cohort 1.0 and baseline 0.75. It is 0 when no detection is tied.
+- **Level:** `pause` at or above `thresholds.pause`, `investigate` at or above `thresholds.investigate`, else `continue`.
+- **Hysteresis:**
+  - The action rises to the highest level that each of the last `raiseWindows` windows reached.
+  - Once each of the last `clearWindows` windows was below the action, it falls to the highest level among them.
+  - With the defaults, a single-window spike raises nothing, `pause` needs 2 windows at `pause`, and it clears after 5 windows below.
 
 **Detection:**
 
@@ -515,7 +581,8 @@ v1 definitions:
 - **`entity_kind`, `entity`:** the scored entity: a node name, a workload key, or `cluster`. Incidents (§9) use the pair as their entity.
 - **`contributing_signals`:** at most 3 signals, by risk (descending) then feature name. `delta` is in the feature's unit: observed minus expected for `holt-winters` (its one-step forecast), observed minus threshold for `rules`. `weight` is the signal's share of the entity's evidence: its own risk divided by the sum over every feature that crossed, so the listed weights add up to at most 1.
 - **`explanation`:** one sentence from a fixed template (no LLM), for example `Node worker-1 is unlike its own history: probe_cross_node_success fell to 0.6 (expected 0.99; -7.8σ and -7.6σ in the last two windows).`
-- **`rollout_id`, `step_id`:** `null` for always-on detections, which come from `runtime.evaluate(window, None)` with `rules` and baseline-mode detectors. Only step- and cohort-mode detections from a RolloutMonitor's evaluation carry them.
+- **`rollout_id`, `step_id`:** set on detections tied to a rollout ("Rollout evaluation", Attribution): step- and cohort-mode detections, and baseline-mode detections on a node inside or just after its own upgrade step. `null` for every other detection, including all of `runtime.evaluate(window, None)` (always-on).
+- **`detector` of the mode methods:** `mean-shift` (step mode) and `did` (cohort mode). For `did`, `delta` is the node's difference-in-differences in the feature's unit; for `mean-shift`, the latest cluster value minus the pre-step median.
 - Only detections with `risk ≥ 0.3` are reported.
 
 **Risk mapping (v1 defaults).** E2 replaces these with a per-detector empirical-CDF calibration on control runs (experiment-run skill), so `investigate` and `pause` mean the same for every detector.
@@ -528,6 +595,13 @@ v1 definitions:
 {"rollout_id": "r_…", "ts": "…", "action": "continue | pause | investigate", "risk": 0.87,
  "reasons": ["d_…"], "hysteresis": {"state": "pause", "since": "…"}}
 ```
+
+- **`action`:** the recommendation after hysteresis ("Rollout evaluation", Recommendation).
+- **`risk`:** this window's weighted risk over tied detections.
+- **`reasons`:** the ids of this window's tied detections whose weighted risk is at or above `investigate`, strongest first. While the action holds above `continue` without such detections (clearing), the reasons that raised it are kept. `[]` while `continue`.
+- **`hysteresis.state`:** the level this window's risk alone gives, before hysteresis. `action: pause` with `state: continue` means the pause is clearing.
+- **`hysteresis.since`:** when `action` last changed.
+- **`ts`:** the window end.
 
 ## 6. Remediation formats
 

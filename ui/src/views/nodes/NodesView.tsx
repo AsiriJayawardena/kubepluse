@@ -23,6 +23,7 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
       key: 'name',
       header: 'Name',
       sortValue: (n) => n.name,
+      sortLabels: ['A to Z', 'Z to A'],
       render: (n) => (
         <Link as={RouterLink} to={nodeHref(n.name)} className="kp-node-name">
           {n.name}
@@ -132,7 +133,7 @@ export function NodesView() {
             rows={nodes}
             rowKey={(n) => n.name}
             initialSort={{ key: 'name', direction: 'ASC' }}
-            cardsBelowMd
+            cardsBelowLg
             empty={<EmptyState title="No nodes yet">Core's cluster cache has no Node objects.</EmptyState>}
           />
         ) : null}

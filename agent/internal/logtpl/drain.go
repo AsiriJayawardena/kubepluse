@@ -69,6 +69,9 @@ func newNode(parent *node, key string) *node {
 // budget is the node-wide cap on templates, shared by every tree.
 type budget struct {
 	total, max int
+	// victim returns the tree, other than except, that should give up a template when the node
+	// is over its cap, or nil.
+	victim func(except *tree) *tree
 }
 
 // tree is the Drain parse tree of one (namespace, container).
@@ -298,8 +301,18 @@ func (t *tree) attach(c *cluster, id string) {
 	t.insert(c)
 	c.elem = t.lru.PushFront(c)
 	t.budget.total++
-	for t.lru.Len() > t.maxClusters || (t.budget.total > t.budget.max && t.lru.Len() > 1) {
+	for t.lru.Len() > t.maxClusters {
 		t.evict(t.oldest())
+	}
+	for t.budget.total > t.budget.max {
+		if t.lru.Len() > 1 {
+			t.evict(t.oldest())
+		} else if v := t.budget.victim; v != nil && v(t) != nil {
+			o := v(t)
+			o.evict(o.oldest())
+		} else {
+			break
+		}
 	}
 }
 

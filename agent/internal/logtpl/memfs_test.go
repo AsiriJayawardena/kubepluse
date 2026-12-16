@@ -29,16 +29,15 @@ func newMemFS() *memFS {
 }
 
 // create makes (or replaces with a new inode) a file holding data.
-func (m *memFS) create(path, data string) *memInode {
+func (m *memFS) create(path, data string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.next++
-	ino := &memInode{id: m.next, data: []byte(data)}
-	m.files[path] = ino
-	return ino
+	m.files[path] = &memInode{id: m.next, data: []byte(data)}
 }
 
-func (m *memFS) append(path, data string) {
+//nolint:unparam // the tests share one log file path, but the helper is generic
+func (m *memFS) appendTo(path, data string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.files[path].data = append(m.files[path].data, data...)
@@ -56,12 +55,6 @@ func (m *memFS) rename(from, to string) {
 	defer m.mu.Unlock()
 	m.files[to] = m.files[from]
 	delete(m.files, from)
-}
-
-func (m *memFS) remove(path string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.files, path)
 }
 
 func (m *memFS) symlink(path string) {
@@ -86,8 +79,8 @@ func (i memInfo) Sys() any           { return i.id }
 
 type memEntry struct{ memInfo }
 
-func (e memEntry) Type() fs.FileMode           { return e.mode.Type() }
-func (e memEntry) Info() (fs.FileInfo, error)  { return e.memInfo, nil }
+func (e memEntry) Type() fs.FileMode          { return e.mode.Type() }
+func (e memEntry) Info() (fs.FileInfo, error) { return e.memInfo, nil }
 
 func (m *memFS) ReadDir(dir string) ([]fs.DirEntry, error) {
 	m.mu.Lock()

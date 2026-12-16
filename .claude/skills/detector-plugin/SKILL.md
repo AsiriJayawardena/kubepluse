@@ -22,19 +22,22 @@ class Detector(Protocol):
 - Detectors are stateless between `fit` calls except for their model, so `score` is pure: the same window gives the same detections. Persist models under `/data/models/<detector>/<cluster>/`.
 - Detectors with a model also expose `refit_seconds` and `history_seconds` (`types.Scheduled`); the engine uses them for the refit schedule.
 
-**Built so far (Phase 2 slice 3a).** Baseline mode, always on, with `rules` and `holt-winters`.
+**Built so far.** Phase 2 slice 3a: baseline mode, always on, with `rules` and `holt-winters`. Slice 3b (track R1, library only): rollout context, step and cohort modes, masking during rollouts, attribution and recommendations with hysteresis. The RolloutMonitor controller, store and API that call them are the wiring track.
 
 | Module | Holds |
 |---|---|
-| `runtime/types.py` | `Detection`, `Signal`, `DetectorCost`, `RolloutContext`, the `Detector` and `Scheduled` protocols |
+| `runtime/types.py` | `Detection`, `Signal`, `DetectorCost`, `RolloutContext`, `RolloutStep`, `Recommendation`, the `Detector` and `Scheduled` protocols |
 | `runtime/frame.py` | FeatureFrame helpers: `normalize` (or `ensure_normalized`, which skips the work for frames it produced), `series`, `from_rows` |
-| `runtime/features.yaml`, `features.py` | Catalogue v1, `build_query`, `FeatureExtractor` and the `heartbeat_provider` and `drain_state_provider` adapters |
-| `runtime/masking.py` | `apply_drain_mask` |
+| `runtime/features.yaml`, `features.py` | Catalogue v1 (with `rollout` and `worse` per feature), `build_query`, `FeatureExtractor` and the `heartbeat_provider` and `drain_state_provider` adapters |
+| `runtime/rollout.py` | `NodeState`, `NodeListSnapshot`, `RolloutSpec`, `StepEvent`, `RolloutParams`, `build_rollout_context` (pure), version helpers, `rollout_spans` |
+| `runtime/masking.py` | `apply_drain_mask`, `apply_rollout_mask` |
 | `runtime/risk.py` | `rule_risk`, `sigma_risk`, `build_detection` (top 3 signals, weights, explanation, id) |
 | `runtime/cost.py` | `CostMeter`: thread CPU time, wall latency, process peak RSS |
 | `runtime/registry.py` | `build_detectors`, `register`, `DetectorConfigError` |
-| `runtime/detectors/rules.py`, `holt_winters.py` | The two detectors |
-| `runtime/engine.py` | `evaluate()` (pure) and `RuntimeEngine` (schedule, clean-history fits) |
+| `runtime/detectors/rules.py`, `holt_winters.py` | The two configured detectors (baseline mode) |
+| `runtime/detectors/mean_shift.py`, `did.py` | The modes' reference methods: `mean-shift` (step), `did` (cohort). Not configured under `detectors`; an enabled mode always runs its method |
+| `runtime/recommend.py` | `attribute` (the S8 rule), `rollout_risk`, `advance` (pure hysteresis), `HysteresisState`, `Recommender` |
+| `runtime/engine.py` | `evaluate()` (pure) and `RuntimeEngine` (schedule, clean-history fits, mode methods, `recommend`, `build_context`) |
 
 The always-on entry point, for the leader loop (blocking calls: run them with `asyncio.to_thread`):
 
@@ -49,7 +52,22 @@ every windowSeconds:
     detections = engine.evaluate(extractor.extract(now - engine.lookback_seconds(), now))
 ```
 
-`evaluate(window, ctx=None, *, detectors, catalogue=None, modes=MODES, min_risk=0.3, on_error=None)` is the pure function behind `RuntimeEngine.evaluate`. A context is accepted, but step and cohort modes are not built yet.
+`evaluate(window, ctx=None, *, detectors, catalogue=None, modes=MODES, min_risk=0.3, on_error=None, params=None)` is the pure function behind `RuntimeEngine.evaluate`. Without a context it is exactly the always-on evaluation. With one, it also rollout-masks the frame, scores step and cohort modes (for the detectors that support them), and ties detections to the rollout.
+
+The rollout entry point, for the RolloutMonitor loop (the wiring track):
+
+```python
+history: list[NodeListSnapshot]   # appended on every node or NodeReport change, at the event time
+ctx = engine.build_context(history, spec=RolloutSpec(...) or None, step_events=(), cluster_api=crds_present, now=now)
+if ctx is not None and ctx.ended_at is None:
+    frame = extractor.extract(now - engine.lookback_seconds(ctx, now), now)
+    if engine.refit_due(now):
+        engine.fit(extractor.extract(now - engine.history_seconds(), now), now=now, ctx=ctx)
+    detections = engine.evaluate(frame, ctx)          # replaces the always-on call for this window
+    recommendation = engine.recommend(ctx, detections)  # once per window; .to_dict() is §5
+```
+
+Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the RolloutMonitor and `restore` it after a leader change. Tests drive this with `rolloutsignals.replay_rollout`.
 
 ## Features
 
@@ -67,6 +85,15 @@ every windowSeconds:
   - manual: anything else
 - **Cohorts:** `upgraded` = nodes on `toVersion`; `pending` = the rest.
 
+**As built** (`rollout.build_rollout_context`; the rules are in data-formats §5, "Rollout evaluation"):
+- A pure function of node-list snapshots (`NodeState`: kubelet version, unschedulable, Ready, control-plane, `NodeReport` upgrade window, `NodeFacts` static-pod images), an optional `RolloutSpec` (an explicit RolloutMonitor) and optional `StepEvent`s (Tier 2 `step_*` events, fault-equivalent replays). It returns the latest rollout, ongoing or ended, or None.
+- **Start:** a kubelet version change, a node joining on a newer version, or a Kubernetes static-pod image change on a control-plane node. It reaches back to the changed node's cordon or NotReady run (at most 1 h). A cordon, an outage or history that starts diverged is not a start.
+- **Steps:** derived per node from consecutive snapshots: `cp_upgrade` (static-pod changes, merged within 10 min), `node_cordon` (cordon to uncordon), `node_drain` (cordon to upgrade start: node lists don't show evictions), `node_upgrade` (NotReady-while-cordoned or version change, to Ready), `node_uncordon`, and `node_replace` (join to Ready, or leave). Explicit events are added as given. Ids hash (kind, node, start), so they are stable as history grows.
+- **Kind:** cluster-api if `cluster_api=True`; kubeadm when a `cp_upgrade` precedes other nodes' steps; managed-nodepool when nodes are replaced; else manual.
+- **End:** every node on `to_version`, schedulable, not NotReady, with no active upgrade window, held for `endGraceMinutes`.
+- **Fault-equivalent replays** (S1, S4 on Tier 1, where versions never change): pass a `RolloutSpec` and `StepEvent`s. A node whose explicit `node_upgrade`/`node_replace` event has ended counts as upgraded.
+- **Known gap:** in a manual in-place upgrade without a cordon, the first node's reboot is recognised only once its new version shows. The context then reaches back, but detections already sent in real time stay untied.
+
 ## Modes
 
 | Mode | Question | Method | Catches | Blind to |
@@ -75,7 +102,27 @@ every windowSeconds:
 | `cohort` | Do upgraded nodes behave worse than pending ones now? | Difference-in-differences per feature: (upgraded post − pre) − (pending post − pre), standardized; permutation p-value over node labels | Node-local regressions (S4, runtime or kubelet config) | Breaks that hit both cohorts (S1) |
 | `baseline` | Is this entity unlike its own history? | A detector-specific model fit on clean history | Drift, resource pressure (S7) | Changes masked by normal variance |
 
-**Drain masking.** Exclude a node's pod-churn features (restarts, pending pods) from `[cordon, uncordon + 2 min]`, or add the drain indicator as a covariate. Drains cause churn by design. Built as exclusion: `apply_drain_mask` drops a node's churn rows while `upgrade_window` (agent) or `drain_state` (core's cache) is 1 and for 120 s after. It drops the cluster's `pending_pods` while any node is masked, and it applies to fits and scores alike. `node_ready` and `agent_silent` are **not** masked, so a node reboot inside an upgrade window still fires the rules (decide this in the rollout slice; S10 must stay below `investigate`).
+**Drain masking.** Exclude a node's pod-churn features (restarts, pending pods) from `[cordon, uncordon + 2 min]`, or add the drain indicator as a covariate. Drains cause churn by design. Built as exclusion: `apply_drain_mask` drops a node's churn rows while `upgrade_window` (agent) or `drain_state` (core's cache) is 1 and for 120 s after. It drops the cluster's `pending_pods` while any node is masked, and it applies to fits and scores alike. Outside a rollout, `node_ready` and `agent_silent` are never masked.
+
+**Masking during rollouts** (`apply_rollout_mask`, applied whenever `evaluate` or `fit` gets a context):
+- A node's churn during each of its steps plus 120 s, so replays without mask inputs behave like the live path.
+- `node_ready` and `agent_silent` of a node inside its own `cp_upgrade`/`node_upgrade`/`node_replace`, until the step ends plus `upgradeGraceSeconds` (180), and at most `maxUpgradeMaskMinutes` (10) after it began. This closes the D1 gap: a reboot during its upgrade step raises nothing, but a node that never comes back (S9) fires after the cap, tied to its open step.
+- `agent_silent` on every node during a `cp_upgrade` (a single API server restarts).
+- A node NotReady outside its own steps (S15 during a rollout) still fires, untied.
+
+**Step mode as built** (`mean-shift`): a robust z-score of the mean shift, chosen over CUSUM because it needs no tuning of a drift constant and explains itself as "fell to x, expected m".
+- The input is a cluster series per rollout feature: the per-window median over nodes not in their own upgrade, or the feature's own cluster series.
+- The reference is the `preWindows` (30) up to the step: median and max(1.4826 × MAD, noise_floor).
+- The score is min(the mean of the post-step points within `stepHorizonWindows` (15), the smaller of the last two post-step points), both in the worse direction. It finds a break two windows after the step and ignores one-window dips.
+- A change already visible at the step's last reference point is not blamed on it (onset guard). Steps that share a start are one change point.
+
+**Cohort mode as built** (`did`): a difference-in-differences of each node's post median (the last `cohortPostWindows` (5) after its steps settled) against its pre-rollout median.
+- The scale is the pending cohort's robust spread, floored by noise_floor.
+- **Shared-shift guard:** a pending-cohort median shift of 4 scales or more means cluster-wide (S1): no cohort detection.
+- The cohort test is z_T with a seeded one-sided permutation p over node labels (exact when there are at most `permutations` arrangements). The node test is z_u with an exact rank p.
+- A p-value gates only when the cluster has enough nodes for it to reach `alpha`; on kind the z-score decides and the explanation shows p.
+- One detection per upgraded node with z_u ≥ 2.
+- New nodes (surge) use the cluster's pre-rollout median as their reference. Nodes still in their steps are left out.
 
 ## Detectors
 
@@ -107,10 +154,24 @@ Install the foundation models as optional extras (`uv sync --extra tsfm`). The c
 - Recommendation thresholds come from `intelligence.runtime.thresholds` (`investigate`, `pause`), with hysteresis: raise after `raiseWindows` consecutive windows, clear after `clearWindows`.
 - Explanations list the top 3 contributing signals as `(feature, entity, delta, weight)` with a sentence template. No LLM is needed here.
 
+**As built** (`recommend.py`; weights in `intelligence.runtime.rollout.weights`):
+- Window risk = max over **tied** detections of weight[mode] × risk: step 1.0, cohort 1.0, tied baseline 0.75. So a node that never came back after its upgrade (rules 1.0) gives `investigate`, not `pause`.
+- Level by thresholds.
+- Hysteresis: the action rises to the highest level each of the last `raiseWindows` windows reached, and falls, once each of the last `clearWindows` windows was below it, to the highest level among them.
+- `reasons` = this window's tied detection ids at or above `investigate`, kept while clearing.
+- `hysteresis.state` = the raw level of this window; `since` = when the action last changed.
+- `advance()` is the pure step. `Recommender` keeps one `HysteresisState` per rollout id (`state`, `restore`, `forget`).
+
 ## Outside rollouts
 
 - Core also calls `runtime.evaluate(window, None)` every window, with rules and baseline mode only (core-service skill).
 - Every detection at or above `investigate` goes to the incident controller (data-formats §9). Only detections tied to an active rollout's steps or cohorts affect a RolloutMonitor recommendation, which is the S8 attribution rule.
+- **Tying, as built** (`recommend.attribute`): step and cohort detections are tied by construction. A baseline detection is tied when all of these hold:
+  - it is on a node;
+  - that node has an upgrade step that started at or before the detection and ended at most `stepHorizonWindows` before it (or is open);
+  - one of its signals is a rollout feature moving in its worse direction. A drained node's CPU falling is not.
+
+  Everything else keeps `rollout_id` and `step_id` null.
 - Keep `contributing_signals` precise. They become the incident's `D` evidence items and, when no rule matches, its likely cause.
 
 ## Rules for research validity
@@ -128,6 +189,19 @@ Synthetic-signal unit tests covering:
 - seasonal noise without faults (no detection above `investigate`)
 - churn during a drain window (no detection thanks to masking)
 
+The rollout slice (built: `test_runtime_modes.py`, `test_runtime_rollout.py`, `test_runtime_recommend.py`) covers all of those, plus:
+- a break that began before a step, and a one-window dip after one (not blamed)
+- a surge node against the pre-rollout level
+- nodes still in their steps are left out
+- a cohort-wide regression in a 30-node cluster (sampled permutation p)
+- seeded determinism
+- a reboot inside its upgrade step (masked; without the context the rules fire at 1.0)
+- an upgrade step that never ends (fires after the cap, tied)
+- `cp_upgrade` masking agent silence everywhere
+- the seasonal test runs a whole rolling upgrade with a real reboot, and the recommendation stays `continue`
+- rollout context: kubeadm, nodepool surge, manual, patch upgrades, Cluster API, non-starts, explicit monitor and step events, two rollouts, end and grace reset, stable ids
+- hysteresis timing (raise after 2, clear after 5, step-down), weights, attribution, S8, and the §5 shape
+
 Baseline mode (built) also covers:
 - a step drop on one node's probe: rules in the same window, holt-winters within 2 windows, including a drop to 0.6 that the static rules cannot see
 - a slow drift
@@ -138,4 +212,7 @@ Baseline mode (built) also covers:
 - registry behaviour
 - the PromQL text of every query
 
-The helpers are in `core/tests/runtimesignals.py`. `replay()` drives a `RuntimeEngine` the way the leader loop does.
+The helpers are in `core/tests/runtimesignals.py` and `core/tests/rolloutsignals.py`:
+- `replay()` drives a `RuntimeEngine` the way the leader loop does, and `replay_rollout()` the way the RolloutMonitor loop will.
+- `History` builds node-list snapshots.
+- `upgrade()` gives a node's cordon, drain, upgrade and uncordon steps.

@@ -80,7 +80,8 @@ describe('Nodes table: Detections (24 h)', () => {
     expect(within(cp).getByText('High · 0.84')).toBeInTheDocument();
     const silent = within(table).getByRole('link', { name: 'worker-1' }).closest('tr')!;
     // No detections is a count of 0, never the word "None".
-    expect(within(silent).getByText('0', { selector: '.kp-num' })).toBeInTheDocument();
+    // (Open findings shows its own plain "0"; the muted one is the detections count.)
+    expect(within(silent).getByText('0', { selector: '.kp-num.kp-muted' })).toBeInTheDocument();
     expect(within(silent).queryByText('None')).toBeNull();
     expect(within(table).getByRole('columnheader', { name: /Detections \(24 h\)/ })).toBeInTheDocument();
   });

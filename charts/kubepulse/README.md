@@ -399,7 +399,7 @@ under `/host`, and single files use hostPath type `File`, directories `Directory
 | `/var/lib/kubelet/kubeadm-flags.env` | read-only | agent | kubelet flags on kubeadm (`hostPaths.kubeadmFlagsEnv`; set `false` where the file does not exist) |
 | `/etc/default/kubelet` | read-only | agent | `KUBELET_EXTRA_ARGS` on Debian-family nodes (`hostPaths.etcDefaultKubelet`; set `false` where absent) |
 | `/etc/kubernetes/manifests` | read-only | agent | static-pod images and flags (key, cert and token values are redacted) (`agent.facts.readStaticPods`) |
-| `/var/log/pods` | read-only | agent | log-template mining; raw lines never leave the node. Mounted only when `agent.logTemplates.enabled` (default `false` until log mining ships) |
+| `/var/log/pods` | read-only | agent | log-template mining; raw lines never leave the node. Mounted only when `agent.logTemplates.enabled` (default `false`; one read-only mount per entry of `agent.logTemplates.paths`, which must be under `/var/log`). The agent never follows symlinks out of the mounted paths |
 | `/etc/cni/net.d` | read-only | agent | CNI configuration file names and MTU |
 | `/proc/sys/kernel/random/boot_id` | read-only | agent | reboot detection (upgrade window) |
 | `/var/lib/kubepulse` | read-write | agent, otelcol | upgrade-window state (`window.json`), Drain state, and the otelcol write-ahead log under `agent.otelcol.queueDir`; `DirectoryOrCreate` |

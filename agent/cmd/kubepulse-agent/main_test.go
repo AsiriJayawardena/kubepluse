@@ -322,3 +322,37 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestLogMinerWiring(t *testing.T) {
+	cfg := testConfig()
+	clients, _ := fakeClients()
+	a := newAgent(cfg, clients, discard())
+	if a.logtpl != nil || a.reportLogTemplates() != nil {
+		t.Fatal("log mining built although agent.logTemplates.enabled is false")
+	}
+	for _, s := range a.subsystems() {
+		if s.name == "logtpl" {
+			t.Fatal("logtpl listed while disabled")
+		}
+	}
+
+	cfg.LogTemplates = config.LogTemplates{
+		Enabled: true, Paths: []string{"/var/log/pods"}, MaxTemplatesPerContainer: 10, SimilarityThreshold: 0.5,
+		Depth: 4, Redact: config.RedactClasses, MaxLinesPerSecond: 100, MaxOpenFiles: 4,
+	}
+	cfg.StateDir = t.TempDir()
+	a = newAgent(cfg, clients, discard())
+	if a.logtpl == nil {
+		t.Fatal("log mining not built")
+	}
+	names := []string{}
+	for _, s := range a.subsystems() {
+		names = append(names, s.name)
+	}
+	if names[len(names)-1] != "logtpl" {
+		t.Errorf("logtpl must start last, got %v", names)
+	}
+	if a.reportLogTemplates() != nil {
+		t.Error("the report section must wait for the first scan")
+	}
+}
