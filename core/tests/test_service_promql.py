@@ -18,7 +18,6 @@ from kubepulse.cli import build_parser
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.promql import PromqlClient, PromqlError, validate_url
-from kubepulse.service.serve import ServeError, check_metrics_auth
 from kubepulse.service.series import (
     CATALOGUE,
     PING_TIMEOUT,
@@ -30,6 +29,7 @@ from kubepulse.service.series import (
     plan_range,
     selector,
 )
+from kubepulse.service.serve import ServeError, check_metrics_auth
 from promqlstub import StubStore, ok, recorded
 
 FAST = RetryPolicy(attempts=3, base_seconds=0.001, max_seconds=0.002)
@@ -301,12 +301,16 @@ def test_a_step_too_large_for_a_float_is_refused() -> None:
         parse_step("9" * 400)
 
 
-# ---------------------------------------------------------------- metrics-store credentials (--metrics-auth-dir)
+# ---------------------------------------------------------------- metrics-store credentials
 
 BASIC_OK = "Basic " + base64.b64encode(b"kubepulse:s3cr3t-metrics-pw").decode()
 
 
-def auth_dir(tmp_path: Path, username: str = "kubepulse", password: str = "s3cr3t-metrics-pw") -> Path:
+def auth_dir(
+    tmp_path: Path,
+    username: str = "kubepulse",
+    password: str = "s3cr3t-metrics-pw",  # noqa: S107 - a test credential
+) -> Path:
     directory = tmp_path / "metrics-auth"
     directory.mkdir(exist_ok=True)
     (directory / "username").write_text(username + "\n", encoding="utf-8")
@@ -331,7 +335,7 @@ def test_missing_or_wrong_credentials_are_refused_without_echo(
     caplog.set_level(logging.DEBUG)
     auth = None
     if presented == "wrong":
-        files = BasicAuthFiles(auth_dir(tmp_path, password="not-the-pw-123"))
+        files = BasicAuthFiles(auth_dir(tmp_path, password="not-the-pw-123"))  # noqa: S106 - test value
         files.check()
         auth = files.header
     with StubStore(lambda path, params: ok("instant_count.json"), require_auth=BASIC_OK) as store:

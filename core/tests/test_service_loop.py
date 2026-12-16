@@ -46,11 +46,11 @@ from kubepulse.service.promql import PromqlClient
 from kubepulse.service.settings import parse_settings
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import Store
+from promqlstub import StubStore
 
 from conftest import SCHEMA_PATH, TEST_KB
 from kubefake import KUBEPULSE_CRDS, FakeKubeClient
 from openaistub import StubProvider, completion
-from promqlstub import StubStore
 from remediationfixtures import S1_REPLAY, as_content, s1_answer, s1_finding, s1_objects, s1_snapshot
 
 BUDGET = 0.2
@@ -72,7 +72,9 @@ def poll(predicate: Callable[[], bool], timeout: float = 30.0) -> None:
 class Slow:
     """Stands in for a function: signals `started`, sleeps `seconds`, then calls the real one."""
 
-    def __init__(self, real: Callable[..., Any] | None = None, seconds: float = SLOW, result: Any = None) -> None:
+    def __init__(
+        self, real: Callable[..., Any] | None = None, seconds: float = SLOW, result: Any = None
+    ) -> None:
         self.real = real
         self.seconds = seconds
         self.result = result
@@ -261,7 +263,10 @@ def test_a_slow_pack_build_stays_off_the_loop(
     env = make(cores, tmp_path, provider=ReplayProvider.load(S1_REPLAY))
     with TestClient(env.app) as client:
         ready(client)
-        assert client.post(f"/api/v1/findings/{S1_FINDING_ID}/remediations", json={}, headers=AUTH).status_code == 202
+        assert (
+            client.post(f"/api/v1/findings/{S1_FINDING_ID}/remediations", json={}, headers=AUTH).status_code
+            == 202
+        )
         assert_healthz_fast(client, slow.started)
 
 
@@ -275,7 +280,11 @@ def test_slow_validation_stays_off_the_loop(
         ready(client)
         job = client.post(f"/api/v1/findings/{S1_FINDING_ID}/remediations", json={}, headers=AUTH).json()
         assert_healthz_fast(client, slow.started)
-        poll(lambda: client.get(f"/api/v1/remediations/{job['id']}", headers=AUTH).json()["state"] == "completed")
+        poll(
+            lambda: (
+                client.get(f"/api/v1/remediations/{job['id']}", headers=AUTH).json()["state"] == "completed"
+            )
+        )
 
 
 def test_the_first_tls_set_up_stays_off_the_loop(

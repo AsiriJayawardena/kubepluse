@@ -242,7 +242,10 @@ def test_s1_end_to_end(replay_env: Env, caplog: pytest.LogCaptureFixture) -> Non
         [entry] = timeline["items"]
         assert (entry["type"], entry["ref"], entry["object"]) == ("remediation", job_id, S1_KEY)
         # Not a bare "valid": in-cluster only schema and evidence ran (ADR-0010).
-        assert entry["title"] == "suggestion for BGPPeer peer-with-route-reflectors: schema and evidence checks passed"
+        assert (
+            entry["title"]
+            == "suggestion for BGPPeer peer-with-route-reflectors: schema and evidence checks passed"
+        )
 
         events = [e for e in env.core.broadcaster.replay("elsewhere-0") if e.type == "remediation.updated"]
         assert [(e.data["id"], e.data["state"], e.data["valid"]) for e in events] == [
@@ -443,8 +446,15 @@ def test_start_up_fails_jobs_a_crashed_process_left_running(tmp_path: Path) -> N
         job = env.store.get_remediation("s_crashed000000001")
         assert job is not None
         assert (job["state"], job["error"]) == ("failed", "interrupted")
-        events = [e.data for e in env.core.broadcaster.replay("elsewhere-0") if e.type == "remediation.updated"]
-        assert {"id": "s_crashed000000001", "finding_id": S1_FINDING_ID, "state": "failed", "valid": None} in events
+        events = [
+            e.data for e in env.core.broadcaster.replay("elsewhere-0") if e.type == "remediation.updated"
+        ]
+        assert {
+            "id": "s_crashed000000001",
+            "finding_id": S1_FINDING_ID,
+            "state": "failed",
+            "valid": None,
+        } in events
         # "Suggest a fix" works again for the finding: no 409.
         assert env.post(client).status_code == 202
     env.store.close()

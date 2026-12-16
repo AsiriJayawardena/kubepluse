@@ -180,7 +180,8 @@ def test_golden_annotations_with_urls_and_credentials() -> None:
     assert masked["acme.corp/gh"] == "TOKEN_5"
 
 
-# ---------------------------------------------------------------- credentials found by position (review blocker)
+# ---------------------------------------------------------------- credentials by position (review blocker)
+
 
 def test_golden_container_flags_and_probe_headers() -> None:
     cleaned = clean_object(credential_workload())
@@ -209,11 +210,22 @@ def test_golden_container_flags_and_probe_headers() -> None:
 
 
 def test_named_value_entries_anywhere_are_scrubbed() -> None:
-    crd = {"spec": {"endpoints": [{"headers": [{"name": "X-Auth-Token", "value": "abc"}, {"name": "Accept", "value": "json"}]}]}}
+    crd = {
+        "spec": {
+            "endpoints": [
+                {"headers": [{"name": "X-Auth-Token", "value": "abc"}, {"name": "Accept", "value": "json"}]}
+            ]
+        }
+    }
     assert scrub_credentials(crd) == {
         "spec": {
             "endpoints": [
-                {"headers": [{"name": "X-Auth-Token", "value": "<redacted>"}, {"name": "Accept", "value": "json"}]}
+                {
+                    "headers": [
+                        {"name": "X-Auth-Token", "value": "<redacted>"},
+                        {"name": "Accept", "value": "json"},
+                    ]
+                }
             ]
         }
     }
@@ -222,7 +234,9 @@ def test_named_value_entries_anywhere_are_scrubbed() -> None:
 def test_golden_basic_and_bearer_credentials_in_text() -> None:
     r = Redactor()
     assert r.text("Authorization: Basic dXNlcjpwYXNzd29yZA==") == "Authorization: Basic TOKEN_1"
-    assert r.text("curl -H 'Authorization: basic YWRtaW46czNjcjN0'") == "curl -H 'Authorization: basic TOKEN_2'"
+    assert (
+        r.text("curl -H 'Authorization: basic YWRtaW46czNjcjN0'") == "curl -H 'Authorization: basic TOKEN_2'"
+    )
     assert r.text("Bearer supersecret") == "Bearer TOKEN_3"  # any Bearer value, words included
     # Prose stays readable: a Basic value is base64, never a plain word.
     assert r.text("uses Basic Authentication, not basic authorization") == (

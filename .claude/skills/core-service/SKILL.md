@@ -119,7 +119,16 @@ The contract is data-formats §9 and the configuration is `incidents`.
 ## Self-observability
 
 - **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`.
-- **Logs:** structured JSON with request ids and controller keys. Never log object specs that may contain sensitive data.
+- **Event loop:** `kubepulse_core_event_loop_lag_seconds` (how late the loop ran a 250 ms timer), `kubepulse_core_event_loop_stalls_total` (blocked over 1 s; the watchdog logs where the loop thread is, as `path:function:line` only), `kubepulse_core_gc_pause_seconds{generation}`, `kubepulse_core_log_records_dropped_total` (`service/loopwatch.py`, `service/logs.py`).
+- **Logs:** structured JSON with request ids and controller keys. Never log object specs that may contain sensitive data. Records go through a bounded queue to one writer thread, so a stalled stderr never blocks the loop (records are dropped and counted instead). `httpx`/`httpcore` stay at WARNING.
+
+## Never block the event loop
+
+Every probe, API request and SSE stream shares one asyncio loop; `/healthz` on kind once missed its 3 s timeout. Rules, each covered by `tests/test_service_loop.py` (a slow fake per candidate; `/healthz` must answer within 200 ms):
+
+- Store calls, file I/O, PromQL (`urllib`), snapshot building and diffing, pack builds, validation, analysis and TLS context loading go through `asyncio.to_thread` (a 32-thread default executor). Health pings (store, metrics store) use their own two threads; the metrics-store ping runs in a background loop and `/readyz` only reads its result.
+- The cluster cache does reduction, digests and list comparisons **outside** its lock; the lock covers map updates only, because `/readyz` and the heartbeat loop read the cache on the loop.
+- Anything new that can take more than a few milliseconds of CPU or wait on I/O gets the same treatment and a slow-fake test.
 
 ## Testing
 

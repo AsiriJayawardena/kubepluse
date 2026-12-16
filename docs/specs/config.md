@@ -109,7 +109,7 @@ remediation:
     type: openai-compatible       # the only type: POST {baseUrl}/chat/completions (Ollama, vLLM, LM Studio, hosted endpoints)
     baseUrl: http://ollama.kubepulse-system.svc:11434/v1
     model: local-model-name
-    apiKeySecret: ""              # Secret the chart mounts as the file /etc/kubepulse/llm/apiKey ("Runtime options"); needed for hosted endpoints, optional for local ones
+    apiKeySecret: ""              # Secret the chart mounts as the file /etc/kubepulse/llm/apiKey ("Runtime options"); needed for hosted endpoints, optional for local ones. Refused with an http:// baseUrl unless the host is cluster-local (*.svc, *.svc.cluster.local, localhost, or a loopback, RFC 1918 or IPv6 ULA address): the key would cross the network in cleartext
     temperature: 0.2
     maxTokens: 1500
     seed: null                    # optional integer, sent as `seed` when set (servers that ignore it still answer)
@@ -129,7 +129,7 @@ remediation:
     tokenSecret: ""
     pathMapping: []               # [{match: {kind, namespace, name_regex}, path: "clusters/prod/{namespace}/{name}.yaml"}]
   redaction:
-    enabled: true
+    enabled: true                 # false is refused unless provider.baseUrl is cluster-local (as for apiKeySecret above): unmasked prompts never leave the cluster. Credentials by position (flag values, credential-named headers; data-formats §6) are removed either way
     mask: [ips, hostnames, tokens]                   # + uuids, emails, namespaces, labels (optional); hostnames also masks e-mail addresses
   limits: {concurrentJobs: 4, perFinding: 1}       # queued or running jobs: 429 over concurrentJobs, 409 over perFinding (api.md)
 
@@ -193,8 +193,8 @@ Process options that are not part of the configuration file. The chart sets them
 | `--data-dir DIR` | `/var/lib/kubepulse-core` | The store and snapshots (the PVC) |
 | `--kb DIR` | `/opt/kubepulse/kb` | The bundled KB |
 | `--token-file FILE` | `/etc/kubepulse/auth/token` | Dashboard token for `dashboard.auth.mode: token`. Core refuses to start in that mode without it |
-| `--llm-api-key-file FILE` | `/etc/kubepulse/llm/apiKey` | The provider API key, from the Secret named by `remediation.provider.apiKeySecret`. When that key is set, core refuses to start without the file (unless `remediation.mode` is `none`). Without the file, requests carry no `Authorization` header, which suits local endpoints. Core re-reads the file when it changes, sends the key only to `remediation.provider.baseUrl` (no redirects are followed), and never logs or returns it; `/api/v1/settings` shows only `apiKeySecret` |
-| `--metrics-auth-dir DIR` | unset | Directory with the files `username` and `password` for the metrics store (`collection.prometheusUrl`). When set, core sends `Authorization: Basic ...` on every PromQL request to that URL only, follows no redirects, re-reads the files when they change, and never logs or returns them. Core refuses to start when the flag is set and a file is missing. Unset = no credentials (the default; existing Prometheus setups behind their own proxy are out of scope). The chart passes it only with `platform.metricsAuth.enabled`, mounting the Secret `kubepulse-vm-auth` there. Needed in `PromqlClient` (`service/promql.py`, a `urllib` opener: add an `Authorization` header in `_get`) and `/readyz`'s metrics check |
+| `--llm-api-key-file FILE` | `/etc/kubepulse/llm/apiKey` | The provider API key, from the Secret named by `remediation.provider.apiKeySecret`. When that key is set, core refuses to start without the file (unless `remediation.mode` is `none`). Without the file, requests carry no `Authorization` header, which suits local endpoints. Core re-reads the file when it changes, sends the key only to `remediation.provider.baseUrl` (no redirects are followed, and the pod's environment is not used: no `HTTP(S)_PROXY`, `.netrc` or `SSL_CERT_FILE`), and never logs or returns it; `/api/v1/settings` shows only `apiKeySecret`. The `httpx` and `httpcore` loggers are held at WARNING, so request URLs are not logged |
+| `--metrics-auth-dir DIR` | unset | Directory with the files `username` and `password` for the metrics store (`collection.prometheusUrl`). When set, core sends `Authorization: Basic ...` on every PromQL request (series queries, the availability check and the `/readyz` ping) to that URL only, follows no redirects and no environment proxy, re-reads the files when either changes (a re-read that fails keeps the last pair and logs the failure once, by class), and never logs or returns them. Core refuses to start when the flag is set and a file is missing, unreadable or empty, or the username contains `:`; the message names neither the path nor a value. A 401 or 403 from the store is a `metrics-store-error` (502) for the series endpoints and `ok: false` in `/readyz`. Unset = no credentials (the default). It works with any store that takes basic auth; the chart passes it only with `platform.metricsAuth.enabled`, mounting the Secret `kubepulse-vm-auth` there |
 | `--namespace NS` | `$POD_NAMESPACE` | Core's namespace, for the leader Lease |
 
 ## Runtime detectors (`intelligence.runtime.detectors`)

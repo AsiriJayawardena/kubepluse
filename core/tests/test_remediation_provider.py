@@ -221,7 +221,7 @@ def test_a_failing_audit_stops_further_requests() -> None:
         raise OSError("the store is gone")
 
     with StubProvider([error(503)]) as stub:
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="the store is gone"):
             asyncio.run(
                 provider(stub, sleeps=[]).complete(
                     MESSAGES, SCHEMA, temperature=0.2, max_tokens=900, seed=None, on_attempt=broken

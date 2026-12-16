@@ -316,7 +316,7 @@ def test_single_writer_is_sqlite(store: Store) -> None:
     assert store.single_writer is True
 
 
-# ---------------------------------------------------------------- limits under concurrency (review finding 13)
+# ---------------------------------------------------------------- limits under concurrency (finding 13)
 
 
 def test_concurrent_starts_never_exceed_the_limits(store: Store) -> None:

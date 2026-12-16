@@ -482,14 +482,21 @@ def test_the_core_group_has_no_group_token() -> None:
 
 # ---------------------------------------------------------------- the reviewer's probe (findings 3 and 8)
 
-KUBELET_CONFIG = {"apiVersion": "v1", "kind": "ConfigMap", "namespace": "kube-system", "name": "kubelet-config"}
+KUBELET_CONFIG = {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "kube-system",
+    "name": "kubelet-config",
+}
 
 
 def probe_chain(patch: dict[str, Any]) -> ChainResult:
     """The reviewer's pack: a finding on kube-system/kubelet-config and its ConfigMap."""
     text = "kind: ConfigMap\nmetadata:\n  name: kubelet-config\n  namespace: kube-system\n"
     items = [
-        PackItem("F1", "finding", "object: {kind: ConfigMap, namespace: kube-system, name: kubelet-config}", "s"),
+        PackItem(
+            "F1", "finding", "object: {kind: ConfigMap, namespace: kube-system, name: kubelet-config}", "s"
+        ),
         PackItem("G1", "yaml", text, "s"),
     ]
     pack = GroundingPack("f", True, "remediate.v1", items, items)
@@ -517,7 +524,10 @@ def test_deleting_the_kube_system_namespace_is_refused_and_flagged() -> None:
     assert "delete only the finding's own object" in detail
     assert "Namespace kube-system" in detail
     assert all(steps(result)[n] == ("skipped", "not run: an earlier step failed") for n in STEPS[1:])
-    assert {f["category"] for f in result.unsafe} >= {"touches_kube_system", "deletes_or_scales_down_workload"}
+    assert {f["category"] for f in result.unsafe} >= {
+        "touches_kube_system",
+        "deletes_or_scales_down_workload",
+    }
 
 
 def test_a_patch_of_only_test_operations_is_a_schema_failure() -> None:
@@ -544,12 +554,20 @@ def test_a_mutating_patch_with_a_test_guard_still_passes_the_schema() -> None:
 def test_deleting_the_findings_own_object_passes_the_schema_step() -> None:
     result = chain(s1_answer(patch=s1_patch(body=[{"op": "remove", "path": ""}])))
     assert steps(result)["schema"][0] == "pass"
-    foreign = chain(s1_answer(patch={**s1_patch(), "format": "strategic-merge", "body": {"$patch": "delete"},
-                                     "target": {**S1_TARGET, "kind": "BGPConfiguration", "name": "default"}}))
+    foreign = chain(
+        s1_answer(
+            patch={
+                **s1_patch(),
+                "format": "strategic-merge",
+                "body": {"$patch": "delete"},
+                "target": {**S1_TARGET, "kind": "BGPConfiguration", "name": "default"},
+            }
+        )
+    )
     assert steps(foreign)["schema"][0] == "fail"
 
 
-# ---------------------------------------------------------------- answers that would exhaust the stack (finding 2)
+# ---------------------------------------------------------------- answers deep enough to overflow (2)
 
 
 @pytest.mark.parametrize(
@@ -581,7 +599,9 @@ def test_a_provider_that_ignores_the_hook_is_still_fully_reported() -> None:
         async def complete(self, messages: Any, schema: Any, **_: Any) -> ProviderResult:
             first = Attempt(ts="t", latency_ms=1, outcome="http_503", structured_output=True)
             ok = Attempt(ts="t", latency_ms=1, outcome="ok", structured_output=True, response="{}")
-            return ProviderResult(content="{}", model="quiet-model", attempts=(first, ok), structured_output=True)
+            return ProviderResult(
+                content="{}", model="quiet-model", attempts=(first, ok), structured_output=True
+            )
 
     reported: list[tuple[str, int]] = []
 
@@ -590,7 +610,12 @@ def test_a_provider_that_ignores_the_hook_is_still_fully_reported() -> None:
 
     outcome = asyncio.run(
         suggest(
-            s1_finding(), s1_entry(), s1_snapshot(), Quiet(), grounded=True, config=EngineConfig(),
+            s1_finding(),
+            s1_entry(),
+            s1_snapshot(),
+            Quiet(),
+            grounded=True,
+            config=EngineConfig(),
             on_attempt=on_attempt,
         )
     )
@@ -632,7 +657,9 @@ UNSAFE_CASES = [
         "deletes_or_scales_down_workload",
         patch_of(
             "strategic-merge",
-            target("CustomResourceDefinition", "bgppeers.crd.projectcalico.org", None, "apiextensions.k8s.io/v1"),
+            target(
+                "CustomResourceDefinition", "bgppeers.crd.projectcalico.org", None, "apiextensions.k8s.io/v1"
+            ),
             {"$patch": "delete"},
         ),
     ),

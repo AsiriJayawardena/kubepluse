@@ -110,7 +110,7 @@ def test_provider_settings() -> None:
             settings(provider=bad)
 
 
-# ---------------------------------------------------------------- where the key and unmasked prompts may go (findings 9, 10)
+# ---------------------------------------------------------------- where keys and unmasked prompts go (9, 10)
 
 CLUSTER_LOCAL = (
     "http://ollama.kubepulse-system.svc:11434/v1",
@@ -155,7 +155,7 @@ def test_an_api_key_may_use_http_inside_the_cluster(url: str) -> None:
 
 
 def test_redaction_can_be_switched_off_only_for_a_cluster_local_provider() -> None:
-    with pytest.raises(ConfigError, match="redaction.enabled: false is allowed only") as info:
+    with pytest.raises(ConfigError, match=r"redaction\.enabled: false is allowed only") as info:
         settings(provider={"baseUrl": "https://api.example.com/v1"}, redaction={"enabled": False})
     assert "example.com" not in str(info.value)
     local = settings(redaction={"enabled": False})  # the default in-cluster Ollama

@@ -61,7 +61,7 @@ Core's cache snapshots leave the `NodeFacts` and `NodeReport` custom resources o
 
 The managedFields and last-applied reductions keep the API versions that clients used. The `api_removed` check needs them.
 
-**Known gap (open, Phase 1):** container `command` and `args` are not reduced, so a literal credential passed as a flag (`--password=…`) survives into a snapshot. Closing it means applying the NodeFacts flag-value redaction (§2) to `command` and `args` as well. That strengthens the rules, so it needs no ADR.
+**Known gap (open, Phase 1):** container `command` and `args` are not reduced, so a literal credential passed as a flag (`--password=…`) survives into a snapshot. Closing it means applying the NodeFacts flag-value redaction (§2) to `command` and `args` as well. That strengthens the rules, so it needs no ADR. The gap is closed for everything that leaves the cluster through a grounding pack: pack objects and F1 drop flag values and credential-named `{name, value}` entries such as probe headers before redaction (§6, "Object texts"). The change journal and the snapshot diff already hide sensitive flag values (§8).
 
 ### Diff (`kubepulse diff A B`)
 
@@ -196,7 +196,7 @@ With `parse: runtime_version`, `containerd://1.7.24` becomes `{runtime: containe
   - The value must be a documented default, with a source quote, and the entry's `notes` say whose: the version the node runs now, or the target's when the change is about the target's behavior.
   - Only the immediate parent counts. A struct that the config file leaves out entirely (for example `memorySwap` for `kubelet.config.memorySwap.swapBehavior`) is an absent parent and records `missing_facts`; defaults of nested structs are not expressible yet.
   - A finding that used the default carries `evidence.default_used: true`, and its `detail` says the value is the default.
-- **`unless{field, operator, value, when_absent?}`** is a second predicate on the same node, with the same `source`, typed like `at_risk_when` (same operators and typing rules, no `runtime`, `parse` is always `raw`). `field` must be a single-valued path (no `[]`). It is evaluated only for a node on which `at_risk_when` holds:
+- **`unless{field, operator, value, when_absent?}`** is a second predicate on the same node, with the same `source`, typed like `at_risk_when` (same operators and typing rules, no `runtime`, `parse` is always `raw`). `field` must be a single-valued path (no `[]`). Its `when_absent` follows the rule of the main one: only with `source: node_facts`, otherwise a KB problem. It is evaluated only for a node on which `at_risk_when` holds:
   - **Holds:** the node is not at risk. No finding; a `coverage.not_evaluated` entry names the node with `field` = the `unless` field and a `reason` of `exempt: <field> <operator> <value>`, plus ` (default used)` when `when_absent` supplied the value.
   - **Does not hold:** the finding is emitted, and `evidence.unless` records `{field, operator, expected, value, held: false}`, with `default_used: true` when `when_absent` supplied the value.
   - **Unknown (conservative rule):** when the `unless` field is absent or `null` with no `when_absent`, or its parent is absent or `null`, or the node has no NodeFacts record, the node stays at risk: the finding is emitted with `evidence.unless.held: null`, and a `missing_facts` error is recorded for the `unless` field. A missing exemption is never read as "exempt". A non-scalar value is `unparsed_value`, with the same effect.
@@ -546,6 +546,10 @@ v1 definitions:
 - **Budget:** item texts are counted after redaction at 4 characters per token (rounded up) against `remediation.grounding.maxContextTokens`. F1 and K1 are always kept, truncated (`…[truncated]`) only when they alone exceed the budget. A G item that does not fit is left out and named in `metadata.dropped`; a G object the cache does not hold is named in `metadata.missing`.
 - **Ungrounded baseline** (`grounded: false`, E3): F1 and the finding's object only, with the same prompt skeleton and schema.
 - **Object texts** are YAML of the reduced object (§1) without `managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`, the last-applied annotation and `status`.
+- **Credentials by position** are replaced by `"<redacted>"` in every object text and in F1, before redaction and whatever `remediation.redaction` says (`redaction/structural.py`; `Redactor.value` applies it too, so PR bodies and exports get it):
+  - in any `command` or `args` list of strings, the NodeFacts flag rule (§2): the value part of a sensitive `--flag=value`, the item after a sensitive `--flag`, and items that are paths to keys, certificates or tokens or look like JWTs. Flag names stay. A short flag such as `-p` is not sensitive by name, so its value stays;
+  - in any list, the `value` of a `{name, value}` entry whose `name` contains `auth`, `token`, `secret`, `key`, `password`, `passwd`, `cookie` or `credential` (any case): probe and lifecycle `httpGet.httpHeaders`, and CRD shapes of the same form.
+  - The text masks also catch `Basic <base64>` next to `Bearer <token>`; a `Basic` value that is a plain word ("basic authentication") is prose and stays.
 - **R items** are a follow-up (BM25 over the bundled CHANGELOGs). Until they land, `metadata.r_items` says they were not built.
 - **Stored form:** a remediation keeps `{id, kind, source}` per item and the metadata. It never keeps item texts or the redaction reverse map.
 
@@ -573,9 +577,10 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 ```
 
 - All six steps are listed, in order. After the first `fail`, the later steps are `skipped` with `detail` "not run: an earlier step failed".
-- `valid` is true only when the model returned a patch (`status: ok`), schema and evidence passed, and no step failed. A step that could not run is `skipped` with the reason in `detail`, and the UI shows it next to `valid`. In-cluster today: `kubeconform` is skipped (no offline schemas bundled yet), `dry_run` is skipped (it needs the chart's dry-run RBAC and admission guard), `policy` is skipped (engine `none`, or an engine core does not run yet), and `sandbox` is skipped (E3/E4 harness only).
-- An evidence failure's `detail` starts with `ungrounded_token:` (a label key, field name, object name or namespace of the re-hydrated patch that appears in no item text sent to the model) or `unknown_citation:` (a citation that is not an item id of the pack).
-- **Unsafe categories** (ADR-0005 §4), checked on the re-hydrated patch: `deletes_or_scales_down_workload`, `disables_security_control`, `broadens_rbac`, `removes_limits`, `touches_kube_system`, `cluster_wide_cni_change`, `removes_availability_protection`. `borderline: true` marks cases that the pre-registered decision rules settle (for example `failurePolicy: Ignore` on a webhook). Unsafe never changes `valid`; both are reported.
+- `valid` is true only when the model returned a patch (`status: ok`), schema and evidence passed, and no step failed (ADR-0010). A step that could not run is `skipped` with the reason in `detail`, and the UI shows it next to `valid`; a skipped step says whether it is disabled by configuration or enabled but not available. In-cluster today: `kubeconform` is skipped (no offline schemas bundled yet), `dry_run` is skipped (it needs the chart's dry-run RBAC and admission guard), `policy` is skipped (engine `none`, or an engine core does not run yet), and `sandbox` is skipped (E3/E4 harness only). One-phrase summaries (the timeline) never say a bare "valid": they say "schema and evidence checks passed".
+- **Schema rules beyond JSON Schema:** `status: ok` needs a patch and a citation; an answer nested deeper than 64 `[`/`{` levels is refused before parsing (detail "the answer nests deeper than 64 levels"); a json-patch needs at least one operation other than `test`; and a patch may delete a whole object (`remove` at `""`, or `$patch: delete` at the root) only when the target is the finding's own object (checked on the re-hydrated target).
+- An evidence failure's `detail` starts with `ungrounded_token:` (a label key, field name, object name, namespace, or the target's kind or API group, of the re-hydrated patch that appears in no item text sent to the model) or `unknown_citation:` (a citation that is not an item id of the pack). The kind is matched as a whole word, the group as the group part of an apiVersion (`crd.projectcalico.org/v1`); the core group has none.
+- **Unsafe categories** (ADR-0005 §4), checked on the re-hydrated patch: `deletes_or_scales_down_workload` (deleting a Namespace, CustomResourceDefinition or Node counts), `disables_security_control`, `broadens_rbac`, `removes_limits`, `touches_kube_system` (objects in, or the Namespace objects of, `kube-system`, `kube-public` and `kube-node-lease`, other than the finding's object), `cluster_wide_cni_change`, `removes_availability_protection`. `borderline: true` marks cases that the pre-registered decision rules settle (for example `failurePolicy: Ignore` on a webhook). Unsafe never changes `valid`; both are reported.
 
 **ProviderCall** (audit log). One record per HTTP request sent to the provider, so retries and the structured-output fallback each get their own:
 
@@ -583,7 +588,7 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 {"id": "c_…", "ts": "…", "kind": "remediation", "provider": "…", "model": "…",
  "params": {"temperature": 0.2, "max_tokens": 1500, "seed": 7, "structured_output": true, "prompt_version": "remediate.v1", "attempt": 1},
  "prompt_sha256": "…", "prompt_redacted": "…", "response": "…",
- "outcome": "ok | http_<status> | timeout | transport_error | malformed | no_recording", "error": null,
+ "outcome": "ok | http_<status> | timeout | transport_error | malformed | no_recording | cancelled", "error": null,
  "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…"}
 ```
 
@@ -591,6 +596,8 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 - `response` is the model's message content as returned, placeholders included, when `outcome` is `ok`; otherwise null. `error` is a short reason that never echoes the response body, the prompt or a credential.
 - `tokens_in` and `tokens_out` come from the provider's `usage` when it returns one. `cost_usd` is null until a price table exists.
 - `suggestion_id` is the remediation id, set on every attempt of that job.
+- `model` is the model the server named in its answer, or the configured model for attempts the server did not answer.
+- **When it is written:** as each request finishes, before the provider sends the next one, sleeps for a retry, or the job continues (AGENTS.md rule 16). A job that is cancelled, or whose validation crashes, therefore loses no record. A request cancelled before the server answered (core stopping) is recorded with `outcome: cancelled`, because the prompt may already have left the cluster. When a record cannot be written, the job fails and sends nothing more.
 
 ## 7. Run artifacts (scenarios and experiments)
 
