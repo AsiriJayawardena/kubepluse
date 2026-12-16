@@ -36,3 +36,15 @@ export function timeWindowById(id: string): TimeWindow {
 export function windowRange(window: TimeWindow, nowMs: number): { from: Date; to: Date } {
   return { from: new Date(nowMs - window.seconds * 1_000), to: new Date(nowMs) };
 }
+
+/** The most points one series should have: about one per 4 px of a 960 px chart. */
+export const MAX_POINTS = 240;
+const MIN_STEP_SECONDS = 15;
+
+/**
+ * `step` (seconds) to request for a window, so a series has at most MAX_POINTS points. Fewer points
+ * draw faster and leave less to hover over; core's own default (range / 300) gives more.
+ */
+export function stepFor(window: TimeWindow): number {
+  return Math.max(MIN_STEP_SECONDS, Math.ceil(window.seconds / MAX_POINTS));
+}

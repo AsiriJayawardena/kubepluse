@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Column, Grid } from '@carbon/react';
 import { useParams } from 'react-router';
 
@@ -54,7 +55,10 @@ const NODE_CPU: readonly SeriesSpec[] = [{ feature: 'node_cpu', name: 'CPU' }];
 const NODE_MEMORY: readonly SeriesSpec[] = [{ feature: 'node_memory', name: 'Memory (working set)' }];
 
 /** Live series from the metrics store. One time window for the whole section. */
-function NodeMetrics({ node }: { node: string }) {
+const RATIO_DOMAIN = [0, 1] as const;
+
+// memo: the page clock (useNow) re-renders its parent every few seconds; the charts must not follow.
+const NodeMetrics = memo(function NodeMetrics({ node }: { node: string }) {
   const [window, setWindow] = useTimeWindow();
   const markers = useUpgradeMarkers(node, window);
   return (
@@ -73,7 +77,7 @@ function NodeMetrics({ node }: { node: string }) {
           title="Probe success"
           description="Share of successful probes, by probe."
           specs={PROBE_SUCCESS}
-          domain={[0, 1]}
+          domain={RATIO_DOMAIN}
           markers={markers}
         />
         <NodeSeriesChart
@@ -96,7 +100,7 @@ function NodeMetrics({ node }: { node: string }) {
       </div>
     </Section>
   );
-}
+});
 
 function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: number; now: number }) {
   const facts = readFacts(node.facts);

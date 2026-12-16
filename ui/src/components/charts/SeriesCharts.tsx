@@ -11,6 +11,16 @@ import { SeriesPanel, type PanelStatus } from './SeriesPanel';
 import { toChartPoints, type ChartSeries, type Interval, type MultipleOrder } from './seriesModel';
 import { useClusterFeature, useFeatureInfo } from './seriesHooks';
 
+const refIds = new WeakMap<object, number>();
+let nextRefId = 1;
+/** A number that is the same for the same object, so data references can sit in a dependency key. */
+function refId(value: object | undefined): number {
+  if (!value) return 0;
+  let id = refIds.get(value);
+  if (id === undefined) refIds.set(value, (id = nextRefId++));
+  return id;
+}
+
 export interface SeriesSpec {
   /** Catalogue feature, `probe_success:dns`. */
   feature: string;
@@ -51,16 +61,15 @@ export function NodeSeriesChart({ node, specs, markers, title, description, wind
   );
 
   const names = usable.map((s) => s.name).join('|');
-  // A new array only when a response changed, so the chart doesn't redraw on unrelated renders.
-  const key = results.map((r) => `${r.dataUpdatedAt}:${r.errorUpdatedAt}`).join('|');
+  // Rebuilt only when a response's data changes. TanStack's structural sharing keeps the same data
+  // reference when a refetch returns identical data, so the chart is not redrawn for it.
+  const dataRefs = results.map((r) => r.data);
+  const refsKey = dataRefs.map(refId).join('|');
   const series = useMemo<ChartSeries[]>(
     () =>
-      usable.map((spec, i) => ({
-        name: spec.name,
-        points: toChartPoints(results[i]?.data?.points ?? []),
-      })),
+      names === '' ? [] : names.split('|').map((name, i) => ({ name, points: toChartPoints(dataRefs[i]?.points ?? []) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, names],
+    [names, refsKey],
   );
 
   if (usable.length === 0) {

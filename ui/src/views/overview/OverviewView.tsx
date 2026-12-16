@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Button, Column, Grid, Link, SkeletonPlaceholder, Tile } from '@carbon/react';
 import { ArrowRight } from '@carbon/icons-react';
 import type { ReactNode } from 'react';
@@ -156,7 +157,10 @@ function Tiles({ data, now }: { data: Overview; now: number }) {
 }
 
 /** Probe health and node load across the cluster. One time window for the section. */
-function ClusterMetrics() {
+const RATIO_DOMAIN = [0, 1] as const;
+
+// memo: the page clock (useNow) re-renders its parent every few seconds; the charts must not follow.
+const ClusterMetrics = memo(function ClusterMetrics() {
   const [window, setWindow] = useTimeWindow();
   return (
     <Section
@@ -173,7 +177,7 @@ function ClusterMetrics() {
           window={window}
           title="Pod-to-pod probe success"
           description="Share of successful cross-node pod probes, by node."
-          domain={[0, 1]}
+          domain={RATIO_DOMAIN}
           order="lowest-first"
         />
         <ClusterSeriesChart feature="node_cpu" window={window} title="Node CPU" description="Cores in use, by node." order="highest-first" />
@@ -187,7 +191,7 @@ function ClusterMetrics() {
       </div>
     </Section>
   );
-}
+});
 
 /** Route `/`: the cluster at a glance. */
 export function OverviewView() {

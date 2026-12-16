@@ -43,6 +43,7 @@ export interface SeriesPanelProps {
   notes?: readonly string[];
 }
 
+const NO_MARKERS: readonly Interval[] = [];
 const CHART_HEIGHT = '260px';
 const MULTIPLE_HEIGHT = '150px';
 
@@ -60,7 +61,7 @@ export function SeriesPanel({
   unit,
   window,
   domain,
-  markers = [],
+  markers = NO_MARKERS,
   order = 'lowest-first',
   notes = [],
 }: SeriesPanelProps) {
@@ -68,6 +69,13 @@ export function SeriesPanel({
   const [asTable, setAsTable] = useState(false);
   const { carbonTheme, resolved } = useTheme();
   const layout = useMemo(() => layoutSeries(series, order), [series, order]);
+  // Same object while the names and theme are unchanged, so the memoized canvas is not redrawn.
+  const names = layout.series.map((s) => s.name).join('\u0000');
+  const colors = useMemo(
+    // Small multiples colour each chart themselves; the four-series limit applies to one chart only.
+    () => (layout.mode === 'single' ? colorScale(resolved, names ? names.split('\u0000') : []) : {}),
+    [resolved, names, layout.mode],
+  );
   const ready = status.state === 'ready' && hasData(series);
 
   return (
@@ -121,7 +129,7 @@ export function SeriesPanel({
                     series={layout.series}
                     unit={unit ?? ''}
                     theme={carbonTheme}
-                    colors={colorScale(resolved, layout.series.map((s) => s.name))}
+                    colors={colors}
                     markerColor={contextColor[resolved]}
                     height={CHART_HEIGHT}
                     domain={domain}

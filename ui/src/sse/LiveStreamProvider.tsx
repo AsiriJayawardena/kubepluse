@@ -28,7 +28,8 @@ export function LiveStreamProvider({ children, factory = defaultStreamFactory }:
       onEvent: (event) => applyInvalidations(queryClient, event),
       onStatus: (status) => setState({ status, since: Date.now() }),
       onReconnected: () => {
-        void queryClient.invalidateQueries();
+        // Series have no SSE events and poll on their own; refetching them here would redraw every chart.
+        void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] !== 'series' });
       },
     });
     stream.start();

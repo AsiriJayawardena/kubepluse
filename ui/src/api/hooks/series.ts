@@ -12,7 +12,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { apiGet, isApiError } from '../client';
 import { queryKeys } from '../queryKeys';
 import type { TimeWindow } from '../../lib/timeWindow';
-import { windowRange } from '../../lib/timeWindow';
+import { stepFor, windowRange } from '../../lib/timeWindow';
 import { toRfc3339 } from './index';
 
 /** 501 means no metrics store is configured: it won't change until the install does, so stop polling. */
@@ -23,7 +23,7 @@ function refreshInterval(window: TimeWindow) {
 
 function rangeQuery(window: TimeWindow) {
   const { from, to } = windowRange(window, Date.now());
-  return { from: toRfc3339(from), to: toRfc3339(to) };
+  return { from: toRfc3339(from), to: toRfc3339(to), step: stepFor(window) };
 }
 
 /** One node's series for a catalogue feature. */

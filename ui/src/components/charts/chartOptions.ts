@@ -75,8 +75,8 @@ export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
     },
     color: { scale: input.colors },
     legend: { enabled: !compact },
-    // A line needs two samples; show the points when there are only a few.
-    points: { enabled: maxPoints <= 3 },
+    // Lines only: per-point markers are hundreds of SVG nodes. A lone sample can't draw a line, so it keeps its dot.
+    points: { enabled: maxPoints <= 1 },
     tooltip: { valueFormatter: (value: number) => formatSeriesValue(Number(value), unit) },
     toolbar: {
       enabled: !compact,
