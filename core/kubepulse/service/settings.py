@@ -34,8 +34,11 @@ Quantity = str | int | float
 
 
 class Resources(_Model):
+    """Requests = limits, except the CPU limit when `cpuLimit` is set (config.md; the canary uses it)."""
+
     cpu: Quantity = "100m"
     memory: Quantity = "128Mi"
+    cpu_limit: Quantity | None = None
 
 
 # ---------------------------------------------------------------- global
@@ -142,7 +145,7 @@ class CanaryConfig(_Model):
     port: int = Field(default=8080, ge=1, le=65535)
     peers_token_secret: str = ""
     headless_service: bool = False
-    resources: Resources = Field(default_factory=lambda: Resources(cpu="10m", memory="16Mi"))
+    resources: Resources = Field(default_factory=lambda: Resources(cpu="10m", memory="16Mi", cpu_limit="50m"))
 
 
 # ---------------------------------------------------------------- collection
