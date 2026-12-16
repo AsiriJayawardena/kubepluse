@@ -1,5 +1,5 @@
 import { Button, Checkbox, CheckboxGroup, Column, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
-import { ChevronDown, ChevronRight, Edit, Report } from '@carbon/icons-react';
+import { ChevronDown, ChevronRight, Edit, MagicWand, Report } from '@carbon/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 
@@ -35,6 +35,7 @@ const ACTORS: readonly { value: ActorFilter; label: string }[] = [
 const TYPE_LABEL: Readonly<Record<(typeof LIVE_TIMELINE_TYPES)[number], string>> = {
   change: 'Changes',
   finding: 'Findings',
+  remediation: 'Suggestions',
 };
 
 function ChangeRow({ item, change, now }: { item: TimelineItem; change: Change | undefined; now: number }) {
@@ -115,6 +116,32 @@ function FindingRow({ item, now }: { item: TimelineItem; now: number }) {
   );
 }
 
+/** A finished suggestion job (`ref` is the remediation id); the link opens it on its finding. */
+function RemediationRow({ item, now }: { item: TimelineItem; now: number }) {
+  return (
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <MagicWand size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Suggestion
+        </span>
+        <Link as={RouterLink} to={`/remediations/${encodeURIComponent(item.ref)}`} className="kp-timeline__title">
+          {item.title}
+        </Link>
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} />
+        {item.object ? (
+          <>
+            {' '}
+            · finding on <code className="kp-code">{objectKeyLabel(item.object)}</code>
+          </>
+        ) : null}
+      </p>
+    </>
+  );
+}
+
 /** Items grouped by UTC day, newest first (the API's order). */
 function groupByDay(items: readonly TimelineItem[]): { day: string; items: TimelineItem[] }[] {
   const groups: { day: string; items: TimelineItem[] }[] = [];
@@ -130,7 +157,7 @@ function groupByDay(items: readonly TimelineItem[]): { day: string; items: Timel
 /**
  * Route `/timeline`: config changes from the change journal and findings on one list, newest
  * first, with type, actor and time-window filters. Updates live from SSE `change.recorded` and
- * `finding.*`. Events, detections, steps, remediations and incidents join when core serves them.
+ * `finding.*`. Events, detections, steps and incidents join when core serves them.
  */
 export function TimelineView() {
   const [windowHours, setWindowHours] = useState<number>(24);
@@ -158,7 +185,7 @@ export function TimelineView() {
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title="Timeline"
-          description="Configuration changes and findings, newest first. Changes come from the change journal as they happen; updates live."
+          description="Configuration changes, findings and suggestions, newest first. Changes come from the change journal as they happen; updates live."
         />
 
         <div className="kp-filters" role="group" aria-label="Timeline filters">
@@ -222,6 +249,8 @@ export function TimelineView() {
                               <ChangeRow item={item} change={changeById.get(item.ref)} now={now} />
                             ) : item.type === 'finding' ? (
                               <FindingRow item={item} now={now} />
+                            ) : item.type === 'remediation' ? (
+                              <RemediationRow item={item} now={now} />
                             ) : (
                               <p>{item.title}</p>
                             )}

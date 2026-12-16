@@ -35,19 +35,23 @@ export const INSTALL_HINT = 'bash hack/install.sh install kind-kubepulse-default
 
 const DEFAULT_RETRY_SECONDS = 10;
 
+/** Auth mode `none`: shown after a 403, and up front once the session knows writes are off. */
+export const WRITES_DISABLED: Refusal = {
+  kind: 'writes-disabled',
+  notice: 'warning',
+  title: 'Writes are off in this auth mode',
+  body: 'Requesting a suggestion needs dashboard.auth.mode: token. Core is running without authentication, so the dashboard is read-only.',
+  remediationId: null,
+  retryAfterSeconds: null,
+};
+
 export function describeRefusal(error: unknown): Refusal {
   const base = { remediationId: null, retryAfterSeconds: null };
   if (isApiError(error)) {
     const wait = error.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS;
     switch (error.problemType) {
       case 'writes-disabled':
-        return {
-          ...base,
-          kind: 'writes-disabled',
-          notice: 'warning',
-          title: 'Writes are off in this auth mode',
-          body: 'Requesting a suggestion needs dashboard.auth.mode: token. Core is running without authentication, so the dashboard is read-only.',
-        };
+        return WRITES_DISABLED;
       case 'remediation-disabled':
         return {
           ...base,

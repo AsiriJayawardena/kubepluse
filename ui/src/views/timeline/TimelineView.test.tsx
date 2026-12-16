@@ -116,3 +116,34 @@ describe('TimelineView', () => {
     expect(await screen.findByText('Could not load the timeline')).toBeInTheDocument();
   });
 });
+
+describe('TimelineView: remediation items', () => {
+  it('shows a suggestion with a link that opens it on its finding', async () => {
+    const { router, user } = renderRoute('/timeline', {
+      api: {
+        'GET /api/v1/timeline': {
+          body: {
+            items: [
+              {
+                ts: '2026-12-15T11:00:20Z',
+                type: 'remediation',
+                title: 'Suggestion for k8s-1.24-kubeadm-master-label-removed completed',
+                ref: 's_done',
+                object: 'crd.projectcalico.org/BGPPeer//peer-with-route-reflectors',
+                actor: null,
+                severity: null,
+              },
+            ],
+            next_cursor: null,
+          },
+        },
+      },
+    });
+    const link = await screen.findByRole('link', { name: 'Suggestion for k8s-1.24-kubeadm-master-label-removed completed' });
+    expect(link).toHaveAttribute('href', '/remediations/s_done');
+    expect(screen.getByLabelText('Suggestions')).toBeInTheDocument();
+    await user.click(link);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/findings/${criticalFinding.id}`));
+    expect(router.state.location.hash).toBe('#suggestion-s_done');
+  });
+});

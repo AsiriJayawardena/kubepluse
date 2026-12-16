@@ -16,6 +16,8 @@ export interface ApiRequest {
 export interface Reply {
   status?: number;
   body?: unknown;
+  /** Extra response headers, such as Retry-After. */
+  headers?: Record<string, string>;
 }
 
 export type Handler = (request: ApiRequest) => Reply | Promise<Reply>;
@@ -39,7 +41,7 @@ function toResponse(reply: Reply): Response {
   const isProblem = status >= 400;
   return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
     status,
-    headers: { 'Content-Type': isProblem ? 'application/problem+json' : 'application/json' },
+    headers: { 'Content-Type': isProblem ? 'application/problem+json' : 'application/json', ...reply.headers },
   });
 }
 

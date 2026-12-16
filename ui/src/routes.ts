@@ -4,6 +4,8 @@ import { AppShell } from './components/shell/AppShell';
 import { NotFoundView } from './views/errors/NotFoundView';
 import { RouteErrorView } from './views/errors/RouteErrorView';
 import { RouteLoading } from './views/errors/RouteLoading';
+import { AuditView } from './views/audit/AuditView';
+import { RemediationRedirect } from './views/findings/RemediationRedirect';
 import { FindingDetailView } from './views/findings/FindingDetailView';
 import { FindingsView } from './views/findings/FindingsView';
 import { IncidentDetailView } from './views/incidents/IncidentDetailView';
@@ -65,6 +67,8 @@ export function createRoutes({ includeDevRoutes = true }: RouteOptions = {}): Ro
             { path: 'timeline', Component: TimelineView },
             { path: 'findings', Component: FindingsView },
             { path: 'findings/:id', Component: FindingDetailView },
+            { path: 'remediations/:id', Component: RemediationRedirect },
+            { path: 'audit', Component: AuditView },
             { path: 'settings', Component: SettingsView },
             ...(includeDevRoutes ? devOnlyRoutes : []),
             { path: '*', Component: NotFoundView },

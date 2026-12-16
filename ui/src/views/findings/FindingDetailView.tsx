@@ -19,6 +19,7 @@ import { assessmentHref, nodeHref } from '../../lib/links';
 import { nodeNameOf, objectRefLabel } from '../../lib/objects';
 import { Evidence } from './Evidence';
 import { KbEntryPanel, SourceLink } from './KbEntryPanel';
+import { SuggestionsSection } from './SuggestionsSection';
 
 const HISTORY_EVENT: Readonly<Record<FindingHistoryItem['event'], string>> = {
   created: 'Opened',
@@ -119,11 +120,7 @@ function FindingBody({ finding }: { finding: FindingDetail }) {
         )}
       </Section>
 
-      <Section id="suggestions" title="Suggestions">
-        <EmptyState title="Not available yet">
-          Validated fix suggestions arrive with the remediation engine in a later release.
-        </EmptyState>
-      </Section>
+      <SuggestionsSection finding={finding} />
 
       <Section id="history" title="History">
         <KpTable<FindingHistoryItem>

@@ -117,10 +117,10 @@ export function closeSignIn(): void {
   emit({ promptOpen: false, reason: null });
 }
 
-/** Tests: back to a signed-out state without touching storage. */
-export function resetAuth(): void {
+/** Tests: back to a signed-out state. `reload` simulates a page reload: the token is read from sessionStorage again. */
+export function resetAuth({ reload = false }: { reload?: boolean } = {}): void {
   token = null;
-  restored = true;
+  restored = !reload;
   state = { signedIn: false, version: 0, promptOpen: false, reason: null };
   for (const listener of listeners) listener();
 }

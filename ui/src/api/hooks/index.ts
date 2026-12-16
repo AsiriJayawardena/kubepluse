@@ -115,7 +115,7 @@ export function useCreateAssessment() {
 // ------------------------------------------------------------------ timeline and changes
 
 /** Timeline types with a store today (docs/specs/api.md, "Phasing"). */
-export const LIVE_TIMELINE_TYPES = ['change', 'finding'] as const satisfies readonly TimelineType[];
+export const LIVE_TIMELINE_TYPES = ['change', 'finding', 'remediation'] as const satisfies readonly TimelineType[];
 
 export type ActorFilter = 'user,unknown' | 'user' | 'unknown' | 'all';
 

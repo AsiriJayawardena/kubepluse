@@ -85,14 +85,14 @@ export function UnsafeFlags({ flags }: { flags: readonly UnsafeFlag[] }) {
 }
 
 /** The validation report: a one-line summary, the unsafe flags, then every step with its detail. */
-export function ValidationReportView({ report }: { report: ValidationReport }) {
+export function ValidationReportView({ report, hideUnsafe = false }: { report: ValidationReport; hideUnsafe?: boolean }) {
   const summary = summarizeValidation(report);
   return (
     <div className="kp-validation">
       <p className="kp-validation__summary">
         <StateLabel state={summary.state} label={summary.text} />
       </p>
-      <UnsafeFlags flags={report.unsafe} />
+      {hideUnsafe ? null : <UnsafeFlags flags={report.unsafe} />}
       <KpTable<ValidationStep>
         label="Validation steps"
         rows={report.steps}
@@ -107,7 +107,7 @@ export function ValidationReportView({ report }: { report: ValidationReport }) {
           },
           {
             key: 'detail',
-            header: s_detailHeader,
+            header: 'Detail or reason skipped',
             render: (s) => s.detail || <span className="kp-muted">No detail</span>,
           },
         ]}
@@ -116,5 +116,3 @@ export function ValidationReportView({ report }: { report: ValidationReport }) {
     </div>
   );
 }
-
-const s_detailHeader = 'Detail or reason skipped';

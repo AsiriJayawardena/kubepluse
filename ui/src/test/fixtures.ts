@@ -14,6 +14,7 @@ import type {
   Node,
   NodeDetail,
   Overview,
+  Remediation,
   SeriesFeatureList,
   Timeline,
 } from '../api/types';
@@ -193,6 +194,114 @@ export const kbEntry: KbEntry = {
   notes: null,
   when_detected: null,
   unless_detected: null,
+};
+
+// ------------------------------------------------------------------ remediation jobs
+
+const PACK = {
+  items: [
+    { id: 'F1', kind: 'finding' as const, source: `finding ${criticalFinding.id}` },
+    { id: 'K1', kind: 'kb' as const, source: 'KB k8s-1.24-kubeadm-master-label-removed' },
+    { id: 'G1', kind: 'yaml' as const, source: 'crd.projectcalico.org/BGPPeer//peer-with-route-reflectors' },
+    { id: 'G2', kind: 'node-labels' as const, source: 'Node labels and taints' },
+  ],
+  metadata: { max_context_tokens: 6000, token_estimate: 1830, dropped: [], missing: [] },
+};
+
+const jobBase = {
+  finding_id: criticalFinding.id,
+  grounded: true,
+  provider: 'openai-compatible',
+  model: 'qwen2.5-coder',
+  prompt_version: 'remediate.v1',
+  requested_by: 'token',
+  created_at: '2026-12-15T11:00:00Z',
+  started_at: '2026-12-15T11:00:01Z',
+  completed_at: null,
+  error: null,
+  suggestion: null,
+  validation: null,
+  pack: null,
+  provider_calls: 0,
+};
+
+export const queuedJob: Remediation = { ...jobBase, id: 's_queued', state: 'queued', started_at: null };
+export const runningJob: Remediation = { ...queuedJob, state: 'running', started_at: '2026-12-15T11:00:01Z' };
+export const failedJob: Remediation = {
+  ...jobBase,
+  id: 's_failed',
+  state: 'failed',
+  completed_at: '2026-12-15T11:00:30Z',
+  error: 'provider unreachable: timeout',
+  provider_calls: 2,
+};
+
+/** In-cluster validation today: schema and evidence run, the other four steps are skipped with a reason. */
+export const validationFixture = {
+  suggestion_id: 's_done',
+  valid: true,
+  unsafe: [],
+  steps: [
+    { name: 'schema' as const, status: 'pass' as const, detail: 'The answer matches the Suggestion schema.' },
+    { name: 'evidence' as const, status: 'pass' as const, detail: 'Every label key, field and name appears in the evidence.' },
+    { name: 'kubeconform' as const, status: 'skipped' as const, detail: 'no offline schemas bundled' },
+    { name: 'dry_run' as const, status: 'skipped' as const, detail: 'validation.dryRun is off' },
+    { name: 'policy' as const, status: 'skipped' as const, detail: 'policy engine is none' },
+    { name: 'sandbox' as const, status: 'skipped' as const, detail: 'sandbox runs only in the E3/E4 harness' },
+  ],
+};
+
+export const completedJob: Remediation = {
+  ...jobBase,
+  id: 's_done',
+  state: 'completed',
+  completed_at: '2026-12-15T11:00:20Z',
+  provider_calls: 1,
+  pack: PACK,
+  validation: validationFixture,
+  suggestion: {
+    id: 's_done',
+    finding_id: criticalFinding.id,
+    provider: 'openai-compatible',
+    model: 'qwen2.5-coder',
+    grounded: true,
+    prompt_version: 'remediate.v1',
+    status: 'ok',
+    summary: 'Select route reflectors by node-role.kubernetes.io/control-plane.',
+    probable_cause: 'The 1.24 upgrade removed the master label the BGPPeer selects on.',
+    patch: {
+      format: 'json-patch',
+      target: { apiVersion: 'crd.projectcalico.org/v1', kind: 'BGPPeer', name: 'peer-with-route-reflectors', namespace: null },
+      body: [{ op: 'replace', path: '/spec/nodeSelector', value: 'has(node-role.kubernetes.io/control-plane)' }],
+    },
+    risk_of_applying: 'Peers re-establish with the control-plane nodes; expect a short BGP flap.',
+    rollback: 'Replace the nodeSelector with its previous value.',
+    confidence: 0.85,
+    assumptions: ['Route reflectors run on the control plane.'],
+    citations: ['F1', 'K1', 'G2', 'G9'],
+    created_at: '2026-12-15T11:00:20Z',
+  },
+};
+
+export const insufficientJob: Remediation = {
+  ...completedJob,
+  id: 's_insufficient',
+  suggestion: {
+    ...completedJob.suggestion!,
+    id: 's_insufficient',
+    status: 'insufficient_context',
+    patch: null,
+    summary: 'The pack does not show which nodes should be route reflectors.',
+    citations: ['F1'],
+  },
+  validation: {
+    ...validationFixture,
+    suggestion_id: 's_insufficient',
+    valid: false,
+    steps: validationFixture.steps.map((step) =>
+      step.name === 'schema' ? { ...step, status: 'fail' as const, detail: 'no patch (insufficient_context)' } : { ...step, status: 'skipped' as const, detail: 'not run: an earlier step failed' },
+    ),
+  },
 };
 
 export const findingDetailFixture: FindingDetail = {
@@ -461,6 +570,17 @@ export function defaultRoutes(): Routes {
         },
       };
     },
+    'POST /api/v1/findings/:id/remediations': problem(
+      403,
+      'writes-disabled',
+      'writes are disabled when dashboard.auth.mode is none; use token or oidc',
+      'Forbidden',
+    ),
+    'GET /api/v1/remediations/:id': ({ params }) => {
+      const job = [queuedJob, runningJob, completedJob, failedJob, insufficientJob].find((j) => j.id === params.id);
+      return job ? { body: job } : problem(404, 'not-found', 'remediation not found', 'Not Found');
+    },
+    'GET /api/v1/audit': { body: { items: [], next_cursor: null } },
     'GET /api/v1/kb': { body: kbListFixture },
     'GET /api/v1/timeline': { body: timelineFixture },
     'GET /api/v1/changes': { body: { items: [nodeLabelChange, imageChange], next_cursor: null } },

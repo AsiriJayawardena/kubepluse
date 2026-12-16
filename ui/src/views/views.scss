@@ -210,3 +210,118 @@
   padding-inline-start: $spacing-05;
   list-style: square;
 }
+
+// Suggestions on the finding page: the request row, refusals, the card for one job, citation chips
+// and the evidence pack. Carbon tokens and --kp-* only; no borders.
+.kp-suggestions__actions {
+  display: flex;
+  align-items: center;
+  gap: $spacing-05;
+  margin-block: $spacing-05;
+}
+
+.kp-suggestions__none {
+  margin-block-start: $spacing-05;
+}
+
+.kp-suggestions__older {
+  margin-block-start: $spacing-05;
+}
+
+.kp-refusal {
+  margin-block-end: $spacing-05;
+}
+
+.kp-refusal__hint {
+  margin-block-start: $spacing-03;
+}
+
+.kp-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+  margin-block-start: $spacing-05;
+  padding: $spacing-05;
+  background-color: $layer-01;
+}
+
+.kp-suggestion__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-05;
+}
+
+.kp-suggestion__heading {
+  @include type.type-style('productive-heading-02');
+
+  margin-block-end: $spacing-03;
+  color: $text-primary;
+}
+
+.kp-unsafe {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+}
+
+.kp-validation {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+}
+
+.kp-patch__target {
+  margin-block-end: $spacing-03;
+}
+
+.kp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-02;
+  list-style: none;
+}
+
+// A citation chip: Carbon-shaped pill on the accent tint, no outline.
+.kp-chip {
+  @include type.type-style('code-01');
+
+  display: inline-block;
+  padding: $spacing-01 $spacing-03;
+  border-radius: 1rem;
+  background-color: var(--kp-accent-subtle);
+  color: $link-primary;
+  text-decoration: none;
+
+  &:hover {
+    color: $link-primary-hover;
+  }
+}
+
+.kp-chip--unknown {
+  color: $text-secondary;
+}
+
+.kp-pack__items {
+  margin-block-start: $spacing-03;
+  list-style: none;
+}
+
+.kp-pack__item {
+  padding: $spacing-02 $spacing-03;
+
+  // The item a citation chip jumped to.
+  &:target {
+    background-color: var(--kp-accent-subtle);
+  }
+}
+
+.kp-audit__details {
+  margin-block-start: $spacing-03;
+}
+
+.kp-signin {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+}
