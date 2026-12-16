@@ -43,5 +43,7 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     css: false,
     restoreMocks: true,
+    // Whole-page renders with Carbon are slow when the suite runs in parallel.
+    testTimeout: 15_000,
   },
 });

@@ -17,7 +17,7 @@ describe('TimelineView', () => {
     await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
 
     const [call] = api.callsTo('GET', '/api/v1/timeline');
-    expect(call?.searchParams.get('types')).toBe('change,finding');
+    expect(call?.searchParams.get('types')).toBe('change,finding,remediation');
     expect(call?.searchParams.get('actor')).toBe('user,unknown');
     const from = Date.parse(call?.searchParams.get('from') ?? '');
     expect(Date.now() - from).toBeGreaterThan(23.9 * 3_600_000);
@@ -81,6 +81,7 @@ describe('TimelineView', () => {
     await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('actor')).toBe('all'));
 
     await user.click(screen.getByRole('checkbox', { name: 'Findings' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
     await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('types')).toBe('change'));
 
     await user.selectOptions(screen.getByLabelText('Time window'), '1');
@@ -141,7 +142,7 @@ describe('TimelineView: remediation items', () => {
     });
     const link = await screen.findByRole('link', { name: 'Suggestion for k8s-1.24-kubeadm-master-label-removed completed' });
     expect(link).toHaveAttribute('href', '/remediations/s_done');
-    expect(screen.getByLabelText('Suggestions')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Suggestions' })).toBeChecked();
     await user.click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/findings/${criticalFinding.id}`));
     expect(router.state.location.hash).toBe('#suggestion-s_done');

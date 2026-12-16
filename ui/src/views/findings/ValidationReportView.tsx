@@ -1,16 +1,8 @@
 import type { UnsafeFlag, ValidationReport, ValidationStep } from '../../api/types';
+import { STEP_LABEL, summarizeValidation } from './validationSummary';
 import { KpTable } from '../../components/data/KpTable';
 import { Notice } from '../../components/feedback';
 import { StateLabel, type StateKind } from '../../components/status/StateLabel';
-
-const STEP_LABEL: Readonly<Record<ValidationStep['name'], string>> = {
-  schema: 'Schema',
-  evidence: 'Evidence',
-  kubeconform: 'Kubeconform',
-  dry_run: 'Server dry run',
-  policy: 'Policy',
-  sandbox: 'Sandbox',
-};
 
 const STEP_STATE: Readonly<Record<ValidationStep['status'], { state: StateKind; label: string }>> = {
   pass: { state: 'ok', label: 'Passed' },
@@ -27,44 +19,6 @@ const UNSAFE_LABEL: Readonly<Record<UnsafeFlag['category'], string>> = {
   cluster_wide_cni_change: 'Cluster-wide CNI change',
   removes_availability_protection: 'Removes availability protection',
 };
-
-export function stepLabel(name: ValidationStep['name']): string {
-  return STEP_LABEL[name];
-}
-
-export interface ValidationSummary {
-  state: StateKind;
-  /** One sentence. `valid: true` never reads as a bare "Valid" while checks were skipped. */
-  text: string;
-}
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
-/**
- * What `valid` means, in words. Core's in-cluster chain runs only the schema and evidence steps;
- * kubeconform, dry run, policy and sandbox are skipped (each with its reason), so a valid
- * suggestion reads "Schema and evidence checks passed; 4 checks skipped".
- */
-export function summarizeValidation(report: ValidationReport): ValidationSummary {
-  const failed = report.steps.find((s) => s.status === 'fail');
-  const passed = report.steps.filter((s) => s.status === 'pass');
-  const skipped = report.steps.filter((s) => s.status === 'skipped');
-  if (!report.valid) {
-    return {
-      state: 'failed',
-      text: failed ? `Not valid: the ${STEP_LABEL[failed.name].toLowerCase()} check failed` : 'Not valid',
-    };
-  }
-  const names = passed.map((s) => STEP_LABEL[s.name]);
-  const passedText =
-    names.length === 0
-      ? 'Checks passed'
-      : `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`} ${names.length === 1 ? 'check' : 'checks'} passed`;
-  if (skipped.length === 0) return { state: 'ok', text: passedText };
-  return { state: 'ok', text: `${passedText}; ${plural(skipped.length, 'check')} skipped` };
-}
 
 /** Unsafe flags, each as its own notice: a warning, or a softer info when borderline. */
 export function UnsafeFlags({ flags }: { flags: readonly UnsafeFlag[] }) {

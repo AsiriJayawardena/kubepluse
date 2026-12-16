@@ -8,7 +8,7 @@ const FORMAT_LABEL: Readonly<Record<SuggestionPatch['format'], string>> = {
   manifest: 'Replacement manifest',
 };
 
-export function targetLabel(target: SuggestionPatch['target']): string {
+function targetLabel(target: SuggestionPatch['target']): string {
   return `${target.kind} ${target.namespace ? `${target.namespace}/` : ''}${target.name}`;
 }
 

@@ -4,7 +4,7 @@ import { ApiError } from '../../api/client';
 import type { Problem } from '../../api/types';
 import { validationFixture } from '../../test/fixtures';
 import { describeRefusal } from './remediationErrors';
-import { summarizeValidation } from './ValidationReportView';
+import { summarizeValidation } from './validationSummary';
 
 function refused(status: number, type: string, extensions: Record<string, unknown> = {}, retryAfter: number | null = null): ApiError {
   const problem = { type: `https://kubepulse.example.io/problems/${type}`, title: 't', status, detail: 'd' } as Problem;
@@ -13,12 +13,12 @@ function refused(status: number, type: string, extensions: Record<string, unknow
 
 describe('summarizeValidation', () => {
   it('never reads as a bare "Valid" while checks were skipped', () => {
-    expect(summarizeValidation(validationFixture)).toEqual({ state: 'ok', text: 'Schema and Evidence checks passed; 4 checks skipped' });
+    expect(summarizeValidation(validationFixture)).toEqual({ state: 'ok', text: 'Schema and evidence checks passed; 4 checks skipped' });
   });
 
   it('says so when nothing was skipped, and counts one skipped check', () => {
     const allPass = { ...validationFixture, steps: validationFixture.steps.map((s) => ({ ...s, status: 'pass' as const })) };
-    expect(summarizeValidation(allPass).text).toBe('Schema, Evidence, Kubeconform, Server dry run, Policy and Sandbox checks passed');
+    expect(summarizeValidation(allPass).text).toBe('Schema, evidence, kubeconform, server dry run, policy and sandbox checks passed');
     const one = { ...allPass, steps: allPass.steps.map((s) => (s.name === 'sandbox' ? { ...s, status: 'skipped' as const } : s)) };
     expect(summarizeValidation(one).text).toMatch(/; 1 check skipped$/);
   });

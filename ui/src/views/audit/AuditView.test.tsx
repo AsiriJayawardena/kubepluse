@@ -67,7 +67,8 @@ describe('AuditView', () => {
     const { user } = renderRoute('/audit', { api: { 'GET /api/v1/audit': { body: AUDIT } } });
     const list = await screen.findByRole('list', { name: 'Audit entries' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-    expect(within(list).getByText(/qwen2.5-coder · 2.4 s/)).toBeInTheDocument();
+    expect(within(list).getAllByText(/qwen2.5-coder/)).toHaveLength(2);
+    expect(within(list).getByText('2.4 s')).toBeInTheDocument();
     expect(within(list).getByText('timeout')).toBeInTheDocument();
     expect(within(list).getByText('remediation.request')).toBeInTheDocument();
     expect(screen.queryByText('Fix HOST_1 please')).not.toBeInTheDocument();

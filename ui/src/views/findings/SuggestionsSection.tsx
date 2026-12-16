@@ -10,7 +10,8 @@ import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
 import { useNow } from '../../lib/useNow';
 import { describeRefusal, INSTALL_HINT, WRITES_DISABLED, type Refusal } from './remediationErrors';
-import { SuggestionCard, suggestionAnchor } from './SuggestionCard';
+import { suggestionAnchor } from './anchors';
+import { SuggestionCard } from './SuggestionCard';
 
 function RefusalNotice({ refusal }: { refusal: Refusal }) {
   const { signedIn } = useAuth();

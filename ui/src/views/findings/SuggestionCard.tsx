@@ -8,13 +8,9 @@ import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
 import { StateLabel, type StateKind } from '../../components/status/StateLabel';
 import { formatPercent } from '../../lib/format';
+import { suggestionAnchor } from './anchors';
 import { PatchView } from './PatchView';
 import { UnsafeFlags, ValidationReportView } from './ValidationReportView';
-
-/** Id of a job's card, so a refusal can link to the running job. */
-export function suggestionAnchor(id: string): string {
-  return `suggestion-${id}`;
-}
 
 function packAnchor(jobId: string, itemId: string): string {
   return `pack-${jobId}-${itemId}`;

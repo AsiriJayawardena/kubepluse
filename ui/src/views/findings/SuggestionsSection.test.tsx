@@ -216,7 +216,7 @@ describe('Suggestion rendering', () => {
 
   it('says what "valid" covers: schema and evidence passed, the rest skipped, with each reason', async () => {
     const { section } = await renderCompleted();
-    expect(within(section).getByText('Schema and Evidence checks passed; 4 checks skipped')).toBeInTheDocument();
+    expect(within(section).getByText('Schema and evidence checks passed; 4 checks skipped')).toBeInTheDocument();
     expect(within(section).queryByText(/^Valid$/)).not.toBeInTheDocument();
     const table = within(section).getByRole('table', { name: 'Validation steps' });
     const rows = within(table).getAllByRole('row').slice(1);

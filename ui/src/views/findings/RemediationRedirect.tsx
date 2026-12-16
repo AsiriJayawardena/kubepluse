@@ -7,7 +7,7 @@ import { Loading } from '../../components/data/states';
 import { Notice } from '../../components/feedback';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { findingHref } from '../../lib/links';
-import { suggestionAnchor } from './SuggestionCard';
+import { suggestionAnchor } from './anchors';
 
 /** Route `/remediations/:id`: the timeline links here; it opens the suggestion on its finding. */
 export function RemediationRedirect() {
