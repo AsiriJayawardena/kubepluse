@@ -113,7 +113,9 @@ class Core:
         )
         kb = load_kb(TEST_KB, schema_path=SCHEMA_PATH, check_fixtures=False)
         fake = FakeKubeClient(s1_objects(), extra_resources=KUBEPULSE_CRDS)
-        settings = parse_settings({"agent": {"enabled": False}})
+        settings = parse_settings(
+            {"agent": {"enabled": False}, "intelligence": {"runtime": {"enabled": False}}}
+        )
         self.core = CoreService(settings, options, fake, self.store, kb, promql)
         if provider is not None:
             self.core.remediations.providers = {provider.name: provider}

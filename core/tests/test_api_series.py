@@ -75,7 +75,14 @@ def build(
         if store
         else None
     )
-    core = CoreService(parse_settings({"agent": {"enabled": False}}), options, fake, findings, kb, promql)
+    core = CoreService(
+        parse_settings({"agent": {"enabled": False}, "intelligence": {"runtime": {"enabled": False}}}),
+        options,
+        fake,
+        findings,
+        kb,
+        promql,
+    )
     return core, findings, create_app(core, auth or Authenticator("none"))
 
 
@@ -369,6 +376,7 @@ def test_core_queries_and_pings_with_the_metrics_auth_credentials(
             {
                 "agent": {"enabled": False},
                 "collection": {"mode": "existing-prometheus", "prometheusUrl": stub.url},
+                "intelligence": {"runtime": {"enabled": False}},
             }
         )
         options = RuntimeOptions(
@@ -410,7 +418,12 @@ def test_a_huge_step_is_capped_at_the_window(tmp_path: Path, stores: list[Store]
             response = client.get(f"/api/v1/series?feature=probe_latency_p95&{RANGE}&step=100000000")
     assert response.status_code == 200, response.text
     assert response.json()["step"] == 3600
-    [(_, params)] = [r for r in stub.requests if r[0].endswith("/query_range")]
+    # Only this request's query: background loops (runtime evaluation) may query the store too.
+    [(_, params)] = [
+        r
+        for r in stub.requests
+        if r[0].endswith("/query_range") and "kubepulse_probe_latency_seconds_bucket" in r[1]["query"]
+    ]
     assert params["step"] == "3600"
     assert "[3600s]" in params["query"]
 
