@@ -10,6 +10,10 @@ import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
 import { EmptyState, Loading, NotReported } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
+import { NodeSeriesChart, type SeriesSpec } from '../../components/charts/SeriesCharts';
+import { useUpgradeMarkers } from '../../components/charts/seriesHooks';
+import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
+import { useTimeWindow } from '../../components/charts/useTimeWindow';
 import { Notice } from '../../components/feedback';
 import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
@@ -37,6 +41,61 @@ function List({ items, empty }: { items: readonly string[] | null; empty?: strin
 
 function ratio(value: number | null | undefined) {
   return value === null || value === undefined ? null : <span className="kp-num">{formatPercent(value)}</span>;
+}
+
+const PROBE_SUCCESS: readonly SeriesSpec[] = [
+  { feature: 'probe_success:cross_node_host', name: 'Host cross-node' },
+  { feature: 'probe_success:cross_node_pod', name: 'Pod cross-node' },
+  { feature: 'probe_success:dns', name: 'DNS' },
+  { feature: 'probe_success:large_payload', name: 'Large payload' },
+];
+const PROBE_LATENCY: readonly SeriesSpec[] = [{ feature: 'probe_latency_p95', name: 'All probes, p95' }];
+const NODE_CPU: readonly SeriesSpec[] = [{ feature: 'node_cpu', name: 'CPU' }];
+const NODE_MEMORY: readonly SeriesSpec[] = [{ feature: 'node_memory', name: 'Memory (working set)' }];
+
+/** Live series from the metrics store. One time window for the whole section. */
+function NodeMetrics({ node }: { node: string }) {
+  const [window, setWindow] = useTimeWindow();
+  const markers = useUpgradeMarkers(node, window);
+  return (
+    <Section
+      id="metrics"
+      title="Metrics"
+      description="Probe results, CPU and memory over time. Charts refresh on their own; the upgrade window is marked when the agent reports one."
+    >
+      <div className="kp-chart-toolbar">
+        <TimeWindowPicker value={window} onChange={setWindow} />
+      </div>
+      <div className="kp-chart-grid">
+        <NodeSeriesChart
+          node={node}
+          window={window}
+          title="Probe success"
+          description="Share of successful probes, by probe."
+          specs={PROBE_SUCCESS}
+          domain={[0, 1]}
+          markers={markers}
+        />
+        <NodeSeriesChart
+          node={node}
+          window={window}
+          title="Probe latency"
+          description="95th percentile, all probes."
+          specs={PROBE_LATENCY}
+          markers={markers}
+        />
+        <NodeSeriesChart node={node} window={window} title="CPU" description="Cores in use." specs={NODE_CPU} markers={markers} />
+        <NodeSeriesChart
+          node={node}
+          window={window}
+          title="Memory"
+          description="Working set."
+          specs={NODE_MEMORY}
+          markers={markers}
+        />
+      </div>
+    </Section>
+  );
 }
 
 function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: number; now: number }) {
@@ -148,6 +207,8 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
           <EmptyState title="Not reported yet">This node has no NodeReport yet.</EmptyState>
         )}
       </Section>
+
+      <NodeMetrics node={node.name} />
 
       <Section id="upgrade-window" title="Upgrade window">
         {report?.upgradeWindow ? (

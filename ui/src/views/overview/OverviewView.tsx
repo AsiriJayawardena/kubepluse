@@ -5,6 +5,10 @@ import { Link as RouterLink } from 'react-router';
 
 import { useOverview } from '../../api/hooks';
 import type { Overview, SeverityCounts } from '../../api/types';
+import { ClusterSeriesChart } from '../../components/charts/SeriesCharts';
+import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
+import { useTimeWindow } from '../../components/charts/useTimeWindow';
+import { Section } from '../../components/data/Section';
 import { DataNotices } from '../../components/data/DataNotices';
 import { Loading, NotReported } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
@@ -151,6 +155,40 @@ function Tiles({ data, now }: { data: Overview; now: number }) {
   );
 }
 
+/** Probe health and node load across the cluster. One time window for the section. */
+function ClusterMetrics() {
+  const [window, setWindow] = useTimeWindow();
+  return (
+    <Section
+      id="metrics"
+      title="Cluster metrics"
+      description="Pod-to-pod probe success and node load from the metrics store. Charts refresh on their own."
+    >
+      <div className="kp-chart-toolbar">
+        <TimeWindowPicker value={window} onChange={setWindow} />
+      </div>
+      <div className="kp-chart-grid">
+        <ClusterSeriesChart
+          feature="probe_success:cross_node_pod"
+          window={window}
+          title="Pod-to-pod probe success"
+          description="Share of successful cross-node pod probes, by node."
+          domain={[0, 1]}
+          order="lowest-first"
+        />
+        <ClusterSeriesChart feature="node_cpu" window={window} title="Node CPU" description="Cores in use, by node." order="highest-first" />
+        <ClusterSeriesChart
+          feature="node_memory"
+          window={window}
+          title="Node memory"
+          description="Working set, by node."
+          order="highest-first"
+        />
+      </div>
+    </Section>
+  );
+}
+
 /** Route `/`: the cluster at a glance. */
 export function OverviewView() {
   const query = useOverview();
@@ -184,6 +222,9 @@ export function OverviewView() {
         ) : query.data ? (
           <Tiles data={query.data} now={now} />
         ) : null}
+      </Column>
+      <Column sm={4} md={8} lg={16}>
+        <ClusterMetrics />
       </Column>
     </Grid>
   );

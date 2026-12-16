@@ -80,7 +80,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 |---|---|---|---|
 | UpgradeAssessment | Create; spec change; `rerun` annotation; schedule | Snapshot → `prechange.analyze` (in a thread pool) → upsert findings (stable ids; resolve findings that disappeared) | phase, summary, topFindings, conditions, observedGeneration |
 | RolloutMonitor | Create; auto-detect (node kubelet versions diverge, or static-pod image changes) | Build the RolloutContext, then every `windowSeconds` call `runtime.evaluate(window, context)` → detections → recommendation with hysteresis | phase, cohorts, currentStep, recommendation, conditions |
-| Remediation jobs | API request; optional auto for new `critical` findings | `remediation.suggest(finding)` then `remediation.validate(...)` | store only, plus SSE |
+| Remediation jobs (the exception: they run on **any** replica, the one that accepted the POST; every replica has the cache, limits are counted in the store, and stale jobs are failed as `interrupted`) | API request; optional auto for new `critical` findings (not built) | `remediation.engine.suggest(...)`, which builds the pack and runs the validation chain (`remediation/jobs.py`) | store only, plus SSE `remediation.updated` |
 | Runtime evaluation (always on) | Every `intelligence.runtime.windowSeconds` | `runtime.evaluate(window, None)`: rules and baseline-mode detectors over every node and workload → detections. While a RolloutMonitor runs, its own evaluation also covers step and cohort modes; deduplicate by (detector, entity, window) | store only, plus SSE `detection.created` |
 | Incident analysis jobs | API request; automatic for new high or critical incidents when `incidents.explain: auto` | `remediation.analyze_incident(pack)`, then rollback computation and `remediation.validate(...)` per action | store only, plus SSE `analysis.updated` |
 
@@ -118,7 +118,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 
 ## Self-observability
 
-- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`.
+- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`.
 - **Logs:** structured JSON with request ids and controller keys. Never log object specs that may contain sensitive data.
 
 ## Testing

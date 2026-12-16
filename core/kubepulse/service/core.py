@@ -4,13 +4,16 @@ Every replica:
 - runs discovery (at start, then every 10 minutes) and the informers that fill the cluster cache;
 - runs the agent-heartbeat informer and turns Lease ages into `agent.silent`/`agent.recovered`;
 - builds change records from cache events (`service.journal`; a follower keeps a short window);
+- runs the remediation jobs it accepts (`remediation.jobs`: advise only, limits counted in the
+  store, interrupted jobs failed on stop);
 - serves the API (`kubepulse.api.app`).
 
 The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
 - the UpgradeAssessment controller;
 - the change journal's writer (`core.changes`), which stores records and publishes `change.recorded`;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
-- the daily retention job: audit (`audit.retentionDays`) and changes (`core.changes.retentionDays`).
+- the daily retention job: audit, provider calls and finished remediation jobs
+  (`audit.retentionDays`), and changes (`core.changes.retentionDays`).
 
 Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served. A new term
 waits for the previous term's tasks to finish first, so two journal runs never overlap.
@@ -33,6 +36,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from kubepulse.kb.loader import KnowledgeBase
+from kubepulse.remediation.credentials import ApiKeyFile
+from kubepulse.remediation.jobs import RemediationJobs
 from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
 from kubepulse.service.cache import ClusterCache
 from kubepulse.service.crds import (
@@ -55,6 +60,7 @@ from kubepulse.service.series import AVAILABILITY_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
 from kubepulse.snapshot.formats import utc_now
+from kubepulse.snapshot.model import Snapshot
 from kubepulse.store.repo import Store
 
 log = logging.getLogger(__name__)
@@ -90,6 +96,8 @@ class RuntimeOptions:
     discovery_backoff: RetryPolicy = field(
         default_factory=lambda: RetryPolicy(attempts=1_000_000, base_seconds=2.0, max_seconds=60.0)
     )
+    # The provider API key file (`--llm-api-key-file`); None: requests carry no key.
+    llm_api_key_file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +182,17 @@ class CoreService:
         # baseline. Every replica builds records; only the leader's `run` writes them.
         self.journal = ChangeRecorder(store=store, publish=self.publish, config=settings.core.changes)
         self.cache.add_listener(self.journal.on_cache_event)
+        # Advise-only remediation jobs (ADR-0005): read the cache and the KB, never write to a cluster.
+        self.remediations = RemediationJobs(
+            settings=settings,
+            store=store,
+            snapshot=self._remediation_snapshot,
+            kb=lambda: self.kb,
+            publish=self.publish,
+            ready=lambda: self.discovered.is_set() and self.cache.synced(),
+            identity=options.identity,
+            api_key=ApiKeyFile(options.llm_api_key_file),
+        )
         self.elector: LeaderElector | None = None
         self.discovered = asyncio.Event()
         self._stop = asyncio.Event()
@@ -224,8 +243,15 @@ class CoreService:
         else:
             await self._start_leading()
 
+    def _remediation_snapshot(self) -> Snapshot:
+        """The current cache as a snapshot, for a remediation pack (blocking; not written to disk)."""
+        return self.cache.build_snapshot(
+            context=self.options.context, excluded_resources=self.settings.core.watch.exclude_resources
+        )
+
     async def stop(self) -> None:
         self._stop.set()
+        await self.remediations.stop()
         await self._stop_leading()
         tasks, self._tasks = self._tasks, []
         if tasks:
@@ -378,6 +404,13 @@ class CoreService:
                     log.info("change retention removed %d records", removed)
             except Exception:
                 log.exception("change retention failed")
+        # Provider calls are always recorded (AGENTS.md rule 16), so they are always pruned.
+        try:
+            calls, jobs = await asyncio.to_thread(self.remediations.prune, self.settings.audit.retention_days)
+            if calls or jobs:
+                log.info("remediation retention removed %d provider calls and %d jobs", calls, jobs)
+        except Exception:
+            log.exception("remediation retention failed")
 
     # ------------------------------------------------------------ queries used by the API
 

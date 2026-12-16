@@ -32,10 +32,23 @@ export const queryKeys = {
     list: (params: object) => ['changes', 'list', params] as const,
     detail: (id: string) => ['changes', 'detail', id] as const,
   },
+  series: {
+    all: ['series'] as const,
+    features: () => ['series', 'features'] as const,
+    node: (node: string, feature: string, window: string) => ['series', 'node', node, feature, window] as const,
+    cluster: (feature: string, window: string) => ['series', 'cluster', feature, window] as const,
+  },
   // Resources whose endpoints land later (docs/specs/api.md, "Phasing"). Their SSE events already
   // have invalidation rules.
   rollouts: { all: ['rollouts'] as const },
   incidents: { all: ['incidents'] as const },
   detections: { all: ['detections'] as const },
-  remediations: { all: ['remediations'] as const },
+  remediations: {
+    all: ['remediations'] as const,
+    detail: (id: string) => ['remediations', 'detail', id] as const,
+  },
+  audit: {
+    all: ['audit'] as const,
+    list: (params: object) => ['audit', 'list', params] as const,
+  },
 };

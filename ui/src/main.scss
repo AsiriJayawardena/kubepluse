@@ -22,6 +22,7 @@
 @use 'components/shell/shell';
 @use 'components/status/status';
 @use 'components/data/data';
+@use 'components/charts/charts';
 @use 'views/views';
 
 // Last, so the borderless rules follow Carbon's notification styles.

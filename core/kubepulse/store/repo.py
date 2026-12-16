@@ -36,11 +36,33 @@ from sqlalchemy.orm import InstrumentedAttribute, Session, sessionmaker
 from kubepulse.kb.model import SEVERITIES, severity_rank
 from kubepulse.service.metrics import STORE_SECONDS
 from kubepulse.snapshot.formats import utc_now
-from kubepulse.store.models import Assessment, AuditRecord, Change, Finding, SnapshotRecord
+from kubepulse.store.models import (
+    Assessment,
+    AuditRecord,
+    Change,
+    Finding,
+    ProviderCall,
+    Remediation,
+    SnapshotRecord,
+)
 
 T = TypeVar("T")
 HISTORY_LIMIT: Final = 100
 STATUSES: Final = ("open", "resolved")
+ACTIVE_STATES: Final = ("queued", "running")
+AUDIT_TYPES: Final = ("action", "provider_call")
+
+
+class LimitError(Exception):
+    """A remediation request over `remediation.limits` (api.md, "Remediation jobs").
+
+    `kind` is `per_finding` (409) or `concurrent` (429); `active` names the blocking jobs.
+    """
+
+    def __init__(self, kind: str, active: list[str]) -> None:
+        super().__init__(kind)
+        self.kind = kind
+        self.active = active
 
 
 class CursorError(ValueError):
@@ -205,6 +227,50 @@ def audit_document(row: AuditRecord) -> dict[str, Any]:
         "target": row.target,
         "request_id": row.request_id,
         "detail": row.detail,
+    }
+
+
+def remediation_document(row: Remediation) -> dict[str, Any]:
+    """The `Remediation` shape of `GET /api/v1/remediations/{id}` (api.md, "Remediation jobs")."""
+    return {
+        "id": row.id,
+        "finding_id": row.finding_id,
+        "state": row.state,
+        "grounded": row.grounded,
+        "provider": row.provider,
+        "model": row.model,
+        "prompt_version": row.prompt_version,
+        "requested_by": row.requested_by,
+        "created_at": row.created_at,
+        "started_at": row.started_at,
+        "completed_at": row.completed_at,
+        "error": row.error,
+        "suggestion": row.suggestion,
+        "validation": row.validation,
+        "pack": row.pack,
+        "provider_calls": row.provider_calls,
+    }
+
+
+def provider_call_document(row: ProviderCall) -> dict[str, Any]:
+    """The data-formats §6 ProviderCall."""
+    return {
+        "id": row.id,
+        "ts": row.ts,
+        "kind": row.kind,
+        "provider": row.provider,
+        "model": row.model,
+        "params": dict(row.params),
+        "prompt_sha256": row.prompt_sha256,
+        "prompt_redacted": row.prompt_redacted,
+        "response": row.response,
+        "outcome": row.outcome,
+        "error": row.error,
+        "latency_ms": row.latency_ms,
+        "tokens_in": row.tokens_in,
+        "tokens_out": row.tokens_out,
+        "cost_usd": row.cost_usd,
+        "suggestion_id": row.suggestion_id,
     }
 
 
@@ -779,3 +845,276 @@ class Store:
         with self._write("audit_prune") as session:
             result = session.execute(delete(AuditRecord).where(AuditRecord.ts < cutoff))
             return int(getattr(result, "rowcount", 0) or 0)
+
+    def audit_page(
+        self,
+        *,
+        from_ts: str | None,
+        to_ts: str | None,
+        types: Sequence[str],
+        limit: int,
+        cursor: str | None = None,
+    ) -> Page:
+        """Audit actions and provider calls on one axis, (ts desc, type asc, ref asc).
+
+        `ref` is the provider-call id or the action's integer id as text. The cursor is the triple
+        of the last item returned, so each source resumes after it on its own.
+        """
+        after = decode_cursor(cursor, 3) if cursor else None
+        chosen = tuple(types) or AUDIT_TYPES
+        items: list[tuple[str, str, int | str, dict[str, Any]]] = []
+        with self._read("audit_page") as session:
+            if "provider_call" in chosen:
+                query = select(ProviderCall)
+                if from_ts:
+                    query = query.where(ProviderCall.ts >= from_ts)
+                if to_ts:
+                    query = query.where(ProviderCall.ts <= to_ts)
+                if after is not None:
+                    query = query.where(
+                        keyset_after(ProviderCall.ts, ProviderCall.id, "provider_call", after)
+                    )
+                rows = session.scalars(
+                    query.order_by(ProviderCall.ts.desc(), ProviderCall.id).limit(limit + 1)
+                )
+                for row in rows:
+                    doc = provider_call_document(row)
+                    items.append((row.ts, "provider_call", row.id, {"provider_call": doc, "action": None}))
+            if "action" in chosen:
+                actions = select(AuditRecord)
+                if from_ts:
+                    actions = actions.where(AuditRecord.ts >= from_ts)
+                if to_ts:
+                    actions = actions.where(AuditRecord.ts <= to_ts)
+                if after is not None:
+                    c_ts, c_type, c_ref = (str(v) for v in after)
+                    if c_type < "action":
+                        actions = actions.where(AuditRecord.ts <= c_ts)
+                    elif c_type > "action":
+                        actions = actions.where(AuditRecord.ts < c_ts)
+                    else:
+                        if not c_ref.isdigit():
+                            raise CursorError("invalid cursor")
+                        actions = actions.where(
+                            or_(
+                                AuditRecord.ts < c_ts,
+                                and_(AuditRecord.ts == c_ts, AuditRecord.id > int(c_ref)),
+                            )
+                        )
+                for audit_row in session.scalars(
+                    actions.order_by(AuditRecord.ts.desc(), AuditRecord.id).limit(limit + 1)
+                ):
+                    items.append(
+                        (
+                            audit_row.ts,
+                            "action",
+                            audit_row.id,
+                            {"provider_call": None, "action": audit_document(audit_row)},
+                        )
+                    )
+        ordered = sorted(items, key=lambda i: (i[1], i[2]))
+        ordered = sorted(ordered, key=lambda i: i[0], reverse=True)
+        page = ordered[:limit]
+        out = [{"ts": ts, "type": kind, "ref": str(ref), **body} for ts, kind, ref, body in page]
+        next_cursor = None
+        if len(ordered) > limit:
+            last = page[-1]
+            next_cursor = encode_cursor([last[0], last[1], str(last[2])])
+        return Page(out, next_cursor)
+
+    # ------------------------------------------------------------ remediation jobs and provider calls
+
+    def start_remediation(
+        self,
+        *,
+        remediation_id: str,
+        finding_id: str,
+        grounded: bool,
+        provider: str,
+        model: str,
+        prompt_version: str,
+        requested_by: str,
+        request_id: str | None,
+        owner: str | None,
+        per_finding: int,
+        concurrent: int,
+        stale_before: str,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Insert a queued job unless a limit is reached (LimitError). One transaction.
+
+        Jobs still queued or running with `updated_at` before `stale_before` are failed first as
+        `interrupted` (a replica that died mid-job), so they never block the limits forever.
+        Returns (the new job, the jobs just failed as interrupted).
+        """
+        now = self._clock()
+        with self._write("remediation_sweep") as session:  # kept even when a limit refuses below
+            stale = session.scalars(
+                select(Remediation).where(
+                    Remediation.state.in_(ACTIVE_STATES), Remediation.updated_at < stale_before
+                )
+            ).all()
+            swept = []
+            for stale_row in stale:
+                stale_row.state, stale_row.error = "failed", "interrupted"
+                stale_row.completed_at, stale_row.updated_at = now, now
+                swept.append(remediation_document(stale_row))
+        with self._write("remediation_start") as session:
+            active = session.scalars(
+                select(Remediation)
+                .where(Remediation.state.in_(ACTIVE_STATES))
+                .order_by(Remediation.created_at.desc(), Remediation.id.desc())
+            ).all()
+            same = [r.id for r in active if r.finding_id == finding_id]
+            if len(same) >= per_finding:
+                raise LimitError("per_finding", same)
+            if len(active) >= concurrent:
+                raise LimitError("concurrent", [r.id for r in active])
+            row = Remediation(
+                id=remediation_id,
+                finding_id=finding_id,
+                state="queued",
+                grounded=grounded,
+                provider=provider,
+                model=model,
+                prompt_version=prompt_version,
+                requested_by=requested_by,
+                request_id=request_id,
+                owner=owner,
+                provider_calls=0,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            session.flush()
+            return remediation_document(row), swept
+
+    def update_remediation(self, remediation_id: str, **values: Any) -> dict[str, Any] | None:
+        """Set columns of a job (unknown columns raise TypeError); `updated_at` follows."""
+        allowed = set(Remediation.__table__.columns.keys()) - {"id", "finding_id", "created_at", "updated_at"}
+        unknown = set(values) - allowed
+        if unknown:
+            raise TypeError(f"unknown remediation fields {sorted(unknown)}")
+        with self._write("remediation_update") as session:
+            row = session.get(Remediation, remediation_id)
+            if row is None:
+                return None
+            for key, value in values.items():
+                setattr(row, key, value)
+            row.updated_at = self._clock()
+            session.flush()
+            return remediation_document(row)
+
+    def fail_active_remediations(self, ids: Sequence[str], error: str) -> list[dict[str, Any]]:
+        """Fail the jobs among `ids` that are still queued or running (core stopping)."""
+        if not ids:
+            return []
+        now = self._clock()
+        with self._write("remediation_fail") as session:
+            rows = session.scalars(
+                select(Remediation).where(Remediation.id.in_(list(ids)), Remediation.state.in_(ACTIVE_STATES))
+            ).all()
+            for row in rows:
+                row.state, row.error, row.completed_at, row.updated_at = "failed", error, now, now
+            return [remediation_document(r) for r in rows]
+
+    def get_remediation(self, remediation_id: str) -> dict[str, Any] | None:
+        with self._read("remediation_get") as session:
+            row = session.get(Remediation, remediation_id)
+            return remediation_document(row) if row is not None else None
+
+    def list_remediations(self, finding_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        """A finding's newest jobs first."""
+        with self._read("remediation_list") as session:
+            rows = session.scalars(
+                select(Remediation)
+                .where(Remediation.finding_id == finding_id)
+                .order_by(Remediation.created_at.desc(), Remediation.id.desc())
+                .limit(limit)
+            ).all()
+            return [remediation_document(r) for r in rows]
+
+    def add_provider_calls(self, records: Sequence[Mapping[str, Any]]) -> None:
+        """Store ProviderCall documents and count them on their remediation (one transaction)."""
+        if not records:
+            return
+        with self._write("provider_calls_add") as session:
+            counts: dict[str, int] = {}
+            for doc in records:
+                session.add(
+                    ProviderCall(
+                        id=str(doc["id"]),
+                        ts=str(doc["ts"]),
+                        kind=str(doc.get("kind") or "remediation"),
+                        provider=str(doc["provider"]),
+                        model=str(doc["model"]),
+                        params=dict(doc.get("params") or {}),
+                        prompt_sha256=str(doc["prompt_sha256"]),
+                        prompt_redacted=str(doc["prompt_redacted"]),
+                        response=doc.get("response"),
+                        outcome=str(doc["outcome"]),
+                        error=doc.get("error"),
+                        latency_ms=int(doc.get("latency_ms") or 0),
+                        tokens_in=doc.get("tokens_in"),
+                        tokens_out=doc.get("tokens_out"),
+                        cost_usd=doc.get("cost_usd"),
+                        suggestion_id=doc.get("suggestion_id"),
+                    )
+                )
+                if doc.get("suggestion_id"):
+                    counts[str(doc["suggestion_id"])] = counts.get(str(doc["suggestion_id"]), 0) + 1
+            for remediation_id, count in counts.items():
+                row = session.get(Remediation, remediation_id)
+                if row is not None:
+                    row.provider_calls = row.provider_calls + count
+
+    def list_provider_calls(
+        self, *, suggestion_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        with self._read("provider_calls_list") as session:
+            query = select(ProviderCall)
+            if suggestion_id is not None:
+                query = query.where(ProviderCall.suggestion_id == suggestion_id)
+            rows = session.scalars(query.order_by(ProviderCall.seq).limit(limit)).all()
+            return [provider_call_document(r) for r in rows]
+
+    def prune_provider_calls(self, retention_days: int, *, now: datetime | None = None) -> int:
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("provider_calls_prune") as session:
+            result = session.execute(delete(ProviderCall).where(ProviderCall.ts < cutoff))
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    def prune_remediations(self, retention_days: int, *, now: datetime | None = None) -> int:
+        """Delete finished jobs (completed or failed) older than the retention; never active ones."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("remediations_prune") as session:
+            result = session.execute(
+                delete(Remediation).where(
+                    Remediation.state.not_in(ACTIVE_STATES),
+                    Remediation.completed_at.is_not(None),
+                    Remediation.completed_at < cutoff,
+                )
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    def timeline_remediations(
+        self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int
+    ) -> list[tuple[dict[str, Any], str | None]]:
+        """(finished job, the finding's object key or None) in the window, in timeline order."""
+        with self._read("timeline_remediations") as session:
+            query = (
+                select(Remediation, Finding.object_key)
+                .outerjoin(Finding, Finding.id == Remediation.finding_id)
+                .where(
+                    Remediation.completed_at.is_not(None),
+                    Remediation.completed_at >= from_ts,
+                    Remediation.completed_at <= to_ts,
+                )
+            )
+            if after is not None:
+                query = query.where(
+                    keyset_after(Remediation.completed_at, Remediation.id, "remediation", after)
+                )
+            rows = session.execute(
+                query.order_by(Remediation.completed_at.desc(), Remediation.id).limit(limit)
+            ).all()
+            return [(remediation_document(row), key) for row, key in rows]

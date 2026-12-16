@@ -14,7 +14,7 @@ from conftest import REPO_ROOT
 VALUES = REPO_ROOT / "charts" / "kubepulse" / "values.yaml"
 DEV_CONFIG = Path(__file__).resolve().parents[1] / "dev" / "config.yaml"
 # config.md "Chart-only values": core-configmap.yaml omits these from config.yaml.
-CHART_ONLY_KEYS = ("images", "hostPaths")
+CHART_ONLY_KEYS = ("images", "hostPaths", "platform")
 
 
 def test_chart_values_tree_loads_and_matches_defaults() -> None:

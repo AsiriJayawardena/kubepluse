@@ -29,10 +29,10 @@ agent:
     depth: 4                      # Drain parse-tree depth
     redact: [ips, hostnames, uuids, numbers, emails, tokens]
   otelcol:
-    enabled: false                # default off until the sidecar is rendered (Phase 2 slice 2); true grants nodes/stats
+    enabled: false                # true adds the otelcol sidecar (the data channel; agent-protocol.md) and grants nodes/stats. ci/kind-values.yaml turns it on
     image: otel/opentelemetry-collector-contrib:<pinned>
-    queueDir: /var/lib/kubepulse/otel-queue
-    queueSizeMiB: 256
+    queueDir: /var/lib/kubepulse/otel-queue    # the remote-write write-ahead log (agent-protocol.md, Channels)
+    queueSizeMiB: 256             # not enforced by the pinned collector: its remote-write WAL has no size cap
     resources: {cpu: 100m, memory: 128Mi}
 
 canary:
@@ -45,8 +45,8 @@ canary:
 
 collection:
   mode: bundled                   # bundled | existing-prometheus
-  prometheusUrl: ""               # PromQL base URL core queries. existing-prometheus: required. bundled: the chart renders the VictoriaMetrics Service URL (for example http://<release>-vm:8428). Empty = no metrics store: series endpoints answer 501 and /readyz skips the check
-  remoteWriteUrl: ""              # existing-prometheus: needed for buffered push (replay after outages)
+  prometheusUrl: ""               # PromQL base URL core queries. existing-prometheus: required. bundled: leave "" (the values schema enforces it); the chart renders http://kubepulse-vm.kubepulse-system.svc:8428 into core's config. Empty in core's config = no metrics store: series endpoints answer 501 and /readyz skips the check
+  remoteWriteUrl: ""              # existing-prometheus: needed for buffered push (replay after outages); "" there = otelcol exposes a scrape endpoint (pod IP:9471), without buffering. bundled: leave "" (agents write to the bundled store)
   bundled:
     victoriametrics: {retention: 15d, storage: 20Gi, resources: {cpu: 250m, memory: 512Mi}}
     kubeStateMetrics: {enabled: true}
@@ -137,23 +137,36 @@ audit:
   retentionDays: 90               # audit actions, provider calls, and finished remediation jobs
 
 security:
-  networkPolicies: true           # restrict core/UI ingress; agent egress to API server + metrics store
+  networkPolicies: true           # core: default-deny ingress, egress by port; bundled VictoriaMetrics and kube-state-metrics: ingress from their clients only. The host-network agent is outside NetworkPolicy
   admissionPolicy: true           # NodeFacts/NodeReport name == node (crds.md, where supported)
 ```
 
 ## Chart-only values (not passed to core)
 
-The top-level key `images` selects the container images of core, the agent and the canary. It is **not** part of the core configuration: the chart omits it from the ConfigMap, so core's model (`extra="forbid"`) never sees it. `canary.image`, when set, overrides `images.canary`.
+The top-level key `images` selects the container images of core, the agent, the canary and the bundled metrics stack. It is **not** part of the core configuration: the chart omits it from the ConfigMap, so core's model (`extra="forbid"`) never sees it. `canary.image`, when set, overrides `images.canary`.
 
 ```yaml
 images:
-  pullPolicy: IfNotPresent        # Always | IfNotPresent | Never (kind with loaded images: IfNotPresent)
+  pullPolicy: IfNotPresent        # Always | IfNotPresent | Never (kind with loaded images: IfNotPresent); KubePulse images only
   core:   {name: kubepulse-core,   tag: "", digest: ""}   # tag "" = chart appVersion; digest "sha256:..." pins the image
   agent:  {name: kubepulse-agent,  tag: "", digest: ""}
   canary: {name: kubepulse-canary, tag: "", digest: ""}
+  victoriametrics: docker.io/victoriametrics/victoria-metrics:<pinned>          # collection.mode bundled
+  kubeStateMetrics: registry.k8s.io/kube-state-metrics/kube-state-metrics:<pinned>   # bundled, kubeStateMetrics.enabled
 ```
 
-The reference is `<global.imageRegistry>/<name>:<tag>`, with `@<digest>` appended when a digest is set.
+For KubePulse's images the reference is `<global.imageRegistry>/<name>:<tag>`, with `@<digest>` appended when a digest is set. The two third-party images are full references pinned by tag and digest, and are pulled `IfNotPresent` whatever `pullPolicy` says (as is `agent.otelcol.image`).
+
+The top-level key `platform` holds facts about the cluster that the chart cannot discover. Also omitted from the ConfigMap.
+
+```yaml
+platform:
+  nodeCidrs: []                   # node (host-network) address ranges; the kubepulse-vm NetworkPolicy admits the agents' remote write from them. [] = from any address
+  kubeletTls:                     # how otelcol's kubelet_stats receiver verifies the kubelet's serving certificate
+    caFile: ""                    # "" = the cluster CA (ServiceAccount ca.crt); else a CA file on the node, mounted read-only (kind/kubeadm: /var/lib/kubelet/pki/kubelet.crt)
+    endpointHost: hostIP          # hostIP | nodeName (a self-signed kubelet certificate names only the host name)
+    insecureSkipVerify: false     # never the default
+```
 
 The top-level key `hostPaths` turns off the agent's optional single-file hostPath mounts on distributions that lack them (agent-protocol.md, "Pod layout": a missing `type: File` source blocks pod start-up). Directories and `config.yaml` follow `agent.facts.readKubeletConfig` and `agent.facts.readStaticPods`. Also omitted from the ConfigMap.
 

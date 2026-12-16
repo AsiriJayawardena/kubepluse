@@ -34,6 +34,8 @@ export interface StreamHandlers {
 export interface EventStreamOptions extends StreamHandlers {
   url: string;
   fetch?: typeof fetch;
+  /** Called when core answers 401: the token is missing or expired. The stream keeps retrying. */
+  onUnauthorized?: () => void;
   /** Extra request headers, read on every attempt (auth). */
   headers?: () => Record<string, string>;
   initialDelayMs?: number;
@@ -104,6 +106,7 @@ export class EventStreamClient {
       if (this.lastEventId) headers['Last-Event-ID'] = this.lastEventId;
 
       const response = await fetchImpl(this.options.url, { headers, signal: controller.signal, cache: 'no-store' });
+      if (response.status === 401) this.options.onUnauthorized?.();
       if (!response.ok || !response.body) throw new Error(`stream answered ${response.status}`);
 
       this.opened();

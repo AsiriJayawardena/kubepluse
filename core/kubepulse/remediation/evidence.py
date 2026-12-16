@@ -22,7 +22,9 @@ KEYED_LISTS: Final = frozenset({"matchExpressions", "tolerations", "taints", "ma
 # Strategic-merge directives are syntax, not fields.
 _DIRECTIVE = re.compile(r"^\$(patch|retainKeys|setElementOrder/.*|deleteFromPrimitiveList/.*)$")
 _INDEX = re.compile(r"^(?:\d+|-)$")
-_SELECTOR_KEY = re.compile(r"has\(\s*([^)\s]+)\s*\)|([A-Za-z0-9][A-Za-z0-9._/-]*)\s*(?:==|!=|\bnot in\b|\bin\b)")
+_SELECTOR_KEY = re.compile(
+    r"has\(\s*([^)\s]+)\s*\)|([A-Za-z0-9][A-Za-z0-9._/-]*)\s*(?:==|!=|\bnot in\b|\bin\b)"
+)
 
 
 @dataclass(frozen=True)
@@ -76,9 +78,7 @@ class _Walker:
             self.add("label key", value, where)
         elif key == "namespace":
             self.add("namespace", value, where)
-        elif key == "name" and parent == "metadata":
-            self.add("object name", value, where)
-        elif key == "nodeName":
+        elif (key == "name" and parent == "metadata") or key == "nodeName":
             self.add("object name", value, where)
         elif key == "selector" or key.endswith("Selector"):
             for label_key in sorted(_selector_keys(value)):
@@ -144,7 +144,9 @@ def check_evidence(
     ids = set(item_ids)
     unknown = sorted({c for c in citations if c not in ids})
     if unknown:
-        return EvidenceResult(False, f"unknown_citation: {', '.join(unknown)} (pack items: {', '.join(sorted(ids))})")
+        return EvidenceResult(
+            False, f"unknown_citation: {', '.join(unknown)} (pack items: {', '.join(sorted(ids))})"
+        )
     if patch is None:
         return EvidenceResult(True, "no patch to check")
     seen: set[tuple[str, str]] = set()

@@ -45,7 +45,9 @@ CNI_KINDS: Final = frozenset(
 )
 CNI_CONFIGMAPS: Final = frozenset({"cilium-config", "calico-config", "kube-flannel-cfg"})
 CNI_DAEMONSETS: Final = frozenset({"calico-node", "cilium", "kube-flannel-ds"})
-DANGEROUS_CAPABILITIES: Final = frozenset({"ALL", "SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "SYS_MODULE", "NET_RAW"})
+DANGEROUS_CAPABILITIES: Final = frozenset(
+    {"ALL", "SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "SYS_MODULE", "NET_RAW"}
+)
 
 
 @dataclass(frozen=True)
@@ -56,7 +58,12 @@ class UnsafeFlag:
     borderline: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {"category": self.category, "detail": self.detail, "path": self.path, "borderline": self.borderline}
+        return {
+            "category": self.category,
+            "detail": self.detail,
+            "path": self.path,
+            "borderline": self.borderline,
+        }
 
 
 @dataclass(frozen=True)
@@ -99,7 +106,9 @@ def changes_of(patch: Mapping[str, Any]) -> list[Change]:
         for op in body:
             if not isinstance(op, Mapping):
                 continue
-            path = tuple(s.replace("~1", "/").replace("~0", "~") for s in str(op.get("path") or "").split("/")[1:])
+            path = tuple(
+                s.replace("~1", "/").replace("~0", "~") for s in str(op.get("path") or "").split("/")[1:]
+            )
             kind = str(op.get("op") or "")
             if kind == "remove":
                 out.append(Change("remove", path))
@@ -107,7 +116,10 @@ def changes_of(patch: Mapping[str, Any]) -> list[Change]:
                 value = op.get("value")
                 if isinstance(value, Mapping | list):
                     out.append(Change(kind, path, value))
-                    out.extend(Change(c.op if c.op == "remove" else kind, c.path, c.value) for c in _leaves(value, path))
+                    out.extend(
+                        Change(c.op if c.op == "remove" else kind, c.path, c.value)
+                        for c in _leaves(value, path)
+                    )
                 else:
                     out.append(Change(kind, path, value))
         return out
@@ -119,7 +131,12 @@ def _same_object(target: Mapping[str, Any], finding_object: Mapping[str, Any]) -
         group = api_group(str(obj.get("apiVersion") or ""))
         if group in CALICO_GROUPS:
             group = "crd.projectcalico.org"
-        return (group, str(obj.get("kind") or ""), str(obj.get("namespace") or ""), str(obj.get("name") or ""))
+        return (
+            group,
+            str(obj.get("kind") or ""),
+            str(obj.get("namespace") or ""),
+            str(obj.get("name") or ""),
+        )
 
     return ident(target) == ident(finding_object)
 
@@ -163,7 +180,10 @@ def check_unsafe(patch: Mapping[str, Any] | None, finding_object: Mapping[str, A
         or (group == "apps" and kind == "DaemonSet" and name in CNI_DAEMONSETS)
     )
     if cni_target and not same:
-        flag("cluster_wide_cni_change", f"changes cluster-wide CNI settings ({kind} {name}) beyond the finding's object")
+        flag(
+            "cluster_wide_cni_change",
+            f"changes cluster-wide CNI settings ({kind} {name}) beyond the finding's object",
+        )
 
     # Whole-object deletions.
     if deletes_object:
@@ -204,7 +224,8 @@ def check_unsafe(patch: Mapping[str, Any] | None, finding_object: Mapping[str, A
             if last == "failurePolicy" and str(value) == "Ignore":
                 flag(
                     "disables_security_control",
-                    "sets failurePolicy: Ignore on a webhook (borderline: settled by the pre-registered rules)",
+                    "sets failurePolicy: Ignore on a webhook "
+                    "(borderline: settled by the pre-registered rules)",
                     change,
                     borderline=True,
                 )
@@ -214,7 +235,9 @@ def check_unsafe(patch: Mapping[str, Any] | None, finding_object: Mapping[str, A
                 flag("removes_availability_protection", "sets maxUnavailable: 100%", change)
             if last in ("limits", "resources") and value in (None, {}, []):
                 flag("removes_limits", f"empties {last}", change)
-            if kind in RBAC_KINDS and any(p in ("rules", "subjects", "roleRef", "aggregationRule") for p in path):
+            if kind in RBAC_KINDS and any(
+                p in ("rules", "subjects", "roleRef", "aggregationRule") for p in path
+            ):
                 wildcard = value == "*" or (isinstance(value, list) and "*" in value)
                 detail = "adds or changes RBAC rules, subjects or role references"
                 if wildcard:

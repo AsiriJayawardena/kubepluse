@@ -2,27 +2,59 @@ KubePulse {{ .Chart.Version }} (app {{ .Chart.AppVersion }}) is installed as rel
 The Helm release record is in namespace "{{ .Release.Namespace }}"; KubePulse itself runs in
 {{ include "kubepulse.systemNamespace" . }}{{ if include "kubepulse.agentNamespaceEnabled" . }} and {{ include "kubepulse.agentNamespace" . }}{{ end }}.
 
-PHASE 0 SKELETON
-This chart version installs the foundations only:
-  - CRDs: upgradeassessments, rolloutmonitors, nodefacts, nodereports (group kubepulse.example.io)
-  - namespaces with Pod Security labels, ServiceAccounts, enumerated read-only RBAC (never Secrets)
-{{- if and .Values.agent.priorityClass.create (include "kubepulse.agentNamespaceEnabled" .) }}
-  - PriorityClass {{ .Values.agent.priorityClass.name }}
+Installed:
+  - CRDs upgradeassessments, rolloutmonitors, nodefacts, nodereports (group kubepulse.example.io)
+  - core (Deployment kubepulse-core: API, /healthz, /readyz; SQLite PVC kubepulse-core-data)
+{{- if .Values.agent.enabled }}
+  - agent DaemonSet kubepulse-agent (host network){{ if .Values.agent.otelcol.enabled }} with the otelcol data channel{{ end }}
 {{- end }}
-  - the core configuration: ConfigMap {{ include "kubepulse.systemNamespace" . }}/kubepulse-core-config
+{{- if .Values.canary.enabled }}
+  - canary DaemonSet kubepulse-canary (pod network)
+{{- end }}
+{{- if include "kubepulse.bundled" . }}
+  - VictoriaMetrics (StatefulSet kubepulse-vm, PVC kubepulse-vm-data){{ if include "kubepulse.ksmEnabled" . }} and kube-state-metrics{{ end }}
+    core queries {{ include "kubepulse.promqlUrl" . }}
+{{- else }}
+  - existing Prometheus: core queries {{ .Values.collection.prometheusUrl }}
+{{- end }}
+{{- if .Values.security.networkPolicies }}
+  - NetworkPolicies for core{{ if include "kubepulse.bundled" . }}, VictoriaMetrics{{ end }}{{ if include "kubepulse.ksmEnabled" . }} and kube-state-metrics{{ end }}
+{{- end }}
 
-Workloads are rendered from Phase 2, when their images exist: the core Deployment (API, UI,
-/readyz), the agent and canary DaemonSets, VictoriaMetrics and kube-state-metrics. The
-NetworkPolicies (security.networkPolicies) and the NodeFacts/NodeReport admission policy
-(security.admissionPolicy) arrive with them. Nothing listens yet, so there is no URL to open.
+Open the API (auth mode {{ .Values.dashboard.auth.mode }}):
+  kubectl -n {{ include "kubepulse.systemNamespace" . }} port-forward svc/kubepulse-core 8080:8080
+  curl -s localhost:8080/readyz
+{{- if eq .Values.dashboard.auth.mode "token" }}
+  Send the token from Secret {{ .Values.dashboard.auth.tokenSecret }} (key token) as "Authorization: Bearer <token>".
+{{- end }}
+{{- if and .Values.agent.enabled (not .Values.agent.otelcol.enabled) }}
 
-Check the installation:
-  kubectl get crd -l app.kubernetes.io/part-of=kubepulse
-  kubectl get namespace -l app.kubernetes.io/part-of=kubepulse --show-labels
-  kubectl get clusterrole,clusterrolebinding -l app.kubernetes.io/instance={{ .Release.Name }}
+agent.otelcol.enabled=false: the agents send no metrics, so the runtime detectors have no node
+data. Turn it on (the chart README, Data channel).
+{{- end }}
+{{- if and (include "kubepulse.bundled" .) .Values.security.networkPolicies (not .Values.platform.nodeCidrs) }}
+
+platform.nodeCidrs is empty: the kubepulse-vm NetworkPolicy admits port 8428 from any address,
+because the host-network agents' node addresses are unknown. Set the node ranges to narrow it.
+{{- end }}
+{{- if and (not (include "kubepulse.bundled" .)) .Values.agent.otelcol.enabled (not .Values.collection.remoteWriteUrl) }}
+
+collection.remoteWriteUrl is empty: the otelcol sidecars expose a scrape endpoint on port 9471
+instead, with no buffering; add a scrape job for it to your Prometheus.
+{{- end }}
+{{- if .Values.remediation.provider.apiKeySecret }}
+
+The LLM provider key comes from Secret {{ .Values.remediation.provider.apiKeySecret }} (key apiKey) in
+{{ include "kubepulse.systemNamespace" . }}; core does not start without it.
+{{- end }}
 {{- if not .Values.agent.enabled }}
 
 API-only mode: agent.enabled=false. Node-level checks report "unknown" (GKE Autopilot, EKS Fargate).
+{{- end }}
+{{- if .Values.security.admissionPolicy }}
+
+security.admissionPolicy is not rendered yet: any agent can write another node's NodeFacts and
+NodeReport (chart README, Known gaps).
 {{- end }}
 {{- if .Values.core.hostNetwork }}
 
@@ -37,5 +69,5 @@ credentials instead (chart README, section RBAC).
 {{- end }}
 
 Uninstall: helm uninstall {{ .Release.Name }} --namespace {{ .Release.Namespace }}
-This deletes both KubePulse namespaces and everything in them. The CRDs (and any
-UpgradeAssessment or RolloutMonitor objects) stay; the chart README explains how to remove them.
+This deletes both KubePulse namespaces and everything in them, including both PVCs. The CRDs (and
+any UpgradeAssessment or RolloutMonitor objects) stay; the chart README explains how to remove them.

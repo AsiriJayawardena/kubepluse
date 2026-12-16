@@ -4,8 +4,9 @@ Timestamps are RFC 3339 UTC strings (`2026-12-11T10:00:00Z`): they sort correctl
 the same on SQLite and Postgres. JSON columns hold the spec documents as written.
 
 Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit` (revision 0001)
-and `changes` (revision 0002, the change journal). Later tracks add their own tables (incidents,
-rollouts, detections, ...) in new Alembic revisions; nothing here assumes they are absent.
+and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remediations` and
+`provider_calls` (revision 0003). Later tracks add their own tables (incidents, rollouts,
+detections, ...) in new Alembic revisions; nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -143,6 +144,77 @@ class Change(Base):
         Index("ix_changes_ts", "ts", "seq"),
         Index("ix_changes_object", "object_key", "ts"),
         Index("ix_changes_target", "namespace", "kind", "name"),
+    )
+
+
+class Remediation(Base):
+    """A remediation job with its Suggestion and ValidationReport (data-formats §6; revision 0003).
+
+    `id` is the job id, which is also the suggestion id (`s_…`). `pack` keeps item ids, kinds,
+    sources and metadata only: never item texts or the redaction reverse map.
+    """
+
+    __tablename__ = "remediations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    finding_id: Mapped[str] = mapped_column(String(32))
+    state: Mapped[str] = mapped_column(String(16))
+    grounded: Mapped[bool] = mapped_column(Boolean, default=True)
+    provider: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(256))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    requested_by: Mapped[str] = mapped_column(String(256))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    owner: Mapped[str | None] = mapped_column(String(128))
+    error: Mapped[str | None] = mapped_column(Text)
+    valid: Mapped[bool | None] = mapped_column(Boolean)
+    suggestion: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    validation: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    pack: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    provider_calls: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+    started_at: Mapped[str | None] = mapped_column(TS)
+    completed_at: Mapped[str | None] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_remediations_finding", "finding_id", "created_at"),
+        Index("ix_remediations_state", "state", "updated_at"),
+        Index("ix_remediations_completed", "completed_at", "id"),
+    )
+
+
+class ProviderCall(Base):
+    """One HTTP request to an LLM provider (data-formats §6 ProviderCall; revision 0003).
+
+    `prompt_redacted` is the redacted prompt exactly as sent; `response` is the model's content as
+    returned (placeholders included). Kept for `audit.retentionDays`.
+    """
+
+    __tablename__ = "provider_calls"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(32))
+    ts: Mapped[str] = mapped_column(TS)
+    kind: Mapped[str] = mapped_column(String(32))
+    provider: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(256))
+    params: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    prompt_sha256: Mapped[str] = mapped_column(String(64))
+    prompt_redacted: Mapped[str] = mapped_column(Text)
+    response: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[str] = mapped_column(String(32))
+    error: Mapped[str | None] = mapped_column(String(512))
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    suggestion_id: Mapped[str | None] = mapped_column(String(32))
+
+    __table_args__ = (
+        Index("ux_provider_calls_id", "id", unique=True),
+        Index("ix_provider_calls_ts", "ts", "id"),
+        Index("ix_provider_calls_suggestion", "suggestion_id"),
     )
 
 

@@ -149,7 +149,9 @@ _USERINFO = re.compile(r"(?<=://)([^/\s:@]+:[^/\s@]+)(?=@)")
 _BOOTSTRAP = re.compile(r"\b[a-z0-9]{6}\.[a-z0-9]{16}\b")
 _ARN = re.compile(r"\barn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:\d{12}:[^\s\"',]+")
 _GCP_PROJECT = re.compile(r"(?<=\bprojects/)[a-z][a-z0-9-]{4,28}[a-z0-9](?=/|\b)")
-_AZURE_SUB = re.compile(r"(?i)(?<=/subscriptions/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_AZURE_SUB = re.compile(
+    r"(?i)(?<=/subscriptions/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
 _UUID = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
@@ -157,9 +159,12 @@ _IPV4 = re.compile(rf"(?<![\w.]){_OCTET}(?:\.{_OCTET}){{3}}(?!\w|\.\d)")
 _IPV6_CANDIDATE = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 # A whole name, not part of a longer one (`cp-1` is not matched inside `cp-1a` or `x.cp-1`). Learned
 # names and dotted host names both use these bounds; a "/" may border them (URLs, API paths).
-_NAME = re.compile(r"(?<![A-Za-z0-9_.-])[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?(?![A-Za-z0-9_-]|\.[A-Za-z0-9])")
+_NAME = re.compile(
+    r"(?<![A-Za-z0-9_.-])[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
+)
 _HEX_RUN = re.compile(r"(?<![A-Za-z0-9])[0-9a-fA-F]{32,}(?![A-Za-z0-9])")
-_RANDOM_RUN = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/_=-])")
+_RANDOM_RUN = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/_=-])")
+_SEPARATORS = re.compile(r"[/+_-]+")
 
 
 def _entropy(text: str) -> float:
@@ -168,8 +173,18 @@ def _entropy(text: str) -> float:
     return -sum(c / total * math.log2(c / total) for c in counts.values())
 
 
+def _wordlike(piece: str) -> bool:
+    """A path or name piece a person would write: `kubernetes`, `CHANGELOG`, `Pod`, `v1`, `1`."""
+    if not piece or piece.isdigit() or len(piece) <= 3:
+        return True
+    return piece.isalpha() and (piece.islower() or piece.isupper() or piece.istitle())
+
+
 def _looks_random(run: str) -> bool:
     core = run.rstrip("=")
+    # URL paths and long resource names are made of words (`com/kubernetes/blob/master/CHANGELOG-1`).
+    if all(_wordlike(piece) for piece in _SEPARATORS.split(core)):
+        return False
     has_upper = any(c.isupper() for c in core)
     has_lower = any(c.islower() for c in core)
     has_digit = any(c.isdigit() for c in core)
@@ -216,7 +231,7 @@ class Redactor:
 
     # ------------------------------------------------------------ learning
 
-    def learn(self, objects: Iterable[Mapping[str, Any]]) -> None:
+    def learn(self, objects: Iterable[Any]) -> None:
         """Collect node names, namespaces, label values and structural domains from objects.
 
         Call it with every object the pack may show (and all Nodes) before masking anything, so
@@ -336,7 +351,7 @@ class Redactor:
             for pattern in (_USERINFO, _BOOTSTRAP, _ARN, _GCP_PROJECT, _AZURE_SUB):
                 out = self._sub(pattern, out, "token")
         if "emails" in self.mask or "hostnames" in self.mask:
-            out = self._sub(_EMAIL, out, "email")
+            out = _EMAIL.sub(self._email, out)
         if "uuids" in self.mask:
             out = self._sub(_UUID, out, "uuid")
         if "ips" in self.mask:
@@ -357,6 +372,15 @@ class Redactor:
         if PLACEHOLDER_RE.fullmatch(value) or value.lower() in ("redacted", "null", "none", "true", "false"):
             return match.group(0)
         return match.group(1) + self._placeholder("token", value)
+
+    def _email(self, match: re.Match[str]) -> str:
+        text = match.group(0)
+        local, _, domain = text.partition("@")
+        if PLACEHOLDER_RE.fullmatch(local):  # URL user-info already masked: `TOKEN_1@registry.acme.corp`
+            if "hostnames" in self.mask and not self._is_public(domain):
+                return f"{local}@{self._placeholder('host', domain)}"
+            return text
+        return self._placeholder("email", text)
 
     def _ipv6(self, match: re.Match[str]) -> str:
         text = match.group(0)

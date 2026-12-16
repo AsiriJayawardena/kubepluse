@@ -127,6 +127,8 @@ jobs:
         run: python hack/gen-crd-schemas.py --check --crd-meta-schema
       - name: make test-chart
         run: make test-chart
+      - name: Validate the otelcol sidecar config with the pinned collector (otelcol validate)
+        run: bash hack/otelcol-validate.sh
 
   testbed:
     name: testbed and scenario scripts (shellcheck, lib.sh tests)

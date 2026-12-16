@@ -14,6 +14,7 @@ from kubepulse.kb.model import SEVERITIES
 from kubepulse.store.repo import FindingFilter
 
 router = APIRouter(prefix="/api/v1", tags=["findings"])
+REMEDIATIONS_SHOWN = 20  # api.md: the finding's 20 newest remediation jobs
 
 
 @router.get("/findings", response_model=FindingList, responses=responses(400, 401, 422, 501))
@@ -57,4 +58,7 @@ async def get_finding(core: Core, _: Reader, finding_id: Annotated[str, Path(max
     if finding is None:
         raise not_found("finding")
     entry = core.kb.by_id().get(finding["kb_id"])
-    return {**finding, "kb_entry": kb_detail(entry) if entry else None, "remediations": []}
+    remediations = await store_call(
+        lambda: core.store.list_remediations(finding_id, limit=REMEDIATIONS_SHOWN)
+    )
+    return {**finding, "kb_entry": kb_detail(entry) if entry else None, "remediations": remediations}

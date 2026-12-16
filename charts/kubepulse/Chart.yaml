@@ -2,12 +2,13 @@ apiVersion: v2
 name: kubepulse
 description: >-
   KubePulse models a Kubernetes cluster's configuration and runtime behaviour and warns
-  about risk, especially risk introduced by version upgrades. Phase 0 skeleton: CRDs,
-  namespaces, RBAC, PriorityClass and the core configuration; workloads arrive in Phase 2.
+  about risk, especially risk introduced by version upgrades. Installs the core service,
+  the node agent with its otelcol data channel, the canary, and a bundled metrics stack
+  (VictoriaMetrics and kube-state-metrics) or wiring to an existing Prometheus.
 type: application
 # Chart version (SemVer 2). Bump on every chart change; `helm upgrade` from the previous
 # version must keep data (PVC, findings).
-version: 0.1.0
+version: 0.2.0
 # Version of the KubePulse images the chart deploys. Placeholder until images exist (Phase 2).
 appVersion: "0.0.0-dev"
 # 1.23 is the oldest minor in the testbed (profile calico-rr-v1-23).

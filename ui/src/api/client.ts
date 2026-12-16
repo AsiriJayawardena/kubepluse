@@ -6,6 +6,7 @@
  * Errors are RFC 7807 problem documents; they surface as ApiError. A bearer token (auth mode
  * `token`) lives in memory only, never in storage (dashboard-ui skill, "Auth").
  */
+import { authHeaders, handleUnauthorized, signIn, signOut } from './auth';
 import type { paths } from './schema';
 import type { Problem } from './types';
 
@@ -20,7 +21,8 @@ type Operation<P extends keyof paths, M extends HttpMethod> = NonNullable<paths[
 
 type PathParams<Op> = Op extends { parameters: { path: infer T } } ? NonNullable<T> : never;
 type QueryParams<Op> = Op extends { parameters: { query?: infer T } } ? NonNullable<T> : never;
-type RequestBody<Op> = Op extends { requestBody: { content: { 'application/json': infer T } } } ? T : never;
+// `requestBody?` is optional in the schema when the body may be omitted; a JSON body is still accepted.
+type RequestBody<Op> = Op extends { requestBody?: { content: { 'application/json': infer T } } } ? NonNullable<T> : never;
 type Json<R> = R extends { content: { 'application/json': infer T } } ? T : never;
 
 /** The JSON body of the operation's success response (200, 201 or 202). */
@@ -56,12 +58,23 @@ export type GetQuery<P extends PathsWith<'get'>> = QueryParams<Operation<P, 'get
 export class ApiError extends Error {
   readonly status: number;
   readonly problem: Problem | null;
+  /** Retry-After in seconds, when core sent one (429, 503). */
+  readonly retryAfterSeconds: number | null;
+  /** Extension members of the problem document, such as `remediation_id` on a 409. */
+  readonly extensions: Readonly<Record<string, unknown>>;
 
-  constructor(status: number, problem: Problem | null, fallback: string) {
+  constructor(
+    status: number,
+    problem: Problem | null,
+    fallback: string,
+    extra: { retryAfterSeconds?: number | null; extensions?: Record<string, unknown> } = {},
+  ) {
     super(problem?.detail ?? problem?.title ?? fallback);
     this.name = 'ApiError';
     this.status = status;
     this.problem = problem;
+    this.retryAfterSeconds = extra.retryAfterSeconds ?? null;
+    this.extensions = extra.extensions ?? {};
   }
 
   /** The last segment of the problem type (`writes-disabled`, `not-found`, ...), or null. */
@@ -104,16 +117,13 @@ function isProblem(value: unknown): value is Problem {
 
 // ------------------------------------------------------------------ auth
 
-let bearerToken: string | null = null;
+// The token store lives in auth.ts (memory, sessionStorage as a convenience, never localStorage).
+export { authHeaders } from './auth';
 
-/** Auth mode `token`: the token is kept in memory for this page only (never in storage). */
+/** Auth mode `token`: sets or clears the bearer token for this tab. */
 export function setBearerToken(token: string | null): void {
-  bearerToken = token && token.trim() ? token.trim() : null;
-}
-
-/** Headers that authenticate a request to core (also used by the SSE stream). */
-export function authHeaders(): Record<string, string> {
-  return bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {};
+  if (token && token.trim()) signIn(token);
+  else signOut();
 }
 
 // ------------------------------------------------------------------ requests
@@ -157,15 +167,22 @@ async function request<T>(method: 'GET' | 'POST', url: string, body: unknown, si
   }
 
   if (!response.ok) {
-    let problem: Problem | null;
+    // The token is missing, wrong or expired: clear it and ask again (auth.ts).
+    if (response.status === 401) handleUnauthorized();
+    let problem: Problem | null = null;
+    let extensions: Record<string, unknown> = {};
     try {
       const parsed: unknown = await response.json();
       problem = isProblem(parsed) ? parsed : null;
+      if (problem) extensions = parsed as Record<string, unknown>;
     } catch {
       // Not JSON (a proxy's HTML error page, say).
-      problem = null;
     }
-    throw new ApiError(response.status, problem, `${response.status} ${response.statusText}`.trim());
+    const retryAfter = Number(response.headers.get('Retry-After'));
+    throw new ApiError(response.status, problem, `${response.status} ${response.statusText}`.trim(), {
+      retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+      extensions,
+    });
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;

@@ -5,27 +5,28 @@ risk introduced by version upgrades. The project overview is in the repository `
 `AGENTS.md`.
 
 - **Values contract:** `docs/specs/config.md`. **CRDs:** `docs/specs/crds.md`. **Data path:** ADR-0004.
-- **Chart version** `0.1.0`, **app version** `0.0.0-dev`, Kubernetes `>= 1.23`.
+- **Chart version** `0.2.0`, **app version** `0.0.0-dev`, Kubernetes `>= 1.23`.
 
-## Status: Phase 2, slice 1
+## Status: Phase 2, slice 2b
 
-| Installed now | Arrives later in Phase 2 |
+| Installed now | Arrives later |
 |---|---|
-| CRDs `UpgradeAssessment`, `RolloutMonitor`, `NodeFacts`, `NodeReport` | otelcol sidecar and its ConfigMap (`agent.otelcol` is accepted and validated, not yet rendered) |
-| Namespaces `kubepulse-system` and `kubepulse-agent` with Pod Security labels | VictoriaMetrics single-node and kube-state-metrics (bundled mode) |
-| ServiceAccounts; enumerated, least-privilege RBAC for core and agent | the NodeFacts/NodeReport admission policy (`security.admissionPolicy`) |
-| PriorityClass `kubepulse-agent-critical` | the dashboard bundle (served by core) and ingress |
-| ConfigMap `kubepulse-system/kubepulse-core-config` (the core configuration) | dry-run RBAC plus its admission guard (`remediation.validation.dryRun`, Phase 3) |
-| core Deployment, Service (8080 API, 8081 metrics) and SQLite PVC | |
-| NetworkPolicy `kubepulse-core`: default-deny ingress for the core pod (`security.networkPolicies`) | |
-| agent DaemonSet (hostNetwork) and canary DaemonSet (pod network) | |
+| CRDs `UpgradeAssessment`, `RolloutMonitor`, `NodeFacts`, `NodeReport` | the NodeFacts/NodeReport admission policy (`security.admissionPolicy`) |
+| Namespaces `kubepulse-system` and `kubepulse-agent` with Pod Security labels | the dashboard ingress |
+| ServiceAccounts; enumerated, least-privilege RBAC for core, agent and kube-state-metrics | dry-run RBAC plus its admission guard (`remediation.validation.dryRun`, Phase 3) |
+| PriorityClass `kubepulse-agent-critical` | a canary NetworkPolicy |
+| ConfigMap `kubepulse-system/kubepulse-core-config` (the core configuration) | |
+| core Deployment, Service (8080 API, 8081 metrics) and SQLite PVC; LLM key and dashboard token mounts | |
+| agent DaemonSet (hostNetwork) with the otelcol sidecar (`agent.otelcol.enabled`), canary DaemonSet (pod network) | |
+| bundled metrics stack (`collection.mode: bundled`): VictoriaMetrics single-node (StatefulSet, PVC, Service `kubepulse-vm`) and kube-state-metrics | |
+| NetworkPolicies for core, VictoriaMetrics and kube-state-metrics (`security.networkPolicies`) | |
 | Render guards and a strict values schema | |
 
-Every value in `docs/specs/config.md` is accepted and validated, so a configuration written now
-keeps working when the remaining workloads arrive. The images are not published yet: build them and
-load them into kind with `make images CONTEXT=kind-kubepulse-default` (`hack/images.sh`), then
-`make install CONTEXT=kind-kubepulse-default`. `ci/kind-values.yaml` points the chart at those local
-images (`global.imageRegistry: kubepulse.local`, `images.pullPolicy: Never`).
+Every value in `docs/specs/config.md` is accepted and validated. The KubePulse images are not
+published yet: build them and load them into kind with `make images CONTEXT=kind-kubepulse-default`
+(`hack/images.sh`), then `make install CONTEXT=kind-kubepulse-default`. `ci/kind-values.yaml` points
+the chart at those local images (`global.imageRegistry: kubepulse.local`, `images.pullPolicy: Never`)
+and turns on the otelcol sidecar.
 
 ## Install, upgrade, uninstall
 
@@ -64,9 +65,10 @@ kubectl apply --server-side -f charts/kubepulse/crds/     # Helm never upgrades 
 helm upgrade kubepulse charts/kubepulse --namespace default [-f your-values.yaml]
 ```
 
-An upgrade keeps data: namespaces, the PVC (Phase 2) and every custom resource stay in place. CI
-checks this on kind (`hack/smoke-chart.sh`): an `UpgradeAssessment` created before the upgrade
-still exists after it, with the same uid.
+An upgrade keeps data: namespaces, the core PVC `kubepulse-core-data`, the metrics PVC
+`kubepulse-vm-data` and every custom resource stay in place. CI checks this on kind
+(`hack/smoke-chart.sh`): an `UpgradeAssessment` created before the upgrade still exists after it,
+and both PVCs keep their uid.
 
 ### Uninstall
 
@@ -75,8 +77,10 @@ helm uninstall kubepulse --namespace default
 ```
 
 This deletes both namespaces **and everything in them**, including the SQLite PVC with the
-findings from Phase 2. Back up first if you want to keep findings. Afterwards, no cluster-scoped
-object of the release remains except the CRDs (checked in CI).
+findings and the VictoriaMetrics PVC with the metrics. Back up first if you want to keep them.
+Afterwards, no cluster-scoped object of the release remains except the CRDs (checked in CI). The
+otelcol write-ahead log stays on each node under `/var/lib/kubepulse` (a hostPath; empty unless
+the store was unreachable at the time).
 
 ### CRDs
 
@@ -103,9 +107,12 @@ kubectl delete crd -l app.kubernetes.io/part-of=kubepulse   # deletes all KubePu
 - `values.yaml` mirrors every key and default in `docs/specs/config.md`. `values.schema.json`
   rejects unknown keys at every level, so a typo fails at `helm install` rather than at core start-up
   (core also refuses unknown keys). `hack/check-chart.sh` fails when the values and the spec drift.
-- **Core configuration contract.** The chart renders the complete values tree into
-  `kubepulse-system/kubepulse-core-config`, key `config.yaml`, mounted at `/etc/kubepulse/config.yaml`.
-  Core's settings model can therefore mirror `docs/specs/config.md` one to one.
+- **Core configuration contract.** The chart renders the complete values tree, minus the chart-only
+  keys `images`, `hostPaths` and `platform`, into `kubepulse-system/kubepulse-core-config`, key
+  `config.yaml`, mounted at `/etc/kubepulse/config.yaml`. Core's settings model can therefore mirror
+  `docs/specs/config.md` one to one. One value is derived: in bundled mode
+  `collection.prometheusUrl` (which must be left empty in the values) is rendered as
+  `http://kubepulse-vm.kubepulse-system.svc:8428`, so core always queries `collection.prometheusUrl`.
 - **Secrets by name only.** Every `*Secret` value (`apiKeySecret`, `tokenSecret`, `dsnSecret`,
   `peersTokenSecret`) names a Secret that the kubelet mounts into the pod as a file. The chart never
   reads Secrets and never renders them.
@@ -113,7 +120,8 @@ kubectl delete crd -l app.kubernetes.io/part-of=kubepulse   # deletes all KubePu
   validates its keys.
 - Extra schema rules: `core.watch.excludeResources` must contain `secrets`; `agent.otelcol.queueDir`
   must stay under `/var/lib/kubepulse`; `dashboard.auth.mode: token` needs `tokenSecret`;
-  `core.storage.type: postgres` needs `dsnSecret`; `kb.source: configMap|git` needs its location.
+  `core.storage.type: postgres` needs `dsnSecret`; `kb.source: configMap|git` needs its location;
+  `collection.mode: bundled` needs `prometheusUrl` and `remoteWriteUrl` empty (the chart derives them).
 
 ### Images
 
@@ -126,10 +134,20 @@ not passed to core) selects them: `<global.imageRegistry>/<images.<c>.name>:<tag
 the tag defaulting to the chart `appVersion`. Set `images.<c>.digest` to pin an image by digest.
 `canary.image`, when set, overrides `images.canary`. `images.pullPolicy` applies to all three.
 
-The OpenTelemetry Collector is pinned by tag and multi-arch index digest
-(`otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04…`, includes linux/amd64 and
-linux/arm64). The Dockerfiles pin their base images by digest (`core/Dockerfile`,
-`agent/Dockerfile`); pin KubePulse's own images by digest once they are published (ADR-0006).
+Third-party images are pinned by tag and multi-arch index digest (each index includes linux/amd64
+and linux/arm64), pulled `IfNotPresent` whatever `images.pullPolicy` says, and checked by
+`hack/check-chart.sh` (`chart_checks.py pinned-images`):
+
+| Image | Value | Reference | linux/amd64 size (compressed) |
+|---|---|---|---|
+| OpenTelemetry Collector contrib | `agent.otelcol.image` | `otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f` | 116 MB, pulled on every node |
+| VictoriaMetrics single-node (`-scratch`: no shell) | `images.victoriametrics` | `docker.io/victoriametrics/victoria-metrics:v1.158.0-scratch@sha256:9f41a91a12e6e71405f6312110a2e1c624be056bc0438de351b86b3a8afaa93d` | 15 MB |
+| kube-state-metrics | `images.kubeStateMetrics` | `registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47` | 20 MB |
+
+The digests were read with `docker buildx imagetools inspect` (no pull). VictoriaMetrics LTS lines
+are Enterprise-only, so the chart pins the latest open-source release. The Dockerfiles pin their
+base images by digest (`core/Dockerfile`, `agent/Dockerfile`); pin KubePulse's own images by
+digest once they are published (ADR-0006).
 
 ### Core
 
@@ -141,12 +159,140 @@ linux/arm64). The Dockerfiles pin their base images by digest (`core/Dockerfile`
   **one** replica with the `Recreate` strategy whatever `core.replicas` says (the spec default is 2).
   More than one replica needs Postgres (not available in core yet).
 - The pod rolls when `kubepulse-core-config` changes (checksum annotation).
-- Mounts a `dashboard.auth.tokenSecret` Secret (key `token`) at `/etc/kubepulse/auth` in token mode.
-  Other `*Secret` values (provider key, Git token, Postgres DSN) are not mounted yet: core has no
-  reader for them in this slice.
+- Mounts a `dashboard.auth.tokenSecret` Secret (key `token`) at `/etc/kubepulse/auth` in token
+  mode, and a `remediation.provider.apiKeySecret` Secret (key `apiKey`) at `/etc/kubepulse/llm`
+  whenever that value is set (see [AI provider](#ai-provider)). Both are read-only Secret volumes,
+  mode 0440, without `subPath`, so the kubelet refreshes a rotated value. The paths are the
+  defaults of core's `--token-file` and `--llm-api-key-file` (`docs/specs/config.md`, "Runtime
+  options"); the chart passes no flags and relies on those defaults. The Git token and the
+  Postgres DSN are not mounted yet: core has no reader for them.
 - Core logs `list forbidden` warnings for API resources the chart deliberately does not grant
   (for example Roles, ClusterRoles, CertificateSigningRequests, FlowSchemas). Least privilege is
   enumerated; those resources are simply absent from the snapshot.
+
+## Metrics stack (collection)
+
+ADR-0004: the agent's data channel and a reused metrics store; KubePulse builds no TSDB.
+
+### Bundled mode (`collection.mode: bundled`, the default)
+
+| Object (namespace `kubepulse-system`) | What |
+|---|---|
+| StatefulSet and Service `kubepulse-vm` | VictoriaMetrics single-node, one replica, `-retentionPeriod` from `collection.bundled.victoriametrics.retention`, resources from values (requests = limits). UID 65532, read-only root filesystem, no token. Probes on `/health` |
+| PVC `kubepulse-vm-data` | `collection.bundled.victoriametrics.storage`, the cluster's default StorageClass. A separate object rather than a `volumeClaimTemplate`, so changing the size is an ordinary PVC update (expansion where the StorageClass allows it) |
+| ConfigMap `kubepulse-vm-scrape` | `-promscrape.config`: kube-state-metrics (`honor_labels`) and core's `:8081/metrics`, every 15 s, static targets through their Services (no API access for VictoriaMetrics) |
+| Deployment, Service, ClusterRole(Binding) `kubepulse-kube-state-metrics` | `collection.bundled.kubeStateMetrics.enabled`; see [RBAC](#rbac-enumerated-least-privilege). Resources are fixed in the chart (requests 50m/128Mi, limits 200m/256Mi) |
+
+- **Core queries** `http://kubepulse-vm.kubepulse-system.svc:8428` (PromQL at `/api/v1/query` and
+  `/api/v1/query_range`); the chart renders this URL into core's config as `collection.prometheusUrl`.
+- **Agents remote-write** to `http://kubepulse-vm.kubepulse-system.svc:8428/api/v1/write`.
+- `ci/kind-values.yaml` uses 2 days of retention, 2Gi of storage and 100m/256Mi.
+
+### Existing Prometheus (`collection.mode: existing-prometheus`)
+
+VictoriaMetrics and kube-state-metrics are not rendered (`collection.bundled.*` is ignored).
+Core queries `collection.prometheusUrl` (required). kube-state-metrics is assumed to run already,
+scraped by your Prometheus. The agents' sidecars remote-write to `collection.remoteWriteUrl`;
+Prometheus needs its remote-write receiver on (`--web.enable-remote-write-receiver`). Remote-write
+authentication is not supported yet. **Without `remoteWriteUrl`** the sidecar instead exposes a
+scrape endpoint on the pod IP (the node IP on the host network), port 9471: add a scrape job for
+the agent pods' `otel-metrics` port. Then nothing is buffered: data from a store or network outage
+is lost, which weakens the runtime detectors.
+
+### Data channel: the otelcol sidecar (`agent.otelcol.enabled`)
+
+The sidecar (`templates/agent-otelcol-config.yaml`) was written and checked against the pinned
+collector, contrib 0.166.0, and runs as shown on kind:
+
+| Part | Configuration |
+|---|---|
+| Receivers | `prometheus` scraping the agent at `127.0.0.1:9469` every 15 s (plus the collector's own metrics at `127.0.0.1:9470`); `kubelet_stats` every 30 s, groups `node` and `pod`, with the agent's ServiceAccount (`nodes/stats` get) |
+| Processors | `memory_limiter` (80% of the container limit; `GOMEMLIMIT` is set to 80% too), `resource` (`node` = this node; `namespace` and `pod` from the kubelet stats), `batch` |
+| Exporter | `prometheus_remote_write` with `retry_on_failure` and its write-ahead log at `agent.otelcol.queueDir` |
+| Extensions | `health_check` at `127.0.0.1:13133` (the probes) |
+
+- **Buffering.** The pinned collector's remote-write exporter does not support `sending_queue`,
+  so the `file_storage` extension cannot back it. Its write-ahead log on the agent's
+  `/var/lib/kubepulse` hostPath is the persistent queue: data written while the store is
+  unreachable is sent when it is back. Checked on kind: with VictoriaMetrics scaled to zero for
+  168 s, the log grew to about 400 KiB on a node and the probe series came back without the gap.
+  The log has **no size cap**, so `agent.otelcol.queueSizeMiB` is not enforced; it grows with the
+  length of the outage (about 8 MiB per hour per node on the kind testbed).
+- **Names and labels.** `translation_strategy: UnderscoreEscapingWithoutSuffixes`: the agent's
+  names are kept (`kubepulse_probe_success_ratio`, `kubepulse_probe_latency_seconds_bucket`,
+  `kubepulse_upgrade_window`), and kubelet stats have no unit suffix (`k8s_node_cpu_usage`,
+  `k8s_node_memory_working_set`, `k8s_pod_memory_working_set`, ...). Every series carries `node`;
+  kubelet pod series also `namespace` and `pod`. `target_info` and scope labels are off, so a
+  collector upgrade does not create new series.
+- **Kubelet TLS** (`platform.kubeletTls`). The receiver verifies the kubelet's serving certificate;
+  `insecureSkipVerify` exists but is never a default and no CI values file sets it. With `caFile: ""`
+  it uses the cluster CA, which works where the cluster CA signs kubelet serving certificates
+  (`serverTLSBootstrap`; UNVERIFIED per cloud). kubeadm and kind kubelets serve a self-signed
+  certificate that names only the host name: `ci/kind-values.yaml` sets
+  `caFile: /var/lib/kubelet/pki/kubelet.crt` (that file holds the certificate and its own CA; the
+  key is never mounted) and `endpointHost: nodeName`. The endpoint uses an IPv4 host IP literal
+  with `endpointHost: hostIP`; IPv6-only nodes need `nodeName`.
+- **No hostmetrics.** The collector runs as root (it must write the log on the root-owned
+  `/var/lib/kubepulse`; a non-root container cannot create it there without `CAP_CHOWN`). Mounting
+  the host root at `/hostfs` for `hostmetrics` would let a root container read every root-owned
+  file on the node, including kubelet and control-plane keys and mounted Secrets, so the chart does
+  not mount it. `kubelet_stats` gives node CPU, memory, filesystem and network; load average and
+  paging are not collected.
+- **Ports.** The health (13133) and self-metrics (9470) ports are on the node's loopback and are
+  not declared as container ports, so they cannot block scheduling next to another host-network
+  collector. A collector that already uses those ports on a node makes the sidecar fail its
+  listener (visible in its log).
+
+## AI provider
+
+KubePulse talks to any OpenAI-compatible endpoint (`remediation.provider`); the chart bundles no
+model server. Everything sent passes the redaction layer and is audited (AGENTS.md, rules 14 and
+16). Core's egress NetworkPolicy opens the port of `baseUrl` (see [NetworkPolicies](#security)).
+
+**Hosted provider.** Create the Secret yourself, in `kubepulse-system`, with the key `apiKey`. The
+chart only references it and never reads or renders it; the kubelet mounts it read-only at
+`/etc/kubepulse/llm/apiKey`, where core reads it. The chart creates `kubepulse-system`, so create
+the Secret after the first install, then upgrade with the provider values:
+
+```bash
+kubectl -n kubepulse-system create secret generic kubepulse-llm --from-file=apiKey=/dev/stdin   # paste the key, then Ctrl-D
+helm upgrade kubepulse charts/kubepulse -n default --reuse-values \
+  --set remediation.provider.baseUrl=https://api.openai.com/v1 \
+  --set remediation.provider.model=<model id> \
+  --set remediation.provider.apiKeySecret=kubepulse-llm
+```
+
+With `apiKeySecret` set, core refuses to start without the file (unless `remediation.mode` is
+`none`), and sends the key only to `baseUrl`. The settings view shows where data goes. The file
+path is core's `--llm-api-key-file` default (`docs/specs/config.md`, "Runtime options"), which the
+chart's mount matches; `hack/check-chart.sh` asserts the mount (`chart_checks.py llm-key`).
+
+**Local model server.** No key is needed (`apiKeySecret: ""`). Point `baseUrl` at the server's
+OpenAI-compatible path and set `model` to a model it has loaded:
+
+| Server | `baseUrl` |
+|---|---|
+| Ollama (on a host or in the cluster) | `http://<host>:11434/v1` |
+| LM Studio (its local server) | `http://<host>:1234/v1` |
+| vLLM | `http://<host>:8000/v1` |
+
+The default `http://ollama.kubepulse-system.svc:11434/v1` assumes an Ollama Service you run in
+`kubepulse-system` yourself. A server on your workstation is reached from kind through the Docker
+host address (for example `host.docker.internal` on Docker Desktop), and the server must listen on
+an address the cluster can reach, not only on `127.0.0.1`.
+
+## Dashboard token auth on kind
+
+```bash
+bash hack/install.sh install kind-kubepulse-default --dashboard-token   # make install CONTEXT=... DASHBOARD_TOKEN=1
+```
+
+On a sandbox context only, this creates the Secret `kubepulse-system/kubepulse-dashboard-token` (key
+`token`, 32 random bytes as URL-safe base64) unless it exists, and installs with
+`dashboard.auth.mode=token`. The token goes from Python's `secrets` module through a pipe into
+`kubectl create -f -`; the script never prints, logs or stores it and never reads it back. It
+prints the command you can run yourself to read it. Send the token as `Authorization: Bearer
+<token>`, never in a URL. Pass the flag on every later install to stay in token mode.
 
 ## Render guards
 
@@ -177,12 +323,14 @@ No identity can read Secrets, no rule uses a wildcard, and no binding references
 | `kubepulse-core` (ClusterRole) | `get`, `list`, `watch` on an enumerated list: core workloads and config (`pods`, `nodes`, `namespaces`, `services`, `configmaps`, `serviceaccounts`, PVs and PVCs, quotas and limits, replication controllers), `apps`, `batch`, PDBs, HPAs, `networking.k8s.io`, storage classes and CSI drivers, priority and runtime classes, webhooks and admission policies, CRDs, API services, Events (`""` and `events.k8s.io`); adapter groups `crd.projectcalico.org`, `projectcalico.org`, `operator.tigera.io`, `cilium.io` and `metallb.io` (kinds enumerated). Full access to `upgradeassessments` and `rolloutmonitors` and their status; read-only `nodefacts` and `nodereports` |
 | `kubepulse-core` (Role, `kubepulse-system`) | `create` Leases; `get`, `update`, `patch` the Lease `kubepulse-core-leader` (leader election) |
 | `kubepulse-core` (Role, `kubepulse-agent`) | `get`, `list`, `watch` Leases (agent heartbeats; silent nodes) |
-| `kubepulse-agent` (ClusterRole) | `get`, `list`, `watch` nodes; `get` `nodes/stats` (otelcol kubeletstats, only when `agent.otelcol.enabled`, default off until the sidecar ships); `get`, `create`, `update`, `patch` `nodefacts`, `nodereports` and their status |
+| `kubepulse-agent` (ClusterRole) | `get`, `list`, `watch` nodes; `get` `nodes/stats` (the otelcol `kubelet_stats` receiver, only when `agent.otelcol.enabled`); `get`, `create`, `update`, `patch` `nodefacts`, `nodereports` and their status |
 | `kubepulse-agent` (Role, `kubepulse-agent`) | `get`, `create`, `update`, `patch` Leases (heartbeat `kubepulse-agent-<node>`); `get`, `list`, `watch` pods (canary discovery, only when `canary.enabled`) |
+| `kubepulse-kube-state-metrics` (ClusterRole; bundled) | `list`, `watch` only, on exactly the collectors in its `--resources` flag (both come from one list in `_helpers.tpl`): namespaces, nodes, PVs and PVCs, pods, resource quotas, services, daemon/replica/stateful sets and deployments, HPAs, jobs and cron jobs, endpoint slices, PDBs, volume attachments. **Not** `secrets` (kube-state-metrics enables that collector by default; the chart sets `--resources` explicitly and adds `--metric-denylist=kube_secret_.*`) and not `configmaps`. `chart_checks.py ksm` enforces all of this |
+| `kubepulse-vm` (VictoriaMetrics) | none: no bindings, no token |
 | `kubepulse-canary` | none: no bindings, no token |
 
-ServiceAccounts set `automountServiceAccountToken: false`; the core and agent pods opt in
-explicitly (`automountServiceAccountToken: true`) and the canary never does.
+ServiceAccounts set `automountServiceAccountToken: false`; the core, agent and kube-state-metrics
+pods opt in explicitly (`automountServiceAccountToken: true`); the canary and VictoriaMetrics never do.
 
 - **Helm releases.** `core.snapshots.includeHelmReleases` would need read access to release Secrets.
   The chart never grants it, so in-cluster core cannot decode Helm releases. Decode them with the
@@ -216,6 +364,12 @@ root-owned, and static-pod manifests are typically 0600. The owner of a file nee
 read it, so root without capabilities reads exactly those files and nothing else. The canary runs as
 UID 65532, on the pod network, with no API access and no token.
 
+**The otelcol sidecar also runs as root** under the same constraints (no capabilities, no
+privilege escalation, read-only root filesystem): its write-ahead log lives on the root-owned
+`/var/lib/kubepulse` hostPath, and a non-root container cannot create a directory there without
+`CAP_CHOWN`. Because it runs as root it gets no host root (`/hostfs`) mount: see
+[Data channel](#data-channel-the-otelcol-sidecar-agentotelcolenabled).
+
 Host paths the agent pod mounts (`docs/specs/agent-protocol.md`). Each is mounted at its host path
 under `/host`, and single files use hostPath type `File`, directories `Directory`:
 
@@ -229,8 +383,10 @@ under `/host`, and single files use hostPath type `File`, directories `Directory
 | `/var/log/pods` | read-only | agent | log-template mining; raw lines never leave the node. Mounted only when `agent.logTemplates.enabled` (default `false` until log mining ships) |
 | `/etc/cni/net.d` | read-only | agent | CNI configuration file names and MTU |
 | `/proc/sys/kernel/random/boot_id` | read-only | agent | reboot detection (upgrade window) |
-| `/var/lib/kubepulse` | read-write | agent | upgrade-window state (`window.json`), Drain state, and later the otelcol persistent queue; `DirectoryOrCreate` |
-| `/` at `/hostfs` | read-only | otelcol | the `hostmetrics` receiver (`root_path: /hostfs`); rendered with the otelcol sidecar |
+| `/var/lib/kubepulse` | read-write | agent, otelcol | upgrade-window state (`window.json`), Drain state, and the otelcol write-ahead log under `agent.otelcol.queueDir`; `DirectoryOrCreate` |
+| `platform.kubeletTls.caFile` (kind: `/var/lib/kubelet/pki/kubelet.crt`) at `/etc/kubepulse/kubelet-ca/ca.crt` | read-only | otelcol | the CA that verifies the kubelet's serving certificate; a public certificate, never the key. Only when that value is set |
+
+The host root (`/` at `/hostfs`, for `hostmetrics`) is deliberately not mounted.
 
 With `canary.peersTokenSecret` set (for CNIs that rewrite the agent's source address on its way to
 the canary), the kubelet also mounts that Secret, key `token`, read-only at `/etc/kubepulse/peers`
@@ -239,9 +395,8 @@ in both the agent and the canary. It is a Secret volume, not a hostPath, and no 
 `hack/check-chart.sh` fails when a rendered workload is privileged, adds a capability, has a
 writable root filesystem, mounts a hostPath read-write other than `/var/lib/kubepulse`, mounts a
 container-runtime socket, or mounts `/` or `/var/lib/kubelet` themselves (their listed files and
-subdirectories are fine). The otelcol sidecar's `/` at `/hostfs` will need an explicit exception in
-that check when it ships. The cloud presets are also checked to mount none of the files above that
-do not exist there.
+subdirectories are fine). `chart_checks.py otelcol` also fails on a `/hostfs` mount. The cloud
+presets are also checked to mount none of the files above that do not exist there.
 
 Runtime, kernel and OS versions come from the Node object through the API, so the CRI socket is
 never mounted.
@@ -252,26 +407,41 @@ below `privileged` admits hostNetwork, so the chart then sets `kubepulse-system`
 `privileged` while audit and warn stay `restricted`, keeping violations visible. Prefer the default
 unless your CNI loses the SNAT path to the API server.
 
-**NetworkPolicies** (`security.networkPolicies`, default `true`). Auth mode `none` serves cluster
-state without credentials, and core listens on all pod interfaces, so any pod could otherwise read
-it through the ClusterIP Service. The chart renders `kubepulse-core` in `kubepulse-system`: a
-default-deny-ingress policy for the core pod. It allows the kubelet's probes (node-originated
-traffic, which the common CNIs permit without a rule) and, only when `dashboard.ingress.enabled`
-(which needs token or oidc auth), TCP 8080 from any namespace, because the ingress controller's
-namespace is unknown to the chart; narrow it with your own policy. `kubectl port-forward` is not
-subject to NetworkPolicy. The metrics port 8081 is not opened yet (the bundled VictoriaMetrics rule
-arrives with that stack), and egress is not restricted. Enforcement needs a CNI that implements
-NetworkPolicy (kind's kindnet does from v0.24; Calico, Cilium and the cloud CNIs do). Some CNIs do
-not enforce policies for hostNetwork pods, so `core.hostNetwork` with auth `none` fails to render
-and the agent is not constrained. Turn the policy off with `security.networkPolicies=false`.
+**NetworkPolicies** (`security.networkPolicies`, default `true`; all in `kubepulse-system`;
+`templates/networkpolicies.yaml`, checked by `chart_checks.py netpols`):
+
+| Policy | Ingress | Egress |
+|---|---|---|
+| `kubepulse-core` | Default deny. Allowed: the kubelet's probes (node-originated traffic, which the common CNIs permit without a rule); TCP 8080 from any namespace only with `dashboard.ingress.enabled` (which needs token or oidc auth; the ingress controller's namespace is unknown to the chart, so narrow it with your own policy); TCP 8081 from VictoriaMetrics (bundled) | DNS (53/UDP and TCP, any address, so node-local DNS caches work); the API server (TCP 443 and 6443, any address); VictoriaMetrics pods on 8428 (bundled) or the port of `prometheusUrl`; the LLM provider's port from `remediation.provider.baseUrl` (when `remediation.mode` is not `none` or `incidents.explain` is not `off`; 443 for an https provider); 443 for the Git host in PR mode; the KB git URL's port; 5432 for Postgres |
+| `kubepulse-vm` (bundled) | TCP 8428 only from core, the agent pods (when off the host network), and `platform.nodeCidrs` | DNS; kube-state-metrics 8080; core 8081 |
+| `kubepulse-kube-state-metrics` (bundled) | TCP 8080 only from VictoriaMetrics | The API server (443, 6443) |
+
+- **Why core egress is by port.** Kubernetes NetworkPolicy matches IP addresses and ports, never
+  host names. The API server's address is not known to the chart, and egress to a hosted provider
+  or a Git host can only be narrowed to its port, which then opens that port to every address. To
+  restrict by host name, use an egress proxy or a CNI-specific policy (for example Cilium's
+  `toFQDNs` or Calico's domain-based rules).
+- **Agents and VictoriaMetrics.** The agents run on the host network, so their remote write
+  reaches VictoriaMetrics from node addresses, which a podSelector cannot match. List the node
+  ranges in `platform.nodeCidrs`. With the default `[]` the policy admits port 8428 from **any**
+  address, because the chart cannot know the ranges: then any pod that can reach the Service can
+  read metrics or write fake ones. `ci/kind-values.yaml` sets `172.16.0.0/12` (Docker's default
+  bridge pools, where kind nodes get their addresses).
+- **No agent or canary policy.** The agent is on the host network, outside NetworkPolicy on most
+  CNIs, so its egress is not restricted and needs no rule. A canary policy is not written yet.
+- Enforcement needs a CNI that implements NetworkPolicy (kind's kindnet does from v0.24; Calico,
+  Cilium and the cloud CNIs do). Some CNIs do not enforce policies for host-network pods at all,
+  so `core.hostNetwork` with auth `none` fails to render. `kubectl port-forward` is not subject to
+  NetworkPolicy. Turn the policies off with `security.networkPolicies=false`.
 
 ## Platform limits
 
-**Operating system and architecture.** The core Deployment and the agent and canary DaemonSets set `nodeSelector: {kubernetes.io/os: linux}` (a fixed value; the chart has no nodeSelector value), so they never land on Windows nodes, and `hack/chart_checks.py` asserts it. The core, agent and canary images are **linux/amd64 only** for now. On arm64 nodes (Graviton, Ampere, Apple-silicon kind) the pods fail with `exec format error`; multi-arch builds are still to do. The chart does not set a `kubernetes.io/arch` selector, so on a mixed-architecture cluster the pods can still be scheduled onto arm64 nodes and fail there.
+**Operating system and architecture.** Every workload (core, agent and canary, VictoriaMetrics, kube-state-metrics) sets `nodeSelector: {kubernetes.io/os: linux}` (a fixed value; the chart has no nodeSelector value), so none lands on Windows nodes, and `hack/chart_checks.py` asserts it. The third-party images are multi-arch. The core, agent and canary images are **linux/amd64 only** for now. On arm64 nodes (Graviton, Ampere, Apple-silicon kind) the pods fail with `exec format error`; multi-arch builds are still to do. The chart does not set a `kubernetes.io/arch` selector, so on a mixed-architecture cluster the pods can still be scheduled onto arm64 nodes and fail there.
 
 | Platform | Values and limits |
 |---|---|
-| kind | `ci/kind-values.yaml`: small resources, SQLite, bundled metrics, one core replica. Every testbed profile |
+| kind | `ci/kind-values.yaml`: small resources, SQLite, bundled metrics with the otelcol sidecar, one core replica, `platform.nodeCidrs: [172.16.0.0/12]` and the kubelet's own CA file. Every testbed profile. With Podman instead of Docker, the node addresses are elsewhere: override `platform.nodeCidrs` |
+| Cloud (all), otelcol | Turn `agent.otelcol.enabled` on yourself. Whether the cluster CA signs kubelet serving certificates is UNVERIFIED per provider; if `kubelet_stats` logs certificate errors, set `platform.kubeletTls.caFile` to the CA file on the node (AKS: `/etc/kubernetes/certs/kubeletserver.crt`, per the receiver's README; UNVERIFIED here). Set `platform.nodeCidrs` to the node subnets. The VictoriaMetrics PVC uses the default StorageClass |
 | GKE Standard | `ci/gke-values.yaml` (turns off `hostPaths.*` and `agent.facts.readKubeletConfig`: the kubelet configuration is not at `/var/lib/kubelet/config.yaml` on COS; the preset's comments cite the source and mark what is UNVERIFIED). The managed control plane hides control-plane nodes: no static-pod facts, scenarios S1 and S11 do not apply |
 | GKE Autopilot | `agent.enabled=false`, `canary.enabled=false`: Autopilot rejects hostNetwork and allows hostPath only under `/var/log/`. API-level analysis and kube-state-metrics features still work; node-level checks report `unknown`. Check current GKE docs |
 | EKS (node groups) | `ci/eks-values.yaml` (turns off `hostPaths.*` and `agent.facts.readKubeletConfig`: on AL2023 the kubelet configuration is `/etc/kubernetes/kubelet/config.json`; Bottlerocket and AL2 paths are UNVERIFIED). Needs a working StorageClass for the SQLite PVC (the file assumes the EBS CSI driver and a `gp3` class); check `kubectl get storageclass` on your cluster. Managed control plane as for GKE |
@@ -283,10 +453,15 @@ and the agent is not constrained. Turn the policy off with `security.networkPoli
 ## Known gaps (tracked for Phase 2)
 
 - `security.admissionPolicy` defaults to `true` but renders nothing yet, so any agent can write
-  another node's NodeFacts and NodeReport. `security.networkPolicies` renders the core policy only;
-  the metrics store and agent policies come with the bundled stack.
-- The otelcol sidecar, VictoriaMetrics and kube-state-metrics are not rendered yet, so the data
-  channel is not running and core reports `metrics_store: checked: false`.
+  another node's NodeFacts and NodeReport. There is no canary NetworkPolicy yet.
+- `agent.otelcol.enabled` defaults to `false` (config.md), so a default install runs
+  VictoriaMetrics and kube-state-metrics without agent data; turn it on (the kind values do).
+- The otelcol write-ahead log has no size cap (`queueSizeMiB` is not enforced); see Data channel.
+- kube-state-metrics resources are fixed in the chart; large clusters need more memory. The
+  VictoriaMetrics PVC has no StorageClass value (it uses the default class).
+- `platform.nodeCidrs: []` leaves VictoriaMetrics port 8428 open to any address (see NetworkPolicies).
+- Core is scraped through its Service, so with more than one core replica the scrapes alternate
+  between pods.
 - Single-node SQLite means core is not highly available (see Core).
 
 ## Supply chain

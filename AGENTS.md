@@ -91,8 +91,9 @@ Create directories as work lands, following this map.
 | Chart (lint, kubeconform with CRD schemas, RBAC and schema checks) | `make test-chart` (runs `bash hack/check-chart.sh`) |
 | Testbed and scenario scripts (no cluster; shellcheck when installed) | `make test-testbed` (runs `bash testbed/tests/run.sh`) |
 | Build images (core, agent, canary; Dockerfiles in `core/` and `agent/`, context = repo root) and load them into kind | `make images CONTEXT=kind-kubepulse-default` (runs `bash hack/images.sh <context>`; `BUILD_ONLY=1` builds only) |
-| Install on kind | `make testbed-up PROFILE=default && make images CONTEXT=kind-kubepulse-default && make install CONTEXT=kind-kubepulse-default` |
-| Chart smoke test on kind | `bash hack/smoke-chart.sh kind-kubepulse-default` |
+| Install on kind (bundled VictoriaMetrics, kube-state-metrics and the otelcol sidecar) | `make testbed-up PROFILE=default && make images CONTEXT=kind-kubepulse-default && make install CONTEXT=kind-kubepulse-default` |
+| Install on kind with dashboard token auth (generates the Secret; prints only the command to read it) | `make install CONTEXT=kind-kubepulse-default DASHBOARD_TOKEN=1` (runs `bash hack/install.sh install <context> --dashboard-token`) |
+| Chart smoke test on kind (ends with an uninstall; reinstall afterwards) | `bash hack/smoke-chart.sh kind-kubepulse-default` |
 | Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
 | KB | `make kb-validate` (runs `cd core && uv run kubepulse kb validate ../kb`) |
 | Experiments | `make e1`, `make e2`, `make e3`, `make e4`, `make overhead` |

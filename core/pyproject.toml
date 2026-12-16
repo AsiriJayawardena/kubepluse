@@ -22,9 +22,16 @@ license = "Apache-2.0"
 # - kubernetes (the official client) provides kubeconfig/in-cluster auth and the REST transport for
 #   discovery, list and watch; core never uses its typed models for cluster objects.
 # - prometheus-client exposes core's own kubepulse_core_* metrics on :8081 (AGENTS.md rule 24).
+# - httpx is the async HTTP client of the openai-compatible LLM provider (remediation, Phase 3): async
+#   with total timeouts, streamed bodies with a size cap, and no redirects. It was already pinned
+#   (FastAPI's TestClient), so moving it here adds no new package to the lock.
+# - certifi (already locked through httpx) is the CA bundle the provider verifies TLS with; core imports
+#   it to build the TLS context once per process instead of once per request.
 dependencies = [
     "alembic==1.20.1",
+    "certifi==2026.11.20",
     "fastapi==0.168.0",
+    "httpx==0.29.0",
     "jsonschema==4.26.0",
     "kubernetes==37.0.3",
     "prometheus-client==0.26.0",
@@ -38,9 +45,8 @@ dependencies = [
 kubepulse = "kubepulse.cli:main"
 
 [dependency-groups]
-# httpx backs FastAPI's TestClient in the API tests.
+# httpx (a runtime dependency above) also backs FastAPI's TestClient in the API tests.
 dev = [
-    "httpx==0.29.0",
     "mypy==2.4.1",
     "pytest==9.2.0",
     "ruff==0.17.7",
@@ -90,7 +96,7 @@ select = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["kubepulse"]
-known-local-folder = ["conftest", "kubefake", "changefixtures"]
+known-local-folder = ["conftest", "kubefake", "changefixtures", "openaistub", "remediationfixtures"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests use assert and seeded random shuffles (not cryptography).

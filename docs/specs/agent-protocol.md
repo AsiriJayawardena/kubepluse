@@ -7,7 +7,7 @@ The decision record is ADR-0004. This file is the contract the Go code and the c
 | Container | Image | Role | Ports |
 |---|---|---|---|
 | `agent` | `kubepulse-agent` (Go, distroless, static) | Node facts, probes of the local canary and remote canaries, log-template mining, heartbeat, `NodeReport` and `NodeFacts` | `127.0.0.1:9469` serves `/metrics`, `/healthz` (liveness), `/readyz` (readiness: configuration valid, listener up, first heartbeat attempt finished (successful or not), not shutting down) |
-| `otelcol` | OpenTelemetry Collector contrib (pinned) or a slim OCB build | Scrapes the agent; host and kubelet stats; remote write with a persistent queue | `127.0.0.1:13133` health |
+| `otelcol` | OpenTelemetry Collector contrib (pinned; `agent.otelcol.image`) or a slim OCB build | Scrapes the agent; kubelet stats; remote write with an on-disk write-ahead log (`agent.otelcol.enabled`) | `127.0.0.1:13133` health, `127.0.0.1:9470` its own metrics (neither declared as a container port, so they cannot block scheduling next to another host-network collector); `<pod IP>:9471` scrape endpoint only in existing-Prometheus mode without `remoteWriteUrl` |
 
 Pod settings:
 - `hostNetwork: true` and `dnsPolicy: ClusterFirstWithHostNet`.
@@ -31,7 +31,7 @@ Read-write hostPath mount: `/var/lib/kubepulse` (upgrade-window state, Drain sta
 
 When `canary.peersTokenSecret` is set, that Secret is also mounted read-only into the `agent` container at `/etc/kubepulse/peers/token` (a Secret volume, not a hostPath), and `KUBEPULSE_PEERS_TOKEN_FILE` points at it.
 
-The `otelcol` container also mounts the host root `/` **read-only** at `/hostfs`, which the `hostmetrics` receiver needs (`root_path: /hostfs`). The chart README documents this trade-off.
+The `otelcol` container mounts the read-write `/var/lib/kubepulse` (its write-ahead log under `agent.otelcol.queueDir`) and, when `platform.kubeletTls.caFile` is set, that CA file read-only (type `File`; config.md, Chart-only values). It runs as root with every capability dropped, `allowPrivilegeEscalation: false` and a read-only root filesystem, like the agent: `/var/lib/kubepulse` is root-owned and a non-root container cannot create the log directory there without `CAP_CHOWN`. Because it runs as root it does **not** mount the host root at `/hostfs`, which would let it read every root-owned file on the node (kubelet and control-plane keys, mounted Secrets). The `hostmetrics` receiver is therefore not configured; `kubelet_stats` gives node CPU, memory, filesystem and network instead, and load average and paging are not collected.
 
 Kernel version, OS image, container runtime version and kubelet version come from Node `status.nodeInfo` through the API. The agent never mounts the CRI socket. `kernel_modules` comes from the agent container's own `/proc/modules`, which lists the host kernel's modules because the kernel is shared; it needs no mount.
 
@@ -53,10 +53,18 @@ Kernel version, OS image, container runtime version and kubelet version come fro
 | Channel | Path | Survives pod-network (CNI) failure? | Content |
 |---|---|---|---|
 | Control | agent → API server, over the node network | **yes**: the API server is reachable over the node network | Lease heartbeat, `NodeReport` status, `NodeFacts` status |
-| Data | agent `/metrics` → otelcol (localhost scrape) → `prometheusremotewrite` → metrics store | **buffered**: the remote write fails, the on-disk queue grows, and it replays when connectivity returns | Probe metrics, log-template counts, hostmetrics, kubeletstats |
+| Data | agent `/metrics` → otelcol (localhost scrape) → `prometheus_remote_write` → metrics store | **buffered**: the remote write fails, the on-disk write-ahead log grows, and it replays when connectivity returns | Probe metrics, log-template counts, kubelet stats |
 | Canary | canary pods ↔ canary pods (pod network); agent → local canary (node-local veth) | n/a: this channel measures the failure | pod-to-pod, DNS and large-payload results |
 
-The otelcol exporter must use `sending_queue` with persistent storage (the `file_storage` extension at `agent.otelcol.queueDir`) and `retry_on_failure` enabled. Before relying on it, check the exact config keys against the pinned collector version.
+The otelcol exporter must buffer on disk at `agent.otelcol.queueDir` and have `retry_on_failure` enabled. Checked against the pinned collector (contrib 0.166.0; `charts/kubepulse/templates/agent-otelcol-config.yaml`):
+
+- The `prometheus_remote_write` exporter does **not** support `sending_queue` ("the exporter doesn't support `sending_queue` but provides `remote_write_queue`"), so the `file_storage` extension cannot back it. Persistence is the exporter's write-ahead log, `wal.directory: <queueDir>`. A batch the endpoint does not accept stays in the log and is sent again; a batch it rejects as malformed (HTTP 400, 409, 413, 422) is dropped and counted in `otelcol_exporter_prometheusremotewrite_wal_send_failed_batches`.
+- The log has no size cap in this version, so `queueSizeMiB` is not enforced: during a store outage it grows with the outage (about 8 MiB per hour per node measured on a three-node kind cluster with the bundled stack). `kubepulse_agent_queue_bytes` is the place to report its size.
+- `wal.truncate_frequency` (5 s) is also how often the reader flushes when traffic is low, so it bounds the delay before data reaches the store.
+- Component types are the 0.166.0 names `kubelet_stats` and `prometheus_remote_write` (the old names are deprecated aliases).
+- Metric names: `translation_strategy: UnderscoreEscapingWithoutSuffixes`, so the agent's `kubepulse_*` names are kept as scraped and kubelet stats have no unit suffix (`k8s_node_memory_working_set`). Labels: every series gets `node` (this node), and kubelet pod series also get `namespace` and `pod`; `target_info` and scope labels are off.
+
+Verified on kind (Phase 2 slice 2b): with the bundled store scaled to zero for 168 s, the 15 s probe series came back with 9 to 10 samples in that window, and the log drained afterwards.
 
 ## Canary (`kubepulse-canary` DaemonSet, namespace `kubepulse-agent`, pod network)
 
@@ -188,5 +196,5 @@ Rules (`agent/internal/window`):
 |---|---|---|
 | Pod network broken | Canary ratios fall; host-path probes fall; remote write queues | `NodeReport` probes drop (control channel), then the data replays later |
 | API server unreachable from the node | Keeps probing and buffering; retries Lease renewal with backoff | Lease ages out, node marked **silent** (a finding) |
-| Metrics store down | Queue grows up to `queueSizeMiB`, then the oldest data is dropped and counted | `dataChannel.droppedTotal` |
+| Metrics store down | The otelcol write-ahead log grows (no cap in the pinned collector; see Channels) and replays when the store is back | A gap that fills in after recovery; `dataChannel.droppedTotal` counts only batches the store rejected |
 | Agent crash loop | n/a | Lease missing; node silent; pod status via informer |

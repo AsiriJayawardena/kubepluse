@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { useAuth } from '../api/auth';
 import { applyInvalidations } from './invalidation';
 import { defaultStreamFactory, LiveContext, type LiveState, type LiveStreamFactory } from './live';
 
@@ -17,6 +18,8 @@ export interface LiveStreamProviderProps {
  */
 export function LiveStreamProvider({ children, factory = defaultStreamFactory }: LiveStreamProviderProps) {
   const queryClient = useQueryClient();
+  // Signing in or out restarts the stream, so the next request carries the new token.
+  const { version: authVersion } = useAuth();
   const [state, setState] = useState<LiveState>(() => ({ status: 'connecting', since: Date.now() }));
 
   useEffect(() => {
@@ -30,7 +33,7 @@ export function LiveStreamProvider({ children, factory = defaultStreamFactory }:
     });
     stream.start();
     return () => stream.stop();
-  }, [factory, queryClient]);
+  }, [factory, queryClient, authVersion]);
 
   return <LiveContext.Provider value={state}>{children}</LiveContext.Provider>;
 }

@@ -40,7 +40,14 @@ TRUNCATED: Final = "\n…[truncated]"
 R_ITEMS_NOTE: Final = "not built yet: the release-note BM25 index over the bundled CHANGELOGs is a follow-up"
 EVIDENCE_NODE_KEYS: Final = ("before", "after", "nodes_lost", "nodes_gained", "nodes_losing_label", "nodes")
 LAST_APPLIED: Final = "kubectl.kubernetes.io/last-applied-configuration"
-DROPPED_METADATA: Final = ("managedFields", "uid", "resourceVersion", "generation", "creationTimestamp", "selfLink")
+DROPPED_METADATA: Final = (
+    "managedFields",
+    "uid",
+    "resourceVersion",
+    "generation",
+    "creationTimestamp",
+    "selfLink",
+)
 WEBHOOK_KINDS: Final = ("ValidatingWebhookConfiguration", "MutatingWebhookConfiguration")
 
 
@@ -91,7 +98,9 @@ def finding_key(finding: Mapping[str, Any]) -> str:
 
 
 def _dump(value: Any) -> str:
-    return yaml.safe_dump(value, sort_keys=True, default_flow_style=False, allow_unicode=True, width=100).rstrip()
+    return yaml.safe_dump(
+        value, sort_keys=True, default_flow_style=False, allow_unicode=True, width=100
+    ).rstrip()
 
 
 def clean_object(obj: Mapping[str, Any]) -> dict[str, Any]:
@@ -110,22 +119,24 @@ def clean_object(obj: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+# F1 is what the analyzer observed (llm-remediation skill: KB id, object, field, evidence, severity)
+# plus the version window. The finding's `message`, `remediation_hint` and `category` come from the
+# KB entry, so they appear in K1 only: the ungrounded baseline (F1 and the object) must not see KB
+# text, or E3 would compare grounding with partial grounding.
+F1_KEYS: Final = (
+    "id",
+    "kb_id",
+    "severity",
+    "object",
+    "field",
+    "evidence",
+    "current_version",
+    "target_version",
+)
+
+
 def finding_view(finding: Mapping[str, Any]) -> dict[str, Any]:
-    keys = (
-        "id",
-        "kb_id",
-        "severity",
-        "category",
-        "confidence",
-        "object",
-        "field",
-        "evidence",
-        "message",
-        "remediation_hint",
-        "current_version",
-        "target_version",
-    )
-    return {k: finding.get(k) for k in keys if finding.get(k) is not None}
+    return {k: finding.get(k) for k in F1_KEYS if finding.get(k) is not None}
 
 
 def kb_view(entry: KBEntry) -> dict[str, Any]:

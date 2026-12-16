@@ -39,6 +39,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Audit */
+        get: operations["list_audit_api_v1_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/changes": {
         parameters: {
             query?: never;
@@ -101,6 +118,23 @@ export interface paths {
         get: operations["get_finding_api_v1_findings__finding_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/findings/{finding_id}/remediations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Remediation */
+        post: operations["create_remediation_api_v1_findings__finding_id__remediations_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -175,6 +209,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/{name}/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Node Series */
+        get: operations["node_series_api_v1_nodes__name__series_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/overview": {
         parameters: {
             query?: never;
@@ -184,6 +235,57 @@ export interface paths {
         };
         /** Overview */
         get: operations["overview_api_v1_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remediations/{remediation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Remediation */
+        get: operations["get_remediation_api_v1_remediations__remediation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cluster Series */
+        get: operations["cluster_series_api_v1_series_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/series/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Features */
+        get: operations["list_features_api_v1_series_features_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -484,6 +586,49 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** AuditAction */
+        AuditAction: {
+            /** Action */
+            action: string;
+            /** Actor */
+            actor: string;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: number;
+            /** Request Id */
+            request_id?: string | null;
+            /** Target */
+            target?: string | null;
+            /** Ts */
+            ts: string;
+        };
+        /** AuditItem */
+        AuditItem: {
+            action?: components["schemas"]["AuditAction"] | null;
+            provider_call?: components["schemas"]["ProviderCallRecord"] | null;
+            /**
+             * Ref
+             * @description The provider call id, or the action id as text.
+             */
+            ref: string;
+            /** Ts */
+            ts: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "action" | "provider_call";
+        };
+        /** AuditList */
+        AuditList: {
+            /** Items */
+            items: components["schemas"]["AuditItem"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /**
          * Change
          * @description A change record (data-formats §8, `kubepulse-change/v1`).
@@ -601,6 +746,39 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /** ClusterSeriesOut */
+        ClusterSeriesOut: {
+            /** Feature */
+            feature: string;
+            /** From */
+            from: string;
+            /** Series */
+            series: components["schemas"]["NodePointsOut"][];
+            /** Step */
+            step: number;
+            /** To */
+            to: string;
+            /** Unit */
+            unit: string;
+        };
+        /** FeatureList */
+        FeatureList: {
+            /** Checked At */
+            checked_at?: string | null;
+            /** Items */
+            items: components["schemas"]["FeatureOut"][];
+        };
+        /** FeatureOut */
+        FeatureOut: {
+            /** Availability */
+            availability: string;
+            /** Description */
+            description: string;
+            /** Feature */
+            feature: string;
+            /** Unit */
+            unit: string;
+        };
         /**
          * Finding
          * @description data-formats §4, plus lifecycle fields: status, assessment_id, first_seen, last_seen, resolved_at.
@@ -698,11 +876,9 @@ export interface components {
             remediation_hint?: string | null;
             /**
              * Remediations
-             * @description Remediation suggestions (Phase 3); empty until then.
+             * @description The finding's 20 newest remediation jobs, newest first.
              */
-            remediations?: {
-                [key: string]: unknown;
-            }[];
+            remediations?: components["schemas"]["Remediation"][];
             /** Resolved At */
             resolved_at?: string | null;
             /**
@@ -955,6 +1131,34 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** NodePointsOut */
+        NodePointsOut: {
+            /** Node */
+            node: string;
+            /** Points */
+            points: [
+                string,
+                number
+            ][];
+        };
+        /** NodeSeriesOut */
+        NodeSeriesOut: {
+            /** Feature */
+            feature: string;
+            /** From */
+            from: string;
+            /** Points */
+            points: [
+                string,
+                number
+            ][];
+            /** Step */
+            step: number;
+            /** To */
+            to: string;
+            /** Unit */
+            unit: string;
+        };
         /** ObjectRef */
         ObjectRef: {
             /** Apiversion */
@@ -975,6 +1179,41 @@ export interface components {
             last_assessment?: components["schemas"]["LastAssessment"] | null;
             rollouts: components["schemas"]["RolloutCounts"];
         };
+        /** PackItemRef */
+        PackItemRef: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "finding" | "kb" | "yaml" | "node-labels" | "release-note";
+            /** Source */
+            source: string;
+        };
+        /** PackSummary */
+        PackSummary: {
+            /** Items */
+            items: components["schemas"]["PackItemRef"][];
+            /**
+             * Metadata
+             * @description max_context_tokens, token_estimate, dropped, missing, r_items, redaction.
+             */
+            metadata: {
+                [key: string]: unknown;
+            };
+        };
+        /** PatchTarget */
+        PatchTarget: {
+            /** Apiversion */
+            apiVersion: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace?: string | null;
+        };
         /**
          * Problem
          * @description RFC 7807 problem details.
@@ -994,6 +1233,52 @@ export interface components {
              */
             type: string;
         };
+        /**
+         * ProviderCallRecord
+         * @description data-formats §6 ProviderCall: one HTTP request to the LLM provider, redacted prompt included.
+         */
+        ProviderCallRecord: {
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description remediation (incident analyses later).
+             */
+            kind: string;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Model */
+            model: string;
+            /**
+             * Outcome
+             * @description ok, http_<status>, timeout, transport_error, malformed or no_recording.
+             */
+            outcome: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Prompt Redacted */
+            prompt_redacted: string;
+            /** Prompt Sha256 */
+            prompt_sha256: string;
+            /** Provider */
+            provider: string;
+            /** Response */
+            response?: string | null;
+            /** Suggestion Id */
+            suggestion_id?: string | null;
+            /** Tokens In */
+            tokens_in?: number | null;
+            /** Tokens Out */
+            tokens_out?: number | null;
+            /** Ts */
+            ts: string;
+        };
         /** Readiness */
         Readiness: {
             /** Checks */
@@ -1002,6 +1287,75 @@ export interface components {
             };
             /** Ready */
             ready: boolean;
+        };
+        /**
+         * Remediation
+         * @description A remediation job (api.md, "Remediation jobs"). The id is also the suggestion id.
+         */
+        Remediation: {
+            /** Completed At */
+            completed_at?: string | null;
+            /** Created At */
+            created_at: string;
+            /**
+             * Error
+             * @description Why a failed job has no answer.
+             */
+            error?: string | null;
+            /** Finding Id */
+            finding_id: string;
+            /** Grounded */
+            grounded: boolean;
+            /** Id */
+            id: string;
+            /** Model */
+            model: string;
+            /** @description Item ids and sources sent; never texts. */
+            pack?: components["schemas"]["PackSummary"] | null;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Provider */
+            provider: string;
+            /**
+             * Provider Calls
+             * @description Audit records of this job (one per provider request).
+             */
+            provider_calls: number;
+            /** Requested By */
+            requested_by: string;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "completed" | "failed";
+            /** @description null until completed, and when the answer failed the schema step. */
+            suggestion?: components["schemas"]["Suggestion"] | null;
+            /** @description null until completed. */
+            validation?: components["schemas"]["ValidationReport"] | null;
+        };
+        /** RemediationCreate */
+        RemediationCreate: {
+            /**
+             * Grounded
+             * @description false: the ungrounded baseline (F1 and the object).
+             * @default true
+             */
+            grounded: boolean;
+            /**
+             * Provider
+             * @description Default: remediation.provider.type (openai-compatible).
+             */
+            provider?: string | null;
+        };
+        /** RemediationCreated */
+        RemediationCreated: {
+            /**
+             * Id
+             * @description The remediation id; GET /api/v1/remediations/{id}.
+             */
+            id: string;
         };
         /** RolloutCounts */
         RolloutCounts: {
@@ -1098,6 +1452,66 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /**
+         * Suggestion
+         * @description data-formats §6 Suggestion. Text and patch are re-hydrated (real values, never placeholders).
+         */
+        Suggestion: {
+            /** Assumptions */
+            assumptions: string[];
+            /**
+             * Citations
+             * @description Pack item ids (F1, K1, G1..n).
+             */
+            citations: string[];
+            /** Confidence */
+            confidence: number;
+            /** Created At */
+            created_at: string;
+            /** Finding Id */
+            finding_id: string;
+            /** Grounded */
+            grounded: boolean;
+            /** Id */
+            id: string;
+            /** Model */
+            model: string;
+            /** @description null when status is insufficient_context. */
+            patch: components["schemas"]["SuggestionPatch"] | null;
+            /** Probable Cause */
+            probable_cause: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Provider */
+            provider: string;
+            /** Risk Of Applying */
+            risk_of_applying: string;
+            /** Rollback */
+            rollback: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "insufficient_context";
+            /** Summary */
+            summary: string;
+        };
+        /** SuggestionPatch */
+        SuggestionPatch: {
+            /**
+             * Body
+             * @description json-patch: an RFC 6902 array; strategic-merge: an object; manifest: the whole object.
+             */
+            body: {
+                [key: string]: unknown;
+            } | unknown[];
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "json-patch" | "strategic-merge" | "manifest";
+            target: components["schemas"]["PatchTarget"];
+        };
         /** Timeline */
         Timeline: {
             /** Items */
@@ -1137,6 +1551,26 @@ export interface components {
              */
             type: "event" | "change" | "finding" | "detection" | "step" | "remediation" | "incident";
         };
+        /** UnsafeFlag */
+        UnsafeFlag: {
+            /**
+             * Borderline
+             * @default false
+             */
+            borderline: boolean;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "deletes_or_scales_down_workload" | "disables_security_control" | "broadens_rbac" | "removes_limits" | "touches_kube_system" | "cluster_wide_cni_change" | "removes_availability_protection";
+            /** Detail */
+            detail: string;
+            /**
+             * Path
+             * @description JSON pointer into the patch, when one applies.
+             */
+            path?: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1149,6 +1583,41 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** ValidationReport */
+        ValidationReport: {
+            /**
+             * Steps
+             * @description All six steps, in order.
+             */
+            steps: components["schemas"]["ValidationStep"][];
+            /** Suggestion Id */
+            suggestion_id: string;
+            /**
+             * Unsafe
+             * @description ADR-0005 unsafe taxonomy; independent of valid.
+             */
+            unsafe: components["schemas"]["UnsafeFlag"][];
+            /**
+             * Valid
+             * @description True only when the patch passed schema and evidence and no step failed. Skipped steps are listed with the reason.
+             */
+            valid: boolean;
+        };
+        /** ValidationStep */
+        ValidationStep: {
+            /** Detail */
+            detail: string;
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "schema" | "evidence" | "kubeconform" | "dry_run" | "policy" | "sandbox";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pass" | "fail" | "skipped";
         };
     };
     responses: never;
@@ -1354,6 +1823,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_audit_api_v1_audit_get: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; inclusive. */
+                from?: string | null;
+                /** @description RFC 3339; inclusive. */
+                to?: string | null;
+                /** @description provider_call, action; comma-separated. Default both. */
+                type?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
                 };
             };
             /** @description Not Implemented */
@@ -1644,6 +2184,122 @@ export interface operations {
             };
         };
     };
+    create_remediation_api_v1_findings__finding_id__remediations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RemediationCreate"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationCreated"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
     list_kb_api_v1_kb_get: {
         parameters: {
             query?: {
@@ -1899,6 +2555,107 @@ export interface operations {
             };
         };
     };
+    node_series_api_v1_nodes__name__series_get: {
+        parameters: {
+            query: {
+                /** @description A catalogue feature, for example `node_cpu`. */
+                feature: string;
+                /** @description RFC 3339; default `to` - 1 h. */
+                from?: string | null;
+                /** @description RFC 3339; default now. */
+                to?: string | null;
+                /** @description Seconds or a duration (30s, 5m). Raised to keep at most 1,000 points. */
+                step?: string | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSeriesOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
     overview_api_v1_overview_get: {
         parameters: {
             query?: never;
@@ -1929,6 +2686,187 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_remediation_api_v1_remediations__remediation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                remediation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Remediation"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    cluster_series_api_v1_series_get: {
+        parameters: {
+            query: {
+                /** @description A catalogue feature, for example `node_cpu`. */
+                feature: string;
+                /** @description RFC 3339; default `to` - 1 h. */
+                from?: string | null;
+                /** @description RFC 3339; default now. */
+                to?: string | null;
+                /** @description Seconds or a duration (30s, 5m). Raised to keep at most 1,000 points. */
+                step?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterSeriesOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_features_api_v1_series_features_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureList"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

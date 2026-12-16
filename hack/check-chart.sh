@@ -198,6 +198,12 @@ render_and_validate "ingress with token auth, pull-request mode, postgres, pull 
   --set-json 'global.imagePullSecrets=["regcred",{"name":"other"}]'
 render_and_validate "canary.peersTokenSecret (token for PUT /peers in agent and canary)" "$TMP/peers-token.yaml" \
   --set canary.peersTokenSecret=kubepulse-peers
+render_and_validate "existing-prometheus without remoteWriteUrl (otelcol scrape fallback)" "$TMP/scrape-fallback.yaml" \
+  -f "$CHART/ci/existing-prometheus-values.yaml" --set collection.remoteWriteUrl=
+render_and_validate "hosted LLM provider with apiKeySecret" "$TMP/llm-key.yaml" \
+  --set remediation.provider.apiKeySecret=kubepulse-llm --set remediation.provider.baseUrl=https://api.openai.com/v1
+render_and_validate "bundled without kube-state-metrics" "$TMP/no-ksm.yaml" \
+  --set collection.bundled.kubeStateMetrics.enabled=false
 
 native_renders=()
 for r in "${RENDERS[@]}"; do native_renders+=("$(native "$r")"); done
@@ -209,8 +215,24 @@ py_check "default render: core pod has a default-deny-ingress NetworkPolicy" \
   hack/chart_checks.py core-netpol "$(native "$TMP/defaults.yaml")"
 py_check "cloud presets (eks, gke) mount no file that config.md says is absent there" \
   hack/chart_checks.py absent-files "$(native "$TMP/ci-eks.yaml")" "$(native "$TMP/ci-gke.yaml")"
-py_check "core config contract: kubepulse-core-config/config.yaml equals the values tree" \
+py_check "core config contract: kubepulse-core-config/config.yaml equals the values tree (bundled PromQL URL derived)" \
   hack/chart_checks.py config-contract "$(native "$TMP/defaults.yaml")" "$CHART/values.yaml"
+py_check "kube-state-metrics in every render: explicit --resources, no secrets or configmaps, RBAC list/watch on exactly those" \
+  hack/chart_checks.py ksm "${native_renders[@]}"
+py_check "VictoriaMetrics, kube-state-metrics and otelcol images pinned by digest (IfNotPresent)" \
+  hack/chart_checks.py pinned-images "${native_renders[@]}"
+py_check "apiKeySecret: core mounts key apiKey read-only at /etc/kubepulse/llm/apiKey" \
+  hack/chart_checks.py llm-key "$(native "$TMP/llm-key.yaml")" kubepulse-llm
+py_check "defaults: no LLM key mount" hack/chart_checks.py llm-key "$(native "$TMP/defaults.yaml")" -
+py_check "NetworkPolicies (defaults, nodeCidrs empty): core, VictoriaMetrics, kube-state-metrics admit only their clients" \
+  hack/chart_checks.py netpols "$(native "$TMP/defaults.yaml")"
+py_check "NetworkPolicies (kind values, nodeCidrs set)" hack/chart_checks.py netpols "$(native "$TMP/ci-kind.yaml")"
+py_check "otelcol (kind values): bundled remote write with WAL, kubelet TLS verified, no /hostfs" \
+  hack/chart_checks.py otelcol "$(native "$TMP/ci-kind.yaml")" bundled
+py_check "otelcol (existing-prometheus): remote write to remoteWriteUrl with WAL" \
+  hack/chart_checks.py otelcol "$(native "$TMP/ci-existing-prometheus.yaml")" remote-write
+py_check "otelcol (existing-prometheus, no remoteWriteUrl): scrape endpoint only" \
+  hack/chart_checks.py otelcol "$(native "$TMP/scrape-fallback.yaml")" scrape
 
 expect_absent() { # label file regex
   if grep -Eq -- "$3" "$2"; then fail "$1"; else pass "$1"; fi
@@ -236,7 +258,23 @@ expect_present "agent.logTemplates.enabled mounts /var/log/pods" "$TMP/mining.ya
 expect_present "defaults render the core NetworkPolicy" "$TMP/defaults.yaml" '^kind: NetworkPolicy$'
 expect_absent "security.networkPolicies=false renders no NetworkPolicy" "$TMP/no-netpol.yaml" '^kind: NetworkPolicy$'
 expect_absent "agent without otelcol gets no nodes/stats" "$TMP/agent-only.yaml" 'nodes/stats'
-expect_absent "agent without canary gets no pod access" "$TMP/agent-only.yaml" '"pods"'
+agent_role_reads_pods() { # rendered-file: exit 0 when the agent's Role grants pods
+  "${PY[@]}" -c 'import sys, yaml
+for d in yaml.safe_load_all(open(sys.argv[1], encoding="utf-8")):
+    if d and d.get("kind") == "Role" and d["metadata"]["name"] == "kubepulse-agent":
+        sys.exit(0 if any("pods" in (r.get("resources") or []) for r in d.get("rules") or []) else 1)
+sys.exit(1)' "$(native "$1")"
+}
+if agent_role_reads_pods "$TMP/agent-only.yaml"; then
+  fail "agent without canary gets no pod access"
+else
+  pass "agent without canary gets no pod access"
+fi
+if agent_role_reads_pods "$TMP/defaults.yaml"; then
+  pass "agent with canary reads pods in its namespace"
+else
+  fail "agent with canary reads pods in its namespace"
+fi
 expect_present "core.hostNetwork=true sets kubepulse-system enforce to privileged" "$TMP/core-hostnet.yaml" \
   'pod-security.kubernetes.io/enforce: privileged'
 expect_present "defaults: kubepulse-system enforces restricted" "$TMP/defaults.yaml" \
@@ -252,6 +290,28 @@ else
   fail "canary.peersTokenSecret mounts the token into the agent and the canary"
 fi
 expect_absent "canary disabled: the agent gets no canary settings" "$TMP/agent-only.yaml" 'KUBEPULSE_CANARY_SELECTOR'
+expect_present "defaults (bundled) render VictoriaMetrics" "$TMP/defaults.yaml" '^kind: StatefulSet$'
+expect_present "defaults (bundled) render kube-state-metrics" "$TMP/defaults.yaml" '^  name: kubepulse-kube-state-metrics$'
+expect_absent "existing-prometheus renders no VictoriaMetrics" "$TMP/ci-existing-prometheus.yaml" '^  name: kubepulse-vm'
+expect_absent "existing-prometheus renders no kube-state-metrics" "$TMP/ci-existing-prometheus.yaml" 'kubepulse-kube-state-metrics'
+expect_present "existing-prometheus: core queries prometheusUrl" "$TMP/ci-existing-prometheus.yaml" \
+  'prometheusUrl: http://prometheus-operated.monitoring.svc:9090$'
+expect_absent "kubeStateMetrics.enabled=false renders no kube-state-metrics" "$TMP/no-ksm.yaml" 'kubepulse-kube-state-metrics'
+expect_present "kubeStateMetrics.enabled=false still renders VictoriaMetrics" "$TMP/no-ksm.yaml" '^kind: StatefulSet$'
+expect_absent "defaults: no otelcol sidecar (agent.otelcol.enabled=false)" "$TMP/defaults.yaml" 'name: otelcol$'
+expect_present "kind values: otelcol verifies the kubelet with its own CA file" "$TMP/ci-kind.yaml" \
+  'path: /var/lib/kubelet/pki/kubelet.crt$'
+insecure_renders=""
+for r in "${RENDERS[@]}"; do
+  if grep -q 'insecure_skip_verify: true' "$r"; then insecure_renders="$insecure_renders $(basename "$r")"; fi
+done
+if [ -z "$insecure_renders" ]; then
+  pass "no render turns off kubelet TLS verification"
+else
+  fail "kubelet TLS verification is off in:$insecure_renders"
+fi
+expect_present "defaults: core may reach the default local provider port (11434)" "$TMP/defaults.yaml" 'port: 11434$'
+expect_absent "hosted https provider: no local provider port, 443 only" "$TMP/llm-key.yaml" 'port: 11434$'
 
 # ------------------------------------------------------------------ 6. render guards
 section "render guards: each one fails as intended"
@@ -313,6 +373,21 @@ expect_render_failure "core.watch.excludeResources without secrets" "$SCHEMA_MSG
 expect_render_failure "otelcol queueDir outside /var/lib/kubepulse" "$SCHEMA_MSG" --set agent.otelcol.queueDir=/tmp/queue
 expect_render_failure "auth mode token without tokenSecret" "$SCHEMA_MSG" --set dashboard.auth.mode=token
 expect_render_failure "postgres without dsnSecret" "$SCHEMA_MSG" --set core.storage.type=postgres
+expect_render_failure "bundled mode with prometheusUrl (the chart derives it)" "$SCHEMA_MSG" \
+  --set collection.prometheusUrl=http://prometheus.example:9090
+expect_render_failure "bundled mode with remoteWriteUrl" "$SCHEMA_MSG" \
+  --set collection.remoteWriteUrl=http://prometheus.example:9090/api/v1/write
+expect_render_failure "platform.nodeCidrs entry that is not a CIDR" "$SCHEMA_MSG" --set-json 'platform.nodeCidrs=["10.0.0.0"]'
+expect_render_failure "platform.kubeletTls.caFile relative path" "$SCHEMA_MSG" --set platform.kubeletTls.caFile=kubelet.crt
+expect_render_failure "platform.kubeletTls.endpointHost unknown" "$SCHEMA_MSG" --set platform.kubeletTls.endpointHost=hostname
+expect_render_failure "remediation.provider.type other than openai-compatible" "$SCHEMA_MSG" --set remediation.provider.type=anthropic
+expect_render_failure "remediation.provider.seed that is not an integer" "$SCHEMA_MSG" --set-string remediation.provider.seed=abc
+if render "$TMP/seed.yaml" --set remediation.provider.seed=42 && grep -q '^        seed: 42$' "$TMP/seed.yaml"; then
+  pass "remediation.provider.seed=42 accepted and passed to core's config"
+else
+  fail "remediation.provider.seed=42 rejected or missing from core's config"
+fi
+expect_render_failure "VictoriaMetrics image reference with spaces" "$SCHEMA_MSG" --set 'images.victoriametrics=bad ref'
 if render "$TMP/ok.yaml" --set intelligence.preChange.targetVersion=1.35; then
   pass "valid targetVersion 1.35 accepted"
 else

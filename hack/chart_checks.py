@@ -8,6 +8,17 @@
     chart_checks.py schema-coverage SCHEMA VALUES    every values key is in the schema; every schema
                                                      object sets additionalProperties: false
     chart_checks.py config-contract RENDERED VALUES  the core ConfigMap's config.yaml equals the values
+                                                     (plus the derived bundled PromQL URL)
+    chart_checks.py ksm RENDERED.yaml...             kube-state-metrics: explicit --resources without
+                                                     secrets or configmaps, RBAC = list/watch on exactly those
+    chart_checks.py pinned-images RENDERED.yaml...   third-party images (VictoriaMetrics, kube-state-metrics,
+                                                     otelcol) are pinned by sha256 digest
+    chart_checks.py llm-key RENDERED SECRET|-        core mounts Secret SECRET (key apiKey) read-only at
+                                                     /etc/kubepulse/llm/apiKey; "-" = no such mount
+    chart_checks.py netpols RENDERED                 bundled render: core, VictoriaMetrics and
+                                                     kube-state-metrics policies admit only their clients
+    chart_checks.py otelcol RENDERED MODE            the otelcol sidecar config: agent scrape, kubelet TLS,
+                                                     exporter per mode (bundled|remote-write|scrape)
 
 Each command prints one line per problem and exits 1 if there is any.
 """
@@ -43,7 +54,11 @@ FREE_FORM_SCHEMA_PATHS = {"definitions.detector.properties.params"}
 PLACEHOLDER = re.compile(r"<[^>]+>")
 # Top-level values that are chart-only: documented in config.md under "Chart-only values" and
 # omitted from core's ConfigMap.
-CHART_ONLY_KEYS = {"images", "hostPaths"}
+CHART_ONLY_KEYS = {"images", "hostPaths", "platform"}
+# The bundled VictoriaMetrics Service (templates/vm.yaml). In bundled mode the chart renders it
+# into core's config as collection.prometheusUrl (config.md, collection).
+BUNDLED_PROMQL_URL = "http://kubepulse-vm.kubepulse-system.svc:8428"
+BUNDLED_REMOTE_WRITE_URL = BUNDLED_PROMQL_URL + "/api/v1/write"
 
 
 def load_docs(path: str) -> list[dict[str, Any]]:
@@ -254,12 +269,265 @@ def check_config_contract(rendered: str, values_path: str) -> list[str]:
         return problems
     config = yaml.safe_load(data["config.yaml"])
     values = {k: v for k, v in load_yaml(values_path).items() if k not in CHART_ONLY_KEYS}
-    if config != values:
+    expected = json.loads(json.dumps(values))
+    if expected["collection"]["mode"] == "bundled":
+        expected["collection"]["prometheusUrl"] = BUNDLED_PROMQL_URL
+    if config != expected:
         problems.append(
-            "config.yaml in kubepulse-core-config differs from values.yaml (contract: the full values tree)"
+            "config.yaml in kubepulse-core-config differs from values.yaml (contract: the full values tree, "
+            "with collection.prometheusUrl derived in bundled mode)"
         )
     else:
-        print("chart_checks: config-contract: config.yaml equals the values tree")
+        print("chart_checks: config-contract: config.yaml equals the values tree (bundled PromQL URL derived)")
+    return problems
+
+
+# --------------------------------------------------------------------------- kube-state-metrics
+# Collectors that would hold Secret data or ConfigMap data (security-privacy skill).
+KSM_FORBIDDEN_COLLECTORS = {"secrets", "configmaps"}
+
+
+def find(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any] | None:
+    for d in docs:
+        if d.get("kind") == kind and (d.get("metadata") or {}).get("name") == name:
+            return d
+    return None
+
+
+def pod_spec(doc: dict[str, Any]) -> dict[str, Any]:
+    return ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+
+
+def check_ksm(paths: list[str]) -> list[str]:
+    """Every render with kube-state-metrics: --resources is explicit and holds neither secrets nor
+    configmaps; the ClusterRole grants list and watch on exactly those resources and nothing else."""
+    problems: list[str] = []
+    seen = 0
+    for path in paths:
+        docs = load_docs(path)
+        dep = find(docs, "Deployment", "kubepulse-kube-state-metrics")
+        role = find(docs, "ClusterRole", "kubepulse-kube-state-metrics")
+        if dep is None and role is None:
+            continue
+        seen += 1
+        where = Path(path).name
+        if dep is None or role is None:
+            problems.append(f"{where}: kube-state-metrics Deployment and ClusterRole must come together")
+            continue
+        args = pod_spec(dep)["containers"][0].get("args") or []
+        res_args = [a for a in args if str(a).startswith("--resources=")]
+        if len(res_args) != 1:
+            problems.append(f"{where}: kube-state-metrics needs exactly one explicit --resources= (its default enables secrets)")
+            continue
+        collectors = set(res_args[0].split("=", 1)[1].split(","))
+        for bad in sorted(collectors & KSM_FORBIDDEN_COLLECTORS):
+            problems.append(f"{where}: kube-state-metrics collector {bad!r} is enabled")
+        if not any(str(a).startswith("--metric-denylist=") and "kube_secret_" in str(a) for a in args):
+            problems.append(f"{where}: kube-state-metrics lacks --metric-denylist for kube_secret_*")
+        granted: set[str] = set()
+        for i, rule in enumerate(role.get("rules") or []):
+            if sorted(rule.get("verbs") or []) != ["list", "watch"]:
+                problems.append(f"{where}: kube-state-metrics rules[{i}] verbs {rule.get('verbs')} (only list, watch)")
+            for res in rule.get("resources") or []:
+                if res in KSM_FORBIDDEN_COLLECTORS:
+                    problems.append(f"{where}: kube-state-metrics ClusterRole grants {res!r}")
+                granted.add(res)
+        if granted != collectors:
+            problems.append(
+                f"{where}: kube-state-metrics RBAC {sorted(granted)} differs from --resources {sorted(collectors)}"
+            )
+    if seen == 0:
+        problems.append("no render contains kube-state-metrics (wrong input?)")
+    elif not problems:
+        print(f"chart_checks: ksm: {seen} render(s): explicit --resources, no secrets or configmaps, RBAC matches")
+    return problems
+
+
+# --------------------------------------------------------------------------- pinned third-party images
+PINNED_CONTAINERS = {
+    ("StatefulSet", "kubepulse-vm", "victoriametrics"),
+    ("Deployment", "kubepulse-kube-state-metrics", "kube-state-metrics"),
+    ("DaemonSet", "kubepulse-agent", "otelcol"),
+}
+DIGEST = re.compile(r"@sha256:[a-f0-9]{64}$")
+
+
+def check_pinned_images(paths: list[str]) -> list[str]:
+    problems: list[str] = []
+    found: set[str] = set()
+    for path in paths:
+        for doc in load_docs(path):
+            name = (doc.get("metadata") or {}).get("name")
+            for c in pod_spec(doc).get("containers") or []:
+                if (doc.get("kind"), name, c.get("name")) in PINNED_CONTAINERS:
+                    found.add(c["name"])
+                    if not DIGEST.search(str(c.get("image", ""))):
+                        problems.append(f"{Path(path).name}: {name}/{c['name']} image {c.get('image')!r} is not pinned by digest")
+                    if c.get("imagePullPolicy") != "IfNotPresent":
+                        problems.append(f"{Path(path).name}: {name}/{c['name']} must use imagePullPolicy IfNotPresent")
+    missing = {c for _, _, c in PINNED_CONTAINERS} - found
+    if missing:
+        problems.append(f"no render contains {sorted(missing)} (wrong input?)")
+    elif not problems:
+        print(f"chart_checks: pinned-images: {', '.join(sorted(found))} pinned by digest")
+    return problems
+
+
+# --------------------------------------------------------------------------- LLM provider key
+LLM_KEY_DIR = "/etc/kubepulse/llm"
+
+
+def check_llm_key(rendered: str, secret: str) -> list[str]:
+    problems: list[str] = []
+    core = find(load_docs(rendered), "Deployment", "kubepulse-core")
+    if core is None:
+        return ["no kubepulse-core Deployment"]
+    spec = pod_spec(core)
+    vols = {v["name"]: v for v in spec.get("volumes") or []}
+    mounts = [m for c in spec.get("containers") or [] for m in c.get("volumeMounts") or [] if m.get("mountPath") == LLM_KEY_DIR]
+    if secret == "-":
+        if mounts:
+            problems.append(f"{LLM_KEY_DIR} is mounted although remediation.provider.apiKeySecret is empty")
+    else:
+        if len(mounts) != 1:
+            return [f"expected one mount at {LLM_KEY_DIR}, found {len(mounts)}"]
+        m = mounts[0]
+        if not m.get("readOnly"):
+            problems.append(f"{LLM_KEY_DIR} must be mounted read-only")
+        if m.get("subPath"):
+            problems.append(f"{LLM_KEY_DIR} must not use subPath (the kubelet would not refresh a rotated key)")
+        src = (vols.get(m["name"]) or {}).get("secret") or {}
+        if src.get("secretName") != secret:
+            problems.append(f"{LLM_KEY_DIR} comes from secret {src.get('secretName')!r}, expected {secret!r}")
+        if src.get("items") != [{"key": "apiKey", "path": "apiKey"}]:
+            problems.append(f"{LLM_KEY_DIR}: the Secret volume must project exactly key apiKey to the file apiKey")
+    if not problems:
+        state = f"mounts secret {secret} key apiKey at {LLM_KEY_DIR}/apiKey" if secret != "-" else "no key mount"
+        print(f"chart_checks: llm-key: core {state}")
+    return problems
+
+
+# --------------------------------------------------------------------------- network policies (bundled)
+def selects(peer: dict[str, Any], component: str) -> bool:
+    return ((peer.get("podSelector") or {}).get("matchLabels") or {}).get("app.kubernetes.io/component") == component
+
+
+def rule_ports(rule: dict[str, Any]) -> set[int]:
+    return {int(p["port"]) for p in rule.get("ports") or []}
+
+
+def check_netpols(rendered: str) -> list[str]:
+    """Bundled render: core denies ingress except VictoriaMetrics on 8081 and restricts egress;
+    VictoriaMetrics admits 8428 only from core, the agent pods and ipBlocks; kube-state-metrics
+    admits 8080 only from VictoriaMetrics."""
+    problems: list[str] = []
+    docs = load_docs(rendered)
+    pols = {(d["metadata"]["name"]): d["spec"] for d in docs if d.get("kind") == "NetworkPolicy"}
+    want = {"kubepulse-core": "core", "kubepulse-vm": "victoriametrics", "kubepulse-kube-state-metrics": "kube-state-metrics"}
+    for name, component in want.items():
+        spec = pols.get(name)
+        if spec is None:
+            problems.append(f"NetworkPolicy {name} is missing")
+            continue
+        if ((spec.get("podSelector") or {}).get("matchLabels") or {}).get("app.kubernetes.io/component") != component:
+            problems.append(f"{name}: podSelector does not select {component}")
+        if set(spec.get("policyTypes") or []) != {"Ingress", "Egress"}:
+            problems.append(f"{name}: policyTypes must be Ingress and Egress")
+        for i, rule in enumerate(spec.get("ingress") or []):
+            if not rule.get("from") or not rule.get("ports"):
+                problems.append(f"{name}: ingress[{i}] needs both from and ports")
+        for i, rule in enumerate(spec.get("egress") or []):
+            if not rule.get("ports"):
+                problems.append(f"{name}: egress[{i}] allows every port")
+    if problems:
+        return problems
+    for rule in pols["kubepulse-vm"].get("ingress") or []:
+        if rule_ports(rule) != {8428}:
+            problems.append(f"kubepulse-vm: ingress on ports {sorted(rule_ports(rule))}, only 8428 expected")
+        for peer in rule["from"]:
+            ok = selects(peer, "core") or "ipBlock" in peer or (
+                selects(peer, "agent")
+                and ((peer.get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name")
+                == "kubepulse-agent"
+            )
+            if not ok:
+                problems.append(f"kubepulse-vm: unexpected ingress peer {peer}")
+    for rule in pols["kubepulse-kube-state-metrics"].get("ingress") or []:
+        if rule_ports(rule) != {8080} or not all(selects(p, "victoriametrics") for p in rule["from"]):
+            problems.append("kubepulse-kube-state-metrics: ingress must be 8080 from VictoriaMetrics only")
+    core_in = pols["kubepulse-core"].get("ingress") or []
+    if any(not all(selects(p, "victoriametrics") for p in r["from"]) or rule_ports(r) != {8081} for r in core_in):
+        problems.append("kubepulse-core: without dashboard ingress, only VictoriaMetrics on 8081 may connect")
+    core_out = pols["kubepulse-core"].get("egress") or []
+    if not any(r.get("to") and all(selects(p, "victoriametrics") for p in r["to"]) and rule_ports(r) == {8428} for r in core_out):
+        problems.append("kubepulse-core: no egress rule to VictoriaMetrics on 8428")
+    if not any(not r.get("to") and {443, 6443} <= rule_ports(r) for r in core_out):
+        problems.append("kubepulse-core: no egress rule for the API server (443, 6443)")
+    if not problems:
+        print("chart_checks: netpols: core, VictoriaMetrics and kube-state-metrics admit only their clients")
+    return problems
+
+
+# --------------------------------------------------------------------------- otelcol sidecar config
+def check_otelcol(rendered: str, mode: str) -> list[str]:
+    """The sidecar config of one render. MODE: bundled (remote write to the bundled store), remote-write
+    (existing Prometheus with remoteWriteUrl) or scrape (existing Prometheus without it)."""
+    problems: list[str] = []
+    docs = load_docs(rendered)
+    cm = find(docs, "ConfigMap", "kubepulse-otelcol")
+    ds = find(docs, "DaemonSet", "kubepulse-agent")
+    if cm is None or ds is None:
+        return ["no kubepulse-otelcol ConfigMap or agent DaemonSet"]
+    cfg = yaml.safe_load(cm["data"]["config.yaml"])
+    recv, exp, svc = cfg.get("receivers") or {}, cfg.get("exporters") or {}, cfg.get("service") or {}
+    jobs = {j["job_name"]: j for j in recv.get("prometheus", {}).get("config", {}).get("scrape_configs", [])}
+    agent_targets = [t for sc in (jobs.get("kubepulse-agent") or {}).get("static_configs", []) for t in sc.get("targets", [])]
+    if agent_targets != ["127.0.0.1:9469"]:
+        problems.append(f"prometheus receiver must scrape the agent at 127.0.0.1:9469, got {agent_targets}")
+    ks = recv.get("kubelet_stats") or {}
+    if ks.get("auth_type") != "serviceAccount":
+        problems.append("kubelet_stats must use auth_type serviceAccount")
+    if ks.get("insecure_skip_verify") is not False:
+        problems.append("kubelet_stats must verify the kubelet certificate by default (insecure_skip_verify: false)")
+    names = {"prometheus_remote_write", "prometheus"}
+    pipeline = (svc.get("pipelines") or {}).get("metrics") or {}
+    if pipeline.get("receivers") != ["prometheus", "kubelet_stats"]:
+        problems.append(f"metrics pipeline receivers {pipeline.get('receivers')}")
+    if (pipeline.get("processors") or [None])[0] != "memory_limiter":
+        problems.append("memory_limiter must be the first processor")
+    if mode in ("bundled", "remote-write"):
+        prw = exp.get("prometheus_remote_write") or {}
+        endpoint = (prw.get("http") or {}).get("endpoint")
+        if mode == "bundled" and endpoint != BUNDLED_REMOTE_WRITE_URL:
+            problems.append(f"bundled mode must remote-write to {BUNDLED_REMOTE_WRITE_URL}, got {endpoint}")
+        if mode == "remote-write" and not str(endpoint or "").startswith("http"):
+            problems.append(f"remote-write mode needs an http(s) endpoint, got {endpoint}")
+        wal = (prw.get("wal") or {}).get("directory", "")
+        if not str(wal).startswith("/var/lib/kubepulse/"):
+            problems.append(f"the remote-write WAL must live under /var/lib/kubepulse (queueDir), got {wal!r}")
+        if (prw.get("retry_on_failure") or {}).get("enabled") is not True:
+            problems.append("retry_on_failure must be enabled")
+        if "sending_queue" in prw:
+            problems.append("prometheus_remote_write does not support sending_queue in the pinned collector")
+        if pipeline.get("exporters") != ["prometheus_remote_write"]:
+            problems.append(f"pipeline exporters {pipeline.get('exporters')}")
+    elif mode == "scrape":
+        if pipeline.get("exporters") != ["prometheus"] or "prometheus_remote_write" in exp:
+            problems.append("without remoteWriteUrl the sidecar must expose the prometheus exporter only")
+    else:
+        return [f"unknown mode {mode!r}"]
+    if set(exp) - names:
+        problems.append(f"unexpected exporters {sorted(set(exp) - names)}")
+    for c in pod_spec(ds).get("containers") or []:
+        if c.get("name") == "otelcol":
+            mounts = {m["mountPath"] for m in c.get("volumeMounts") or []}
+            if "/hostfs" in mounts:
+                problems.append("otelcol must not mount the host root (/hostfs)")
+            break
+    else:
+        problems.append("the agent DaemonSet has no otelcol container")
+    if not problems:
+        print(f"chart_checks: otelcol: {mode} configuration checked")
     return problems
 
 
@@ -357,10 +625,12 @@ def check_core_netpol(rendered: str) -> list[str]:
     pols = [
         d
         for d in load_docs(rendered)
-        if d.get("kind") == "NetworkPolicy" and (d.get("metadata") or {}).get("namespace") == "kubepulse-system"
+        if d.get("kind") == "NetworkPolicy"
+        and (d.get("metadata") or {}).get("namespace") == "kubepulse-system"
+        and (d.get("metadata") or {}).get("name") == "kubepulse-core"
     ]
     if not pols:
-        return ["no NetworkPolicy in kubepulse-system in the default render"]
+        return ["no NetworkPolicy kubepulse-system/kubepulse-core in the default render"]
     for pol in pols:
         spec = pol.get("spec") or {}
         labels = (spec.get("podSelector") or {}).get("matchLabels") or {}
@@ -395,6 +665,16 @@ def main(argv: list[str]) -> int:
         problems = check_schema_coverage(*args)
     elif cmd == "config-contract" and len(args) == 2:
         problems = check_config_contract(*args)
+    elif cmd == "ksm" and args:
+        problems = check_ksm(args)
+    elif cmd == "pinned-images" and args:
+        problems = check_pinned_images(args)
+    elif cmd == "llm-key" and len(args) == 2:
+        problems = check_llm_key(*args)
+    elif cmd == "netpols" and len(args) == 1:
+        problems = check_netpols(args[0])
+    elif cmd == "otelcol" and len(args) == 2:
+        problems = check_otelcol(*args)
     else:
         print(__doc__, file=sys.stderr)
         return 2

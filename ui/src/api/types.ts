@@ -44,4 +44,23 @@ export type Timeline = Schemas['Timeline'];
 export type TimelineItem = Schemas['TimelineItem'];
 export type TimelineType = TimelineItem['type'];
 
+export type NodeSeries = Schemas['NodeSeriesOut'];
+export type ClusterSeries = Schemas['ClusterSeriesOut'];
+export type SeriesFeature = Schemas['FeatureOut'];
+export type SeriesFeatureList = Schemas['FeatureList'];
+
 export type Problem = Schemas['Problem'];
+
+export type Remediation = Schemas['Remediation'];
+export type RemediationState = Remediation['state'];
+export type Suggestion = Schemas['Suggestion'];
+export type SuggestionPatch = Schemas['SuggestionPatch'];
+export type ValidationReport = Schemas['ValidationReport'];
+export type ValidationStep = Schemas['ValidationStep'];
+export type UnsafeFlag = Schemas['UnsafeFlag'];
+export type PackSummary = Schemas['PackSummary'];
+export type PackItemRef = Schemas['PackItemRef'];
+export type AuditItem = Schemas['AuditItem'];
+export type AuditList = Schemas['AuditList'];
+export type ProviderCallRecord = Schemas['ProviderCallRecord'];
+export type AuditAction = Schemas['AuditAction'];

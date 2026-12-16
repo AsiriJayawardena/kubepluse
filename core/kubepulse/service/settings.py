@@ -308,13 +308,20 @@ class IntelligenceConfig(_Model):
 
 
 class ProviderConfig(_Model):
-    type: str = "openai-compatible"
-    base_url: str = "http://ollama.kubepulse-system.svc:11434/v1"
-    model: str = "local-model-name"
+    """`remediation.provider`. One provider type: `openai-compatible` (local or hosted `baseUrl`).
+
+    The API key is never here: `apiKeySecret` names the Secret the chart mounts as a file
+    (`kubepulse serve --llm-api-key-file`, config.md "Runtime options").
+    """
+
+    type: Literal["openai-compatible"] = "openai-compatible"
+    base_url: str = Field(default="http://ollama.kubepulse-system.svc:11434/v1", pattern=r"^https?://")
+    model: str = Field(default="local-model-name", min_length=1)
     api_key_secret: str = ""
-    temperature: float = Field(default=0.2, ge=0)
+    temperature: float = Field(default=0.2, ge=0, le=2)
     max_tokens: int = Field(default=1500, ge=1)
-    timeout_seconds: int = Field(default=120, ge=1)
+    seed: int | None = None
+    timeout_seconds: int = Field(default=120, ge=1, le=3600)
 
 
 class ReleaseNotesConfig(_Model):

@@ -14,6 +14,7 @@ import type {
   Node,
   NodeDetail,
   Overview,
+  SeriesFeatureList,
   Timeline,
 } from '../api/types';
 import { problem, type Routes } from './api';
@@ -349,6 +350,60 @@ function nodeDetail(node: Node): NodeDetail {
   };
 }
 
+// ------------------------------------------------------------------ metric series
+
+const FEATURE_UNITS: Readonly<Record<string, string>> = {
+  'probe_success:cross_node_host': 'ratio',
+  'probe_success:cross_node_pod': 'ratio',
+  'probe_success:dns': 'ratio',
+  'probe_success:large_payload': 'ratio',
+  probe_latency_p95: 'seconds',
+  node_cpu: 'cores',
+  node_memory: 'bytes',
+  pod_restarts: 'restarts',
+  upgrade_window: 'bool',
+};
+
+/** The catalogue as core answers it; `missing` lists features with no recent samples. */
+export function seriesFeaturesFixture(missing: readonly string[] = []): SeriesFeatureList {
+  return {
+    items: Object.entries(FEATURE_UNITS).map(([feature, unit]) => ({
+      feature,
+      unit,
+      description: `Fixture description of ${feature}`,
+      availability: missing.includes(feature) ? 'missing' : 'available',
+    })),
+    checked_at: '2026-12-15T13:00:00Z',
+  };
+}
+
+const SERIES_END = Date.parse('2026-12-15T13:00:00Z');
+
+/** Eleven samples a minute apart, ending at SERIES_END. `values` repeats if shorter. */
+export function seriesPoints(values: readonly number[]): [string, number][] {
+  return Array.from({ length: 11 }, (_, i) => [
+    new Date(SERIES_END - (10 - i) * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    values[i % values.length] ?? 0,
+  ]);
+}
+
+function seriesValues(feature: string): number[] {
+  switch (feature) {
+    case 'probe_success:cross_node_pod':
+      return [1, 1, 1, 0.9, 0.5, 0.2, 0.2, 0.4, 0.8, 1, 1];
+    case 'upgrade_window':
+      return [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0];
+    case 'node_cpu':
+      return [0.2, 0.25, 0.3];
+    case 'node_memory':
+      return [1.5 * 1024 ** 3, 1.6 * 1024 ** 3];
+    case 'probe_latency_p95':
+      return [0.004, 0.006, 0.12];
+    default:
+      return [1];
+  }
+}
+
 /** Every endpoint the dashboard calls, answered from the fixtures. POST answers 403 as auth mode `none` does. */
 export function defaultRoutes(): Routes {
   return {
@@ -375,6 +430,37 @@ export function defaultRoutes(): Routes {
       'writes are disabled when dashboard.auth.mode is none; use token or oidc',
       'Forbidden',
     ),
+    'GET /api/v1/series/features': { body: seriesFeaturesFixture() },
+    'GET /api/v1/nodes/:name/series': ({ params, query }) => {
+      const feature = query.get('feature') ?? '';
+      const unit = FEATURE_UNITS[feature];
+      if (!unit) return problem(400, 'invalid-parameter', `unknown feature ${feature}`, 'Bad Request');
+      return {
+        body: {
+          feature,
+          unit,
+          from: '2026-12-15T12:00:00Z',
+          to: '2026-12-15T13:00:00Z',
+          step: 60,
+          points: params.name === 'worker-1' ? [] : seriesPoints(seriesValues(feature)),
+        },
+      };
+    },
+    'GET /api/v1/series': ({ query }) => {
+      const feature = query.get('feature') ?? '';
+      const unit = FEATURE_UNITS[feature];
+      if (!unit) return problem(400, 'invalid-parameter', `unknown feature ${feature}`, 'Bad Request');
+      return {
+        body: {
+          feature,
+          unit,
+          from: '2026-12-15T12:00:00Z',
+          to: '2026-12-15T13:00:00Z',
+          step: 60,
+          series: NODES.map((n) => ({ node: n.name, points: seriesPoints(seriesValues(feature)) })),
+        },
+      };
+    },
     'GET /api/v1/kb': { body: kbListFixture },
     'GET /api/v1/timeline': { body: timelineFixture },
     'GET /api/v1/changes': { body: { items: [nodeLabelChange, imageChange], next_cursor: null } },

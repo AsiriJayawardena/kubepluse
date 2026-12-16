@@ -66,7 +66,12 @@ class ChainResult:
         )
 
     def report(self, suggestion_id: str) -> dict[str, Any]:
-        return {"suggestion_id": suggestion_id, "valid": self.valid, "unsafe": self.unsafe, "steps": self.steps}
+        return {
+            "suggestion_id": suggestion_id,
+            "valid": self.valid,
+            "unsafe": self.unsafe,
+            "steps": self.steps,
+        }
 
 
 @functools.cache
@@ -128,7 +133,8 @@ def _schema_step(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any
     except ValueError as exc:
         return None, {"name": "schema", "status": "fail", "detail": _short(f"not JSON: {exc}")}
     errors = sorted(
-        _validator(json.dumps(schema, sort_keys=True)).iter_errors(answer), key=lambda e: list(e.absolute_path)
+        _validator(json.dumps(schema, sort_keys=True)).iter_errors(answer),
+        key=lambda e: list(e.absolute_path),
     )
     if errors:
         first = errors[0]
@@ -140,7 +146,11 @@ def _schema_step(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any
         if answer["patch"] is None:
             return None, {"name": "schema", "status": "fail", "detail": "status ok needs a patch"}
         if not answer["citations"]:
-            return None, {"name": "schema", "status": "fail", "detail": "status ok needs at least one citation"}
+            return None, {
+                "name": "schema",
+                "status": "fail",
+                "detail": "status ok needs at least one citation",
+            }
         problem = _body_problem(answer["patch"])
         if problem:
             return None, {"name": "schema", "status": "fail", "detail": problem}
@@ -204,7 +214,9 @@ def run_chain(
 
     corpus = "\n".join(item.text for item in pack.items)
     evidence = check_evidence(patch, hydrated["citations"], pack.ids, corpus)
-    steps.append({"name": "evidence", "status": "pass" if evidence.ok else "fail", "detail": _short(evidence.detail)})
+    steps.append(
+        {"name": "evidence", "status": "pass" if evidence.ok else "fail", "detail": _short(evidence.detail)}
+    )
     if not evidence.ok:
         steps.extend({"name": n, "status": "skipped", "detail": NOT_RUN} for n in STEPS[2:])
         return ChainResult(hydrated, steps, unsafe)

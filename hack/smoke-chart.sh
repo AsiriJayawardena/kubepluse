@@ -16,6 +16,9 @@
 #
 # Section 1b covers /readyz, a heartbeat, NodeFacts and NodeReport per node; an UpgradeAssessment that
 # reaches Completed is added with the core assessment run (platform-engineer, Done when).
+# Section 1c (bundled mode) covers VictoriaMetrics and kube-state-metrics readiness, probe series
+# for every node through the otelcol remote write, and the names in core's series catalogue.
+# KUBEPULSE_EXTRA_VALUES (hack/install.sh) passes through to the upgrade in section 3.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -125,6 +128,56 @@ check "core /readyz returns 200 (within 120 s)" wait_until 120 3 readyz_ok
 kill "$pf_pid" 2>/dev/null || true
 pvc_uid_before="$(k -n kubepulse-system get pvc kubepulse-core-data -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
 
+# ------------------------------------------------------------------ 1c. bundled metrics stack
+# VictoriaMetrics and kube-state-metrics Ready; the agents' otelcol sidecars remote-write probe
+# series for every node; kube-state-metrics series are scraped; and the series names in core's
+# catalogue (core/kubepulse/service/series.py) exist, with a node label where core groups by node.
+vm_pvc_uid_before=""
+if k -n kubepulse-system get statefulset kubepulse-vm >/dev/null 2>&1; then
+  log "1c. bundled metrics stack: VictoriaMetrics, kube-state-metrics, otelcol remote write"
+  check "VictoriaMetrics StatefulSet ready (within 180 s)" k -n kubepulse-system rollout status statefulset/kubepulse-vm --timeout=180s
+  check "kube-state-metrics Deployment ready (within 120 s)" \
+    k -n kubepulse-system rollout status deploy/kubepulse-kube-state-metrics --timeout=120s
+  vm_pvc_uid_before="$(k -n kubepulse-system get pvc kubepulse-vm-data -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
+  vm_port=""
+  for candidate in $(seq 18428 18447); do
+    if port_free "$candidate"; then vm_port="$candidate"; break; fi
+  done
+  [ -n "$vm_port" ] || die "no free local port in 18428-18447 for VictoriaMetrics"
+  k -n kubepulse-system port-forward svc/kubepulse-vm "$vm_port:8428" >/dev/null 2>&1 &
+  vm_pf_pid=$!
+  trap 'kill "$pf_pid" "$vm_pf_pid" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+  promql() { kp_curl -s -G --data-urlencode "query=$1" "http://127.0.0.1:$vm_port/api/v1/query" 2>/dev/null; }
+  # Node names that have at least one series of the expression, sorted.
+  nodes_of() {
+    promql "count by (node) ($1)" | kp_py -c 'import json, sys
+for r in json.load(sys.stdin)["data"]["result"]:
+    print(r["metric"].get("node", ""))' 2>/dev/null | tr -d '\r' | sort
+  }
+  series_count() {
+    promql "count($1)" | kp_py -c 'import json, sys
+r = json.load(sys.stdin)["data"]["result"]
+print(r[0]["value"][1] if r else 0)' 2>/dev/null | tr -d '\r'
+  }
+  every_node_has() { test "$(nodes_of "$1")" = "$(printf '%s\n' "$nodes" | sort)"; }
+  has_series() { test "$(series_count "$1")" != 0 && test -n "$(series_count "$1")"; }
+  check "PromQL: kubepulse_probe_success_ratio for every node ($node_count) (within 300 s)" \
+    wait_until 300 10 every_node_has kubepulse_probe_success_ratio
+  check "PromQL: kube-state-metrics series (kube_node_info for every node)" wait_until 120 10 every_node_has kube_node_info
+  # Core's catalogue. Names grouped by node need the node label on every node; the restarts
+  # counter carries no node label (kube-state-metrics puts node on kube_pod_info only).
+  for m in kubepulse_probe_success_ratio kubepulse_probe_latency_seconds_bucket kubepulse_upgrade_window \
+    k8s_node_cpu_usage k8s_node_memory_working_set kube_pod_info; do
+    check "catalogue: $m exists with a node label for every node" wait_until 120 10 every_node_has "$m"
+  done
+  check "catalogue: kube_pod_container_status_restarts_total exists" wait_until 60 10 has_series kube_pod_container_status_restarts_total
+  check "no node label is merged from two sources (no ';' in node values)" \
+    test -z "$(nodes_of '{job="kubepulse-agent"}' | grep ';' || true)"
+  kill "$vm_pf_pid" 2>/dev/null || true
+else
+  log "1c. skipped: no bundled VictoriaMetrics (collection.mode existing-prometheus)"
+fi
+
 # ------------------------------------------------------------------ 2. CRD validation in the API server
 log "2. CRD validation (server-side dry-run)"
 cat >"$TMP/ua-valid.yaml" <<'EOF'
@@ -171,6 +224,10 @@ check "core ConfigMap updated in place (same uid)" \
   test "$(uid_of -n kubepulse-system get configmap kubepulse-core-config)" = "$cm_before"
 check "core data PVC survived the upgrade (same uid)" \
   test "$(uid_of -n kubepulse-system get pvc kubepulse-core-data)" = "$pvc_uid_before"
+if [ -n "$vm_pvc_uid_before" ]; then
+  check "VictoriaMetrics data PVC survived the upgrade (same uid)" \
+    test "$(uid_of -n kubepulse-system get pvc kubepulse-vm-data)" = "$vm_pvc_uid_before"
+fi
 check "core is ready again after the upgrade" k -n kubepulse-system rollout status deploy/kubepulse-core --timeout=180s
 
 # ------------------------------------------------------------------ 4. uninstall leaves no orphans

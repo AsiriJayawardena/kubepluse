@@ -4,9 +4,10 @@ Items are `{ts, type, title, ref, object, actor, severity}`, newest first, order
 (ts desc, type asc, ref asc). The cursor is that triple of the last item returned, so every source
 can resume after it on its own (`store.repo.keyset_after`) and the merge stays exact.
 
-Sources by type (Phase 2 slice 1): `change` (the change journal, data-formats §8) and `finding`
-(a finding opening at `first_seen` and resolving at `resolved_at`). `event`, `detection`, `step`,
-`remediation` and `incident` are accepted and return nothing until their stores land.
+Sources by type: `change` (the change journal, data-formats §8), `finding` (a finding opening at
+`first_seen` and resolving at `resolved_at`) and, from Phase 3, `remediation` (a remediation job
+finishing at `completed_at`). `event`, `detection`, `step` and `incident` are accepted and return
+nothing until their stores land.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any, Final
 from kubepulse.store.repo import Page, Store, encode_cursor, object_key_of
 
 TYPES: Final = ("event", "change", "finding", "detection", "step", "remediation", "incident")
-LIVE_TYPES: Final = frozenset({"change", "finding"})
+LIVE_TYPES: Final = frozenset({"change", "finding", "remediation"})
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,27 @@ def finding_item(ts: str, event: str, doc: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def remediation_item(doc: Mapping[str, Any], object_key: str | None) -> dict[str, Any]:
+    validation = doc.get("validation") or {}
+    if doc["state"] == "failed":
+        outcome = "failed"
+    elif (doc.get("suggestion") or {}).get("status") == "insufficient_context":
+        outcome = "insufficient context"
+    else:
+        outcome = "valid" if validation.get("valid") else "not valid"
+    kind = "suggestion" if doc.get("grounded", True) else "ungrounded suggestion"
+    target = f" for {object_label(object_key)}" if object_key else ""
+    return {
+        "ts": doc["completed_at"],
+        "type": "remediation",
+        "title": f"{kind}{target}: {outcome}",
+        "ref": doc["id"],
+        "object": object_key,
+        "actor": None,
+        "severity": None,
+    }
+
+
 def _order(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ordered = sorted(items, key=lambda i: (i["type"], i["ref"]))
     return sorted(ordered, key=lambda i: i["ts"], reverse=True)
@@ -100,6 +122,11 @@ def timeline(store: Store, query: TimelineQuery) -> Page:
             from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch
         )
         items.extend(finding_item(ts, event, doc) for ts, event, doc in rows)
+    if "remediation" in query.types:
+        jobs = store.timeline_remediations(
+            from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch
+        )
+        items.extend(remediation_item(doc, key) for doc, key in jobs)
     ordered = _order(items)
     page = ordered[: query.limit]
     next_cursor = None

@@ -20,11 +20,14 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
+import ssl
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Final
 
+import certifi
 import httpx
 
 from kubepulse import __version__
@@ -36,11 +39,32 @@ MAX_RESPONSE_BYTES: Final = 4 * 1024 * 1024
 FALLBACK_STATUSES: Final = frozenset({400, 404, 415, 422})
 
 
+@functools.cache
+def _tls_context() -> ssl.SSLContext:
+    """httpx's default verification (certifi's CA bundle), built once: building it costs ~0.7 s."""
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def _retry_after(response: httpx.Response) -> float | None:
     value = response.headers.get("retry-after", "").strip()
     if value.isdigit():
         return float(value)
     return None
+
+
+def _record(
+    attempts: list[Attempt], ts: str, started: float, structured: bool, outcome: str, **values: Any
+) -> Attempt:
+    """Append one attempt (one HTTP request), timed from `started`."""
+    record = Attempt(
+        ts=ts,
+        latency_ms=int((time.monotonic() - started) * 1000),
+        outcome=outcome,
+        structured_output=structured,
+        **values,
+    )
+    attempts.append(record)
+    return record
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -69,7 +93,12 @@ def _content(data: Any) -> tuple[str, str | None, int | None, int | None]:
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     assert isinstance(usage, dict)  # noqa: S101 - narrowed above
     model = data.get("model") if isinstance(data.get("model"), str) else None
-    return content, model, _int_or_none(usage.get("prompt_tokens")), _int_or_none(usage.get("completion_tokens"))
+    return (
+        content,
+        model,
+        _int_or_none(usage.get("prompt_tokens")),
+        _int_or_none(usage.get("completion_tokens")),
+    )
 
 
 class OpenAICompatibleProvider:
@@ -171,7 +200,9 @@ class OpenAICompatibleProvider:
         structured = self.structured_output is not False
         retries = 0
         timeout = httpx.Timeout(self.timeout_seconds)
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=self._trust_env) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, trust_env=self._trust_env, verify=_tls_context()
+        ) as client:
             while True:
                 body = self._body(
                     messages,
@@ -181,20 +212,7 @@ class OpenAICompatibleProvider:
                     max_tokens=max_tokens,
                     seed=seed,
                 )
-                ts = utc_now()
-                started = time.monotonic()
-
-                def attempt(outcome: str, **values: Any) -> Attempt:
-                    record = Attempt(
-                        ts=ts,
-                        latency_ms=int((time.monotonic() - started) * 1000),  # noqa: B023 - read now
-                        outcome=outcome,
-                        structured_output=structured,  # noqa: B023 - read now
-                        **values,
-                    )
-                    attempts.append(record)
-                    return record
-
+                attempt = functools.partial(_record, attempts, utc_now(), time.monotonic(), structured)
                 try:
                     status, raw, retry_after = await self._post(client, body)
                 except (TimeoutError, httpx.TimeoutException):
@@ -216,7 +234,9 @@ class OpenAICompatibleProvider:
                     except (ValueError, UnicodeDecodeError):
                         attempt("malformed", error="the response is not a chat-completions document")
                         raise ProviderError(
-                            "malformed", "the provider's response is not a chat-completions document", attempts
+                            "malformed",
+                            "the provider's response is not a chat-completions document",
+                            attempts,
                         ) from None
                     attempt("ok", response=content, tokens_in=tokens_in, tokens_out=tokens_out)
                     if structured:
@@ -245,7 +265,11 @@ class OpenAICompatibleProvider:
                 if status == 429 or status >= 500:
                     if retries < self.max_retries:
                         retries += 1
-                        delay = retry_after if retry_after is not None else self.backoff_seconds * 2 ** (retries - 1)
+                        delay = (
+                            retry_after
+                            if retry_after is not None
+                            else self.backoff_seconds * 2 ** (retries - 1)
+                        )
                         await self._sleep(min(delay, self.max_backoff_seconds))
                         continue
                     kind = "rate_limited" if status == 429 else "server"

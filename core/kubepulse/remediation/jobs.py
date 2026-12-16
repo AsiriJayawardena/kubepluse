@@ -1,0 +1,377 @@
+"""Remediation jobs: `POST /findings/{id}/remediations` runs one in the background (api.md).
+
+A job is advise-only. It reads core's cluster cache and the KB, sends a redacted pack to the
+provider, validates the answer and stores the Suggestion and ValidationReport. There is no code
+path that applies anything to a cluster: this module holds no cluster client.
+
+- **Limits** (`remediation.limits`): counted in the store over queued and running jobs, so every
+  replica sharing the store sees the same numbers. Over `perFinding`: 409; over `concurrentJobs`:
+  429. Jobs stuck past their deadline (a replica died) are failed as `interrupted` first.
+- **States:** queued, running, then completed (validation ran, valid or not) or failed (no usable
+  answer). Each change is stored and announced as SSE `remediation.updated` (ids and state only).
+- **Audit:** one ProviderCall record per HTTP request sent, retries and fallbacks included, written
+  before the job finishes (AGENTS.md rule 16). Prompts in the audit are the redacted ones.
+- **Logs:** job ids, states and exception classes only; never prompts, responses or keys.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
+
+from kubepulse.kb.loader import KnowledgeBase
+from kubepulse.remediation.credentials import ApiKeyFile
+from kubepulse.remediation.engine import EngineConfig, Outcome, suggest, suggestion_document
+from kubepulse.remediation.metrics import JOB_RESULTS, JOBS, PROVIDER_REQUESTS, PROVIDER_SECONDS
+from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
+from kubepulse.remediation.provider import LLMProvider
+from kubepulse.remediation.validate import ChainConfig
+from kubepulse.service.settings import Settings
+from kubepulse.snapshot.formats import utc_now
+from kubepulse.snapshot.model import Snapshot
+from kubepulse.store.repo import LimitError, Store
+
+log = logging.getLogger(__name__)
+
+MAX_RETRIES: Final = 2
+MAX_BACKOFF_SECONDS: Final = 30.0
+STOP_TIMEOUT: Final = 2.0
+RETRY_AFTER_SECONDS: Final = 10
+INTERRUPTED: Final = "interrupted: core stopped"
+
+
+class JobRefused(Exception):
+    """A request the API answers with a problem document (status, problem type, detail)."""
+
+    def __init__(
+        self,
+        status: int,
+        problem_type: str,
+        detail: str,
+        *,
+        headers: dict[str, str] | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.problem_type = problem_type
+        self.detail = detail
+        self.headers = headers
+        self.extra = extra or {}
+
+
+def engine_config(settings: Settings) -> EngineConfig:
+    cfg = settings.remediation
+    return EngineConfig(
+        temperature=cfg.provider.temperature,
+        max_tokens=cfg.provider.max_tokens,
+        seed=cfg.provider.seed,
+        max_context_tokens=cfg.grounding.max_context_tokens,
+        redaction_enabled=cfg.redaction.enabled,
+        mask=tuple(cfg.redaction.mask),
+        chain=ChainConfig(
+            kubeconform=cfg.validation.kubeconform,
+            dry_run=cfg.validation.dry_run,
+            policy_engine=cfg.validation.policy.engine,
+        ),
+    )
+
+
+def default_providers(settings: Settings, api_key: ApiKeyFile | None) -> dict[str, LLMProvider]:
+    provider = settings.remediation.provider
+    key = api_key or ApiKeyFile(None)
+    return {
+        provider.type: OpenAICompatibleProvider(
+            base_url=provider.base_url,
+            model=provider.model,
+            timeout_seconds=provider.timeout_seconds,
+            api_key=key.get,
+            max_retries=MAX_RETRIES,
+            max_backoff_seconds=MAX_BACKOFF_SECONDS,
+        )
+    }
+
+
+class RemediationJobs:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        store: Store,
+        snapshot: Callable[[], Snapshot],
+        kb: Callable[[], KnowledgeBase],
+        publish: Callable[[str, Mapping[str, Any]], None],
+        ready: Callable[[], bool] = lambda: True,
+        identity: str | None = None,
+        providers: dict[str, LLMProvider] | None = None,
+        default_provider: str | None = None,
+        api_key: ApiKeyFile | None = None,
+    ) -> None:
+        self.settings = settings
+        self.store = store
+        self._snapshot = snapshot
+        self._kb = kb
+        self._publish = publish
+        self._ready = ready
+        self.identity = identity
+        self.providers: dict[str, LLMProvider] = (
+            providers if providers is not None else default_providers(settings, api_key)
+        )
+        self.default_provider = default_provider or settings.remediation.provider.type
+        self.config = engine_config(settings)
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    # ------------------------------------------------------------ helpers
+
+    @property
+    def enabled(self) -> bool:
+        return self.settings.remediation.mode != "none"
+
+    def deadline_seconds(self) -> float:
+        """How long a job may stay queued or running before it counts as interrupted."""
+        timeout = float(self.settings.remediation.provider.timeout_seconds)
+        return timeout * (MAX_RETRIES + 2) + MAX_BACKOFF_SECONDS * MAX_RETRIES + 60.0
+
+    def _announce(self, doc: Mapping[str, Any]) -> None:
+        validation = doc.get("validation") or {}
+        self._publish(
+            "remediation.updated",
+            {
+                "id": doc["id"],
+                "finding_id": doc["finding_id"],
+                "state": doc["state"],
+                "valid": validation.get("valid") if doc["state"] == "completed" else None,
+            },
+        )
+
+    def _gauge(self) -> None:
+        JOBS.labels(state="active").set(sum(1 for t in self._tasks.values() if not t.done()))
+
+    def _forget(self, job_id: str) -> Callable[[asyncio.Task[None]], None]:
+        def done(_: asyncio.Task[None]) -> None:
+            self._tasks.pop(job_id, None)
+            self._gauge()
+
+        return done
+
+    async def _update(self, job_id: str, **values: Any) -> dict[str, Any] | None:
+        doc = await asyncio.to_thread(self.store.update_remediation, job_id, **values)
+        if doc is not None:
+            self._announce(doc)
+        return doc
+
+    # ------------------------------------------------------------ requests
+
+    async def submit(
+        self,
+        finding_id: str,
+        *,
+        grounded: bool,
+        provider: str | None,
+        actor: str,
+        request_id: str | None,
+    ) -> dict[str, Any]:
+        """Queue a job and start it; returns the queued job. Raises JobRefused."""
+        if not self.enabled:
+            raise JobRefused(
+                403, "remediation-disabled", "remediation is disabled (remediation.mode is none)"
+            )
+        name = provider or self.default_provider
+        if name not in self.providers:
+            raise JobRefused(
+                400, "invalid-parameter", f"unknown provider; use {', '.join(sorted(self.providers))}"
+            )
+        finding = await asyncio.to_thread(self.store.get_finding, finding_id)
+        if finding is None:
+            raise JobRefused(404, "not-found", "finding not found")
+        if not self._ready():
+            raise JobRefused(
+                503,
+                "cache-not-synced",
+                "the cluster cache is not synced yet; retry shortly",
+                headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            )
+        chosen = self.providers[name]
+        limits = self.settings.remediation.limits
+        stale_before = (datetime.now(UTC) - timedelta(seconds=self.deadline_seconds())).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        job_id = f"s_{secrets.token_hex(8)}"
+        try:
+            doc, swept = await asyncio.to_thread(
+                self.store.start_remediation,
+                remediation_id=job_id,
+                finding_id=finding_id,
+                grounded=grounded,
+                provider=chosen.name,
+                model=chosen.model,
+                prompt_version=self.config.prompt_version,
+                requested_by=actor,
+                request_id=request_id,
+                owner=self.identity,
+                per_finding=limits.per_finding,
+                concurrent=limits.concurrent_jobs,
+                stale_before=stale_before,
+            )
+        except LimitError as exc:
+            if exc.kind == "per_finding":
+                raise JobRefused(
+                    409,
+                    "remediation-in-progress",
+                    "a remediation job for this finding is already queued or running",
+                    extra={"remediation_id": exc.active[0]},
+                ) from None
+            raise JobRefused(
+                429,
+                "too-many-jobs",
+                f"{len(exc.active)} remediation jobs are queued or running "
+                "(remediation.limits.concurrentJobs)",
+                headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            ) from None
+        for interrupted in swept:
+            log.warning("remediation %s: past its deadline, marked failed (interrupted)", interrupted["id"])
+            self._announce(interrupted)
+        self._announce(doc)
+        task = asyncio.create_task(self._run(job_id, finding, name, grounded), name=f"remediation-{job_id}")
+        self._tasks[job_id] = task
+        task.add_done_callback(self._forget(job_id))
+        self._gauge()
+        log.info("remediation %s queued for finding %s (grounded=%s)", job_id, finding_id, grounded)
+        return doc
+
+    # ------------------------------------------------------------ the job
+
+    def _provider_calls(self, job_id: str, provider: LLMProvider, outcome: Outcome) -> list[dict[str, Any]]:
+        records = []
+        for number, attempt in enumerate(outcome.attempts, start=1):
+            PROVIDER_REQUESTS.labels(provider=provider.name, outcome=attempt.outcome).inc()
+            PROVIDER_SECONDS.labels(provider=provider.name).observe(attempt.latency_ms / 1000.0)
+            records.append(
+                {
+                    "id": f"c_{secrets.token_hex(8)}",
+                    "ts": attempt.ts,
+                    "kind": "remediation",
+                    "provider": provider.name,
+                    "model": outcome.model or provider.model,
+                    "params": self.config.params(structured_output=attempt.structured_output, attempt=number),
+                    "prompt_sha256": outcome.prompt_sha256,
+                    "prompt_redacted": outcome.prompt_redacted,
+                    "response": attempt.response,
+                    "outcome": attempt.outcome,
+                    "error": attempt.error,
+                    "latency_ms": attempt.latency_ms,
+                    "tokens_in": attempt.tokens_in,
+                    "tokens_out": attempt.tokens_out,
+                    "cost_usd": None,
+                    "suggestion_id": job_id,
+                }
+            )
+        return records
+
+    async def _run(self, job_id: str, finding: dict[str, Any], provider_name: str, grounded: bool) -> None:
+        provider = self.providers[provider_name]
+        try:
+            await self._update(job_id, state="running", started_at=utc_now())
+            entry = self._kb().by_id().get(str(finding.get("kb_id")))
+            snapshot = await asyncio.to_thread(self._snapshot)
+            outcome = await suggest(finding, entry, snapshot, provider, grounded=grounded, config=self.config)
+            await asyncio.to_thread(
+                self.store.add_provider_calls, self._provider_calls(job_id, provider, outcome)
+            )
+            chain = outcome.chain
+            if chain is None:
+                JOB_RESULTS.labels(result="failed").inc()
+                log.warning("remediation %s failed: no usable provider answer", job_id)
+                await self._update(
+                    job_id,
+                    state="failed",
+                    error=outcome.error or "no answer",
+                    pack=outcome.pack.stored(),
+                    completed_at=utc_now(),
+                )
+                return
+            model = outcome.model or provider.model
+            suggestion = (
+                suggestion_document(
+                    suggestion_id=job_id,
+                    finding_id=str(finding["id"]),
+                    provider=provider.name,
+                    model=model,
+                    grounded=grounded,
+                    prompt_version=self.config.prompt_version,
+                    answer=chain.answer,
+                    created_at=utc_now(),
+                )
+                if chain.answer is not None
+                else None
+            )
+            report = chain.report(job_id)
+            if chain.answer is not None and chain.answer.get("status") == "insufficient_context":
+                result = "insufficient_context"
+            else:
+                result = "valid" if chain.valid else "invalid"
+            JOB_RESULTS.labels(result=result).inc()
+            await self._update(
+                job_id,
+                state="completed",
+                model=model,
+                suggestion=suggestion,
+                validation=report,
+                valid=chain.valid,
+                pack=outcome.pack.stored(),
+                completed_at=utc_now(),
+            )
+            log.info("remediation %s completed (%s)", job_id, result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a job failure is stored and shown, never lost
+            JOB_RESULTS.labels(result="failed").inc()
+            log.warning("remediation %s failed (%s)", job_id, exc.__class__.__name__)
+            try:
+                await self._update(
+                    job_id,
+                    state="failed",
+                    error=f"internal error ({exc.__class__.__name__})",
+                    completed_at=utc_now(),
+                )
+            except Exception as store_exc:  # noqa: BLE001 - the stale sweep fails the job later
+                log.error(
+                    "remediation %s: cannot store the failure (%s)", job_id, store_exc.__class__.__name__
+                )
+
+    # ------------------------------------------------------------ lifecycle
+
+    async def wait(self, job_id: str) -> None:
+        """Wait for a job started by this replica (tests, harness)."""
+        task = self._tasks.get(job_id)
+        if task is not None:
+            await asyncio.wait([task])
+
+    async def stop(self) -> None:
+        """Cancel running jobs and store them as failed (interrupted)."""
+        tasks = dict(self._tasks)
+        for task in tasks.values():
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks.values(), timeout=STOP_TIMEOUT)
+            try:
+                failed = await asyncio.to_thread(
+                    self.store.fail_active_remediations, list(tasks), INTERRUPTED
+                )
+            except Exception as exc:  # noqa: BLE001 - shutting down; the stale sweep covers it
+                log.error("remediation: cannot mark interrupted jobs (%s)", exc.__class__.__name__)
+                failed = []
+            for doc in failed:
+                self._announce(doc)
+        self._gauge()
+
+    def prune(self, retention_days: int) -> tuple[int, int]:
+        """(provider calls, finished jobs) removed past `audit.retentionDays`. Blocking."""
+        return (
+            self.store.prune_provider_calls(retention_days),
+            self.store.prune_remediations(retention_days),
+        )

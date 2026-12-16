@@ -12,8 +12,8 @@ kubepulse diff A B [--format json|md] [--include-status]
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
 kubepulse openapi [--out FILE]
 kubepulse serve [--config FILE] [--context CTX] [--namespace NS] [--data-dir DIR] [--kb DIR]
-                [--token-file FILE] [--ui-dir DIR] [--host ADDR] [--port 8080] [--metrics-port 8081]
-                [--no-leader-elect]
+                [--token-file FILE] [--llm-api-key-file FILE] [--ui-dir DIR] [--host ADDR]
+                [--port 8080] [--metrics-port 8081] [--no-leader-elect]
 ```
 
 Exit codes:
@@ -289,6 +289,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         kb_dir=Path(args.kb),
         kb_schema=Path(args.kb_schema) if args.kb_schema else None,
         token_file=Path(args.token_file) if args.token_file else None,
+        llm_api_key_file=Path(args.llm_api_key_file),
         ui_dir=Path(args.ui_dir),
         host=args.host,
         port=args.port,
@@ -309,6 +310,7 @@ def _add_serve_parser(commands: Any) -> None:
         DEFAULT_CONFIG,
         DEFAULT_DATA_DIR,
         DEFAULT_KB_DIR,
+        DEFAULT_LLM_API_KEY_FILE,
         DEFAULT_TOKEN_FILE,
         DEFAULT_UI_DIR,
         METRICS_PORT,
@@ -343,6 +345,13 @@ def _add_serve_parser(commands: Any) -> None:
         "--token-file",
         metavar="FILE",
         help=f"Dashboard token file for auth mode token (default: {DEFAULT_TOKEN_FILE})",
+    )
+    serve.add_argument(
+        "--llm-api-key-file",
+        default=str(DEFAULT_LLM_API_KEY_FILE),
+        metavar="FILE",
+        help="LLM provider API key file, mounted from remediation.provider.apiKeySecret "
+        "(missing: requests carry no key)",
     )
     serve.add_argument(
         "--ui-dir",

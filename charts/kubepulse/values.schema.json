@@ -363,12 +363,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "type": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "openai-compatible (Ollama, vLLM, LM Studio, hosted)."},
-            "baseUrl": {"type": "string", "pattern": "^https?://"},
+            "type": {"enum": ["openai-compatible"], "description": "The only provider type: POST {baseUrl}/chat/completions (Ollama, vLLM, LM Studio, hosted endpoints)."},
+            "baseUrl": {"type": "string", "pattern": "^https?://[^\\s]+$"},
             "model": {"type": "string", "minLength": 1},
-            "apiKeySecret": {"$ref": "#/definitions/optionalName"},
+            "apiKeySecret": {"$ref": "#/definitions/optionalName", "description": "Secret with the key apiKey, mounted read-only at /etc/kubepulse/llm/apiKey in core."},
             "temperature": {"type": "number", "minimum": 0, "maximum": 2},
             "maxTokens": {"type": "integer", "minimum": 1},
+            "seed": {"type": ["integer", "null"]},
             "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 3600}
           }
         },

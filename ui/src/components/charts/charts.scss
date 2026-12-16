@@ -1,0 +1,103 @@
+// Chart cards, the time-window picker and small multiples (docs/specs/ui-design.md, "Charts").
+// Carbon tokens only; the series colours come from palette.ts through Carbon Charts' color.scale.
+// A card is a $layer-01 surface with no border, like the overview tiles.
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+
+.kp-chart-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: $spacing-05;
+}
+
+.kp-window-picker {
+  min-inline-size: 20rem;
+}
+
+.kp-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+  gap: $spacing-05;
+}
+
+.kp-chart {
+  min-inline-size: 0;
+  padding: $spacing-05;
+  background-color: $layer-01;
+  color: $text-primary;
+}
+
+.kp-chart__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $spacing-05;
+  margin-block-end: $spacing-05;
+}
+
+.kp-chart__title {
+  @include type.type-style('productive-heading-02');
+
+  color: $text-primary;
+}
+
+.kp-chart__description {
+  @include type.type-style('body-compact-01');
+
+  margin-block-start: $spacing-02;
+  color: $text-secondary;
+}
+
+.kp-chart__skeleton {
+  inline-size: 100%;
+  block-size: 16.25rem;
+}
+
+.kp-chart__note {
+  @include type.type-style('helper-text-01');
+
+  margin-block-start: $spacing-03;
+  color: $text-secondary;
+}
+
+// A feature with no samples: greyed out, with the reason as text (not colour alone).
+.kp-chart--muted .kp-chart__title {
+  color: $text-secondary;
+}
+
+.kp-chart__unavailable {
+  @include type.type-style('body-compact-01');
+
+  color: $text-secondary;
+  max-inline-size: 36rem;
+}
+
+// Small multiples: one chart per node, in a responsive grid.
+.kp-chart__multiples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: $spacing-05;
+}
+
+.kp-chart__multiple {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.kp-chart__multiple-caption {
+  @include type.type-style('label-01');
+
+  display: flex;
+  justify-content: space-between;
+  gap: $spacing-03;
+  color: $text-primary;
+}
+
+.kp-chart__more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-05;
+  margin-block-start: $spacing-03;
+}

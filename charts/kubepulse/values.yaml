@@ -279,6 +279,9 @@ remediation:
     apiKeySecret: ""
     temperature: 0.2
     maxTokens: 1500
+    # Optional integer sent as `seed` (servers that ignore it still answer).
+    seed: null
+    # Per request; 429 and 5xx are retried at most twice.
     timeoutSeconds: 120
   grounding:
     # Bundled CHANGELOG index.

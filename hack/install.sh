@@ -2,7 +2,24 @@
 # Install, upgrade or remove KubePulse on a SANDBOX cluster (make install / make uninstall).
 #
 #   bash hack/install.sh install   <context>   # helm upgrade --install with ci/kind-values.yaml
+#   bash hack/install.sh install   <context> --dashboard-token   # same, with dashboard.auth.mode=token
 #   bash hack/install.sh uninstall <context>   # helm uninstall; CRDs stay (chart README, CRDs)
+#
+# --dashboard-token (opt-in; sandbox contexts only, like everything here): creates the Secret
+# kubepulse-system/kubepulse-dashboard-token with a random token (32 bytes from the OS CSPRNG,
+# URL-safe base64) unless it already exists, then installs with dashboard.auth.mode=token. The
+# token goes from Python's `secrets` module through a pipe straight into `kubectl create -f -`:
+# it is never printed, echoed, logged, passed as an argument or written to disk, and this script
+# never reads the Secret back. It prints the command you can run yourself to read it. The chart
+# creates kubepulse-system, so on a first install the release is installed once without token
+# auth, then the Secret is created and the release upgraded. Pass the flag on every later
+# install to keep token mode; without it the release goes back to auth mode none (the Secret
+# stays until uninstall deletes the namespace).
+#
+# KUBEPULSE_EXTRA_VALUES=FILE (optional): one more values file, applied after ci/kind-values.yaml,
+# for example a scenario profile or a temporary compatibility override while images catch up with
+# the chart. hack/smoke-chart.sh passes it through to its upgrade step. A values file cannot change
+# the cluster: the context is pinned on every call.
 #
 # Safety (AGENTS.md, Cluster safety): the context is required, must match
 # .claude/sandbox-contexts (testbed/lib.sh require_sandbox_context), and is pinned on every
@@ -36,16 +53,25 @@ CHART="$KP_ROOT/charts/kubepulse"
 VALUES="$CHART/ci/kind-values.yaml"
 TIMEOUT="10m"
 
+SYSTEM_NS="kubepulse-system"
+TOKEN_SECRET="kubepulse-dashboard-token"
+
 usage() {
-  printf 'usage: bash hack/install.sh install|uninstall <context>\n' >&2
-  printf '       (make install CONTEXT=kind-kubepulse-default)\n' >&2
+  printf 'usage: bash hack/install.sh install <context> [--dashboard-token]\n' >&2
+  printf '       bash hack/install.sh uninstall <context>\n' >&2
+  printf '       (make install CONTEXT=kind-kubepulse-default [DASHBOARD_TOKEN=1])\n' >&2
   exit 2
 }
 
-[ $# -eq 2 ] || usage
+[ $# -eq 2 ] || [ $# -eq 3 ] || usage
 ACTION="$1"
 CTX="$2"
+DASHBOARD_TOKEN=0
 case "$ACTION" in install | uninstall) ;; *) usage ;; esac
+if [ $# -eq 3 ]; then
+  [ "$ACTION" = install ] && [ "$3" = --dashboard-token ] || usage
+  DASHBOARD_TOKEN=1
+fi
 [ -n "$CTX" ] || die "a context is required, for example: make $ACTION CONTEXT=kind-kubepulse-default (the current kubectl context is never used implicitly)"
 
 # 1. Sandbox check before any helm or kubectl call that talks to a cluster.
@@ -77,6 +103,50 @@ apply_crds() {
   done
 }
 
+EXTRA_VALUES="${KUBEPULSE_EXTRA_VALUES:-}"
+if [ -n "$EXTRA_VALUES" ]; then
+  [ -f "$EXTRA_VALUES" ] || die "KUBEPULSE_EXTRA_VALUES=$EXTRA_VALUES is not a file"
+  log "extra values file: $EXTRA_VALUES (after $VALUES)"
+fi
+
+helm_install() { # extra helm args...
+  h upgrade --install "$RELEASE" "$CHART" \
+    --values "$VALUES" \
+    ${EXTRA_VALUES:+--values "$(kp_native_path "$EXTRA_VALUES")"} \
+    --wait --timeout "$TIMEOUT" \
+    --history-max 10 \
+    "$@"
+}
+
+# Create the dashboard token Secret unless it exists. The token exists only inside the pipe from
+# Python to kubectl (header of this file); kubectl prints the object name, which is discarded.
+create_token_secret() {
+  local err="${TMPDIR:-/tmp}/kubepulse-install-token.$$"
+  if kp_py -c '
+import json, secrets, sys
+json.dump({
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "type": "Opaque",
+    "metadata": {
+        "name": sys.argv[1],
+        "namespace": sys.argv[2],
+        "labels": {"app.kubernetes.io/part-of": "kubepulse", "app.kubernetes.io/component": "dashboard-token"},
+    },
+    "stringData": {"token": secrets.token_urlsafe(32)},
+}, sys.stdout)
+' "$TOKEN_SECRET" "$SYSTEM_NS" | k create -f - >/dev/null 2>"$err"; then
+    log "created Secret $SYSTEM_NS/$TOKEN_SECRET (key token; 32 random bytes)"
+  elif grep -q AlreadyExists "$err"; then
+    log "Secret $SYSTEM_NS/$TOKEN_SECRET already exists: keeping its token"
+  else
+    log "could not create Secret $SYSTEM_NS/$TOKEN_SECRET: $(head -n 1 "$err" | cut -c1-200)"
+    rm -f "$err"
+    die "dashboard token Secret not created"
+  fi
+  rm -f "$err"
+}
+
 case "$ACTION" in
   install)
     if release_exists; then
@@ -85,11 +155,23 @@ case "$ACTION" in
     else
       log "installing release $RELEASE (release record in namespace $RELEASE_NS; Helm installs the CRDs)"
     fi
-    h upgrade --install "$RELEASE" "$CHART" \
-      --values "$VALUES" \
-      --wait --timeout "$TIMEOUT" \
-      --history-max 10
+    if [ "$DASHBOARD_TOKEN" = 1 ]; then
+      if ! k get namespace "$SYSTEM_NS" >/dev/null 2>&1; then
+        log "$SYSTEM_NS does not exist yet: installing once with auth mode none so the chart creates it"
+        helm_install
+      fi
+      create_token_secret
+      log "installing with dashboard.auth.mode=token (tokenSecret $TOKEN_SECRET)"
+      helm_install --set dashboard.auth.mode=token --set "dashboard.auth.tokenSecret=$TOKEN_SECRET"
+    else
+      helm_install
+    fi
     h status "$RELEASE" | sed -n '1,8p' >&2
+    if [ "$DASHBOARD_TOKEN" = 1 ]; then
+      log "dashboard token auth is on. This script never reads the token; to read it yourself, run:"
+      log "  kubectl --context $CTX -n $SYSTEM_NS get secret $TOKEN_SECRET -o jsonpath='{.data.token}' | base64 -d"
+      log "and send it as the header 'Authorization: Bearer <token>' (never in a URL)."
+    fi
     ;;
   uninstall)
     if ! release_exists; then

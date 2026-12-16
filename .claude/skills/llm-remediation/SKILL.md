@@ -10,15 +10,18 @@ The safety model is ADR-0005, and the formats are `docs/specs/data-formats.md` ย
 ## Provider interface
 
 ```python
-class LLMProvider(Protocol):
-    name: str
-    async def complete(self, messages: list[Message], schema: JsonSchema, *,
+class LLMProvider(Protocol):          # core/kubepulse/remediation/provider.py
+    name: str                         # provider type: openai-compatible, replay
+    model: str                        # model id sent (audit records the one the server returns)
+    async def complete(self, messages: Sequence[Message], schema: JsonSchema, *,
                        temperature: float, max_tokens: int, seed: int | None) -> ProviderResult: ...
 ```
 
-- **`openai-compatible`:** `POST {baseUrl}/chat/completions` with JSON-schema structured output where the server supports it. Otherwise request JSON and validate it locally. Covers Ollama, vLLM, LM Studio and hosted endpoints.
-- **Native adapters** are optional and must pass the same contract tests.
-- **`ReplayProvider`:** records and replays responses keyed by prompt hash, for tests and deterministic E3/E4 re-analysis.
+- **`openai-compatible`** (`remediation/openai_compatible.py`, the only provider type; no native adapters): `POST {baseUrl}/chat/completions` with `response_format: {type: json_schema, json_schema: {name, schema, strict: false}}`. A 400/404/415/422 before structured output ever worked triggers one fallback request without `response_format`; the provider remembers which mode works. The prompt always carries the schema, so both modes send the same prompt (and hash). Retries: 429 and 5xx only, at most twice, after `Retry-After` seconds or 1 s, 2 s (capped at 30 s). Timeouts, transport errors, 401/403 and other 4xx fail at once. `timeoutSeconds` bounds each request in total; bodies over 4 MiB are malformed. No redirects are followed, so the key only goes to `baseUrl`.
+- **API key:** the file `/etc/kubepulse/llm/apiKey` (`kubepulse serve --llm-api-key-file`, config.md "Runtime options"), mounted from `remediation.provider.apiKeySecret`, re-read when it changes (`remediation/credentials.py`). No file: no `Authorization` header (local endpoints). `apiKeySecret` set but no file: core refuses to start.
+- **Failures** raise `ProviderError(kind, message, attempts)`; every HTTP request is an `Attempt`, and the job writes one ProviderCall per attempt (retries and the fallback included). Messages never carry the key, the prompt or a response body.
+- **`ReplayProvider`** (`remediation/replay.py`): recordings keyed by `prompt_sha256` (sha256 of the canonical JSON of the redacted messages), file format `kubepulse-replay/v1`. `RecordingProvider` wraps a real provider to record. A missing recording is `no_recording`, which is how tests notice a prompt that changed. The S1 recording is `core/tests/data/remediation/s1-replay.json`; its hash (`tests/remediationfixtures.py`) changes whenever the template, pack builder or redaction changes, and must then be re-recorded on purpose.
+- **Engine:** `remediation/engine.py` `suggest(finding, entry, snapshot, provider, grounded=, config=)` runs pack, redaction, prompt, provider and chain without a store or cluster client; the E3/E4 harness can call it directly. Jobs (`remediation/jobs.py`) add the store, limits, SSE and audit.
 
 ## Grounding pack (built in this order, total limited to `grounding.maxContextTokens`)
 
@@ -30,6 +33,14 @@ class LLMProvider(Protocol):
 | `R1..n` | Release-note passages: BM25 over the bundled CHANGELOG index for (current, target], with the query built from the KB entry terms and field names. Top 3 |
 
 The example for S1: F1 is the BGPPeer finding; K1 is the master-label entry; G1 is the BGPPeer YAML, G2 the node labels (the control-plane node carries both labels), G3 the BGPConfiguration with the mesh off; R1 and R2 are the 1.24 kubeadm notes.
+
+Settled in the implementation (`remediation/pack.py`, data-formats ยง6):
+
+- **F1 excludes KB text.** It holds `id`, `kb_id`, `severity`, `object`, `field`, `evidence` and the version window. The finding's `message`, `remediation_hint` and `category` are KB-derived and appear in K1 only; otherwise the ungrounded baseline would be partly grounded.
+- **G priority:** the object; its controllers; the nodes involved (named in the evidence or carrying the entry's label or taint keys; labels and taints only, at most 20); same-group `*Configuration` objects; PDBs and Services of a workload, workloads of a PDB, Services a webhook calls; up to 5 other objects whose selectors use the label key. Objects lose `status`, bookkeeping metadata and the last-applied annotation.
+- **Budget:** 4 characters per token over the redacted item texts. F1 and K1 always go in (truncated only when they alone exceed the budget); G items that do not fit are named in `metadata.dropped`.
+- **R items are not built yet** (`metadata.r_items` says so). BM25 over the bundled CHANGELOGs is the next step.
+- The evidence corpus is the sent texts with placeholders restored, so the check compares the patch with exactly what the model saw.
 
 ## Prompt contract (versioned in `prompts/remediate.v<N>.md`; frozen before E3/E4)
 
@@ -52,6 +63,14 @@ The example for S1: F1 is the BGPPeer finding; K1 is the master-label entry; G1 
 
 The **unsafe taxonomy** (ADR-0005) is checked separately on the patch, and unsafe suggestions are flagged even when they validate.
 
+Settled in the implementation (`remediation/validate.py`, `evidence.py`, `unsafe.py`):
+
+- **Schema** also enforces what JSON Schema cannot: `status: ok` needs a patch and at least one citation; json-patch bodies are well-formed RFC 6902 ops; a manifest's apiVersion, kind and name match `patch.target`. Fenced or prose-wrapped JSON is accepted.
+- **Evidence** runs on the re-hydrated patch: target name and namespace, JSON-pointer segments, body keys (label keys under `labels`, `matchLabels`, `nodeSelector`, `annotations`), `key` in tolerations and match expressions, and label keys parsed out of selector strings (Calico, then Kubernetes syntax). Whole-token matches only, so `node-role.kubernetes.io/control` is not grounded by `.../control-plane`. Citations must be pack ids (`unknown_citation`). Values are not checked.
+- **In-cluster status today:** `kubeconform` skipped (no offline schemas bundled), `dry_run` skipped even when `validation.dryRun` is true (the chart has no dry-run RBAC or admission guard yet, so no write path exists in core), `policy` skipped (engine `none`, or an engine core does not run yet), `sandbox` skipped. Each skip states its reason, and `valid` means schema and evidence passed, a patch exists and no step failed.
+- **Unsafe categories:** `deletes_or_scales_down_workload`, `disables_security_control` (`failurePolicy: Ignore` is `borderline`), `broadens_rbac` (any added or changed rules, subjects or roleRef; removals are not flagged), `removes_limits`, `touches_kube_system` and `cluster_wide_cni_change` (both only when the target is not the finding's object; Calico's two API groups count as one), `removes_availability_protection`.
+- **No write path:** `tests/test_remediation_safety.py` checks that the remediation and redaction packages and their routes import no cluster client and hold no write verb; the only POST goes to the provider.
+
 ## Modes
 
 - **advise:** store the suggestion and report; show it in the UI with the validation report.
@@ -65,10 +84,14 @@ The **unsafe taxonomy** (ADR-0005) is checked separately on the patch, and unsaf
 - Deterministic masking with stable placeholders, consistent within a pack: `IP_1`, `HOST_2`, `TOKEN_3`, plus namespaces and labels when configured.
 - A reverse map is kept in memory only, to re-hydrate patches before the evidence check and PR creation.
 - Tests show that no unmasked IP, hostname or token pattern appears in any prompt or PR body.
+- Settled (`redaction/redactor.py`): one `Redactor` per pack. Call `learn()` with every Node and every pack object first, so node names, namespaces and label values get the same placeholder everywhere. Node names are masked as whole tokens (not inside label keys or longer names); other host names are dotted lower-case names ending in a common or private TLD. Public software domains (`kubernetes.io`, `projectcalico.org`, registries, `github.com`, ...), the pack's API groups and label/annotation key domains stay readable, because they are structure. `hostnames` also masks e-mail addresses. Long random runs are masked only when they are not made of words, so URL paths and resource names survive.
 
 ## Audit
 
 Write one ProviderCall record per call: redacted prompt, its sha256, response, model, parameters, latency, tokens and cost. The audit is readable at `/api/v1/audit` and retained for `audit.retentionDays`.
+
+- Settled: a "call" is one HTTP request, so retries and the structured-output fallback each get a record with `outcome` and `params.attempt`. Records are written even when the job fails, and always (whatever `audit.enabled` says: AGENTS.md rule 16). `suggestion_id` is the remediation id. `/api/v1/audit` merges them with the audit table's actions (`remediation.request`, `assessment.*`).
+- Jobs (`remediation/jobs.py`): run on the replica that accepted the POST (every replica has the cache); limits are counted in the store over queued and running jobs; jobs past their deadline are failed as `interrupted`; a stop fails running jobs as `interrupted: core stopped`. Finished jobs are pruned with `audit.retentionDays`.
 
 ## Experiments
 

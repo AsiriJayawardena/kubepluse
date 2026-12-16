@@ -82,8 +82,8 @@ scenario: ## Run a scenario: make scenario S=S1-reddit-rr [ARGS=--control]
 
 # ---------------------------------------------------------------- install (sandbox clusters only)
 .PHONY: install uninstall images
-install: ## helm upgrade --install on CONTEXT (must be a sandbox context)
-	bash hack/install.sh install "$(CONTEXT)"
+install: ## helm upgrade --install on CONTEXT (must be a sandbox context); DASHBOARD_TOKEN=1: token auth with a generated Secret
+	bash hack/install.sh install "$(CONTEXT)" $(if $(DASHBOARD_TOKEN),--dashboard-token)
 
 uninstall: ## helm uninstall from CONTEXT (must be a sandbox context)
 	bash hack/install.sh uninstall "$(CONTEXT)"

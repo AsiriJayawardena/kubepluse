@@ -8,7 +8,7 @@ Cluster access:
 
 Process options that are not Helm values come from flags and the downward API (see
 docs/specs/config.md, "Runtime options"): `--data-dir` (the PVC), `--kb`, `--token-file`,
-`--namespace`/`POD_NAMESPACE`, `POD_NAME`.
+`--llm-api-key-file`, `--namespace`/`POD_NAMESPACE`, `POD_NAME`.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from kubepulse.service.defaults import (
     API_PORT,
     DEFAULT_DATA_DIR,
     DEFAULT_KB_DIR,
+    DEFAULT_LLM_API_KEY_FILE,
     DEFAULT_TOKEN_FILE,
     DEFAULT_UI_DIR,
     METRICS_PORT,
@@ -57,6 +58,7 @@ class ServeArgs:
     kb_dir: Path = DEFAULT_KB_DIR
     kb_schema: Path | None = None
     token_file: Path | None = None
+    llm_api_key_file: Path = DEFAULT_LLM_API_KEY_FILE
     ui_dir: Path | None = DEFAULT_UI_DIR
     host: str | None = None
     port: int = API_PORT
@@ -90,12 +92,24 @@ def check_settings(settings: Settings) -> None:
         )
 
 
+def check_llm_api_key(settings: Settings, key_file: Path) -> None:
+    """A configured `apiKeySecret` must be mounted (config.md, "Runtime options"). The path is
+    not echoed, like the token file's."""
+    remediation = settings.remediation
+    if remediation.mode != "none" and remediation.provider.api_key_secret and not key_file.is_file():
+        raise ServeError(
+            "remediation.provider.apiKeySecret is set but the API key file is not mounted "
+            "(see --llm-api-key-file)"
+        )
+
+
 def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
     try:
         settings = load_settings(args.config)
     except ConfigError as exc:
         raise ServeError(str(exc)) from None
     check_settings(settings)
+    check_llm_api_key(settings, args.llm_api_key_file)
 
     namespace = args.namespace or os.environ.get("POD_NAMESPACE") or None
     if args.leader_elect and not namespace:
@@ -126,6 +140,7 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         identity=default_identity(os.environ.get("POD_NAME") or socket.gethostname()),
         context=args.context,
         leader_elect=args.leader_elect,
+        llm_api_key_file=args.llm_api_key_file,
     )
     core = CoreService(settings, options, kube, store, kb)
     return core, Authenticator(auth_mode, token_file), pod

@@ -23,7 +23,7 @@ from kubepulse.store.repo import (
     encode_cursor,
 )
 
-TABLES = {"assessments", "findings", "snapshots", "audit", "changes"}
+TABLES = {"assessments", "findings", "snapshots", "audit", "changes", "remediations", "provider_calls"}
 
 
 def ticking_clock() -> Any:
@@ -75,7 +75,7 @@ def test_upgrade_creates_tables_and_downgrade_removes_them(tmp_path: Path) -> No
     engine = sqlite_engine(tmp_path / "m.db")
     assert current_revision(engine) is None
     upgrade(engine)
-    assert current_revision(engine) == head_revision() == "0002"
+    assert current_revision(engine) == head_revision() == "0003"
     assert set(inspect(engine).get_table_names()) >= TABLES
     upgrade(engine)  # idempotent
     downgrade(engine, "base")
@@ -95,7 +95,7 @@ def test_v0002_upgrades_a_populated_v0001_store_and_downgrades_cleanly(tmp_path:
     before.record_run("ua-1", [finding("f_a")])
     before.add_audit(actor="token", action="assessment.create")
 
-    upgrade(engine)
+    upgrade(engine, "0002")
     assert current_revision(engine) == "0002"
     assert "changes" in inspect(engine).get_table_names()
     indexes = {i["name"] for i in inspect(engine).get_indexes("changes")}

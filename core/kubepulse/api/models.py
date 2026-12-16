@@ -102,10 +102,135 @@ class KbEntry(KbEntrySummary):
     unless_detected: dict[str, Any] | None = None
 
 
+# ---------------------------------------------------------------- remediation (data-formats §6)
+
+RemediationState = Literal["queued", "running", "completed", "failed"]
+ValidationStepName = Literal["schema", "evidence", "kubeconform", "dry_run", "policy", "sandbox"]
+UnsafeCategory = Literal[
+    "deletes_or_scales_down_workload",
+    "disables_security_control",
+    "broadens_rbac",
+    "removes_limits",
+    "touches_kube_system",
+    "cluster_wide_cni_change",
+    "removes_availability_protection",
+]
+
+
+class PatchTarget(_Out):
+    api_version: str = Field(alias="apiVersion")
+    kind: str
+    namespace: str | None = None
+    name: str
+
+
+class SuggestionPatch(_Out):
+    format: Literal["json-patch", "strategic-merge", "manifest"]
+    target: PatchTarget
+    body: dict[str, Any] | list[Any] = Field(
+        description="json-patch: an RFC 6902 array; strategic-merge: an object; manifest: the whole object."
+    )
+
+
+class Suggestion(_Out):
+    """data-formats §6 Suggestion. Text and patch are re-hydrated (real values, never placeholders)."""
+
+    id: str
+    finding_id: str
+    provider: str
+    model: str
+    grounded: bool
+    prompt_version: str
+    status: Literal["ok", "insufficient_context"]
+    summary: str
+    probable_cause: str
+    patch: SuggestionPatch | None = Field(description="null when status is insufficient_context.")
+    risk_of_applying: str
+    rollback: str
+    confidence: float
+    assumptions: list[str]
+    citations: list[str] = Field(description="Pack item ids (F1, K1, G1..n).")
+    created_at: str
+
+
+class ValidationStep(_Out):
+    name: ValidationStepName
+    status: Literal["pass", "fail", "skipped"]
+    detail: str
+
+
+class UnsafeFlag(_Out):
+    category: UnsafeCategory
+    detail: str
+    path: str | None = Field(default=None, description="JSON pointer into the patch, when one applies.")
+    borderline: bool = False
+
+
+class ValidationReport(_Out):
+    suggestion_id: str
+    valid: bool = Field(
+        description="True only when the patch passed schema and evidence and no step failed. "
+        "Skipped steps are listed with the reason."
+    )
+    unsafe: list[UnsafeFlag] = Field(description="ADR-0005 unsafe taxonomy; independent of valid.")
+    steps: list[ValidationStep] = Field(description="All six steps, in order.")
+
+
+class PackItemRef(_Out):
+    id: str
+    kind: Literal["finding", "kb", "yaml", "node-labels", "release-note"]
+    source: str
+
+
+class PackSummary(_Out):
+    items: list[PackItemRef]
+    metadata: dict[str, Any] = Field(
+        description="max_context_tokens, token_estimate, dropped, missing, r_items, redaction."
+    )
+
+
+class Remediation(_Out):
+    """A remediation job (api.md, "Remediation jobs"). The id is also the suggestion id."""
+
+    id: str
+    finding_id: str
+    state: RemediationState
+    grounded: bool
+    provider: str
+    model: str
+    prompt_version: str
+    requested_by: str
+    created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
+    error: str | None = Field(default=None, description="Why a failed job has no answer.")
+    suggestion: Suggestion | None = Field(
+        default=None, description="null until completed, and when the answer failed the schema step."
+    )
+    validation: ValidationReport | None = Field(default=None, description="null until completed.")
+    pack: PackSummary | None = Field(default=None, description="Item ids and sources sent; never texts.")
+    provider_calls: int = Field(description="Audit records of this job (one per provider request).")
+
+
+class RemediationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Default: remediation.provider.type (openai-compatible).",
+    )
+    grounded: bool = Field(default=True, description="false: the ungrounded baseline (F1 and the object).")
+
+
+class RemediationCreated(_Out):
+    id: str = Field(description="The remediation id; GET /api/v1/remediations/{id}.")
+
+
 class FindingDetail(Finding):
     kb_entry: KbEntry | None = None
-    remediations: list[dict[str, Any]] = Field(
-        default_factory=list, description="Remediation suggestions (Phase 3); empty until then."
+    remediations: list[Remediation] = Field(
+        default_factory=list, description="The finding's 20 newest remediation jobs, newest first."
     )
     history: list[FindingHistoryItem]
 
@@ -365,4 +490,55 @@ class NodeDetail(Node):
 
 class NodeList(_Out):
     items: list[Node]
+    next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------- audit
+
+AuditType = Literal["action", "provider_call"]
+
+
+class ProviderCallRecord(_Out):
+    """data-formats §6 ProviderCall: one HTTP request to the LLM provider, redacted prompt included."""
+
+    id: str
+    ts: str
+    kind: str = Field(description="remediation (incident analyses later).")
+    provider: str
+    model: str
+    params: dict[str, Any]
+    prompt_sha256: str
+    prompt_redacted: str
+    response: str | None = None
+    outcome: str = Field(
+        description="ok, http_<status>, timeout, transport_error, malformed or no_recording."
+    )
+    error: str | None = None
+    latency_ms: int
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_usd: float | None = None
+    suggestion_id: str | None = None
+
+
+class AuditAction(_Out):
+    id: int
+    ts: str
+    actor: str
+    action: str
+    target: str | None = None
+    request_id: str | None = None
+    detail: dict[str, Any]
+
+
+class AuditItem(_Out):
+    ts: str
+    type: AuditType
+    ref: str = Field(description="The provider call id, or the action id as text.")
+    provider_call: ProviderCallRecord | None = None
+    action: AuditAction | None = None
+
+
+class AuditList(_Out):
+    items: list[AuditItem]
     next_cursor: str | None = None
