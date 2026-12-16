@@ -1,20 +1,182 @@
-// UI shell and page layout (docs/specs/ui-design.md, "Layout"). Carbon tokens only.
+// UI shell and page layout (docs/specs/ui-design.md, "Layout" and "UI shell"). Carbon tokens and
+// breakpoint mixins only.
 @use '@carbon/styles/scss/breakpoint' as *;
+@use '@carbon/styles/scss/motion' as *;
 @use '@carbon/styles/scss/spacing' as *;
 @use '@carbon/styles/scss/theme' as *;
 @use '@carbon/styles/scss/type';
 @use '@carbon/styles/scss/utilities/convert';
 
-// Carbon's SideNav is 256px wide (mini-units(32)) and always shown from lg up (.cds--side-nav--ux).
-// .cds--content offsets only for a SideNav that is its sibling; ours sits inside the Header, as in
-// Carbon's UI shell examples, so the offset is applied here.
+// ------------------------------------------------------------------ side nav
+// The SideNav sits in .kp-shell__nav, a sibling of the Header and of Content, so Carbon's sibling
+// rules (`.cds--header ~ .cds--side-nav`, `.cds--side-nav ~ .cds--content`) don't apply: the shell
+// positions the nav and offsets the content itself, per mode (nav.ts NavMode). Carbon's widths
+// stay: 16rem expanded (mini-units(32)), 3rem rail (mini-units(6)), 0 hidden.
+
+// Carbon `.cds--side-nav`: below the 48 px header, full height.
+.kp-shell__nav .cds--side-nav {
+  block-size: calc(100% - #{convert.to-rem(48px)});
+  inset-block-start: convert.to-rem(48px);
+}
+
+.kp-nav {
+  display: flex;
+  flex-direction: column;
+}
+
+.kp-nav__items {
+  overflow: hidden auto;
+  flex: 1 1 auto;
+  padding-block: $spacing-03;
+}
+
+.kp-nav__group + .kp-nav__group {
+  margin-block-start: $spacing-05;
+}
+
+// Group headings (Monitor, Upgrade, Investigate, System): separated by space, no divider lines.
+.kp-nav__heading {
+  @include type.type-style('label-01');
+
+  padding: $spacing-03 $spacing-05 $spacing-02;
+  color: $text-helper;
+  white-space: nowrap;
+}
+
+// In the rail the headings are visually hidden (.kp-visually-hidden); a gap still marks each group.
+.kp-shell__nav--rail .kp-nav__group + .kp-nav__group {
+  margin-block-start: $spacing-04;
+}
+
+// Carbon `.cds--side-nav__link-text`: the label, then the "Soon" tag or a count.
+.kp-nav .cds--side-nav__link-text {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: $spacing-03;
+  min-inline-size: 0;
+}
+
+.kp-nav__label {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+}
+
+// Not built yet: muted label, "Soon" tag. The entry still works and opens a placeholder page.
+.kp-nav__item--soon .kp-nav__label {
+  color: $text-helper;
+}
+
+// Carbon `.cds--tag`: no outer margin inside the nav row.
+.kp-nav .kp-nav__soon {
+  flex: none;
+  margin: 0;
+}
+
+.kp-nav__badge {
+  @include type.type-style('label-01');
+
+  flex: none;
+  padding: 0 $spacing-02;
+  min-inline-size: convert.to-rem(20px);
+  border-radius: convert.to-rem(10px);
+  background-color: $layer-accent-01;
+  color: $text-primary;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+// In the rail the count sits on the icon's corner, so it stays visible at 48 px.
+.kp-shell__nav--rail .kp-nav__badge {
+  position: absolute;
+  padding: 0 $spacing-01;
+  min-inline-size: convert.to-rem(16px);
+  font-size: convert.to-rem(10px);
+  inset-block-start: convert.to-rem(4px);
+  inset-inline-start: convert.to-rem(24px);
+  line-height: convert.to-rem(14px);
+}
+
+.kp-shell__nav--rail .kp-nav__soon {
+  display: none;
+}
+
+// Carbon `.cds--popover-container` (the rail tooltip's wrapper): full-width links.
+.kp-nav .kp-nav__tooltip {
+  display: block;
+}
+
+// The expand / collapse control at the foot of the nav.
+.kp-nav__foot {
+  flex: none;
+  padding-block: $spacing-03;
+  background-color: $background;
+}
+
+.kp-nav__toggle {
+  inline-size: 100%;
+  cursor: pointer;
+}
+
+// ------------------------------------------------------------------ content offsets per nav mode
+
 .kp-shell__content {
   min-block-size: 100vh;
+  // Carbon `.cds--content` pads 2rem all round; inline space comes from the grid's margins and
+  // gutters instead, so small screens keep their width.
+  padding-block: $spacing-07 $spacing-10;
+  padding-inline: 0;
+  transition: margin-inline-start $duration-moderate-01 motion(standard, productive);
 
-  @include breakpoint(lg) {
-    margin-inline-start: convert.to-rem(256px);
+  &:focus {
+    // Programmatic focus target of "Skip to main content"; not an interactive control.
+    outline: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
   }
 }
+
+.kp-shell__content--expanded {
+  margin-inline-start: convert.to-rem(256px);
+}
+
+.kp-shell__content--rail,
+.kp-shell__content--rail-overlay {
+  margin-inline-start: convert.to-rem(48px);
+}
+
+.kp-shell__content--hidden,
+.kp-shell__content--drawer {
+  margin-inline-start: 0;
+}
+
+// ------------------------------------------------------------------ header
+
+// Compact header below md: the live indicator shows its icon; its label stays for screen readers.
+.kp-live--compact {
+  padding-inline: $spacing-04;
+
+  .kp-status__text {
+    position: absolute;
+    overflow: hidden;
+    block-size: 1px;
+    inline-size: 1px;
+    margin: -1px;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}
+
+// Carbon `.cds--header__name`: less trailing space on small screens.
+.kp-header--compact .cds--header__name {
+  padding-inline-end: $spacing-03;
+}
+
+// ------------------------------------------------------------------ page
 
 .kp-page__header {
   margin-block-end: $spacing-07;
@@ -34,19 +196,27 @@
 }
 
 .kp-page__heading {
+  flex: 1 1 20rem;
   min-inline-size: 0;
 }
 
 .kp-page__actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: $spacing-03;
 }
 
 .kp-page__title {
-  @include type.type-style('productive-heading-04');
+  @include type.type-style('productive-heading-03');
 
   color: $text-primary;
+  // Node names and ids can be one long word.
+  overflow-wrap: anywhere;
+
+  @include breakpoint(md) {
+    @include type.type-style('productive-heading-04');
+  }
 }
 
 .kp-page__description {
@@ -55,6 +225,7 @@
   margin-block-start: $spacing-03;
   color: $text-secondary;
   max-inline-size: 40rem;
+  overflow-wrap: anywhere;
 }
 
 .kp-page__section + .kp-page__section {
@@ -68,6 +239,32 @@
   color: $text-primary;
 }
 
+// ------------------------------------------------------------------ placeholder pages
+
+.kp-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-07;
+  max-inline-size: 48rem;
+}
+
+.kp-placeholder__status {
+  @include type.type-style('body-01');
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  padding: $spacing-05;
+  background-color: $layer-01;
+  color: $text-secondary;
+}
+
+// Carbon `.cds--tag`: aligned with the text, no outer margin.
+.kp-placeholder .kp-placeholder__tag {
+  margin: 0;
+}
+
 .kp-placeholder__list {
   @include type.type-style('body-01');
 
@@ -78,6 +275,10 @@
   > li + li {
     margin-block-start: $spacing-02;
   }
+}
+
+.kp-placeholder__links > li + li {
+  margin-block-start: $spacing-03;
 }
 
 // Ids, YAML, flags and metric names: Plex Mono.

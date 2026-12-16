@@ -112,8 +112,10 @@ agent:
       enabled: true
       bytes: 65536
   logTemplates:
-    # Default off until the agent's log mining ships (Phase 2 slice 2); true mounts /var/log/pods.
+    # Opt-in: true starts log-template mining and mounts each path read-only. Only masked
+    # templates and counts leave the node (docs/specs/agent-protocol.md, "Log templates").
     enabled: false
+    # Host paths; each is mounted read-only and read under the agent's host root.
     paths:
       - /var/log/pods
     maxTemplatesPerContainer: 500
@@ -121,7 +123,12 @@ agent:
     similarityThreshold: 0.5
     # Drain parse-tree depth
     depth: 4
+    # A class left out is not masked.
     redact: [ips, hostnames, uuids, numbers, emails, tokens]
+    # Per-node cap; lines over it are dropped and counted.
+    maxLinesPerSecond: 1000
+    # Container log files tailed at once.
+    maxOpenFiles: 256
   otelcol:
     # The data channel: true adds the otelcol sidecar to the agent pod (scrapes the agent, reads
     # kubelet stats, remote-writes with an on-disk write-ahead log) and grants nodes/stats.
@@ -187,9 +194,12 @@ core:
   replicas: 1
   # true keeps API watching alive during CNI failure (ADR-0004).
   hostNetwork: false
+  # cpu is the request; cpuLimit lets detector refits (statsmodels) and garbage collection burst.
+  # At a 250m limit a refit plus a gen-2 GC froze core for 39 s on kind and the kubelet restarted it.
   resources:
     cpu: 500m
     memory: 1Gi
+    cpuLimit: "2"
   storage:
     # sqlite | postgres
     type: sqlite

@@ -65,7 +65,7 @@ type Agent struct {
 	FactsReadKubeletConfig bool
 	// FactsReadStaticPods enables the static pod manifests (agent.facts.readStaticPods).
 	FactsReadStaticPods bool
-	// StateDir is the agent's read-write state directory (upgrade-window state, later Drain).
+	// StateDir is the agent's read-write state directory (upgrade-window state and the Drain trees).
 	StateDir string
 	// CanaryEnabled turns on canary discovery, PUT /peers and the probes (canary.enabled).
 	CanaryEnabled bool
@@ -83,6 +83,8 @@ type Agent struct {
 	PeersTokenFile string
 	// Probes are the host-network probe settings (agent.probes.crossNode).
 	Probes Probes
+	// LogTemplates is the log-template mining configuration (agent.logTemplates).
+	LogTemplates LogTemplates
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
 }
@@ -124,6 +126,8 @@ func LoadAgent(src Source) (Agent, error) {
 	l.stringVar(&hostIP, "host-ip", "HOST_IP", "",
 		"this node's IP, from the downward API (status.hostIP); PUT /peers is sent from it unless a token is set")
 	l.probeVars(&a.Probes)
+	var ltRaw logTemplateRaw
+	l.logTemplateVars(&a.LogTemplates, &ltRaw)
 	l.stringVar(&level, "log-level", "KUBEPULSE_LOG_LEVEL", "info", "debug, info, warn or error")
 	if err := l.parse(src.Args); err != nil {
 		return Agent{}, err
@@ -139,7 +143,8 @@ func LoadAgent(src Source) (Agent, error) {
 			a.HostIP = addr.Unmap()
 		}
 	}
-	if err := errors.Join(levelErr, hostErr, a.Validate()); err != nil {
+	ltErr := a.LogTemplates.finish(ltRaw)
+	if err := errors.Join(levelErr, hostErr, ltErr, a.Validate()); err != nil {
 		return Agent{}, err
 	}
 	return a, nil
@@ -198,6 +203,7 @@ func (a Agent) Validate() error {
 		errs = append(errs, fmt.Errorf("peers token file %q must be a clean absolute path", a.PeersTokenFile))
 	}
 	errs = append(errs, a.Probes.validate()...)
+	errs = append(errs, a.LogTemplates.validate())
 	return errors.Join(errs...)
 }
 
@@ -246,6 +252,14 @@ func (a Agent) LogValue() slog.Value {
 		slog.Bool("probeCrossNodeEnabled", a.Probes.CrossNodeEnabled),
 		slog.Int("probeIntervalSeconds", a.Probes.IntervalSeconds),
 		slog.Int("probeTimeoutMs", a.Probes.TimeoutMs),
+		slog.Bool("logTemplatesEnabled", a.LogTemplates.Enabled),
+		slog.Any("logTemplatesPaths", a.LogTemplates.Paths),
+		slog.Int("logTemplatesMaxPerContainer", a.LogTemplates.MaxTemplatesPerContainer),
+		slog.Float64("logTemplatesSimilarityThreshold", a.LogTemplates.SimilarityThreshold),
+		slog.Int("logTemplatesDepth", a.LogTemplates.Depth),
+		slog.Any("logTemplatesRedact", a.LogTemplates.Redact),
+		slog.Int("logTemplatesMaxLinesPerSecond", a.LogTemplates.MaxLinesPerSecond),
+		slog.Int("logTemplatesMaxOpenFiles", a.LogTemplates.MaxOpenFiles),
 		slog.String("logLevel", a.LogLevel.String()),
 	)
 }

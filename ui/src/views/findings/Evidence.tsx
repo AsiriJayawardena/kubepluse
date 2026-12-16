@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import { KeyValueList } from '../../components/data/KeyValueList';
+import { Breakable, EmptyValue, Mono } from '../../components/data/text';
+import { isBlank } from '../../lib/blank';
 import { nodeHref } from '../../lib/links';
 
 type Dict = Record<string, unknown>;
@@ -25,11 +27,11 @@ function humanize(key: string): string {
 const CODE_KEYS = new Set(['selector', 'field', 'image', 'api_version', 'apiVersion', 'flag', 'label', 'taint', 'key']);
 
 function Value({ name, value, linkNodes }: { name: string; value: unknown; linkNodes: boolean }): ReactNode {
-  if (value === null || value === undefined) return <span className="kp-muted">None</span>;
-  if (typeof value === 'string') return CODE_KEYS.has(name) ? <code className="kp-code">{value}</code> : value;
+  if (isBlank(value)) return <EmptyValue label="None recorded" />;
+  if (typeof value === 'string') return CODE_KEYS.has(name) ? <Mono>{value}</Mono> : <Breakable text={value} />;
   if (typeof value === 'number' || typeof value === 'boolean') return <span className="kp-num">{String(value)}</span>;
   if (isStringList(value)) {
-    if (value.length === 0) return <span className="kp-muted">None (empty)</span>;
+    if (value.length === 0) return <EmptyValue label="Empty list" />;
     return (
       <ul className="kp-code-list">
         {value.map((item) => (
@@ -47,7 +49,7 @@ function Value({ name, value, linkNodes }: { name: string; value: unknown; linkN
     );
   }
   if (Array.isArray(value)) {
-    if (value.length === 0) return <span className="kp-muted">None (empty)</span>;
+    if (value.length === 0) return <EmptyValue label="Empty list" />;
     return <pre className="kp-json">{JSON.stringify(value, null, 2)}</pre>;
   }
   if (isDict(value)) {

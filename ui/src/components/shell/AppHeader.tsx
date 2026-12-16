@@ -1,42 +1,51 @@
 import { Header, HeaderGlobalBar, HeaderMenuButton, HeaderName, SkipToContent } from '@carbon/react';
 import { Link as RouterLink } from 'react-router';
 
-import { AppSideNav } from './AppSideNav';
 import { AuthMenu } from './AuthMenu';
 import { LiveIndicator } from './LiveIndicator';
 import { ThemeMenu } from './ThemeMenu';
 
+/** The header menu button's id: focus returns to it when the drawer closes. */
+export const MENU_BUTTON_ID = 'kp-menu-button';
+
 export interface AppHeaderProps {
-  sideNavExpanded: boolean;
-  onToggleSideNav: () => void;
-  onCloseSideNav: () => void;
+  /** Below md the side nav is hidden and this button opens it as a drawer. */
+  showMenuButton: boolean;
+  menuOpen: boolean;
+  onToggleMenu: () => void;
+  /** Small screens: the live indicator shows its icon only (its label stays for screen readers). */
+  compact: boolean;
 }
 
 /**
  * Carbon UI shell header. HeaderName defaults its prefix to "IBM"; KubePulse is not an IBM
  * product, so prefix="" (docs/specs/ui-design.md, "Identity").
  * Global actions: LiveIndicator, ThemeMenu and AuthMenu (sign in or out with a dashboard token); the
- * notification bell lands with the notification surfaces.
+ * notification bell lands with the notification surfaces. All three stay reachable at 360 px.
  */
-export function AppHeader({ sideNavExpanded, onToggleSideNav, onCloseSideNav }: AppHeaderProps) {
+export function AppHeader({ showMenuButton, menuOpen, onToggleMenu, compact }: AppHeaderProps) {
   return (
-    <Header aria-label="KubePulse">
+    <Header aria-label="KubePulse" className={compact ? 'kp-header kp-header--compact' : 'kp-header'}>
       <SkipToContent href="#main-content" />
-      <HeaderMenuButton
-        aria-label={sideNavExpanded ? 'Close navigation' : 'Open navigation'}
-        isActive={sideNavExpanded}
-        aria-expanded={sideNavExpanded}
-        onClick={onToggleSideNav}
-      />
+      {showMenuButton ? (
+        <HeaderMenuButton
+          id={MENU_BUTTON_ID}
+          aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}
+          isActive={menuOpen}
+          aria-expanded={menuOpen}
+          aria-controls="kp-side-nav"
+          isCollapsible
+          onClick={onToggleMenu}
+        />
+      ) : null}
       <HeaderName as={RouterLink} to="/" prefix="">
         KubePulse
       </HeaderName>
       <HeaderGlobalBar>
-        <LiveIndicator />
+        <LiveIndicator compact={compact} />
         <ThemeMenu />
         <AuthMenu />
       </HeaderGlobalBar>
-      <AppSideNav expanded={sideNavExpanded} onNavigate={onCloseSideNav} />
     </Header>
   );
 }

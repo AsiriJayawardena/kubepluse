@@ -1,15 +1,34 @@
 /**
- * jsdom has no matchMedia. This stub answers prefers-color-scheme from a controllable system
- * preference (dark by default) and reports false for every other query (breakpoints, reduced motion).
+ * jsdom has no matchMedia. This stub answers:
+ *
+ * - prefers-color-scheme from a controllable system preference (dark by default);
+ * - min-width and max-width queries (px or rem, 16 px per rem) against a controllable viewport
+ *   width, 1280 px by default (Carbon lg: the layout the app is designed for), so tests can switch
+ *   to md or sm with setViewportWidth();
+ * - false for everything else (reduced motion, hover).
  */
 type Listener = (event: MediaQueryListEvent) => void;
 
+const DEFAULT_WIDTH = 1280;
 let systemDark = true;
+let viewportWidth = DEFAULT_WIDTH;
 const listeners = new Map<string, Set<Listener>>();
+
+function px(value: string, unit: string): number {
+  const n = Number(value);
+  return unit === 'rem' || unit === 'em' ? n * 16 : n;
+}
 
 function evaluate(query: string): boolean {
   if (query.includes('prefers-color-scheme: dark')) return systemDark;
   if (query.includes('prefers-color-scheme: light')) return !systemDark;
+  const min = /min-width:\s*([\d.]+)(px|rem|em)/.exec(query);
+  const max = /max-width:\s*([\d.]+)(px|rem|em)/.exec(query);
+  if (min || max) {
+    const okMin = !min || viewportWidth >= px(min[1] ?? '0', min[2] ?? 'px');
+    const okMax = !max || viewportWidth <= px(max[1] ?? '0', max[2] ?? 'px');
+    return okMin && okMax;
+  }
   return false;
 }
 
@@ -41,16 +60,30 @@ export function installMatchMedia(): void {
   };
 }
 
+function notify(filter: (query: string) => boolean): void {
+  for (const [query, set] of listeners) {
+    if (!filter(query)) continue;
+    for (const listener of [...set]) listener({ matches: evaluate(query), media: query } as MediaQueryListEvent);
+  }
+}
+
 /** Changes the system colour scheme and notifies prefers-color-scheme listeners. Wrap in act(). */
 export function setSystemPrefersDark(dark: boolean): void {
   systemDark = dark;
-  for (const [query, set] of listeners) {
-    if (!query.includes('prefers-color-scheme')) continue;
-    for (const listener of set) listener({ matches: evaluate(query), media: query } as MediaQueryListEvent);
-  }
+  notify((query) => query.includes('prefers-color-scheme'));
+}
+
+/**
+ * Sets the viewport width for min-width/max-width queries and notifies their listeners. Call it
+ * before rendering, or wrap it in act() to resize a rendered app. 360 is Carbon sm, 800 md, 1280 lg.
+ */
+export function setViewportWidth(width: number): void {
+  viewportWidth = width;
+  notify((query) => /(min|max)-width/.test(query));
 }
 
 export function resetMatchMedia(): void {
   systemDark = true;
+  viewportWidth = DEFAULT_WIDTH;
   listeners.clear();
 }

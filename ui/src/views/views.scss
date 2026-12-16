@@ -19,7 +19,18 @@
   flex-direction: column;
   gap: $spacing-03;
   block-size: 100%;
-  min-block-size: 12rem;
+  min-block-size: 10rem;
+}
+
+.kp-overview__group {
+  margin-block-start: $spacing-03;
+}
+
+.kp-tile__note {
+  @include type.type-style('label-01');
+
+  margin-block-start: $spacing-02;
+  color: $text-secondary;
 }
 
 .kp-tile__label {
@@ -33,6 +44,11 @@
 
   font-weight: 300;
   color: $text-primary;
+}
+
+// "Not available yet" and "Not reported yet" are words, not a number: a smaller size.
+.kp-tile__value .kp-not-reported {
+  @include type.type-style('productive-heading-03');
 }
 
 .kp-tile__meta {
@@ -58,18 +74,78 @@
   margin-block-start: $spacing-03;
 }
 
-// Readiness.
+// In a wide tile, severities sit on one wrapping line; zero counts are quieter.
+.kp-severity-list--inline {
+  flex-flow: row wrap;
+  column-gap: $spacing-05;
+}
+
+.kp-severity-list__zero .kp-status__text {
+  color: $text-secondary;
+}
+
+// Readiness: the select and the button wrap onto two lines on small screens.
 .kp-run-form {
-  display: grid;
-  grid-template-columns: minmax(12rem, 20rem) auto;
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: $spacing-05;
   margin-block-end: $spacing-05;
+
+  > .cds--form-item,
+  > .cds--select {
+    flex: 1 1 12rem;
+    max-inline-size: 20rem;
+  }
 }
 
 // Lines the button up with the select under its label.
 .kp-run-form__submit {
   margin-block-start: $spacing-06;
+}
+
+// A finding's name in tables: the KB entry's title, its id below in small mono.
+.kp-finding-name {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+  min-inline-size: 12rem;
+}
+
+.kp-finding-name__id {
+  @include type.type-style('code-01');
+
+  color: $text-secondary;
+}
+
+.kp-finding-affects {
+  color: $text-primary;
+  white-space: nowrap;
+}
+
+.kp-findings__group-toggle {
+  margin-block-end: $spacing-04;
+}
+
+.kp-group-objects {
+  @include type.type-style('body-compact-01');
+
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  padding-block: $spacing-02;
+}
+
+.kp-group-objects__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02 $spacing-05;
+}
+
+.kp-what-to-do {
+  padding: $spacing-05;
+  background-color: var(--kp-accent-subtle);
 }
 
 .kp-kubectl {
@@ -93,12 +169,35 @@
   color: $text-primary;
 }
 
+.kp-kb__review {
+  margin-block: (-$spacing-03) $spacing-05;
+}
+
+// Carbon `.cds--tag`: no outer margin beside the title.
+.kp-kb__review .kp-kb__review-tag {
+  margin: 0;
+}
+
+.kp-kb__notes-disclosure {
+  margin-block-start: $spacing-06;
+}
+
+.kp-kb__notes-intro {
+  @include type.type-style('label-01');
+
+  max-inline-size: 48rem;
+  color: $text-secondary;
+}
+
 .kp-kb__notes {
   @include type.type-style('body-compact-01');
 
-  margin-block-start: $spacing-05;
-  color: $text-secondary;
+  margin-block-start: $spacing-03;
+  padding: $spacing-04 $spacing-05;
   max-inline-size: 48rem;
+  background-color: $layer-01;
+  color: $text-secondary;
+  overflow-wrap: anywhere;
 }
 
 .kp-sources > li + li {
@@ -126,19 +225,7 @@
   color: $text-primary;
 }
 
-// Timeline: items separated by spacing, not divider lines.
-.kp-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: $spacing-05 $spacing-07;
-  margin-block-end: $spacing-06;
-
-  .cds--select {
-    min-inline-size: 12rem;
-  }
-}
-
+// Timeline: items separated by spacing, not divider lines. (Filters: components/data/data.scss.)
 .kp-timeline__day + .kp-timeline__day {
   margin-block-start: $spacing-07;
 }

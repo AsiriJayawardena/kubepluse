@@ -19,11 +19,13 @@ describe('AppHeader', () => {
   it('lists the side-nav entries in the order the spec gives', async () => {
     renderRoute('/');
     const nav = await screen.findByRole('navigation', { name: 'Side navigation' });
+    // The label only: "Soon" tags and counts sit beside it, outside the link's name.
     const labels = within(nav)
       .getAllByRole('link')
-      .map((link) => link.textContent);
+      .map((link) => link.querySelector('.kp-nav__label')?.textContent);
 
     expect(labels).toEqual(NAV_ITEMS.map((item) => item.label));
+    for (const item of NAV_ITEMS) expect(within(nav).getByRole('link', { name: item.label })).toHaveAttribute('href', item.to);
   });
 
   it('marks the side-nav entry for the current section, detail routes included', async () => {

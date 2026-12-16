@@ -138,11 +138,13 @@
           "additionalProperties": false,
           "properties": {
             "enabled": {"type": "boolean"},
-            "paths": {"type": "array", "items": {"$ref": "#/definitions/absolutePath"}},
+            "paths": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^/var/log(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$"}, "description": "Host paths under /var/log, mounted read-only."},
             "maxTemplatesPerContainer": {"type": "integer", "minimum": 1},
             "similarityThreshold": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Drain sim_th."},
             "depth": {"type": "integer", "minimum": 3, "maximum": 16, "description": "Drain parse-tree depth."},
-            "redact": {"type": "array", "uniqueItems": true, "items": {"enum": ["ips", "hostnames", "uuids", "numbers", "emails", "tokens"]}}
+            "redact": {"type": "array", "uniqueItems": true, "items": {"enum": ["ips", "hostnames", "uuids", "numbers", "emails", "tokens"]}},
+            "maxLinesPerSecond": {"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Per-node cap on mined lines per second."},
+            "maxOpenFiles": {"type": "integer", "minimum": 1, "maximum": 4096, "description": "Container log files tailed at once."}
           }
         },
         "otelcol": {

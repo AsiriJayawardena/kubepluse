@@ -17,6 +17,7 @@ description: How to build KubePulse's dashboard - React + TypeScript + Vite on I
 - TanStack Query for data, React Router for routes.
 - **API types:** `pnpm gen:api` runs `openapi-typescript` on `/api/openapi.json` and writes `src/api/schema.d.ts`, with a thin fetch client around it. Never hand-write API types.
 - **Development:** `pnpm dev` proxies `/api` to `localhost:8080`, which is core port-forwarded from kind. **Production:** core serves `dist/` at `/`.
+- **Mock mode:** `pnpm dev:mock` (Vite mode `mock`) answers `/api/` from `src/mock/demoData.ts` (a three-node kind cluster assessed for 1.34, over the test fixtures' routes) instead of a core, behaving like auth mode `none`; the SSE stream sends keep-alives only. Use it for layout work and screenshots without a cluster or token. `scripts/mockApiPlugin.ts` loads the data through the dev server only (`apply: 'serve'`); ESLint blocks imports of `src/mock/` and `src/test/` from app code, and `check-dist.mjs` fails the build if the mock's sentinel or fixture data reaches `dist/`.
 
 ## Source layout
 
@@ -26,15 +27,27 @@ ui/src/
   components/
     feedback/       Notice, Toast, ToastRegion, Banner, NotificationPanel, notify() store
     status/         SeverityLabel, StateLabel (icon shape + text + colour)
-    data/           KpTable (sortable Carbon table), KeyValueList, Section, Timestamp, DataNotices (error, stale, offline), skeletons and empty states
+    data/           KpTable (sortable Carbon table; cards below md, expandable rows), KeyValueList, Section, Timestamp, DataNotices (error, stale, offline), skeletons and empty states, text.tsx (EmptyValue "—", Mono and Breakable for ids that wrap at separators, ClampedText, Disclosure), ResponsiveFilters, StatList
     charts/         CohortChart, RiskChart, SeriesChart (Carbon Charts with the palette applied)
-    shell/          AppHeader (HeaderName prefix=""), AppSideNav, ThemeMenu, LiveIndicator, PageHeader
+    shell/          AppShell (nav modes, focus trap), AppHeader (HeaderName prefix=""), AppSideNav, nav.ts (groups, NavMode), ThemeMenu, LiveIndicator, PageHeader, PlaceholderPage
   views/            one folder per route; untyped API fields (node facts and report, coverage) are read by small narrowing readers next to the view
   api/              schema.d.ts (generated), types.ts (aliases only), client.ts, queryKeys.ts, access.ts, hooks/
   sse/              stream client and parser, event → query invalidation, LiveStreamProvider; event → notification rules later
-  lib/              formatting, object keys, links, useNow
-  test/             fetch mock with typed fixtures, fake live stream, renderRoute()
+  lib/              formatting, object keys, links, useNow, breakpoints.ts (Carbon breakpoints from @carbon/layout, useBreakpoint), blank.ts
+  mock/             dev-only demo data and mock API for `pnpm dev:mock` (never imported by app code)
+  test/             fetch mock with typed fixtures (routes.ts holds the Vitest-free route matching the mock shares), fake live stream, renderRoute(), matchMedia stub with setViewportWidth()
 ```
+
+## Shell and responsive rules
+
+Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting data"). In short:
+
+- The side nav is expanded at `lg` (collapsible to a rail, remembered in `localStorage`), a rail with tooltips at `md` (opens over the content), and a hamburger drawer below `md`. Overlay modes trap focus, close on Escape, scrim click or navigation, and return focus. Entries are grouped (Monitor, Upgrade, Investigate, System); unbuilt pages are muted with a "Soon" tag; counts are badges described to screen readers.
+- Read the breakpoint with `useBreakpoint()` (never hard-code pixel widths); in Sass use Carbon's `breakpoint()` mixin.
+- Tables that matter on a phone pass `cardsBelowMd` to `KpTable`; toolbars collapse into a Filters disclosure below `md` on their own. Page-level filter rows use `ResponsiveFilters`.
+- Empty values use `EmptyValue` ("—"); unknown values stay "Not reported yet". Ids and paths use `Mono`. Raw data (conditions, notes) goes behind a `Disclosure`, after human text.
+- No Carbon `Toggle` for options: its on state is green. Use a `Checkbox`.
+- Tests: `setViewportWidth(360)` (from `src/test/matchMedia.ts`) before `renderRoute()` to test small-screen layouts; the default width is 1280 (`lg`).
 
 ## Theme implementation
 

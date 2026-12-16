@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router';
 import { useNodes } from '../../api/hooks';
 import { useDetections, type DetectionFilters } from '../../api/hooks/detections';
 import { DataNotices } from '../../components/data/DataNotices';
+import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { EmptyState, TableLoading } from '../../components/data/states';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { INVESTIGATE_RISK, PAUSE_RISK, RISK_FLOOR } from '../../lib/risk';
@@ -64,7 +65,10 @@ export function DetectionsView() {
           title="Detections"
           description="Unusual behaviour the detectors found by comparing each node with its own history, newest first. Updates live."
         />
-        <div className="kp-filters" role="group" aria-label="Detection filters">
+        <ResponsiveFilters
+          label="Detection filters"
+          active={[minRisk !== String(RISK_FLOOR), detector !== '', entity !== '', hours !== 24].filter(Boolean).length}
+        >
           <Select id="kp-det-risk" labelText="Risk" size="sm" value={minRisk} onChange={(e) => setMinRisk(e.target.value)}>
             {RISKS.map((r) => (
               <SelectItem key={r.value} value={r.value} text={r.label} />
@@ -86,7 +90,7 @@ export function DetectionsView() {
               <SelectItem key={w.hours} value={String(w.hours)} text={w.label} />
             ))}
           </Select>
-        </div>
+        </ResponsiveFilters>
         <DataNotices query={query} what="detections" />
         {query.isPending ? (
           <TableLoading what="detections" columns={['Time', 'Entity', 'Detector', 'Risk', 'Explanation', 'Signals']} rows={4} />

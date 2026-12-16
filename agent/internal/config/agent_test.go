@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,11 @@ func TestLoadAgent(t *testing.T) {
 		CanaryPort:     DefaultCanaryPort,
 		CanarySelector: DefaultCanarySelector,
 		Probes:         Probes{CrossNodeEnabled: true, IntervalSeconds: 15, TimeoutMs: 2000},
+		LogTemplates: LogTemplates{
+			Paths: []string{"/var/log/pods"}, MaxTemplatesPerContainer: 500, SimilarityThreshold: 0.5, Depth: 4,
+			Redact:            []string{"ips", "hostnames", "uuids", "numbers", "emails", "tokens"},
+			MaxLinesPerSecond: 1000, MaxOpenFiles: 256,
+		},
 	}
 	with := func(f func(*Agent)) Agent {
 		a := defaults
@@ -83,8 +89,39 @@ func TestLoadAgent(t *testing.T) {
 				StateDir: "/var/lib/kp", CanaryPort: 9090, CanarySelector: "app=canary,tier in (a,b)",
 				PeersTokenFile: "/etc/kubepulse/peers/token",
 				Probes:         Probes{IntervalSeconds: 30, TimeoutMs: 500},
+				LogTemplates:   defaults.LogTemplates,
 			},
 		},
+		{
+			name: "log templates from the environment",
+			env: map[string]string{
+				"NODE_NAME":                                    "worker-1",
+				"KUBEPULSE_LOGTPL_ENABLED":                     "true",
+				"KUBEPULSE_LOGTPL_PATHS":                       "/var/log/pods, /var/log/extra",
+				"KUBEPULSE_LOGTPL_MAX_TEMPLATES_PER_CONTAINER": "50",
+				"KUBEPULSE_LOGTPL_SIMILARITY_THRESHOLD":        "0.7",
+				"KUBEPULSE_LOGTPL_DEPTH":                       "5",
+				"KUBEPULSE_LOGTPL_REDACT":                      "ips,tokens",
+				"KUBEPULSE_LOGTPL_MAX_LINES_PER_SECOND":        "200",
+				"KUBEPULSE_LOGTPL_MAX_OPEN_FILES":              "64",
+			},
+			want: with(func(a *Agent) {
+				a.LogTemplates = LogTemplates{
+					Enabled: true, Paths: []string{"/var/log/pods", "/var/log/extra"}, MaxTemplatesPerContainer: 50,
+					SimilarityThreshold: 0.7, Depth: 5, Redact: []string{"ips", "tokens"}, MaxLinesPerSecond: 200, MaxOpenFiles: 64,
+				}
+			}),
+		},
+		{name: "log template path outside /var/log", env: node, args: []string{"--logtpl-enabled", "--logtpl-paths=/etc"}, wantErr: []string{"under /var/log/"}},
+		{name: "log template path unclean", env: node, args: []string{"--logtpl-enabled", "--logtpl-paths=/var/log/../etc"}, wantErr: []string{"clean absolute path"}},
+		{name: "log template threshold zero", env: node, args: []string{"--logtpl-enabled", "--logtpl-similarity-threshold=0"}, wantErr: []string{"above 0"}},
+		{name: "log template threshold not a number", env: node, args: []string{"--logtpl-similarity-threshold=high"}, wantErr: []string{"is not a number"}},
+		{name: "log template depth", env: node, args: []string{"--logtpl-enabled", "--logtpl-depth=2"}, wantErr: []string{"depth 2 is outside 3-16"}},
+		{name: "log template redact class", env: node, args: []string{"--logtpl-enabled", "--logtpl-redact=ips,passwords"}, wantErr: []string{`"passwords"`}},
+		{name: "log template caps", env: node, args: []string{"--logtpl-enabled", "--logtpl-max-lines-per-second=0", "--logtpl-max-open-files=5000"},
+			wantErr: []string{"line cap 0/s", "open-file cap 5000"}},
+		{name: "log template settings are not checked while off", env: node, args: []string{"--logtpl-depth=1"},
+			want: with(func(a *Agent) { a.LogTemplates.Depth = 1 })},
 		{
 			name: "probe bounds equal the chart schema's",
 			env:  node,
@@ -209,7 +246,7 @@ func TestLoadAgent(t *testing.T) {
 			if !tc.noHostIP {
 				got.HostIP = netip.Addr{} // injected above; the cases that care set noHostIP
 			}
-			if got != tc.want {
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("LoadAgent:\n got %+v\nwant %+v", got, tc.want)
 			}
 		})

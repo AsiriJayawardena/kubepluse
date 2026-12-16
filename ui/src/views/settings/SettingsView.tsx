@@ -14,6 +14,7 @@ export function SettingsView() {
         'Audit log link',
         'Theme',
       ]}
+      meanwhile={[{ label: 'Audit log: every LLM call and recorded action', to: '/audit' }]}
     />
   );
 }

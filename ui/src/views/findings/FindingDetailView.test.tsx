@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { never } from '../../test/api';
-import { criticalFinding, findingDetailFixture } from '../../test/fixtures';
+import { criticalFinding, findingDetailFixture, kbEntry } from '../../test/fixtures';
 import { renderRoute } from '../../test/render';
 
 const PATH = `/findings/${criticalFinding.id}`;
@@ -50,6 +50,38 @@ describe('FindingDetailView', () => {
     expect(within(kb).getByText('The node-role.kubernetes.io/master label is removed.')).toBeInTheDocument();
     expect(within(kb).getByText('Draft: not yet verified by the author')).toBeInTheDocument();
     expect(within(kb).getByText('selector_depends_on_label')).toBeInTheDocument();
+  });
+
+  it("keeps the curator's notes collapsed at the end, labelled for KB reviewers", async () => {
+    const notes = 'Blog only: the 1.34 release blog; the author should check it in the 1.36 sweep.';
+    const { user } = renderRoute(PATH, {
+      api: { 'GET /api/v1/findings/:id': { body: { ...findingDetailFixture, kb_entry: { ...kbEntry, notes } } } },
+    });
+    const kb = await screen.findByRole('region', { name: 'Knowledge base entry' });
+    expect(within(kb).queryByText(notes)).toBeNull();
+
+    const toggle = within(kb).getByRole('button', { name: 'Curator notes (for KB reviewers)' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+
+    expect(within(kb).getByText(notes)).toBeInTheDocument();
+    expect(within(kb).getByText(/Research notes the KB curator wrote for whoever reviews this entry/)).toBeInTheDocument();
+    expect(within(kb).getByRole('button', { name: 'Hide curator notes' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('leads with what to do, before the summary and the evidence', async () => {
+    renderRoute(PATH);
+    const todo = await screen.findByRole('region', { name: 'What to do' });
+    const summary = screen.getByRole('region', { name: 'Summary' });
+    expect(todo.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows an em dash, never "None", for a finding without a field', async () => {
+    renderRoute(PATH, { api: { 'GET /api/v1/findings/:id': { body: { ...findingDetailFixture, field: null } } } });
+    const summary = await screen.findByRole('region', { name: 'Summary' });
+    expect(within(summary).getByText('—')).toBeInTheDocument();
+    expect(within(summary).getByText('No field')).toHaveClass('kp-visually-hidden');
+    expect(within(summary).queryByText('None')).toBeNull();
   });
 
   it('shows the history', async () => {

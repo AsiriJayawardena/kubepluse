@@ -7,6 +7,8 @@ import { describeError } from '../../api/client';
 import { LIVE_TIMELINE_TYPES, useChange, useChanges, useTimeline, type ActorFilter } from '../../api/hooks';
 import type { Change, TimelineItem, TimelineType } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
+import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
+import { Mono } from '../../components/data/text';
 import { EmptyState, Loading } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
@@ -67,7 +69,7 @@ function ChangeRow({ item, change, now }: { item: TimelineItem; change: Change |
         {item.object ? (
           <>
             {' '}
-            · <code className="kp-code">{objectKeyLabel(item.object)}</code>
+            · <Mono>{objectKeyLabel(item.object)}</Mono>
           </>
         ) : null}
       </p>
@@ -136,7 +138,7 @@ function RemediationRow({ item, now }: { item: TimelineItem; now: number }) {
         {item.object ? (
           <>
             {' '}
-            · finding on <code className="kp-code">{objectKeyLabel(item.object)}</code>
+            · finding on <Mono>{objectKeyLabel(item.object)}</Mono>
           </>
         ) : null}
       </p>
@@ -219,7 +221,10 @@ export function TimelineView() {
           description="Configuration changes, findings and suggestions, newest first. Changes come from the change journal as they happen; updates live."
         />
 
-        <div className="kp-filters" role="group" aria-label="Timeline filters">
+        <ResponsiveFilters
+          label="Timeline filters"
+          active={[types.length !== LIVE_TIMELINE_TYPES.length, actor !== 'user,unknown', windowHours !== 24].filter(Boolean).length}
+        >
           <CheckboxGroup legendText="Show" className="kp-filters__types">
             {LIVE_TIMELINE_TYPES.map((type) => (
               <Checkbox
@@ -254,7 +259,7 @@ export function TimelineView() {
               <SelectItem key={w.hours} value={String(w.hours)} text={w.label} />
             ))}
           </Select>
-        </div>
+        </ResponsiveFilters>
 
         {noTypes ? (
           <EmptyState title="Nothing selected">Choose changes, findings or both.</EmptyState>

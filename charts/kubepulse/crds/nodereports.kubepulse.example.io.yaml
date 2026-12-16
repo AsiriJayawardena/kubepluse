@@ -115,6 +115,37 @@ spec:
                     errorRate5m:
                       type: number
                       minimum: 0
+                      maximum: 1
+                    templates:
+                      description: Templates created in the last 5 minutes, newest first. Masked text only; raw log lines never appear. The agent never sends more than 50, and the bound here makes the API server reject a longer list rather than prune it.
+                      type: array
+                      maxItems: 50
+                      items:
+                        type: object
+                        required: [id, namespace, container, level, text, firstSeen, count]
+                        properties:
+                          id:
+                            type: string
+                            maxLength: 64
+                          namespace:
+                            type: string
+                            maxLength: 63
+                          container:
+                            type: string
+                            maxLength: 63
+                          level:
+                            type: string
+                            enum: [error, warn, info, unknown]
+                          text:
+                            type: string
+                            maxLength: 512
+                          firstSeen:
+                            type: string
+                            format: date-time
+                          count:
+                            type: integer
+                            format: int64
+                            minimum: 0
                 dataChannel:
                   type: object
                   properties:

@@ -27,6 +27,15 @@ const carbonDeepImports = {
   message: 'Import Carbon components from "@carbon/react", not from its es/ or lib/ internals.',
 };
 
+/**
+ * App code never imports the test helpers or the dev-only mock API (src/test/, src/mock/), so
+ * neither can reach the production bundle. scripts/check-dist.mjs checks dist/ as well.
+ */
+const testAndMockImports = {
+  group: ['**/test/*', '**/mock/*'],
+  message: 'App code must not import src/test/ or src/mock/ (dev and test only; never in the production bundle).',
+};
+
 export default defineConfig([
   globalIgnores([
     'dist/',
@@ -58,7 +67,7 @@ export default defineConfig([
                 'Use the wrappers in src/components/feedback/ (Notice, Toast, Banner, NotificationPanel). They remove borders and outlines per docs/specs/ui-design.md.',
             },
           ],
-          patterns: [carbonDeepImports],
+          patterns: [carbonDeepImports, testAndMockImports],
         },
       ],
     },
@@ -67,11 +76,30 @@ export default defineConfig([
     // The wrappers are the one place that renders Carbon notifications.
     files: ['src/components/feedback/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [carbonDeepImports] }],
+      'no-restricted-imports': ['error', { patterns: [carbonDeepImports, testAndMockImports] }],
     },
   },
   {
-    files: ['*.{js,mjs,ts}', 'scripts/**/*.{js,mjs}'],
+    // Tests, test helpers and the dev mock may use each other.
+    files: ['src/**/*.test.{ts,tsx}', 'src/test/**/*.{ts,tsx}', 'src/mock/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@carbon/react',
+              importNames: CARBON_NOTIFICATION_COMPONENTS,
+              message: 'Use the wrappers in src/components/feedback/.',
+            },
+          ],
+          patterns: [carbonDeepImports],
+        },
+      ],
+    },
+  },
+  {
+    files: ['*.{js,mjs,ts}', 'scripts/**/*.{js,mjs,ts}'],
     languageOptions: {
       globals: globals.node,
     },

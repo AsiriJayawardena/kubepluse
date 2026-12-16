@@ -2,7 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { never, problem } from '../../test/api';
-import { assessmentFixture } from '../../test/fixtures';
+import type { Finding } from '../../api/types';
+import { assessmentDetailFixture, assessmentFixture, criticalFinding, kbEntry, pdbFinding } from '../../test/fixtures';
 import { renderRoute } from '../../test/render';
 
 function findingsTable() {
@@ -38,10 +39,9 @@ describe('ReadinessView', () => {
 
     expect(screen.getByRole('heading', { name: 'Assessment to-1-24' })).toBeInTheDocument();
     const table = await findingsTable();
-    expect(within(table).getByRole('link', { name: 'k8s-1.24-kubeadm-master-label-removed' })).toHaveAttribute(
-      'href',
-      '/findings/f_9c2e1a7b4d3f5a60',
-    );
+    // The KB entry's title links to the finding; its id sits below in Plex Mono.
+    expect(await within(table).findByRole('link', { name: kbEntry.title })).toHaveAttribute('href', '/findings/f_9c2e1a7b4d3f5a60');
+    expect(within(table).getByText('k8s-1.24-kubeadm-master-label-removed')).toHaveClass('kp-code');
     expect(within(table).getByText('Critical')).toBeInTheDocument();
     expect(within(table).getByText('spec.peerSelector')).toBeInTheDocument();
     expect(screen.getByText('Showing 2 of 3 findings.')).toBeInTheDocument();
@@ -57,7 +57,11 @@ describe('ReadinessView', () => {
   it('filters findings by severity, namespace, kind and status', async () => {
     const { user } = renderRoute('/readiness');
     const table = await findingsTable();
-    const kbIds = () => within(table).queryAllByRole('link').map((a) => a.textContent);
+    // Each row's KB id: the mono id under the title (or in the link when the KB has no title).
+    const kbIds = () =>
+      within(table)
+        .queryAllByRole('link')
+        .map((a) => a.closest('.kp-finding-name')?.querySelector('code')?.textContent);
 
     await user.selectOptions(screen.getByLabelText('Severity'), 'critical');
     expect(kbIds()).toEqual(['k8s-1.24-kubeadm-master-label-removed']);
@@ -157,5 +161,90 @@ describe('ReadinessView', () => {
 
     renderRoute('/readiness', { api: { 'GET /api/v1/assessments': problem(500, null, 'boom') } });
     expect(await screen.findByText('Could not load the assessments')).toBeInTheDocument();
+  });
+});
+
+function nodeFinding(name: string): Finding {
+  return {
+    ...criticalFinding,
+    id: `f_containerd_${name}`,
+    kb_id: 'k8s-1.34-containerd-v1-support-ending',
+    severity: 'low',
+    category: 'deprecation_warning',
+    object: { apiVersion: 'v1', kind: 'Node', namespace: null, name },
+    field: 'status.nodeInfo.containerRuntimeVersion',
+    message: `Node ${name} reports container runtime containerd://1.7.18. Kubernetes 1.34 still supports containerd 1.x, but v1.35 is the last release that will.`,
+  };
+}
+
+function withFindings(findings: Finding[], coverage?: unknown) {
+  return {
+    'GET /api/v1/assessments/:id': { body: { ...assessmentDetailFixture, findings, ...(coverage ? { coverage } : {}) } },
+  };
+}
+
+describe('ReadinessView: findings presentation', () => {
+  it('groups findings with the same KB entry and message into one row that expands to each object', async () => {
+    const findings = [pdbFinding, nodeFinding('cp-1'), nodeFinding('worker-1'), nodeFinding('worker-2')];
+    const { user } = renderRoute('/readiness', { api: withFindings(findings) });
+    const table = await findingsTable();
+
+    expect(within(table).getByText('Affects 3 nodes')).toBeInTheDocument();
+    // The group's message names no single node.
+    expect(within(table).getByText(/Node ‹name› reports container runtime/)).toBeInTheDocument();
+    const expand = within(table).getByRole('button', { name: 'Show the 3 nodes' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(expand);
+    const group = within(table).getByRole('list', { name: /Findings in this group/ });
+    expect(within(group).getByRole('link', { name: 'Node worker-1' })).toHaveAttribute('href', '/findings/f_containerd_worker-1');
+
+    await user.click(screen.getByRole('checkbox', { name: /Group similar findings/ }));
+    expect(within(table).queryByText('Affects 3 nodes')).toBeNull();
+    expect(within(table).getAllByText('Node worker-2', { exact: false }).length).toBeGreaterThan(0);
+  });
+
+  it('shows an em dash, not "None", for a finding with no field, even when the field is the text "None"', async () => {
+    renderRoute('/readiness', { api: withFindings([pdbFinding, { ...pdbFinding, id: 'f_literal_none', field: 'None', object: { ...pdbFinding.object, name: 'other' } }]) });
+    const table = await findingsTable();
+
+    await waitFor(() => expect(within(table).getAllByText('—')).toHaveLength(2));
+    expect(within(table).getAllByText('No field')).toHaveLength(2);
+    expect(within(table).queryByText('None')).toBeNull();
+  });
+
+  it('shows two lines of a long message with More, which shows all of it', async () => {
+    const long = `${pdbFinding.message} Blocked nodes and pods: worker-1: shop/pinned-0, worker-2: shop/pinned-1, worker-3: shop/pinned-2.`;
+    const { user } = renderRoute('/readiness', { api: withFindings([{ ...pdbFinding, message: long }]) });
+    const table = await findingsTable();
+
+    const more = within(table).getByRole('button', { name: 'More' });
+    expect(within(table).getByText(long)).toHaveClass('kp-clamp');
+    await user.click(more);
+    expect(within(table).getByText(long)).not.toHaveClass('kp-clamp');
+    expect(within(table).getByRole('button', { name: 'Less' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('describes a not-applicable entry in plain words, with the raw condition behind a disclosure', async () => {
+    const reason =
+      'when_detected: no workload matches DaemonSet name=calico-node container=calico-node image_regex=calico/node:v?\\d+\\.\\d+\\.\\d+';
+    const coverage = { ...(assessmentFixture.coverage as object), not_applicable: [{ kb_id: 'addon-calico-kernel-minimum', reason }] };
+    const { user } = renderRoute('/readiness', { api: withFindings([criticalFinding], coverage) });
+
+    expect(await screen.findByText("Not applicable: Calico isn't detected (no calico-node DaemonSet found).")).toBeInTheDocument();
+    expect(screen.queryByText(reason)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show condition' }));
+    expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  it('shows coverage as counts, with the sentence kept for screen readers', async () => {
+    renderRoute('/readiness');
+    await findingsTable();
+    const sentence = screen.getByText(/16 KB entries apply to this upgrade/);
+    expect(sentence).toHaveClass('kp-visually-hidden');
+    const counts = document.querySelector('.kp-stats__list');
+    expect(counts).toHaveAttribute('aria-hidden', 'true');
+    expect(counts).toHaveTextContent('Applicable16');
+    expect(counts).toHaveTextContent('Fired2');
   });
 });

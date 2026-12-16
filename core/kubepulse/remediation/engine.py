@@ -48,6 +48,7 @@ class EngineConfig:
     max_tokens: int = 1500
     seed: int | None = None
     max_context_tokens: int = 6000
+    release_notes: bool = True  # R items (grounded packs only): remediation.grounding.releaseNotes.enabled
     redaction_enabled: bool = True
     mask: tuple[str, ...] = ("ips", "hostnames", "tokens")
     chain: ChainConfig = field(default_factory=ChainConfig)
@@ -103,6 +104,7 @@ def build(
         max_context_tokens=config.max_context_tokens,
         redactor=redactor,
         prompt_version=config.prompt_version,
+        release_notes=config.release_notes,
     )
     messages = render(load_prompt(config.prompt_version), pack)
     return pack, redactor, messages

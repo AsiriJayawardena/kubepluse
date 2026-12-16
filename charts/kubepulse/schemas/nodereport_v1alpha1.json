@@ -100,12 +100,67 @@
           "additionalProperties": false,
           "properties": {
             "errorRate5m": {
+              "maximum": 1,
               "minimum": 0,
               "type": "number"
             },
             "newTemplates5m": {
               "minimum": 0,
               "type": "integer"
+            },
+            "templates": {
+              "description": "Templates created in the last 5 minutes, newest first. Masked text only; raw log lines never appear. The agent never sends more than 50, and the bound here makes the API server reject a longer list rather than prune it.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "container": {
+                    "maxLength": 63,
+                    "type": "string"
+                  },
+                  "count": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "firstSeen": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "id": {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "level": {
+                    "enum": [
+                      "error",
+                      "warn",
+                      "info",
+                      "unknown"
+                    ],
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "maxLength": 63,
+                    "type": "string"
+                  },
+                  "text": {
+                    "maxLength": 512,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "namespace",
+                  "container",
+                  "level",
+                  "text",
+                  "firstSeen",
+                  "count"
+                ],
+                "type": "object"
+              },
+              "maxItems": 50,
+              "type": "array"
             }
           },
           "type": "object"

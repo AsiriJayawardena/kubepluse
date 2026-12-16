@@ -225,6 +225,7 @@ export function ReadinessView() {
           ) : assessments.data ? (
             <KpTable<Assessment>
               label="Assessments"
+              cardsBelowMd
               rows={items}
               rowKey={(a) => a.id}
               isSelected={(a) => a.id === selectedId}

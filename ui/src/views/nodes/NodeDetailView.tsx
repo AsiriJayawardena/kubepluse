@@ -10,7 +10,9 @@ import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
 import { EmptyState, Loading, NotReported } from '../../components/data/states';
+import { EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
+import { isBlank } from '../../lib/blank';
 import { NodeSeriesChart, type SeriesSpec } from '../../components/charts/SeriesCharts';
 import { useUpgradeMarkers } from '../../components/charts/seriesHooks';
 import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
@@ -28,14 +30,15 @@ import { canaryPeers, readFacts, readReport, readyState, taintLabel, type Condit
 
 const CRUMBS = [{ label: 'Nodes', to: '/nodes' }] as const;
 
+/** A list of ids; an empty list shows `empty` when given (e.g. "No taints"), else an em dash. */
 function List({ items, empty }: { items: readonly string[] | null; empty?: string }) {
   if (items === null) return <NotReported />;
-  if (items.length === 0) return <span className="kp-muted">{empty ?? 'None'}</span>;
+  if (items.length === 0) return empty ? <span className="kp-muted">{empty}</span> : <EmptyValue label="None" />;
   return (
     <ul className="kp-code-list">
       {items.map((item) => (
         <li key={item}>
-          <code className="kp-code">{item}</code>
+          <Mono>{item}</Mono>
         </li>
       ))}
     </ul>
@@ -262,7 +265,7 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
               },
               {
                 label: 'Reasons',
-                value: <List items={report.upgradeWindow.reasons} empty="None (inactive)" />,
+                value: <List items={report.upgradeWindow.reasons} empty="No reasons (inactive)" />,
               },
             ]}
           />
@@ -274,6 +277,7 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
       <Section id="conditions" title="Report conditions">
         <KpTable<ConditionView>
           label="Report conditions"
+          cardsBelowMd
           rows={report?.conditions ?? []}
           rowKey={(c) => c.type}
           columns={[
@@ -291,8 +295,12 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
                   <StateLabel state="unknown" label={c.status} />
                 ),
             },
-            { key: 'reason', header: 'Reason', render: (c) => c.reason ?? <span className="kp-muted">None</span> },
-            { key: 'message', header: 'Message', render: (c) => c.message ?? <span className="kp-muted">None</span> },
+            { key: 'reason', header: 'Reason', render: (c) => (isBlank(c.reason) ? <EmptyValue label="No reason" /> : c.reason) },
+            {
+              key: 'message',
+              header: 'Message',
+              render: (c) => (isBlank(c.message) ? <EmptyValue label="No message" /> : c.message),
+            },
             {
               key: 'since',
               header: 'Last transition',

@@ -16,6 +16,7 @@ Requires Node 22.13 or newer (tested on 24.12) and pnpm 9.10.0 (`corepack enable
 |---|---|
 | Install | `pnpm install --frozen-lockfile` |
 | Dev server on :5173 (proxies `/api/` to `localhost:8080`) | `pnpm dev` |
+| Dev server with the demo API, no core or cluster needed (`src/mock/`, dev only, never built) | `pnpm dev:mock` (add `--port 5180` if 5173 is taken) |
 | Lint (ESLint) | `pnpm lint` |
 | Unit tests (Vitest, React Testing Library) | `pnpm test` |
 | Type check, production build, `dist/` checks | `pnpm build` |
@@ -52,9 +53,11 @@ src/
   views/        one folder per route (views.scss); design/ is the dev-only /__design page
   api/          schema.d.ts (generated), types.ts, client.ts, queryClient.ts, queryKeys.ts, access.ts, hooks/
   sse/          parser.ts, stream.ts (fetch-based, reconnect, Last-Event-ID), invalidation.ts, LiveStreamProvider
-  lib/          format.ts, objects.ts, links.ts, useNow.ts
-  test/         Vitest setup, fetch mock (api.ts), typed fixtures, fake stream, renderRoute(), the ESLint rule test
-scripts/check-dist.mjs   post-build checks on dist/
+  lib/          format.ts, objects.ts, links.ts, useNow.ts, breakpoints.ts (Carbon breakpoints), blank.ts
+  mock/         dev-only demo data and mock API for `pnpm dev:mock`
+  test/         Vitest setup, fetch mock (api.ts, routes.ts), typed fixtures, fake stream, renderRoute(), matchMedia stub, the ESLint rule test
+scripts/check-dist.mjs     post-build checks on dist/ (also: no mock API or fixtures shipped)
+scripts/mockApiPlugin.ts   the Vite plugin behind `pnpm dev:mock`
 ```
 
 Routes: `/`, `/readiness`, `/nodes`, `/nodes/:name`, `/timeline` and `/findings/:id` are built. `/rollouts`, `/rollouts/:id`, `/incidents`, `/incidents/:id`, `/workloads`, `/workloads/:ns/:kind/:name`, `/findings` and `/settings` are placeholders. `/__design` exists in dev builds only.

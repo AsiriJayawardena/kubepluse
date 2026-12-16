@@ -96,6 +96,7 @@ Create directories as work lands, following this map.
 | Chart smoke test on kind (ends with an uninstall; reinstall afterwards) | `bash hack/smoke-chart.sh kind-kubepulse-default` |
 | Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
 | KB | `make kb-validate` (runs `cd core && uv run kubepulse kb validate ../kb`) |
+| Rebuild the bundled release-note index (R items; downloads `CHANGELOG-1.NN.md` from raw.githubusercontent.com) | `cd core && uv run kubepulse relnotes build [--first 1.24] [--last 1.37] [--cache-dir DIR] [--retrieved YYYY-MM-DD]` (offline: `--from-dir DIR`) |
 | Experiments | `make e1`, `make e2`, `make e3`, `make e4`, `make overhead` |
 | Guard hook tests | `make guard-test` |
 

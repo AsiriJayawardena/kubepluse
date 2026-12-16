@@ -24,7 +24,7 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
       header: 'Name',
       sortValue: (n) => n.name,
       render: (n) => (
-        <Link as={RouterLink} to={nodeHref(n.name)}>
+        <Link as={RouterLink} to={nodeHref(n.name)} className="kp-node-name">
           {n.name}
         </Link>
       ),
@@ -78,7 +78,8 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
       render: (n) => {
         const summary = n.detections_24h;
         if (!summary) return <NotReported />;
-        if (summary.count === 0 || summary.max_risk == null) return <span className="kp-muted">None</span>;
+        // A count of zero is data, so it shows as 0 (as Open findings does), not as a word.
+        if (summary.count === 0 || summary.max_risk == null) return <span className="kp-num kp-muted">0</span>;
         return (
           <span className="kp-cell-stack">
             <Link as={RouterLink} to={nodeHref(n.name, 'detections')}>
@@ -131,6 +132,7 @@ export function NodesView() {
             rows={nodes}
             rowKey={(n) => n.name}
             initialSort={{ key: 'name', direction: 'ASC' }}
+            cardsBelowMd
             empty={<EmptyState title="No nodes yet">Core's cluster cache has no Node objects.</EmptyState>}
           />
         ) : null}

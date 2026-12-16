@@ -157,7 +157,7 @@ func TestServeLifecycle(t *testing.T) {
 		t.Fatal("serve did not stop after cancellation")
 	}
 	if !strings.Contains(logs.String(), `"running":["heartbeat","facts","window","report","peers","peers-push","probes"]`) ||
-		!strings.Contains(logs.String(), `"pending":["logtpl"]`) {
+		!strings.Contains(logs.String(), `"log_templates_enabled":false`) {
 		t.Errorf("logs do not list the running and pending sub-systems:\n%s", logs.String())
 	}
 }

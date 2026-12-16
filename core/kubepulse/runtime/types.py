@@ -96,18 +96,31 @@ class DetectorCost:
         }
 
 
+StepKind = Literal["cp_upgrade", "node_cordon", "node_drain", "node_upgrade", "node_uncordon", "node_replace"]
+RolloutKind = Literal["kubeadm", "managed-nodepool", "cluster-api", "manual"]
+Action = Literal["continue", "investigate", "pause"]
+
+
 @dataclass(frozen=True)
 class RolloutStep:
+    """One step (§5). `ts_end` is None while the step is still going on."""
+
     id: str
     kind: str  # cp_upgrade | node_cordon | node_drain | node_upgrade | node_uncordon | node_replace
     node: str
     ts_start: str
     ts_end: str | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "kind": self.kind, "node": self.node, "ts_start": self.ts_start, "ts_end": self.ts_end}
+
 
 @dataclass(frozen=True)
 class RolloutContext:
-    """The RolloutContext (§5). Built by the rollout slice; always-on evaluation passes None."""
+    """The RolloutContext (§5), from `kubepulse.runtime.rollout.build_rollout_context`.
+
+    Always-on evaluation passes None. `cohorts` maps `upgraded` and `pending` to node names.
+    """
 
     rollout_id: str
     kind: str  # kubeadm | managed-nodepool | cluster-api | manual
@@ -117,6 +130,50 @@ class RolloutContext:
     ended_at: str | None = None
     steps: tuple[RolloutStep, ...] = ()
     cohorts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The §5 JSON shape, keys in spec order."""
+        return {
+            "rollout_id": self.rollout_id,
+            "kind": self.kind,
+            "from_version": self.from_version,
+            "to_version": self.to_version,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "steps": [s.to_dict() for s in self.steps],
+            "cohorts": {
+                "upgraded": list(self.cohorts.get("upgraded", ())),
+                "pending": list(self.cohorts.get("pending", ())),
+            },
+        }
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    """A Recommendation (§5) for one rollout window, after hysteresis.
+
+    `action` is the recommendation; `state` is what this window's risk alone says (the level before
+    hysteresis); `since` is when `action` last changed. `reasons` are detection ids.
+    """
+
+    rollout_id: str
+    ts: str | None
+    action: Action
+    risk: float
+    reasons: tuple[str, ...]
+    state: Action
+    since: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        """The §5 JSON shape, keys in spec order."""
+        return {
+            "rollout_id": self.rollout_id,
+            "ts": self.ts,
+            "action": self.action,
+            "risk": self.risk,
+            "reasons": list(self.reasons),
+            "hysteresis": {"state": self.state, "since": self.since},
+        }
 
 
 class Detector(Protocol):

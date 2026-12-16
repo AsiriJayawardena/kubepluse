@@ -181,3 +181,110 @@ export function filterChoices(findings: readonly Finding[]): { namespaces: strin
     kinds: [...kinds].sort(),
   };
 }
+
+// ------------------------------------------------------------------ not-applicable entries
+
+/** A `detect` block as core describes it: `DaemonSet name=calico-node container=calico-node image_regex=…`. */
+export interface DetectSpecView {
+  kind: string;
+  namespace: string | null;
+  name: string | null;
+  nameRegex: string | null;
+  container: string | null;
+  imageRegex: string | null;
+}
+
+export interface NotApplicableReason {
+  /** `when_detected` found no workload; `unless_detected` found one. */
+  condition: 'when_detected' | 'unless_detected';
+  spec: DetectSpecView;
+  /** For `unless_detected`: the workload that matched, `Kind/ns/name`. */
+  matched: string | null;
+}
+
+const DETECT_KEYS = ['namespace', 'name_regex', 'name', 'container', 'image_regex'] as const;
+
+/** Parses core's DetectSpec.describe() text (core/kubepulse/prechange/addons.py). */
+export function parseDetectSpec(text: string): DetectSpecView | null {
+  const [kind = '', ...parts] = text.trim().split(new RegExp(`\\s+(?=(?:${DETECT_KEYS.join('|')})=)`));
+  if (!kind || /\s|=/.test(kind)) return null;
+  const values: Record<string, string> = {};
+  for (const part of parts) {
+    const eq = part.indexOf('=');
+    if (eq > 0) values[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  return {
+    kind,
+    namespace: values.namespace ?? null,
+    name: values.name ?? null,
+    nameRegex: values.name_regex ?? null,
+    container: values.container ?? null,
+    imageRegex: values.image_regex ?? null,
+  };
+}
+
+/**
+ * Parses a `not_applicable` reason (data-formats §3.2): `when_detected: no workload matches <spec>`
+ * or `unless_detected: <Kind/ns/name> matches <spec>`. Null for any other text.
+ */
+export function parseNotApplicableReason(reason: string | null): NotApplicableReason | null {
+  if (!reason) return null;
+  const when = /^when_detected:\s*no workload matches\s+(.+)$/s.exec(reason);
+  if (when?.[1]) {
+    const spec = parseDetectSpec(when[1]);
+    return spec ? { condition: 'when_detected', spec, matched: null } : null;
+  }
+  const unless = /^unless_detected:\s*(\S+)\s+matches\s+(.+)$/s.exec(reason);
+  if (unless?.[1] && unless[2]) {
+    const spec = parseDetectSpec(unless[2]);
+    return spec ? { condition: 'unless_detected', spec, matched: unless[1] } : null;
+  }
+  return null;
+}
+
+const COMPONENT_NAMES: Readonly<Record<string, string>> = {
+  calico: 'Calico',
+  cilium: 'Cilium',
+  coredns: 'CoreDNS',
+  'ingress-nginx': 'ingress-nginx',
+  kyverno: 'Kyverno',
+  'metrics-server': 'metrics-server',
+  'rook-ceph': 'Rook-Ceph',
+};
+
+/** The add-on's display name, from the KB entry's component or its `addon-<name>-` id. */
+export function componentName(component: string | null | undefined, kbId: string): string | null {
+  const key = component ?? /^addon-([a-z0-9]+)-/.exec(kbId)?.[1] ?? null;
+  if (!key) return null;
+  return COMPONENT_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+/** `Kind/ns/name` or `Kind/name` → `Kind ns/name` / `Kind name`. */
+function refLabel(ref: string): string {
+  const [kind, ...rest] = ref.split('/');
+  return rest.length > 0 ? `${kind} ${rest.join('/')}` : ref;
+}
+
+/**
+ * Plain text for a not-applicable entry, built from the structured condition: "Calico isn't
+ * detected (no calico-node DaemonSet found)". Falls back to the raw reason when it can't be read.
+ * The raw condition stays available behind "Show condition".
+ */
+export function describeNotApplicable(kbId: string, reason: string | null, component?: string | null): string {
+  const parsed = parseNotApplicableReason(reason);
+  if (!parsed) return reason ? `Not applicable: ${reason}` : 'Not applicable to this cluster.';
+  const { spec } = parsed;
+  const addon = componentName(component, kbId);
+  if (parsed.condition === 'unless_detected') {
+    const what = parsed.matched ? refLabel(parsed.matched) : `a matching ${spec.kind}`;
+    return `Not applicable: ${what} is present, and this entry does not apply when it is.`;
+  }
+  const where = spec.namespace ? ` in namespace ${spec.namespace}` : '';
+  const target = spec.name
+    ? `no ${spec.name} ${spec.kind}`
+    : spec.container
+      ? `no ${spec.kind} with a ${spec.container} container`
+      : `no matching ${spec.kind}`;
+  const subject = addon ? `${addon} isn't detected` : 'The workload it applies to isn\'t detected';
+  return `Not applicable: ${subject} (${target} found${where}).`;
+}

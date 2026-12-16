@@ -7,6 +7,12 @@ gap: without them, a patch could aim at another kind that happens to share a gro
 `Namespace kube-system` next to a ConfigMap in `kube-system`). The core group (`v1`) has no group
 token. Citations must name items of the pack (`unknown_citation`).
 
+Release-note items (R) are public text, not the cluster, so they ground less than F, K and G: a
+`label key` or `field` that appears only in an R item is accepted when the patch cites that item
+(a replacement label or a new field name is exactly what a release note introduces). Object
+names, namespaces, kinds and API groups must appear in F, K or G, so a passage cannot retarget a
+patch at an object the cluster evidence never showed. The detail names such tokens.
+
 Values are not checked: a fix sets new values by nature. Placeholders the redactor does not know
 (a model inventing `HOST_9`) stay in the patch and fail here.
 """
@@ -22,6 +28,7 @@ from kubepulse.graph.selectors import SelectorError, parse_calico_selector, pars
 from kubepulse.snapshot.formats import api_group
 
 LABEL_MAP_KEYS: Final = frozenset({"labels", "matchLabels", "nodeSelector", "annotations"})
+RELEASE_NOTE_GROUNDS: Final = frozenset({"label key", "field"})
 KEYED_LISTS: Final = frozenset({"matchExpressions", "tolerations", "taints", "matchFields"})
 # Strategic-merge directives are syntax, not fields.
 _DIRECTIVE = re.compile(r"^\$(patch|retainKeys|setElementOrder/.*|deleteFromPrimitiveList/.*)$")
@@ -147,9 +154,14 @@ class EvidenceResult:
 
 
 def check_evidence(
-    patch: Mapping[str, Any] | None, citations: Sequence[str], item_ids: Iterable[str], corpus: str
+    patch: Mapping[str, Any] | None,
+    citations: Sequence[str],
+    item_ids: Iterable[str],
+    corpus: str,
+    release_notes: Mapping[str, str] | None = None,
 ) -> EvidenceResult:
-    """`corpus` is the real text of every item sent (placeholders restored)."""
+    """`corpus` is the real text of the F, K and G items sent (placeholders restored);
+    `release_notes` maps each R item id to its real text (see the module docstring for what it grounds)."""
     ids = set(item_ids)
     unknown = sorted({c for c in citations if c not in ids})
     if unknown:
@@ -158,6 +170,8 @@ def check_evidence(
         )
     if patch is None:
         return EvidenceResult(True, "no patch to check")
+    cited_notes = {i: t for i, t in (release_notes or {}).items() if i in citations}
+    by_note: set[str] = set()
     seen: set[tuple[str, str]] = set()
     missing: list[Token] = []
     tokens = patch_tokens(patch)
@@ -165,10 +179,19 @@ def check_evidence(
         if (token.category, token.value) in seen:
             continue
         seen.add((token.category, token.value))
-        if not _pattern(token).search(corpus):
-            missing.append(token)
+        pattern = _pattern(token)
+        if pattern.search(corpus):
+            continue
+        note = next((i for i, t in sorted(cited_notes.items()) if pattern.search(t)), None)
+        if note is not None and token.category in RELEASE_NOTE_GROUNDS:
+            by_note.add(note)
+            continue
+        missing.append(token)
     if missing:
         listed = "; ".join(f"{t.category} {t.value!r} at {t.where}" for t in missing[:10])
         more = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
         return EvidenceResult(False, f"ungrounded_token: {listed}{more}", tuple(missing))
-    return EvidenceResult(True, f"{len(seen)} names checked against {len(ids)} items")
+    detail = f"{len(seen)} names checked against {len(ids)} items"
+    if by_note:
+        detail += f" (some grounded by release notes: {', '.join(sorted(by_note))})"
+    return EvidenceResult(True, detail)

@@ -1,7 +1,7 @@
 {
   "format": "kubepulse-replay/v1",
   "recordings": {
-    "e5283d3482e7fd2d08a684bf921ba444ab40ca9d53594a93994e9b92978ae51b": {
+    "2034b4369b0fa0bec004ddc03e34103fa145d5d61751e3c70feda771deb13f19": {
       "content": "{\n  \"status\": \"ok\",\n  \"summary\": \"Select the route reflectors by node-role.kubernetes.io/control-plane, which kubeadm 1.24 keeps, instead of node-role.kubernetes.io/master, which it removes (F1, K1).\",\n  \"probable_cause\": \"G1 selects peers with has(node-role.kubernetes.io/master). HOST_1 is the only node with that label (G2), so the selection becomes empty after the upgrade (F1).\",\n  \"patch\": {\n    \"format\": \"json-patch\",\n    \"target\": {\n      \"apiVersion\": \"crd.projectcalico.org/v1\",\n      \"kind\": \"BGPPeer\",\n      \"namespace\": null,\n      \"name\": \"peer-with-route-reflectors\"\n    },\n    \"body\": [\n      {\n        \"op\": \"replace\",\n        \"path\": \"/spec/peerSelector\",\n        \"value\": \"has(node-role.kubernetes.io/control-plane)\"\n      }\n    ]\n  },\n  \"risk_of_applying\": \"Low: HOST_1 already carries node-role.kubernetes.io/control-plane (G2), so the peers do not change before the upgrade.\",\n  \"rollback\": \"Set spec.peerSelector back to has(node-role.kubernetes.io/master).\",\n  \"confidence\": 0.9,\n  \"assumptions\": [\n    \"Every route reflector is a control-plane node (G2).\"\n  ],\n  \"citations\": [\n    \"F1\",\n    \"K1\",\n    \"G1\",\n    \"G2\"\n  ]\n}",
       "model": "recorded-model",
       "tokens_in": 1630,

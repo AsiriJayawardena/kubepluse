@@ -78,6 +78,7 @@ def engine_config(settings: Settings) -> EngineConfig:
         max_tokens=cfg.provider.max_tokens,
         seed=cfg.provider.seed,
         max_context_tokens=cfg.grounding.max_context_tokens,
+        release_notes=cfg.grounding.release_notes.enabled,
         redaction_enabled=cfg.redaction.enabled,
         mask=tuple(cfg.redaction.mask),
         chain=ChainConfig(

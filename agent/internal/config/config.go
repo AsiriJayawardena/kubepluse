@@ -24,6 +24,14 @@
 //	--probe-cross-node-enabled  KUBEPULSE_PROBE_CROSS_NODE_ENABLED  true  agent.probes.crossNode.enabled
 //	--probe-interval-seconds    KUBEPULSE_PROBE_INTERVAL_SECONDS    15    agent.probes.crossNode.intervalSeconds
 //	--probe-timeout-ms          KUBEPULSE_PROBE_TIMEOUT_MS          2000  agent.probes.crossNode.timeoutMs
+//	--logtpl-enabled     KUBEPULSE_LOGTPL_ENABLED     false            agent.logTemplates.enabled
+//	--logtpl-paths       KUBEPULSE_LOGTPL_PATHS       /var/log/pods    agent.logTemplates.paths (comma-separated host paths under /var/log)
+//	--logtpl-max-templates-per-container  KUBEPULSE_LOGTPL_MAX_TEMPLATES_PER_CONTAINER  500  agent.logTemplates.maxTemplatesPerContainer
+//	--logtpl-similarity-threshold  KUBEPULSE_LOGTPL_SIMILARITY_THRESHOLD  0.5  agent.logTemplates.similarityThreshold
+//	--logtpl-depth       KUBEPULSE_LOGTPL_DEPTH       4                agent.logTemplates.depth
+//	--logtpl-redact      KUBEPULSE_LOGTPL_REDACT      all six classes  agent.logTemplates.redact
+//	--logtpl-max-lines-per-second  KUBEPULSE_LOGTPL_MAX_LINES_PER_SECOND  1000  agent.logTemplates.maxLinesPerSecond
+//	--logtpl-max-open-files  KUBEPULSE_LOGTPL_MAX_OPEN_FILES  256      agent.logTemplates.maxOpenFiles
 //	--log-level          KUBEPULSE_LOG_LEVEL          info
 //
 // # Canary (kubepulse-canary)

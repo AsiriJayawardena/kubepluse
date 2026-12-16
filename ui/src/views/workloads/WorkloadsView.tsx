@@ -9,7 +9,8 @@ export function WorkloadsView() {
     <PlaceholderPage
       title="Workloads"
       description="Workloads with their risk and findings."
-      planned={['Workload table filtered by namespace and kind, each linking to its workload detail']}
+      planned={['Workload table (namespace, kind, name, risk, open findings, restarts) with namespace and kind filters, each linking to its detail page']}
+      meanwhile={[{ label: 'Timeline: workload changes from the change journal', to: '/timeline' }]}
     />
   );
 }

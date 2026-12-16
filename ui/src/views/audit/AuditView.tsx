@@ -7,6 +7,9 @@ import { useAudit } from '../../api/hooks/remediations';
 import type { AuditItem, ProviderCallRecord } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
+import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
+import { EmptyValue } from '../../components/data/text';
+import { isBlank } from '../../lib/blank';
 import { EmptyState, Loading } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
 import { PageHeader } from '../../components/shell/PageHeader';
@@ -81,7 +84,7 @@ function ProviderCall({ call, now }: { call: ProviderCallRecord; now: number }) 
             <KeyValueList
               items={[
                 { label: 'Prompt sha256', value: <code className="kp-code">{call.prompt_sha256}</code> },
-                { label: 'Error', value: call.error ?? <span className="kp-muted">None</span> },
+                { label: 'Error', value: isBlank(call.error) ? <EmptyValue label="No error" /> : call.error },
                 { label: 'Parameters', value: <code className="kp-code">{JSON.stringify(call.params)}</code> },
               ]}
             />
@@ -167,7 +170,7 @@ export function AuditView() {
           }
           breadcrumbs={suggestion ? [{ label: 'Audit log', to: '/audit' }] : undefined}
         />
-        <div className="kp-filters" role="group" aria-label="Audit filters">
+        <ResponsiveFilters label="Audit filters" active={[type !== TYPES[0].value, hours !== 24].filter(Boolean).length}>
           <Select id="kp-audit-type" labelText="Type" size="sm" value={type} onChange={(e) => setType(e.target.value)}>
             {TYPES.map((t) => (
               <SelectItem key={t.value} value={t.value} text={t.label} />
@@ -178,7 +181,7 @@ export function AuditView() {
               <SelectItem key={w.hours} value={String(w.hours)} text={w.label} />
             ))}
           </Select>
-        </div>
+        </ResponsiveFilters>
         <DataNotices query={query} what="the audit log" />
         {query.isPending ? (
           <Loading what="the audit log" />

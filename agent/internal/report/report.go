@@ -10,8 +10,9 @@
 // counters ride along with the next write.
 //
 // The probes and upgrade-window sub-systems feed probes and upgradeWindow, and trigger an
-// evaluation when they change. Log templates and the data channel arrive in a later Phase 2
-// slice; until then those fields are omitted, which readers treat as unknown.
+// evaluation when they change. The log-template section is capped at 50 templates here as well
+// as in the miner. The data channel arrives in a later Phase 2 slice; until then that field is
+// omitted, which readers treat as unknown.
 package report
 
 import (
@@ -61,10 +62,29 @@ type Probes struct {
 	APIServerLatencyMs  *int64   `json:"apiServerLatencyMs,omitempty"`
 }
 
+// MaxLogTemplates is the most templates a report lists. The CRD enforces it with maxItems, so a
+// longer list would make the API server reject the whole status.
+const MaxLogTemplates = 50
+
+// MaxLogTemplateText is the longest template text, in characters (the CRD's maxLength).
+const MaxLogTemplateText = 512
+
 // LogTemplates summarizes log-template mining over the last 5 minutes.
 type LogTemplates struct {
-	NewTemplates5m int64   `json:"newTemplates5m"`
-	ErrorRate5m    float64 `json:"errorRate5m"`
+	NewTemplates5m int64         `json:"newTemplates5m"`
+	ErrorRate5m    float64       `json:"errorRate5m"`
+	Templates      []LogTemplate `json:"templates"`
+}
+
+// LogTemplate is one masked template created in the last 5 minutes.
+type LogTemplate struct {
+	ID        string `json:"id"`
+	Namespace string `json:"namespace"`
+	Container string `json:"container"`
+	Level     string `json:"level"`
+	Text      string `json:"text"`
+	FirstSeen string `json:"firstSeen"`
+	Count     int64  `json:"count"`
 }
 
 // DataChannel summarizes the remote-write path.
@@ -234,7 +254,7 @@ func (r *Reporter) build(now time.Time) *Status {
 		}
 	}
 	if in.LogTemplates != nil {
-		s.LogTemplates = in.LogTemplates()
+		s.LogTemplates = capLogTemplates(in.LogTemplates())
 	}
 	if in.DataChannel != nil {
 		s.DataChannel = in.DataChannel()
@@ -254,6 +274,23 @@ func (r *Reporter) build(now time.Time) *Status {
 		})
 	}
 	return s
+}
+
+// capLogTemplates enforces the section's size bounds on a copy, whatever the source returned.
+func capLogTemplates(in *LogTemplates) *LogTemplates {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	n := min(len(in.Templates), MaxLogTemplates)
+	out.Templates = make([]LogTemplate, n)
+	copy(out.Templates, in.Templates[:n])
+	for i := range out.Templates {
+		if r := []rune(out.Templates[i].Text); len(r) > MaxLogTemplateText {
+			out.Templates[i].Text = string(r[:MaxLogTemplateText])
+		}
+	}
+	return &out
 }
 
 func (r *Reporter) condition(typ string) *Condition {

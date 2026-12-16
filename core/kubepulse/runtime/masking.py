@@ -8,19 +8,31 @@ are removed: they are never scored.
 
 The agent clears its upgrade window 10 minutes after the last reason stops holding
 (agent-protocol.md), so on agent nodes the mask already outlasts the grace period.
+
+**During a rollout** (`apply_rollout_mask`, data-formats §5 "Masking during rollouts"), the
+RolloutContext's steps mask too, so replays without mask inputs in the frame behave the same:
+- a node's churn features from each of its steps' start to its end plus 120 s (open steps: through
+  the window), and the cluster's churn features while any node's are masked;
+- `node_ready` and `agent_silent` of a node inside its own upgrade step (`cp_upgrade`,
+  `node_upgrade`, `node_replace`) until the step ends plus `upgrade_grace_seconds`, and at most
+  `max_upgrade_mask_seconds` after it began, so a node that never comes back fires again;
+- `agent_silent` on every node during a `cp_upgrade` (a single API server restarts).
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Final
 
 import numpy as np
 
 from kubepulse.runtime.features import Catalogue, load_catalogue
-from kubepulse.runtime.frame import FloatArray, ensure_normalized, epoch_seconds
-from kubepulse.runtime.types import FeatureFrame
+from kubepulse.runtime.frame import FloatArray, ensure_normalized, epoch_seconds, latest_ts
+from kubepulse.runtime.rollout import RolloutParams, Span, Spans, rollout_spans
+from kubepulse.runtime.types import FeatureFrame, RolloutContext
 
 DRAIN_GRACE_SECONDS: Final = 120
+UPGRADE_MASKED: Final = ("node_ready", "agent_silent")
 
 
 def _within(masked: FloatArray, ts: FloatArray, grace: float) -> np.ndarray:
@@ -74,4 +86,62 @@ def apply_drain_mask(
         cluster_rows = churn & (kinds == "cluster")
         if cluster_rows.any():
             drop[cluster_rows] |= _within(any_node, ts[cluster_rows], grace_seconds)
+    return frame[~drop].reset_index(drop=True)
+
+
+def in_spans(spans: Sequence[Span], ts: FloatArray) -> np.ndarray:
+    """For each `ts`: does a closed span contain it?"""
+    inside = np.zeros(ts.shape, dtype=bool)
+    for start, stop in spans:
+        inside |= (ts >= start) & (ts <= stop)
+    return inside
+
+
+def spans_for(ctx: RolloutContext, end: float, params: RolloutParams | None = None) -> Spans:
+    """The rollout's mask and transition spans up to `end` (rollout.Spans)."""
+    return rollout_spans(ctx, end, params or RolloutParams(), drain_grace=DRAIN_GRACE_SECONDS)
+
+
+def apply_rollout_mask(
+    frame: FeatureFrame,
+    ctx: RolloutContext | None,
+    *,
+    params: RolloutParams | None = None,
+    catalogue: Catalogue | None = None,
+    end: float | None = None,
+) -> FeatureFrame:
+    """`frame` (normalised) without the rows the rollout's steps explain (module docstring).
+
+    `end` (POSIX seconds) is the evaluation time, the frame's latest timestamp by default: open
+    steps mask up to it. Without a context the frame is returned unchanged.
+    """
+    frame = ensure_normalized(frame)
+    if ctx is None or frame.empty or not ctx.steps:
+        return frame
+    catalogue = catalogue or load_catalogue()
+    end = end if end is not None else latest_ts(frame)
+    assert end is not None  # noqa: S101 - the frame is not empty
+    spans = spans_for(ctx, end, params)
+    ts = epoch_seconds(frame)
+    kinds = frame["entity_kind"].to_numpy()
+    entities = frame["entity"].to_numpy()
+    features = frame["feature"].to_numpy()
+    on_node = kinds == "node"
+    drop = np.zeros(len(frame), dtype=bool)
+    upgrade_rows = on_node & np.isin(features, UPGRADE_MASKED)
+    for node, node_spans in spans.upgrade.items():
+        rows = upgrade_rows & (entities == node)
+        if rows.any():
+            drop[rows] |= in_spans(node_spans, ts[rows])
+    if spans.silent_all:
+        rows = on_node & (features == "agent_silent")
+        drop[rows] |= in_spans(spans.silent_all, ts[rows])
+    churn = np.isin(features, list(catalogue.churn_features))
+    for node, node_spans in spans.churn.items():
+        rows = churn & on_node & (entities == node)
+        if rows.any():
+            drop[rows] |= in_spans(node_spans, ts[rows])
+    cluster_rows = churn & (kinds == "cluster")
+    if cluster_rows.any() and spans.any_churn:
+        drop[cluster_rows] |= in_spans(spans.any_churn, ts[cluster_rows])
     return frame[~drop].reset_index(drop=True)

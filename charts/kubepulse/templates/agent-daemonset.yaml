@@ -118,6 +118,28 @@ spec:
               value: /etc/kubepulse/peers/token
             {{- end }}
             {{- end }}
+            {{- with .Values.agent.logTemplates }}
+            # Log-template mining (agent-protocol.md, "Log templates (Drain)"). Off by default; the
+            # paths above are mounted read-only only while it is on.
+            - name: KUBEPULSE_LOGTPL_ENABLED
+              value: {{ .enabled | quote }}
+            {{- if .enabled }}
+            - name: KUBEPULSE_LOGTPL_PATHS
+              value: {{ join "," .paths | quote }}
+            - name: KUBEPULSE_LOGTPL_MAX_TEMPLATES_PER_CONTAINER
+              value: {{ .maxTemplatesPerContainer | int | quote }}
+            - name: KUBEPULSE_LOGTPL_SIMILARITY_THRESHOLD
+              value: {{ .similarityThreshold | quote }}
+            - name: KUBEPULSE_LOGTPL_DEPTH
+              value: {{ .depth | int | quote }}
+            - name: KUBEPULSE_LOGTPL_REDACT
+              value: {{ join "," .redact | quote }}
+            - name: KUBEPULSE_LOGTPL_MAX_LINES_PER_SECOND
+              value: {{ .maxLinesPerSecond | int | quote }}
+            - name: KUBEPULSE_LOGTPL_MAX_OPEN_FILES
+              value: {{ .maxOpenFiles | int | quote }}
+            {{- end }}
+            {{- end }}
             {{- if not $hostNet }}
             # Off the host network the kubelet probes the pod IP, so listen on it.
             - name: KUBEPULSE_METRICS_ADDR
@@ -192,9 +214,11 @@ spec:
               mountPath: /host/etc/cni/net.d
               readOnly: true
             {{- if .Values.agent.logTemplates.enabled }}
-            - name: host-pod-logs
-              mountPath: /host/var/log/pods
+            {{- range $i, $p := .Values.agent.logTemplates.paths }}
+            - name: {{ printf "host-pod-logs-%d" $i }}
+              mountPath: {{ printf "/host%s" $p }}
               readOnly: true
+            {{- end }}
             {{- end }}
             - name: state
               mountPath: /var/lib/kubepulse
@@ -336,10 +360,12 @@ spec:
             path: /etc/cni/net.d
             type: Directory
         {{- if .Values.agent.logTemplates.enabled }}
-        - name: host-pod-logs
+        {{- range $i, $p := .Values.agent.logTemplates.paths }}
+        - name: {{ printf "host-pod-logs-%d" $i }}
           hostPath:
-            path: /var/log/pods
+            path: {{ $p }}
             type: Directory
+        {{- end }}
         {{- end }}
         - name: state
           hostPath:

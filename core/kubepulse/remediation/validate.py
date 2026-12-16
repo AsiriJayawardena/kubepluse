@@ -289,8 +289,9 @@ def run_chain(
         steps.extend({"name": n, "status": "skipped", "detail": "no patch to check"} for n in STEPS[2:])
         return ChainResult(hydrated, steps, unsafe)
 
-    corpus = "\n".join(item.text for item in pack.items)
-    evidence = check_evidence(patch, hydrated["citations"], pack.ids, corpus)
+    corpus = "\n".join(item.text for item in pack.items if item.kind != "release-note")
+    notes = {item.id: item.text for item in pack.items if item.kind == "release-note"}
+    evidence = check_evidence(patch, hydrated["citations"], pack.ids, corpus, notes)
     steps.append(
         {"name": "evidence", "status": "pass" if evidence.ok else "fail", "detail": _short(evidence.detail)}
     )

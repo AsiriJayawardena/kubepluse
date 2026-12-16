@@ -8,7 +8,9 @@ never touches the cluster. Order and budget follow data-formats §6:
 - G1..n: the finding's object, its controllers, the nodes involved (labels and taints only), the
   same API group's `*Configuration` objects, related PDBs, Services and workloads, and other
   objects whose selectors use the entry's label key;
-- R1..n: not built yet (release-note BM25 index); `metadata.r_items` says so.
+- R1..n: release-note passages: BM25 over the bundled CHANGELOG index for the releases in
+  (current, target], queried with the KB entry's terms, top 3 (`relnotes/`). They come last, so
+  they are the first to go when the budget is short; `metadata.r_items` reports what happened.
 
 Objects and F1 first lose credential-bearing values by position (`scrub_credentials`: flag values in
 `command`/`args`, credential-named `{name, value}` entries such as probe headers), whatever the
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -33,6 +36,7 @@ from kubepulse.graph.paths import get_path
 from kubepulse.graph.selectors import SelectorError, label_selector_from_dict, label_selector_from_map
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor, scrub_credentials
+from kubepulse.remediation.relnotes import RelnoteIndex, bundled_index, query_terms
 from kubepulse.snapshot.formats import api_group
 from kubepulse.snapshot.model import Snapshot
 
@@ -40,7 +44,8 @@ CHARS_PER_TOKEN: Final = 4
 MAX_NODES: Final = 20
 MAX_SAME_LABEL: Final = 5
 TRUNCATED: Final = "\n…[truncated]"
-R_ITEMS_NOTE: Final = "not built yet: the release-note BM25 index over the bundled CHANGELOGs is a follow-up"
+MAX_R_CHARS: Final = 1600  # one release-note passage as the model sees it (longer ones are cut)
+_MINOR = re.compile(r"^v?(\d+\.\d+)(?:\.|$)")
 EVIDENCE_NODE_KEYS: Final = ("before", "after", "nodes_lost", "nodes_gained", "nodes_losing_label", "nodes")
 LAST_APPLIED: Final = "kubectl.kubernetes.io/last-applied-configuration"
 DROPPED_METADATA: Final = (
@@ -343,6 +348,77 @@ def _truncate(text: str, budget_tokens: int) -> str:
     return text[:limit] + TRUNCATED
 
 
+def _minor(value: Any) -> str | None:
+    m = _MINOR.match(str(value or "").strip())
+    return m.group(1) if m else None
+
+
+def _release_note_text(hit: Any) -> str:
+    passage = hit.passage
+    prs = "".join(f" #{n}" for n in passage.prs[:3])
+    text = (
+        f"Kubernetes v{passage.version}, {passage.section}{' (PR' + prs + ')' if prs else ''}: {passage.text}"
+    )
+    return _truncate(text, math.ceil(MAX_R_CHARS / CHARS_PER_TOKEN)) if len(text) > MAX_R_CHARS else text
+
+
+def _add_release_notes(
+    finding: Mapping[str, Any],
+    entry: KBEntry | None,
+    sent: list[PackItem],
+    sources: list[str],
+    dropped: list[str],
+    redactor: Redactor,
+    used: int,
+    max_context_tokens: int,
+    *,
+    grounded: bool,
+    enabled: bool,
+    index: RelnoteIndex | None,
+) -> dict[str, Any]:
+    """Append up to 3 R items after the G items, if the budget has room; returns `metadata.r_items`
+    (with the new token total under "used", which the caller removes). R never displaces F, K or G:
+    a passage that does not fit is left out and named in `dropped`, like a G item."""
+    report: dict[str, Any] = {"enabled": False, "count": 0, "index_version": None, "window": None}
+
+    def done(note: str | None = None) -> dict[str, Any]:
+        if note:
+            report["note"] = note
+        report["used"] = used
+        return report
+
+    if not grounded:
+        return done("not used: ungrounded baseline")
+    if not enabled:
+        return done("disabled (remediation.grounding.releaseNotes.enabled)")
+    report["enabled"] = True
+    current, target = _minor(finding.get("current_version")), _minor(finding.get("target_version"))
+    if entry is None:
+        return done("no KB entry to build a query from")
+    if current is None or target is None:
+        return done("the finding has no version window")
+    idx = index or bundled_index()
+    if idx is None:
+        return done("the bundled release-note index is missing or unreadable")
+    report["index_version"] = idx.version
+    report["window"] = f"({current}, {target}]"
+    for hit in idx.search(query_terms(entry), current, target):
+        masked = redactor.text(_release_note_text(hit))
+        cost = tokens(masked)
+        label = f"release note v{hit.passage.version}" + (
+            f" #{hit.passage.prs[0]}" if hit.passage.prs else ""
+        )
+        if used + cost > max_context_tokens:
+            dropped.append(label)
+            continue
+        used += cost
+        number = sum(1 for item in sent if item.kind == "release-note") + 1
+        sent.append(PackItem(f"R{number}", "release-note", masked, redactor.text(hit.url)))
+        sources.append(hit.url)
+        report["count"] += 1
+    return done()
+
+
 def build_pack(
     finding: Mapping[str, Any],
     entry: KBEntry | None,
@@ -352,7 +428,11 @@ def build_pack(
     max_context_tokens: int,
     redactor: Redactor,
     prompt_version: str,
+    release_notes: bool = False,
+    relnote_index: RelnoteIndex | None = None,
 ) -> GroundingPack:
+    """`release_notes` adds R items to a grounded pack (`remediation.grounding.releaseNotes.enabled`);
+    `relnote_index` defaults to the index bundled in the package."""
     graph = ContextGraph(snapshot)
     collector = _candidates(finding, entry, graph, grounded=grounded)
     missing = list(collector.missing)
@@ -391,6 +471,21 @@ def build_pack(
         sent.append(PackItem(f"G{number}", candidate.kind, masked, redactor.text(candidate.source)))
         sources.append(candidate.source)
 
+    r_report = _add_release_notes(
+        finding,
+        entry,
+        sent,
+        sources,
+        dropped,
+        redactor,
+        used,
+        max_context_tokens,
+        grounded=grounded,
+        enabled=release_notes,
+        index=relnote_index,
+    )
+    used = r_report.pop("used")
+
     # The real texts are the sent texts with the placeholders restored, so the evidence check
     # compares the patch with exactly what the model saw.
     items = [
@@ -403,7 +498,7 @@ def build_pack(
         "token_estimate": used,
         "dropped": dropped,
         "missing": missing,
-        "r_items": R_ITEMS_NOTE,
+        "r_items": r_report,
         "redaction": {
             "enabled": redactor.enabled,
             "mask": sorted(redactor.mask),

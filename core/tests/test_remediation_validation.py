@@ -79,7 +79,11 @@ def steps(result: ChainResult) -> dict[str, tuple[str, str]]:
 
 def test_s1_pack_follows_the_skill_example() -> None:
     pack, _, messages = s1_build()
-    assert [(i.id, i.kind, i.source) for i in pack.items] == [
+    r_items = [i for i in pack.items if i.kind == "release-note"]
+    assert [i.id for i in r_items] == ["R1", "R2", "R3"]
+    assert "master" in r_items[0].text
+    assert "kubeadm" in r_items[0].text.lower()
+    assert [(i.id, i.kind, i.source) for i in pack.items if i.kind != "release-note"] == [
         ("F1", "finding", "finding f_6022f649b35e7ade"),
         ("K1", "kb", "kb k8s-1.24-kubeadm-master-label-removed"),
         ("G1", "yaml", "object crd.projectcalico.org/BGPPeer//peer-with-route-reflectors"),
@@ -87,8 +91,11 @@ def test_s1_pack_follows_the_skill_example() -> None:
         ("G3", "yaml", "object crd.projectcalico.org/BGPConfiguration//default"),
     ]
     assert "nodeToNodeMeshEnabled: false" in pack.items[4].text
+    assert [i.id for i in pack.items] == ["F1", "K1", "G1", "G2", "G3", "R1", "R2", "R3"]  # R comes last
     meta = pack.metadata
-    assert meta["r_items"].startswith("not built yet")
+    assert meta["r_items"]["enabled"] is True
+    assert meta["r_items"]["count"] == 3
+    assert meta["r_items"]["window"] == "(1.23, 1.24]"
     assert meta["dropped"] == []
     assert meta["missing"] == []
     assert meta["token_estimate"] <= meta["max_context_tokens"] == 6000
@@ -114,6 +121,7 @@ def test_the_real_texts_are_the_sent_texts_with_placeholders_restored() -> None:
 def test_ungrounded_baseline_has_only_the_finding_and_the_object() -> None:
     pack, _, messages = s1_build(grounded=False)
     assert [(i.id, i.kind) for i in pack.items] == [("F1", "finding"), ("G1", "yaml")]
+    assert pack.metadata["r_items"]["count"] == 0  # E3: the baseline gets no release notes either
     assert not pack.grounded
     assert prompt_sha256(messages) == S1_UNGROUNDED_PROMPT_SHA256
     grounded_system = s1_build()[2][0]["content"]
@@ -195,7 +203,7 @@ def test_injected_text_stays_inside_its_data_block() -> None:
     assert "untrusted" in system
     # One opening and one closing tag per item: the injected tags were neutralised.
     opening = re.findall(r'^<item id="([A-Z][0-9]+)"', user, re.MULTILINE)
-    assert opening == ["F1", "K1", "G1", "G2", "G3"]
+    assert opening == ["F1", "K1", "G1", "G2", "G3", "R1", "R2", "R3"]
     assert user.count("</item>") == len(opening)
     assert '<item id="K9"' not in user
     assert '&lt;item id="K9"' in user

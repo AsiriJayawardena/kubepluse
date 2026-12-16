@@ -35,14 +35,14 @@ class LLMProvider(Protocol):          # core/kubepulse/remediation/provider.py
 | `G1..n` | Graph neighbourhood, redacted: the affected object's YAML; directly related objects (nodes and labels involved, the mesh or BGP configuration, owning controller, Services and PDBs) |
 | `R1..n` | Release-note passages: BM25 over the bundled CHANGELOG index for (current, target], with the query built from the KB entry terms and field names. Top 3 |
 
-The example for S1: F1 is the BGPPeer finding; K1 is the master-label entry; G1 is the BGPPeer YAML, G2 the node labels (the control-plane node carries both labels), G3 the BGPConfiguration with the mesh off; R1 and R2 are the 1.24 kubeadm notes.
+The example for S1: F1 is the BGPPeer finding; K1 is the master-label entry; G1 is the BGPPeer YAML, G2 the node labels (the control-plane node carries both labels), G3 the BGPConfiguration with the mesh off; R1 is the 1.24.0 kubeadm note that removes the `master` label (PR 107533), and R2 and R3 are the next-best 1.24 passages.
 
 Settled in the implementation (`remediation/pack.py`, data-formats §6):
 
 - **F1 excludes KB text.** It holds `id`, `kb_id`, `severity`, `object`, `field`, `evidence` and the version window. The finding's `message`, `remediation_hint` and `category` are KB-derived and appear in K1 only; otherwise the ungrounded baseline would be partly grounded.
 - **G priority:** the object; its controllers; the nodes involved (named in the evidence or carrying the entry's label or taint keys; labels and taints only, at most 20); same-group `*Configuration` objects; PDBs and Services of a workload, workloads of a PDB, Services a webhook calls; up to 5 other objects whose selectors use the label key. Objects lose `status`, bookkeeping metadata and the last-applied annotation.
 - **Budget:** 4 characters per token over the redacted item texts. F1 and K1 always go in (truncated only when they alone exceed the budget); G items that do not fit are named in `metadata.dropped`.
-- **R items are not built yet** (`metadata.r_items` says so). BM25 over the bundled CHANGELOGs is the next step.
+- **R items** (`remediation/relnotes/`): BM25 (in-house, k1 1.2, b 0.75) over `relnotes/index.jsonl.gz`, built by `kubepulse relnotes build` from the Kubernetes CHANGELOGs 1.24 onwards (final releases; urgent notes, deprecation, API change, feature, bug, cleanup; about 0.3 MB). Window (current, target] by minor, patch releases of the target included; query from the KB entry's title, component, change type and check param values; top 3, added after G only when they fit (a passage that does not fit goes to `metadata.dropped`), redacted like the rest. Only in grounded packs with `releaseNotes.enabled`; the E3 baseline gets none. `metadata.r_items` is `{enabled, count, index_version, window, note?}`; record `index_version` in run manifests. Evidence: R grounds only label keys and fields of a patch that cites that R item, never names, namespaces, kinds or groups. Rebuilding the index can change the S1 prompt hash: re-record on purpose (the index is frozen with the prompt before E3/E4).
 - The evidence corpus is the sent texts with placeholders restored, so the check compares the patch with exactly what the model saw.
 
 ## Prompt contract (versioned in `prompts/remediate.v<N>.md`; frozen before E3/E4)

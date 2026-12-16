@@ -9,7 +9,11 @@ export function RolloutsView() {
     <PlaceholderPage
       title="Rollouts"
       description="Rollout monitors and their current recommendation."
-      planned={['List of rollout monitors, each linking to its rollout monitor view']}
+      planned={['List of rollout monitors: target version, state, current step, recommendation, risk and start time, each linking to its monitor']}
+      meanwhile={[
+        { label: 'Upgrade readiness: findings before you upgrade', to: '/readiness' },
+        { label: 'Nodes: upgrade windows and probe health per node', to: '/nodes' },
+      ]}
     />
   );
 }

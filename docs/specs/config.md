@@ -22,12 +22,14 @@ agent:
     dns: {enabled: true, names: [kubernetes.default.svc.cluster.local]}
     largePayload: {enabled: true, bytes: 65536}
   logTemplates:
-    enabled: false                # default off until the agent's log mining ships (Phase 2 slice 2); true mounts /var/log/pods
-    paths: [/var/log/pods]
+    enabled: false                # default off (opt-in: it reads container logs on the node); true starts log mining and mounts each path read-only
+    paths: [/var/log/pods]        # host paths, mounted read-only and read under the agent's host root
     maxTemplatesPerContainer: 500
     similarityThreshold: 0.5      # Drain sim_th
     depth: 4                      # Drain parse-tree depth
-    redact: [ips, hostnames, uuids, numbers, emails, tokens]
+    redact: [ips, hostnames, uuids, numbers, emails, tokens]   # a class left out is not masked
+    maxLinesPerSecond: 1000       # per-node cap; lines over it are dropped and counted (agent-protocol.md, "Log templates (Drain)")
+    maxOpenFiles: 256             # container log files tailed at once
   otelcol:
     enabled: true                 # the otelcol sidecar (the data channel; agent-protocol.md); grants nodes/stats. false = the agents send no metrics. With bundled VictoriaMetrics it needs platform.metricsAuth.enabled or platform.nodeCidrs
     image: otel/opentelemetry-collector-contrib:<pinned>
@@ -55,7 +57,7 @@ collection:
 core:
   replicas: 1                     # leader-elected; one active. More than 1 needs core.storage.type: postgres: the chart refuses to render sqlite with replicas > 1
   hostNetwork: false              # true keeps API watching alive during CNI failure (ADR-0004)
-  resources: {cpu: 500m, memory: 1Gi}
+  resources: {cpu: 500m, memory: 1Gi, cpuLimit: "2"}  # cpuLimit lets detector refits and GC burst; at a 250m limit on kind a refit plus a gen-2 GC froze core for 39 s and the kubelet restarted it (2026-12-16)
   storage:
     type: sqlite                  # sqlite | postgres
     sqlite: {size: 5Gi, storageClass: ""}
@@ -116,7 +118,7 @@ remediation:
     seed: null                    # optional integer, sent as `seed` when set (servers that ignore it still answer)
     timeoutSeconds: 120           # per request; 429 and 5xx are retried at most twice
   grounding:
-    releaseNotes: {enabled: true, source: bundled}   # bundled CHANGELOG index (R items: not built yet, data-formats §6)
+    releaseNotes: {enabled: true, source: bundled}   # R items: top 3 passages of the bundled Kubernetes CHANGELOG index (1.24 onwards) for the releases in (current, target]; grounded packs only, never the E3 baseline; `bundled` is the only source (data-formats §6)
     maxContextTokens: 6000        # budget for the pack's item texts, at 4 characters per token
   validation:
     kubeconform: true             # in-cluster: reported as skipped until core bundles offline schemas

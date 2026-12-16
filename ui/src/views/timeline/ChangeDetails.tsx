@@ -1,5 +1,6 @@
 import type { Change, ChangeDiffOp } from '../../api/types';
 import { KeyValueList } from '../../components/data/KeyValueList';
+import { EmptyValue, Mono } from '../../components/data/text';
 import { objectKeyLabel } from '../../lib/objects';
 
 function show(value: unknown): string {
@@ -79,7 +80,7 @@ export function ChangeDetails({ change }: { change: Change }) {
       ) : null}
       <KeyValueList
         items={[
-          { label: 'Object', value: <code className="kp-code">{objectKeyLabel(change.object)}</code> },
+          { label: 'Object', value: <Mono>{objectKeyLabel(change.object)}</Mono> },
           { label: 'Operation', value: change.op },
           {
             label: 'Tool',
@@ -102,12 +103,12 @@ export function ChangeDetails({ change }: { change: Change }) {
                 <ul className="kp-code-list">
                   {change.fields.map((f) => (
                     <li key={f}>
-                      <code className="kp-code">{f}</code>
+                      <Mono>{f}</Mono>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <span className="kp-muted">None</span>
+                <EmptyValue label="No fields recorded" />
               ),
           },
         ]}

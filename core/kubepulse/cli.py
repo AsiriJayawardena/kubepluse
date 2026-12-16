@@ -11,6 +11,8 @@ kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --t
 kubepulse diff A B [--format json|md] [--include-status]
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
 kubepulse openapi [--out FILE]
+kubepulse relnotes build [--first 1.24] [--last 1.37] [--ref master] [--commit SHA] [--retrieved DATE]
+                         [--from-dir DIR] [--cache-dir DIR] [--out FILE]
 kubepulse serve [--config FILE] [--context CTX] [--namespace NS] [--data-dir DIR] [--kb DIR]
                 [--token-file FILE] [--llm-api-key-file FILE] [--metrics-auth-dir DIR]
                 [--ui-dir DIR] [--host ADDR] [--port 8080] [--metrics-port 8081] [--no-leader-elect]
@@ -272,6 +274,46 @@ def _cmd_openapi(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# ---------------------------------------------------------------- relnotes build
+
+
+def _cmd_relnotes_build(args: argparse.Namespace) -> int:
+    # Build time only; the one tool that touches the network (raw.githubusercontent.com).
+    from kubepulse.remediation.relnotes import BUNDLED
+    from kubepulse.remediation.relnotes.build_index import (
+        BuildError,
+        build_index,
+        fetch_changelogs,
+        write_index,
+    )
+    from kubepulse.remediation.relnotes.parse import minor_key
+
+    try:
+        first, last = minor_key(args.first), minor_key(args.last)
+        if first[0] != last[0] or first[1] > last[1]:
+            raise BuildError("--first and --last must be minors of one major, first <= last")
+        files = fetch_changelogs(
+            args.first,
+            args.last,
+            ref=args.ref,
+            from_dir=Path(args.from_dir) if args.from_dir else None,
+            cache_dir=Path(args.cache_dir) if args.cache_dir else None,
+        )
+        header, passages = build_index(files, ref=args.ref, commit=args.commit, retrieved=args.retrieved)
+        out = Path(args.out) if args.out else BUNDLED
+        size = write_index(out, header, passages)
+    except (BuildError, ValueError, OSError) as exc:
+        _err(f"relnotes build: {exc}")
+        return EXIT_USAGE
+    print(
+        f"wrote {out} ({size} bytes, {header['passages']} passages, index {header['index_version']}, "
+        f"minors {', '.join(header['minors']) or 'none'}"
+        + (f", no changelog for {', '.join(header['missing'])}" if header["missing"] else "")
+        + ")"
+    )
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------- serve
 
 
@@ -468,6 +510,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     kb_validate.add_argument("--output", choices=("text", "json"), default="text")
     kb_validate.set_defaults(func=_cmd_kb_validate)
+
+    relnotes = commands.add_parser("relnotes", help="Release-note index tools (remediation R items)")
+    relnotes_commands = relnotes.add_subparsers(dest="relnotes_command", metavar="SUBCOMMAND")
+    relnotes_commands.required = True
+    relnotes_build = relnotes_commands.add_parser(
+        "build",
+        help="Build the bundled CHANGELOG index (downloads from raw.githubusercontent.com unless --from-dir)",
+    )
+    relnotes_build.add_argument("--first", default="1.24", metavar="1.NN", help="First minor (default 1.24)")
+    relnotes_build.add_argument("--last", default="1.37", metavar="1.NN", help="Last minor (default 1.37)")
+    relnotes_build.add_argument("--ref", default="master", help="Git ref of kubernetes/kubernetes to read")
+    relnotes_build.add_argument("--commit", metavar="SHA", help="Source commit to record (40 hex digits)")
+    relnotes_build.add_argument("--retrieved", metavar="YYYY-MM-DD", help="Retrieval date (default today)")
+    relnotes_build.add_argument("--from-dir", metavar="DIR", help="Read CHANGELOG-1.NN.md here; no network")
+    relnotes_build.add_argument("--cache-dir", metavar="DIR", help="Reuse and save downloaded files here")
+    relnotes_build.add_argument("--out", metavar="FILE", help="Default: the bundled index in the package")
+    relnotes_build.set_defaults(func=_cmd_relnotes_build)
 
     openapi = commands.add_parser(
         "openapi", help="Write core's OpenAPI document (no cluster, config or store needed)"

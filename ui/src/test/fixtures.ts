@@ -19,7 +19,8 @@ import type {
   Timeline,
 } from '../api/types';
 import type { Detection } from '../api/detections';
-import { problem, type Routes } from './api';
+// ./routes, not ./api: the dev mock server (src/mock/) loads these fixtures outside Vitest.
+import { problem, type Routes } from './routes';
 
 export const overviewFixture: Overview = {
   cluster: { version: 'v1.23.17', nodes: 3, nodes_ready: 3 },
@@ -424,8 +425,15 @@ export const kbListFixture: KbList = {
   kb_version: 'kb-v1',
   items: [
     { ...kbEntry },
-    { ...kbEntry, id: 'k8s-1.25-psp-removed', version: '1.25', severity: 'high' },
-    { ...kbEntry, id: 'readiness-pdb-blocks-drain', version: null, trigger: 'any_upgrade', severity: 'medium' },
+    { ...kbEntry, id: 'k8s-1.25-psp-removed', title: 'Kubernetes 1.25 removes PodSecurityPolicy', version: '1.25', severity: 'high' },
+    {
+      ...kbEntry,
+      id: 'readiness-pdb-blocks-drain',
+      title: 'A PodDisruptionBudget allows zero disruptions, so draining a node that runs its pods blocks',
+      version: null,
+      trigger: 'any_upgrade',
+      severity: 'medium',
+    },
   ],
   next_cursor: null,
 };

@@ -5,7 +5,8 @@
 //    It also fits core's Content-Security-Policy (script-src 'self', font-src 'self'): no inline
 //    scripts or event handlers in HTML, and no data: fonts.
 // 2. IBM Plex Sans and Mono are bundled: @font-face rules exist and each points at a file in dist/.
-// 3. JS mentions no known font or CDN host, and the dev-only /__design route is not shipped.
+// 3. JS mentions no known font or CDN host, and neither the dev-only /__design route nor the dev-only
+//    mock API (src/mock/, `pnpm dev:mock`) nor the test fixtures are shipped.
 // 4. Prints bundle sizes (raw and gzip) for the bundle budget.
 //
 // JS can still build URLs at runtime; the Playwright network check in Phase 4 covers that.
@@ -91,6 +92,11 @@ const FORBIDDEN_IN_JS = [
   ['fonts.googleapis.com', 'Google Fonts'],
   ['fonts.gstatic.com', 'Google Fonts'],
   ['__design', 'the dev-only /__design route'],
+  // The dev-only mock API (`pnpm dev:mock`, src/mock/): its sentinel, its plugin name and a
+  // string only the test fixtures contain. None may be shipped.
+  ['kubepulse-dev-mock-api', 'the dev-only mock API (src/mock/demoData.ts MOCK_SENTINEL)'],
+  ['kubepulse-mock-api', 'the dev-only mock API plugin (scripts/mockApiPlugin.ts)'],
+  ['peer-with-route-reflectors', 'the test fixtures (src/test/fixtures.ts)'],
 ];
 for (const file of jsFiles) {
   const js = readFileSync(file, 'utf8');
@@ -129,5 +135,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  'check-dist: OK (no off-origin URLs in CSS or HTML; no inline scripts or data: fonts for the CSP; Plex bundled; no /__design in JS)',
+  'check-dist: OK (no off-origin URLs in CSS or HTML; no inline scripts or data: fonts for the CSP; Plex bundled; no /__design, mock API or test fixtures in JS)',
 );

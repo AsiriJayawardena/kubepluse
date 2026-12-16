@@ -5,6 +5,8 @@ import { Link as RouterLink } from 'react-router';
 import type { Detection } from '../../api/detections';
 import { DETECTOR_LABEL } from '../../components/charts/detectionMarkers';
 import { KpTable } from '../../components/data/KpTable';
+import { ClampedText, EmptyValue, Mono } from '../../components/data/text';
+import { isBlank } from '../../lib/blank';
 import { Timestamp } from '../../components/data/Timestamp';
 import { RiskLabel } from '../../components/status/RiskLabel';
 import { nodeHref } from '../../lib/links';
@@ -16,12 +18,12 @@ function deltaText(delta: number): string {
 
 /** The signals behind a detection: feature, how far it moved, and how much it counted. */
 export function SignalList({ detection }: { detection: Detection }) {
-  if (detection.contributing_signals.length === 0) return <span className="kp-muted">None recorded</span>;
+  if (detection.contributing_signals.length === 0) return <span className="kp-muted">No signals recorded</span>;
   return (
     <ul className="kp-code-list" aria-label="Contributing signals">
       {detection.contributing_signals.map((s, i) => (
         <li key={`${s.feature}-${s.entity}-${i}`}>
-          <code className="kp-code">{s.feature}</code>{' '}
+          <Mono>{s.feature}</Mono>{' '}
           <span className="kp-num">
             change {deltaText(s.delta)}, weight {Math.round(s.weight * 100) / 100}
           </span>
@@ -49,7 +51,13 @@ export function DetectionsTable({ label, detections, showEntity = false, now, em
       rowKey={(d) => d.id}
       initialSort={{ key: 'time', direction: 'DESC' }}
       columns={[
-        { key: 'time', header: 'Time', sortValue: (d) => d.ts, render: (d) => <Timestamp iso={d.ts} relativeTo={now} /> },
+        {
+          key: 'time',
+          header: 'Time',
+          sortValue: (d) => d.ts,
+          sortLabels: ['oldest first', 'newest first'],
+          render: (d) => <Timestamp iso={d.ts} relativeTo={now} />,
+        },
         ...(showEntity
           ? [
               {
@@ -68,10 +76,22 @@ export function DetectionsTable({ label, detections, showEntity = false, now, em
             ]
           : []),
         { key: 'detector', header: 'Detector', sortValue: (d) => d.detector, render: (d) => DETECTOR_LABEL[d.detector] ?? d.detector },
-        { key: 'risk', header: 'Risk', sortValue: (d) => d.risk, render: (d) => <RiskLabel risk={d.risk} /> },
-        { key: 'explanation', header: 'Explanation', render: (d) => d.explanation || <span className="kp-muted">None</span> },
+        {
+          key: 'risk',
+          header: 'Risk',
+          sortValue: (d) => d.risk,
+          sortLabels: ['lowest first', 'highest first'],
+          render: (d) => <RiskLabel risk={d.risk} />,
+        },
+        {
+          key: 'explanation',
+          header: 'Explanation',
+          render: (d) => (isBlank(d.explanation) ? <EmptyValue label="No explanation" /> : <ClampedText text={d.explanation} />),
+        },
         { key: 'signals', header: 'Contributing signals', render: (d) => <SignalList detection={d} /> },
       ]}
+      cardsBelowMd
+      cardTitleKey="risk"
       empty={empty}
     />
   );

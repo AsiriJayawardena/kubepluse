@@ -97,7 +97,8 @@ describe('AuditView', () => {
     expect(first.searchParams.get('type')).toBe('provider_call,action');
     expect(first.searchParams.get('from')).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'Load older entries' }));
-    await screen.findByText('Audit log');
+    // The page heading (the side nav has an "Audit log" entry too).
+    await screen.findByRole('heading', { level: 1, name: 'Audit log' });
     expect(api.callsTo('GET', '/api/v1/audit').some((u) => u.searchParams.get('cursor') === 'next-1')).toBe(true);
   });
 

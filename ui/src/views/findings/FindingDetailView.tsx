@@ -9,7 +9,9 @@ import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
 import { EmptyState, Loading } from '../../components/data/states';
+import { Breakable, EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
+import { isBlank } from '../../lib/blank';
 import { Notice } from '../../components/feedback';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { StateLabel } from '../../components/status/StateLabel';
@@ -34,8 +36,16 @@ function FindingBody({ finding }: { finding: FindingDetail }) {
       ? `${finding.current_version ?? 'unknown'} → ${finding.target_version ?? 'unknown'}`
       : null;
 
+  const hint = finding.remediation_hint ?? finding.kb_entry?.remediation_hint ?? null;
+
   return (
     <>
+      {hint ? (
+        <Section id="remediation" title="What to do">
+          <p className="kp-prose kp-what-to-do">{hint}</p>
+        </Section>
+      ) : null}
+
       <Section id="summary" title="Summary">
         <KeyValueList
           items={[
@@ -53,15 +63,16 @@ function FindingBody({ finding }: { finding: FindingDetail }) {
               label: 'Object',
               value: node ? (
                 <Link as={RouterLink} to={nodeHref(node)}>
-                  {objectRefLabel(finding.object)}
+                  <Breakable text={objectRefLabel(finding.object)} />
                 </Link>
               ) : (
                 <>
-                  {objectRefLabel(finding.object)} <code className="kp-code kp-muted">{finding.object.apiVersion}</code>
+                  <Breakable text={objectRefLabel(finding.object)} /> <Mono className="kp-muted">{finding.object.apiVersion}</Mono>
                 </>
               ),
             },
-            { label: 'Field', value: finding.field ? <code className="kp-code">{finding.field}</code> : 'None' },
+            // A check with no field (a PDB readiness rule, say): an em dash, never the word "None".
+            { label: 'Field', value: isBlank(finding.field) ? <EmptyValue label="No field" /> : <Mono>{finding.field}</Mono> },
             { label: 'Category', value: finding.category ?? null },
             { label: 'Phase', value: finding.phase },
             {
@@ -92,12 +103,6 @@ function FindingBody({ finding }: { finding: FindingDetail }) {
           <EmptyState title="No evidence recorded">The analyzer recorded no evidence fields for this finding.</EmptyState>
         )}
       </Section>
-
-      {finding.remediation_hint ? (
-        <Section id="remediation" title="What to do">
-          <p className="kp-prose">{finding.remediation_hint}</p>
-        </Section>
-      ) : null}
 
       <Section id="kb" title="Knowledge base entry">
         {finding.kb_entry ? (
@@ -139,7 +144,7 @@ function FindingBody({ finding }: { finding: FindingDetail }) {
                     {h.assessment_id}
                   </Link>
                 ) : (
-                  <span className="kp-muted">None</span>
+                  <EmptyValue label="No assessment" />
                 ),
             },
           ]}

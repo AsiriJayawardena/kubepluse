@@ -104,7 +104,11 @@ status:
   reportedAt: "2026-12-11T10:00:00Z"
   upgradeWindow: {active: true, since: "2026-12-11T09:58:00Z", reasons: [cordoned, kubelet-version-changed]}
   probes: {crossNodeSuccess: 0.98, dnsSuccess: 1.0, largePayloadSuccess: 1.0, apiServerLatencyMs: 12}
-  logTemplates: {newTemplates5m: 3, errorRate5m: 0.02}
+  logTemplates:
+    newTemplates5m: 3
+    errorRate5m: 0.02
+    templates:
+      - {id: "3f9a1c07b2d4", namespace: payments, container: api, level: error, text: "failed to dial <HOST>:<NUM>: connection refused", firstSeen: "2026-12-11T09:57:10Z", count: 12}
   dataChannel: {lastSuccess: "2026-12-11T09:59:45Z", queueBytes: 0, droppedTotal: 0}
   conditions:
     - {type: Reporting, status: "True", reason: Ok, message: "", lastTransitionTime: "2026-12-11T09:00:00Z"}

@@ -6,7 +6,7 @@
 // address, starts the sub-systems in the spec's order (heartbeat, facts, upgrade window, report,
 // canary peers, probes), and shuts down gracefully on SIGTERM or SIGINT. Each sub-system runs in
 // its own goroutine and is restarted if it panics or returns, so a failing one never blocks the
-// heartbeat. Log-template mining arrives in a later Phase 2 slice (docs/roadmap.md).
+// heartbeat. Log-template mining (agent.logTemplates.enabled) starts last.
 package main
 
 import (
@@ -16,11 +16,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
+	"path"
 	"sync"
 	"syscall"
 	"time"
@@ -34,6 +36,7 @@ import (
 	"kubepulse.example.io/agent/internal/heartbeat"
 	"kubepulse.example.io/agent/internal/httpserv"
 	"kubepulse.example.io/agent/internal/kube"
+	"kubepulse.example.io/agent/internal/logtpl"
 	"kubepulse.example.io/agent/internal/metrics"
 	"kubepulse.example.io/agent/internal/peers"
 	"kubepulse.example.io/agent/internal/probes"
@@ -48,10 +51,6 @@ const (
 	exitFailure = 1
 	exitUsage   = 2
 )
-
-// pendingSubsystems are the sub-systems not in this build yet. Log mining waits for the
-// NodeReport template field (docs/specs/crds.md, "Open").
-var pendingSubsystems = []string{"logtpl"}
 
 // conditionFactsPublished is the NodeReport condition that carries the facts publisher's state.
 const conditionFactsPublished = "FactsPublished"
@@ -127,6 +126,8 @@ type agent struct {
 	peers  *peers.Watcher
 	pusher *peers.Pusher
 	probes *probes.Prober
+	// logtpl is nil unless agent.logTemplates.enabled.
+	logtpl *logtpl.Miner
 }
 
 // newAgent builds the sub-systems from the configuration and clients.
@@ -172,6 +173,7 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 			APIServerLatency: a.heartbeat.LastLatency,
 			Probes:           a.reportProbes,
 			Window:           a.reportWindow,
+			LogTemplates:     a.reportLogTemplates,
 			Conditions:       a.conditions,
 		},
 		Logger: logger.With("subsystem", "report"),
@@ -179,7 +181,58 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 	if cfg.CanaryEnabled {
 		a.newCanarySubsystems(c)
 	}
+	if cfg.LogTemplates.Enabled {
+		a.newLogMiner()
+	}
 	return a
+}
+
+// newLogMiner builds the log-template miner. A configuration it rejects leaves it off and the
+// rest of the agent running.
+func (a *agent) newLogMiner() {
+	lt := a.cfg.LogTemplates
+	roots := make([]string, len(lt.Paths))
+	for i, p := range lt.Paths {
+		roots[i] = path.Join(a.cfg.HostRoot, p)
+	}
+	m, err := logtpl.New(logtpl.Config{
+		NodeName:                 a.cfg.NodeName,
+		Roots:                    roots,
+		StateDir:                 path.Join(a.cfg.StateDir, "drain"),
+		MaxTemplatesPerContainer: lt.MaxTemplatesPerContainer,
+		SimilarityThreshold:      lt.SimilarityThreshold,
+		Depth:                    lt.Depth,
+		Redact:                   lt.Redact,
+		MaxLinesPerSecond:        lt.MaxLinesPerSecond,
+		MaxOpenFiles:             lt.MaxOpenFiles,
+		PersistInterval:          lt.PersistInterval(),
+		Logger:                   a.logger.With("subsystem", "logtpl"),
+	})
+	if err != nil {
+		a.logger.Error("log-template mining is off: invalid configuration", "err", err)
+		return
+	}
+	a.logtpl = m
+}
+
+// reportLogTemplates returns the NodeReport log-template section, or nil while mining is off or
+// before its first scan.
+func (a *agent) reportLogTemplates() *report.LogTemplates {
+	if a.logtpl == nil {
+		return nil
+	}
+	s := a.logtpl.Summary()
+	if s == nil {
+		return nil
+	}
+	out := &report.LogTemplates{NewTemplates5m: s.NewTemplates5m, ErrorRate5m: s.ErrorRate5m, Templates: make([]report.LogTemplate, len(s.Templates))}
+	for i, t := range s.Templates {
+		out.Templates[i] = report.LogTemplate{
+			ID: t.ID, Namespace: t.Namespace, Container: t.Container, Level: t.Level, Text: t.Text,
+			FirstSeen: t.FirstSeen.UTC().Format(time.RFC3339), Count: int64(min(t.Count, math.MaxInt64)), //nolint:gosec // G115: clamped
+		}
+	}
+	return out
 }
 
 // newCanarySubsystems builds canary discovery, PUT /peers and the probes.
@@ -323,6 +376,9 @@ func (a *agent) subsystems() []subsystem {
 			subsystem{"probes", a.probes.Run},
 		)
 	}
+	if a.logtpl != nil {
+		list = append(list, subsystem{"logtpl", a.logtpl.Run})
+	}
 	return list
 }
 
@@ -348,6 +404,9 @@ func (a *agent) gather() []metrics.Family {
 	if a.probes != nil {
 		families = append(families, a.pusher.Family(), a.pusher.FallbackFamily())
 		families = append(families, a.probes.Families()...)
+	}
+	if a.logtpl != nil {
+		families = append(families, a.logtpl.Families()...)
 	}
 	return families
 }
@@ -391,7 +450,7 @@ func serve(ctx context.Context, ln net.Listener, logger *slog.Logger, a *agent) 
 	srv := httpserv.New(newHandler(&ready, a.gather, logger), logger)
 
 	wg, running := a.start(ctx)
-	logger.Info("sub-systems started", "running", running, "pending", pendingSubsystems)
+	logger.Info("sub-systems started", "running", running, "log_templates_enabled", a.logtpl != nil)
 
 	go func() {
 		select {

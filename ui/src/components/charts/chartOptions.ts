@@ -6,7 +6,7 @@
  * `color.scale`, values from src/lib/seriesFormat.ts. No hex values here: the one marker colour
  * is the palette's context colour, passed in.
  */
-import { ScaleTypes, ToolbarControlTypes, type LineChartOptions } from '@carbon/charts';
+import { ScaleTypes, ToolbarControlTypes, TruncationTypes, type LineChartOptions } from '@carbon/charts';
 
 import { formatSeriesValue, unitAxisTitle } from '../../lib/seriesFormat';
 import type { CarbonThemeName } from '../../theme/tokens';
@@ -92,7 +92,9 @@ export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
       },
     },
     color: { scale: input.colors },
-    legend: { enabled: !compact },
+    // Node names share a long prefix (kubepulse-default-…), so a long legend label keeps its end,
+    // where the names differ, rather than Carbon's default end truncation ("kubepulse-defa...").
+    legend: { enabled: !compact, truncation: { type: TruncationTypes.FRONT_LINE, threshold: 24, numCharacter: 20 } },
     // Lines only: per-point markers are hundreds of SVG nodes. A lone sample can't draw a line, so it keeps its dot.
     points: { enabled: maxPoints <= 1 },
     tooltip: { valueFormatter: (value: number) => formatSeriesValue(Number(value), unit) },

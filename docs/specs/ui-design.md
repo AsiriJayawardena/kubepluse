@@ -94,13 +94,49 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 
 ## Layout
 
-- **UI shell:**
-  - `Header` with global actions: live-status indicator, notifications, theme, and the token or user. The live-status indicator is a `StateLabel` in a polite status region: Live, Connecting, Reconnecting, or Offline once the stream has been down for over 10 s.
-  - `SideNav`, collapsing to a rail below `lg`, with entries Overview, Upgrade readiness, Rollouts, Incidents, Nodes, Detections, Workloads, Timeline, Findings and Settings.
-- **Content** sits on the Carbon 16-column grid. Usable from `md` (672 px); designed for `lg` and wider.
-- **Page header:** breadcrumb, title (`productive-heading-04`), at most one primary (blue) button on the right, and secondary actions as ghost or tertiary buttons.
-- **Overview tiles:** Carbon `Tile` on `$layer-01` with no border. The value is in Plex Sans Light at `productive-heading-05`; the label in `$text-secondary` at `label-01`.
+- **Content** sits on the Carbon 16-column grid. Usable from 360 px (`sm`); designed for `lg` and wider. Breakpoints are Carbon's (`@carbon/layout`, and the Sass `breakpoint()` mixins): `sm` below 672 px, `md` from 672 px, `lg` from 1056 px. The page never scrolls sideways at 360 px.
+- **Page header:** breadcrumb, title (`productive-heading-04`, `productive-heading-03` below `md`; long names wrap), at most one primary (blue) button on the right (below the title on small screens), and secondary actions as ghost or tertiary buttons.
+- **Overview tiles:** Carbon `Tile` on `$layer-01` with no border. The value is in Plex Sans Light at `productive-heading-05` (words such as "Not available yet" at `productive-heading-03`); the label in `$text-secondary` at `label-01`. Each tile has a title, one number, a line of context and, where there is one, a link. Carbon grid: one column below `md`, two at `md`, four at `lg`.
 - **Tables:** Carbon `DataTable` (compact or short rows), with a toolbar search, filters and sortable headers. Selected rows get `--kp-accent-subtle`.
+
+### UI shell
+
+- **Header** with global actions: live-status indicator, notifications, theme, and the token or user. The live-status indicator is a `StateLabel` in a polite status region: Live, Connecting, Reconnecting, or Offline once the stream has been down for over 10 s. Below `md` it shows its icon shape only (the label stays for screen readers and in its tooltip); every global action stays in the header at 360 px.
+- **SideNav** (Carbon `SideNav`; Carbon's own hover and focus expansion is off, so it opens only on request):
+
+  | Width | Default | On request |
+  |---|---|---|
+  | `lg` and wider | Expanded (256 px) beside the content | A toggle at the foot collapses it to a 48 px icon rail. The choice is kept per browser (`localStorage` key `kubepulse.sideNav`, in try/catch) |
+  | `md` | Icon rail; each icon has a Carbon tooltip with its label | The toggle opens it full width over the content, with a scrim |
+  | Below `md` | Hidden; a `HeaderMenuButton` (hamburger) in the header | Opens it as a drawer over the content, with a scrim |
+
+  Over the content (`md` overlay, small-screen drawer) it traps focus, closes on Escape, a scrim click or a followed link, and returns focus to the control that opened it. A skip-to-content link comes first in the header.
+- **Entries, grouped** under small headings (`label-01`, `$text-helper`), separated by space, not lines:
+  - **Monitor:** Overview, Nodes, Detections, Timeline
+  - **Upgrade:** Upgrade readiness, Findings, Rollouts
+  - **Investigate:** Incidents, Workloads
+  - **System:** Settings, Audit log
+- **Not built yet** (a placeholder page): the entry stays, with its label in `$text-helper` and a gray "Soon" `Tag`. Its page says so plainly, lists what it will show and links to what works today, so it never looks broken.
+- **Badges:** a count beside an entry when it is non-zero: open findings on Upgrade readiness, detections in the last 24 h at investigate or above on Detections (both from the overview). Visual only; screen readers get the count as the link's description, so the link's name stays its label. In the rail the count sits on the icon's corner.
+- **Active entry:** Carbon's selected style (`$background-selected` and the 3 px `$border-interactive` indicator, a functional indicator per principle 5) and `aria-current="page"`.
+
+### Responsive layout
+
+- **Tables** below `md`: the findings, detections, nodes, assessments and report-conditions tables become stacked cards (the row's main value as the card title, then label and value rows) with a "Sort by" menu. Other tables scroll inside their own container, never the page.
+- **Filters** collapse behind a "Filters" disclosure below `md` (with the number of filters set); from `md` they show inline.
+- **Key-value lists** stack the label above the value below `md`.
+- **Charts** are full width on small screens and keep their redraw rules (memoized; never redrawn on clock ticks). Legends keep the end of a long series name, where node names differ.
+- **Long values** (ids, field paths, object keys, URLs, regexes) wrap at their separators (`.`, `/`, `_`, `=`, `:`, `,`, `@`, and hyphens), and only break inside a word when one word alone is wider than its box.
+
+### Presenting data
+
+- **Empty values** show as an em dash "—" (`EmptyValue`, with a screen-reader label such as "No field"), never as the word "None". A value core hasn't reported is still "Not reported yet" (see above): unknown is not empty. A count of zero is "0".
+- **Human text before raw data:** a not-applicable KB entry reads as its title and a sentence built from its condition ("Not applicable: Calico isn't detected (no calico-node DaemonSet found)"); the raw condition is behind "Show condition", in Plex Mono.
+- **Coverage** is a row of counts (Applicable, Evaluated, Fired, Manual, Skipped; non-zero Fired, Manual and Skipped tinted `--kp-accent-subtle`), with the same information as one sentence for screen readers.
+- **Findings tables:** the KB entry's title is the main text with its id below in small Plex Mono; messages show two lines with "More". Findings with the same KB entry, severity, status, field and message (apart from the object's name) are one row, "Affects 3 nodes", that expands to each object's finding; the message shows the name as "‹name›". A "Group similar findings" checkbox turns grouping off.
+- **Finding detail** leads with the plain message and "What to do" (on `--kp-accent-subtle`), then the summary, the evidence, and the KB entry: its sources with quotes first, then what it checks. The review state is a quiet gray `Tag` ("Draft: not yet verified by the author"). The curator's research notes are for KB reviewers: collapsed at the end under "Curator notes (for KB reviewers)".
+- **Overview** order: health first (nodes ready, node agents, metrics store, detections, open findings, incidents, rollouts), then the charts, then the upgrade context (Kubernetes version, last assessment).
+- **Toggles:** Carbon's `Toggle` draws its on state in `$support-success` (green), so binary view options use a `Checkbox` instead.
 
 ## Notifications
 
@@ -195,5 +231,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | Carbon notifications used only in wrappers | ESLint `no-restricted-imports` blocks `InlineNotification`, `ToastNotification`, `ActionableNotification` and `Callout` outside `ui/src/components/feedback/`, plus `StaticNotification` (Carbon's deprecated alias for `Callout`), `NotificationActionButton`, `NotificationButton`, and any deep `@carbon/react/*` import that could reach them |
 | No stray colours | Stylelint blocks hex colours and `!important` outside `ui/src/theme/`, and blocks `border-left`, `border-inline-start` and `border-top` with a colour value in component styles |
 | No IBM branding | A test asserts that the rendered header text is exactly "KubePulse" |
-| Visual regressions | Playwright screenshots of every route, dark and light, against the mocked API; reviewed on change |
+| Visual regressions | Playwright screenshots of every route, dark and light, at 360, 768, 1280 and 1920 px, against the mocked API; reviewed on change. `pnpm dev:mock` serves the same demo data for manual checks |
+| No sideways scroll | The Playwright screenshot run (Phase 4) fails a route whose page is wider than a 360 px viewport; until then the manual screenshot check reports it. Unit tests cover the shell modes and the table card layout by stubbing `matchMedia` widths |
+| Mock API never shipped | `src/mock/` and `src/test/` are dev and test only: ESLint blocks imports of them from app code, and `scripts/check-dist.mjs` fails the build if the mock's sentinel or fixture data reaches `dist/` |
 | Reference page | A dev-only `/__design` route shows tokens, the palette, status labels and every notification surface in both themes |
