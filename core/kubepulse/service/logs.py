@@ -115,8 +115,11 @@ def configure(level: str = "info", *, stream: IO[str] | None = None) -> None:
 
 
 def shutdown() -> None:
-    """Flush and stop the writer thread (process exit)."""
+    """Flush and stop the writer thread, and detach the queue handler from the root logger
+    (process exit, or a refused start-up), so nothing is queued for a writer that is gone."""
     global _listener
+    root = logging.getLogger()
+    root.handlers[:] = [h for h in root.handlers if not isinstance(h, NonBlockingQueueHandler)]
     if _listener is not None:
         _listener.stop()
         _listener = None

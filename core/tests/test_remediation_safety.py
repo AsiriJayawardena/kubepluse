@@ -21,7 +21,7 @@ import pytest
 from kubepulse.cli import build_parser
 from kubepulse.service import logs
 from kubepulse.service.defaults import DEFAULT_LLM_API_KEY_FILE
-from kubepulse.service.serve import ServeError, check_llm_api_key
+from kubepulse.service.serve import ServeArgs, ServeError, check_llm_api_key, serve
 from kubepulse.service.settings import ConfigError, Settings, is_cluster_local, parse_settings
 
 CORE = Path(__file__).resolve().parents[1] / "kubepulse"
@@ -209,6 +209,13 @@ def test_logging_never_blocks_when_stderr_stalls(restore_logging: None) -> None:
     took = time.monotonic() - started
     stream.stalled = False  # let the writer drain at teardown
     assert took < 0.2
+
+
+def test_a_refused_start_up_stops_the_log_writer(tmp_path: Path, restore_logging: None) -> None:
+    with pytest.raises(ServeError):
+        serve(ServeArgs(config=tmp_path / "missing.yaml", context="kind-kubepulse-default"))
+    assert not [h for h in logging.getLogger().handlers if isinstance(h, logs.NonBlockingQueueHandler)]
+    assert logs._listener is None
 
 
 def test_queued_records_keep_the_exception_class_without_the_traceback(restore_logging: None) -> None:

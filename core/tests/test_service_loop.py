@@ -168,19 +168,23 @@ def node_change() -> dict[str, Any]:
 
 def test_a_hanging_metrics_store_stalls_nothing(tmp_path: Path, cores: list[Core]) -> None:
     with StubStore(lambda path, params: (200, b"{}", 20.0)) as stub:
-        promql = PromqlClient(
-            stub.url, timeout=10.0, retry=RetryPolicy(attempts=2, base_seconds=0.01, max_seconds=0.02)
-        )
+        # Queries give up after 3 s; the readiness ping after 1 s whatever the client's timeout.
+        promql = PromqlClient(stub.url, timeout=3.0, retry=RetryPolicy(attempts=1, base_seconds=0.01))
         env = make(cores, tmp_path, promql=promql)
         with TestClient(env.app) as client:
             ready(client)
-            series = in_background(lambda: client.get("/api/v1/series?feature=node_cpu", headers=AUTH))
+            answers: list[Any] = []
+            series = in_background(
+                lambda: answers.append(client.get("/api/v1/series?feature=node_cpu", headers=AUTH))
+            )
             poll(lambda: any(p.endswith("/query_range") for p, _ in stub.requests))
             assert_healthz_fast(client)
             started = time.monotonic()
             assert client.get("/readyz").status_code == 200
             assert time.monotonic() - started < BUDGET
-        series.join(timeout=1)
+            # A request still in flight when TestClient exits hangs its portal: finish it first.
+            series.join(timeout=15)
+        assert answers[0].status_code == 503
 
 
 # ---------------------------------------------------------------- the cluster cache and the journal

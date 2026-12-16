@@ -6,6 +6,7 @@ API server with the S1 objects (node `cp-1`). No cluster is needed.
 
 from __future__ import annotations
 
+import base64
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -341,6 +342,51 @@ def test_readyz_never_waits_for_a_hanging_metrics_store(tmp_path: Path, stores: 
     assert max(took) < 0.2, took
     assert check["ok"] is False  # no answer yet: never "ok" without a live answer
     assert len(pings) == 1  # single flight: probes never start pings of their own
+
+
+def test_core_queries_and_pings_with_the_metrics_auth_credentials(
+    tmp_path: Path, stores: list[Store]
+) -> None:
+    # --metrics-auth-dir: core builds its PromQL client from the config with basic auth, and the
+    # /readyz ping, the availability check and the series queries all authenticate.
+    auth = tmp_path / "metrics-auth"
+    auth.mkdir()
+    (auth / "username").write_text("kubepulse", encoding="utf-8")
+    (auth / "password").write_text("vm-pw-0123456789", encoding="utf-8")
+    expected = "Basic " + base64.b64encode(b"kubepulse:vm-pw-0123456789").decode()
+    with StubStore(healthy, require_auth=expected) as stub:
+        text = (S1_POSITIVE / "objects.yaml").read_text(encoding="utf-8")
+        fake = FakeKubeClient([d for d in yaml.safe_load_all(text) if d], extra_resources=KUBEPULSE_CRDS)
+        engine = sqlite_engine(tmp_path / "kubepulse.db")
+        upgrade(engine)
+        findings = Store(engine)
+        stores.append(findings)
+        settings = parse_settings(
+            {
+                "agent": {"enabled": False},
+                "collection": {"mode": "existing-prometheus", "prometheusUrl": stub.url},
+            }
+        )
+        options = RuntimeOptions(
+            data_dir=tmp_path / "data",
+            namespace=None,
+            identity="test",
+            leader_elect=False,
+            informer_kwargs={"retry_failed_seconds": 0.05},
+            metrics_auth_dir=auth,
+        )
+        kb = load_kb(TEST_KB, schema_path=SCHEMA_PATH, check_fixtures=False)
+        core = CoreService(settings, options, fake, findings, kb)
+        with TestClient(create_app(core, Authenticator("none"))) as client:
+            poll(lambda: core.series.last_ping().at is not None)
+            poll(lambda: core.series.availability.checked_at is not None)
+            check = client.get("/readyz").json()["checks"]["metrics_store"]
+            series = client.get(f"/api/v1/series?feature=node_cpu&{RANGE}")
+    assert check["ok"] is True
+    assert check["missing"] == []
+    assert series.status_code == 200
+    assert stub.authorization
+    assert set(stub.authorization) == {expected}
 
 
 def test_readyz_reports_when_the_last_ping_ran(tmp_path: Path, stores: list[Store]) -> None:

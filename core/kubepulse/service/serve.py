@@ -167,25 +167,27 @@ def serve(args: ServeArgs) -> int:
     from prometheus_client import start_http_server
 
     logs.configure(args.log_level)
-    core, auth, pod = build(args)
-    host = args.host or (ALL_INTERFACES if pod else "127.0.0.1")
-    metrics_server, metrics_thread = start_http_server(args.metrics_port, addr=host)
-    app = create_app(core, auth, ui_dir=args.ui_dir)
-    config = uvicorn.Config(
-        app,
-        host=host,
-        port=args.port,
-        log_config=None,
-        server_header=False,
-        proxy_headers=False,
-        timeout_graceful_shutdown=20,
-    )
-    log.info("kubepulse-core serving on %s:%d (metrics :%d)", host, args.port, args.metrics_port)
     try:
-        uvicorn.Server(config).run()
+        core, auth, pod = build(args)
+        host = args.host or (ALL_INTERFACES if pod else "127.0.0.1")
+        metrics_server, metrics_thread = start_http_server(args.metrics_port, addr=host)
+        app = create_app(core, auth, ui_dir=args.ui_dir)
+        config = uvicorn.Config(
+            app,
+            host=host,
+            port=args.port,
+            log_config=None,
+            server_header=False,
+            proxy_headers=False,
+            timeout_graceful_shutdown=20,
+        )
+        log.info("kubepulse-core serving on %s:%d (metrics :%d)", host, args.port, args.metrics_port)
+        try:
+            uvicorn.Server(config).run()
+        finally:
+            metrics_server.shutdown()
+            metrics_thread.join(timeout=2)
+            core.store.close()
     finally:
-        metrics_server.shutdown()
-        metrics_thread.join(timeout=2)
-        core.store.close()
-        logs.shutdown()
+        logs.shutdown()  # also on a refused start-up: flush, and stop the writer thread
     return 0
