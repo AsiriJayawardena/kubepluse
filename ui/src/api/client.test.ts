@@ -53,7 +53,7 @@ describe('apiGet', () => {
     expect(describeError(error)).toMatch(/could not be reached/);
   });
 
-  it('sends the in-memory bearer token, and only when set', async () => {
+  it('sends the bearer token, and only when set', async () => {
     const api = installApi({ 'GET /api/v1/overview': { body: overviewFixture } });
 
     await apiGet('/api/v1/overview');
@@ -64,7 +64,6 @@ describe('apiGet', () => {
     expect(headers[0]?.has('Authorization')).toBe(false);
     expect(headers[1]?.get('Authorization')).toBe('Bearer s3cret');
     expect(authHeaders()).toEqual({ Authorization: 'Bearer s3cret' });
-    expect(window.localStorage.length).toBe(0);
   });
 });
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 from kubepulse.runtime.cost import CostMeter
-from kubepulse.runtime.frame import iso, latest_ts, normalize, series
+from kubepulse.runtime.frame import ensure_normalized, iso, latest_ts, series
 from kubepulse.runtime.risk import Evidence, build_detection, fmt, rule_risk
 from kubepulse.runtime.types import Detection, DetectorCost, EntityKind, FeatureFrame, Mode, RolloutContext
 
@@ -66,7 +66,7 @@ class RulesDetector:
         if mode not in self.modes:
             raise ValueError(f"{self.name} does not support mode {mode}")
         with self._meter.measure("score"):
-            return self._score(normalize(window))
+            return self._score(ensure_normalized(window))
 
     def _score(self, window: FeatureFrame) -> list[Detection]:
         end = latest_ts(window)

@@ -7,8 +7,14 @@ API maps to a problem, and with a message that never carries the URL, the query 
 body (the URL may hold credentials; the response may hold label values).
 
 It uses the standard library, so core takes on no dependency, and it is blocking: callers run it
-with `asyncio.to_thread`. Environment proxies and redirects are not followed: the store is an
-in-cluster endpoint named in the configuration.
+with `asyncio.to_thread`, never on the event loop. Environment proxies and redirects are not
+followed: the store is an in-cluster endpoint named in the configuration.
+
+Credentials (`--metrics-auth-dir`, `service/metrics_auth.py`): `auth` returns the `Authorization`
+value (`Basic ...`), asked before every request so rotated files take effect at once. The client
+only ever requests `base_url` plus a fixed path, and follows no redirect or proxy, so the header
+goes to the configured store and nowhere else. A 401 or 403 is a `query` error whose message says
+the credentials were refused, without them.
 """
 
 from __future__ import annotations
@@ -89,12 +95,17 @@ class PromqlClient:
         timeout: float = DEFAULT_TIMEOUT,
         retry: RetryPolicy = DEFAULT_RETRY,
         sleep: Callable[[float], None] = time.sleep,
+        auth: Callable[[], str | None] | None = None,
     ) -> None:
         self.base_url = validate_url(base_url)
         self.timeout = timeout
         self.retry = retry
         self._sleep = sleep
+        self._auth = auth
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+    def __repr__(self) -> str:
+        return f"PromqlClient(auth={self._auth is not None})"
 
     # ------------------------------------------------------------ public calls
 
@@ -181,7 +192,11 @@ class PromqlClient:
         raise last or PromqlError("unavailable", "the metrics store did not answer")  # pragma: no cover
 
     def _once(self, url: str, timeout: float) -> dict[str, Any]:
-        request = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")  # noqa: S310
+        headers = {"Accept": "application/json"}
+        credential = self._auth() if self._auth is not None else None
+        if credential:
+            headers["Authorization"] = credential
+        request = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310
         try:
             with self._opener.open(request, timeout=timeout) as response:
                 body = response.read(MAX_BODY_BYTES + 1)
@@ -189,6 +204,11 @@ class PromqlClient:
             exc.close()
             if exc.code == 429 or exc.code >= 500:
                 raise PromqlError("unavailable", f"the metrics store answered {exc.code}") from None
+            if exc.code in (401, 403):
+                raise PromqlError(
+                    "query",
+                    f"the metrics store refused the credentials ({exc.code}); check --metrics-auth-dir",
+                ) from None
             raise PromqlError("query", f"the metrics store rejected the query ({exc.code})") from None
         except TimeoutError:
             raise PromqlError("timeout", "the metrics store timed out") from None

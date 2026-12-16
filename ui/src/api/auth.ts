@@ -1,8 +1,11 @@
 /**
  * Dashboard token (auth mode `token`; docs/specs/api.md, "Authentication and authorization").
  *
- * The token lives in memory. `sessionStorage` is a convenience so a reload in the same tab doesn't
- * ask again; it is wrapped in try/catch (storage can be blocked) and never `localStorage`. The token
+ * Decision 2026-12-16 (the user's choice; docs/specs/ui-design.md, "Sign-in"): the token lives in
+ * memory and, when "Keep me signed in on this browser" is on (the default), in `localStorage`, so
+ * refreshes and browser restarts stay signed in. Storage access is wrapped in try/catch (it can be
+ * blocked). Risk: a script on core's origin could read it; the strict CSP, no third-party origins,
+ * and clearing on sign-out, on 401 (API or SSE) and on a token switch are the mitigations. The token
  * is never logged, put in a URL or shown back to the user.
  *
  * This is a small external store, so the client, the SSE stream and React components share one
@@ -12,6 +15,8 @@
 import { useSyncExternalStore } from 'react';
 
 const STORAGE_KEY = 'kubepulse.token';
+// An earlier build kept a per-tab copy here; it is removed whenever the token is cleared.
+const LEGACY_SESSION_KEY = 'kubepulse.token';
 
 export type PromptReason = 'manual' | 'unauthorized';
 
@@ -35,20 +40,28 @@ function emit(next: Partial<AuthState>): void {
   for (const listener of listeners) listener();
 }
 
-function readSession(): string | null {
+function readStored(): string | null {
   try {
-    return window.sessionStorage.getItem(STORAGE_KEY);
+    return window.localStorage.getItem(STORAGE_KEY);
   } catch {
     return null;
   }
 }
 
-function writeSession(value: string | null): void {
+function writeStored(value: string | null): void {
   try {
-    if (value === null) window.sessionStorage.removeItem(STORAGE_KEY);
-    else window.sessionStorage.setItem(STORAGE_KEY, value);
+    if (value === null) window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, value);
   } catch {
     // Storage blocked or full: the token stays in memory only.
+  }
+}
+
+function clearLegacy(): void {
+  try {
+    window.sessionStorage.removeItem(LEGACY_SESSION_KEY);
+  } catch {
+    // Nothing to clear.
   }
 }
 
@@ -57,7 +70,7 @@ function restore(): void {
   if (restored) return;
   restored = true;
   if (typeof window === 'undefined') return;
-  const saved = readSession();
+  const saved = readStored();
   if (saved && saved.trim()) {
     token = saved.trim();
     state = { ...state, signedIn: true };
@@ -76,13 +89,19 @@ export function authHeaders(): Record<string, string> {
   return current ? { Authorization: `Bearer ${current}` } : {};
 }
 
-/** Stores the token and closes the dialog. An empty token is ignored. */
-export function signIn(value: string): boolean {
+/**
+ * Stores the token and closes the dialog. An empty token is ignored. `remember` (default true)
+ * also writes it to localStorage; false keeps it in memory only and removes any stored copy. A
+ * different token than the current one clears the old stored copy first.
+ */
+export function signIn(value: string, { remember = true }: { remember?: boolean } = {}): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
   restore();
+  if (token !== null && token !== trimmed) writeStored(null);
   token = trimmed;
-  writeSession(trimmed);
+  clearLegacy();
+  writeStored(remember ? trimmed : null);
   emit({ signedIn: true, version: state.version + 1, promptOpen: false, reason: null });
   return true;
 }
@@ -90,7 +109,8 @@ export function signIn(value: string): boolean {
 export function signOut(): void {
   restore();
   token = null;
-  writeSession(null);
+  writeStored(null);
+  clearLegacy();
   emit({ signedIn: false, version: state.version + 1, promptOpen: false, reason: null });
 }
 
@@ -99,7 +119,8 @@ export function handleUnauthorized(): void {
   restore();
   const had = token !== null;
   token = null;
-  writeSession(null);
+  writeStored(null);
+  clearLegacy();
   emit({
     signedIn: false,
     version: had ? state.version + 1 : state.version,

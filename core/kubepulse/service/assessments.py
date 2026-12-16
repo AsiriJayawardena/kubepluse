@@ -34,7 +34,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
 from kubepulse.kb.loader import KnowledgeBase
-from kubepulse.kb.model import SEVERITIES
+from kubepulse.kb.model import SEVERITIES, KBEntry
 from kubepulse.prechange.analyzer import AnalysisInputError, analyze
 from kubepulse.service.cache import CacheEvent, ClusterCache
 from kubepulse.service.crds import GROUP, RERUN_ANNOTATION, UPGRADE_ASSESSMENTS
@@ -183,6 +183,25 @@ def scope_snapshot(snapshot: Snapshot, namespaces: list[str]) -> Snapshot:
         or (obj.get("metadata") or {}).get("namespace") in wanted
     )
     return dataclasses.replace(snapshot, objects=kept)
+
+
+def _analyze_document(
+    snapshot: Snapshot,
+    entries: Sequence[KBEntry],
+    *,
+    namespaces: list[str] | None,
+    target: str,
+    include_readiness: bool,
+    kb_version: str,
+) -> dict[str, Any]:
+    """Scope, analyse and serialise in one blocking call (run with `asyncio.to_thread`)."""
+    if namespaces is not None:
+        snapshot = scope_snapshot(snapshot, namespaces)
+    result = analyze(
+        snapshot, entries, target=target, include_readiness=include_readiness, kb_version=kb_version
+    )
+    document: dict[str, Any] = result.to_dict()
+    return document
 
 
 class SpecError(ValueError):
@@ -447,14 +466,14 @@ class AssessmentController:
         self.publish("assessment.updated", {"id": name, "phase": "Running"})
 
         snapshot = await asyncio.to_thread(self.snapshotter.take, "assessment")
-        if parsed["scope"] == "namespaces":
-            snapshot = scope_snapshot(snapshot, parsed["namespaces"])
         kb = self.kb()
         try:
-            result = await asyncio.to_thread(
-                analyze,
+            # Scoping, analysis and serialisation are CPU work over the whole snapshot: one thread.
+            document = await asyncio.to_thread(
+                _analyze_document,
                 snapshot,
                 kb.entries,
+                namespaces=parsed["namespaces"] if parsed["scope"] == "namespaces" else None,
                 target=parsed["target_version"],
                 include_readiness=parsed["include_readiness"],
                 kb_version=kb.version,
@@ -473,7 +492,6 @@ class AssessmentController:
                 target=parsed["target_version"],
             )
             return
-        document = result.to_dict()
         findings: list[dict[str, Any]] = document["findings"]
         outcome = await asyncio.to_thread(self.store.record_run, name, findings)
         summary = summarize(findings)

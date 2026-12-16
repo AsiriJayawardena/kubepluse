@@ -1,18 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { apiGet, setBearerToken } from './client';
-import { authHeaders, closeSignIn, getToken, handleUnauthorized, openSignIn, resetAuth, signIn, signOut } from './auth';
+import { authHeaders, closeSignIn, getToken, handleUnauthorized, openSignIn, signIn, signOut } from './auth';
 import { installApi, problem } from '../test/api';
 
 afterEach(() => vi.restoreAllMocks());
 
+const KEY = 'kubepulse.token';
+
 describe('token store', () => {
-  it('keeps the token in memory, and in sessionStorage but never localStorage', () => {
+  it('keeps the token in memory and localStorage by default, never in sessionStorage', () => {
     expect(signIn('  tok-123  ')).toBe(true);
     expect(getToken()).toBe('tok-123');
     expect(authHeaders()).toEqual({ Authorization: 'Bearer tok-123' });
-    expect(window.sessionStorage.getItem('kubepulse.token')).toBe('tok-123');
-    expect(window.localStorage.length).toBe(0);
+    expect(window.localStorage.getItem(KEY)).toBe('tok-123');
+    expect(window.sessionStorage.length).toBe(0);
   });
 
   it('ignores an empty token', () => {
@@ -21,37 +23,83 @@ describe('token store', () => {
     expect(authHeaders()).toEqual({});
   });
 
-  it('signs out of memory and sessionStorage', () => {
+  it('with remember off, keeps the token in memory only and drops a stored copy', () => {
+    window.localStorage.setItem(KEY, 'old');
+    signIn('tok', { remember: false });
+    expect(getToken()).toBe('tok');
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('survives a reload: a fresh module instance reads localStorage', async () => {
+    signIn('persisted');
+    vi.resetModules();
+    const fresh = await import('./auth');
+    expect(fresh.getToken()).toBe('persisted');
+    expect(fresh.authHeaders()).toEqual({ Authorization: 'Bearer persisted' });
+  });
+
+  it('does not survive a reload when remember was off', async () => {
+    signIn('temp', { remember: false });
+    vi.resetModules();
+    const fresh = await import('./auth');
+    expect(fresh.getToken()).toBeNull();
+  });
+
+  it('signs out of memory and localStorage', () => {
     signIn('tok');
     signOut();
     expect(getToken()).toBeNull();
-    expect(window.sessionStorage.getItem('kubepulse.token')).toBeNull();
+    expect(window.localStorage.getItem(KEY)).toBeNull();
     expect(authHeaders()).toEqual({});
   });
 
-  it('picks the token up again after a reload in the same tab', () => {
-    window.sessionStorage.setItem('kubepulse.token', 'saved');
-    resetAuth({ reload: true });
-    expect(getToken()).toBe('saved');
+  it('clears the stored token on 401 and asks again', () => {
+    signIn('stale');
+    handleUnauthorized();
+    expect(getToken()).toBeNull();
+    expect(window.localStorage.getItem(KEY)).toBeNull();
   });
 
-  it('keeps working in memory when sessionStorage throws', () => {
+  it('replaces the stored token when a different one is entered, and clears it if not remembered', () => {
+    signIn('first');
+    signIn('second');
+    expect(window.localStorage.getItem(KEY)).toBe('second');
+    signIn('third', { remember: false });
+    expect(getToken()).toBe('third');
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('removes a leftover sessionStorage copy from an earlier build', () => {
+    window.sessionStorage.setItem(KEY, 'legacy');
+    signIn('tok');
+    expect(window.sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('keeps working in memory when localStorage throws', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked');
     });
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked');
     });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
     expect(() => signIn('tok')).not.toThrow();
     expect(getToken()).toBe('tok');
-    resetAuth({ reload: true });
-    expect(getToken()).toBeNull();
+    expect(() => handleUnauthorized()).not.toThrow();
+    expect(() => signOut()).not.toThrow();
+    vi.resetModules();
+    const fresh = await import('./auth');
+    expect(fresh.getToken()).toBeNull();
   });
 
   it('never writes the token to the console', () => {
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
     signIn('super-secret');
     handleUnauthorized();
+    signIn('super-secret');
     signOut();
     for (const spy of spies) expect(JSON.stringify(spy.mock.calls)).not.toContain('super-secret');
   });
@@ -77,7 +125,14 @@ describe('the API client and 401', () => {
     signIn('expired');
     await expect(apiGet('/api/v1/overview')).rejects.toMatchObject({ status: 401 });
     expect(getToken()).toBeNull();
-    expect(window.sessionStorage.getItem('kubepulse.token')).toBeNull();
+    expect(window.localStorage.getItem(KEY)).toBeNull();
     expect(authHeaders()).toEqual({});
+  });
+
+  it('never puts the token in the request URL', async () => {
+    const api = installApi({ 'GET /api/v1/overview': { body: {} } });
+    signIn('url-secret');
+    await apiGet('/api/v1/overview');
+    expect(String(api.mock.calls[0]?.[0])).not.toContain('url-secret');
   });
 });

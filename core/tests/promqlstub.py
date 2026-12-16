@@ -29,9 +29,15 @@ def ok(name: str) -> Response:
 
 
 class StubStore:
-    def __init__(self, respond: Responder) -> None:
+    """`require_auth`, when set, is the exact `Authorization` value the store accepts (401 otherwise),
+    like VictoriaMetrics with `-httpAuth.*`; tests change it to rotate the credentials."""
+
+    def __init__(self, respond: Responder, *, require_auth: str | None = None) -> None:
         self.respond = respond
+        self.require_auth = require_auth
+        self.redirect_to: str | None = None  # sent as Location with every answer when set
         self.requests: list[tuple[str, dict[str, str]]] = []
+        self.authorization: list[str | None] = []  # the Authorization header of each request
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -39,13 +45,20 @@ class StubStore:
                 parsed = urllib.parse.urlsplit(self.path)
                 params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
                 stub.requests.append((parsed.path, params))
-                status, body, delay = stub.respond(parsed.path, params)
+                presented = self.headers.get("Authorization")
+                stub.authorization.append(presented)
+                if stub.require_auth is not None and presented != stub.require_auth:
+                    status, body, delay = 401, b'{"error": "Unauthorized"}', 0.0
+                else:
+                    status, body, delay = stub.respond(parsed.path, params)
                 if delay:
                     time.sleep(delay)
                 try:
                     self.send_response(status)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
+                    if stub.redirect_to is not None:
+                        self.send_header("Location", stub.redirect_to)
                     self.end_headers()
                     self.wfile.write(body)
                 except OSError:  # the client gave up (timeout test)

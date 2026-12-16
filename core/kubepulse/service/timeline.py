@@ -89,7 +89,9 @@ def remediation_item(doc: Mapping[str, Any], object_key: str | None) -> dict[str
     elif (doc.get("suggestion") or {}).get("status") == "insufficient_context":
         outcome = "insufficient context"
     else:
-        outcome = "valid" if validation.get("valid") else "not valid"
+        # Not a bare "valid": in-cluster, steps such as kubeconform and the sandbox are skipped,
+        # so `valid` means the schema and evidence checks passed (ADR-0010).
+        outcome = "schema and evidence checks passed" if validation.get("valid") else "validation failed"
     kind = "suggestion" if doc.get("grounded", True) else "ungrounded suggestion"
     target = f" for {object_label(object_key)}" if object_key else ""
     return {

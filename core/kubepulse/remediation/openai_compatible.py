@@ -218,8 +218,10 @@ class OpenAICompatibleProvider:
             if on_attempt is not None:
                 await on_attempt(record)
 
+        # Loading the CA bundle reads and parses a file (about 0.7 s the first time): never on the loop.
+        tls = await asyncio.to_thread(_tls_context)
         async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, trust_env=self._trust_env, verify=_tls_context()
+            timeout=timeout, follow_redirects=False, trust_env=self._trust_env, verify=tls
         ) as client:
             while True:
                 body = self._body(
@@ -254,7 +256,9 @@ class OpenAICompatibleProvider:
                             raise ValueError("empty or oversized body")
                         content, model, tokens_in, tokens_out = _content(json.loads(raw))
                     except (ValueError, UnicodeDecodeError):
-                        await emit(attempt("malformed", error="the response is not a chat-completions document"))
+                        await emit(
+                            attempt("malformed", error="the response is not a chat-completions document")
+                        )
                         raise ProviderError(
                             "malformed",
                             "the provider's response is not a chat-completions document",

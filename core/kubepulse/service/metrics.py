@@ -107,3 +107,24 @@ FEATURE_AVAILABLE: Final = Gauge(
     "(feature-availability check).",
     ["feature"],
 )
+_STALL_BUCKETS: Final = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
+EVENT_LOOP_LAG: Final = Histogram(
+    "kubepulse_core_event_loop_lag_seconds",
+    "How late the event loop ran a timer it had scheduled (service/loopwatch.py). Seconds here "
+    "are seconds in which /healthz, /readyz and every API request waited.",
+    buckets=_STALL_BUCKETS,
+)
+EVENT_LOOP_STALLS: Final = Counter(
+    "kubepulse_core_event_loop_stalls_total",
+    "Times the event loop was blocked longer than the stall threshold (the watchdog logs where).",
+)
+GC_PAUSE: Final = Histogram(
+    "kubepulse_core_gc_pause_seconds",
+    "Duration of Python cyclic garbage collections, which hold the GIL and so pause every thread.",
+    ["generation"],
+    buckets=_STALL_BUCKETS,
+)
+LOG_DROPPED: Final = Counter(
+    "kubepulse_core_log_records_dropped_total",
+    "Log records dropped because the log writer fell behind (stderr blocked); logging never blocks.",
+)

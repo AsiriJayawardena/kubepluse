@@ -64,6 +64,27 @@ describe('token sign-in', () => {
     expect(getToken()).toBe('good');
   });
 
+  it('has Keep me signed in ticked by default, stores the token, and unticked keeps it in memory only', async () => {
+    const { user } = renderRoute('/');
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Sign in with a dashboard token' });
+    const keep = within(dialog).getByRole('checkbox', { name: 'Keep me signed in on this browser' });
+    expect(keep).toBeChecked();
+    await user.type(within(dialog).getByLabelText('Dashboard token'), 'kept');
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
+    expect(window.localStorage.getItem('kubepulse.token')).toBe('kept');
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(window.localStorage.getItem('kubepulse.token')).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    dialog = await screen.findByRole('dialog', { name: 'Sign in with a dashboard token' });
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Keep me signed in on this browser' }));
+    await user.type(within(dialog).getByLabelText('Dashboard token'), 'temp');
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
+    expect(getToken()).toBe('temp');
+    expect(window.localStorage.getItem('kubepulse.token')).toBeNull();
+  });
+
   it('signs out', async () => {
     const { user } = renderRoute('/');
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));

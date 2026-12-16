@@ -54,7 +54,7 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 ## API and dashboard
 
 - **`none` mode:** reads only, through port-forward. Writes are disabled. The chart **fails to render** when `dashboard.ingress.enabled` is true and `dashboard.auth.mode` is `none`.
-- **`token` mode:** compare tokens in constant time, accept them only in the `Authorization` header (never in query strings), and keep them out of browser storage.
+- **`token` mode:** compare tokens in constant time, accept them only in the `Authorization` header (never in query strings), and the dashboard may keep the token in `localStorage`. Decision 2026-12-16 (the user's choice, replacing "keep them out of browser storage"). Risk: any script running on core's origin can read it. Mitigations: strict CSP (`script-src 'self'`, no inline scripts), no third-party origins, the token is a dashboard bearer token only and never a cluster credential, and the UI clears it on sign-out and on any 401. Users can opt out per browser (memory only). Never log it or put it in a URL.
 - **`oidc` mode:**
   - Trust identity headers only from the proxy's source. A NetworkPolicy allows ingress to core only from the proxy, and the proxy's address range is a setting.
   - Write routes require a custom header and `SameSite=Strict` cookies on the proxy side, as CSRF protection.

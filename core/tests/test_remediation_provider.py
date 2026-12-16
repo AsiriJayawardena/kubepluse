@@ -15,7 +15,7 @@ import pytest
 
 from kubepulse.remediation.credentials import ApiKeyFile
 from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
-from kubepulse.remediation.provider import Message, ProviderError, ProviderResult, prompt_sha256
+from kubepulse.remediation.provider import Attempt, Message, ProviderError, ProviderResult, prompt_sha256
 from kubepulse.remediation.replay import Recording, RecordingProvider, ReplayProvider
 
 from openaistub import Reply, StubProvider, completion, error
@@ -198,6 +198,65 @@ def test_redirects_are_not_followed_so_the_key_stays_with_base_url() -> None:
         assert elsewhere.requests == []
     assert err.kind == "client"
     assert [a.outcome for a in err.attempts] == ["http_307"]
+
+
+def test_every_attempt_is_reported_before_the_next_request() -> None:
+    # Review finding 2: the job audits each request as it happens, so nothing sent is lost later.
+    seen: list[tuple[str, int]] = []
+    with StubProvider([error(503), error(429), completion(ANSWER)]) as stub:
+
+        async def on_attempt(attempt: Attempt) -> None:
+            seen.append((attempt.outcome, len(stub.requests)))
+
+        p = provider(stub, sleeps=[])
+        result = asyncio.run(
+            p.complete(MESSAGES, SCHEMA, temperature=0.2, max_tokens=900, seed=None, on_attempt=on_attempt)
+        )
+    assert seen == [("http_503", 1), ("http_429", 2), ("ok", 3)]
+    assert result.attempts[-1].model == "stub-model"
+
+
+def test_a_failing_audit_stops_further_requests() -> None:
+    async def broken(_: Attempt) -> None:
+        raise OSError("the store is gone")
+
+    with StubProvider([error(503)]) as stub:
+        with pytest.raises(OSError):
+            asyncio.run(
+                provider(stub, sleeps=[]).complete(
+                    MESSAGES, SCHEMA, temperature=0.2, max_tokens=900, seed=None, on_attempt=broken
+                )
+            )
+        assert len(stub.requests) == 1  # fail closed: no unaudited retry
+
+
+def test_a_cancelled_request_is_reported_as_cancelled() -> None:
+    seen: list[str] = []
+
+    async def on_attempt(attempt: Attempt) -> None:
+        seen.append(attempt.outcome)
+
+    async def scenario(stub: StubProvider) -> None:
+        task = asyncio.create_task(
+            provider(stub, timeout=30).complete(
+                MESSAGES, SCHEMA, temperature=0.2, max_tokens=900, seed=None, on_attempt=on_attempt
+            )
+        )
+        while not stub.requests:
+            await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with StubProvider([Reply(200, completion(ANSWER).body, delay=5.0)]) as stub:
+        asyncio.run(scenario(stub))
+    assert seen == ["cancelled"]
+
+
+def test_the_http_client_ignores_proxy_and_netrc_environment() -> None:
+    # Review finding 9: no HTTP(S)_PROXY, .netrc or SSL_CERT_FILE from the pod's environment.
+    p = OpenAICompatibleProvider(base_url="https://api.example.com/v1", model="m", timeout_seconds=5)
+    assert p._trust_env is False
 
 
 def test_unreachable_provider_is_a_transport_error() -> None:

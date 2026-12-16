@@ -8,7 +8,7 @@ Cluster access:
 
 Process options that are not Helm values come from flags and the downward API (see
 docs/specs/config.md, "Runtime options"): `--data-dir` (the PVC), `--kb`, `--token-file`,
-`--llm-api-key-file`, `--namespace`/`POD_NAMESPACE`, `POD_NAME`.
+`--llm-api-key-file`, `--metrics-auth-dir`, `--namespace`/`POD_NAMESPACE`, `POD_NAME`.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from kubepulse.service.defaults import (
     METRICS_PORT,
 )
 from kubepulse.service.kube import KubeClient, RestKubeClient, in_cluster
+from kubepulse.service.metrics_auth import BasicAuthFiles, MetricsAuthError
 from kubepulse.service.settings import ConfigError, Settings, load_settings
 from kubepulse.store.db import DB_FILE, sqlite_engine, upgrade
 from kubepulse.store.repo import Store
@@ -59,6 +60,7 @@ class ServeArgs:
     kb_schema: Path | None = None
     token_file: Path | None = None
     llm_api_key_file: Path = DEFAULT_LLM_API_KEY_FILE
+    metrics_auth_dir: Path | None = None
     ui_dir: Path | None = DEFAULT_UI_DIR
     host: str | None = None
     port: int = API_PORT
@@ -103,6 +105,17 @@ def check_llm_api_key(settings: Settings, key_file: Path) -> None:
         )
 
 
+def check_metrics_auth(directory: Path | None) -> None:
+    """`--metrics-auth-dir`, when set, must hold non-empty `username` and `password` files
+    (config.md, "Runtime options"). Neither the path nor a value is echoed."""
+    if directory is None:
+        return
+    try:
+        BasicAuthFiles(directory).check()
+    except MetricsAuthError as exc:
+        raise ServeError(str(exc)) from None
+
+
 def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
     try:
         settings = load_settings(args.config)
@@ -110,6 +123,7 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         raise ServeError(str(exc)) from None
     check_settings(settings)
     check_llm_api_key(settings, args.llm_api_key_file)
+    check_metrics_auth(args.metrics_auth_dir)
 
     namespace = args.namespace or os.environ.get("POD_NAMESPACE") or None
     if args.leader_elect and not namespace:
@@ -141,6 +155,7 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         context=args.context,
         leader_elect=args.leader_elect,
         llm_api_key_file=args.llm_api_key_file,
+        metrics_auth_dir=args.metrics_auth_dir,
     )
     core = CoreService(settings, options, kube, store, kb)
     return core, Authenticator(auth_mode, token_file), pod
@@ -172,4 +187,5 @@ def serve(args: ServeArgs) -> int:
         metrics_server.shutdown()
         metrics_thread.join(timeout=2)
         core.store.close()
+        logs.shutdown()
     return 0

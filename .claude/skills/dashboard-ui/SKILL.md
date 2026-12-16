@@ -105,7 +105,7 @@ ui/src/
 ## Auth
 
 - `GET /api/v1/overview` should return the auth mode and capabilities, so write controls render only when allowed. Until core reports them, the UI learns from the first refused write: a 403 `writes-disabled` (auth mode `none`) disables write controls for the session and shows the kubectl alternative.
-- `token` mode prompts for the token and keeps it in memory only, never in `localStorage`.
+- `token` mode prompts for the token (dialog with a masked field and "Keep me signed in on this browser", checked by default). Decision 2026-12-16 (the user's choice): it persists in memory plus `localStorage` (try/catch) so refreshes and restarts stay signed in; unchecked, memory only. Never in a URL or a log. It is cleared on Sign out, on any 401 (API or SSE) and when a different token is entered. Risk: a script on core's origin can read `localStorage`; mitigations: strict CSP, no third-party origins, a dashboard bearer token only (never a cluster credential), clearing on 401. See `docs/specs/ui-design.md`, "Sign-in".
 - `oidc` mode relies on the proxy session.
 
 ## Testing

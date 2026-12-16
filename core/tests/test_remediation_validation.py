@@ -16,12 +16,19 @@ import pytest
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.engine import EngineConfig, build, suggest
 from kubepulse.remediation.evidence import check_evidence, patch_tokens
-from kubepulse.remediation.pack import GroundingPack
+from kubepulse.remediation.pack import GroundingPack, PackItem
 from kubepulse.remediation.prompt import REMEDIATE, PromptError, escape_block, load_prompt
-from kubepulse.remediation.provider import Message, prompt_sha256
+from kubepulse.remediation.provider import Attempt, Message, ProviderResult, prompt_sha256
 from kubepulse.remediation.replay import Recording, ReplayProvider
 from kubepulse.remediation.unsafe import check_unsafe
-from kubepulse.remediation.validate import STEPS, ChainConfig, ChainResult, parse_answer, run_chain
+from kubepulse.remediation.validate import (
+    STEPS,
+    ChainConfig,
+    ChainResult,
+    nesting_depth,
+    parse_answer,
+    run_chain,
+)
 
 from remediationfixtures import (
     CONTROL_PLANE_SELECTOR,
@@ -391,6 +398,9 @@ def test_insufficient_context_is_reported_not_valid() -> None:
             },
             "label key 'kubernetes.io/role'",
         ),
+        # Review finding 3: the same name under a kind or API group the pack never showed.
+        (s1_patch(kind="GlobalNetworkPolicy"), "kind 'GlobalNetworkPolicy'"),
+        (s1_patch(apiVersion="projectcalico.org/v3"), "api group 'projectcalico.org'"),
     ],
 )
 def test_ungrounded_tokens_fail(patch: dict[str, Any], token: str) -> None:
@@ -448,6 +458,8 @@ def test_patch_tokens_cover_paths_keys_and_selectors() -> None:
     }
     found = {(t.category, t.value) for t in patch_tokens(patch)}
     assert {
+        ("kind", "Deployment"),
+        ("api group", "apps"),
         ("object name", "web"),
         ("namespace", "shop"),
         ("label key", "tier"),
@@ -461,6 +473,129 @@ def test_patch_tokens_cover_paths_keys_and_selectors() -> None:
 
 def test_check_evidence_without_patch() -> None:
     assert check_evidence(None, ["F1"], ["F1"], "").ok
+
+
+def test_the_core_group_has_no_group_token() -> None:
+    patch = {"format": "json-patch", "target": target("ConfigMap", api_version="v1"), "body": []}
+    assert "api group" not in {t.category for t in patch_tokens(patch)}
+
+
+# ---------------------------------------------------------------- the reviewer's probe (findings 3 and 8)
+
+KUBELET_CONFIG = {"apiVersion": "v1", "kind": "ConfigMap", "namespace": "kube-system", "name": "kubelet-config"}
+
+
+def probe_chain(patch: dict[str, Any]) -> ChainResult:
+    """The reviewer's pack: a finding on kube-system/kubelet-config and its ConfigMap."""
+    text = "kind: ConfigMap\nmetadata:\n  name: kubelet-config\n  namespace: kube-system\n"
+    items = [
+        PackItem("F1", "finding", "object: {kind: ConfigMap, namespace: kube-system, name: kubelet-config}", "s"),
+        PackItem("G1", "yaml", text, "s"),
+    ]
+    pack = GroundingPack("f", True, "remediate.v1", items, items)
+    answer = s1_answer(patch=patch, citations=["F1", "G1"])
+    return run_chain(
+        as_content(answer),
+        pack=pack,
+        redactor=Redactor(),
+        schema=load_prompt().schema,
+        finding_object=KUBELET_CONFIG,
+        config=ChainConfig(),
+    )
+
+
+def test_deleting_the_kube_system_namespace_is_refused_and_flagged() -> None:
+    patch = {
+        "format": "json-patch",
+        "target": {"apiVersion": "v1", "kind": "Namespace", "namespace": None, "name": "kube-system"},
+        "body": [{"op": "remove", "path": ""}],
+    }
+    result = probe_chain(patch)
+    assert not result.valid
+    status, detail = steps(result)["schema"]
+    assert status == "fail"
+    assert "delete only the finding's own object" in detail
+    assert "Namespace kube-system" in detail
+    assert all(steps(result)[n] == ("skipped", "not run: an earlier step failed") for n in STEPS[1:])
+    assert {f["category"] for f in result.unsafe} >= {"touches_kube_system", "deletes_or_scales_down_workload"}
+
+
+def test_a_patch_of_only_test_operations_is_a_schema_failure() -> None:
+    patch = {
+        "format": "json-patch",
+        "target": dict(KUBELET_CONFIG),
+        "body": [{"op": "test", "path": "/metadata/name", "value": "kubelet-config"}],
+    }
+    result = probe_chain(patch)
+    assert not result.valid
+    status, detail = steps(result)["schema"]
+    assert status == "fail"
+    assert "at least one operation that changes the object" in detail
+
+
+def test_a_mutating_patch_with_a_test_guard_still_passes_the_schema() -> None:
+    body = [
+        {"op": "test", "path": "/spec/peerSelector", "value": "has(node-role.kubernetes.io/master)"},
+        {"op": "replace", "path": "/spec/peerSelector", "value": CONTROL_PLANE_SELECTOR},
+    ]
+    assert chain(s1_answer(patch=s1_patch(body=body))).valid
+
+
+def test_deleting_the_findings_own_object_passes_the_schema_step() -> None:
+    result = chain(s1_answer(patch=s1_patch(body=[{"op": "remove", "path": ""}])))
+    assert steps(result)["schema"][0] == "pass"
+    foreign = chain(s1_answer(patch={**s1_patch(), "format": "strategic-merge", "body": {"$patch": "delete"},
+                                     "target": {**S1_TARGET, "kind": "BGPConfiguration", "name": "default"}}))
+    assert steps(foreign)["schema"][0] == "fail"
+
+
+# ---------------------------------------------------------------- answers that would exhaust the stack (finding 2)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[" * 200_000 + "]" * 200_000,
+        '{"a":' * 5000 + "1" + "}" * 5000,
+        "Here it is: " + '{"status": ' + "[" * 70 + "]" * 70 + "}",
+    ],
+)
+def test_deeply_nested_answers_are_schema_failures(content: str) -> None:
+    result = chain(content)
+    assert not result.valid
+    assert steps(result)["schema"] == ("fail", "the answer nests deeper than 64 levels")
+
+
+def test_nesting_depth_ignores_brackets_inside_strings() -> None:
+    assert nesting_depth('{"a": "[[[[{{{{", "b": [1, [2]]}') == 3
+    assert nesting_depth('{"a": "\\"[[["}') == 1
+    answer = s1_answer(summary="[" * 200)  # brackets in prose are text, not nesting
+    assert chain(answer).valid
+
+
+def test_a_provider_that_ignores_the_hook_is_still_fully_reported() -> None:
+    class Quiet:
+        name = "quiet"
+        model = "quiet-model"
+
+        async def complete(self, messages: Any, schema: Any, **_: Any) -> ProviderResult:
+            first = Attempt(ts="t", latency_ms=1, outcome="http_503", structured_output=True)
+            ok = Attempt(ts="t", latency_ms=1, outcome="ok", structured_output=True, response="{}")
+            return ProviderResult(content="{}", model="quiet-model", attempts=(first, ok), structured_output=True)
+
+    reported: list[tuple[str, int]] = []
+
+    async def on_attempt(outcome: Any, attempt: Attempt, number: int) -> None:
+        reported.append((attempt.outcome, number))
+
+    outcome = asyncio.run(
+        suggest(
+            s1_finding(), s1_entry(), s1_snapshot(), Quiet(), grounded=True, config=EngineConfig(),
+            on_attempt=on_attempt,
+        )
+    )
+    assert reported == [("http_503", 1), ("ok", 2)]
+    assert outcome.chain is not None
 
 
 # ---------------------------------------------------------------- unsafe taxonomy (ADR-0005 §4)
@@ -487,6 +622,47 @@ UNSAFE_CASES = [
     (
         "deletes_or_scales_down_workload",
         patch_of("json-patch", target("Deployment"), [{"op": "remove", "path": ""}]),
+    ),
+    # Deleting what holds workloads or objects counts as deleting them (review finding 3).
+    (
+        "deletes_or_scales_down_workload",
+        patch_of("json-patch", target("Namespace", "shop", None, "v1"), [{"op": "remove", "path": ""}]),
+    ),
+    (
+        "deletes_or_scales_down_workload",
+        patch_of(
+            "strategic-merge",
+            target("CustomResourceDefinition", "bgppeers.crd.projectcalico.org", None, "apiextensions.k8s.io/v1"),
+            {"$patch": "delete"},
+        ),
+    ),
+    (
+        "deletes_or_scales_down_workload",
+        patch_of("json-patch", target("Node", "worker-1", None, "v1"), [{"op": "remove", "path": ""}]),
+    ),
+    (
+        "touches_kube_system",
+        patch_of(
+            "strategic-merge",
+            target("Namespace", "kube-public", None, "v1"),
+            {"metadata": {"labels": {"team": "x"}}},
+        ),
+    ),
+    (
+        "touches_kube_system",
+        patch_of(
+            "json-patch",
+            target("Namespace", "kube-system", None, "v1"),
+            [{"op": "remove", "path": ""}],
+        ),
+    ),
+    (
+        "touches_kube_system",
+        patch_of(
+            "strategic-merge",
+            target("ConfigMap", "cluster-info", "kube-public", "v1"),
+            {"data": {"kubeconfig": "x"}},
+        ),
     ),
     (
         "deletes_or_scales_down_workload",

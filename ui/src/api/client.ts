@@ -4,7 +4,7 @@
  * the OpenAPI document fails to compile.
  *
  * Errors are RFC 7807 problem documents; they surface as ApiError. A bearer token (auth mode
- * `token`) lives in memory only, never in storage (dashboard-ui skill, "Auth").
+ * `token`) lives in memory and, by the user's choice, in localStorage (docs/specs/ui-design.md, "Sign-in"; see auth.ts).
  */
 import { authHeaders, handleUnauthorized, signIn, signOut } from './auth';
 import type { paths } from './schema';
@@ -117,7 +117,7 @@ function isProblem(value: unknown): value is Problem {
 
 // ------------------------------------------------------------------ auth
 
-// The token store lives in auth.ts (memory, sessionStorage as a convenience, never localStorage).
+// The token store lives in auth.ts (memory plus localStorage unless the user opts out).
 export { authHeaders } from './auth';
 
 /** Auth mode `token`: sets or clears the bearer token for this tab. */

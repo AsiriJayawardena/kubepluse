@@ -1,0 +1,375 @@
+"""The event loop never waits on slow work: `/healthz` answers in about 200 ms whatever runs.
+
+On kind, `/healthz` itself missed its 3 s liveness timeout, so something stalled the asyncio loop
+that serves every request. Each test here makes one candidate slow with a fake that sleeps (a
+sleep in a thread is harmless; the same sleep on the loop stalls everything) and checks that
+`/healthz` keeps answering within `BUDGET`:
+
+- the metrics store (readiness ping, availability check, series queries)
+- informer ingest into the cluster cache, while `/readyz` reads the cache
+- the change journal's diffing
+- snapshot writing and the snapshot diff endpoint
+- the remediation pack build, validation and the provider's first TLS set-up
+- store calls behind API routes, and the store ping behind `/readyz`
+
+Plus the self-observability that would have named the culprit: the loop-lag histogram, the stall
+watchdog's stack report and garbage-collection pause timing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import gc
+import ssl
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
+
+from kubepulse.api.app import create_app
+from kubepulse.api.auth import Authenticator
+from kubepulse.kb.loader import load_kb
+from kubepulse.remediation import engine as engine_module
+from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
+from kubepulse.remediation.provider import LLMProvider
+from kubepulse.remediation.replay import ReplayProvider
+from kubepulse.service.core import CoreService, RuntimeOptions
+from kubepulse.service.kube import RetryPolicy
+from kubepulse.service.loopwatch import install_gc_timing
+from kubepulse.service.promql import PromqlClient
+from kubepulse.service.settings import parse_settings
+from kubepulse.store.db import sqlite_engine, upgrade
+from kubepulse.store.repo import Store
+
+from conftest import SCHEMA_PATH, TEST_KB
+from kubefake import KUBEPULSE_CRDS, FakeKubeClient
+from openaistub import StubProvider, completion
+from promqlstub import StubStore
+from remediationfixtures import S1_REPLAY, as_content, s1_answer, s1_finding, s1_objects, s1_snapshot
+
+BUDGET = 0.2
+SLOW = 1.5
+TOKEN = "loop-test-token-0123456789"  # noqa: S105 - test token
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+S1_FINDING_ID = "f_6022f649b35e7ade"
+
+
+def poll(predicate: Callable[[], bool], timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise AssertionError("condition not reached in time")
+
+
+class Slow:
+    """Stands in for a function: signals `started`, sleeps `seconds`, then calls the real one."""
+
+    def __init__(self, real: Callable[..., Any] | None = None, seconds: float = SLOW, result: Any = None) -> None:
+        self.real = real
+        self.seconds = seconds
+        self.result = result
+        self.started = threading.Event()
+        self.calls = 0
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self.calls += 1
+        self.started.set()
+        time.sleep(self.seconds)
+        return self.real(*args, **kwargs) if self.real is not None else self.result
+
+
+class Core:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        provider: LLMProvider | None = None,
+        promql: PromqlClient | None = None,
+    ) -> None:
+        engine = sqlite_engine(tmp_path / "kubepulse.db")
+        upgrade(engine)
+        self.store = Store(engine)
+        token_file = tmp_path / "token"
+        token_file.write_text(TOKEN, encoding="utf-8")
+        options = RuntimeOptions(
+            data_dir=tmp_path / "data",
+            namespace=None,
+            identity="test",
+            leader_elect=False,
+            informer_kwargs={"retry_failed_seconds": 0.05},
+        )
+        kb = load_kb(TEST_KB, schema_path=SCHEMA_PATH, check_fixtures=False)
+        fake = FakeKubeClient(s1_objects(), extra_resources=KUBEPULSE_CRDS)
+        settings = parse_settings({"agent": {"enabled": False}})
+        self.core = CoreService(settings, options, fake, self.store, kb, promql)
+        if provider is not None:
+            self.core.remediations.providers = {provider.name: provider}
+            self.core.remediations.default_provider = provider.name
+        self.app = create_app(self.core, Authenticator("token", token_file))
+        self.store.record_run("ua-s1", [s1_finding()])
+
+
+@pytest.fixture
+def cores() -> Iterator[list[Core]]:
+    made: list[Core] = []
+    yield made
+    for core in made:
+        core.store.close()
+
+
+def make(cores: list[Core], tmp_path: Path, **kwargs: Any) -> Core:
+    core = Core(tmp_path, **kwargs)
+    cores.append(core)
+    return core
+
+
+def ready(client: TestClient) -> None:
+    poll(lambda: client.get("/readyz").status_code == 200)
+
+
+def in_background(fn: Callable[[], Any]) -> threading.Thread:
+    thread = threading.Thread(target=fn, daemon=True)
+    thread.start()
+    return thread
+
+
+def assert_healthz_fast(client: TestClient, while_: threading.Event | None = None, samples: int = 5) -> None:
+    """`/healthz` answers within BUDGET every time while the slow work runs."""
+    if while_ is not None:
+        assert while_.wait(timeout=30), "the slow fake never ran"
+    took = []
+    for _ in range(samples):
+        started = time.monotonic()
+        assert client.get("/healthz").status_code == 200
+        took.append(time.monotonic() - started)
+        time.sleep(0.05)
+    assert max(took) < BUDGET, took
+
+
+def node_change() -> dict[str, Any]:
+    node = copy.deepcopy(next(o for o in s1_objects() if o["kind"] == "Node"))
+    node["metadata"]["resourceVersion"] = "999999"
+    node["metadata"].setdefault("labels", {})["kubepulse.example.io/loop-test"] = "1"
+    return node
+
+
+# ---------------------------------------------------------------- the metrics store
+
+
+def test_a_hanging_metrics_store_stalls_nothing(tmp_path: Path, cores: list[Core]) -> None:
+    with StubStore(lambda path, params: (200, b"{}", 20.0)) as stub:
+        promql = PromqlClient(
+            stub.url, timeout=10.0, retry=RetryPolicy(attempts=2, base_seconds=0.01, max_seconds=0.02)
+        )
+        env = make(cores, tmp_path, promql=promql)
+        with TestClient(env.app) as client:
+            ready(client)
+            series = in_background(lambda: client.get("/api/v1/series?feature=node_cpu", headers=AUTH))
+            poll(lambda: any(p.endswith("/query_range") for p, _ in stub.requests))
+            assert_healthz_fast(client)
+            started = time.monotonic()
+            assert client.get("/readyz").status_code == 200
+            assert time.monotonic() - started < BUDGET
+        series.join(timeout=1)
+
+
+# ---------------------------------------------------------------- the cluster cache and the journal
+
+
+def test_slow_informer_ingest_does_not_hold_the_cache_lock(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        from kubepulse.service import cache as cache_module
+
+        slow = Slow(cache_module.ingest_with_digests)
+        monkeypatch.setattr(cache_module, "ingest_with_digests", slow)
+        ingest = in_background(lambda: env.core.cache.apply("nodes", "MODIFIED", node_change()))
+        assert slow.started.wait(timeout=10)
+        # `/readyz` reads the cache on the loop; with ingest under the lock it would stall the loop.
+        readyz = in_background(lambda: client.get("/readyz"))
+        assert_healthz_fast(client)
+        ingest.join(timeout=10)
+        readyz.join(timeout=10)
+
+
+def test_slow_change_journal_diffing_stays_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        from kubepulse.service import journal as journal_module
+
+        slow = Slow(journal_module.build_record)
+        monkeypatch.setattr(journal_module, "build_record", slow)
+        change = in_background(lambda: env.core.cache.apply("nodes", "MODIFIED", node_change()))
+        readyz = in_background(lambda: client.get("/readyz"))
+        assert_healthz_fast(client, slow.started)
+        change.join(timeout=10)
+        readyz.join(timeout=10)
+
+
+# ---------------------------------------------------------------- snapshots
+
+
+def test_slow_snapshot_writing_stays_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    slow = Slow(env.core.snapshotter.take)
+    monkeypatch.setattr(env.core.snapshotter, "take", slow)
+    with TestClient(env.app) as client:
+        assert_healthz_fast(client, slow.started)  # the scheduled snapshot runs once the cache syncs
+
+
+def test_the_snapshot_diff_runs_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    snapshot = s1_snapshot()
+    monkeypatch.setattr(env.core.snapshotter, "load", lambda snapshot_id: snapshot)
+    slow = Slow(result={"from": "a", "to": "b", "added": [], "removed": [], "changed": []})
+    monkeypatch.setattr("kubepulse.api.routes.snapshots.hidden_snapshot_diff", slow)
+    with TestClient(env.app) as client:
+        ready(client)
+        diff = in_background(
+            lambda: client.get("/api/v1/snapshots/diff?a=0123456789abcdef&b=fedcba9876543210", headers=AUTH)
+        )
+        assert_healthz_fast(client, slow.started)
+        diff.join(timeout=10)
+
+
+# ---------------------------------------------------------------- remediation
+
+
+def test_a_slow_pack_build_stays_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = Slow(engine_module.build)
+    monkeypatch.setattr(engine_module, "build", slow)
+    env = make(cores, tmp_path, provider=ReplayProvider.load(S1_REPLAY))
+    with TestClient(env.app) as client:
+        ready(client)
+        assert client.post(f"/api/v1/findings/{S1_FINDING_ID}/remediations", json={}, headers=AUTH).status_code == 202
+        assert_healthz_fast(client, slow.started)
+
+
+def test_slow_validation_stays_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = Slow(engine_module.run_chain)
+    monkeypatch.setattr(engine_module, "run_chain", slow)
+    env = make(cores, tmp_path, provider=ReplayProvider.load(S1_REPLAY))
+    with TestClient(env.app) as client:
+        ready(client)
+        job = client.post(f"/api/v1/findings/{S1_FINDING_ID}/remediations", json={}, headers=AUTH).json()
+        assert_healthz_fast(client, slow.started)
+        poll(lambda: client.get(f"/api/v1/remediations/{job['id']}", headers=AUTH).json()["state"] == "completed")
+
+
+def test_the_first_tls_set_up_stays_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = Slow(result=ssl.create_default_context())
+    monkeypatch.setattr("kubepulse.remediation.openai_compatible._tls_context", slow)
+    with StubProvider([completion(as_content(s1_answer()))]) as stub:
+        provider = OpenAICompatibleProvider(base_url=stub.base_url, model="m", timeout_seconds=10)
+        env = make(cores, tmp_path, provider=provider)
+        with TestClient(env.app) as client:
+            ready(client)
+            client.post(f"/api/v1/findings/{S1_FINDING_ID}/remediations", json={}, headers=AUTH)
+            assert_healthz_fast(client, slow.started)
+
+
+# ---------------------------------------------------------------- the store
+
+
+def test_slow_store_calls_behind_routes_stay_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        slow = Slow(env.store.list_findings)
+        monkeypatch.setattr(env.store, "list_findings", slow)
+        answers: list[Any] = []
+        findings = in_background(lambda: answers.append(client.get("/api/v1/findings", headers=AUTH)))
+        assert_healthz_fast(client, slow.started)
+        findings.join(timeout=10)
+    assert answers[0].status_code == 200
+
+
+def test_a_hanging_store_ping_answers_readyz_before_the_probe_times_out(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        slow = Slow(env.store.ping, seconds=10.0)
+        monkeypatch.setattr(env.store, "ping", slow)
+        readyz: list[Any] = []
+        started = time.monotonic()
+        probe = in_background(lambda: readyz.append(client.get("/readyz")))
+        assert_healthz_fast(client, slow.started)
+        probe.join(timeout=10)
+        took = time.monotonic() - started
+    assert took < 3.0  # the kubelet's probe timeout
+    assert readyz[0].status_code == 503
+    assert readyz[0].json()["checks"]["store"]["ok"] is False
+
+
+# ---------------------------------------------------------------- self-observability
+
+
+def sample(name: str, labels: dict[str, str] | None = None) -> float:
+    return REGISTRY.get_sample_value(name, labels or {}) or 0.0
+
+
+def test_a_stall_is_measured_counted_and_located(tmp_path: Path, cores: list[Core]) -> None:
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        poll(lambda: sample("kubepulse_core_event_loop_lag_seconds_count") > 0)
+        stalls = sample("kubepulse_core_event_loop_stalls_total")
+
+        async def blocking_call_on_the_loop() -> None:
+            time.sleep(1.6)  # exactly what must never happen
+
+        client.portal.call(blocking_call_on_the_loop)
+        poll(lambda: env.core.loopwatch.last_stall is not None, timeout=5)
+        assert sample("kubepulse_core_event_loop_stalls_total") == stalls + 1
+        where = env.core.loopwatch.last_stall or []
+        assert any("blocking_call_on_the_loop" in frame for frame in where), where
+        assert env.core.loopwatch.max_lag >= 1.0
+        assert sample("kubepulse_core_event_loop_lag_seconds_bucket", {"le": "+Inf"}) > sample(
+            "kubepulse_core_event_loop_lag_seconds_bucket", {"le": "1.0"}
+        )
+
+
+def test_garbage_collection_pauses_are_timed() -> None:
+    install_gc_timing()
+    before = sample("kubepulse_core_gc_pause_seconds_count", {"generation": "2"})
+    gc.collect()
+    assert sample("kubepulse_core_gc_pause_seconds_count", {"generation": "2"}) == before + 1
+
+
+def test_the_loop_watch_stops_with_core(tmp_path: Path, cores: list[Core]) -> None:
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        assert env.core.loopwatch._watchdog is not None
+        watchdog = env.core.loopwatch._watchdog
+    watchdog.join(timeout=2)
+    assert not watchdog.is_alive()
+    asyncio.run(asyncio.sleep(0))  # nothing left scheduled on a closed loop

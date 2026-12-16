@@ -61,7 +61,7 @@ Routes: `/`, `/readiness`, `/nodes`, `/nodes/:name`, `/timeline` and `/findings/
 
 **Live updates.** One stream connection per app reads `/api/v1/stream` with `fetch` (so it can send `Last-Event-ID` after any reconnect, and `Authorization` in auth mode `token`), reconnects with exponential backoff and jitter, and invalidates the matching queries per event (`src/sse/invalidation.ts`). The header's live indicator shows Live, Connecting, Reconnecting or Offline (down for over 10 s); views then show a "Live updates paused" notice.
 
-**Auth.** Core doesn't report its auth mode yet, so the UI learns it from the first refused write: a 403 `writes-disabled` (auth mode `none`, the kind default) disables write controls for the session, and Upgrade readiness shows the `kubectl apply` alternative. A bearer token (auth mode `token`) is kept in memory only; the prompt for it isn't built yet.
+**Auth.** Core doesn't report its auth mode yet, so the UI learns it from the first refused write: a 403 `writes-disabled` (auth mode `none`, the kind default) disables write controls for the session, and Upgrade readiness shows the `kubectl apply` alternative. A bearer token (auth mode `token`) is kept in memory and, unless "Keep me signed in on this browser" is unticked in the sign-in dialog, in `localStorage`; it is cleared on sign-out and on any 401.
 
 **Tests.** View and hook tests render the whole app with `renderRoute()` against a fetch mock (`src/test/api.ts`) answering from fixtures typed with the generated API types (`src/test/fixtures.ts`), and a fake live stream (`src/test/stream.ts`).
 

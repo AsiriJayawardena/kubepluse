@@ -9,14 +9,20 @@
 from __future__ import annotations
 
 import ast
+import io
+import json
+import logging
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from kubepulse.cli import build_parser
+from kubepulse.service import logs
 from kubepulse.service.defaults import DEFAULT_LLM_API_KEY_FILE
 from kubepulse.service.serve import ServeError, check_llm_api_key
-from kubepulse.service.settings import ConfigError, Settings, parse_settings
+from kubepulse.service.settings import ConfigError, Settings, is_cluster_local, parse_settings
 
 CORE = Path(__file__).resolve().parents[1] / "kubepulse"
 ADVISE_ONLY = [
@@ -102,3 +108,118 @@ def test_provider_settings() -> None:
     for bad in ({"type": "anthropic"}, {"baseUrl": "ftp://x"}, {"temperature": 5}, {"apiKey": "sk-x"}):
         with pytest.raises(ConfigError):
             settings(provider=bad)
+
+
+# ---------------------------------------------------------------- where the key and unmasked prompts may go (findings 9, 10)
+
+CLUSTER_LOCAL = (
+    "http://ollama.kubepulse-system.svc:11434/v1",
+    "http://vllm.models.svc.cluster.local:8000/v1",
+    "http://localhost:11434/v1",
+    "http://10.96.12.4:8000/v1",
+    "http://172.20.0.5/v1",
+    "http://192.168.1.10/v1",
+    "http://[fd00::1]:8000/v1",
+)
+NOT_LOCAL = (
+    "http://api.example.com/v1",
+    "http://ollama.svc.attacker.example/v1",
+    "http://8.8.8.8/v1",
+    "http://100.64.0.1/v1",
+    "http://ollama/v1",
+)
+
+
+@pytest.mark.parametrize("url", CLUSTER_LOCAL)
+def test_cluster_local_hosts(url: str) -> None:
+    assert is_cluster_local(url)
+
+
+@pytest.mark.parametrize("url", NOT_LOCAL)
+def test_hosts_outside_the_cluster(url: str) -> None:
+    assert not is_cluster_local(url)
+
+
+@pytest.mark.parametrize("url", NOT_LOCAL)
+def test_an_api_key_is_never_sent_over_plain_http_outside_the_cluster(url: str) -> None:
+    with pytest.raises(ConfigError, match="apiKeySecret needs an https baseUrl") as info:
+        settings(provider={"baseUrl": url, "apiKeySecret": "llm-key"})
+    assert url not in str(info.value)  # configuration errors never echo the URL
+    settings(provider={"baseUrl": url.replace("http://", "https://", 1), "apiKeySecret": "llm-key"})
+    settings(provider={"baseUrl": url})  # no key: nothing to protect
+
+
+@pytest.mark.parametrize("url", CLUSTER_LOCAL)
+def test_an_api_key_may_use_http_inside_the_cluster(url: str) -> None:
+    settings(provider={"baseUrl": url, "apiKeySecret": "llm-key"})
+
+
+def test_redaction_can_be_switched_off_only_for_a_cluster_local_provider() -> None:
+    with pytest.raises(ConfigError, match="redaction.enabled: false is allowed only") as info:
+        settings(provider={"baseUrl": "https://api.example.com/v1"}, redaction={"enabled": False})
+    assert "example.com" not in str(info.value)
+    local = settings(redaction={"enabled": False})  # the default in-cluster Ollama
+    assert local.remediation.redaction.enabled is False
+
+
+# ---------------------------------------------------------------- logs (finding 9, and logging never blocks)
+
+
+@pytest.fixture
+def restore_logging() -> Iterator[None]:
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    quiet = {name: logging.getLogger(name).level for name in ("httpx", "httpcore", "uvicorn.access")}
+    yield
+    logs.shutdown()
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    for name, previous in quiet.items():
+        logging.getLogger(name).setLevel(previous)
+
+
+def test_http_client_loggers_never_log_the_provider_url(restore_logging: None) -> None:
+    out = io.StringIO()
+    logs.configure("info", stream=out)
+    logging.getLogger("httpx").info("HTTP Request: POST https://llm.internal.example/v1/chat/completions")
+    logging.getLogger("httpcore.connection").info("connect_tcp.started host='llm.internal.example'")
+    logging.getLogger("kubepulse.test").warning("remediation %s failed (%s)", "s_1", "Timeout")
+    logs.shutdown()
+    text = out.getvalue()
+    assert "llm.internal.example" not in text
+    [line] = [json.loads(x) for x in text.splitlines()]
+    assert line["msg"] == "remediation s_1 failed (Timeout)"
+
+
+def test_logging_never_blocks_when_stderr_stalls(restore_logging: None) -> None:
+    class Stalled(io.StringIO):
+        stalled = True
+
+        def write(self, text: str) -> int:
+            if self.stalled:
+                time.sleep(1.0)
+            return super().write(text)
+
+    stream = Stalled()
+    logs.configure("info", stream=stream)
+    log = logging.getLogger("kubepulse.test")
+    started = time.monotonic()
+    for number in range(50):
+        log.warning("event %d", number)
+    took = time.monotonic() - started
+    stream.stalled = False  # let the writer drain at teardown
+    assert took < 0.2
+
+
+def test_queued_records_keep_the_exception_class_without_the_traceback(restore_logging: None) -> None:
+    out = io.StringIO()
+    logs.configure("info", stream=out)
+    try:
+        raise ValueError("secret-detail-in-message")
+    except ValueError:
+        logging.getLogger("kubepulse.test").exception("job failed")
+    logs.shutdown()
+    [line] = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert line["exc_type"] == "ValueError"
+    assert "traceback" not in line
+    assert "secret-detail-in-message" not in out.getvalue()

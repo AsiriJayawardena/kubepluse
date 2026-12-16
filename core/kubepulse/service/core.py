@@ -5,15 +5,21 @@ Every replica:
 - runs the agent-heartbeat informer and turns Lease ages into `agent.silent`/`agent.recovered`;
 - builds change records from cache events (`service.journal`; a follower keeps a short window);
 - runs the remediation jobs it accepts (`remediation.jobs`: advise only, limits counted in the
-  store, interrupted jobs failed on stop);
+  store, interrupted jobs failed on stop, jobs a crashed process left behind swept at start-up);
+- pings the metrics store in the background; `/readyz` only reads the last result;
+- watches its own event loop (`service.loopwatch`: lag metric, stall watchdog, GC pauses);
 - serves the API (`kubepulse.api.app`).
+
+Nothing blocking runs on the event loop: store, file, PromQL and CPU-heavy work goes through
+`asyncio.to_thread` (a 32-thread default executor), health pings through their own two threads.
 
 The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
 - the UpgradeAssessment controller;
 - the change journal's writer (`core.changes`), which stores records and publishes `change.recorded`;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
-- the daily retention job: audit, provider calls and finished remediation jobs
-  (`audit.retentionDays`), and changes (`core.changes.retentionDays`).
+- the daily retention job: remediation jobs past their deadline (failed as interrupted), audit,
+  provider calls and finished remediation jobs (`audit.retentionDays`), and changes
+  (`core.changes.retentionDays`).
 
 Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served. A new term
 waits for the previous term's tasks to finish first, so two journal runs never overlap.
@@ -30,7 +36,8 @@ import asyncio
 import contextlib
 import logging
 import secrets
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -54,7 +61,9 @@ from kubepulse.service.informer import PERSISTENT_FAILURES, Informer, InformerFa
 from kubepulse.service.journal import ChangeRecorder
 from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, server_version
 from kubepulse.service.leader import PERSISTENT_ERRORS, LeaderElector, LeaseClient
+from kubepulse.service.loopwatch import LoopWatch, install_gc_timing
 from kubepulse.service.metrics import AGENTS
+from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.promql import PromqlClient
 from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
@@ -66,6 +75,8 @@ from kubepulse.store.repo import Store
 log = logging.getLogger(__name__)
 
 DISCOVERY_INTERVAL: Final = 600.0
+WORKER_THREADS: Final = 32  # the default executor: blocking calls that mostly wait (store, PromQL, files)
+STORE_PING_TIMEOUT: Final = 2.0
 LEADER_STOP_TIMEOUT: Final = 2.0
 PREVIOUS_TERM_TIMEOUT: Final = 10.0
 PERSISTENT_DISCOVERY_FAILURES: Final = 5
@@ -98,6 +109,8 @@ class RuntimeOptions:
     )
     # The provider API key file (`--llm-api-key-file`); None: requests carry no key.
     llm_api_key_file: Path | None = None
+    # The metrics-store credentials directory (`--metrics-auth-dir`); None: no Authorization header.
+    metrics_auth_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -140,7 +153,10 @@ class CoreService:
         self.store = store
         self.kb = kb
         url = settings.collection.prometheus_url.strip()
-        self.series = SeriesService(promql if promql is not None else (PromqlClient(url) if url else None))
+        if promql is None and url:
+            auth = BasicAuthFiles(options.metrics_auth_dir) if options.metrics_auth_dir else None
+            promql = PromqlClient(url, auth=auth.header if auth is not None else None)
+        self.series = SeriesService(promql)
         self.cache = ClusterCache()
         self.broadcaster = Broadcaster()
         self.heartbeats = HeartbeatTracker(settings.agent.heartbeat_seconds)
@@ -201,6 +217,12 @@ class CoreService:
         self._lingering: list[asyncio.Task[Any]] = []  # previous-term tasks that outlived their stop
         self._loop: asyncio.AbstractEventLoop | None = None
         self.discovery_failures = 0
+        # Event-loop health (`service/loopwatch.py`): lag metric, stall watchdog, GC pauses.
+        self.loopwatch = LoopWatch()
+        self._loopwatch_task: asyncio.Task[None] | None = None
+        # Health checks get their own threads (made in `start`), so a busy default executor (store
+        # writes, PromQL queries, snapshots) can never queue a probe's store or metrics ping.
+        self._health_executor: ThreadPoolExecutor | None = None
 
     # ------------------------------------------------------------ events
 
@@ -224,6 +246,14 @@ class CoreService:
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
+        # Blocking work runs through `asyncio.to_thread`; the default pool (cpu + 4 threads, and a
+        # CPU-limited pod sees the node's CPUs) is too small for calls that mostly wait.
+        self._loop.set_default_executor(
+            ThreadPoolExecutor(max_workers=WORKER_THREADS, thread_name_prefix="kubepulse-worker")
+        )
+        self._health_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kubepulse-health")
+        install_gc_timing()
+        self._loopwatch_task = asyncio.create_task(self.loopwatch.run(), name="loop-watch")
         try:
             # Jobs a crashed process left queued or running would keep "Suggest a fix" busy.
             await self.remediations.sweep(at_startup=True)
@@ -271,6 +301,19 @@ class CoreService:
         if self.heartbeat_informer is not None:
             self.heartbeat_informer.stop()
         self.broadcaster.close()
+        if self._loopwatch_task is not None:
+            self._loopwatch_task.cancel()
+            await asyncio.wait([self._loopwatch_task], timeout=1.0)
+            self._loopwatch_task = None
+        self.loopwatch.stop()
+        if self._health_executor is not None:
+            self._health_executor.shutdown(wait=False, cancel_futures=True)
+            self._health_executor = None
+
+    async def _health_call[T](self, fn: Callable[[], T], timeout: float) -> T:
+        """`fn` on the health threads (the default executor before `start`), bounded by `timeout`."""
+        loop = asyncio.get_running_loop()
+        return await asyncio.wait_for(loop.run_in_executor(self._health_executor, fn), timeout=timeout)
 
     @property
     def is_leader(self) -> bool:
@@ -381,9 +424,11 @@ class CoreService:
         One ping at a time (this loop is the only caller), each bounded by `PING_TIMEOUT`, so a
         hanging store can neither block a probe nor pile up requests.
         """
+        loop = asyncio.get_running_loop()
         while not self._stop.is_set():
             try:
-                await asyncio.to_thread(self.series.ping)
+                # Not bounded by wait_for: a second ping must never start while one is stuck.
+                await loop.run_in_executor(self._health_executor, self.series.ping)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
@@ -445,7 +490,8 @@ class CoreService:
         informers_ok = self.discovered.is_set() and self.cache.synced()
         heartbeat_ok = self.heartbeat_informer is None or self.heartbeat_informer.synced.is_set()
         try:
-            store_ok = await asyncio.wait_for(asyncio.to_thread(self.store.ping), timeout=5.0)
+            # Under the probe's 3 s timeout, so a slow store answers 503 instead of a timed-out probe.
+            store_ok = await self._health_call(self.store.ping, STORE_PING_TIMEOUT)
         except Exception:  # noqa: BLE001 - any store failure means not ready
             store_ok = False
         metrics_check = await self._metrics_store_check()

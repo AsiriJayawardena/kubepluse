@@ -81,6 +81,7 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 | Installs | kind (all profiles); GKE Standard plus EKS or AKS (read-only analysis by default) |
 | Docs | User guide, architecture, troubleshooting, and a demo script: S1 end to end in the UI |
 | Papers | SCSE 2027 paper and a full-evaluation paper or thesis chapter. The author owns the paper schedule; it does not change phase order, scope or priorities, and agents do not plan around it |
+| UI checks (deferred 2026-12-16, backlog) | Manual and automated browser checks of the live dashboard: a "Suggest a fix" click-through on the stand-in provider, chart hover smoothness, and Playwright smoke, computed-style and screenshot tests for the newer surfaces (sign-in, suggestions, audit, charts) |
 
 **Exit criteria:**
 - One-command install works on kind and on one cloud.

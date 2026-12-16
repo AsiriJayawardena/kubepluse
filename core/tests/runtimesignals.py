@@ -1,0 +1,80 @@
+"""Synthetic signals and FeatureFrames for the runtime detector tests (seeded; no cluster, no store)."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+
+import numpy as np
+import numpy.typing as npt
+
+from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector, HoltWintersParams
+from kubepulse.runtime.detectors.rules import RulesDetector
+from kubepulse.runtime.engine import RuntimeEngine
+from kubepulse.runtime.frame import epoch_seconds, from_rows
+from kubepulse.runtime.types import Detection, FeatureFrame
+
+STEP = 60
+T0 = 1_765_792_800.0  # 2025-12-15T10:00:00Z, a multiple of 60
+Key = tuple[str, str, str]
+Array = npt.NDArray[np.float64]
+
+
+def ts(index: int) -> float:
+    return T0 + index * STEP
+
+
+def node(entity: str, feature: str) -> Key:
+    return ("node", entity, feature)
+
+
+def frame_of(series: Mapping[Key, Sequence[float] | Array], *, start: int = 0) -> FeatureFrame:
+    """A frame from per-series values on the grid starting at window `start`; NaN = no sample."""
+    rows = [
+        (ts(start + i), kind, entity, feature, float(v))
+        for (kind, entity, feature), values in series.items()
+        for i, v in enumerate(values)
+        if not math.isnan(float(v))
+    ]
+    return from_rows(rows)
+
+
+def between(frame: FeatureFrame, start: float, end: float) -> FeatureFrame:
+    """Rows with start < ts <= end (POSIX seconds)."""
+    seconds = epoch_seconds(frame)
+    return frame[(seconds > start) & (seconds <= end)].reset_index(drop=True)
+
+
+def noise(n: int, sd: float, seed: int) -> Array:
+    return np.random.default_rng(seed).normal(0.0, sd, n)
+
+
+def probe(n: int, *, seed: int, sd: float = 0.005, level: float = 0.99) -> Array:
+    """A healthy probe ratio: just under 1 with a little noise."""
+    return np.clip(level + noise(n, sd, seed), 0.0, 1.0)
+
+
+def seasonal(
+    n: int, *, base: float, amplitude: float, period: int, sd: float, seed: int, phase: float = 0.0
+) -> Array:
+    t = np.arange(n)
+    return base + amplitude * np.sin(2 * math.pi * t / period + phase) + noise(n, sd, seed)
+
+
+def hw(**params: int | bool) -> HoltWintersDetector:
+    return HoltWintersDetector(window_seconds=STEP, params=HoltWintersParams(**params))  # type: ignore[arg-type]
+
+
+def engine(*, seed: int = 0, **params: int | bool) -> RuntimeEngine:
+    return RuntimeEngine([RulesDetector(), hw(**params)], window_seconds=STEP, seed=seed)
+
+
+def replay(eng: RuntimeEngine, full: FeatureFrame, indices: Iterable[int]) -> dict[int, list[Detection]]:
+    """Drive the engine like the leader loop: refit when due, then evaluate the lookback frame."""
+    out: dict[int, list[Detection]] = {}
+    for i in indices:
+        now = ts(i)
+        if eng.refit_due(now):
+            eng.fit(between(full, now - eng.history_seconds(), now), now=now)
+        out[i] = eng.evaluate(between(full, now - eng.lookback_seconds(), now))
+    return out

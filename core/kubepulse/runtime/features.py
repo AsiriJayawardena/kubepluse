@@ -161,7 +161,9 @@ def rate_window_seconds(window_seconds: int) -> int:
     return max(2 * window_seconds, MIN_RATE_WINDOW_SECONDS)
 
 
-def build_query(feature: FeatureDef, kind: EntityKind, *, window_seconds: int, node: str | None = None) -> str:
+def build_query(
+    feature: FeatureDef, kind: EntityKind, *, window_seconds: int, node: str | None = None
+) -> str:
     """The PromQL for one feature and entity kind, with `$node` and `$window` filled in."""
     template = feature.queries.get(kind)
     if template is None:
@@ -171,7 +173,9 @@ def build_query(feature: FeatureDef, kind: EntityKind, *, window_seconds: int, n
     )
 
 
-def chunks(start: float, end: float, step: int, max_points: int = MAX_POINTS_PER_QUERY) -> Iterator[tuple[float, float]]:
+def chunks(
+    start: float, end: float, step: int, max_points: int = MAX_POINTS_PER_QUERY
+) -> Iterator[tuple[float, float]]:
     """Split [start, end] (aligned to `step`) into ranges of at most `max_points` points."""
     cursor = start
     while cursor <= end:
@@ -223,7 +227,10 @@ def drain_state_provider(states: Callable[[], Mapping[str, tuple[bool, bool]]]) 
     """`drain_state` from core's cache: `states()` maps node -> (cordoned, upgrade window active)."""
 
     def provide(ts: float) -> dict[str, float]:
-        return {node: 1.0 if (cordoned or window) else 0.0 for node, (cordoned, window) in sorted(states().items())}
+        return {
+            node: 1.0 if (cordoned or window) else 0.0
+            for node, (cordoned, window) in sorted(states().items())
+        }
 
     return provide
 
@@ -326,5 +333,7 @@ class FeatureExtractor:
                 del kept[ts]
             for ts in sorted(kept):
                 if start <= ts <= end:
-                    rows.extend((ts, "node", node, feature.name, value) for node, value in sorted(kept[ts].items()))
+                    rows.extend(
+                        (ts, "node", node, feature.name, value) for node, value in sorted(kept[ts].items())
+                    )
         return from_rows(rows)

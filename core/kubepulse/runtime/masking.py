@@ -17,7 +17,7 @@ from typing import Final
 import numpy as np
 
 from kubepulse.runtime.features import Catalogue, load_catalogue
-from kubepulse.runtime.frame import FloatArray, epoch_seconds, normalize
+from kubepulse.runtime.frame import FloatArray, ensure_normalized, epoch_seconds
 from kubepulse.runtime.types import FeatureFrame
 
 DRAIN_GRACE_SECONDS: Final = 120
@@ -56,11 +56,11 @@ def apply_drain_mask(
 ) -> FeatureFrame:
     """`frame` (normalised) without masked churn rows and without the mask inputs."""
     catalogue = catalogue or load_catalogue()
-    frame = normalize(frame)
+    frame = ensure_normalized(frame)
     if frame.empty:
         return frame
     per_node = masked_nodes(frame, catalogue)
-    drop = frame["feature"].isin(catalogue.mask_features).to_numpy()
+    drop = frame["feature"].isin(catalogue.mask_features).to_numpy().copy()  # pandas 3: views are read-only
     if per_node:
         churn = frame["feature"].isin(catalogue.churn_features).to_numpy()
         ts = epoch_seconds(frame)

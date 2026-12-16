@@ -74,7 +74,7 @@ class Outcome:
     attempts: tuple[Attempt, ...]
     result: ProviderResult | None = None
     chain: ChainResult | None = None
-    error: str | None = None  # why there is no validated answer (provider or validation failure); safe to store
+    error: str | None = None  # why no validated answer exists (provider or validation); safe to store
 
     @property
     def model(self) -> str | None:
@@ -162,7 +162,10 @@ async def suggest(
     await report_rest(result.attempts)
     outcome.result = result
     try:
-        outcome.chain = run_chain(
+        # CPU work over an answer of up to 4 MiB (depth scan, schema, evidence regexes): in a thread,
+        # so a large answer never stalls the event loop. The redactor belongs to this call only.
+        outcome.chain = await asyncio.to_thread(
+            run_chain,
             result.content,
             pack=pack,
             redactor=redactor,

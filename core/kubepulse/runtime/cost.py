@@ -15,15 +15,15 @@ from typing import Literal
 
 from kubepulse.runtime.types import DetectorCost
 
+if sys.platform == "win32":  # developer machines; core itself runs on Linux
 
-def peak_rss_mb() -> float | None:
-    """The process's peak resident set size in MiB, or None where the platform does not say."""
-    if sys.platform == "win32":
+    def peak_rss_mb() -> float | None:
+        """The process's peak working set in MiB, or None when Windows does not say."""
         import ctypes
         from ctypes import wintypes
 
         class _Counters(ctypes.Structure):
-            _fields_ = [  # noqa: RUF012 - ctypes needs a plain list here
+            _fields_ = [
                 ("cb", wintypes.DWORD),
                 ("PageFaultCount", wintypes.DWORD),
                 ("PeakWorkingSetSize", ctypes.c_size_t),
@@ -38,17 +38,24 @@ def peak_rss_mb() -> float | None:
 
         counters = _Counters()
         counters.cb = ctypes.sizeof(counters)
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-        ok = kernel32.K32GetProcessMemoryInfo(
-            kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb
-        )
+        kernel32.GetCurrentProcess.argtypes = []
+        query = kernel32.K32GetProcessMemoryInfo
+        query.restype = wintypes.BOOL
+        query.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+        ok = query(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb)
         return round(counters.PeakWorkingSetSize / 2**20, 1) if ok else None
-    import resource
 
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # Linux reports KiB, macOS bytes.
-    return round(peak / (2**20 if sys.platform == "darwin" else 2**10), 1)
+else:
+
+    def peak_rss_mb() -> float | None:
+        """The process's peak resident set size in MiB (`getrusage`)."""
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # Linux reports KiB, macOS bytes.
+        return round(peak / (2**20 if sys.platform == "darwin" else 2**10), 1)
 
 
 class CostMeter:

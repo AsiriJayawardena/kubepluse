@@ -46,5 +46,6 @@ describe('the SSE fetch and the dashboard token', () => {
     stream.stop();
     const { getToken } = await import('../api/auth');
     await vi.waitFor(() => expect(getToken()).toBeNull());
+    expect(window.localStorage.getItem('kubepulse.token')).toBeNull();
   });
 });

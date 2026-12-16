@@ -2,17 +2,29 @@
 
 from __future__ import annotations
 
+import base64
+import logging
+import os
 import socket
+import threading
+import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from prometheus_client import REGISTRY
 
+from kubepulse.cli import build_parser
 from kubepulse.service.kube import RetryPolicy
+from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.promql import PromqlClient, PromqlError, validate_url
+from kubepulse.service.serve import ServeError, check_metrics_auth
 from kubepulse.service.series import (
     CATALOGUE,
+    PING_TIMEOUT,
     InvalidSeriesRequest,
+    PingState,
+    SeriesService,
     check_availability,
     parse_step,
     plan_range,
@@ -268,3 +280,152 @@ def test_plan_rejects_reversed_and_oversized_windows() -> None:
         plan_range(NOW, datetime(2026, 12, 15, 11, 0, tzinfo=UTC), None, NOW)
     with pytest.raises(InvalidSeriesRequest, match="7 days"):
         plan_range(datetime(2026, 12, 7, 11, 59, tzinfo=UTC), NOW, None, NOW)
+
+
+# ---------------------------------------------------------------- step cap (review finding 11)
+
+
+def test_a_huge_step_is_capped_at_the_window_and_keeps_the_rate_window_bounded() -> None:
+    plan = plan_range(None, NOW, 100_000_000, NOW)  # one hour asked with a step of ~3 years
+    assert plan.step == 3600
+    assert plan.window == "3600s"
+    week = plan_range(datetime(2026, 12, 8, 12, 0, tzinfo=UTC), NOW, 10**12, NOW)
+    assert week.step == 7 * 86400
+    assert week.window == f"{7 * 86400}s"
+    tiny = plan_range(datetime(2026, 12, 15, 11, 59, 50, tzinfo=UTC), NOW, None, NOW)
+    assert tiny.step == 10  # the default 15 s step is capped at the 10 s window too
+
+
+def test_a_step_too_large_for_a_float_is_refused() -> None:
+    with pytest.raises(InvalidSeriesRequest):
+        parse_step("9" * 400)
+
+
+# ---------------------------------------------------------------- metrics-store credentials (--metrics-auth-dir)
+
+BASIC_OK = "Basic " + base64.b64encode(b"kubepulse:s3cr3t-metrics-pw").decode()
+
+
+def auth_dir(tmp_path: Path, username: str = "kubepulse", password: str = "s3cr3t-metrics-pw") -> Path:
+    directory = tmp_path / "metrics-auth"
+    directory.mkdir(exist_ok=True)
+    (directory / "username").write_text(username + "\n", encoding="utf-8")
+    (directory / "password").write_text(password + "\n", encoding="utf-8")
+    return directory
+
+
+def test_basic_auth_is_sent_on_every_request(tmp_path: Path) -> None:
+    files = BasicAuthFiles(auth_dir(tmp_path))
+    files.check()
+    with StubStore(lambda path, params: ok("instant_count.json"), require_auth=BASIC_OK) as store:
+        c = client(store.url, auth=files.header)
+        assert [x.value for x in c.query("count(up)")] == [7.0]
+        assert c.ping(timeout=1.0) is True
+    assert store.authorization == [BASIC_OK, BASIC_OK]
+
+
+@pytest.mark.parametrize("presented", ["missing", "wrong"])
+def test_missing_or_wrong_credentials_are_refused_without_echo(
+    tmp_path: Path, presented: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    auth = None
+    if presented == "wrong":
+        files = BasicAuthFiles(auth_dir(tmp_path, password="not-the-pw-123"))
+        files.check()
+        auth = files.header
+    with StubStore(lambda path, params: ok("instant_count.json"), require_auth=BASIC_OK) as store:
+        c = client(store.url, auth=auth)
+        with pytest.raises(PromqlError) as info:
+            c.query("count(up)")
+        assert c.ping(timeout=1.0) is False
+    assert info.value.kind == "query"
+    assert "refused the credentials (401)" in str(info.value)
+    for secret in ("s3cr3t-metrics-pw", "not-the-pw-123", "Basic "):
+        assert secret not in str(info.value)
+        assert secret not in caplog.text
+    assert len(store.requests) == 2  # a refused credential is final: not retried
+
+
+def test_rotated_credentials_are_used_without_a_restart(tmp_path: Path) -> None:
+    directory = auth_dir(tmp_path)
+    files = BasicAuthFiles(directory)
+    files.check()
+    rotated = "Basic " + base64.b64encode(b"kubepulse:rotated-pw-456").decode()
+    with StubStore(lambda path, params: ok("instant_count.json"), require_auth=BASIC_OK) as store:
+        c = client(store.url, auth=files.header)
+        c.query("count(up)")
+        store.require_auth = rotated
+        (directory / "password").write_text("rotated-pw-456", encoding="utf-8")
+        os.utime(directory / "password", ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))
+        c.query("count(up)")
+    assert store.authorization == [BASIC_OK, rotated]
+
+
+def test_a_broken_rotation_keeps_the_last_credentials(tmp_path: Path) -> None:
+    directory = auth_dir(tmp_path)
+    files = BasicAuthFiles(directory)
+    files.check()
+    (directory / "password").write_text("", encoding="utf-8")
+    assert files.header() == BASIC_OK
+
+
+def test_the_credentials_never_follow_a_redirect(tmp_path: Path) -> None:
+    files = BasicAuthFiles(auth_dir(tmp_path))
+    files.check()
+    with StubStore(lambda path, params: ok("instant_count.json")) as elsewhere:
+        target = f"{elsewhere.url}/api/v1/query"
+        with StubStore(lambda path, params: (302, b"", 0.0)) as store:
+            store.redirect_to = target
+            c = client(store.url, auth=files.header)
+            with pytest.raises(PromqlError):
+                c.query("count(up)")
+    assert elsewhere.requests == []
+    assert repr(c) == "PromqlClient(auth=True)"
+    assert "s3cr3t" not in repr(files)
+
+
+@pytest.mark.parametrize("broken", ["missing-dir", "missing-password", "empty-username"])
+def test_unusable_credentials_refuse_start_up_without_naming_them(tmp_path: Path, broken: str) -> None:
+    directory = auth_dir(tmp_path)
+    if broken == "missing-dir":
+        directory = tmp_path / "nowhere"
+    elif broken == "missing-password":
+        (directory / "password").unlink()
+    else:
+        (directory / "username").write_text("  \n", encoding="utf-8")
+    with pytest.raises(ServeError) as info:
+        check_metrics_auth(directory)
+    assert str(tmp_path) not in str(info.value)
+    assert "s3cr3t" not in str(info.value)
+    check_metrics_auth(None)  # unset: no credentials, nothing to check
+
+
+def test_the_serve_flag_parses() -> None:
+    args = build_parser().parse_args(["serve", "--metrics-auth-dir", "/etc/kubepulse/metrics-auth"])
+    assert args.metrics_auth_dir == "/etc/kubepulse/metrics-auth"
+    assert build_parser().parse_args(["serve"]).metrics_auth_dir is None
+
+
+# ---------------------------------------------------------------- readiness ping (review finding 4)
+
+
+def test_the_ping_is_bounded_single_flight_and_cached() -> None:
+    with StubStore(lambda path, params: (200, recorded("instant_count.json"), 5.0)) as store:
+        series = SeriesService(client(store.url, timeout=10.0))
+        assert series.last_ping() == PingState()  # nothing yet: not ok, never pinged
+        results: list[PingState] = []
+        first = threading.Thread(target=lambda: results.append(series.ping()))
+        started = time.monotonic()
+        first.start()
+        time.sleep(0.2)
+        second = series.ping()  # while the first is in flight: returns the last state at once
+        assert time.monotonic() - started < 0.5
+        assert second.at is None
+        first.join(timeout=5)
+        took = time.monotonic() - started
+    assert took < PING_TIMEOUT + 0.8  # bounded by the ping timeout, not the client's 10 s
+    assert results[0].ok is False
+    assert results[0].at is not None
+    assert not series.last_ping().fresh_ok()
+    assert len([p for p, _ in store.requests if p == "/api/v1/query"]) == 1

@@ -94,3 +94,58 @@ def s1_patch(body: Any = None, **target: Any) -> dict[str, Any]:
 
 def as_content(answer: dict[str, Any]) -> str:
     return json.dumps(answer, indent=2)
+
+
+# Credentials that only their position gives away (review blocker): none may reach a prompt.
+SECRETS_BY_POSITION: Final = (
+    "hunter2xyz",
+    "S3cretDbPw",
+    "tok-abc-987",
+    "dXNlcjpwYXNzd29yZA==",
+    "k3y-abc-123",
+    "session=abc123",
+    "pw-in-command",
+)
+
+
+def credential_workload() -> dict[str, Any]:
+    """A Deployment carrying credentials where the text masks cannot see them: separate flag
+    items, `--flag=value` items, and probe and lifecycle headers. Its nodeSelector uses the S1
+    entry's label key, so the S1 pack includes it as a G item."""
+    headers = [
+        {"name": "Authorization", "value": "Basic dXNlcjpwYXNzd29yZA=="},
+        {"name": "X-Api-Key", "value": "k3y-abc-123"},
+        {"name": "X-Request-Source", "value": "kubelet"},
+    ]
+    container = {
+        "name": "exporter",
+        "image": "acme/exporter:1.2",
+        "command": ["/bin/exporter", "--db-password=pw-in-command"],
+        "args": [
+            "--password",
+            "hunter2xyz",
+            "--db-password=S3cretDbPw",
+            "--token",
+            "tok-abc-987",
+            "--tls-key-file=/etc/tls/tls.key",
+            "--port",
+            "9100",
+            "-v=2",
+        ],
+        "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080, "httpHeaders": headers}},
+        "lifecycle": {
+            "postStart": {"httpGet": {"httpHeaders": [{"name": "Cookie", "value": "session=abc123"}]}}
+        },
+    }
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": "rr-exporter", "namespace": "monitoring"},
+        "spec": {
+            "selector": {"matchLabels": {"app": "rr-exporter"}},
+            "template": {
+                "metadata": {"labels": {"app": "rr-exporter"}},
+                "spec": {"nodeSelector": {"node-role.kubernetes.io/master": ""}, "containers": [container]},
+            },
+        },
+    }

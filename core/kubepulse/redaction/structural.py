@@ -37,7 +37,8 @@ def _scrub_entry(item: Any) -> Any:
         return item
     name = item.get("name")
     value = item.get("value")
-    if isinstance(name, str) and value is not None and value != REDACTED and SENSITIVE_ENTRY_NAME.search(name):
+    sensitive = isinstance(name, str) and bool(SENSITIVE_ENTRY_NAME.search(name))
+    if sensitive and value is not None and value != REDACTED:
         return {**item, "value": REDACTED}
     return item
 

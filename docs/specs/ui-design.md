@@ -164,6 +164,16 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 - **Forecast intervals:** `--kp-band`.
 - **No data:** show a Carbon empty-state message, never an empty axis.
 
+## Sign-in (auth mode `token`)
+
+**Decision (2026-12-16, the user's choice):** the dashboard token persists across page refreshes and browser restarts, so it is kept in memory and in `localStorage` (wrapped in try/catch). This replaces the earlier rule "memory only".
+
+- **Dialog:** a header action opens a modal with a masked token field and a "Keep me signed in on this browser" checkbox, checked by default. Unchecked, the token stays in memory for this page only and nothing is written to storage.
+- **Sending:** `Authorization: Bearer` on every API call and on the SSE fetch; never in a URL, never logged.
+- **Clearing:** the stored token is removed on Sign out, on any 401 from the API or the SSE fetch (a stale or rotated token), and when the user signs in with a different token.
+- **Risk:** any script running on core's origin can read `localStorage`, so an XSS bug would expose the token.
+- **Mitigations:** the strict CSP (`script-src 'self'`, no inline scripts, `connect-src 'self'`); no third-party origins or scripts; the token is a dashboard bearer token only, never a cluster credential; clearing on 401 and sign-out. A leaked token is rotated by the operator in the chart values.
+
 ## Type and motion
 
 - Carbon productive type tokens. Ids, YAML and metric names use `code-01` / `code-02` in Plex Mono.

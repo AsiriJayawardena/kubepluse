@@ -12,11 +12,13 @@ no environment variable can silently override a value.
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic.alias_generators import to_camel
 
 from kubepulse.snapshot.formats import EXCLUDED_PLURALS_ANY_GROUP
@@ -337,6 +339,18 @@ class ProviderConfig(_Model):
     seed: int | None = None
     timeout_seconds: int = Field(default=120, ge=1, le=3600)
 
+    @model_validator(mode="after")
+    def _key_only_over_tls(self) -> ProviderConfig:
+        # The messages never echo the URL (configuration errors reach logs).
+        cleartext = self.base_url.lower().startswith("http://")
+        if self.api_key_secret and cleartext and not is_cluster_local(self.base_url):
+            raise ValueError(
+                "apiKeySecret needs an https baseUrl: over plain http the key would cross the network "
+                "in cleartext (http is allowed only for cluster-local hosts: *.svc, *.svc.cluster.local, "
+                "localhost or a private IP)"
+            )
+        return self
+
 
 class ReleaseNotesConfig(_Model):
     enabled: bool = True
@@ -396,6 +410,40 @@ class RemediationConfig(_Model):
     gitops: GitopsConfig = Field(default_factory=GitopsConfig)
     redaction: RedactionConfig = Field(default_factory=RedactionConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
+
+    @model_validator(mode="after")
+    def _redaction_off_only_in_cluster(self) -> RemediationConfig:
+        if not self.redaction.enabled and not is_cluster_local(self.provider.base_url):
+            raise ValueError(
+                "redaction.enabled: false is allowed only when the provider is cluster-local "
+                "(*.svc, *.svc.cluster.local, localhost or a private IP): prompts would leave the "
+                "cluster unmasked"
+            )
+        return self
+
+
+# Host names that resolve inside the cluster, and the address ranges a pod reaches without leaving
+# the cluster's network. Custom cluster domains: use the `<service>.<namespace>.svc` form or an IP.
+CLUSTER_LOCAL_SUFFIXES = (".svc", ".svc.cluster.local")
+_INTERNAL_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7")
+)
+
+
+def is_cluster_local(url: str) -> bool:
+    """Whether `url` names a host inside the cluster: `*.svc`, `*.svc.cluster.local`, `localhost`
+    (a sidecar), or a loopback or private (RFC 1918, IPv6 ULA) address."""
+    host = (urlsplit(url.strip()).hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(CLUSTER_LOCAL_SUFFIXES):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(address in network for network in _INTERNAL_NETWORKS)
 
 
 # ---------------------------------------------------------------- dashboard, audit, security

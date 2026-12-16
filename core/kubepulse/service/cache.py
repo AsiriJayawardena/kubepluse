@@ -89,6 +89,54 @@ def ingest_with_digests(
     return reduced, (hidden_digests(obj) if reduced is not None else {})
 
 
+def _list_events(
+    name: str,
+    fresh: Mapping[str, dict[str, Any]],
+    digests: Mapping[str, Mapping[str, str]],
+    old_objects: Mapping[str, dict[str, Any]],
+    old_digest_map: Mapping[str, Mapping[str, str]],
+    *,
+    initial: bool,
+) -> list[CacheEvent]:
+    """The events a full list implies against the objects it replaces."""
+    events: list[CacheEvent] = []
+    for key, obj in fresh.items():
+        old = old_objects.get(key)
+        new_digests = digests.get(key, NO_DIGESTS)
+        old_digests = old_digest_map.get(key, NO_DIGESTS)
+        if old is None:
+            events.append(CacheEvent("ADDED", name, key, obj, initial=initial, digests=new_digests))
+        elif old != obj or old_digests != new_digests:
+            events.append(
+                CacheEvent(
+                    "MODIFIED",
+                    name,
+                    key,
+                    obj,
+                    old,
+                    initial=initial,
+                    digests=new_digests,
+                    old_digests=old_digests,
+                )
+            )
+    for key, old in old_objects.items():
+        if key not in fresh:
+            old_digests = old_digest_map.get(key, NO_DIGESTS)
+            events.append(
+                CacheEvent(
+                    "DELETED",
+                    name,
+                    key,
+                    old,
+                    old,
+                    initial=initial,
+                    digests=old_digests,
+                    old_digests=old_digests,
+                )
+            )
+    return events
+
+
 @dataclass
 class _ResourceState:
     resource: ApiResource
@@ -219,7 +267,10 @@ class ClusterCache:
         stage.commit()
 
     def _swap(self, stage: _ListStage) -> None:
-        events: list[CacheEvent] = []
+        """Swap a finished list in. Comparing it with the old objects is CPU work over the whole
+        resource, so it runs outside the lock: readers on the event loop (`/readyz`, heartbeats)
+        never wait for it. Only this resource's informer thread replaces or applies to its state,
+        so the old map does not change meanwhile; a re-registration in between drops the swap."""
         name = stage.name
         fresh, digests, dropped = stage.fresh, stage.digests, stage.dropped
         with self._lock:
@@ -227,40 +278,11 @@ class ClusterCache:
             if state is None or state.resource is not stage.resource:
                 return
             initial = not state.listed
-            for key, obj in fresh.items():
-                old = state.objects.get(key)
-                new_digests = digests.get(key, NO_DIGESTS)
-                old_digests = state.digests.get(key, NO_DIGESTS)
-                if old is None:
-                    events.append(CacheEvent("ADDED", name, key, obj, initial=initial, digests=new_digests))
-                elif old != obj or old_digests != new_digests:
-                    events.append(
-                        CacheEvent(
-                            "MODIFIED",
-                            name,
-                            key,
-                            obj,
-                            old,
-                            initial=initial,
-                            digests=new_digests,
-                            old_digests=old_digests,
-                        )
-                    )
-            for key, old in state.objects.items():
-                if key not in fresh:
-                    old_digests = state.digests.get(key, NO_DIGESTS)
-                    events.append(
-                        CacheEvent(
-                            "DELETED",
-                            name,
-                            key,
-                            old,
-                            old,
-                            initial=initial,
-                            digests=old_digests,
-                            old_digests=old_digests,
-                        )
-                    )
+            old_objects, old_digest_map = state.objects, state.digests
+        events = _list_events(name, fresh, digests, old_objects, old_digest_map, initial=initial)
+        with self._lock:
+            if self._states.get(name) is not state or state.objects is not old_objects:
+                return  # re-registered, or swapped by another informer of the resource meanwhile
             state.objects = fresh
             state.digests = digests
             state.dropped = dropped
@@ -269,16 +291,21 @@ class ClusterCache:
         self._emit(events)
 
     def apply(self, name: str, event_type: str, raw: Mapping[str, Any]) -> None:
-        """One watch event (ADDED, MODIFIED or DELETED)."""
-        events: list[CacheEvent] = []
+        """One watch event (ADDED, MODIFIED or DELETED). Reduction and the hidden-value digests
+        run outside the lock (they deep-copy and hash the object); the lock covers the map update."""
         with self._lock:
             state = self._states.get(name)
             if state is None:
                 return
-            reduced, hidden = ingest_with_digests(state.resource, raw)
-            if reduced is None:
-                return
-            key = object_key(reduced)
+            resource = state.resource
+        reduced, hidden = ingest_with_digests(resource, raw)
+        if reduced is None:
+            return
+        key = object_key(reduced)
+        events: list[CacheEvent] = []
+        with self._lock:
+            if self._states.get(name) is not state:
+                return  # unregistered or re-registered meanwhile
             old = state.objects.get(key)
             old_digests = state.digests.get(key, NO_DIGESTS)
             if event_type == "DELETED":

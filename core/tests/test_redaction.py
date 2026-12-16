@@ -15,10 +15,17 @@ from typing import Any
 import pytest
 import yaml
 
-from kubepulse.redaction import Redactor
+from kubepulse.redaction import Redactor, scrub_credentials
 from kubepulse.remediation.engine import EngineConfig, build
+from kubepulse.remediation.pack import clean_object
 
-from remediationfixtures import s1_entry, s1_finding, s1_snapshot
+from remediationfixtures import (
+    SECRETS_BY_POSITION,
+    credential_workload,
+    s1_entry,
+    s1_finding,
+    s1_snapshot,
+)
 
 JWT = (
     "eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMyJ9"
@@ -171,6 +178,78 @@ def test_golden_annotations_with_urls_and_credentials() -> None:
     assert masked["acme.corp/note"] == "call with Authorization: Bearer TOKEN_3"
     assert masked["acme.corp/arn"] == "TOKEN_4"
     assert masked["acme.corp/gh"] == "TOKEN_5"
+
+
+# ---------------------------------------------------------------- credentials found by position (review blocker)
+
+def test_golden_container_flags_and_probe_headers() -> None:
+    cleaned = clean_object(credential_workload())
+    container = cleaned["spec"]["template"]["spec"]["containers"][0]
+    assert container["command"] == ["/bin/exporter", "--db-password=<redacted>"]
+    assert container["args"] == [
+        "--password",
+        "<redacted>",
+        "--db-password=<redacted>",
+        "--token",
+        "<redacted>",
+        "--tls-key-file=<redacted>",
+        "--port",
+        "9100",  # not a sensitive flag: kept
+        "-v=2",
+    ]
+    assert container["livenessProbe"]["httpGet"]["httpHeaders"] == [
+        {"name": "Authorization", "value": "<redacted>"},
+        {"name": "X-Api-Key", "value": "<redacted>"},
+        {"name": "X-Request-Source", "value": "kubelet"},
+    ]
+    assert container["lifecycle"]["postStart"]["httpGet"]["httpHeaders"] == [
+        {"name": "Cookie", "value": "<redacted>"}
+    ]
+    assert container["image"] == "acme/exporter:1.2"
+
+
+def test_named_value_entries_anywhere_are_scrubbed() -> None:
+    crd = {"spec": {"endpoints": [{"headers": [{"name": "X-Auth-Token", "value": "abc"}, {"name": "Accept", "value": "json"}]}]}}
+    assert scrub_credentials(crd) == {
+        "spec": {
+            "endpoints": [
+                {"headers": [{"name": "X-Auth-Token", "value": "<redacted>"}, {"name": "Accept", "value": "json"}]}
+            ]
+        }
+    }
+
+
+def test_golden_basic_and_bearer_credentials_in_text() -> None:
+    r = Redactor()
+    assert r.text("Authorization: Basic dXNlcjpwYXNzd29yZA==") == "Authorization: Basic TOKEN_1"
+    assert r.text("curl -H 'Authorization: basic YWRtaW46czNjcjN0'") == "curl -H 'Authorization: basic TOKEN_2'"
+    assert r.text("Bearer supersecret") == "Bearer TOKEN_3"  # any Bearer value, words included
+    # Prose stays readable: a Basic value is base64, never a plain word.
+    assert r.text("uses Basic Authentication, not basic authorization") == (
+        "uses Basic Authentication, not basic authorization"
+    )
+
+
+def test_redactor_value_scrubs_credentials_even_with_masks_off() -> None:
+    masked = Redactor(enabled=False).value(credential_workload())
+    text = yaml.safe_dump(masked)
+    for secret in SECRETS_BY_POSITION:
+        assert secret not in text, secret
+
+
+def test_credentials_by_position_never_reach_a_rendered_prompt() -> None:
+    pack, _, messages = build(
+        s1_finding(), s1_entry(), s1_snapshot([credential_workload()]), grounded=True, config=EngineConfig()
+    )
+    assert "object apps/Deployment/monitoring/rr-exporter" in [i.source for i in pack.items]
+    prompt = "\n".join(m["content"] for m in messages)
+    assert "--password" in prompt  # flag names stay: they are structure
+    for secret in SECRETS_BY_POSITION:
+        assert secret not in prompt, secret
+    # Not in the real (re-hydrated) texts either: scrubbed values are never restored.
+    corpus = "\n".join(i.text for i in pack.items)
+    for secret in SECRETS_BY_POSITION:
+        assert secret not in corpus, secret
 
 
 @pytest.mark.parametrize(

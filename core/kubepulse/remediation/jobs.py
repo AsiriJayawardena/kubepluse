@@ -168,9 +168,10 @@ class RemediationJobs:
 
         return done
 
-    async def _update(self, job_id: str, **values: Any) -> dict[str, Any] | None:
+    async def _update(self, job_id: str, *, announce: bool = True, **values: Any) -> dict[str, Any] | None:
+        """Store values of an active job; SSE `remediation.updated` only for state changes."""
         doc = await asyncio.to_thread(self.store.update_remediation, job_id, **values)
-        if doc is not None:
+        if doc is not None and announce:
             self._announce(doc)
         return doc
 
@@ -280,7 +281,7 @@ class RemediationJobs:
         provider = self.providers[provider_name]
 
         async def store_pack(pack: GroundingPack) -> None:
-            await self._update(job_id, pack=pack.stored())
+            await self._update(job_id, announce=False, pack=pack.stored())  # not a state change
 
         async def audit(outcome: Outcome, attempt: Attempt, number: int) -> None:
             # Written before the provider sends anything else: a cancel or a crash later loses

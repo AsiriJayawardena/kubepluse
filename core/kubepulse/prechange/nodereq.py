@@ -7,7 +7,8 @@
 - `when_absent`: the value used when the leaf at `field` is absent or null but its parent is present.
   Only for `source: node_facts`, and the last segment of `field` must be a key.
 - `unless{field, operator, value, when_absent?}`: a second predicate on the same node. `field` is a
-  single-valued path (no `[]`).
+  single-valued path (no `[]`). Its `when_absent` follows the same rule as the main one: only for
+  `source: node_facts` (a Node's status is not a configuration file with defaults).
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ class NodeRequirementSpec:
         unless: Exemption | None = None
         raw_unless = params.get("unless")
         if raw_unless is not None:
-            unless = _parse_unless(raw_unless)
+            unless = _parse_unless(raw_unless, source)
         return cls(
             source=source,
             field=field,
@@ -87,7 +88,7 @@ class NodeRequirementSpec:
         )
 
 
-def _parse_unless(raw: Any) -> Exemption:
+def _parse_unless(raw: Any, source: str) -> Exemption:
     if not isinstance(raw, Mapping):
         raise NodeRequirementParamsError("unless: must be a mapping")
     field = str(raw.get("field"))
@@ -103,6 +104,10 @@ def _parse_unless(raw: Any) -> Exemption:
         raise NodeRequirementParamsError(f"unless: {exc}") from exc
     has_default = "when_absent" in raw
     default = raw.get("when_absent")
+    if has_default and source != "node_facts":
+        raise NodeRequirementParamsError(
+            "unless.when_absent: only valid with source node_facts (absent node_status is no default)"
+        )
     if has_default and render_value(default) is None:
         raise NodeRequirementParamsError(f"unless.when_absent: {default!r} is not a scalar")
     return Exemption(field, segments, predicate, has_default, default)

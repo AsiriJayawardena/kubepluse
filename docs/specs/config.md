@@ -206,7 +206,7 @@ Process options that are not part of the configuration file. The chart sets them
   - `seasonal_periods` (integer ≥ 2): additive seasonality, used only once a series has 2 full seasons of observed history. The value counts windows, so change it together with `windowSeconds`.
   - `trend` (boolean): an additive trend term. Off by default.
   - `min_history_minutes` (integer ≥ 1): below this much observed history a series has no model and no score.
-  - `history_hours` (integer ≥ 1): the trailing history each fit uses. Keep it at least 2 seasons long (48 hours at the defaults) so seasonality can start.
+  - `history_hours` (integer ≥ 1, and at least `min_history_minutes`): the trailing history each fit uses. Keep it at least 2 seasons long (48 hours at the defaults) so seasonality can start; core logs a warning when it is shorter. Fits leave out drain windows, the windows that detections at or above `investigate` named, and the newest window (detector-plugin skill, "Clean-history fits").
   - `refit_minutes` (integer ≥ 1): how often the leader refits. Between fits, scoring updates each model's state with new data, without re-estimating its parameters.
   - Model metadata (fit window, points, parameters, seed, statsmodels version) is written to `<--data-dir>/models/holt-winters/<global.clusterName or "default">/metadata.json`. The models themselves are refit from the metrics store at start-up.
 

@@ -1124,6 +1124,17 @@ class TestKbParamValidation:
                 "when_absent",
             ),
             (
+                # The unless default follows the main rule: node_facts only (review nit).
+                "node_requirement",
+                {
+                    "source": "node_status",
+                    "field": "status.x",
+                    "at_risk_when": {"operator": "eq", "value": "x"},
+                    "unless": {"field": "status.y", "operator": "eq", "value": "x", "when_absent": "x"},
+                },
+                "unless.when_absent: only valid with source node_facts",
+            ),
+            (
                 "node_requirement",
                 {
                     "source": "node_facts",

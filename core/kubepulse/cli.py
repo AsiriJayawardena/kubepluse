@@ -12,8 +12,8 @@ kubepulse diff A B [--format json|md] [--include-status]
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
 kubepulse openapi [--out FILE]
 kubepulse serve [--config FILE] [--context CTX] [--namespace NS] [--data-dir DIR] [--kb DIR]
-                [--token-file FILE] [--llm-api-key-file FILE] [--ui-dir DIR] [--host ADDR]
-                [--port 8080] [--metrics-port 8081] [--no-leader-elect]
+                [--token-file FILE] [--llm-api-key-file FILE] [--metrics-auth-dir DIR]
+                [--ui-dir DIR] [--host ADDR] [--port 8080] [--metrics-port 8081] [--no-leader-elect]
 ```
 
 Exit codes:
@@ -290,6 +290,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         kb_schema=Path(args.kb_schema) if args.kb_schema else None,
         token_file=Path(args.token_file) if args.token_file else None,
         llm_api_key_file=Path(args.llm_api_key_file),
+        metrics_auth_dir=Path(args.metrics_auth_dir) if args.metrics_auth_dir else None,
         ui_dir=Path(args.ui_dir),
         host=args.host,
         port=args.port,
@@ -352,6 +353,12 @@ def _add_serve_parser(commands: Any) -> None:
         metavar="FILE",
         help="LLM provider API key file, mounted from remediation.provider.apiKeySecret "
         "(missing: requests carry no key)",
+    )
+    serve.add_argument(
+        "--metrics-auth-dir",
+        metavar="DIR",
+        help="Directory with the files username and password for the metrics store "
+        "(collection.prometheusUrl); core sends HTTP basic auth to it (unset: no credentials)",
     )
     serve.add_argument(
         "--ui-dir",

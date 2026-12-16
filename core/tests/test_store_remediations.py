@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,13 @@ import pytest
 from sqlalchemy import inspect
 
 from kubepulse.store.db import current_revision, downgrade, sqlite_engine, upgrade
-from kubepulse.store.repo import CursorError, LimitError, Store
+from kubepulse.store.repo import (
+    REMEDIATION_START_LOCK,
+    CursorError,
+    LimitError,
+    Store,
+    lock_remediation_starts,
+)
 
 NEW_TABLES = {"remediations", "provider_calls"}
 
@@ -281,3 +288,82 @@ def test_timeline_lists_finished_jobs_with_the_finding_object(store: Store) -> N
         from_ts="2026-12-16T00:00:00Z", to_ts="2026-12-16T23:59:59Z", after=None, limit=10
     )
     assert [(doc["id"], key) for doc, key in rows] == [("s_2", None), ("s_1", "apps/Deployment/shop/web")]
+
+
+# ---------------------------------------------------------------- stale jobs (review finding 5)
+
+
+def test_a_swept_job_never_flips_back(store: Store) -> None:
+    start(store, "s_1")
+    store.update_remediation("s_1", state="running")
+    [swept] = store.sweep_remediations(stale_before=None)
+    assert (swept["id"], swept["state"], swept["error"]) == ("s_1", "failed", "interrupted")
+    # The job's own process finishes late: its result must not overwrite the interruption.
+    assert store.update_remediation("s_1", state="completed", valid=True) is None
+    job = store.get_remediation("s_1")
+    assert job is not None
+    assert (job["state"], job["error"]) == ("failed", "interrupted")
+
+
+def test_a_sweep_with_a_cutoff_keeps_recent_jobs(store: Store) -> None:
+    start(store, "s_old")  # the clock fixture: 2026-12-16T10:00...
+    assert store.sweep_remediations(stale_before="2000-01-01T00:00:00Z") == []
+    assert [d["id"] for d in store.sweep_remediations(stale_before="2030-01-01T00:00:00Z")] == ["s_old"]
+    assert store.sweep_remediations(stale_before=None) == []  # finished jobs are never swept again
+
+
+def test_single_writer_is_sqlite(store: Store) -> None:
+    assert store.single_writer is True
+
+
+# ---------------------------------------------------------------- limits under concurrency (review finding 13)
+
+
+def test_concurrent_starts_never_exceed_the_limits(store: Store) -> None:
+    outcomes: list[str] = []
+    barrier = threading.Barrier(16)
+
+    def attempt(number: int) -> None:
+        barrier.wait()
+        try:
+            start(store, f"s_{number}", "f_same", per_finding=1, concurrent=4)
+            outcomes.append("started")
+        except LimitError as exc:
+            outcomes.append(exc.kind)
+
+    threads = [threading.Thread(target=attempt, args=(n,)) for n in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert outcomes.count("started") == 1
+    assert outcomes.count("per_finding") == 15
+    assert len(store.list_remediations("f_same")) == 1
+
+
+class _Dialect:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _Session:
+    """Records statements; stands in for a session bound to a given dialect."""
+
+    def __init__(self, dialect: str) -> None:
+        self.dialect = _Dialect(dialect)
+        self.executed: list[tuple[str, Any]] = []
+
+    def get_bind(self) -> Any:
+        return self
+
+    def execute(self, statement: Any, params: Any = None) -> None:
+        self.executed.append((str(statement), params))
+
+
+def test_starts_take_a_transaction_advisory_lock_on_postgres_only() -> None:
+    postgres = _Session("postgresql")
+    lock_remediation_starts(postgres)  # type: ignore[arg-type]
+    assert postgres.executed == [("SELECT pg_advisory_xact_lock(:key)", {"key": REMEDIATION_START_LOCK})]
+    sqlite = _Session("sqlite")
+    lock_remediation_starts(sqlite)  # type: ignore[arg-type]
+    assert sqlite.executed == []

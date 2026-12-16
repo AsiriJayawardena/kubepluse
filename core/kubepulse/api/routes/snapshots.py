@@ -42,7 +42,8 @@ async def diff(
         raise ProblemError(
             500, "a stored snapshot failed verification", problem_type="snapshot-corrupt"
         ) from None
-    return hidden_snapshot_diff(first, second, include_status=include_status)
+    # Diffing two whole snapshots is CPU work over every object: never on the event loop.
+    return await asyncio.to_thread(hidden_snapshot_diff, first, second, include_status=include_status)
 
 
 @router.get("/snapshots/{snapshot_id}", response_model=SnapshotInfo, responses=responses(401, 404, 501))

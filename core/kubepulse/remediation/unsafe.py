@@ -37,7 +37,9 @@ SYSTEM_NAMESPACES: Final = frozenset({"kube-system", "kube-public", "kube-node-l
 # (group, kind) of objects whose deletion deletes or evicts everything in them.
 CONTAINER_KINDS: Final = {
     ("", "Namespace"): "the Namespace {name} and every workload in it",
-    ("apiextensions.k8s.io", "CustomResourceDefinition"): "the CustomResourceDefinition {name} and every object of it",
+    ("apiextensions.k8s.io", "CustomResourceDefinition"): (
+        "the CustomResourceDefinition {name} and every object of it"
+    ),
     ("", "Node"): "the Node {name}, evicting its pods",
 }
 WEBHOOK_KINDS: Final = frozenset({"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"})
@@ -191,10 +193,11 @@ def check_unsafe(patch: Mapping[str, Any] | None, finding_object: Mapping[str, A
     # Scope: the system namespaces and cluster-wide CNI settings outside the finding's object. A
     # Namespace is cluster-scoped (no target namespace), so the system Namespaces are named here.
     if not same:
+        outside = "which is not the finding's object"
         if namespace in SYSTEM_NAMESPACES:
-            flag("touches_kube_system", f"changes {kind} {namespace}/{name}, which is not the finding's object")
+            flag("touches_kube_system", f"changes {kind} {namespace}/{name}, {outside}")
         if group == "" and kind == "Namespace" and name in SYSTEM_NAMESPACES:
-            flag("touches_kube_system", f"changes the system Namespace {name}, which is not the finding's object")
+            flag("touches_kube_system", f"changes the system Namespace {name}, {outside}")
     cni_target = (
         (group, kind) in CNI_KINDS
         or (group == "" and kind == "ConfigMap" and name in CNI_CONFIGMAPS)

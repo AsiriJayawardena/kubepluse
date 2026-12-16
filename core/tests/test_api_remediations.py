@@ -22,7 +22,8 @@ from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
 from kubepulse.remediation.jobs import JobRefused, RemediationJobs
-from kubepulse.remediation.provider import JsonSchema, LLMProvider, Message, ProviderResult
+from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
+from kubepulse.remediation.provider import AttemptSink, JsonSchema, LLMProvider, Message, ProviderResult
 from kubepulse.remediation.replay import Recording, ReplayProvider
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.settings import Settings, parse_settings
@@ -31,12 +32,15 @@ from kubepulse.store.repo import Store
 
 from conftest import SCHEMA_PATH, TEST_KB
 from kubefake import KUBEPULSE_CRDS, FakeKubeClient
+from openaistub import Reply, StubProvider, error
 from remediationfixtures import (
     CONTROL_PLANE_SELECTOR,
     S1_PROMPT_SHA256,
     S1_REPLAY,
     S1_UNGROUNDED_PROMPT_SHA256,
+    SECRETS_BY_POSITION,
     as_content,
+    credential_workload,
     s1_answer,
     s1_finding,
     s1_objects,
@@ -71,6 +75,7 @@ class Blocking:
         temperature: float,
         max_tokens: int,
         seed: int | None,
+        on_attempt: AttemptSink | None = None,
     ) -> ProviderResult:
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
@@ -85,8 +90,9 @@ class Env:
         auth: str = "token",
         config: dict[str, Any] | None = None,
         findings: Sequence[dict[str, Any]] = (),
+        extra_objects: Sequence[dict[str, Any]] = (),
     ) -> None:
-        self.fake = FakeKubeClient(s1_objects(), extra_resources=KUBEPULSE_CRDS)
+        self.fake = FakeKubeClient([*s1_objects(), *extra_objects], extra_resources=KUBEPULSE_CRDS)
         engine = sqlite_engine(tmp_path / "kubepulse.db")
         upgrade(engine)
         self.store = Store(engine)
@@ -235,7 +241,8 @@ def test_s1_end_to_end(replay_env: Env, caplog: pytest.LogCaptureFixture) -> Non
         timeline = client.get("/api/v1/timeline", params={"types": "remediation"}, headers=AUTH).json()
         [entry] = timeline["items"]
         assert (entry["type"], entry["ref"], entry["object"]) == ("remediation", job_id, S1_KEY)
-        assert entry["title"] == "suggestion for BGPPeer peer-with-route-reflectors: valid"
+        # Not a bare "valid": in-cluster only schema and evidence ran (ADR-0010).
+        assert entry["title"] == "suggestion for BGPPeer peer-with-route-reflectors: schema and evidence checks passed"
 
         events = [e for e in env.core.broadcaster.replay("elsewhere-0") if e.type == "remediation.updated"]
         assert [(e.data["id"], e.data["state"], e.data["valid"]) for e in events] == [
@@ -294,6 +301,162 @@ def test_a_provider_failure_is_stored_listed_and_audited(tmp_path: Path) -> None
         assert [r["state"] for r in listed] == ["failed"]
         timeline = client.get("/api/v1/timeline", params={"types": "remediation"}, headers=AUTH).json()
         assert timeline["items"][0]["title"].endswith(": failed")
+    env.store.close()
+
+
+def test_credentials_by_position_never_reach_the_audit_row(tmp_path: Path) -> None:
+    # Review blocker: flag values and probe headers of a pack object stay out of the stored prompt.
+    env = Env(tmp_path, ReplayProvider(), extra_objects=[credential_workload()])
+    with TestClient(env.app) as client:
+        ready(client)
+        job = env.finished(client, env.post(client).json()["id"])
+        assert any(i["source"].endswith("Deployment/monitoring/rr-exporter") for i in job["pack"]["items"])
+    [record] = env.store.list_provider_calls(suggestion_id=job["id"])
+    assert "--password" in record["prompt_redacted"]
+    for secret in SECRETS_BY_POSITION:
+        assert secret not in record["prompt_redacted"], secret
+    env.store.close()
+
+
+# ---------------------------------------------------------------- audit survives failures (review finding 2)
+
+
+def audit_rows(env: Env, job_id: str) -> list[dict[str, Any]]:
+    return env.store.list_provider_calls(suggestion_id=job_id)
+
+
+def test_a_validation_crash_fails_the_job_and_keeps_its_audit_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def crash(*args: Any, **kwargs: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("kubepulse.remediation.engine.run_chain", crash)
+    env = Env(tmp_path, ReplayProvider.load(S1_REPLAY))
+    with TestClient(env.app) as client:
+        ready(client)
+        job = env.finished(client, env.post(client).json()["id"])
+    assert job["state"] == "failed"
+    assert job["error"] == "validation: internal error (RecursionError)"
+    assert job["provider_calls"] == 1
+    assert job["pack"] is not None
+    assert [r["outcome"] for r in audit_rows(env, job["id"])] == ["ok"]
+    env.store.close()
+
+
+def test_a_deeply_nested_answer_is_a_schema_failure_with_its_audit_row(tmp_path: Path) -> None:
+    deep = '{"status": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    env = Env(tmp_path, ReplayProvider({S1_PROMPT_SHA256: Recording(deep)}))
+    with TestClient(env.app) as client:
+        ready(client)
+        job = env.finished(client, env.post(client).json()["id"])
+    assert job["state"] == "completed", job["error"]
+    assert job["validation"]["valid"] is False
+    schema = job["validation"]["steps"][0]
+    assert (schema["name"], schema["status"]) == ("schema", "fail")
+    assert "nests deeper than 64 levels" in schema["detail"]
+    assert len(audit_rows(env, job["id"])) == 1
+    env.store.close()
+
+
+def stuck_backoff_provider(base_url: str) -> OpenAICompatibleProvider:
+    async def never(_: float) -> None:
+        await asyncio.Event().wait()
+
+    return OpenAICompatibleProvider(
+        base_url=base_url, model="stub-model", timeout_seconds=30, sleep=never, trust_env=False
+    )
+
+
+def test_a_stop_during_the_429_backoff_keeps_one_audit_row_per_sent_request(tmp_path: Path) -> None:
+    with StubProvider([error(429)]) as stub:
+        env = Env(tmp_path, stuck_backoff_provider(stub.base_url))
+        with TestClient(env.app) as client:
+            ready(client)
+            job_id = env.post(client).json()["id"]
+            poll(lambda: len(audit_rows(env, job_id)) == 1)
+        # Leaving the client stops core and cancels the job in its backoff sleep.
+        requests = len(stub.requests)
+    job = env.store.get_remediation(job_id)
+    assert job is not None
+    assert (job["state"], job["error"]) == ("failed", "interrupted: core stopped")
+    rows = audit_rows(env, job_id)
+    assert [r["outcome"] for r in rows] == ["http_429"]
+    assert requests == len(rows) == job["provider_calls"] == 1
+    env.store.close()
+
+
+def test_a_stop_during_a_request_audits_it_as_cancelled(tmp_path: Path) -> None:
+    with StubProvider([Reply(200, b"{}", delay=10.0)]) as stub:
+        env = Env(tmp_path, stuck_backoff_provider(stub.base_url))
+        with TestClient(env.app) as client:
+            ready(client)
+            job_id = env.post(client).json()["id"]
+            poll(lambda: len(stub.requests) == 1)
+    rows = audit_rows(env, job_id)
+    assert [(r["outcome"], r["params"]["attempt"]) for r in rows] == [("cancelled", 1)]
+    assert rows[0]["response"] is None
+    env.store.close()
+
+
+def test_the_pack_is_stored_once_built(tmp_path: Path) -> None:
+    # Review finding 12: `pack` is set while the job runs, not only when it finishes.
+    env = Env(tmp_path, Blocking())
+    with TestClient(env.app) as client:
+        ready(client)
+        job_id = env.post(client).json()["id"]
+        poll(lambda: client.get(f"/api/v1/remediations/{job_id}", headers=AUTH).json()["pack"] is not None)
+        job = client.get(f"/api/v1/remediations/{job_id}", headers=AUTH).json()
+        assert job["state"] == "running"
+        assert [i["id"] for i in job["pack"]["items"]][:2] == ["F1", "K1"]
+    env.store.close()
+
+
+# ---------------------------------------------------------------- stale jobs (review finding 5)
+
+
+def leave_job_running(env: Env, job_id: str, *, clock: str | None = None) -> None:
+    """A job a crashed process left running (optionally last updated at `clock`)."""
+    store = Store(env.store.engine, clock=lambda: clock) if clock else env.store
+    store.start_remediation(
+        remediation_id=job_id,
+        finding_id=S1_FINDING_ID,
+        grounded=True,
+        provider="replay",
+        model="m",
+        prompt_version="remediate.v1",
+        requested_by="token",
+        request_id=None,
+        owner="crashed-replica",
+        per_finding=1,
+        concurrent=4,
+        stale_before="1970-01-01T00:00:00Z",
+    )
+    store.update_remediation(job_id, state="running")
+
+
+def test_start_up_fails_jobs_a_crashed_process_left_running(tmp_path: Path) -> None:
+    env = Env(tmp_path, ReplayProvider.load(S1_REPLAY))
+    leave_job_running(env, "s_crashed000000001")  # updated just now: not past its deadline
+    with TestClient(env.app) as client:
+        ready(client)
+        job = env.store.get_remediation("s_crashed000000001")
+        assert job is not None
+        assert (job["state"], job["error"]) == ("failed", "interrupted")
+        events = [e.data for e in env.core.broadcaster.replay("elsewhere-0") if e.type == "remediation.updated"]
+        assert {"id": "s_crashed000000001", "finding_id": S1_FINDING_ID, "state": "failed", "valid": None} in events
+        # "Suggest a fix" works again for the finding: no 409.
+        assert env.post(client).status_code == 202
+    env.store.close()
+
+
+def test_the_retention_job_sweeps_jobs_past_their_deadline(tmp_path: Path) -> None:
+    env = Env(tmp_path, ReplayProvider.load(S1_REPLAY))
+    leave_job_running(env, "s_stale0000000001", clock="2026-01-01T00:00:00Z")
+    asyncio.run(env.core.run_retention())
+    job = env.store.get_remediation("s_stale0000000001")
+    assert job is not None
+    assert (job["state"], job["error"]) == ("failed", "interrupted")
     env.store.close()
 
 

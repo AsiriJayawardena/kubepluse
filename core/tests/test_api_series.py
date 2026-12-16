@@ -320,6 +320,51 @@ def test_readyz_stays_ready_and_reports_a_configured_store_that_is_down(
     assert response.json()["checks"]["informers"]["synced"] is True
 
 
+def test_readyz_never_waits_for_a_hanging_metrics_store(tmp_path: Path, stores: list[Store]) -> None:
+    # Review finding 4: the store accepts connections and never answers. Readiness must read the
+    # background ping's cached result, answer well within the probe timeout, and stay ready.
+    with StubStore(lambda path, params: (200, b"{}", 30.0)) as stub:
+        _, app = start(tmp_path, stores, stub, timeout=10.0)
+        with TestClient(app) as client:
+            poll(lambda: client.get("/readyz").status_code == 200)
+            took = []
+            for _ in range(5):
+                started = time.monotonic()
+                response = client.get("/readyz")
+                took.append(time.monotonic() - started)
+                assert response.status_code == 200
+                started = time.monotonic()
+                assert client.get("/healthz").status_code == 200
+                took.append(time.monotonic() - started)
+            check = response.json()["checks"]["metrics_store"]
+            pings = [p for p, q in stub.requests if q.get("query") == "vector(1)"]
+    assert max(took) < 0.2, took
+    assert check["ok"] is False  # no answer yet: never "ok" without a live answer
+    assert len(pings) == 1  # single flight: probes never start pings of their own
+
+
+def test_readyz_reports_when_the_last_ping_ran(tmp_path: Path, stores: list[Store]) -> None:
+    with StubStore(healthy) as stub:
+        core, app = start(tmp_path, stores, stub)
+        with TestClient(app) as client:
+            poll(lambda: core.series.last_ping().at is not None)
+            check = client.get("/readyz").json()["checks"]["metrics_store"]
+    assert check["ok"] is True
+    assert check["pinged_at"].endswith("Z")
+
+
+def test_a_huge_step_is_capped_at_the_window(tmp_path: Path, stores: list[Store]) -> None:
+    with StubStore(healthy) as stub:
+        _, app = start(tmp_path, stores, stub)
+        with TestClient(app) as client:
+            response = client.get(f"/api/v1/series?feature=probe_latency_p95&{RANGE}&step=100000000")
+    assert response.status_code == 200, response.text
+    assert response.json()["step"] == 3600
+    [(_, params)] = [r for r in stub.requests if r[0].endswith("/query_range")]
+    assert params["step"] == "3600"
+    assert "[3600s]" in params["query"]
+
+
 def test_readyz_without_a_metrics_store_is_unchecked_and_ready(tmp_path: Path, stores: list[Store]) -> None:
     _, app = start(tmp_path, stores, None)
     with TestClient(app) as client:
