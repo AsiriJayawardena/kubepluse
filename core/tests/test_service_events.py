@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 import pytest
 
@@ -69,10 +70,21 @@ def test_stream_replays_then_follows_then_heartbeats_and_ends_on_close() -> None
             async for chunk in event_stream(b, sub, heartbeat=0.05):
                 chunks.append(chunk)
 
+        async def until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
+            # Wait for a condition instead of fixed sleeps: under a loaded machine the consumer and
+            # the heartbeat can run late, which made this test flaky in the full suite.
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            while not predicate():
+                if loop.time() > deadline:
+                    raise AssertionError(f"condition not reached; chunks so far: {chunks!r}")
+                await asyncio.sleep(0.01)
+
         task = asyncio.create_task(consume())
-        await asyncio.sleep(0.02)
+        await until(lambda: len(chunks) >= 2)  # the retry hint and the replayed f_2
         b.publish("assessment.updated", {"id": "ua-1", "phase": "Completed"})
-        await asyncio.sleep(0.12)  # long enough for a heartbeat
+        await until(lambda: any("event: assessment.updated" in c for c in chunks))
+        await until(lambda: ": heartbeat\n\n" in chunks)
         b.close()
         await asyncio.wait_for(task, timeout=2)
         assert b.subscribers == 0
@@ -82,5 +94,7 @@ def test_stream_replays_then_follows_then_heartbeats_and_ends_on_close() -> None
     assert chunks[0] == "retry: 5000\n\n"
     assert '"f_2"' in chunks[1]
     assert '"f_1"' not in "".join(chunks)
-    assert "event: assessment.updated" in chunks[2]
+    # The followed event comes after the replay; a heartbeat may land before or after it.
+    followed = next(i for i, c in enumerate(chunks) if "event: assessment.updated" in c)
+    assert followed > 1
     assert ": heartbeat\n\n" in chunks
