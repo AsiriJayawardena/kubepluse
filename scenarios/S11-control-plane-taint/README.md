@@ -29,6 +29,8 @@ One fault run and one control run, each on a fresh cluster, run on 2026-12-13. T
 |---|---|---|---|---|
 | `results/scenarios/S11-control-plane-taint/fault-1` | fault | true | matched: `k8s-1.24-kubeadm-control-plane-taint-added` on `DaemonSet/s11-agent` (7 findings in all) | impact observed 27 s after the action |
 | `results/scenarios/S11-control-plane-taint/control-1` | control | true | clean (7 findings, none at high or above) | no impact within 120 s |
+| `results/scenarios/S11-control-plane-taint/fault-2` | fault | true | matched: `k8s-1.24-kubeadm-control-plane-taint-added` on `DaemonSet/s11-agent` (7 findings) | re-run at HEAD 800d64a; impact observed 26 s after the action |
+| `results/scenarios/S11-control-plane-taint/control-2` | control | true | clean (7 findings, none at high or above) | re-run at HEAD 800d64a; no impact |
 
 ## Known gaps and deviations from reality
 
