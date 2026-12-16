@@ -1,0 +1,55 @@
+# The stand-in OpenAI-compatible provider (testbed/llm-stub/server.py) for sandbox demos of
+# "Suggest a fix". Applied by testbed/llm-stub/up.sh, which first creates the ConfigMap
+# kp-llm-stub/kp-llm-stub from server.py. Runs on the kubepulse-core image (Python 3.12), which
+# hack/images.sh loads into kind, so no extra image is pulled.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kp-llm-stub
+  namespace: kp-llm-stub
+  labels: {app.kubernetes.io/name: kp-llm-stub, app.kubernetes.io/part-of: kubepulse-testbed}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: kp-llm-stub}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: kp-llm-stub, app.kubernetes.io/part-of: kubepulse-testbed}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: stub
+          image: kubepulse.local/kubepulse-core:0.0.0-dev
+          imagePullPolicy: Never
+          command: ["python", "/stub/server.py", "--port", "8080"]
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: stub, mountPath: /stub, readOnly: true}
+      volumes:
+        - name: stub
+          configMap: {name: kp-llm-stub}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kp-llm-stub
+  namespace: kp-llm-stub
+  labels: {app.kubernetes.io/name: kp-llm-stub, app.kubernetes.io/part-of: kubepulse-testbed}
+spec:
+  selector: {app.kubernetes.io/name: kp-llm-stub}
+  ports: [{name: http, port: 8080, targetPort: http}]

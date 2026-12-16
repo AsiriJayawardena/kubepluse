@@ -1,0 +1,15 @@
+# Extra Helm values that point KubePulse's remediation provider at the stand-in
+# (testbed/llm-stub). Use with hack/install.sh through KUBEPULSE_EXTRA_VALUES, for example:
+#
+#   KUBEPULSE_EXTRA_VALUES=testbed/llm-stub/values.yaml \
+#     bash hack/install.sh install kind-kubepulse-default --dashboard-token
+#
+# No apiKeySecret: the stand-in needs no key. The model name makes every audit record and
+# suggestion say that no AI model produced it.
+remediation:
+  mode: advise
+  provider:
+    type: openai-compatible
+    baseUrl: http://kp-llm-stub.kp-llm-stub.svc:8080/v1
+    model: kubepulse-llm-stub-not-a-model
+    apiKeySecret: ""
