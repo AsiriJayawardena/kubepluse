@@ -5,8 +5,7 @@
  */
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
-import { apiGetLoose } from '../client';
-import { readDetection, readDetections, type Detection } from '../detections';
+import { apiGet } from '../client';
 import { queryKeys } from '../queryKeys';
 
 export interface DetectionFilters {
@@ -21,7 +20,7 @@ export interface DetectionFilters {
 
 const PAGE = 50;
 
-function toQuery(filters: DetectionFilters, cursor: string | null): Record<string, unknown> {
+function toQuery(filters: DetectionFilters, cursor: string | null) {
   const { windowHours, ...rest } = filters;
   return {
     ...rest,
@@ -31,15 +30,10 @@ function toQuery(filters: DetectionFilters, cursor: string | null): Record<strin
   };
 }
 
-async function fetchPage(filters: DetectionFilters, cursor: string | null, signal: AbortSignal) {
-  const body = await apiGetLoose<{ items?: unknown; next_cursor?: string | null }>('/api/v1/detections', toQuery(filters, cursor), signal);
-  return { items: readDetections(body.items) ?? [], next_cursor: body.next_cursor ?? null };
-}
-
 export function useDetections(filters: DetectionFilters, enabled = true) {
   return useInfiniteQuery({
     queryKey: queryKeys.detections.list(filters),
-    queryFn: ({ pageParam, signal }) => fetchPage(filters, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => apiGet('/api/v1/detections', { query: toQuery(filters, pageParam), signal }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor ?? null,
     placeholderData: keepPreviousData,
@@ -55,20 +49,8 @@ export function useDetections(filters: DetectionFilters, enabled = true) {
 export function useDetectionFeed(windowHours: number, enabled = true) {
   return useQuery({
     queryKey: queryKeys.detections.feed(windowHours),
-    queryFn: async ({ signal }): Promise<Detection[]> => {
-      const body = await apiGetLoose<{ items?: unknown }>('/api/v1/detections', toQuery({ windowHours }, null), signal);
-      return readDetections(body.items) ?? [];
-    },
+    queryFn: async ({ signal }) => (await apiGet('/api/v1/detections', { query: toQuery({ windowHours }, null), signal })).items,
     enabled,
     staleTime: 30_000,
-  });
-}
-
-export function useDetection(id: string) {
-  return useQuery({
-    queryKey: queryKeys.detections.detail(id),
-    queryFn: async ({ signal }) => readDetection(await apiGetLoose<unknown>(`/api/v1/detections/${encodeURIComponent(id)}`, {}, signal)),
-    enabled: id !== '',
-    staleTime: 60_000,
   });
 }

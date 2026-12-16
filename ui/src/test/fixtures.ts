@@ -27,6 +27,7 @@ export const overviewFixture: Overview = {
   incidents: { open: 0, critical: 0 },
   rollouts: { active: 0 },
   agents: { reporting: 2, silent: 1, missing: 0 },
+  detections: { last_24h: 3, investigate: 2, pause: 1 },
   last_assessment: {
     id: 'to-1-24',
     target_version: '1.24',
@@ -38,6 +39,7 @@ export const overviewFixture: Overview = {
 
 export const cpNode: Node = {
   name: 'cp-1',
+  detections_24h: { count: 3, max_risk: 0.84 },
   ready: true,
   roles: ['control-plane', 'master'],
   kubelet_version: 'v1.23.17',
@@ -76,6 +78,7 @@ export const cpNode: Node = {
 /** A node whose agent went silent and never published facts or a report. */
 export const silentNode: Node = {
   name: 'worker-1',
+  detections_24h: { count: 0, max_risk: null },
   ready: true,
   roles: [],
   kubelet_version: 'v1.23.17',
@@ -93,6 +96,7 @@ export const silentNode: Node = {
  * so no crossNodeSuccess (crds.md, NodeReport).
  */
 export const upgradingNode: Node = {
+  detections_24h: { count: 0, max_risk: null },
   name: 'worker-2',
   ready: false,
   roles: [],
@@ -245,8 +249,6 @@ export const readyDetection: Detection = {
 };
 
 export const DETECTIONS: readonly Detection[] = [readyDetection, podProbeDetection, cpuDetection];
-
-export const overviewDetections = { last_24h: 3, investigate: 2, pause: 1 };
 
 // ------------------------------------------------------------------ remediation jobs
 
@@ -508,6 +510,7 @@ function nodeDetail(node: Node): NodeDetail {
   return {
     ...node,
     findings: FINDINGS.filter((f) => f.object.kind === 'Node' && f.object.name === node.name),
+    detections: node.name === 'cp-1' ? [...DETECTIONS] : [],
   };
 }
 
@@ -568,15 +571,8 @@ function seriesValues(feature: string): number[] {
 /** Every endpoint the dashboard calls, answered from the fixtures. POST answers 403 as auth mode `none` does. */
 export function defaultRoutes(): Routes {
   return {
-    'GET /api/v1/overview': { body: { ...overviewFixture, detections: overviewDetections } },
-    'GET /api/v1/nodes': {
-      body: {
-        items: NODES.map((n) =>
-          n.name === 'cp-1' ? { ...n, detections_24h: { count: 3, max_risk: 0.84 } } : { ...n, detections_24h: { count: 0, max_risk: null } },
-        ),
-        next_cursor: null,
-      },
-    },
+    'GET /api/v1/overview': { body: overviewFixture },
+    'GET /api/v1/nodes': { body: { items: NODES, next_cursor: null } },
     'GET /api/v1/detections': ({ query }) => {
       const min = Number(query.get('min_risk') ?? 0);
       const entity = query.get('entity');
@@ -591,7 +587,7 @@ export function defaultRoutes(): Routes {
     'GET /api/v1/nodes/:name': ({ params }) => {
       const node = NODES.find((n) => n.name === params.name);
       return node
-        ? { body: { ...nodeDetail(node), detections: node.name === 'cp-1' ? DETECTIONS : [] } }
+        ? { body: nodeDetail(node) }
         : problem(404, 'not-found', 'node not found', 'Not Found');
     },
     'GET /api/v1/findings/:id': ({ params }) =>

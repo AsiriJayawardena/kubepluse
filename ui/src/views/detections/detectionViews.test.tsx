@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { never, problem } from '../../test/api';
+import { overviewFixture } from '../../test/fixtures';
 import { renderRoute } from '../../test/render';
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -94,7 +95,7 @@ describe('Overview tile', () => {
   });
 
   it('shows not available when core has no detections summary', async () => {
-    renderRoute('/', { api: { 'GET /api/v1/overview': { body: (await import('../../test/fixtures')).overviewFixture } } });
+    renderRoute('/', { api: { 'GET /api/v1/overview': { body: { ...overviewFixture, detections: undefined } } } });
     const tile = await screen.findByRole('group', { name: 'Detections (24 h)' });
     expect(within(tile).getByText('Not available yet')).toBeInTheDocument();
   });

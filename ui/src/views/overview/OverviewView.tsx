@@ -4,7 +4,6 @@ import { ArrowRight } from '@carbon/icons-react';
 import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
-import { readOverviewDetections } from '../../api/detections';
 import { useOverview } from '../../api/hooks';
 import { useDetectionFeed } from '../../api/hooks/detections';
 import type { Overview, SeverityCounts } from '../../api/types';
@@ -69,7 +68,7 @@ function Tiles({ data, now }: { data: Overview; now: number }) {
   const { cluster, agents, findings, rollouts, last_assessment: last } = data;
   const notReady = cluster.nodes - cluster.nodes_ready;
   const open = totalFindings(findings);
-  const detections = readOverviewDetections((data as { detections?: unknown }).detections);
+  const { detections } = data;
   const lastState = last ? assessmentState(last.phase) : null;
 
   const tiles: ReactNode[] = [

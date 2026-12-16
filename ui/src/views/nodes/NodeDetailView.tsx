@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import { Column, Grid } from '@carbon/react';
 import { useParams } from 'react-router';
 
@@ -16,7 +16,7 @@ import { useUpgradeMarkers } from '../../components/charts/seriesHooks';
 import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
 import { useTimeWindow } from '../../components/charts/useTimeWindow';
 import { Notice } from '../../components/feedback';
-import { readDetections, type Detection } from '../../api/detections';
+import type { Detection } from '../../api/detections';
 import { DetectionsTable } from '../detections/DetectionsTable';
 import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
@@ -119,9 +119,8 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
   const facts = readFacts(node.facts);
   const report = readReport(node.report);
   const probes = report?.probes ?? null;
-  // Same reference while the node query returns identical data, so chart markers are not rebuilt.
-  const rawDetections = (node as { detections?: unknown }).detections;
-  const detections = useMemo(() => readDetections(rawDetections), [rawDetections]);
+  // The node query keeps this array reference while its data is unchanged (structural sharing), so chart markers are not rebuilt.
+  const detections: readonly Detection[] | null = node.detections ?? null;
   const canary = canaryPeers(report);
 
   return (

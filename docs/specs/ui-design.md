@@ -96,7 +96,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 
 - **UI shell:**
   - `Header` with global actions: live-status indicator, notifications, theme, and the token or user. The live-status indicator is a `StateLabel` in a polite status region: Live, Connecting, Reconnecting, or Offline once the stream has been down for over 10 s.
-  - `SideNav`, collapsing to a rail below `lg`, with entries Overview, Upgrade readiness, Rollouts, Incidents, Nodes, Workloads, Timeline, Findings and Settings.
+  - `SideNav`, collapsing to a rail below `lg`, with entries Overview, Upgrade readiness, Rollouts, Incidents, Nodes, Detections, Workloads, Timeline, Findings and Settings.
 - **Content** sits on the Carbon 16-column grid. Usable from `md` (672 px); designed for `lg` and wider.
 - **Page header:** breadcrumb, title (`productive-heading-04`), at most one primary (blue) button on the right, and secondary actions as ghost or tertiary buttons.
 - **Overview tiles:** Carbon `Tile` on `$layer-01` with no border. The value is in Plex Sans Light at `productive-heading-05`; the label in `$text-secondary` at `label-01`.
@@ -163,6 +163,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 - **Risk over time:** slot 1 area. The `investigate` and `pause` thresholds are labelled horizontal context lines, not coloured bands.
 - **Forecast intervals:** `--kp-band`.
 - **No data:** show a Carbon empty-state message, never an empty axis.
+- **Detection markers:** a detection is drawn on the chart whose catalogue feature equals a contributing signal's `series_feature` (never for `null`), as a vertical line coloured by risk band (low, investigate, high; `riskColors` in `palette.ts`, warm hues, 3:1 contrast tested) and labelled with detector, band and risk; the tooltip carries the explanation, and a text note repeats the count and the highest risk. Risk bands: 0.3 to 0.6 low, 0.6 to 0.8 investigate, 0.8 and above high. Markers are memoized with the series data and never rebuilt on clock ticks.
 
 ## Sign-in (auth mode `token`)
 

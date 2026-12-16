@@ -90,6 +90,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/detections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Detections */
+        get: operations["list_detections_api_v1_detections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/detections/{detection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Detection */
+        get: operations["get_detection_api_v1_detections__detection_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/findings": {
         parameters: {
             query?: never;
@@ -761,6 +795,90 @@ export interface components {
             /** Unit */
             unit: string;
         };
+        /**
+         * Detection
+         * @description data-formats §5 Detection; each signal also carries `series_feature`.
+         */
+        Detection: {
+            /** Contributing Signals */
+            contributing_signals: components["schemas"]["DetectionSignal"][];
+            /** Detector */
+            detector: string;
+            /** Entity */
+            entity: string;
+            /**
+             * Entity Kind
+             * @enum {string}
+             */
+            entity_kind: "node" | "workload" | "cluster";
+            /** Explanation */
+            explanation: string;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "baseline" | "cohort" | "step";
+            /** Risk */
+            risk: number;
+            /** Rollout Id */
+            rollout_id?: string | null;
+            /** Step Id */
+            step_id?: string | null;
+            /** Ts */
+            ts: string;
+        };
+        /** DetectionCounts */
+        DetectionCounts: {
+            /**
+             * Investigate
+             * @description ... with risk at or above thresholds.investigate.
+             */
+            investigate: number;
+            /**
+             * Last 24H
+             * @description Detections in the last 24 hours (every stored one has risk >= 0.3).
+             */
+            last_24h: number;
+            /**
+             * Pause
+             * @description ... with risk at or above thresholds.pause.
+             */
+            pause: number;
+        };
+        /** DetectionList */
+        DetectionList: {
+            /** Items */
+            items: components["schemas"]["Detection"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** DetectionSignal */
+        DetectionSignal: {
+            /**
+             * Delta
+             * @description In the feature's unit: observed minus expected (or threshold).
+             */
+            delta: number;
+            /** Entity */
+            entity: string;
+            /**
+             * Feature
+             * @description Runtime feature (runtime/features.yaml).
+             */
+            feature: string;
+            /**
+             * Series Feature
+             * @description The series-catalogue feature that charts this signal (GET /series/features), or null.
+             */
+            series_feature?: string | null;
+            /**
+             * Weight
+             * @description The signal's share of the entity's evidence.
+             */
+            weight: number;
+        };
         /** FeatureList */
         FeatureList: {
             /** Checked At */
@@ -1047,6 +1165,7 @@ export interface components {
         /** Node */
         Node: {
             agent: components["schemas"]["AgentStatus"];
+            detections_24h: components["schemas"]["NodeDetections"];
             /**
              * Facts
              * @description NodeFacts record (data-formats §2), redacted.
@@ -1087,6 +1206,12 @@ export interface components {
         NodeDetail: {
             agent: components["schemas"]["AgentStatus"];
             /**
+             * Detections
+             * @description The node's detections of the last 24 hours, newest first, at most 20.
+             */
+            detections: components["schemas"]["Detection"][];
+            detections_24h: components["schemas"]["NodeDetections"];
+            /**
              * Facts
              * @description NodeFacts record (data-formats §2), redacted.
              */
@@ -1123,6 +1248,19 @@ export interface components {
             }[];
             /** Unschedulable */
             unschedulable: boolean;
+        };
+        /** NodeDetections */
+        NodeDetections: {
+            /**
+             * Count
+             * @description Detections for the node in the last 24 hours.
+             */
+            count: number;
+            /**
+             * Max Risk
+             * @description Highest risk among them; null when count is 0.
+             */
+            max_risk?: number | null;
         };
         /** NodeList */
         NodeList: {
@@ -1174,6 +1312,7 @@ export interface components {
         Overview: {
             agents: components["schemas"]["AgentCounts"];
             cluster: components["schemas"]["ClusterOverview"];
+            detections: components["schemas"]["DetectionCounts"];
             findings: components["schemas"]["SeverityCounts"];
             incidents: components["schemas"]["IncidentCounts"];
             last_assessment?: components["schemas"]["LastAssessment"] | null;
@@ -2003,6 +2142,145 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Change"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_detections_api_v1_detections_get: {
+        parameters: {
+            query?: {
+                /** @description node, workload or cluster. */
+                entity_kind?: string | null;
+                entity?: string | null;
+                /** @description Matches when any contributing signal has it. */
+                feature?: string | null;
+                detector?: string | null;
+                /** @description Inclusive. */
+                min_risk?: number | null;
+                /** @description RFC 3339; inclusive. */
+                from?: string | null;
+                /** @description RFC 3339; inclusive. */
+                to?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetectionList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_detection_api_v1_detections__detection_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                detection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detection"];
                 };
             };
             /** @description Unauthorized */

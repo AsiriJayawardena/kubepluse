@@ -46,7 +46,7 @@ export function markersForFeatures(
   const wanted = new Set(features);
   const out: DetectionMarker[] = [];
   for (const d of detections) {
-    if (!d.contributing_signals.some((s) => s.series_feature !== null && wanted.has(s.series_feature))) continue;
+    if (!d.contributing_signals.some((s) => s.series_feature != null && wanted.has(s.series_feature))) continue;
     const ts = new Date(d.ts);
     if (Number.isNaN(ts.getTime()) || ts < range.from || ts > range.to) continue;
     out.push({

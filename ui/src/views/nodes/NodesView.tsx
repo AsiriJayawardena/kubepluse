@@ -2,7 +2,6 @@ import { Column, Grid, Link } from '@carbon/react';
 import { useMemo } from 'react';
 import { Link as RouterLink } from 'react-router';
 
-import { readDetectionSummary } from '../../api/detections';
 import { RiskLabel } from '../../components/status/RiskLabel';
 import { useNodes } from '../../api/hooks';
 import type { Node } from '../../api/types';
@@ -75,11 +74,11 @@ function columns(fetchedAt: number, now: number): TableColumn<Node>[] {
     {
       key: 'detections',
       header: 'Detections (24 h)',
-      sortValue: (n) => readDetectionSummary((n as { detections_24h?: unknown }).detections_24h)?.max_risk ?? -1,
+      sortValue: (n) => n.detections_24h?.max_risk ?? -1,
       render: (n) => {
-        const summary = readDetectionSummary((n as { detections_24h?: unknown }).detections_24h);
+        const summary = n.detections_24h;
         if (!summary) return <NotReported />;
-        if (summary.count === 0 || summary.max_risk === null) return <span className="kp-muted">None</span>;
+        if (summary.count === 0 || summary.max_risk == null) return <span className="kp-muted">None</span>;
         return (
           <span className="kp-cell-stack">
             <Link as={RouterLink} to={nodeHref(n.name, 'detections')}>
