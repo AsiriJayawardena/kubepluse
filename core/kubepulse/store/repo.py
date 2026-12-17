@@ -31,10 +31,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, TypeVar
 
-from sqlalchemy import ColumnElement, Engine, and_, case, delete, func, or_, select, text, true
+from sqlalchemy import ColumnElement, Engine, Float, and_, case, delete, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import InstrumentedAttribute, Session, sessionmaker
+from sqlalchemy.sql.functions import FunctionElement
 
 from kubepulse.kb.model import SEVERITIES, severity_rank
 from kubepulse.service.metrics import STORE_SECONDS
@@ -59,11 +61,33 @@ STATUSES: Final = ("open", "resolved")
 ACTIVE_STATES: Final = ("queued", "running")
 AUDIT_TYPES: Final = ("action", "provider_call")
 INTERRUPTED: Final = "interrupted"
-DETECTION_EPISODE_ROWS: Final = 200_000  # rows read to find episode starts in one timeline request
+FLAG_SOURCE_ROWS: Final = 500_000  # stored detections read to restore the engine's flagged points
 # `pg_advisory_xact_lock` key that serialises remediation starts across replicas on Postgres
 # (ASCII "kprm" as a 32-bit integer). SQLite needs none: core's write lock and SQLite's single
 # writer already serialise them, and SQLite runs a single replica.
 REMEDIATION_START_LOCK: Final = 0x6B70726D
+
+
+class _Epoch(FunctionElement[float]):
+    """POSIX seconds of a stored RFC 3339 UTC text timestamp (`2026-12-11T10:00:00Z`), per dialect."""
+
+    type = Float()
+    inherit_cache = True
+    name = "kubepulse_epoch"
+
+
+@compiles(_Epoch, "sqlite")
+def _epoch_sqlite(element: _Epoch, compiler: Any, **kw: Any) -> str:
+    return f"CAST(strftime('%s', {compiler.process(element.clauses, **kw)}) AS REAL)"
+
+
+@compiles(_Epoch, "postgresql")
+def _epoch_postgres(element: _Epoch, compiler: Any, **kw: Any) -> str:
+    return f"EXTRACT(EPOCH FROM CAST({compiler.process(element.clauses, **kw)} AS TIMESTAMPTZ))"
+
+
+def _epoch(column: ColumnElement[Any]) -> _Epoch:
+    return _Epoch(column)
 
 
 class LimitError(Exception):
@@ -1414,6 +1438,27 @@ class Store:
             ).one()
             return {"last_24h": int(total), "investigate": int(high), "pause": int(top)}
 
+    def flag_sources(self, *, since_ts: str, min_risk: float) -> list[dict[str, Any]]:
+        """Detections since `since_ts` with risk at least `min_risk`, newest first, as
+        `{ts, entity_kind, risk, contributing_signals}`: what the runtime engine flags in fits
+        (`RuntimeEngine.restore_flags`). At most `FLAG_SOURCE_ROWS`; the oldest are dropped first."""
+        with self._read("flag_sources") as session:
+            rows = session.execute(
+                select(Detection.ts, Detection.entity_kind, Detection.risk, Detection.contributing_signals)
+                .where(Detection.ts >= since_ts, Detection.risk >= min_risk)
+                .order_by(Detection.ts.desc(), Detection.id)
+                .limit(FLAG_SOURCE_ROWS)
+            ).all()
+        return [
+            {
+                "ts": str(ts),
+                "entity_kind": str(kind),
+                "risk": float(risk),
+                "contributing_signals": signals or [],
+            }
+            for ts, kind, risk, signals in rows
+        ]
+
     def timeline_detections(
         self, *, from_ts: str, to_ts: str, gap_seconds: float, after: Sequence[Any] | None, limit: int
     ) -> list[dict[str, Any]]:
@@ -1423,57 +1468,67 @@ class Store:
         contributing feature); one more than `gap_seconds` after the previous starts a new episode.
         A detection that starts an episode inside the window has its predecessor (if any) at most
         `gap_seconds` earlier, so reading that far back before `from_ts` is enough.
+
+        The database finds the starts (`LAG()` over each episode key, SQLite 3.25+ and Postgres)
+        and returns only them, newest first and at most `limit`, so no read cap can drop the
+        newest rows of a busy window.
         """
         lead = (datetime.fromtimestamp(_parse_ts(from_ts) - gap_seconds, UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        with self._read("timeline_detections") as session:
-            rows = session.execute(
-                select(
-                    Detection.id,
-                    Detection.ts,
-                    Detection.detector,
-                    Detection.entity_kind,
-                    Detection.entity,
-                    Detection.risk,
-                    Detection.contributing_signals,
-                )
-                .where(Detection.ts >= lead, Detection.ts <= to_ts)
-                .order_by(Detection.ts, Detection.id)
-                .limit(DETECTION_EPISODE_ROWS)
-            ).all()
-        last: dict[tuple[str, str, str, str], float] = {}
-        starts: list[dict[str, Any]] = []
-        for detection_id, ts, detector, kind, entity, risk, signals in rows:
-            top = str((signals[0] if signals else {}).get("feature", ""))
-            key = (str(detector), str(kind), str(entity), top)
-            at = _parse_ts(str(ts))
-            previous = last.get(key)
-            last[key] = at
-            if (previous is None or at - previous > gap_seconds) and str(ts) >= from_ts:
-                starts.append(
-                    {
-                        "id": str(detection_id),
-                        "ts": str(ts),
-                        "detector": key[0],
-                        "entity_kind": key[1],
-                        "entity": key[2],
-                        "feature": top,
-                        "risk": float(risk),
-                    }
-                )
+        top = func.coalesce(Detection.contributing_signals[(0, "feature")].as_string(), "")
+        previous = (
+            func.lag(Detection.ts)
+            .over(
+                partition_by=(Detection.detector, Detection.entity_kind, Detection.entity, top),
+                order_by=(Detection.ts, Detection.id),
+            )
+            .label("previous_ts")
+        )
+        window = (
+            select(
+                Detection.id,
+                Detection.ts,
+                Detection.detector,
+                Detection.entity_kind,
+                Detection.entity,
+                Detection.risk,
+                top.label("feature"),
+                previous,
+            )
+            .where(Detection.ts >= lead, Detection.ts <= to_ts)
+            .subquery("episodes")
+        )
+        c = window.c
+        conditions: list[ColumnElement[bool]] = [
+            c.ts >= from_ts,
+            or_(c.previous_ts.is_(None), (_epoch(c.ts) - _epoch(c.previous_ts)) > gap_seconds),
+        ]
         if after is not None:
             c_ts, c_type, c_ref = (str(v) for v in after)
-
-            def is_after(d: dict[str, Any]) -> bool:  # `keyset_after`, for an in-memory item
-                if c_type < "detection":
-                    return bool(d["ts"] <= c_ts)
-                if c_type > "detection":
-                    return bool(d["ts"] < c_ts)
-                return bool(d["ts"] < c_ts or (d["ts"] == c_ts and d["id"] > c_ref))
-
-            starts = [d for d in starts if is_after(d)]
-        starts.sort(key=lambda d: d["id"])
-        starts.sort(key=lambda d: d["ts"], reverse=True)
-        return starts[:limit]
+            if c_type < "detection":  # `keyset_after`, with the type fixed to "detection"
+                conditions.append(c.ts <= c_ts)
+            elif c_type > "detection":
+                conditions.append(c.ts < c_ts)
+            else:
+                conditions.append(or_(c.ts < c_ts, and_(c.ts == c_ts, c.id > c_ref)))
+        with self._read("timeline_detections") as session:
+            rows = session.execute(
+                select(c.id, c.ts, c.detector, c.entity_kind, c.entity, c.feature, c.risk)
+                .where(*conditions)
+                .order_by(c.ts.desc(), c.id)
+                .limit(limit)
+            ).all()
+        return [
+            {
+                "id": str(detection_id),
+                "ts": str(ts),
+                "detector": str(detector),
+                "entity_kind": str(kind),
+                "entity": str(entity),
+                "feature": str(feature or ""),
+                "risk": float(risk),
+            }
+            for detection_id, ts, detector, kind, entity, feature, risk in rows
+        ]
 
     # ------------------------------------------------------------ rollouts
 

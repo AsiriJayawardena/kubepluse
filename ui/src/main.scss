@@ -23,7 +23,9 @@
 @use 'components/status/status';
 @use 'components/data/data';
 @use 'components/charts/charts';
+@use 'components/feedback/feedback';
 @use 'views/views';
+@use 'views/rollouts/rollouts';
 
 // Last, so the borderless rules follow Carbon's notification styles.
 @use 'theme/overrides';

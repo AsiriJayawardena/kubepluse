@@ -15,6 +15,11 @@ import type {
   NodeDetail,
   Overview,
   Remediation,
+  CohortSeries,
+  Rollout,
+  RolloutDetail,
+  RolloutRecommendation,
+  RolloutStep,
   SeriesFeatureList,
   Timeline,
 } from '../api/types';
@@ -250,6 +255,188 @@ export const readyDetection: Detection = {
 };
 
 export const DETECTIONS: readonly Detection[] = [readyDetection, podProbeDetection, cpuDetection];
+
+// ------------------------------------------------------------------ rollouts (docs/specs/api.md, "Rollouts")
+// S1 mid-way: the control plane and worker-1 are on 1.24, worker-2 is being drained, and pod-to-pod
+// probes on the upgraded cohort fell after worker-1's upgrade, so the recommendation is pause.
+
+export const ROLLOUT_ID = 'r_7d1e5a9c0b2f';
+
+export const ROLLOUT_STEPS: readonly RolloutStep[] = [
+  { id: 's_0c0a000001', kind: 'cp_upgrade', node: 'cp-1', ts_start: '2026-12-15T12:10:00Z', ts_end: '2026-12-15T12:16:00Z' },
+  { id: 's_1a00000001', kind: 'node_cordon', node: 'worker-1', ts_start: '2026-12-15T12:20:00Z', ts_end: '2026-12-15T12:34:00Z' },
+  { id: 's_1a00000002', kind: 'node_drain', node: 'worker-1', ts_start: '2026-12-15T12:20:00Z', ts_end: '2026-12-15T12:24:00Z' },
+  { id: 's_1a00000003', kind: 'node_upgrade', node: 'worker-1', ts_start: '2026-12-15T12:24:00Z', ts_end: '2026-12-15T12:30:00Z' },
+  { id: 's_1a00000004', kind: 'node_uncordon', node: 'worker-1', ts_start: '2026-12-15T12:34:00Z', ts_end: '2026-12-15T12:34:00Z' },
+  { id: 's_2b00000001', kind: 'node_cordon', node: 'worker-2', ts_start: '2026-12-15T12:50:00Z', ts_end: null },
+  { id: 's_2b00000002', kind: 'node_drain', node: 'worker-2', ts_start: '2026-12-15T12:50:00Z', ts_end: null },
+];
+const CURRENT_STEP = ROLLOUT_STEPS[6] as RolloutStep;
+
+export const cohortDetection: Detection = {
+  id: 'd_c0d0000000000001',
+  ts: '2026-12-15T12:58:00Z',
+  detector: 'did',
+  mode: 'cohort',
+  entity_kind: 'node',
+  entity: 'worker-1',
+  risk: 0.86,
+  contributing_signals: [
+    { feature: 'probe_cross_node_success', entity: 'worker-1', delta: -0.45, weight: 1, series_feature: 'probe_success:cross_node_pod' },
+  ],
+  explanation: 'Upgraded node worker-1 changed unlike the pending nodes: probe_cross_node_success fell by 0.45 (z 6.1, p 0.25).',
+  rollout_id: ROLLOUT_ID,
+  step_id: 's_1a00000003',
+};
+
+export const stepDetection: Detection = {
+  id: 'd_57e0000000000001',
+  ts: '2026-12-15T12:57:00Z',
+  detector: 'mean-shift',
+  mode: 'step',
+  entity_kind: 'cluster',
+  entity: 'cluster',
+  risk: 0.7,
+  contributing_signals: [{ feature: 'node_cpu', entity: 'cluster', delta: 0.4, weight: 1, series_feature: 'node_cpu' }],
+  explanation: 'The cluster changed when Upgrade worker-1 began: CPU rose by 0.4 cores (robust z 4.3).',
+  rollout_id: ROLLOUT_ID,
+  step_id: 's_1a00000003',
+};
+
+export const ROLLOUT_DETECTIONS: readonly Detection[] = [cohortDetection, stepDetection];
+
+const recommendation = (
+  ts: string,
+  action: RolloutRecommendation['action'],
+  risk: number,
+  state: RolloutRecommendation['action'],
+  since: string,
+  reasons: string[] = [],
+): RolloutRecommendation => ({ rollout_id: ROLLOUT_ID, ts, action, risk, reasons, hysteresis: { state, since } });
+
+export const watchingRollout: Rollout = {
+  id: ROLLOUT_ID,
+  name: 'r-2026-12-15-1-23-to-1-24-7d1e',
+  origin: 'auto',
+  phase: 'Watching',
+  reason: null,
+  kind: 'kubeadm',
+  from_version: '1.23',
+  to_version: '1.24',
+  started_at: '2026-12-15T12:08:00Z',
+  ended_at: null,
+  cohorts: { upgraded: 2, pending: 1 },
+  current_step: CURRENT_STEP,
+  recommendation: recommendation('2026-12-15T13:00:00Z', 'pause', 0.86, 'pause', '2026-12-15T12:38:00Z', [
+    cohortDetection.id,
+    stepDetection.id,
+  ]),
+  updated_at: '2026-12-15T13:00:00Z',
+};
+
+export const rolloutDetailFixture: RolloutDetail = {
+  ...watchingRollout,
+  context: {
+    rollout_id: ROLLOUT_ID,
+    kind: 'kubeadm',
+    from_version: '1.23',
+    to_version: '1.24',
+    started_at: watchingRollout.started_at,
+    ended_at: null,
+    steps: [...ROLLOUT_STEPS],
+    cohorts: { upgraded: ['cp-1', 'worker-1'], pending: ['worker-2'] },
+  },
+  history: [
+    recommendation('2026-12-15T12:30:00Z', 'continue', 0.12, 'continue', '2026-12-15T12:08:00Z'),
+    recommendation('2026-12-15T12:34:00Z', 'continue', 0.66, 'investigate', '2026-12-15T12:08:00Z'),
+    recommendation('2026-12-15T12:35:00Z', 'investigate', 0.7, 'investigate', '2026-12-15T12:35:00Z'),
+    recommendation('2026-12-15T12:37:00Z', 'investigate', 0.84, 'pause', '2026-12-15T12:35:00Z'),
+    recommendation('2026-12-15T12:38:00Z', 'pause', 0.86, 'pause', '2026-12-15T12:38:00Z'),
+    recommendation('2026-12-15T13:00:00Z', 'pause', 0.86, 'pause', '2026-12-15T12:38:00Z'),
+  ],
+};
+
+export const completedRollout: Rollout = {
+  id: 'r_3c2b1a0f9e8d',
+  name: 'r-2026-11-02-1-22-to-1-23-3c2b',
+  origin: 'user',
+  phase: 'Completed',
+  reason: null,
+  kind: 'kubeadm',
+  from_version: '1.22',
+  to_version: '1.23',
+  started_at: '2026-11-02T09:00:00Z',
+  ended_at: '2026-11-02T10:12:00Z',
+  cohorts: { upgraded: 3, pending: 0 },
+  current_step: { id: 's_3c00000009', kind: 'node_uncordon', node: 'worker-2', ts_start: '2026-11-02T10:05:00Z', ts_end: '2026-11-02T10:05:00Z' },
+  recommendation: { ...recommendation('2026-11-02T10:12:00Z', 'continue', 0.05, 'continue', '2026-11-02T09:00:00Z'), rollout_id: 'r_3c2b1a0f9e8d' },
+  updated_at: '2026-11-02T10:12:00Z',
+};
+
+/** Aborted when a newer monitor took over, before any window was scored: "Not evaluated". */
+export const supersededRollout: Rollout = {
+  id: 'r_9f8e7d6c5b4a',
+  name: 'r-2026-12-14-1-23-to-1-24-9f8e',
+  origin: 'auto',
+  phase: 'Aborted',
+  reason: 'Superseded',
+  kind: 'manual',
+  from_version: '1.23',
+  to_version: '1.24',
+  started_at: '2026-12-14T08:00:00Z',
+  ended_at: '2026-12-14T08:20:00Z',
+  cohorts: { upgraded: 0, pending: 3 },
+  current_step: null,
+  recommendation: null,
+  updated_at: '2026-12-14T08:20:00Z',
+};
+
+/** Newest first, as core lists them. */
+export const ROLLOUTS: readonly Rollout[] = [watchingRollout, supersededRollout, completedRollout];
+
+function rolloutDetail(rollout: Rollout): RolloutDetail {
+  if (rollout.id === ROLLOUT_ID) return rolloutDetailFixture;
+  return {
+    ...rollout,
+    context: {
+      rollout_id: rollout.id,
+      kind: rollout.kind,
+      from_version: rollout.from_version,
+      to_version: rollout.to_version,
+      started_at: rollout.started_at,
+      ended_at: rollout.ended_at ?? null,
+      steps: rollout.current_step ? [rollout.current_step] : [],
+      cohorts: { upgraded: rollout.cohorts.upgraded === 3 ? ['cp-1', 'worker-1', 'worker-2'] : [], pending: rollout.cohorts.pending === 3 ? ['cp-1', 'worker-1', 'worker-2'] : [] },
+    },
+    history: rollout.recommendation ? [rollout.recommendation] : [],
+  };
+}
+
+/** Samples every 2 minutes from 12:00 to 13:00 UTC; `value(ms)` gives each one. */
+function cohortPoints(value: (ms: number) => number): [string, number][] {
+  const start = Date.parse('2026-12-15T12:00:00Z');
+  return Array.from({ length: 31 }, (_, i) => {
+    const ms = start + i * 120_000;
+    return [new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'), value(ms)];
+  });
+}
+
+/** The upgraded cohort's median falls after worker-1's upgrade (12:24); the pending cohort stays level. */
+export function cohortSeriesFixture(feature: string, unit: string): CohortSeries {
+  const after = Date.parse('2026-12-15T12:24:00Z');
+  return {
+    feature,
+    unit,
+    from: '2026-12-15T11:38:00Z',
+    to: '2026-12-15T13:00:00Z',
+    step: 120,
+    series: [
+      { cohort: 'upgraded', nodes: ['cp-1', 'worker-1'], points: cohortPoints((ms) => (ms >= after ? 0.55 : 0.99)) },
+      { cohort: 'pending', nodes: ['worker-2'], points: cohortPoints(() => 0.99) },
+    ],
+    steps: [...ROLLOUT_STEPS],
+  };
+}
 
 // ------------------------------------------------------------------ remediation jobs
 
@@ -589,8 +776,36 @@ export function defaultRoutes(): Routes {
       return { body: { items, next_cursor: null } };
     },
     'GET /api/v1/detections/:id': ({ params }) => {
-      const d = DETECTIONS.find((x) => x.id === params.id);
+      const d = [...DETECTIONS, ...ROLLOUT_DETECTIONS].find((x) => x.id === params.id);
       return d ? { body: d } : problem(404, 'not-found', 'detection not found', 'Not Found');
+    },
+    'GET /api/v1/rollouts': ({ query }) => {
+      const phases = (query.get('phase') ?? 'all').split(',').filter(Boolean);
+      const all = ROLLOUTS.filter((r) => phases.includes('all') || phases.includes(r.phase));
+      const limit = Number(query.get('limit') ?? 50);
+      const start = Number(query.get('cursor') ?? 0);
+      const items = all.slice(start, start + limit);
+      return { body: { items, next_cursor: start + limit < all.length ? String(start + limit) : null } };
+    },
+    'GET /api/v1/rollouts/:id': ({ params }) => {
+      const found = ROLLOUTS.find((r) => r.id === params.id);
+      return found ? { body: rolloutDetail(found) } : problem(404, 'not-found', 'rollout not found', 'Not Found');
+    },
+    'GET /api/v1/rollouts/:id/cohorts': ({ params, query }) => {
+      if (!ROLLOUTS.some((r) => r.id === params.id)) return problem(404, 'not-found', 'rollout not found', 'Not Found');
+      const feature = query.get('feature') ?? '';
+      const unit = FEATURE_UNITS[feature];
+      if (!unit) return problem(400, 'invalid-parameter', `unknown feature ${feature}`, 'Bad Request');
+      return { body: cohortSeriesFixture(feature, unit) };
+    },
+    'GET /api/v1/rollouts/:id/detections': ({ params, query }) => {
+      if (!ROLLOUTS.some((r) => r.id === params.id)) return problem(404, 'not-found', 'rollout not found', 'Not Found');
+      const mode = query.get('mode');
+      const step = query.get('step_id');
+      const items = ROLLOUT_DETECTIONS.filter(
+        (d) => d.rollout_id === params.id && (!mode || d.mode === mode) && (!step || d.step_id === step),
+      );
+      return { body: { items, next_cursor: null } };
     },
     'GET /api/v1/nodes/:name': ({ params }) => {
       const node = NODES.find((n) => n.name === params.name);

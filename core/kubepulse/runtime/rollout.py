@@ -46,7 +46,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from kubepulse.runtime.frame import iso
 from kubepulse.runtime.types import Mode, RolloutContext, RolloutKind, RolloutStep, StepKind
@@ -188,11 +188,32 @@ def version_matches(raw: str, target: str) -> bool:
     return identity.startswith(wanted) and identity[len(wanted)] in ".-+"
 
 
-def _version_key(identity: str) -> tuple[int, int, int, int, str]:
+def version_precedence(identity: str) -> tuple[Any, ...]:
+    """A sort key in semantic-versioning precedence (data-formats §5, "Versions").
+
+    Major, minor and patch numerically; a pre-release (`-rc.9`) before its release; pre-release
+    identifiers dot by dot, numeric ones numerically and before alphanumeric ones, a shorter list
+    first when the rest is equal. Build metadata (`+...`) does not count. Unparsable text sorts
+    first. Equal keys are equal versions: `1.24.17+a` is not newer than `1.24.17+b`.
+    """
     parsed = parse_version(identity)
     if parsed is None:
-        return (0, 0, 0, 0, identity)
-    return (1, parsed[0], parsed[1], parsed[2], parsed[3])
+        return (0,)
+    major, minor, patch, rest = parsed
+    pre = rest.split("+", 1)[0]
+    if pre.startswith("-"):
+        pre = pre[1:]
+    if not pre:
+        return (1, major, minor, patch, 1, ())
+    fields = tuple(
+        (0, int(part), "") if part.isascii() and part.isdigit() else (1, 0, part) for part in pre.split(".")
+    )
+    return (1, major, minor, patch, 0, fields)
+
+
+def _version_key(identity: str) -> tuple[tuple[Any, ...], str]:
+    """`version_precedence`, then the text: a total order for picking one version deterministically."""
+    return version_precedence(identity), identity
 
 
 def _display(from_id: str, to_id: str) -> tuple[str, str]:
@@ -259,14 +280,14 @@ def _find_trigger(snapshots: Sequence[NodeListSnapshot], first: int) -> _Trigger
         prev, cur = snapshots[k - 1], snapshots[k]
         before, after = _identities(prev), _identities(cur)
         present = _by_name(prev)
-        highest = max((_version_key(v) for v in before.values()), default=None)
+        highest = max((version_precedence(v) for v in before.values()), default=None)
         candidates: list[str] = []
         movers: list[str] = []
         for name, identity in after.items():
             if name in before and before[name] != identity:
                 candidates.append(identity)
                 movers.append(name)
-            elif name not in present and highest is not None and _version_key(identity) > highest:
+            elif name not in present and highest is not None and version_precedence(identity) > highest:
                 candidates.append(identity)  # a surge node on a newer version
         current = _by_name(cur)
         for name, state in current.items():

@@ -206,7 +206,12 @@ class Incident:
             raise ValueError("incident: entity missing")
         kind, state = str(entity.get("kind")), str(data.get("state"))
         itype, severity = str(data.get("type")), str(data.get("severity"))
-        if kind not in ENTITY_KINDS or state not in STATES or itype not in TYPES or severity not in SEVERITIES:
+        if (
+            kind not in ENTITY_KINDS
+            or state not in STATES
+            or itype not in TYPES
+            or severity not in SEVERITIES
+        ):
             raise ValueError("incident: unknown entity kind, state, type or severity")
         raw_cause, raw_affected = data.get("cause"), data.get("affected")
         cause: Mapping[str, Any] = raw_cause if isinstance(raw_cause, Mapping) else {}
@@ -236,7 +241,9 @@ class Incident:
                 workloads=tuple(str(w) for w in affected.get("workloads") or ()),
             ),
             during_rollout=_opt_str(data.get("during_rollout")),
-            triggers=tuple(Trigger.from_dict(t) for t in data.get("triggers") or () if isinstance(t, Mapping)),
+            triggers=tuple(
+                Trigger.from_dict(t) for t in data.get("triggers") or () if isinstance(t, Mapping)
+            ),
             linked_changes=tuple(str(c) for c in data.get("linked_changes") or ()),
             linked_findings=tuple(str(f) for f in data.get("linked_findings") or ()),
             analyses=tuple(str(a) for a in data.get("analyses") or ()),

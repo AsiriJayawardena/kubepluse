@@ -23,9 +23,20 @@ model along at once (robust Holt-Winters). The window's score is the sustained d
 The engine passes a frame that reaches back to the last fit (`RuntimeEngine.lookback_seconds`);
 with less, the model forecasts across the gap without updates.
 
+**Fit step** (data-formats §5, "Fit history"; config.md): a large cluster's history is fitted on a
+coarser grid F (a multiple of the window W that divides the season, `fit_steps`). Only the points on
+the F grid are used, `min_history_minutes` and seasonality count on it, and the model is converted
+for scoring every W: `alpha_W = 1 - (1 - alpha_F)^(W/F)`, the same for beta, the trend per window
+scaled by W/F, and the seasonal states interpolated (linearly, periodically) from the F phases to the
+W phases with gamma unchanged, because each phase is still updated once per season. sigma is kept.
+With F = W nothing is converted, so a small cluster's models are exactly what they were.
+
+A fit checks its stop flag between series and raises `Interrupted`; the previous models stay.
+
 statsmodels' optimiser is deterministic, so the same history gives the same models. The seed is
-recorded in the metadata; nothing here draws random numbers. Metadata (fit window, points,
-parameters, seed, library versions) is written to `<data_dir>/models/holt-winters/<cluster>/`.
+recorded in the metadata; nothing here draws random numbers. Metadata (fit window, fit step,
+points, parameters at the fit step, seed, library versions) is written to
+`<data_dir>/models/holt-winters/<cluster>/`.
 """
 
 from __future__ import annotations
@@ -46,7 +57,16 @@ from kubepulse.runtime.cost import CostMeter
 from kubepulse.runtime.features import Catalogue, load_catalogue
 from kubepulse.runtime.frame import FloatArray, SeriesKey, ensure_normalized, iso, latest_ts, series
 from kubepulse.runtime.risk import Evidence, build_detection, fmt, sigma_risk
-from kubepulse.runtime.types import Detection, DetectorCost, EntityKind, FeatureFrame, Mode, RolloutContext
+from kubepulse.runtime.types import (
+    Detection,
+    DetectorCost,
+    EntityKind,
+    FeatureFrame,
+    Interrupted,
+    Mode,
+    RolloutContext,
+    StopFlag,
+)
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +74,7 @@ CLAMP_SCALES: Final = 3.0
 MAD_TO_SIGMA: Final = 1.4826
 METADATA_FORMAT: Final = "kubepulse-holt-winters-metadata/v1"
 METADATA_FILE: Final = "metadata.json"
+MAX_FIT_STEP_SECONDS: Final = 900  # data-formats §5, "Fit history"
 
 
 class ParamError(ValueError):
@@ -140,7 +161,12 @@ def run_filter(
 
 @dataclass
 class SeriesModel:
-    """One fitted series. `t0` is the phase origin (the fit's first grid point)."""
+    """One fitted series. `t0` is the phase origin (the fit's first grid point).
+
+    `alpha`, `beta`, `gamma` and `state` are for scoring, at the window step. With a coarser fit
+    step they were converted from the fitted values, which `fitted` keeps (alpha, beta, gamma,
+    seasonal periods at the fit step) for the metadata.
+    """
 
     key: SeriesKey
     status: Literal["fitted", "constant"]
@@ -158,6 +184,7 @@ class SeriesModel:
     # The fit's last two grid points: (ts, observed or NaN, one-step forecast).
     tail: list[tuple[float, float, float]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    fitted: tuple[float, float, float, int] | None = None
 
     @property
     def scale(self) -> float:
@@ -165,6 +192,12 @@ class SeriesModel:
 
     def metadata(self) -> dict[str, Any]:
         kind, entity, feature = self.key
+        alpha, beta, gamma, periods = self.fitted or (
+            self.alpha,
+            self.beta,
+            self.gamma,
+            int(self.state.season.size),
+        )
         return {
             "entity_kind": kind,
             "entity": entity,
@@ -175,15 +208,36 @@ class SeriesModel:
             "n_points": self.n_points,
             "n_observed": self.n_observed,
             "seasonal": self.seasonal,
-            "seasonal_periods": int(self.state.season.size),
-            "alpha": _round(self.alpha),
-            "beta": _round(self.beta),
-            "gamma": _round(self.gamma),
+            "seasonal_periods": periods,
+            "alpha": _round(alpha),
+            "beta": _round(beta),
+            "gamma": _round(gamma),
             "sigma": _round(self.sigma),
             "noise_floor": self.noise_floor,
             "level": _round(self.state.level),
             "optimizer_warnings": sorted(set(self.warnings)),
         }
+
+
+def to_scoring_step(model: SeriesModel, *, fit_step: int, step: int) -> SeriesModel:
+    """`model` (fitted every `fit_step` seconds) converted for scoring every `step` (module docstring)."""
+    if fit_step == step or model.status == "constant":
+        return model
+    ratio = step / fit_step
+    season_fit = model.state.season
+    if season_fit.size:
+        periods = round(season_fit.size / ratio)
+        positions = np.arange(periods, dtype=np.float64) * ratio
+        season = np.interp(
+            positions, np.arange(season_fit.size, dtype=np.float64), season_fit, period=season_fit.size
+        )
+    else:
+        season = np.empty(0)
+    model.fitted = (model.alpha, model.beta, model.gamma, int(season_fit.size))
+    model.alpha = 1.0 - (1.0 - model.alpha) ** ratio
+    model.beta = 1.0 - (1.0 - model.beta) ** ratio if model.beta else 0.0
+    model.state = _State(model.state.level, model.state.trend * ratio, np.asarray(season, dtype=np.float64))
+    return model
 
 
 def _round(value: float) -> float:
@@ -232,6 +286,7 @@ class HoltWintersDetector:
         )
         self.models: dict[SeriesKey, SeriesModel] = {}
         self.skipped: dict[SeriesKey, str] = {}
+        self.fit_step = window_seconds  # the step of the latest fit
         self._meter = CostMeter()
         windows_in_history = self.params.history_hours * 3600 // window_seconds
         if windows_in_history < 2 * self.params.seasonal_periods:
@@ -253,12 +308,40 @@ class HoltWintersDetector:
 
     @property
     def min_history_points(self) -> int:
-        return max(2, math.ceil(self.params.min_history_minutes * 60 / self.step))
+        return self._min_points(self.step)
+
+    def _min_points(self, step: int) -> int:
+        return max(2, math.ceil(self.params.min_history_minutes * 60 / step))
+
+    @property
+    def fit_features(self) -> frozenset[str]:
+        return self.catalogue.baseline_features
+
+    def fit_steps(self) -> tuple[int, ...]:
+        """Multiples of the window that divide the season and are at most `MAX_FIT_STEP_SECONDS`,
+        finest first; always at least the window itself."""
+        season = self.params.seasonal_periods
+        steps = [
+            k * self.step
+            for k in range(1, season + 1)
+            if season % k == 0 and k * self.step <= MAX_FIT_STEP_SECONDS
+        ]
+        return tuple(steps) or (self.step,)
 
     # ------------------------------------------------------------ fit
 
-    def fit(self, history: FeatureFrame, *, seed: int) -> None:
-        """Fit every baseline series in `history` (already drain-masked). Replaces all models."""
+    def fit(
+        self, history: FeatureFrame, *, seed: int, step: int | None = None, stop: StopFlag | None = None
+    ) -> None:
+        """Fit every baseline series in `history` (already drain-masked). Replaces all models.
+
+        `step` is the fit step (the window by default; one of `fit_steps`): only points on its grid
+        are used. `stop` is checked between series; when it is set, `Interrupted` is raised and the
+        previous models stay.
+        """
+        fit_step = int(step or self.step)
+        if fit_step % self.step:
+            raise ValueError("the fit step must be a multiple of the window")
         with self._meter.measure("fit"):
             frame = ensure_normalized(history)
             end = latest_ts(frame)
@@ -267,45 +350,54 @@ class HoltWintersDetector:
             if end is not None:
                 start = end - self.history_seconds
                 for key, (ts, values) in series(frame, self.catalogue.baseline_features).items():
+                    if stop is not None and stop():
+                        raise Interrupted("holt-winters fit stopped")
                     keep = ts > start
-                    model, reason = self._fit_one(key, ts[keep], values[keep])
+                    if fit_step != self.step:
+                        keep &= np.mod(ts, fit_step) == 0
+                    model, reason = self._fit_one(key, ts[keep], values[keep], fit_step)
                     if model is not None:
-                        models[key] = model
+                        models[key] = to_scoring_step(model, fit_step=fit_step, step=self.step)
                     else:
                         skipped[key] = reason
             # One assignment: a score running in another thread sees the old or the new set.
-            self.models, self.skipped = models, skipped
+            self.models, self.skipped, self.fit_step = models, skipped, fit_step
             self._persist(history, seed, end)  # the caller's frame: its attrs carry the fit run ids
 
-    def _fit_one(self, key: SeriesKey, ts: FloatArray, values: FloatArray) -> tuple[SeriesModel | None, str]:
-        if ts.size < self.min_history_points:
+    def _fit_one(
+        self, key: SeriesKey, ts: FloatArray, values: FloatArray, fit_step: int | None = None
+    ) -> tuple[SeriesModel | None, str]:
+        """One series on the `fit_step` grid (the window by default), before any conversion."""
+        step = fit_step or self.step
+        min_points = self._min_points(step)
+        if ts.size < min_points:
             return None, "insufficient_history"
-        index = np.rint((ts - ts[0]) / self.step).astype(np.int64)
+        index = np.rint((ts - ts[0]) / step).astype(np.int64)
         n = int(index[-1]) + 1
         y = np.full(n, np.nan)
         y[index] = values
         observed = ~np.isnan(y)
         n_observed = int(observed.sum())
-        if n_observed < self.min_history_points:
+        if n_observed < min_points:
             return None, "insufficient_history"
         floor = self.catalogue.noise_floor(key[2])
-        t0, fit_end = float(ts[0]), float(ts[0] + (n - 1) * self.step)
+        t0, fit_end = float(ts[0]), float(ts[0] + (n - 1) * step)
         points = y[observed]
         if float(points.max() - points.min()) <= 1e-12 * max(1.0, float(abs(points).max())):
             level = float(points[-1])
             state = _State(level, 0.0, np.empty(0))
-            tail = [(t0 + i * self.step, float(y[i]), level) for i in range(max(0, n - 2), n)]
+            tail = [(t0 + i * step, float(y[i]), level) for i in range(max(0, n - 2), n)]
             return SeriesModel(
                 key, "constant", t0, fit_end, n, n_observed, False, 0.0, 0.0, 0.0, 0.0, floor, state, tail
             ), ""
 
         filled = np.interp(np.arange(n), np.flatnonzero(observed), points)
-        period = self.params.seasonal_periods
+        period = self.params.seasonal_periods * self.step // step
         seasonal = n_observed >= 2 * period and n >= 10 + 2 * (period // 2)
-        fitted = self._statsmodels(filled, seasonal)
+        fitted = self._statsmodels(filled, seasonal, period)
         if fitted is None and seasonal:
             seasonal = False
-            fitted = self._statsmodels(filled, seasonal)
+            fitted = self._statsmodels(filled, seasonal, period)
         if fitted is None:
             return None, "fit_failed"
         params, caught = fitted
@@ -326,7 +418,7 @@ class HoltWintersDetector:
         sigma = _robust_sigma(y[observed] - forecasts[observed])
         if not all(math.isfinite(v) for v in (alpha, beta, gamma, sigma, state.level, state.trend)):
             return None, "fit_failed"
-        tail = [(t0 + i * self.step, float(y[i]), float(forecasts[i])) for i in range(max(0, n - 2), n)]
+        tail = [(t0 + i * step, float(y[i]), float(forecasts[i])) for i in range(max(0, n - 2), n)]
         model = SeriesModel(
             key,
             "fitted",
@@ -346,7 +438,9 @@ class HoltWintersDetector:
         )
         return model, ""
 
-    def _statsmodels(self, y: FloatArray, seasonal: bool) -> tuple[Mapping[str, Any], list[str]] | None:
+    def _statsmodels(
+        self, y: FloatArray, seasonal: bool, period: int
+    ) -> tuple[Mapping[str, Any], list[str]] | None:
         from statsmodels.tsa.holtwinters import ExponentialSmoothing
 
         with warnings.catch_warnings(record=True) as caught:
@@ -356,7 +450,7 @@ class HoltWintersDetector:
                     y,
                     trend="add" if self.params.trend else None,
                     seasonal="add" if seasonal else None,
-                    seasonal_periods=self.params.seasonal_periods if seasonal else None,
+                    seasonal_periods=period if seasonal else None,
                     initialization_method="heuristic" if seasonal else "estimated",
                 )
                 result = model.fit()
@@ -473,6 +567,7 @@ class HoltWintersDetector:
             "detector": self.name,
             "fitted_through": iso(end) if end is not None else None,
             "window_seconds": self.step,
+            "fit_step_seconds": self.fit_step,
             "params": {
                 "seasonal_periods": self.params.seasonal_periods,
                 "trend": self.params.trend,

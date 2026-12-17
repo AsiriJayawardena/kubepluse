@@ -21,12 +21,21 @@ window is scored WITH the context (step and cohort modes, attribution, a recomme
 the always-on call, so every window is scored once; otherwise the always-on path runs unchanged.
 The tracker then stores the window and writes the RolloutMonitor status. Tracking needs no metrics
 store: without one a rollout is tracked but not scored.
+
+Refits (data-formats §5, "Fit history"): the engine's `fit_plan` for the cache's node count says
+which features to read and at which step, and the extractor queries the nodes in batches when one
+answer would be too large. Each leader term has its own stop event, set when the term ends (and by
+`close`); the extraction and the fit check it, so a refit never outlives its term. When a term
+starts, the points that stored detections flagged are restored into the engine before its first
+fit (config.md, "The evaluation loop").
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
+import threading
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -39,7 +48,7 @@ from kubepulse.runtime.features import FeatureExtractor, drain_state_provider, h
 from kubepulse.runtime.frame import align_down, iso, latest_ts
 from kubepulse.runtime.recommend import HysteresisState
 from kubepulse.runtime.registry import DetectorConfigError
-from kubepulse.runtime.types import Detection, RolloutContext
+from kubepulse.runtime.types import Detection, Interrupted, RolloutContext
 from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.service.metrics import (
     DETECTIONS,
@@ -134,6 +143,7 @@ class DetectionLoop:
         self.clock = clock
         self.rollouts = rollouts
         self.window_seconds = runtime.window_seconds
+        self.node_names = node_names
         # Raises DetectorConfigError on a bad detectors list: core refuses to start.
         self.engine = engine or RuntimeEngine.from_settings(
             runtime, cluster=cluster, data_dir=data_dir, seed=0
@@ -145,6 +155,7 @@ class DetectionLoop:
                 "heartbeat": heartbeat_provider(heartbeats, node_names),
                 "drain_state": drain_state_provider(drain_states),
             },
+            nodes=node_names,
         )
         # Without a metrics store there is nothing to score (config.md, "Runtime detectors").
         self.scoring = bool(runtime.enabled and (promql is not None or extractor is not None))
@@ -160,6 +171,12 @@ class DetectionLoop:
         self.consecutive_failures = 0
         self._costs: dict[str, Any] = {}
         self._errors: dict[str, str] = {}
+        self._feature_errors: dict[str, str] = {}
+        self._fit_step: int | None = None
+        # The current term's stop event (a new one per term: a refit of an ended term keeps
+        # seeing its own, set, event even after the next term starts).
+        self._term_stop = threading.Event()
+        self._flags_pending = True  # restore flagged points from the store before the next fit
 
     # ------------------------------------------------------------ state for /readyz
 
@@ -186,6 +203,8 @@ class DetectionLoop:
             "last_result": self.last_result,
             "consecutive_failures": self.consecutive_failures,
             "errors": dict(self._errors),
+            "feature_errors": dict(self._feature_errors),
+            "fit_step_seconds": self._fit_step,
             "costs": dict(self._costs),
             "rollout": {
                 "tracking": self.tracking,
@@ -196,48 +215,84 @@ class DetectionLoop:
     # ------------------------------------------------------------ one window
 
     def _work(
-        self, now: float, ctx: RolloutContext | None = None, restore: HysteresisState | None = None
+        self,
+        now: float,
+        ctx: RolloutContext | None = None,
+        restore: HysteresisState | None = None,
+        stop: threading.Event | None = None,
+        flags: list[dict[str, Any]] | None = None,
+        refit: bool = True,
     ) -> WindowOutcome:
         """Extract, refit when due, score (blocking; always on the one worker thread). With a rollout
-        context the window is scored with it and gets a recommendation (data-formats §5)."""
+        context the window is scored with it and gets a recommendation (data-formats §5).
+
+        `stop` is the term's stop event (checked between queries and series: `Interrupted`);
+        `flags` are stored detections whose flagged points are restored before any fit; `refit`
+        False holds a due refit back (the flagged points could not be read yet).
+        """
         engine, extractor = self.engine, self.extractor
-        fit_seconds: float | None = None
-        if ctx is None:  # the always-on path, unchanged
-            if engine.refit_due(now):
-                started = time.perf_counter()
-                history = extractor.extract(now - engine.history_seconds(), now)
-                engine.fit(history, now=now)
-                fit_seconds = time.perf_counter() - started
-            started = time.perf_counter()
-            window = extractor.extract(now - engine.lookback_seconds(), now)
-            found: list[Detection] = engine.evaluate(window)
-            eval_seconds = time.perf_counter() - started
-            self._copy_state()
-            return WindowOutcome([d.to_dict() for d in found], fit_seconds, eval_seconds)
-        if restore is not None:  # a new leader term takes the stored hysteresis over
+        stopped = stop.is_set if stop is not None else None
+        if flags is not None:
+            engine.restore_flags(flags, now)
+        if ctx is not None and restore is not None:  # a new leader term takes the stored hysteresis over
             engine.recommender.restore(ctx.rollout_id, restore)
-        if engine.refit_due(now):
+        feature_errors: dict[str, str] = {}
+        fit_seconds: float | None = None
+        if refit and engine.refit_due(now):
             started = time.perf_counter()
-            history = extractor.extract(now - engine.history_seconds(), now)
-            engine.fit(history, now=now, ctx=ctx)
+            plan = engine.fit_plan(len(set(self.node_names())))
+            history = extractor.extract(
+                now - engine.history_seconds(), now, step=plan.step, features=plan.features, stop=stopped
+            )
+            feature_errors.update(extractor.errors)
+            engine.fit(history, now=now, ctx=ctx, step=plan.step, stop=stopped)
+            del history  # the window's frame below must not share the peak with the history
             fit_seconds = time.perf_counter() - started
         started = time.perf_counter()
+        if ctx is None:  # the always-on path
+            window = extractor.extract(now - engine.lookback_seconds(), now)
+            feature_errors.update(extractor.errors)
+            found: list[Detection] = engine.evaluate(window)
+            eval_seconds = time.perf_counter() - started
+            self._copy_state(feature_errors)
+            return WindowOutcome([d.to_dict() for d in found], fit_seconds, eval_seconds)
         frame = extractor.extract(now - engine.lookback_seconds(ctx, now), now)
+        feature_errors.update(extractor.errors)
         found = engine.evaluate(frame, ctx)
         newest = latest_ts(frame)
         window_end = iso(newest if newest is not None else align_down(now, self.window_seconds))
         recommendation = engine.recommend(ctx, found, window_end)
         state = hysteresis_doc(engine.recommender.state(ctx.rollout_id))
         eval_seconds = time.perf_counter() - started
-        self._copy_state()
+        self._copy_state(feature_errors)
         return WindowOutcome(
             [d.to_dict() for d in found], fit_seconds, eval_seconds, recommendation.to_dict(), state
         )
 
-    def _copy_state(self) -> None:
+    def _copy_state(self, feature_errors: Mapping[str, str]) -> None:
         # Plain copies for the event loop: it must never touch the engine's own state.
         self._costs = {name: cost.to_dict() for name, cost in self.engine.costs().items()}
         self._errors = dict(self.engine.errors)
+        self._feature_errors = dict(sorted(feature_errors.items()))
+        self._fit_step = getattr(self.engine, "last_fit_step", None)
+
+    async def _flag_sources(self, now: float) -> list[dict[str, Any]] | None:
+        """Stored detections whose points the next fit must leave out (once per term), or None
+        when they were restored already or cannot be read now (tried again next window)."""
+        if not self._flags_pending:
+            return None
+        since = iso(now - self.engine.history_seconds() - 2 * self.window_seconds)
+        try:
+            rows = await asyncio.to_thread(
+                self.store.flag_sources, since_ts=since, min_risk=self.engine.investigate
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a store outage delays the restore, not the window
+            log.warning("flagged points could not be read (%s)", exc.__class__.__name__)
+            return None
+        self._flags_pending = False
+        return rows
 
     def _pool(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -293,11 +348,23 @@ class DetectionLoop:
         """One scored window: the outcome when its detections were stored, and the result label."""
         self.windows += 1
         self.last_window_at = now
+        flags = await self._flag_sources(now)
         loop = asyncio.get_running_loop()
+        work = functools.partial(
+            self._work,
+            now,
+            ctx,
+            restore,
+            stop=self._term_stop,
+            flags=flags,
+            refit=not self._flags_pending,  # never fit before the flagged points are back
+        )
         try:
-            outcome = await loop.run_in_executor(self._pool(), self._work, now, ctx, restore)
+            outcome = await loop.run_in_executor(self._pool(), work)
         except PromqlError:
             return None, self._finish("skipped_metrics_store", failed=True)
+        except Interrupted:
+            return None, "idle"  # the term ended mid-refit; the next term refits
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
@@ -331,6 +398,8 @@ class DetectionLoop:
         if not self.active:
             return
         self.running = True
+        stop = self._term_stop = threading.Event()
+        self._flags_pending = True
         if self.rollouts is not None:
             self.rollouts.start_term()
         try:
@@ -339,12 +408,14 @@ class DetectionLoop:
                 await self.run_window()
                 await asyncio.sleep(max(0.0, self.window_seconds - (time.monotonic() - started)))
         finally:
+            stop.set()  # a refit still running on the worker thread stops at its next check
             self.running = False
             if self.rollouts is not None:
                 self.rollouts.stop_term()
 
     def close(self) -> None:
-        """Release the worker thread (after the leader task has ended)."""
+        """Stop a running refit and release the worker thread (after the leader task has ended)."""
+        self._term_stop.set()
         if self._executor is not None:
             self._executor.shutdown(wait=False, cancel_futures=True)
             self._executor = None

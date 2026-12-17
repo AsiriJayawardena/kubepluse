@@ -8,6 +8,7 @@ import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanst
 
 import { stepForSeconds } from '../../lib/timeWindow';
 import { apiGet, isApiError } from '../client';
+import type { Detection } from '../detections';
 import { queryKeys } from '../queryKeys';
 import type { Rollout } from '../types';
 
@@ -82,8 +83,26 @@ export function useRolloutDetections(id: string, filters: RolloutDetectionFilter
   });
 }
 
+export interface DetectionsById {
+  /** The loaded detections, in the order of the ids. The same array while nothing changes. */
+  detections: Detection[];
+  /** Ids still loading. */
+  pending: string[];
+  /** Ids that could not be loaded (gone after retention, or core unreachable). */
+  failed: string[];
+}
+
+// Module-level, so useQueries keeps (and structurally shares) the combined result between renders.
+function combineDetections(results: { data?: Detection; isPending: boolean; isError: boolean }[], ids: readonly string[]): DetectionsById {
+  return {
+    detections: results.flatMap((r) => (r.data ? [r.data] : [])),
+    pending: ids.filter((_, i) => results[i]?.isPending),
+    failed: ids.filter((_, i) => results[i]?.isError),
+  };
+}
+
 /** Detections by id (a recommendation's reasons). A stored detection never changes. */
-export function useDetectionsByIds(ids: readonly string[]) {
+export function useDetectionsByIds(ids: readonly string[]): DetectionsById {
   return useQueries({
     queries: ids.map((id) => ({
       queryKey: queryKeys.detections.detail(id),
@@ -91,6 +110,7 @@ export function useDetectionsByIds(ids: readonly string[]) {
         apiGet('/api/v1/detections/{detection_id}', { params: { detection_id: id }, signal }),
       staleTime: Infinity,
     })),
+    combine: (results) => combineDetections(results, ids),
   });
 }
 

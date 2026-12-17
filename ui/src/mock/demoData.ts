@@ -1,7 +1,9 @@
 /**
  * Demo data for the dev-only mock API (`pnpm dev:mock`): a three-node kind cluster on Kubernetes
- * 1.33 assessed for 1.34, as the dashboard sees it on the testbed. Titles, messages, hints, notes
- * and sources are copied from the KB files they name (kb/), so pages look as they do against core.
+ * 1.33 assessed for 1.34, as the dashboard sees it on the testbed, with a 1.33 to 1.34 rollout
+ * mid-way and a pause recommended (node versions are left at 1.33; the data is for layout). Titles,
+ * messages, hints, notes and sources are copied from the KB files they name (kb/), so pages look as
+ * they do against core.
  *
  * Built per request around the current time, so relative times read naturally ("3 min ago").
  * Everything is typed with the generated API types, like src/test/fixtures.ts, whose routes fill in
@@ -14,6 +16,7 @@ import type { Detection } from '../api/detections';
 import type {
   AssessmentDetail,
   Change,
+  CohortSeries,
   Finding,
   FindingDetail,
   KbEntry,
@@ -21,6 +24,10 @@ import type {
   Node,
   NodeDetail,
   Overview,
+  Rollout,
+  RolloutDetail,
+  RolloutRecommendation,
+  RolloutStep,
   Timeline,
   TimelineItem,
 } from '../api/types';
@@ -238,6 +245,243 @@ const OTHER_SUMMARIES: readonly KbEntrySummary[] = [
   },
 ];
 
+// ------------------------------------------------------------------ rollouts, at `now`
+// The watched rollout is mid-way: the control plane and the first worker are upgraded, the second
+// worker is being drained, and pod-to-pod probes on the upgraded worker fell right after its
+// upgrade, so cohort and baseline detections raised the recommendation to pause. An earlier
+// auto-detected monitor was superseded by it; a completed rollout from last week sits below.
+
+const DEMO_ROLLOUT_ID = 'r_4b7c9e2d1a30';
+const SUPERSEDED_ID = 'r_a1f0c3e5b7d9';
+const COMPLETED_ID = 'r_5e6d7c8b9a01';
+
+/** Step ids as core makes them: `s_` and 10 hex digits (here derived from the kind and node). */
+function stepId(kind: RolloutStep['kind'], node: string): string {
+  let h = 0;
+  for (const c of `${kind}/${node}`) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `s_${h.toString(16).padStart(8, '0')}00`.slice(0, 12);
+}
+
+const LEVELS = ['continue', 'investigate', 'pause'] as const;
+const levelOf = (risk: number): RolloutRecommendation['action'] => (risk >= 0.8 ? 'pause' : risk >= 0.6 ? 'investigate' : 'continue');
+
+interface DemoRollouts {
+  rollouts: Rollout[];
+  details: Map<string, RolloutDetail>;
+  /** Detections tied to the watched rollout (the Holt-Winters one on the worker is in the main list). */
+  detections: Detection[];
+  timeline: TimelineItem[];
+}
+
+function buildRollouts(now: number): DemoRollouts {
+  const iso = (msAgo: number) => new Date(now - msAgo).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const step = (kind: RolloutStep['kind'], node: string, startAgo: number, endAgo: number | null): RolloutStep => ({
+    id: stepId(kind, node),
+    kind,
+    node,
+    ts_start: iso(startAgo),
+    ts_end: endAgo === null ? null : iso(endAgo),
+  });
+
+  const steps: RolloutStep[] = [
+    step('cp_upgrade', CP, 40 * MIN, 34 * MIN),
+    step('node_cordon', W1, 30 * MIN, 16 * MIN),
+    step('node_drain', W1, 30 * MIN, 27 * MIN),
+    step('node_upgrade', W1, 27 * MIN, 24 * MIN),
+    step('node_uncordon', W1, 16 * MIN, 16 * MIN),
+    step('node_cordon', W2, 6 * MIN, null),
+    step('node_drain', W2, 6 * MIN, null),
+  ];
+  const upgradeW1 = stepId('node_upgrade', W1);
+
+  const detections: Detection[] = [
+    {
+      id: 'd_7c0e1f2a3b4c5d6e',
+      ts: iso(2 * MIN),
+      detector: 'did',
+      mode: 'cohort',
+      entity_kind: 'node',
+      entity: W1,
+      risk: 0.86,
+      contributing_signals: [
+        { feature: 'probe_cross_node_success', entity: W1, delta: -0.44, weight: 1, series_feature: 'probe_success:cross_node_pod' },
+      ],
+      explanation: `Upgraded node ${W1} changed unlike the pending nodes: probe_cross_node_success fell by 0.44 (z 6.3, p 0.33).`,
+      rollout_id: DEMO_ROLLOUT_ID,
+      step_id: upgradeW1,
+    },
+    {
+      id: 'd_3e4f5a6b7c8d9e0f',
+      ts: iso(21 * MIN),
+      detector: 'mean-shift',
+      mode: 'step',
+      entity_kind: 'cluster',
+      entity: 'cluster',
+      risk: 0.68,
+      contributing_signals: [
+        { feature: 'probe_cross_node_success', entity: 'cluster', delta: -0.22, weight: 1, series_feature: 'probe_success:cross_node_pod' },
+      ],
+      explanation: `The cluster changed when Upgrade ${W1} began: the median pod-to-pod probe success fell by 0.22 (robust z 4.4).`,
+      rollout_id: DEMO_ROLLOUT_ID,
+      step_id: upgradeW1,
+    },
+  ];
+
+  // One window a minute for the last 30 minutes. Hysteresis as core applies it with the defaults:
+  // a level is raised after 2 windows at it, and cleared after 5 windows below.
+  const history: RolloutRecommendation[] = [];
+  let action: RolloutRecommendation['action'] = 'continue';
+  let since = iso(42 * MIN);
+  for (let ago = 30; ago >= 1; ago -= 1) {
+    const risk = ago > 23 ? 0.05 : ago === 23 ? 0.66 : ago >= 21 ? 0.83 : 0.86 - (ago % 3) * 0.01;
+    const state = levelOf(risk);
+    const recent = [...history.slice(-1).map((h) => h.hysteresis.state), state];
+    const raised = LEVELS[Math.min(...recent.map((l) => LEVELS.indexOf(l)))] ?? 'continue';
+    if (LEVELS.indexOf(raised) > LEVELS.indexOf(action)) {
+      action = raised;
+      since = iso(ago * MIN);
+    }
+    history.push({
+      rollout_id: DEMO_ROLLOUT_ID,
+      ts: iso(ago * MIN),
+      action,
+      risk: Math.round(risk * 100) / 100,
+      reasons: state === 'continue' ? [] : ['d_4f1e2d3c4b5a6978', ...(ago <= 2 ? ['d_7c0e1f2a3b4c5d6e'] : [])],
+      hysteresis: { state, since },
+    });
+  }
+  const latest = history.at(-1) ?? null;
+
+  const watching: Rollout = {
+    id: DEMO_ROLLOUT_ID,
+    name: `r-${iso(42 * MIN).slice(0, 10)}-1-33-to-1-34-4b7c`,
+    origin: 'auto',
+    phase: 'Watching',
+    reason: null,
+    kind: 'kubeadm',
+    from_version: '1.33',
+    to_version: '1.34',
+    started_at: iso(42 * MIN),
+    ended_at: null,
+    cohorts: { upgraded: 2, pending: 1 },
+    current_step: steps.at(-1) ?? null,
+    recommendation: latest,
+    updated_at: iso(MIN),
+  };
+  const superseded: Rollout = {
+    id: SUPERSEDED_ID,
+    name: `r-${iso(55 * MIN).slice(0, 10)}-1-33-to-1-34-a1f0`,
+    origin: 'auto',
+    phase: 'Aborted',
+    reason: 'Superseded',
+    kind: 'manual',
+    from_version: '1.33',
+    to_version: '',
+    started_at: iso(55 * MIN),
+    ended_at: iso(42 * MIN),
+    cohorts: { upgraded: 0, pending: 3 },
+    current_step: null,
+    recommendation: null,
+    updated_at: iso(42 * MIN),
+  };
+  const DAY = 24 * HOUR;
+  const completedSteps: RolloutStep[] = [
+    step('cp_upgrade', CP, 9 * DAY, 9 * DAY - 7 * MIN),
+    ...[W1, W2].flatMap((node, i) => {
+      const at = 9 * DAY - (12 + i * 20) * MIN;
+      return [
+        step('node_cordon', node, at, at - 14 * MIN),
+        step('node_drain', node, at, at - 4 * MIN),
+        step('node_upgrade', node, at - 4 * MIN, at - 9 * MIN),
+        step('node_uncordon', node, at - 14 * MIN, at - 14 * MIN),
+      ];
+    }),
+  ];
+  const completed: Rollout = {
+    id: COMPLETED_ID,
+    name: `r-${iso(9 * DAY).slice(0, 10)}-1-32-to-1-33-5e6d`,
+    origin: 'user',
+    phase: 'Completed',
+    reason: null,
+    kind: 'kubeadm',
+    from_version: '1.32',
+    to_version: '1.33',
+    started_at: iso(9 * DAY + 2 * MIN),
+    ended_at: iso(9 * DAY - 60 * MIN),
+    cohorts: { upgraded: 3, pending: 0 },
+    current_step: completedSteps.at(-1) ?? null,
+    recommendation: {
+      rollout_id: COMPLETED_ID,
+      ts: iso(9 * DAY - 60 * MIN),
+      action: 'continue',
+      risk: 0.04,
+      reasons: [],
+      hysteresis: { state: 'continue', since: iso(9 * DAY + 2 * MIN) },
+    },
+    updated_at: iso(9 * DAY - 60 * MIN),
+  };
+
+  const detail = (r: Rollout, rSteps: RolloutStep[], upgraded: string[], pending: string[], rHistory: RolloutRecommendation[]): RolloutDetail => ({
+    ...r,
+    context: {
+      rollout_id: r.id,
+      kind: r.kind,
+      from_version: r.from_version,
+      to_version: r.to_version,
+      started_at: r.started_at,
+      ended_at: r.ended_at ?? null,
+      steps: rSteps,
+      cohorts: { upgraded, pending },
+    },
+    history: rHistory,
+  });
+  const details = new Map<string, RolloutDetail>([
+    [watching.id, detail(watching, steps, [CP, W1], [W2], history)],
+    [superseded.id, detail(superseded, [], [], [CP, W1, W2], [])],
+    [completed.id, detail(completed, completedSteps, [CP, W1, W2], [], completed.recommendation ? [completed.recommendation] : [])],
+  ]);
+
+  const timeline = steps.map(
+    (s): TimelineItem => ({
+      ts: s.ts_start,
+      type: 'step',
+      title: `${s.kind} ${s.node} (rollout 1.33 to 1.34)`,
+      ref: s.id,
+      object: `/Node//${s.node}`,
+      actor: null,
+      severity: null,
+      rollout_id: DEMO_ROLLOUT_ID,
+    }),
+  );
+
+  return { rollouts: [watching, superseded, completed], details, detections, timeline };
+}
+
+/** The median of each cohort per sample, over the rollout's window (the reference period before it, to its end or now). */
+function cohortSeries(detail: RolloutDetail, feature: string, unit: string, query: URLSearchParams, now: number): CohortSeries {
+  const end = detail.ended_at ? Date.parse(detail.ended_at) : now;
+  const start = Date.parse(detail.started_at) - 30 * MIN;
+  const stepMs = Math.max(15, Number(query.get('step')) || 60) * 1_000;
+  const median = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+  };
+  const series = (['upgraded', 'pending'] as const).map((cohort) => {
+    const nodes = detail.context.cohorts[cohort];
+    const indexes = nodes.map((n) => NODE_NAMES.indexOf(n as (typeof NODE_NAMES)[number])).filter((i) => i >= 0);
+    const points: [string, number][] = [];
+    if (indexes.length > 0) {
+      for (let t = start; t <= end; t += stepMs) {
+        points.push([new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), median(indexes.map((i) => sample(feature, i, t, now)))]);
+      }
+    }
+    return { cohort, nodes, points };
+  });
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return { feature, unit, from: iso(start), to: iso(end), step: stepMs / 1_000, series, steps: detail.context.steps };
+}
+
 // ------------------------------------------------------------------ the cluster, at `now`
 
 interface Demo {
@@ -249,6 +493,8 @@ interface Demo {
   detections: Detection[];
   changes: Change[];
   timeline: TimelineItem[];
+  rollouts: Rollout[];
+  rolloutDetails: Map<string, RolloutDetail>;
 }
 
 function buildDemo(now: number): Demo {
@@ -329,7 +575,9 @@ function buildDemo(now: number): Demo {
     ]),
   );
 
+  const rollout = buildRollouts(now);
   const detections: Detection[] = [
+    ...rollout.detections,
     {
       id: 'd_4f1e2d3c4b5a6978',
       ts: iso(22 * MIN),
@@ -343,8 +591,9 @@ function buildDemo(now: number): Demo {
         { feature: 'probe_dns_success', entity: W1, delta: -0.12, weight: 0.2, series_feature: 'probe_success:dns' },
       ],
       explanation: "Pod-to-pod probe success fell well below this node's own seasonal forecast.",
-      rollout_id: null,
-      step_id: null,
+      // Tied to the rollout: a baseline detection just after the node's own upgrade step.
+      rollout_id: DEMO_ROLLOUT_ID,
+      step_id: stepId('node_upgrade', W1),
     },
     {
       id: 'd_0a1b2c3d4e5f6071',
@@ -441,7 +690,7 @@ function buildDemo(now: number): Demo {
 
   const nodes: Node[] = [
     node(CP, { roles: ['control-plane'], cross: 1, risk: 0.64, count: 1 }),
-    node(W1, { roles: [], cross: null, risk: 0.83, count: 1 }),
+    node(W1, { roles: [], cross: null, risk: 0.86, count: 2 }),
     node(W2, { roles: [], cross: 0.995, risk: 0.38, count: 1 }),
   ];
 
@@ -531,13 +780,17 @@ function buildDemo(now: number): Demo {
         severity: null,
       }),
     ),
+    ...rollout.timeline,
     ...detections.map(
       (d): TimelineItem => ({
         ts: d.ts,
         type: 'detection',
-        title: `${d.detector} detection on node ${d.entity}, risk ${d.risk.toFixed(2)}`,
+        title:
+          d.entity_kind === 'node'
+            ? `${d.detector} detection on node ${d.entity}, risk ${d.risk.toFixed(2)}`
+            : `${d.detector} detection on the cluster, risk ${d.risk.toFixed(2)}`,
         ref: d.id,
-        object: d.entity,
+        object: d.entity_kind === 'node' ? d.entity : null,
         actor: null,
         severity: null,
       }),
@@ -594,13 +847,13 @@ function buildDemo(now: number): Demo {
     cluster: { version: 'v1.33.1', nodes: 3, nodes_ready: 3 },
     findings: counts,
     incidents: { open: 0, critical: 0 },
-    rollouts: { active: 0 },
+    rollouts: { active: 1 },
     agents: { reporting: 3, silent: 0, missing: 0 },
-    detections: { last_24h: 3, investigate: 2, pause: 1 },
+    detections: { last_24h: 5, investigate: 4, pause: 2 },
     last_assessment: { id: 'to-1-34', target_version: '1.34', phase: 'Completed', completed_at: assessedAt, summary: counts },
   };
 
-  return { overview, nodes, findings, details, assessment, detections, changes, timeline };
+  return { overview, nodes, findings, details, assessment, detections, changes, timeline, rollouts: rollout.rollouts, rolloutDetails: rollout.details };
 }
 
 // ------------------------------------------------------------------ series
@@ -622,8 +875,9 @@ function sample(feature: string, nodeIndex: number, t: number, now: number): num
   const wave = Math.sin(t / (17 * MIN) + nodeIndex * 1.7) * 0.5 + Math.sin(t / (5 * MIN) + nodeIndex) * 0.2;
   switch (feature) {
     case 'probe_success:cross_node_pod': {
-      // worker: a dip about 20 minutes ago, matching its Holt-Winters detection.
-      const dip = nodeIndex === 1 && now - t < 26 * MIN && now - t > 12 * MIN ? 0.45 : 0;
+      // worker: down since just after its upgrade in the watched rollout (24 minutes ago), matching its
+      // Holt-Winters and cohort detections and its CanaryPeers condition.
+      const dip = nodeIndex === 1 && now - t < 24 * MIN ? 0.45 : 0;
       return Math.max(0, Math.min(1, 0.995 - dip + wave * 0.004));
     }
     case 'probe_success:cross_node_host':
@@ -710,6 +964,32 @@ export function demoRoutes(): Routes {
     'GET /api/v1/detections/:id': ({ params }) => {
       const found = demo().detections.find((d) => d.id === params.id);
       return found ? { body: found } : notFound('detection');
+    },
+    'GET /api/v1/rollouts': ({ query }) => {
+      const phases = (query.get('phase') ?? 'all').split(',').filter(Boolean);
+      const items = demo().rollouts.filter((r) => phases.includes('all') || phases.includes(r.phase));
+      const limit = Number(query.get('limit') ?? 50);
+      return { body: { items: items.slice(0, limit), next_cursor: null } };
+    },
+    'GET /api/v1/rollouts/:id': ({ params }) => {
+      const found = demo().rolloutDetails.get(params.id ?? '');
+      return found ? { body: found } : notFound('rollout');
+    },
+    'GET /api/v1/rollouts/:id/cohorts': ({ params, query }) => {
+      const found = demo().rolloutDetails.get(params.id ?? '');
+      if (!found) return notFound('rollout');
+      const feature = query.get('feature') ?? '';
+      const unit = UNITS[feature];
+      if (!unit) return problem(400, 'invalid-parameter', `unknown feature ${feature}`, 'Bad Request');
+      return { body: cohortSeries(found, feature, unit, query, Date.now()) };
+    },
+    'GET /api/v1/rollouts/:id/detections': ({ params, query }) => {
+      const d = demo();
+      if (!d.rolloutDetails.has(params.id ?? '')) return notFound('rollout');
+      const mode = query.get('mode');
+      const step = query.get('step_id');
+      const items = d.detections.filter((x) => x.rollout_id === params.id && (!mode || x.mode === mode) && (!step || x.step_id === step));
+      return { body: { items, next_cursor: null } };
     },
     'GET /api/v1/timeline': ({ query }) => {
       const types = (query.get('types') ?? '').split(',').filter(Boolean);

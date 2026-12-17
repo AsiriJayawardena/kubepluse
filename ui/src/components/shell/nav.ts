@@ -50,7 +50,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { label: 'Upgrade readiness', to: '/readiness', icon: Upgrade, built: true, badge: 'open-findings' },
       { label: 'Findings', to: '/findings', icon: Report, built: true },
-      { label: 'Rollouts', to: '/rollouts', icon: Deploy, built: false },
+      { label: 'Rollouts', to: '/rollouts', icon: Deploy, built: true },
     ],
   },
   {

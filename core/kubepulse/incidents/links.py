@@ -1,0 +1,223 @@
+"""Linking an incident to change records and findings (data-formats §9, "Link" and "Likely trigger change").
+
+Change records come in as `kubepulse.changes.record.ChangeRecord` objects or as §8 documents (store
+rows); `ChangeView` reads both. Everything here is a pure function of its arguments.
+
+- `related`: is a change about this incident? Changes to the entity itself (its pods' template is
+  part of it), to the ConfigMaps its pods reference, or to its nodes; for `unschedulable` also
+  label, taint, cordon, create and delete records of any Node; for `cluster`, every `network`
+  record.
+- `link`: the related changes within `changeLookbackMinutes` before each open (and re-open) time.
+- `trigger_change`: among linked changes made at or before opening, the nearest of the kind the
+  matched rule names (`rules.CHANGE_KINDS`).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Final
+
+from kubepulse.incidents.model import CLUSTER, key_kind, parse_time
+from kubepulse.incidents.rules import CHANGE_KINDS, CauseRule
+
+_CONTAINER_FIELD: Final = re.compile(
+    r"(?:^|\.)(?:containers|initContainers|ephemeralContainers)"
+    r"(?:\[(?P<name>[^\]]+)\](?:\.(?P<field>[A-Za-z]+))?)?(?:[.\[]|$)"
+)
+_KUBELET_VERSION: Final = "status.nodeInfo.kubeletVersion"
+_NODE_SCHEDULING: Final = ("metadata.labels", "spec.taints", "spec.unschedulable")
+
+
+@dataclass(frozen=True)
+class ChangeView:
+    """The parts of a §8 change record the incident rules read, plus the whole document."""
+
+    id: str
+    ts: datetime
+    object: str
+    op: str
+    category: str
+    fields: tuple[str, ...]
+    summary: tuple[str, ...]
+    manager: str | None
+    document: Mapping[str, Any]
+
+    @property
+    def ts_text(self) -> str:
+        return str(self.document.get("ts") or "")
+
+
+def change_document(change: Any) -> dict[str, Any]:
+    """The §8 document of a `ChangeRecord` (its `document()`) or of a store row (a mapping)."""
+    if hasattr(change, "document") and callable(change.document):
+        return dict(change.document())
+    if isinstance(change, Mapping):
+        return dict(change)
+    raise TypeError("a change record must be a ChangeRecord or a mapping")
+
+
+def view(change: Any) -> ChangeView | None:
+    """A `ChangeView`, or None for a record without an id, a time or an object."""
+    doc = change_document(change)
+    ts = parse_time(doc.get("ts"))
+    if not doc.get("id") or ts is None or not doc.get("object"):
+        return None
+    return ChangeView(
+        id=str(doc["id"]),
+        ts=ts,
+        object=str(doc["object"]),
+        op=str(doc.get("op") or ""),
+        category=str(doc.get("category") or ""),
+        fields=tuple(str(f) for f in doc.get("fields") or ()),
+        summary=tuple(str(s) for s in doc.get("summary") or ()),
+        manager=str(doc["manager"]) if doc.get("manager") else None,
+        document=doc,
+    )
+
+
+def views(changes: Iterable[Any]) -> list[ChangeView]:
+    """Readable records, newest first (ties by id), each id once."""
+    out: dict[str, ChangeView] = {}
+    for change in changes:
+        v = view(change)
+        if v is not None:
+            out.setdefault(v.id, v)
+    return sorted(out.values(), key=lambda v: (-v.ts.timestamp(), v.id))
+
+
+# ---------------------------------------------------------------- related
+
+
+def is_node_scheduling_change(change: ChangeView) -> bool:
+    """A Node record that can change where pods fit: labels, taints, cordon, create or delete."""
+    if key_kind(change.object) != ("", "Node"):
+        return False
+    if change.op in ("create", "delete"):
+        return True
+    return any(f.startswith(_NODE_SCHEDULING) for f in change.fields)
+
+
+def related(
+    change: ChangeView,
+    *,
+    entity_kind: str,
+    entity_key: str,
+    incident_type: str | None,
+    configmaps: Iterable[str] = (),
+    node_keys: Iterable[str] = (),
+) -> bool:
+    if entity_kind == "cluster" or entity_key == CLUSTER:
+        return change.category == "network"
+    if change.object == entity_key or change.object in set(configmaps) or change.object in set(node_keys):
+        return True
+    return incident_type == "unschedulable" and is_node_scheduling_change(change)
+
+
+def link(
+    changes: Sequence[ChangeView],
+    *,
+    entity_kind: str,
+    entity_key: str,
+    incident_type: str | None,
+    open_times: Sequence[datetime],
+    lookback: timedelta,
+    configmaps: Iterable[str] = (),
+    node_keys: Iterable[str] = (),
+) -> list[ChangeView]:
+    """Related changes made within `lookback` before any of `open_times` (newest first)."""
+    configmaps, node_keys = set(configmaps), set(node_keys)
+    out = []
+    for change in changes:
+        if not any(t - lookback <= change.ts <= t for t in open_times):
+            continue
+        if related(
+            change,
+            entity_kind=entity_kind,
+            entity_key=entity_key,
+            incident_type=incident_type,
+            configmaps=configmaps,
+            node_keys=node_keys,
+        ):
+            out.append(change)
+    return out
+
+
+# ---------------------------------------------------------------- the likely trigger
+
+
+def _container_fields(fields: Iterable[str]) -> set[str | None]:
+    """The container fields a record touched: "image", "env", ... or None for a whole container."""
+    out: set[str | None] = set()
+    for f in fields:
+        m = _CONTAINER_FIELD.search(f)
+        if m is not None:
+            out.add(m.group("field") if m.group("name") else None)
+    return out
+
+
+def matches_kind(
+    kind_name: str | None, change: ChangeView, *, entity_key: str, configmaps: Iterable[str] = ()
+) -> bool:
+    """Can `change` be the likely trigger for a row whose change kind is `kind_name`?"""
+    kind = CHANGE_KINDS.get(kind_name or "")
+    if kind is None:
+        return False
+    if kind.category is not None:
+        return change.category == kind.category
+    if kind.configmaps and change.object in set(configmaps):
+        return True
+    if kind.nodes and is_node_scheduling_change(change):
+        return True
+    if change.object != entity_key:
+        return False
+    if change.op == "create":
+        return kind.workload_create
+    if change.op != "update":
+        return False
+    if _container_fields(change.fields) & kind.container_fields:
+        return True
+    return any(p.search(f) for p in kind.pod_fields for f in change.fields)
+
+
+def trigger_change(
+    rule: CauseRule,
+    linked: Sequence[ChangeView],
+    *,
+    entity_key: str,
+    before: datetime,
+    configmaps: Iterable[str] = (),
+) -> ChangeView | None:
+    """The nearest linked change made at or before `before` that the rule names as a trigger."""
+    configmaps = set(configmaps)
+    candidates = [
+        c
+        for c in linked
+        if c.ts <= before and matches_kind(rule.change, c, entity_key=entity_key, configmaps=configmaps)
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda c: (c.ts, c.id))
+
+
+# ---------------------------------------------------------------- findings
+
+
+def finding_key(finding: Mapping[str, Any]) -> str:
+    """The object key of a §4 finding (or of a store row with an `object_key`)."""
+    if isinstance(finding.get("object_key"), str):
+        return str(finding["object_key"])
+    obj = finding.get("object")
+    if isinstance(obj, str):
+        return obj
+    obj = obj if isinstance(obj, Mapping) else {}
+    api_version = str(obj.get("apiVersion") or "")
+    group = api_version.rpartition("/")[0] if "/" in api_version else ""
+    return f"{group}/{obj.get('kind') or ''}/{obj.get('namespace') or ''}/{obj.get('name') or ''}"
+
+
+def linked_findings(findings: Iterable[Mapping[str, Any]], entity_key: str) -> list[str]:
+    """Ids of the findings on the entity, sorted."""
+    return sorted({str(f["id"]) for f in findings if f.get("id") and finding_key(f) == entity_key})

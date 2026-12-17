@@ -8,6 +8,7 @@ and masking call it, so a frame from PromQL, from a Parquet replay or from a tes
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -29,6 +30,57 @@ FloatArray = npt.NDArray[np.float64]
 
 def empty_frame() -> FeatureFrame:
     return from_rows([])
+
+
+@dataclass(frozen=True)
+class Block:
+    """One series in columnar form: its key and two aligned arrays (POSIX seconds, values)."""
+
+    entity_kind: str
+    entity: str
+    feature: str
+    ts: FloatArray
+    values: FloatArray
+
+
+def from_blocks(blocks: Sequence[Block]) -> FeatureFrame:
+    """A normalised frame from columnar series, equal to `normalize` of the same rows in order.
+
+    The extractor's path: no per-row Python object is made, and the sort runs on integer codes.
+    Later blocks win on a duplicate (ts, entity_kind, entity, feature), as in `normalize`.
+    """
+    present = [b for b in blocks if b.ts.size]
+    if not present:
+        return empty_frame()
+    keys = sorted({(b.entity_kind, b.entity, b.feature) for b in present})
+    rank = {key: i for i, key in enumerate(keys)}
+    sizes = np.array([b.ts.size for b in present], dtype=np.int64)
+    if any(b.values.size != b.ts.size for b in present):
+        raise ValueError("a block's timestamps and values differ in length")
+    ts = np.concatenate([np.asarray(b.ts, dtype=np.float64) for b in present])
+    values = np.concatenate([np.asarray(b.values, dtype=np.float64) for b in present])
+    codes = np.repeat(
+        np.array([rank[(b.entity_kind, b.entity, b.feature)] for b in present], dtype=np.int64), sizes
+    )
+    finite = np.isfinite(values)
+    if not finite.all():
+        ts, values, codes = ts[finite], values[finite], codes[finite]
+    order = np.lexsort((codes, ts))  # stable: equal (ts, key) rows keep their input order
+    ts, values, codes = ts[order], values[order], codes[order]
+    del order
+    if ts.size > 1:
+        last = np.ones(ts.size, dtype=bool)
+        last[:-1] = (ts[1:] != ts[:-1]) | (codes[1:] != codes[:-1])
+        if not last.all():
+            ts, values, codes = ts[last], values[last], codes[last]
+    columns: dict[str, Any] = {"ts": pd.to_datetime(ts, unit="s", utc=True)}
+    for position, column in enumerate(KEY):
+        labels = np.array([key[position] for key in keys], dtype=object)
+        columns[column] = pd.Series(labels[codes], dtype=object).astype(str)
+    columns["value"] = values
+    frame = pd.DataFrame(columns)
+    frame.attrs[NORMALIZED] = True
+    return frame
 
 
 def from_rows(rows: Iterable[Row]) -> FeatureFrame:

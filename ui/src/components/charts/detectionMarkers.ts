@@ -23,6 +23,9 @@ export interface DetectionMarker {
 export const DETECTOR_LABEL: Readonly<Record<string, string>> = {
   rules: 'Rules',
   'holt-winters': 'Holt-Winters',
+  // The rollout modes' methods (data-formats §5): step mode and cohort mode.
+  'mean-shift': 'Mean shift',
+  did: 'Difference-in-differences',
 };
 
 /** Most markers on one chart, newest kept, so a noisy node stays readable. */

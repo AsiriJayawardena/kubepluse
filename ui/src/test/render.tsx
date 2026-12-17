@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 
 import type { WriteAccess } from '../api/access';
 import { AppProviders } from '../AppProviders';
+import { createNotificationStore } from '../components/feedback/notificationStore';
 import { createRoutes } from '../routes';
 import type { ThemeChoice } from '../theme/theme';
 import { installApi, type Routes } from './api';
@@ -44,6 +45,7 @@ export function renderRoute(path: string, options: RenderRouteOptions = {}) {
     initialEntries: [path],
   });
   const queryClient = createTestQueryClient();
+  const notifications = createNotificationStore();
   const user = userEvent.setup();
   const result = render(
     <AppProviders
@@ -51,9 +53,10 @@ export function renderRoute(path: string, options: RenderRouteOptions = {}) {
       initialThemeChoice={options.initialThemeChoice}
       streamFactory={stream.factory}
       initialWrites={options.initialWrites}
+      notificationStore={notifications}
     >
       <RouterProvider router={router} />
     </AppProviders>,
   );
-  return { ...result, router, user, api, stream, queryClient };
+  return { ...result, router, user, api, stream, queryClient, notifications };
 }

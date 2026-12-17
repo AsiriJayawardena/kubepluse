@@ -1,22 +1,25 @@
 """Drain masking (detector-plugin skill; data-formats §5, "Drain masking inputs").
 
-Drains cause restarts and pending pods by design. Before any detector sees a frame, the pod-churn
-features (`churn: true` in features.yaml) of a node are dropped while one of its mask inputs
-(`upgrade_window`, `drain_state`) is 1 and for `grace_seconds` after (`[cordon, uncordon + 2 min]`).
-The cluster-level churn features are dropped while any node is masked. The mask inputs themselves
-are removed: they are never scored.
+Drains cause restarts and pending pods by design, and the evicted pods land on other nodes. Before
+any detector sees a frame, the pod-churn features (`churn: true` in features.yaml) of **every** node,
+and of the cluster, are dropped while a mask input (`upgrade_window`, `drain_state`) is 1 on any
+node and for the churn grace after: at least the rate window, `max(120 s, max(2 x windowSeconds,
+120 s))` (`drain_grace_seconds`). The mask inputs themselves are removed: they are never scored.
 
 The agent clears its upgrade window 10 minutes after the last reason stops holding
 (agent-protocol.md), so on agent nodes the mask already outlasts the grace period.
 
 **During a rollout** (`apply_rollout_mask`, data-formats §5 "Masking during rollouts"), the
 RolloutContext's steps mask too, so replays without mask inputs in the frame behave the same:
-- a node's churn features from each of its steps' start to its end plus 120 s (open steps: through
-  the window), and the cluster's churn features while any node's are masked;
+- the churn features of every node, and of the cluster, from each step's start to its end plus the
+  churn grace (open steps: through the window);
 - `node_ready` and `agent_silent` of a node inside its own upgrade step (`cp_upgrade`,
   `node_upgrade`, `node_replace`) until the step ends plus `upgrade_grace_seconds`, and at most
   `max_upgrade_mask_seconds` after it began, so a node that never comes back fires again;
 - `agent_silent` on every node during a `cp_upgrade` (a single API server restarts).
+
+`drain_drop` and `rollout_drop` return the rows to drop as a boolean array over a normalised frame,
+so the engine's fit can combine them with its other exclusions and copy the history once.
 """
 
 from __future__ import annotations
@@ -25,8 +28,9 @@ from collections.abc import Sequence
 from typing import Final
 
 import numpy as np
+import numpy.typing as npt
 
-from kubepulse.runtime.features import Catalogue, load_catalogue
+from kubepulse.runtime.features import Catalogue, load_catalogue, rate_window_seconds
 from kubepulse.runtime.frame import FloatArray, ensure_normalized, epoch_seconds, latest_ts
 from kubepulse.runtime.rollout import RolloutParams, Span, Spans, rollout_spans
 from kubepulse.runtime.types import FeatureFrame, RolloutContext
@@ -34,15 +38,22 @@ from kubepulse.runtime.types import FeatureFrame, RolloutContext
 DRAIN_GRACE_SECONDS: Final = 120
 UPGRADE_MASKED: Final = ("node_ready", "agent_silent")
 
+BoolArray = npt.NDArray[np.bool_]
 
-def _within(masked: FloatArray, ts: FloatArray, grace: float) -> np.ndarray:
+
+def drain_grace_seconds(window_seconds: int) -> int:
+    """The churn grace: at least the rate window, so a rate() row never spans the drain's end."""
+    return max(DRAIN_GRACE_SECONDS, rate_window_seconds(window_seconds))
+
+
+def _within(masked: FloatArray, ts: FloatArray, grace: float) -> BoolArray:
     """For each `ts`: is there a masked timestamp in [ts - grace, ts]? `masked` must be sorted."""
     if masked.size == 0 or ts.size == 0:
         return np.zeros(ts.shape, dtype=bool)
     index = np.searchsorted(masked, ts, side="right") - 1
     found = index >= 0
     nearest = masked[np.clip(index, 0, None)]
-    return found & (ts - nearest <= grace)
+    return np.asarray(found & (ts - nearest <= grace), dtype=bool)
 
 
 def masked_nodes(frame: FeatureFrame, catalogue: Catalogue | None = None) -> dict[str, FloatArray]:
@@ -63,6 +74,26 @@ def masked_nodes(frame: FeatureFrame, catalogue: Catalogue | None = None) -> dic
     return out
 
 
+def drain_drop(frame: FeatureFrame, catalogue: Catalogue, *, grace_seconds: float) -> BoolArray:
+    """Rows of `frame` (normalised) that drain masking drops: the mask inputs, and every churn row
+    within `grace_seconds` after a time at which any node's mask input is 1."""
+    if frame.empty:
+        return np.zeros(0, dtype=bool)
+    features = frame["feature"]
+    is_mask = features.isin(catalogue.mask_features).to_numpy()
+    drop = is_mask.copy()  # pandas 3: views are read-only
+    values = frame["value"].to_numpy(dtype=np.float64)
+    on = is_mask & (frame["entity_kind"].to_numpy() == "node") & (values >= 0.5)
+    if not on.any():
+        return drop
+    seconds = epoch_seconds(frame)
+    any_node = np.unique(seconds[on])
+    churn = features.isin(catalogue.churn_features).to_numpy()
+    if churn.any():
+        drop[churn] |= _within(any_node, seconds[churn], grace_seconds)
+    return drop
+
+
 def apply_drain_mask(
     frame: FeatureFrame, catalogue: Catalogue | None = None, *, grace_seconds: float = DRAIN_GRACE_SECONDS
 ) -> FeatureFrame:
@@ -71,35 +102,77 @@ def apply_drain_mask(
     frame = ensure_normalized(frame)
     if frame.empty:
         return frame
-    per_node = masked_nodes(frame, catalogue)
-    drop = frame["feature"].isin(catalogue.mask_features).to_numpy().copy()  # pandas 3: views are read-only
-    if per_node:
-        churn = frame["feature"].isin(catalogue.churn_features).to_numpy()
-        ts = epoch_seconds(frame)
-        kinds = frame["entity_kind"].to_numpy()
-        entities = frame["entity"].to_numpy()
-        for node, masked in per_node.items():
-            rows = churn & (kinds == "node") & (entities == node)
-            if rows.any():
-                drop[rows] |= _within(masked, ts[rows], grace_seconds)
-        any_node = np.unique(np.concatenate(list(per_node.values())))
-        cluster_rows = churn & (kinds == "cluster")
-        if cluster_rows.any():
-            drop[cluster_rows] |= _within(any_node, ts[cluster_rows], grace_seconds)
+    drop = drain_drop(frame, catalogue, grace_seconds=grace_seconds)
+    if not drop.any():
+        return frame
     return frame[~drop].reset_index(drop=True)
 
 
-def in_spans(spans: Sequence[Span], ts: FloatArray) -> np.ndarray:
-    """For each `ts`: does a closed span contain it?"""
-    inside = np.zeros(ts.shape, dtype=bool)
-    for start, stop in spans:
-        inside |= (ts >= start) & (ts <= stop)
-    return inside
+def merge_spans(spans: Sequence[Span]) -> tuple[FloatArray, FloatArray]:
+    """The union of closed spans as sorted, disjoint (starts, ends)."""
+    if not spans:
+        empty = np.empty(0, dtype=np.float64)
+        return empty, empty
+    ordered = sorted(spans)
+    starts, ends = [ordered[0][0]], [ordered[0][1]]
+    for start, stop in ordered[1:]:
+        if start <= ends[-1]:
+            ends[-1] = max(ends[-1], stop)
+        else:
+            starts.append(start)
+            ends.append(stop)
+    return np.asarray(starts, dtype=np.float64), np.asarray(ends, dtype=np.float64)
+
+
+def in_spans(spans: Sequence[Span], ts: FloatArray) -> BoolArray:
+    """For each `ts`: does a closed span contain it? (One binary search per point.)"""
+    if not spans or ts.size == 0:
+        return np.zeros(ts.shape, dtype=bool)
+    starts, ends = merge_spans(spans)
+    index = np.searchsorted(starts, ts, side="right") - 1
+    found = index >= 0
+    return np.asarray(found & (ts <= ends[np.clip(index, 0, None)]), dtype=bool)
 
 
 def spans_for(ctx: RolloutContext, end: float, params: RolloutParams | None = None) -> Spans:
     """The rollout's mask and transition spans up to `end` (rollout.Spans)."""
-    return rollout_spans(ctx, end, params or RolloutParams(), drain_grace=DRAIN_GRACE_SECONDS)
+    params = params or RolloutParams()
+    return rollout_spans(ctx, end, params, drain_grace=drain_grace_seconds(params.window_seconds))
+
+
+def rollout_drop(
+    frame: FeatureFrame,
+    ctx: RolloutContext,
+    *,
+    params: RolloutParams | None = None,
+    catalogue: Catalogue | None = None,
+    end: float | None = None,
+) -> BoolArray:
+    """Rows of `frame` (normalised) that the rollout's steps explain (module docstring)."""
+    drop = np.zeros(len(frame), dtype=bool)
+    if frame.empty or not ctx.steps:
+        return drop
+    catalogue = catalogue or load_catalogue()
+    end = end if end is not None else latest_ts(frame)
+    assert end is not None  # noqa: S101 - the frame is not empty
+    spans = spans_for(ctx, end, params)
+    ts = epoch_seconds(frame)
+    kinds = frame["entity_kind"].to_numpy()
+    entities = frame["entity"].to_numpy()
+    features = frame["feature"].to_numpy()
+    on_node = kinds == "node"
+    upgrade_rows = on_node & np.isin(features, UPGRADE_MASKED)
+    for node, node_spans in spans.upgrade.items():
+        rows = upgrade_rows & (entities == node)
+        if rows.any():
+            drop[rows] |= in_spans(node_spans, ts[rows])
+    if spans.silent_all:
+        rows = on_node & (features == "agent_silent")
+        drop[rows] |= in_spans(spans.silent_all, ts[rows])
+    churn = np.isin(features, list(catalogue.churn_features))
+    if churn.any() and spans.any_churn:
+        drop[churn] |= in_spans(spans.any_churn, ts[churn])
+    return drop
 
 
 def apply_rollout_mask(
@@ -118,30 +191,7 @@ def apply_rollout_mask(
     frame = ensure_normalized(frame)
     if ctx is None or frame.empty or not ctx.steps:
         return frame
-    catalogue = catalogue or load_catalogue()
-    end = end if end is not None else latest_ts(frame)
-    assert end is not None  # noqa: S101 - the frame is not empty
-    spans = spans_for(ctx, end, params)
-    ts = epoch_seconds(frame)
-    kinds = frame["entity_kind"].to_numpy()
-    entities = frame["entity"].to_numpy()
-    features = frame["feature"].to_numpy()
-    on_node = kinds == "node"
-    drop = np.zeros(len(frame), dtype=bool)
-    upgrade_rows = on_node & np.isin(features, UPGRADE_MASKED)
-    for node, node_spans in spans.upgrade.items():
-        rows = upgrade_rows & (entities == node)
-        if rows.any():
-            drop[rows] |= in_spans(node_spans, ts[rows])
-    if spans.silent_all:
-        rows = on_node & (features == "agent_silent")
-        drop[rows] |= in_spans(spans.silent_all, ts[rows])
-    churn = np.isin(features, list(catalogue.churn_features))
-    for node, node_spans in spans.churn.items():
-        rows = churn & on_node & (entities == node)
-        if rows.any():
-            drop[rows] |= in_spans(node_spans, ts[rows])
-    cluster_rows = churn & (kinds == "cluster")
-    if cluster_rows.any() and spans.any_churn:
-        drop[cluster_rows] |= in_spans(spans.any_churn, ts[cluster_rows])
+    drop = rollout_drop(frame, ctx, params=params, catalogue=catalogue, end=end)
+    if not drop.any():
+        return frame
     return frame[~drop].reset_index(drop=True)

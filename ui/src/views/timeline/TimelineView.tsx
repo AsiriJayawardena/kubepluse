@@ -1,5 +1,5 @@
 import { Button, Checkbox, CheckboxGroup, Column, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
-import { Activity, ChevronDown, ChevronRight, Edit, MagicWand, Report } from '@carbon/icons-react';
+import { Activity, ChevronDown, ChevronRight, Deploy, Edit, MagicWand, Report } from '@carbon/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 
@@ -16,7 +16,7 @@ import { RiskLabel } from '../../components/status/RiskLabel';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatTimestamp } from '../../lib/format';
-import { findingHref, nodeHref } from '../../lib/links';
+import { findingHref, nodeHref, rolloutHref } from '../../lib/links';
 import { nodeNameOf, objectKeyLabel } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
 import { ChangeDetails } from './ChangeDetails';
@@ -40,6 +40,7 @@ const TYPE_LABEL: Readonly<Record<(typeof LIVE_TIMELINE_TYPES)[number], string>>
   finding: 'Findings',
   remediation: 'Suggestions',
   detection: 'Detections',
+  step: 'Rollout steps',
 };
 
 function ChangeRow({ item, change, now }: { item: TimelineItem; change: Change | undefined; now: number }) {
@@ -175,6 +176,40 @@ function DetectionRow({ item, now }: { item: TimelineItem; now: number }) {
   );
 }
 
+/** A rollout step's start; the title links to its rollout's monitor, the node to its page. */
+function StepRow({ item, now }: { item: TimelineItem; now: number }) {
+  const node = item.object ? nodeNameOf(item.object) : null;
+  return (
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <Deploy size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Rollout step
+        </span>
+        {item.rollout_id ? (
+          <Link as={RouterLink} to={rolloutHref(item.rollout_id, 'steps')} className="kp-timeline__title">
+            {item.title}
+          </Link>
+        ) : (
+          <span className="kp-timeline__title">{item.title}</span>
+        )}
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} />
+        {node ? (
+          <>
+            {' '}
+            · node{' '}
+            <Link as={RouterLink} to={nodeHref(node)}>
+              {node}
+            </Link>
+          </>
+        ) : null}
+      </p>
+    </>
+  );
+}
+
 /** Items grouped by UTC day, newest first (the API's order). */
 function groupByDay(items: readonly TimelineItem[]): { day: string; items: TimelineItem[] }[] {
   const groups: { day: string; items: TimelineItem[] }[] = [];
@@ -218,7 +253,7 @@ export function TimelineView() {
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title="Timeline"
-          description="Configuration changes, findings and suggestions, newest first. Changes come from the change journal as they happen; updates live."
+          description="Configuration changes, findings, detections, rollout steps and suggestions, newest first. Changes come from the change journal as they happen; updates live."
         />
 
         <ResponsiveFilters
@@ -262,7 +297,7 @@ export function TimelineView() {
         </ResponsiveFilters>
 
         {noTypes ? (
-          <EmptyState title="Nothing selected">Choose changes, findings or both.</EmptyState>
+          <EmptyState title="Nothing selected">Choose at least one kind of item to show.</EmptyState>
         ) : (
           <>
             <DataNotices query={timeline} what="the timeline" />
@@ -289,6 +324,8 @@ export function TimelineView() {
                               <DetectionRow item={item} now={now} />
                             ) : item.type === 'remediation' ? (
                               <RemediationRow item={item} now={now} />
+                            ) : item.type === 'step' ? (
+                              <StepRow item={item} now={now} />
                             ) : (
                               <p>{item.title}</p>
                             )}

@@ -74,6 +74,23 @@ The contract is data-formats §9 and the configuration is `incidents`.
 - **Rollouts:** when the incident's node is in an active rollout's upgraded cohort, set `during_rollout` and pass the incident to the RolloutMonitor as a reason.
 - **Events:** publish `incident.opened`, `incident.updated` and `incident.resolved`.
 
+**Library as built** (`core/kubepulse/incidents/`, pure; data-formats §9 "Signals", "Grouping", "Lifecycle", "Rollback"):
+- `signals.py`: input dataclasses plus parsers from cache objects:
+  - `pod_from_object(obj, lookup=cache.get)` (the owner chain to the workload; without the ReplicaSet in the cache, the pod-template-hash suffix gives the Deployment);
+  - `node_from_object(obj, agent=, agent_since=)` (from the heartbeat tracker);
+  - `event_from_object` (`events.k8s.io/v1`, `v1`, or an Events-store row);
+  - `detection_from_dict` (no pandas import);
+  - `workload_from_object`.
+- `rules.py`: `RULES` (the table as data, one test per row in `tests/test_incidents_rules.py`), `EVENT_RULES`, `classify`, `describe` (likely-cause text), `CHANGE_KINDS` (which changes can be a row's likely trigger).
+- `engine.py`: `IncidentEngine(IncidentConfig.from_settings(cfg.incidents, investigate=..., window_seconds=...))`.
+  - `restore(stored)` once per leader term, then `evaluate(now, Inputs(...))` every 15 s in a worker thread.
+  - The result holds `updates`: `opened`, `updated` (with `fields`), `resolved`, and `reopened`, which is published as `incident.opened`.
+  - It also holds `open` (upsert these each evaluation so `last_signal_at` stays fresh for a restore), `agent_problems` (report them as a finding, never an incident) and `pending`.
+  - `now` must not go backwards.
+- `rollback.py`: `compute_rollback(change, current=cached_object)` builds the reverse JSON Patch with `test` guards, or the refusal reason.
+- `pack.py`: `build_incident_pack(incident, redactor=, max_context_tokens=, events=, pods=, nodes=, changes=, detections=, objects=, workload=, log_templates=, findings=, kb_entries=)`. Call it through `asyncio.to_thread`. Store `pack.stored()` with the analysis.
+- Tests: `tests/test_incidents_{engine,rules,rollback,pack}.py` with `tests/incidentfixtures.py`. They cover recorded S14 A and B and S15 (and its control), the debounce, resolve and re-open, grouping, the agent problem, network, severity, restore, determinism and redaction canaries.
+
 ## Controllers (leader only)
 
 | Controller | Trigger | Work | Status writes |

@@ -38,12 +38,16 @@ export interface DetectionsTableProps {
   detections: readonly Detection[];
   /** Show the entity column (the all-detections page); node pages leave it out. */
   showEntity?: boolean;
+  /** Show the mode column (baseline, step, cohort): the rollout monitor. */
+  showMode?: boolean;
   now?: number;
   empty: ReactNode;
 }
 
+const MODE_LABEL: Readonly<Record<string, string>> = { baseline: 'Baseline', step: 'Step', cohort: 'Cohort' };
+
 /** Detections newest first: time, detector, risk band, explanation and contributing signals. */
-export function DetectionsTable({ label, detections, showEntity = false, now, empty }: DetectionsTableProps) {
+export function DetectionsTable({ label, detections, showEntity = false, showMode = false, now, empty }: DetectionsTableProps) {
   return (
     <KpTable<Detection>
       label={label}
@@ -76,6 +80,16 @@ export function DetectionsTable({ label, detections, showEntity = false, now, em
             ]
           : []),
         { key: 'detector', header: 'Detector', sortValue: (d) => d.detector, render: (d) => DETECTOR_LABEL[d.detector] ?? d.detector },
+        ...(showMode
+          ? [
+              {
+                key: 'mode',
+                header: 'Mode',
+                sortValue: (d: Detection) => d.mode,
+                render: (d: Detection) => MODE_LABEL[d.mode] ?? d.mode,
+              },
+            ]
+          : []),
         {
           key: 'risk',
           header: 'Risk',

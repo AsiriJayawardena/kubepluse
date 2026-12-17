@@ -22,8 +22,8 @@ trigger: field-path patterns over a record's `fields`, plus whole-object kinds.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Final
 
 from kubepulse.incidents.model import IncidentType
@@ -44,18 +44,20 @@ WAITING_SIGNALS: Final = frozenset(
 PRESSURE_CONDITIONS: Final = ("MemoryPressure", "DiskPressure", "PIDPressure")
 AGENT_PROBLEM_SIGNALS: Final = frozenset({"AgentSilentReady", "AgentOnlyDetection"})
 
-# Signals of one family are one signal for timing (Continuity): an image pull alternates between
-# ErrImagePull and ImagePullBackOff, and must still hold for `openAfterSeconds`.
+# Signals of one family are one signal for timing (Continuity). A container's failure reasons are one
+# family: an image pull alternates between ErrImagePull and ImagePullBackOff, and a crash loop
+# between CrashLoopBackOff and a running container that is not ready, and both must still hold for
+# `openAfterSeconds`. The rows still match each signal by its own name.
 FAMILIES: Final[Mapping[str, str]] = {
-    "ErrImagePull": "image",
-    "ImagePullBackOff": "image",
-    "ErrImageNeverPull": "image",
-    "InvalidImageName": "image",
-    "CrashLoopBackOff": "crash",
-    "OOMKilled": "oom",
-    "CreateContainerConfigError": "config",
-    "ContainerNotReady": "notready",
-    "PodNotReady": "notready",
+    "ErrImagePull": "container",
+    "ImagePullBackOff": "container",
+    "ErrImageNeverPull": "container",
+    "InvalidImageName": "container",
+    "CrashLoopBackOff": "container",
+    "OOMKilled": "container",
+    "CreateContainerConfigError": "container",
+    "ContainerNotReady": "container",
+    "PodNotReady": "pod_ready",
     "Unschedulable": "unschedulable",
     "Unhealthy": "probe",
     "NodeReadyFalse": "node_ready",
@@ -294,6 +296,139 @@ def better(a: CauseRule | None, b: CauseRule | None) -> CauseRule | None:
     if b is None:
         return a
     return a if RULE_INDEX[a.id] <= RULE_INDEX[b.id] else b
+
+
+# ---------------------------------------------------------------- likely cause text
+
+MAX_MESSAGE: Final = 300
+
+
+@dataclass(frozen=True)
+class DetectionFacts:
+    """What the `unknown` and `network` texts need from one detection."""
+
+    id: str
+    ts: str
+    detector: str
+    entity: str
+    risk: float
+    signals: tuple[tuple[str, float], ...]  # (feature, delta), strongest first
+
+
+@dataclass
+class SignalFacts:
+    """What was seen of one signal on one entity during an incident (first-seen order, bounded)."""
+
+    messages: list[str] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)
+    containers: dict[str, int | None] = field(default_factory=dict)  # container -> last exit code
+    nodes: list[str] = field(default_factory=list)
+    detections: list[DetectionFacts] = field(default_factory=list)
+
+    LIMIT = 20
+
+    def add(
+        self,
+        *,
+        message: str = "",
+        image: str | None = None,
+        container: str | None = None,
+        exit_code: int | None = None,
+        node: str | None = None,
+        detection: DetectionFacts | None = None,
+    ) -> None:
+        _add(self.messages, message.strip(), self.LIMIT)
+        _add(self.images, image, self.LIMIT)
+        _add(self.nodes, node, self.LIMIT)
+        room = container in self.containers or len(self.containers) < self.LIMIT
+        if container and room and (exit_code is not None or container not in self.containers):
+            self.containers[container] = exit_code
+        if detection is not None and all(d.id != detection.id for d in self.detections):
+            self.detections.append(detection)
+            del self.detections[: -self.LIMIT]
+
+
+def _add(items: list[str], value: str | None, limit: int) -> None:
+    if value and value not in items and len(items) < limit:
+        items.append(value)
+
+
+def _cut(text: str, limit: int = MAX_MESSAGE) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _join(values: Iterable[str], limit: int = 3) -> str:
+    unique = sorted(set(values))
+    shown = ", ".join(unique[:limit])
+    return shown + (f" (+{len(unique) - limit} more)" if len(unique) > limit else "")
+
+
+def _signal_text(feature: str, delta: float) -> str:
+    direction = "rose" if delta > 0 else "fell" if delta < 0 else "changed"
+    return f"{feature} {direction} by {abs(delta):.3g}"
+
+
+def _detail(rule: CauseRule, seen: Mapping[str, SignalFacts]) -> str:
+    facts = [seen[s] for s in sorted(rule.signals & set(seen))]
+    messages = [m for f in facts for m in f.messages]
+    if rule.type == "image_pull":
+        return _join(i for f in facts for i in f.images)
+    if rule.type in ("oom", "crash_loop"):
+        containers: dict[str, int | None] = {}
+        for f in facts:
+            for name, code in f.containers.items():
+                containers[name] = code if code is not None else containers.get(name)
+        parts = [
+            f"container {name} exited with code {code}" if code is not None else f"container {name}"
+            for name, code in sorted(containers.items())
+        ]
+        return "; ".join(parts[:3])
+    if rule.type == "probe_failure":
+        unhealthy = seen.get("Unhealthy")
+        if unhealthy is not None and unhealthy.messages:
+            return _cut(unhealthy.messages[0])
+        names = sorted({c for f in facts for c in f.containers})
+        return f"container {_join(names)} is running but not ready" if names else ""
+    if rule.type in ("config_error", "unschedulable") or rule.id == "node_down.not_ready":
+        return _cut(messages[0]) if messages else ""
+    if rule.type == "node_pressure":
+        return ", ".join(sorted(rule.signals & set(seen)))
+    if rule.type == "network":
+        nodes = [n for f in facts for n in f.nodes]
+        return f"cross-node probes dropped on {_join(nodes, 5)}" if nodes else ""
+    if rule.type == "unknown":
+        detections = [d for f in facts for d in f.detections]
+        if not detections:
+            return ""
+        top = max(detections, key=lambda d: (d.risk, d.ts, d.id))
+        signals = ", ".join(_signal_text(feature, delta) for feature, delta in top.signals[:3])
+        return f"{signals} ({top.detector} on {top.entity}, risk {top.risk:.2f})"
+    return ""
+
+
+def describe(
+    rule: CauseRule,
+    seen: Mapping[str, SignalFacts],
+    *,
+    change_id: str | None = None,
+    change_ts: str | None = None,
+    change_manager: str | None = None,
+    change_summary: Sequence[str] = (),
+) -> str:
+    """The likely-cause text (data-formats §9, `likely_cause`): the row's text, what it is about,
+    then the likely trigger change when there is one."""
+    text = rule.likely_cause
+    detail = _detail(rule, seen)
+    if detail:
+        text += f": {detail}"
+    if change_id:
+        text += (
+            f". Likely trigger: change {change_id} at {change_ts} by {change_manager or 'an unknown manager'}"
+        )
+        if change_summary:
+            text += f" ({_cut('; '.join(change_summary[:2]), 200)})"
+    return text
 
 
 # ---------------------------------------------------------------- Kubernetes Event reasons

@@ -1,7 +1,7 @@
 import { Column, Grid } from '@carbon/react';
 import type { CSSProperties } from 'react';
 
-import { FEEDBACK_KINDS, Notice, type FeedbackKind } from '../../components/feedback';
+import { Banner, FEEDBACK_KINDS, Notice, Toast, type FeedbackKind } from '../../components/feedback';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { SEVERITIES } from '../../components/status/severity';
@@ -43,7 +43,7 @@ function Swatch({ color, label }: { color: string; label: string }) {
 /**
  * Route `/__design`, dev builds only (routes.ts drops it from production bundles).
  * Tokens, palette, status labels and notification surfaces in both themes, side by side in theme
- * zones. Toast, Banner and NotificationPanel join when they are built.
+ * zones. NotificationPanel joins when it is built.
  */
 export function DesignView() {
   return (
@@ -110,6 +110,20 @@ export function DesignView() {
             <div className="kp-design__stack">
               {FEEDBACK_KINDS.map((kind) => (
                 <Notice key={kind} kind={kind} title={SAMPLE[kind].title} body={SAMPLE[kind].body} />
+              ))}
+            </div>
+
+            <h3 className="kp-design__heading">Banners</h3>
+            <div className="kp-design__stack">
+              {FEEDBACK_KINDS.map((kind) => (
+                <Banner key={kind} kind={kind} title={SAMPLE[kind].title} body={SAMPLE[kind].body} />
+              ))}
+            </div>
+
+            <h3 className="kp-design__heading">Toasts</h3>
+            <div className="kp-design__stack">
+              {FEEDBACK_KINDS.map((kind) => (
+                <Toast key={kind} kind={kind} title={SAMPLE[kind].title} body={SAMPLE[kind].body} />
               ))}
             </div>
           </section>

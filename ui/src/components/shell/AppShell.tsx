@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 
 import { useAuth } from '../../api/auth';
+import { ToastRegion } from '../feedback/ToastRegion';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { AppHeader, MENU_BUTTON_ID } from './AppHeader';
 import { AppSideNav } from './AppSideNav';
@@ -134,6 +135,7 @@ export function AppShell() {
       >
         <Outlet />
       </Content>
+      <ToastRegion />
       <SignInModal />
     </div>
   );

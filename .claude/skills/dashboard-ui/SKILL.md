@@ -25,14 +25,14 @@ description: How to build KubePulse's dashboard - React + TypeScript + Vite on I
 ui/src/
   theme/            ThemeProvider, themes.scss, tokens.ts (--kp-* from @carbon/colors), palette.ts, overrides.scss
   components/
-    feedback/       Notice, Toast, ToastRegion, Banner, NotificationPanel, notify() store
+    feedback/       Notice, Toast, ToastRegion (in AppShell), Banner, notify() store (NotificationProvider); NotificationPanel in Phase 4
     status/         SeverityLabel, StateLabel (icon shape + text + colour)
     data/           KpTable (sortable Carbon table; cards below md, expandable rows), KeyValueList, Section, Timestamp, DataNotices (error, stale, offline), skeletons and empty states, text.tsx (EmptyValue "—", Mono and Breakable for ids that wrap at separators, ClampedText, Disclosure), ResponsiveFilters, StatList
-    charts/         CohortChart, RiskChart, SeriesChart (Carbon Charts with the palette applied)
+    charts/         SeriesPanel (one card: states, table toggle, step and threshold lines, area option), SeriesCharts, ChartCanvas (lazy Carbon Charts chunk); the rollout views build the cohort and risk charts on SeriesPanel
     shell/          AppShell (nav modes, focus trap), AppHeader (HeaderName prefix=""), AppSideNav, nav.ts (groups, NavMode), ThemeMenu, LiveIndicator, PageHeader, PlaceholderPage
   views/            one folder per route; untyped API fields (node facts and report, coverage) are read by small narrowing readers next to the view
   api/              schema.d.ts (generated), types.ts (aliases only), client.ts, queryKeys.ts, access.ts, hooks/
-  sse/              stream client and parser, event → query invalidation, LiveStreamProvider; event → notification rules later
+  sse/              stream client and parser, event → query invalidation, LiveStreamProvider, event → notification rules (rules.ts)
   lib/              formatting, object keys, links, useNow, breakpoints.ts (Carbon breakpoints from @carbon/layout, useBreakpoint), blank.ts
   mock/             dev-only demo data and mock API for `pnpm dev:mock` (never imported by app code)
   test/             fetch mock with typed fixtures (routes.ts holds the Vitest-free route matching the mock shares), fake live stream, renderRoute(), matchMedia stub with setViewportWidth()
@@ -80,7 +80,7 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
   - Under `forced-colors: active` only, keeps Carbon's transparent outline (the spec's single exception).
   - Every selector there carries a comment naming the Carbon class it targets. If Carbon renames classes, the computed-style test fails.
 - **`notify({kind, title, body, actions, surface})`.** One store feeds the toast region, banners and the panel. It applies the timing rules (6 s for info and success, with pause on hover and focus; persistent for warning and error) and caps visible toasts at 3.
-- **`sse/rules.ts`.** Encodes the "What raises what" table from the spec. Unit-test each row.
+- **`sse/rules.ts`.** Encodes the "What raises what" table from the spec. Unit-test each row. The `recommendation.changed` rows are in; the rest arrive with the notification panel. A notification with `quietOn` raises no toast on that path (the rollout page shows a banner instead).
 
 ## Charts
 
@@ -97,8 +97,8 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 | `/` | Cluster overview | Tiles: version, node readiness, open incidents, findings by severity, active rollouts with their recommendation, silent agents, last assessment. Primary action: Run assessment |
 | `/readiness` | Upgrade readiness | Pick the target version, then run or show the assessment. Findings table (severity, KB id, object, field, message) with filters (severity, category, namespace, kind). Coverage note: applicable KB entries and how many are `manual` |
 | `/incidents`, `/incidents/:id` | Incidents | List: open first, with type, entity, since, affected and the latest linked change. Detail: likely-cause banner (from the rules), one timeline (changes → events → detections), evidence sections (events, pod or node status, linked changes with their diffs, new log templates), **Explain with AI** (when allowed and `incidents.explain` isn't `off`), and the analysis with citations linked to the evidence items, each action's checks, and its undo note. Side-nav entry |
-| `/rollouts` | Rollouts | Rollout table (target version, state, current step, recommendation, risk, started); links to each monitor. Side-nav entry |
-| `/rollouts/:id` | Rollout monitor | Recommendation banner (`continue` / `investigate` / `pause`, with risk and reasons). Step timeline (cordon, drain, upgrade, uncordon per node). Cohort chart for the selected feature, with step markers. Detections list |
+| `/rollouts` | Rollouts | The watched rollout first (versions, recommendation, cohort progress, current step), then a rollout table with a phase filter (default: ended) and cursor paging; links to each monitor. Empty state explains auto-detection and the RolloutMonitor resource. Side-nav entry |
+| `/rollouts/:id` | Rollout monitor | Banner while pause is recommended. Summary. Recommendation (action, risk, since, clearing or rising, reason detections; "Not evaluated" before the first scored window). Step timeline (per node, to scale, current step highlighted). Cohort chart (feature from the top reason, step markers, at most 240 points; the metrics store failing shows a notice). Risk over time (area, threshold lines). Detections with mode and step filters |
 | `/detections` | Detections | What the detectors flagged (rules, Holt-Winters), newest first: time, node, detector, risk band (`RiskLabel`), explanation, contributing signals. Filters: risk, detector, node, window; cursor paging. Side-nav entry. Node detail has the same list for one node, and charts mark detections by `series_feature` |
 | `/nodes`, `/nodes/:name` | Nodes | Node table (version, cohort, ready, risk, open incidents, facts summary, report freshness). Node detail: facts, probes, feature series, log-template trends (new and error templates), findings, open incidents, recent changes (labels, taints, cordon) |
 | `/workloads` | Workloads | Workload table (namespace, kind, name, risk, open findings, restarts) with namespace and kind filters. Side-nav entry |
@@ -111,7 +111,7 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 
 ## Data and state
 
-- Each view uses query hooks with a sensible `staleTime`. SSE events invalidate the matching queries: `finding.*` invalidates the findings lists and the overview; `recommendation.changed` and `rollout.updated` invalidate the rollout; `incident.*` and `analysis.updated` invalidate the incidents list, the incident and the overview; `change.recorded` invalidates the timeline and the affected workload or node; `detection.created` invalidates the detections, the overview, the timeline, the nodes list and that node, never the series queries. Invalidations are coalesced per query key: the first event naming a key starts a 1 s timer, and the key is invalidated once when it fires, so a burst of events gives one refetch per key (`createInvalidationBatcher` in `src/sse/invalidation.ts`).
+- Each view uses query hooks with a sensible `staleTime`. SSE events invalidate the matching queries: `finding.*` invalidates the findings lists and the overview; `recommendation.changed` and `rollout.updated` invalidate the rollouts (lists, the watched one, details, their detections) and the overview, and `rollout.updated` the timeline too (steps), never the cohort series (under `series`, polled while watched); `incident.*` and `analysis.updated` invalidate the incidents list, the incident and the overview; `change.recorded` invalidates the timeline and the affected workload or node; `detection.created` invalidates the detections, the rollouts' detection lists, the overview, the timeline, the nodes list and that node, never the series queries. Invalidations are coalesced per query key: the first event naming a key starts a 1 s timer, and the key is invalidated once when it fires, so a burst of events gives one refetch per key (`createInvalidationBatcher` in `src/sse/invalidation.ts`).
 - One stream connection per app (`src/sse/stream.ts`), with reconnect, exponential backoff with jitter (base: core's `retry:`), and `Last-Event-ID`. It reads `/api/v1/stream` with `fetch`, not the browser's `EventSource`, because `EventSource` can't send `Last-Event-ID` after a manual reconnect or `Authorization` in `token` mode. After every reconnect all queries are invalidated, in case the replay buffer missed events. `LiveIndicator` shows Live, Connecting, Reconnecting or Offline (after 10 s down).
 - Every view handles loading (Carbon skeletons), empty (empty-state text), error (`Notice`) and stale (`Notice` warning with the last update time, also shown while the stream is offline).
 - Core serves `dist/` under a strict CSP (`script-src 'self'`, `font-src 'self'`, `connect-src 'self'`): no inline scripts, no data: fonts (Vite never inlines fonts), no other origins. `scripts/check-dist.mjs` checks the static part.

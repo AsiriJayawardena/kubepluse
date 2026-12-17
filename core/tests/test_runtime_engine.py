@@ -75,7 +75,8 @@ def test_mask_covers_the_grace_period_after_uncordon_and_only_churn() -> None:
     # w2 churn: masked at 0-1 (window open) and for 2 windows after (2, 3); back at 4.
     assert {i for e, f, i in kept if (e, f) == (W2, "pod_restart_rate")} == set(range(2 + grace, 6))
     assert {i for e, f, i in kept if f == "probe_dns_success"} == set(range(6))  # not churn
-    assert {i for e, f, i in kept if e == "w3"} == set(range(6))  # another node
+    # Another node's churn too: w2's evicted pods land there (data-formats §5).
+    assert {i for e, f, i in kept if e == "w3"} == set(range(2 + grace, 6))
     assert {i for e, f, i in kept if e == "cluster"} == set(range(2 + grace, 6))  # any node draining
     assert "upgrade_window" not in set(masked["feature"])
 

@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { criticalFinding, kbEntry } from './test/fixtures';
+import { criticalFinding, kbEntry, ROLLOUT_ID } from './test/fixtures';
 import { renderRoute } from './test/render';
 
 // Built views, against the mocked API: [path, page heading, document title].
@@ -12,13 +12,13 @@ const VIEWS: readonly [string, string, string][] = [
   ['/nodes/cp-1', 'cp-1', 'Node cp-1'],
   ['/timeline', 'Timeline', 'Timeline'],
   ['/findings', 'Findings', 'Findings'],
+  ['/rollouts', 'Rollouts', 'Rollouts'],
+  [`/rollouts/${ROLLOUT_ID}`, 'Rollout 1.23 to 1.24', 'Rollout 1.23 to 1.24'],
   [`/findings/${criticalFinding.id}`, kbEntry.title, `Finding ${criticalFinding.kb_id}`],
 ];
 
 // Views not built yet: [path, page heading, route parameter shown on the page].
 const PLACEHOLDERS: readonly [string, string, string | null][] = [
-  ['/rollouts', 'Rollouts', null],
-  ['/rollouts/ro-7f3a', 'Rollout monitor', 'ro-7f3a'],
   ['/incidents', 'Incidents', null],
   ['/incidents/inc-1', 'Incident detail', 'inc-1'],
   ['/workloads', 'Workloads', null],
@@ -46,7 +46,7 @@ describe('routes', () => {
 
   // /__design is a lazy route. On a cold cache, transforming its chunk under a parallel test run
   // can take several seconds, longer than findBy's 1 s default.
-  it('renders /__design in dev builds, with every notice kind in both themes', { timeout: 30_000 }, async () => {
+  it('renders /__design in dev builds, with every notice, banner and toast kind in both themes', { timeout: 30_000 }, async () => {
     renderRoute('/__design');
 
     expect(
@@ -57,7 +57,10 @@ describe('routes', () => {
     expect(dark).toHaveAttribute('data-kp-theme', 'dark');
     expect(light).toHaveAttribute('data-kp-theme', 'light');
     for (const zone of [dark, light]) {
-      expect(zone.querySelectorAll('.kp-notice')).toHaveLength(4);
+      // Notices, banners and toasts, four kinds each.
+      expect(zone.querySelectorAll('.kp-notice')).toHaveLength(12);
+      expect(zone.querySelectorAll('.kp-banner')).toHaveLength(4);
+      expect(zone.querySelectorAll('.kp-toast')).toHaveLength(4);
       expect(zone.querySelectorAll('.kp-status')).toHaveLength(11);
     }
   });

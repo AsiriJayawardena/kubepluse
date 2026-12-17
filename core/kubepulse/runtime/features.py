@@ -1,13 +1,19 @@
 """The feature catalogue (features.yaml) and the extractor that turns it into FeatureFrames.
 
 `load_catalogue` validates `features.yaml`. `build_query` fills a feature's PromQL template.
-`FeatureExtractor.extract(start, end)` runs one range query per (feature, entity kind) for every
-node at once, with step = `windowSeconds`, and adds the provider-backed features that core supplies
-itself (`agent_silent` from the heartbeat tracker, `drain_state` from the cache). It never imputes:
-a missing sample is a missing row (data-formats §5).
+`FeatureExtractor.extract(start, end)` runs one range query per (feature, entity kind), with step =
+`windowSeconds` (or a coarser fit step for refits), and adds the provider-backed features that core
+supplies itself (`agent_silent` from the heartbeat tracker, `drain_state` from the cache). It never
+imputes: a missing sample is a missing row (data-formats §5).
 
-Everything here is blocking (it calls the PromQL client); the service runs it with
-`asyncio.to_thread`. Parquet export for E2 is not built yet.
+Answers stay bounded (data-formats §5, "Node batches"): a node query covers every node while its
+estimated answer fits `body_budget_bytes`; otherwise the known nodes are queried in batches with a
+`node=~"..."` matcher, and long ranges are split further. Each series becomes a pair of numpy arrays
+(`frame.Block`) at once, so the history a refit reads costs about 40 bytes per point in the frame
+instead of several Python objects per point.
+
+Everything here is blocking (it calls the PromQL client); the service runs it on its worker
+thread. Parquet export for E2 is not built yet.
 """
 
 from __future__ import annotations
@@ -16,15 +22,16 @@ import functools
 import logging
 import string
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
+import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from kubepulse.runtime.frame import Row, align_down, concat, empty_frame, from_rows
-from kubepulse.runtime.types import EntityKind, FeatureFrame
+from kubepulse.runtime.frame import Block, align_down, from_blocks
+from kubepulse.runtime.types import EntityKind, FeatureFrame, Interrupted, StopFlag
 from kubepulse.service.promql import PromqlError, Series
 
 log = logging.getLogger(__name__)
@@ -34,6 +41,13 @@ MAX_POINTS_PER_QUERY: Final = 10_000  # below Prometheus' 11,000-points-per-seri
 MIN_RATE_WINDOW_SECONDS: Final = 120
 PROVIDER_RETENTION_SECONDS: Final = 2 * 3600
 CLUSTER_ENTITY: Final = "cluster"
+# Answers are kept to a quarter of the PromQL client's 16 MiB cap (service/promql.py). A point is
+# `[1765792800.123,"0.12345678901234568"],` (about 40 bytes); 48 leaves room for longer values.
+BODY_BUDGET_BYTES: Final = 4 * 1024 * 1024
+BYTES_PER_POINT: Final = 48
+BYTES_PER_SERIES: Final = 256  # labels and brackets
+MAX_NODES_PER_BATCH: Final = 64  # keeps the query URL short (node names are up to 253 bytes)
+_REGEX_SPECIAL: Final = frozenset("\\.^$*+?()[]{}|")
 
 ProviderName = Literal["heartbeat", "drain_state"]
 
@@ -171,19 +185,39 @@ def node_matcher(node: str | None) -> str:
     return 'node!=""' if node is None else f'node="{_quote(node)}"'
 
 
+def _regex_escape(name: str) -> str:
+    return "".join(f"\\{c}" if c in _REGEX_SPECIAL else c for c in name)
+
+
+def nodes_matcher(nodes: Collection[str]) -> str:
+    """`node=~"a|b"` matching exactly these nodes (regex-escaped, then quoted for PromQL)."""
+    if not nodes:
+        raise ValueError("a node batch needs at least one node")
+    return f'node=~"{_quote("|".join(_regex_escape(n) for n in nodes))}"'
+
+
 def rate_window_seconds(window_seconds: int) -> int:
     return max(2 * window_seconds, MIN_RATE_WINDOW_SECONDS)
 
 
 def build_query(
-    feature: FeatureDef, kind: EntityKind, *, window_seconds: int, node: str | None = None
+    feature: FeatureDef,
+    kind: EntityKind,
+    *,
+    window_seconds: int,
+    node: str | None = None,
+    matcher: str | None = None,
 ) -> str:
-    """The PromQL for one feature and entity kind, with `$node` and `$window` filled in."""
+    """The PromQL for one feature and entity kind, with `$node` and `$window` filled in.
+
+    `matcher` (from `nodes_matcher`) replaces the node matcher; `node` names a single node.
+    """
     template = feature.queries.get(kind)
     if template is None:
         raise KeyError(f"{feature.name} has no {kind} query")
     return string.Template(template).substitute(
-        node=node_matcher(node), window=f"{rate_window_seconds(window_seconds)}s"
+        node=matcher if matcher is not None else node_matcher(node),
+        window=f"{rate_window_seconds(window_seconds)}s",
     )
 
 
@@ -262,45 +296,71 @@ class FeatureExtractor:
         max_points_per_query: int = MAX_POINTS_PER_QUERY,
         provider_retention_seconds: int = PROVIDER_RETENTION_SECONDS,
         clock: Callable[[], float] = time.time,
+        nodes: Callable[[], Iterable[str]] | None = None,
+        body_budget_bytes: int = BODY_BUDGET_BYTES,
     ) -> None:
         if window_seconds < 1:
             raise ValueError("window_seconds must be at least 1")
+        if body_budget_bytes < BYTES_PER_POINT + BYTES_PER_SERIES:
+            raise ValueError("body_budget_bytes is too small for one point")
         self.client = client
         self.step = window_seconds
         self.catalogue = catalogue or load_catalogue()
         self.providers = dict(providers or {})
         self.max_points = max_points_per_query
         self.retention = provider_retention_seconds
+        self.body_budget = body_budget_bytes
         self._clock = clock
+        self._nodes = nodes
         self._samples: dict[str, dict[float, dict[str, float]]] = {}
         self.errors: dict[str, str] = {}  # "<feature>/<kind>" -> PromqlError kind, from the last extract
 
-    def queries(self) -> list[tuple[str, EntityKind, str]]:
-        """(feature, entity kind, PromQL) for every query `extract` runs, in a stable order."""
+    def queries(self, features: Collection[str] | None = None) -> list[tuple[str, EntityKind, str]]:
+        """(feature, entity kind, PromQL for every node) per query `extract` runs, in a stable order.
+
+        `features` limits them to those features. Batched queries use `nodes_matcher` instead.
+        """
         out: list[tuple[str, EntityKind, str]] = []
         for feature in self.catalogue.features:
+            if features is not None and feature.name not in features:
+                continue
             for kind in sorted(feature.queries):
                 out.append((feature.name, kind, build_query(feature, kind, window_seconds=self.step)))
         return out
 
-    def extract(self, start: float, end: float) -> FeatureFrame:
+    def extract(
+        self,
+        start: float,
+        end: float,
+        *,
+        step: int | None = None,
+        features: Collection[str] | None = None,
+        stop: StopFlag | None = None,
+    ) -> FeatureFrame:
         """Features for [start, end] (POSIX seconds, aligned down to the step).
 
-        A failing query leaves its feature out (recorded in `errors`). When every query fails
-        because the store is unreachable or timing out, the last error is raised.
+        `step` is the query step: `windowSeconds` by default, a coarser fit step for refits (the
+        rate window stays the one `windowSeconds` gives). `features` limits the frame to those
+        features. `stop` is checked before every query and raises `Interrupted`.
+
+        A failing query (any of its batches) leaves its feature out (recorded in `errors`). When
+        every query fails because the store is unreachable or timing out, the last error is raised.
         """
-        start, end = align_down(start, self.step), align_down(end, self.step)
+        step = int(step or self.step)
+        if step < 1:
+            raise ValueError("step must be at least 1")
+        start, end = align_down(start, step), align_down(end, step)
         if end < start:
             raise ValueError("end is before start")
         self.errors = {}
-        frames: list[FeatureFrame] = []
+        blocks: list[Block] = []
         store_failures = attempts = 0
         last_error: PromqlError | None = None
         if self.client is not None:
-            for name, kind, expr in self.queries():
+            for name, kind, _ in self.queries(features):
                 attempts += 1
                 try:
-                    rows = self._query(name, kind, expr, start, end)
+                    blocks.extend(self._query(name, kind, start, end, step, stop))
                 except PromqlError as exc:
                     self.errors[f"{name}/{kind}"] = exc.kind
                     log.warning("feature %s/%s: query failed (%s)", name, kind, exc.kind)
@@ -308,34 +368,69 @@ class FeatureExtractor:
                         store_failures += 1
                         last_error = exc
                     continue
-                frames.append(from_rows(rows))
         if attempts and store_failures == attempts and last_error is not None:
             raise last_error
-        frames.append(self._provided(start, end))
-        return concat(frames) if frames else empty_frame()
+        blocks.extend(self._provided(start, end, step, features))
+        return from_blocks(blocks)
 
-    def _query(self, name: str, kind: EntityKind, expr: str, start: float, end: float) -> list[Row]:
+    def _batches(self, kind: EntityKind, points: int) -> list[tuple[str | None, int]]:
+        """(node matcher or None for every node, expected series) per request group of one query.
+
+        One group for every node while the answer fits the body budget (or core knows no nodes),
+        else sorted batches of the nodes core knows.
+        """
+        if kind == "cluster":
+            return [(None, 1)]
+        names = sorted(set(self._nodes())) if self._nodes is not None else []
+        per_series = BYTES_PER_SERIES + BYTES_PER_POINT * min(points, self.max_points)
+        if len(names) * per_series <= self.body_budget:
+            return [(None, max(1, len(names)))]
+        size = max(1, min(MAX_NODES_PER_BATCH, self.body_budget // per_series))
+        return [
+            (nodes_matcher(names[i : i + size]), len(names[i : i + size])) for i in range(0, len(names), size)
+        ]
+
+    def _query(
+        self, name: str, kind: EntityKind, start: float, end: float, step: int, stop: StopFlag | None
+    ) -> list[Block]:
+        """Every series of one (feature, kind) as blocks; any failing request fails it whole."""
         assert self.client is not None  # noqa: S101 - checked by the caller
-        rows: list[Row] = []
-        for chunk_start, chunk_end in chunks(start, end, self.step, self.max_points):
-            found = self.client.query_range(expr, chunk_start, chunk_end, self.step)
-            for element in sorted(found, key=lambda s: sorted(s.labels.items())):
-                if kind == "cluster":
-                    entity = CLUSTER_ENTITY
-                else:
-                    entity = element.labels.get("node", "")
-                    if not entity:
-                        continue
-                rows.extend((ts, kind, entity, name, value) for ts, value in element.points)
-        return rows
+        feature = self.catalogue.get(name)
+        points = int((end - start) // step) + 1
+        blocks: list[Block] = []
+        for matcher, series_count in self._batches(kind, points):
+            expr = build_query(feature, kind, window_seconds=self.step, matcher=matcher)
+            room = (self.body_budget - BYTES_PER_SERIES * series_count) // (BYTES_PER_POINT * series_count)
+            chunk_points = max(1, min(self.max_points, room))
+            for chunk_start, chunk_end in chunks(start, end, step, chunk_points):
+                if stop is not None and stop():
+                    raise Interrupted(f"extraction of {name}/{kind} stopped")
+                found = self.client.query_range(expr, chunk_start, chunk_end, step)
+                for element in sorted(found, key=lambda s: sorted(s.labels.items())):
+                    blocks.extend(self._block(element, kind, name))
+        return blocks
 
-    def _provided(self, start: float, end: float) -> FeatureFrame:
-        """Provider samples in [start, end]; a new sample is taken when `end` is the present window."""
+    @staticmethod
+    def _block(element: Series, kind: EntityKind, name: str) -> list[Block]:
+        if kind == "cluster":
+            entity = CLUSTER_ENTITY
+        else:
+            entity = element.labels.get("node", "")
+            if not entity:
+                return []
+        count = len(element.points)
+        ts = np.fromiter((p[0] for p in element.points), dtype=np.float64, count=count)
+        values = np.fromiter((p[1] for p in element.points), dtype=np.float64, count=count)
+        return [Block(kind, entity, name, ts, values)]
+
+    def _provided(self, start: float, end: float, step: int, features: Collection[str] | None) -> list[Block]:
+        """Provider samples in [start, end]. A new sample is taken when the extraction is at the
+        window step and `end` is the present window (a coarse refit extraction never samples)."""
         now = self._clock()
-        fresh = abs(now - end) <= 2 * self.step
-        rows: list[Row] = []
+        fresh = step == self.step and abs(now - end) <= 2 * self.step
+        blocks: list[Block] = []
         for feature in self.catalogue.features:
-            if feature.provider is None:
+            if feature.provider is None or (features is not None and feature.name not in features):
                 continue
             provider = self.providers.get(feature.provider)
             if provider is None:
@@ -345,9 +440,21 @@ class FeatureExtractor:
                 kept[end] = dict(provider(now))
             for ts in [t for t in kept if t < now - self.retention]:
                 del kept[ts]
+            per_node: dict[str, tuple[list[float], list[float]]] = {}
             for ts in sorted(kept):
                 if start <= ts <= end:
-                    rows.extend(
-                        (ts, "node", node, feature.name, value) for node, value in sorted(kept[ts].items())
+                    for node, value in kept[ts].items():
+                        times, values = per_node.setdefault(node, ([], []))
+                        times.append(ts)
+                        values.append(value)
+            for node, (times, values) in sorted(per_node.items()):
+                blocks.append(
+                    Block(
+                        "node",
+                        node,
+                        feature.name,
+                        np.asarray(times, np.float64),
+                        np.asarray(values, np.float64),
                     )
-        return from_rows(rows)
+                )
+        return blocks

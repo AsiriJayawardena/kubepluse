@@ -42,7 +42,7 @@ describe('side nav on large screens', () => {
     const monitor = within(sideNav).getByRole('list', { name: 'Monitor' });
     expect(within(monitor).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/', '/nodes', '/detections', '/timeline']);
     // A page that isn't built keeps its entry; its name stays the label, "Soon" is the description.
-    expect(within(sideNav).getByRole('link', { name: 'Rollouts' })).toHaveAccessibleDescription('Not built yet');
+    expect(within(sideNav).getByRole('link', { name: 'Incidents' })).toHaveAccessibleDescription('Not built yet');
     expect(within(sideNav).getByRole('link', { name: 'Nodes' })).not.toHaveAccessibleDescription();
   });
 

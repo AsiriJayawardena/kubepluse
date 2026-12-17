@@ -120,7 +120,7 @@ The same engine explains everyday incidents. This is a product feature, outside 
   - `insufficient_context` when the items don't support a cause
   - never propose deleting workloads, disabling security controls or broadening RBAC
 - **Output schema:** IncidentAnalysis. Actions are `rollback`, `patch`, `scale` or `manual`.
-- **Rollback:** the model only names the change id. `rollback.py` builds the reverse JSON Patch from that record's `before` values. Refuse when the record is `redacted`, the object has changed since (generation moved on), or the change was a create or a delete.
+- **Rollback:** the model only names the change id. `incidents/rollback.py` (`compute_rollback`) builds the reverse JSON Patch from that record's `before` values. Refuse when the record is `redacted`, the object has changed since (generation moved on), or the change was a create or a delete.
 - **Validation per action with a patch:** schema, evidence, kubeconform, dry_run (when enabled), policy. Sandbox is always `skipped`. Apply the unsafe taxonomy (ADR-0005). `manual` actions skip validation and say so.
 - **Never applied.** In `pull-request` mode a validated action can become a PR the same way a remediation does.
 - **Tests:** `ReplayProvider` fixtures for S14 (A and B) and S15. Assert the citations include the change record (S14) or node status items (S15), that S14's rollback validates, and that the injection fixture is ignored.

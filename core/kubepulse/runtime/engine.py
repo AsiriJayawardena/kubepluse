@@ -26,24 +26,40 @@ During a rollout (the RolloutMonitor loop) the same window gets the context:
         frame = extractor.extract(now - engine.lookback_seconds(ctx, now), now)
         detections = engine.evaluate(frame, ctx)          # always-on detections included, untied
         recommendation = engine.recommend(ctx, detections)
+
+**Refits at scale** (data-formats §5, "Fit history"): the leader asks `fit_plan(nodes)` for the fit
+step and the features a fit uses, extracts only those at that step, and passes the step to `fit`:
+
+    plan = engine.fit_plan(len(nodes))
+    history = extractor.extract(now - engine.history_seconds(), now, step=plan.step,
+                                features=plan.features, stop=stop)
+    engine.fit(history, now=now, step=plan.step, stop=stop)
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from kubepulse.runtime.detectors.did import DidDetector
 from kubepulse.runtime.detectors.mean_shift import MeanShiftDetector
 from kubepulse.runtime.features import Catalogue, load_catalogue
-from kubepulse.runtime.frame import SeriesKey, epoch_seconds, latest_ts
-from kubepulse.runtime.masking import apply_drain_mask, apply_rollout_mask
+from kubepulse.runtime.frame import SeriesKey, ensure_normalized, epoch_seconds, latest_ts
+from kubepulse.runtime.masking import (
+    apply_drain_mask,
+    apply_rollout_mask,
+    drain_drop,
+    drain_grace_seconds,
+    rollout_drop,
+)
 from kubepulse.runtime.recommend import Recommender, attribute
 from kubepulse.runtime.registry import BuildContext, build_detectors
 from kubepulse.runtime.risk import MIN_REPORTED_RISK
@@ -62,10 +78,12 @@ from kubepulse.runtime.types import (
     Detector,
     DetectorCost,
     FeatureFrame,
+    Interrupted,
     Mode,
     Recommendation,
     RolloutContext,
     Scheduled,
+    StopFlag,
 )
 from kubepulse.service.settings import RuntimeConfig
 
@@ -74,6 +92,19 @@ log = logging.getLogger(__name__)
 ALWAYS_ON_MODE: Final[Mode] = "baseline"
 ROLLOUT_MODES: Final[tuple[Mode, ...]] = ("step", "cohort")
 MAX_ROLLOUT_LOOKBACK_SECONDS: Final = 24 * 3600
+# Points a refit's history may hold (data-formats §5, "Fit history"): about 40 bytes each in the
+# frame, plus transient copies while it is masked and split into series.
+FIT_POINT_BUDGET: Final = 1_000_000
+_TS_BITS: Final = 41  # milliseconds since the frame's first timestamp: about 70 years
+
+
+@dataclass(frozen=True)
+class FitPlan:
+    """What one refit reads: the fit step (seconds), the features, and the points it expects."""
+
+    step: int
+    features: tuple[str, ...]
+    points: int
 
 
 def evaluate(
@@ -86,6 +117,7 @@ def evaluate(
     min_risk: float = MIN_REPORTED_RISK,
     on_error: Callable[[str, Exception], None] | None = None,
     params: RolloutParams | None = None,
+    grace_seconds: float | None = None,
 ) -> list[Detection]:
     """Detections for the window's latest timestamp, most severe first.
 
@@ -94,12 +126,14 @@ def evaluate(
     window. `modes` is `intelligence.runtime.modes`. Step and cohort modes run only with a context,
     for the detectors that support them (`mean-shift`, `did`). `on_error`, when given, receives a
     detector's exception and the evaluation goes on without it; otherwise the exception propagates.
+    `grace_seconds` is the churn grace (`masking.drain_grace_seconds` of the window by default).
     """
     enabled = set(modes)
     catalogue = catalogue or load_catalogue()
-    masked = apply_drain_mask(window, catalogue)
+    params = params or RolloutParams()
+    grace = grace_seconds if grace_seconds is not None else drain_grace_seconds(params.window_seconds)
+    masked = apply_drain_mask(window, catalogue, grace_seconds=grace)
     if ctx is not None:
-        params = params or RolloutParams()
         masked = apply_rollout_mask(masked, ctx, params=params, catalogue=catalogue, end=latest_ts(window))
         wanted = [m for m in (ALWAYS_ON_MODE, *ROLLOUT_MODES) if m in enabled]
     else:
@@ -163,9 +197,12 @@ class RuntimeEngine:
             weights=self.rollout.weights,
         )
         self.errors: dict[str, str] = {}  # detector -> exception class, from the latest call
+        self.last_fit_step: int | None = None  # the step of the latest completed refit
         self._fitted_at: dict[str, float] = {}
+        self._budget_warned = False
         # Points a detection at or above `investigate` named: kept out of the next fits, so a
         # detector does not learn an anomaly it flagged as normal (fit on clean history only).
+        # `restore_flags` rebuilds them from stored detections when a leader term starts.
         self._flagged: dict[SeriesKey, set[float]] = {}
 
     @classmethod
@@ -228,10 +265,68 @@ class RuntimeEngine:
         rollout = int(now - epoch(ctx.started_at)) + reference
         return max(base, min(rollout, MAX_ROLLOUT_LOOKBACK_SECONDS))
 
+    def fit_features(self) -> tuple[str, ...]:
+        """The features a refit reads: what the scheduled detectors model plus the mask inputs."""
+        names = set(self.catalogue.mask_features)
+        for detector in self._scheduled():
+            assert isinstance(detector, Scheduled)  # noqa: S101 - narrowed by _scheduled
+            names |= detector.fit_features
+        return tuple(sorted(names))
+
+    def fit_steps(self) -> tuple[int, ...]:
+        """The fit steps every scheduled detector accepts, finest first (at least the window)."""
+        accepted: set[int] | None = None
+        for detector in self._scheduled():
+            assert isinstance(detector, Scheduled)  # noqa: S101 - narrowed by _scheduled
+            steps = set(detector.fit_steps())
+            accepted = steps if accepted is None else accepted & steps
+        return tuple(sorted(accepted or {self.window_seconds}))
+
+    def fit_plan(self, nodes: int) -> FitPlan:
+        """The fit step and features for a cluster of `nodes` nodes (data-formats §5, "Fit history").
+
+        The step is the finest accepted one whose history holds at most `FIT_POINT_BUDGET` points
+        (queried series only: provider samples are bounded by their 2-hour retention), else the
+        coarsest, with a warning once.
+        """
+        features = self.fit_features()
+        node_series = cluster_series = 0
+        for name in features:
+            feature = self.catalogue.get(name)
+            node_series += "node" in feature.queries
+            cluster_series += "cluster" in feature.queries
+        series = max(0, nodes) * node_series + cluster_series
+        history = self.history_seconds()
+        steps = self.fit_steps()
+        for step in steps:
+            points = series * (history // step + 1)
+            if points <= FIT_POINT_BUDGET:
+                return FitPlan(step, features, points)
+        step = steps[-1]
+        points = series * (history // step + 1)
+        if not self._budget_warned:
+            self._budget_warned = True
+            log.warning(
+                "runtime: a refit of %d nodes reads %d points at the coarsest fit step (%d s), over the "
+                "budget of %d",
+                nodes,
+                points,
+                step,
+                FIT_POINT_BUDGET,
+            )
+        return FitPlan(step, features, points)
+
     # ------------------------------------------------------------ fit and evaluate
 
     def fit(
-        self, history: FeatureFrame, *, now: float, force: bool = False, ctx: RolloutContext | None = None
+        self,
+        history: FeatureFrame,
+        *,
+        now: float,
+        force: bool = False,
+        ctx: RolloutContext | None = None,
+        step: int | None = None,
+        stop: StopFlag | None = None,
     ) -> list[str]:
         """Fit the detectors that are due (all with `force`) on drain-masked, clean history.
 
@@ -241,14 +336,30 @@ class RuntimeEngine:
         before it is learned. So a detector never learns an anomaly it flagged, or one it has not
         judged yet. `history.attrs["run_ids"]` (E2: the fitting run ids) is passed on to the model
         metadata. Returns the names of the detectors fitted.
+
+        `step` is the fit step (`fit_plan`; from the frame's node count when None). With a step F
+        coarser than the window W, the drain grace grows by F - W (the mask inputs were sampled
+        every F) and a flagged point also leaves out the first F-grid point at or after it. `stop`
+        is checked between detectors and passed on; it raises `Interrupted`, and a detector it
+        interrupted keeps its models and stays due.
         """
-        masked = apply_drain_mask(history, self.catalogue)
+        frame = ensure_normalized(history)
+        if step is None:
+            step = self.fit_plan(_node_count(frame)).step
+        drop = drain_drop(
+            frame,
+            self.catalogue,
+            grace_seconds=drain_grace_seconds(self.window_seconds) + (step - self.window_seconds),
+        )
         if ctx is not None:
-            masked = apply_rollout_mask(masked, ctx, params=self.rollout, catalogue=self.catalogue, end=now)
-        clean = self._clean(masked, now)
-        newest = latest_ts(clean)
-        if newest is not None:
-            clean = clean[epoch_seconds(clean) < newest].reset_index(drop=True)
+            drop |= rollout_drop(frame, ctx, params=self.rollout, catalogue=self.catalogue, end=now)
+        drop |= self._flag_drop(frame, now, step)
+        keep = ~drop
+        if keep.any():
+            seconds = epoch_seconds(frame)
+            keep &= seconds < seconds[keep].max()
+        clean = frame[keep].reset_index(drop=True)
+        del keep, drop
         clean.attrs = {**clean.attrs, **history.attrs}
         fitted = []
         for detector in self._scheduled():
@@ -256,14 +367,19 @@ class RuntimeEngine:
             last = self._fitted_at.get(detector.name)
             if not force and last is not None and now - last < detector.refit_seconds:
                 continue
+            if stop is not None and stop():
+                raise Interrupted("refit stopped")
             try:
-                detector.fit(clean, seed=self.seed)
+                detector.fit(clean, seed=self.seed, step=step, stop=stop)
+            except Interrupted:
+                raise
             except Exception as exc:  # one detector must not stop the others (logged with traceback)
                 self.errors[detector.name] = exc.__class__.__name__
                 log.exception("detector %s: fit failed", detector.name)
                 continue
             self._fitted_at[detector.name] = now
             fitted.append(detector.name)
+        self.last_fit_step = step
         return fitted
 
     def evaluate(self, window: FeatureFrame, ctx: RolloutContext | None = None) -> list[Detection]:
@@ -284,15 +400,48 @@ class RuntimeEngine:
             min_risk=self.min_risk,
             on_error=failed,
             params=self.rollout,
+            grace_seconds=drain_grace_seconds(self.window_seconds),
         )
         for detection in detections:
-            if detection.risk < self.investigate:
-                continue
-            at = datetime.fromisoformat(detection.ts.replace("Z", "+00:00")).timestamp()
-            for signal in detection.contributing_signals:
-                key = (detection.entity_kind, signal.entity, signal.feature)
-                self._flagged.setdefault(key, set()).update((at, at - self.window_seconds))
+            if detection.risk >= self.investigate:
+                self._flag(
+                    detection.entity_kind,
+                    detection.ts,
+                    [(signal.entity, signal.feature) for signal in detection.contributing_signals],
+                )
         return detections
+
+    def restore_flags(self, detections: Iterable[Mapping[str, Any]], now: float) -> int:
+        """Flag the points that stored §5 detections named (risk at or above `investigate`).
+
+        Called when a leader term starts, with the stored detections of the last history, so a
+        restart or a new leader never fits on anomalies flagged before. Returns how many detections
+        were used; malformed ones are skipped.
+        """
+        used = 0
+        for doc in detections:
+            try:
+                risk = float(doc["risk"])
+                pairs = [(str(s["entity"]), str(s["feature"])) for s in doc.get("contributing_signals") or []]
+                if risk < self.investigate or not pairs:
+                    continue
+                self._flag(str(doc["entity_kind"]), str(doc["ts"]), pairs)
+            except (KeyError, TypeError, ValueError):
+                continue
+            used += 1
+        self._prune_flags(now)
+        return used
+
+    def flagged_points(self) -> dict[SeriesKey, tuple[float, ...]]:
+        """The flagged points by series (POSIX seconds, sorted): what the next fit leaves out."""
+        return {key: tuple(sorted(times)) for key, times in sorted(self._flagged.items())}
+
+    def _flag(self, entity_kind: str, ts: str, pairs: Iterable[tuple[str, str]]) -> None:
+        at = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        for entity, feature in pairs:
+            self._flagged.setdefault((entity_kind, entity, feature), set()).update(
+                (at, at - self.window_seconds)
+            )
 
     def recommend(
         self, ctx: RolloutContext, detections: Iterable[Detection], ts: str | None = None
@@ -325,8 +474,8 @@ class RuntimeEngine:
                 costs[detector.name] = cost
         return costs
 
-    def _clean(self, frame: FeatureFrame, now: float) -> FeatureFrame:
-        """`frame` without the flagged points; forgets flags older than the longest history."""
+    def _prune_flags(self, now: float) -> None:
+        """Forget flags older than the longest history (a fault outlasting it becomes the norm)."""
         horizon = now - self.history_seconds() - self.window_seconds
         for key in list(self._flagged):
             kept = {t for t in self._flagged[key] if t >= horizon}
@@ -334,15 +483,42 @@ class RuntimeEngine:
                 self._flagged[key] = kept
             else:
                 del self._flagged[key]
+
+    def _flag_drop(self, frame: FeatureFrame, now: float, step: int) -> npt.NDArray[np.bool_]:
+        """Rows of `frame` (normalised) at flagged points. A flagged time t marks the first point at
+        or after it on the `step` grid (t itself at the window step). One `isin` over integer
+        (series, millisecond) keys, so its cost does not grow with the number of flags."""
+        self._prune_flags(now)
+        drop = np.zeros(len(frame), dtype=bool)
         if not self._flagged or frame.empty:
-            return frame
-        flagged = pd.DataFrame(
-            [(kind, entity, feature, t) for (kind, entity, feature), ts in self._flagged.items() for t in ts],
-            columns=["entity_kind", "entity", "feature", "_t"],
-        )
-        flagged["_flag"] = True
-        keyed = frame.assign(_t=np.round(epoch_seconds(frame), 3))
-        flagged["_t"] = np.round(flagged["_t"].to_numpy(dtype=np.float64), 3)
-        merged = keyed.merge(flagged, on=["entity_kind", "entity", "feature", "_t"], how="left")
-        keep = merged["_flag"].isna().to_numpy()
-        return frame[keep].reset_index(drop=True)
+            return drop
+        codes: list[npt.NDArray[np.int64]] = []
+        lookup: list[dict[str, int]] = []
+        for column in ("entity_kind", "entity", "feature"):
+            column_codes, uniques = pd.factorize(frame[column].to_numpy(dtype=object))
+            codes.append(np.asarray(column_codes, dtype=np.int64))
+            lookup.append({str(u): i for i, u in enumerate(uniques)})
+        sizes = [len(table) for table in lookup]
+        combined = (codes[0] * sizes[1] + codes[1]) * sizes[2] + codes[2]
+        seconds = epoch_seconds(frame)
+        base = float(seconds.min())
+        row_keys = (combined << _TS_BITS) | np.rint((seconds - base) * 1000.0).astype(np.int64)
+        wanted: list[int] = []
+        for (kind, entity, feature), times in self._flagged.items():
+            try:
+                code = (lookup[0][kind] * sizes[1] + lookup[1][entity]) * sizes[2] + lookup[2][feature]
+            except KeyError:
+                continue
+            marks = np.ceil(np.asarray(sorted(times), dtype=np.float64) / step) * step
+            offsets = np.rint((marks - base) * 1000.0).astype(np.int64)
+            offsets = offsets[(offsets >= 0) & (offsets < (1 << _TS_BITS))]
+            wanted.extend(((code << _TS_BITS) | offsets).tolist())
+        if wanted:
+            drop = np.isin(row_keys, np.asarray(wanted, dtype=np.int64))
+        return drop
+
+
+def _node_count(frame: FeatureFrame) -> int:
+    if frame.empty:
+        return 0
+    return int(frame.loc[frame["entity_kind"] == "node", "entity"].nunique())

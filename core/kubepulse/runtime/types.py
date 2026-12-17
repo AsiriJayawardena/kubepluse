@@ -7,7 +7,7 @@ scoring the same window twice gives the same detections.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -195,12 +195,39 @@ class Detector(Protocol):
     def cost(self) -> DetectorCost: ...
 
 
+class Interrupted(Exception):  # a control-flow signal, not an error
+    """A refit or an extraction was stopped by its stop flag (shutdown or leadership loss).
+
+    Nothing was replaced: the previous models stay and the refit is still due.
+    """
+
+
+StopFlag = Callable[[], bool]  # True once the work should stop; checked between queries and series
+
+
 @runtime_checkable
 class Scheduled(Protocol):
-    """A detector with a model the leader refits on a schedule (holt-winters; not rules)."""
+    """A detector with a model the leader refits on a schedule (holt-winters; not rules).
+
+    Its `fit` also takes `step` (the fit step in seconds, a multiple of the window; data-formats §5
+    "Fit history") and `stop` (a StopFlag checked between series; raises `Interrupted`).
+    """
 
     @property
     def refit_seconds(self) -> int: ...
 
     @property
     def history_seconds(self) -> int: ...
+
+    @property
+    def fit_features(self) -> frozenset[str]:
+        """The features `fit` models; the refit extracts only these plus the mask inputs."""
+        ...
+
+    def fit_steps(self) -> tuple[int, ...]:
+        """The fit steps the detector accepts, finest (the window) first."""
+        ...
+
+    def fit(
+        self, history: FeatureFrame, *, seed: int, step: int | None = None, stop: StopFlag | None = None
+    ) -> None: ...

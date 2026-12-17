@@ -1,0 +1,39 @@
+// Toast stack and banner layout (docs/specs/ui-design.md, "Toasts", "Banner"). Layout only: the
+// borderless rules (no stripe, no outline, backgrounds) are in src/theme/overrides.scss.
+@use '@carbon/styles/scss/spacing' as *;
+
+// Top right, below the 48px UI shell header. Above the header and side nav (Carbon z-index 8000),
+// below modals (9000), so the sign-in dialog still covers it.
+.kp-toasts {
+  position: fixed;
+  z-index: 8500;
+  inset-block-start: calc(3rem + #{$spacing-05});
+  inset-inline-end: $spacing-05;
+  max-inline-size: calc(100vw - 2 * #{$spacing-05});
+}
+
+.kp-toasts__list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// Carbon `.cds--toast-notification` and `.cds--actionable-notification` (its toast form, for a toast
+// with an action): fixed widths and their own outer margins. The list's gap spaces the stack, and a
+// toast never gets wider than the viewport.
+.kp-toasts .cds--toast-notification,
+.kp-toasts .cds--actionable-notification {
+  max-inline-size: 100%;
+  margin: 0;
+}
+
+// Carbon `.cds--inline-notification` and `.cds--actionable-notification` (inline, for a banner with an
+// action) cap their width per breakpoint; a banner spans the content.
+.cds--inline-notification.kp-banner,
+.cds--actionable-notification.kp-banner {
+  max-inline-size: none;
+  margin-block-end: $spacing-05;
+}

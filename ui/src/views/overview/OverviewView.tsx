@@ -6,6 +6,7 @@ import { Link as RouterLink } from 'react-router';
 
 import { useOverview } from '../../api/hooks';
 import { useDetectionFeed } from '../../api/hooks/detections';
+import { useActiveRollout } from '../../api/hooks/rollouts';
 import { useSeriesFeatures } from '../../api/hooks/series';
 import type { Overview, SeverityCounts } from '../../api/types';
 import { ClusterSeriesChart } from '../../components/charts/SeriesCharts';
@@ -19,9 +20,11 @@ import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { SEVERITIES } from '../../components/status/severity';
 import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
-import { assessmentHref } from '../../lib/links';
+import { assessmentHref, rolloutHref } from '../../lib/links';
 import { useNow } from '../../lib/useNow';
 import { assessmentState } from '../readiness/assessmentState';
+import { RecommendationLabel } from '../rollouts/RolloutLabels';
+import { versionsText } from '../rollouts/rolloutModel';
 import { metricsStoreView } from './overviewModel';
 
 interface OverviewTileProps {
@@ -182,11 +185,36 @@ function HealthTiles({ data }: { data: Overview }) {
         </OverviewTile>
       </Cell>
       <Cell>
-        <OverviewTile label="Active rollouts" value={rollouts.active}>
-          {rollouts.active === 0 ? 'No upgrade rollout is being watched.' : 'Rollout monitors are watching an upgrade.'}
-        </OverviewTile>
+        <RolloutsTile active={rollouts.active} />
       </Cell>
     </TileGrid>
+  );
+}
+
+/**
+ * Rollouts: the count, and for the watched rollout its versions and recommendation, with a link
+ * to its monitor ("Not evaluated" before its first scored window).
+ */
+function RolloutsTile({ active }: { active: number }) {
+  const query = useActiveRollout(active > 0);
+  const rollout = active > 0 ? (query.data ?? null) : null;
+  return (
+    <OverviewTile
+      label="Active rollouts"
+      value={active}
+      link={rollout ? { to: rolloutHref(rollout.id), label: 'Open rollout monitor' } : { to: '/rollouts', label: 'View rollouts' }}
+    >
+      {active === 0 ? (
+        'No upgrade rollout is being watched.'
+      ) : rollout ? (
+        <span className="kp-cell-stack">
+          <span>{`Rollout ${versionsText(rollout)}`}</span>
+          <RecommendationLabel recommendation={rollout.recommendation} />
+        </span>
+      ) : (
+        'A rollout monitor is watching an upgrade.'
+      )}
+    </OverviewTile>
   );
 }
 

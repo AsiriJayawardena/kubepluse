@@ -1,7 +1,5 @@
-import { Link } from '@carbon/react';
-import { ArrowRight } from '@carbon/icons-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link as RouterLink, useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 
 import { useNotificationState, useNotificationStore } from './notificationContext';
 import { autoDismisses, MAX_VISIBLE_TOASTS, TOAST_TIMEOUT_MS, type AppNotification } from './notificationStore';
@@ -16,6 +14,8 @@ function ToastItem({ toast, onDismiss }: { toast: AppNotification; onDismiss: (i
   const [focused, setFocused] = useState(false);
   const remaining = useRef(TOAST_TIMEOUT_MS);
   const paused = hovered || focused;
+  const navigate = useNavigate();
+  const link = toast.link;
 
   useEffect(() => {
     if (!autoDismisses(toast.kind) || paused) return undefined;
@@ -37,13 +37,23 @@ function ToastItem({ toast, onDismiss }: { toast: AppNotification; onDismiss: (i
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
       }}
     >
-      <Toast kind={toast.kind} title={toast.title} body={toast.body} onClose={() => onDismiss(toast.id)}>
-        {toast.link ? (
-          <Link as={RouterLink} to={toast.link.to} renderIcon={ArrowRight} className="kp-toast__link" onClick={() => onDismiss(toast.id)}>
-            {toast.link.label}
-          </Link>
-        ) : null}
-      </Toast>
+      <Toast
+        kind={toast.kind}
+        title={toast.title}
+        body={toast.body}
+        onClose={() => onDismiss(toast.id)}
+        action={
+          link
+            ? {
+                label: link.label,
+                onClick: () => {
+                  onDismiss(toast.id);
+                  void navigate(link.to);
+                },
+              }
+            : undefined
+        }
+      />
     </li>
   );
 }

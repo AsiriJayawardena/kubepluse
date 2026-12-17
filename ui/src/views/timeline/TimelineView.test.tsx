@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { never, problem } from '../../test/api';
-import { criticalFinding, imageChange, nodeLabelChange } from '../../test/fixtures';
+import { criticalFinding, imageChange, nodeLabelChange, ROLLOUT_ID } from '../../test/fixtures';
 import { renderRoute } from '../../test/render';
 
 function item(title: string | RegExp): HTMLElement {
@@ -17,7 +17,7 @@ describe('TimelineView', () => {
     await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
 
     const [call] = api.callsTo('GET', '/api/v1/timeline');
-    expect(call?.searchParams.get('types')).toBe('change,finding,remediation,detection');
+    expect(call?.searchParams.get('types')).toBe('change,finding,remediation,detection,step');
     expect(call?.searchParams.get('actor')).toBe('user,unknown');
     const from = Date.parse(call?.searchParams.get('from') ?? '');
     expect(Date.now() - from).toBeGreaterThan(23.9 * 3_600_000);
@@ -83,6 +83,7 @@ describe('TimelineView', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Findings' }));
     await user.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
     await user.click(screen.getByRole('checkbox', { name: 'Detections' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Rollout steps' }));
     await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('types')).toBe('change'));
 
     await user.selectOptions(screen.getByLabelText('Time window'), '1');
@@ -189,5 +190,45 @@ describe('TimelineView: detection items', () => {
     const cluster = screen.getByRole('link', { name: 'rules: cluster pending_pods (risk 0.45)' });
     expect(cluster).toHaveAttribute('href', '/detections');
     expect(within(cluster.closest('li')!).getByText('Low · 0.45')).toBeInTheDocument();
+  });
+
+  it('shows rollout steps linked to their rollout monitor and node', async () => {
+    renderRoute('/timeline', {
+      api: {
+        'GET /api/v1/timeline': {
+          body: {
+            items: [
+              {
+                ts: '2026-12-15T12:50:00Z',
+                type: 'step',
+                title: 'node_drain worker-2 (rollout 1.23 to 1.24)',
+                ref: 's_2b00000002',
+                object: '/Node//worker-2',
+                actor: null,
+                severity: null,
+                rollout_id: ROLLOUT_ID,
+              },
+            ],
+            next_cursor: null,
+          },
+        },
+      },
+    });
+    const link = await screen.findByRole('link', { name: 'node_drain worker-2 (rollout 1.23 to 1.24)' });
+    expect(link).toHaveAttribute('href', `/rollouts/${ROLLOUT_ID}#steps`);
+    const row = link.closest('li')!;
+    expect(within(row).getByText('Rollout step')).toBeInTheDocument();
+    expect(within(row).getByRole('link', { name: 'worker-2' })).toHaveAttribute('href', '/nodes/worker-2');
+    expect(screen.getByRole('checkbox', { name: 'Rollout steps' })).toBeChecked();
+  });
+
+  it('refetches when a rollout updates, so new steps appear', async () => {
+    const { api, stream } = renderRoute('/timeline');
+    await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
+    const before = api.callsTo('GET', '/api/v1/timeline').length;
+
+    stream.emit('rollout.updated', { id: ROLLOUT_ID, phase: 'Watching' });
+
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').length).toBeGreaterThan(before), { timeout: 3000 });
   });
 });
