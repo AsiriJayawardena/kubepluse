@@ -457,6 +457,9 @@ class TimelineItem(_Out):
     object: str | None = Field(default=None, description="Key of the object the item is about, if any.")
     actor: ChangeActor | None = Field(default=None, description="change items only.")
     severity: Severity | None = Field(default=None, description="finding items only.")
+    rollout_id: str | None = Field(
+        default=None, description="step items only: the rollout (GET /rollouts/{id}) the step belongs to."
+    )
 
 
 class Timeline(_Out):
@@ -539,6 +542,112 @@ class NodeDetail(Node):
 class NodeList(_Out):
     items: list[Node]
     next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------- rollouts (data-formats §5)
+
+RolloutPhase = Literal["Watching", "Completed", "Aborted"]
+RolloutKind = Literal["kubeadm", "managed-nodepool", "cluster-api", "manual"]
+StepKind = Literal["cp_upgrade", "node_cordon", "node_drain", "node_upgrade", "node_uncordon", "node_replace"]
+RecommendedAction = Literal["continue", "investigate", "pause"]
+
+
+class RolloutStep(_Out):
+    """data-formats §5 RolloutStep. `ts_end` is null while the step goes on."""
+
+    id: str
+    kind: StepKind
+    node: str
+    ts_start: str
+    ts_end: str | None = None
+
+
+class RecommendationHysteresis(_Out):
+    state: RecommendedAction = Field(description="The level this window's risk alone gives.")
+    since: str | None = Field(default=None, description="When the action last changed.")
+
+
+class RolloutRecommendation(_Out):
+    """data-formats §5 Recommendation (advisory: KubePulse never pauses anything)."""
+
+    rollout_id: str
+    ts: str | None = Field(default=None, description="The evaluated window's end.")
+    action: RecommendedAction = Field(description="After hysteresis.")
+    risk: float = Field(description="This window's weighted risk over tied detections.")
+    reasons: list[str] = Field(description="Detection ids (GET /detections/{id}).")
+    hysteresis: RecommendationHysteresis
+
+
+class CohortCounts(_Out):
+    upgraded: int
+    pending: int
+
+
+class CohortNodes(_Out):
+    upgraded: list[str]
+    pending: list[str]
+
+
+class RolloutContext(_Out):
+    """data-formats §5 RolloutContext: every stored step, oldest first."""
+
+    rollout_id: str
+    kind: RolloutKind
+    from_version: str
+    to_version: str
+    started_at: str
+    ended_at: str | None = None
+    steps: list[RolloutStep]
+    cohorts: CohortNodes
+
+
+class Rollout(_Out):
+    """A tracked rollout (api.md, "Rollouts")."""
+
+    id: str
+    name: str | None = Field(default=None, description="The RolloutMonitor; null when tracked without one.")
+    origin: Literal["auto", "user"]
+    phase: RolloutPhase
+    reason: str | None = Field(default=None, description="Aborted only: Superseded or MonitorDeleted.")
+    kind: RolloutKind
+    from_version: str
+    to_version: str = Field(description='"" until the target is known.')
+    started_at: str
+    ended_at: str | None = None
+    cohorts: CohortCounts
+    current_step: RolloutStep | None = Field(default=None, description="The latest step to start.")
+    recommendation: RolloutRecommendation | None = Field(
+        default=None, description="The latest evaluated window's; null until the first one."
+    )
+    updated_at: str
+
+
+class RolloutDetail(Rollout):
+    context: RolloutContext
+    history: list[RolloutRecommendation] = Field(
+        description="One per evaluated window, oldest first, at most the latest 1,440."
+    )
+
+
+class RolloutList(_Out):
+    items: list[Rollout]
+    next_cursor: str | None = None
+
+
+class CohortPoints(_Out):
+    cohort: Literal["upgraded", "pending"]
+    nodes: list[str]
+    points: list[tuple[str, float]] = Field(description="[ts, median over the cohort's nodes with a sample].")
+
+
+class CohortSeries(_Out):
+    feature: str
+    unit: str
+    from_: str = Field(alias="from")
+    to: str
+    step: int
+    series: list[CohortPoints]
+    steps: list[RolloutStep]
 
 
 # ---------------------------------------------------------------- audit

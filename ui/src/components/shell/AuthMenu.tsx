@@ -6,7 +6,7 @@ import { openSignIn, signOut, useAuth } from '../../api/auth';
 
 /**
  * Header action: "Sign in" opens the token dialog; once signed in it becomes "Sign out", which
- * clears the token from memory and sessionStorage.
+ * clears the token from memory and localStorage (and, through the `storage` event, from other tabs).
  */
 export function AuthMenu() {
   const { signedIn } = useAuth();

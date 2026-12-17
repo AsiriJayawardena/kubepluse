@@ -75,3 +75,43 @@ export function applyInvalidations(queryClient: QueryClient, event: StreamEvent)
     void queryClient.invalidateQueries({ queryKey });
   }
 }
+
+/** How long a burst of events is coalesced before each affected query key is refetched once. */
+export const INVALIDATION_DELAY_MS = 1000;
+
+export interface InvalidationBatcher {
+  /** Queue the event's keys; each key not already waiting starts its own timer. */
+  push(event: StreamEvent): void;
+  /** Drop pending invalidations (the stream stopped or the provider unmounted). */
+  cancel(): void;
+}
+
+/**
+ * Coalesces invalidations per query key. The first event naming a key starts a trailing timer for
+ * that key; further events naming it while the timer runs add nothing, so a burst (a detection
+ * window flagging N nodes) causes one refetch per key, at most once per `delayMs`, and a steady
+ * stream cannot postpone a refetch forever. Keys are independent. Which keys an event names is
+ * still `invalidationsFor`, so series queries are never invalidated.
+ */
+export function createInvalidationBatcher(queryClient: QueryClient, delayMs = INVALIDATION_DELAY_MS): InvalidationBatcher {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  return {
+    push(event) {
+      for (const queryKey of invalidationsFor(event)) {
+        const id = JSON.stringify(queryKey);
+        if (timers.has(id)) continue;
+        timers.set(
+          id,
+          setTimeout(() => {
+            timers.delete(id);
+            void queryClient.invalidateQueries({ queryKey });
+          }, delayMs),
+        );
+      }
+    },
+    cancel() {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    },
+  };
+}

@@ -4,10 +4,11 @@
 `CoreService`. With `manage_lifecycle=True` (the default; `kubepulse serve`), the app's lifespan
 starts and stops the service, so uvicorn's SIGTERM handling gives a graceful shutdown.
 
-Endpoints of later phases (rollouts, pull requests, settings PUT, workloads, incidents) are not
+Endpoints of later phases (pull requests, settings PUT, workloads, incidents) are not
 registered at all, so they are absent from the OpenAPI document. The change journal (`/changes`),
 the timeline (`/timeline`, with the types that have a store), remediation jobs
-(`/findings/{id}/remediations`, `/remediations/{id}`) and the audit log (`/audit`) are registered.
+(`/findings/{id}/remediations`, `/remediations/{id}`), the audit log (`/audit`) and rollouts
+(`/rollouts`) are registered.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from kubepulse.api.routes import (
     nodes,
     overview,
     remediations,
+    rollouts,
     series,
     snapshots,
     stream,
@@ -97,6 +99,7 @@ def create_app(
         series,
         changes,
         detections,
+        rollouts,
         timeline,
         remediations,
         audit,

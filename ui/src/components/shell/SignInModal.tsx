@@ -6,8 +6,9 @@ import { closeSignIn, signIn, useAuth } from '../../api/auth';
 import { Notice } from '../feedback';
 
 /**
- * Asks for the dashboard token (auth mode `token`). The token goes to memory and, as a
- * convenience, sessionStorage (api/auth.ts); it is never echoed, logged or stored in localStorage.
+ * Asks for the dashboard token (auth mode `token`). The token goes to memory and, unless "Keep me
+ * signed in on this browser" is unticked, localStorage (api/auth.ts; docs/specs/ui-design.md,
+ * "Sign-in"); it is never echoed or logged.
  * Opens from the header or when core answers 401, and refetches everything after a sign-in.
  */
 export function SignInModal() {

@@ -88,7 +88,7 @@ intelligence:
   runtime:
     enabled: true
     autoDetect: true              # create RolloutMonitor when versions diverge
-    modes: [step, cohort, baseline]   # always-on evaluation uses baseline; step and cohort run with a rollout context (RolloutMonitor loop: not wired yet)
+    modes: [step, cohort, baseline]   # always-on evaluation uses baseline; step and cohort run with a rollout context (while the leader watches a RolloutMonitor)
     windowSeconds: 60
     detectors:                    # known names below; any other name, or an unknown param, stops start-up
       - {name: rules}             # static thresholds (detector-plugin skill); takes no params
@@ -114,7 +114,7 @@ intelligence:
       permutations: 1000          # cohort mode's permutation p-value: every label arrangement up to this many, else this many seeded random ones (10 to 100000)
       alpha: 0.05                 # a permutation p-value gates only when the cluster has enough nodes to reach it (0 < alpha < 1)
       weights: {step: 1.0, cohort: 1.0, baseline: 0.75}   # how much each mode's tied detections count toward the rollout's risk (each 0 to 1)
-    detectionRetentionDays: 14    # stored detections older than this are deleted by the daily retention job (integer >= 1)
+    detectionRetentionDays: 14    # stored detections older than this are deleted by the daily retention job (integer >= 1); also finished rollouts (with their steps) and recommendation rows
 
 remediation:
   mode: advise                    # none | advise | pull-request
@@ -226,6 +226,8 @@ Process options that are not part of the configuration file. The chart sets them
 **Step and cohort modes** are not configured under `detectors`. Each enabled mode always runs its reference method, `mean-shift` for `step` and `did` for `cohort` (data-formats §5, "Rollout evaluation"), with the parameters under `intelligence.runtime.rollout`, and only when a rollout context is evaluated. Listing either name under `detectors` is an unknown detector and stops start-up. Remove a mode from `modes` to turn its method off.
 
 **The evaluation loop** (`service/detections.py`): the leader runs it every `windowSeconds` when `intelligence.runtime.enabled` is true, `baseline` is in `modes` and `collection.prometheusUrl` is set. Extraction, fits and scoring run on one dedicated worker thread, so a fit of several seconds never stalls the API. Core builds the detectors at start-up and refuses to start on a `DetectorConfigError`, with its message. Detections are stored (`detectionRetentionDays`, pruned daily) and published as SSE `detection.created` (api.md, "Runtime detections").
+
+**Rollout tracking** (`service/rollouts.py`; crds.md "RolloutMonitor"): the same leader loop, on the same worker thread, also builds the rollout context every window when `intelligence.runtime.enabled` is true, whether or not a metrics store is set. While it watches a rollout, the window is scored with the context (step and cohort modes, when enabled, need only the metrics store, not `baseline` in `modes`) and a recommendation is made; without a metrics store the rollout is still tracked (phase, kind, steps, cohorts) but has no recommendation. `autoDetect: false` leaves only the monitors people create.
 
 ## Rules
 

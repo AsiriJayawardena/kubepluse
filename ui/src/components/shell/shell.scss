@@ -13,10 +13,14 @@
 // positions the nav and offsets the content itself, per mode (nav.ts NavMode). Carbon's widths
 // stay: 16rem expanded (mini-units(32)), 3rem rail (mini-units(6)), 0 hidden.
 
-// Carbon `.cds--side-nav`: below the 48 px header, full height.
+// Carbon `.cds--side-nav`: pinned below the 48 px header and exactly one viewport tall, whatever
+// the page length, so the footer (Collapse) stays visible at the bottom of the screen. Viewport
+// units, not a percentage, so the height never depends on an ancestor's height.
 .kp-shell__nav .cds--side-nav {
-  block-size: calc(100% - #{convert.to-rem(48px)});
-  inset-block-start: convert.to-rem(48px);
+  position: fixed;
+  block-size: calc(100vh - #{convert.to-rem(48px)});
+  block-size: calc(100dvh - #{convert.to-rem(48px)});
+  inset-block: convert.to-rem(48px) auto;
 }
 
 .kp-nav {
@@ -24,9 +28,12 @@
   flex-direction: column;
 }
 
+
+// The only part of the nav that scrolls; the footer below it never does.
 .kp-nav__items {
   overflow: hidden auto;
   flex: 1 1 auto;
+  min-block-size: 0;
   padding-block: $spacing-03;
 }
 

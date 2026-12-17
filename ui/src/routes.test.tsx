@@ -11,6 +11,7 @@ const VIEWS: readonly [string, string, string][] = [
   ['/nodes', 'Nodes', 'Nodes'],
   ['/nodes/cp-1', 'cp-1', 'Node cp-1'],
   ['/timeline', 'Timeline', 'Timeline'],
+  ['/findings', 'Findings', 'Findings'],
   [`/findings/${criticalFinding.id}`, kbEntry.title, `Finding ${criticalFinding.kb_id}`],
 ];
 
@@ -22,7 +23,6 @@ const PLACEHOLDERS: readonly [string, string, string | null][] = [
   ['/incidents/inc-1', 'Incident detail', 'inc-1'],
   ['/workloads', 'Workloads', null],
   ['/workloads/kube-system/Deployment/coredns', 'Workload detail', 'kube-system/Deployment/coredns'],
-  ['/findings', 'Findings', null],
   ['/settings', 'Settings', null],
 ];
 

@@ -361,6 +361,17 @@ check_fails "run.sh: invalid --run-id" bash "$ROOT_POSIX/scenarios/run.sh" "$S1"
 out="$(bash "$ROOT_POSIX/scenarios/run.sh" "$ROOT_POSIX/scenarios/_template" 2>&1)"
 contains "run.sh: refuses to run the template" "$out" "is a template"
 
+# reportable rule: extract not_reportable_reason from the runner and exercise it
+sed -n '/^# BEGIN not_reportable_reason/,/^# END not_reportable_reason/p' "$ROOT_POSIX/scenarios/run.sh" >"$TMP/nr.sh"
+nr() { # FRESH ERRORS LAST_PROBE_OK
+  bash -c '. "$1"; FRESH="$2"; ERRORS="$3"; LAST_PROBE_OK="$4"; not_reportable_reason' sh "$TMP/nr.sh" "$1" "$2" "$3"
+}
+eq "reportable: fresh, no errors, last probe ok" "" "$(nr true '' true)"
+contains "not reportable: errors recorded" "$(nr true '"snapshot_post_failed"' true)" "snapshot_post_failed"
+contains "not reportable: last verify probe failed" "$(nr true '' false)" "impact window not fully observed"
+contains "not reportable: reused cluster" "$(nr false '' true)" "reused cluster"
+contains "run.sh result.json records not_reportable_reason" "$(cat "$ROOT_POSIX/scenarios/run.sh")" 'nr_reason="not_reportable_reason=$reason"'
+
 # ------------------------------------------------------------------ 5. S1 verify.sh with a fake kubectl
 section "5. S1 verify.sh against a fake kubectl (no cluster)"
 # The fake answers `get pods` with 4 probe pods on 4 nodes and `exec ... sh -c SCRIPT probe W H IP...`

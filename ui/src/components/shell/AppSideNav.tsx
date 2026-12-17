@@ -16,6 +16,8 @@ export interface AppSideNavProps {
   onClose: () => void;
   /** A link was followed. */
   onNavigate: () => void;
+  /** Spread onto the nav's wrapper: `inert` while a modal is open over the nav. */
+  inertProps?: object;
 }
 
 interface BadgeView {
@@ -115,7 +117,7 @@ const TOGGLE_LABEL: Readonly<Record<NavMode, string>> = {
  * Upgrade, Investigate, System), with a toggle at the foot. Carbon's own hover and focus expansion
  * is off: the rail opens only on request, so it never flies out under the pointer.
  */
-export function AppSideNav({ mode, onToggle, onClose, onNavigate }: AppSideNavProps) {
+export function AppSideNav({ mode, onToggle, onClose, onNavigate, inertProps }: AppSideNavProps) {
   const { pathname } = useLocation();
   const overview = useOverview();
   const rail = mode === 'rail';
@@ -149,7 +151,12 @@ export function AppSideNav({ mode, onToggle, onClose, onNavigate }: AppSideNavPr
   });
 
   return (
-    <div className={`kp-shell__nav kp-shell__nav--${mode}`}>
+    // Over the page (md overlay, sm drawer) the nav is a modal dialog; the page behind is inert.
+    <div
+      className={`kp-shell__nav kp-shell__nav--${mode}`}
+      {...(isOverlayMode(mode) ? { role: 'dialog', 'aria-modal': true, 'aria-label': 'Navigation' } : {})}
+      {...inertProps}
+    >
       <SideNav
         aria-label="Side navigation"
         id="kp-side-nav"

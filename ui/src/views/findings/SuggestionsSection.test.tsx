@@ -136,12 +136,13 @@ describe('Suggest a fix: job lifecycle over SSE', () => {
 
     job = { ...job, state: 'running' };
     stream.emit('remediation.updated', { id: job.id, finding_id: job.finding_id, state: 'running', valid: null });
-    expect(await within(section).findByText('Running')).toBeInTheDocument();
+    // Events are coalesced for about a second before the refetch (src/sse/invalidation.ts).
+    expect(await within(section).findByText('Running', undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(within(section).getByText('Building the evidence and asking the model')).toBeInTheDocument();
 
     job = { ...completedJob, id: job.id, finding_id: criticalFinding.id };
     stream.emit('remediation.updated', { id: job.id, finding_id: job.finding_id, state: 'completed', valid: true });
-    expect(await within(section).findByText('Completed')).toBeInTheDocument();
+    expect(await within(section).findByText('Completed', undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(within(section).getByText('Select route reflectors by node-role.kubernetes.io/control-plane.')).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Suggest a fix' })).toBeEnabled();
   });

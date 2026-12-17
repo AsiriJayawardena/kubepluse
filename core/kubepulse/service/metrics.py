@@ -151,3 +151,21 @@ DETECTOR_EVAL_SECONDS: Final = Histogram(
     "Duration of one evaluation window: reading the recent features and scoring them.",
     buckets=_DETECTOR_BUCKETS,
 )
+
+# Rollout tracking (service/rollouts.py). The rollout id label is bounded: only the rollout the
+# leader watches has series, and they are removed when it ends.
+ROLLOUTS_ACTIVE: Final = Gauge(
+    "kubepulse_core_rollouts_active",
+    "Rollouts the leader is watching (0 or 1: one rollout at a time).",
+)
+RECOMMENDATION: Final = Gauge(
+    "kubepulse_core_recommendation",
+    "1 for the current recommendation of a watched rollout, 0 for the other actions.",
+    ["rollout_id", "action"],
+)
+ROLLOUT_WINDOWS: Final = Counter(
+    "kubepulse_core_rollout_windows_total",
+    "Windows evaluated with a rollout context, by result: ok, skipped_metrics_store, error, or "
+    "not_scored (tracked without a metrics store).",
+    ["result"],
+)

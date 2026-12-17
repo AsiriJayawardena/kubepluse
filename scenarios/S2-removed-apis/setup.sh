@@ -19,15 +19,21 @@ require_sandbox_context "$KCTX"
 # ------------------------------------------------------------------ 0. clusters
 bash "$KP_ROOT/testbed/up.sh" "$PROFILE"
 # The target cluster: a fresh one for every reported run (the runner checks the source cluster only).
-load_profile "$TARGET_PROFILE"
-require_sandbox_context "$KCTX"
-if kind_cluster_exists && [ "${KP_REUSE_TARGET:-}" != 1 ]; then
-  die "target cluster $CLUSTER_NAME already exists. Reported runs start on fresh clusters: run testbed/down.sh $TARGET_PROFILE first (or KP_REUSE_TARGET=1 for development)."
-fi
-bash "$KP_ROOT/testbed/up.sh" "$TARGET_PROFILE"
-log "target-version cluster $CLUSTER_NAME ready"
+# In a subshell: load_profile overwrites PROFILE, and loading the target at top level made the next
+# `load_profile "$PROFILE"` load the target again, so the 1.24 manifests were applied to the 1.25
+# cluster and setup failed on batch/v1beta1 CronJob (results/scenarios/S2-removed-apis/fault-1).
+(
+  load_profile "$TARGET_PROFILE"
+  require_sandbox_context "$KCTX"
+  if kind_cluster_exists && [ "${KP_REUSE_TARGET:-}" != 1 ]; then
+    die "target cluster $CLUSTER_NAME already exists. Reported runs start on fresh clusters: run testbed/down.sh $TARGET_PROFILE first (or KP_REUSE_TARGET=1 for development)."
+  fi
+  bash "$KP_ROOT/testbed/up.sh" "$TARGET_PROFILE"
+  log "target-version cluster $CLUSTER_NAME ready"
+)
 load_profile "$PROFILE"
 require_sandbox_context "$KCTX"
+[ "$PROFILE" = "${S2_PROFILE:-single-v1-24}" ] || die "internal: source profile changed to $PROFILE"
 
 # ------------------------------------------------------------------ 1. namespace s2 on both clusters
 # The target needs it so that namespaced objects can be dry-run applied there. In control runs the

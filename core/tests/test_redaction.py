@@ -266,6 +266,115 @@ def test_credentials_by_position_never_reach_a_rendered_prompt() -> None:
         assert secret not in corpus, secret
 
 
+SHELL_SECRETS = ("hunter2", "apikeyval9", "pwdval77", "passval55", "envsecret42", "quoted pw 1")
+
+
+def shell_workload() -> dict[str, Any]:
+    """Credentials inside `sh -c` scripts and in flags the first rule missed."""
+    sh = {
+        "name": "sh",
+        "image": "acme/sh:1",
+        "command": [
+            "sh",
+            "-c",
+            "app --password hunter2 --port 9100 && other --api-key apikeyval9 --pwd=pwdval77"
+            " && DB_PASSWORD=envsecret42 run",
+        ],
+    }
+    args_form = {
+        "name": "args",
+        "image": "acme/a:1",
+        "command": ["/entry"],
+        "args": ["-c", "tool --pass passval55 --name web --token 'quoted pw 1'"],
+    }
+    flags = {
+        "name": "flags",
+        "image": "acme/f:1",
+        "args": ["--apikey", "apikeyval9", "--pass", "passval55", "--pwd", "pwdval77", "--port", "9100"],
+    }
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": "rr-shell", "namespace": "monitoring"},
+        "spec": {
+            "selector": {"matchLabels": {"app": "rr-shell"}},
+            "template": {
+                "metadata": {"labels": {"app": "rr-shell"}},
+                "spec": {
+                    "nodeSelector": {"node-role.kubernetes.io/master": ""},
+                    "containers": [sh, args_form, flags],
+                },
+            },
+        },
+    }
+
+
+def test_golden_shell_scripts_and_new_sensitive_names() -> None:
+    out = scrub_credentials(shell_workload())
+    containers = out["spec"]["template"]["spec"]["containers"]
+    assert containers[0]["command"] == [
+        "sh",
+        "-c",
+        "app --password <redacted> --port 9100 && other --api-key <redacted> --pwd=<redacted>"
+        " && DB_PASSWORD=<redacted> run",
+    ]
+    assert containers[1]["args"][1] == "tool --pass <redacted> --name web --token <redacted>"
+    assert containers[2]["args"] == [
+        "--apikey",
+        "<redacted>",
+        "--pass",
+        "<redacted>",
+        "--pwd",
+        "<redacted>",
+        "--port",
+        "9100",
+    ]
+
+
+def test_shell_script_that_cannot_be_split_is_redacted_whole() -> None:
+    out = scrub_credentials({"command": ["bash", "-lc", "app --password 'hunter2"]})
+    assert out["command"] == ["bash", "-lc", "<redacted>"]
+    # Not a shell script: left to the flag rule.
+    assert scrub_credentials({"args": ["-c", "/etc/app/app.conf"]})["args"] == ["-c", "/etc/app/app.conf"]
+
+
+def test_shell_scripts_without_credentials_are_untouched() -> None:
+    script = "echo 'hello world'; app --port 9100\nsleep 1"
+    assert scrub_credentials({"command": ["sh", "-c", script]})["command"] == ["sh", "-c", script]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("app --password hunter2 --port 9100", "app --password TOKEN_1 --port 9100"),
+        ("app --db-api-key=abcd1234", "app --db-api-key=TOKEN_1"),
+        ("app --api_key 'abcd1234'", "app --api_key 'TOKEN_1'"),
+        ("app --apikey abcd1234", "app --apikey TOKEN_1"),
+        ("app --pwd s3cr3t", "app --pwd TOKEN_1"),
+        # `-p` is a port as often as a password: excluded, as documented.
+        ("mysql -p 3306", "mysql -p 3306"),
+        # A flag that merely contains the letters, or a following flag, is not a value.
+        ("app --bypass fast --password --port 1", "app --bypass fast --password --port 1"),
+        ("app --password <redacted>", "app --password <redacted>"),
+    ],
+)
+def test_golden_space_separated_flags_in_text(text: str, expected: str) -> None:
+    assert Redactor().text(text) == expected
+
+
+def test_shell_credentials_never_reach_a_rendered_prompt_or_the_pack() -> None:
+    pack, _, messages = build(
+        s1_finding(), s1_entry(), s1_snapshot([shell_workload()]), grounded=True, config=EngineConfig()
+    )
+    assert "object apps/Deployment/monitoring/rr-shell" in [i.source for i in pack.items]
+    prompt = "\n".join(m["content"] for m in messages)
+    corpus = "\n".join(i.text for i in pack.items)
+    for secret in SHELL_SECRETS:
+        assert secret not in prompt, secret
+        assert secret not in corpus, secret
+    assert Redactor(enabled=False).value(shell_workload()) == scrub_credentials(shell_workload())
+
+
 @pytest.mark.parametrize(
     "text",
     [

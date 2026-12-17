@@ -8,7 +8,7 @@ from typing import Any
 
 from kubepulse.kb.model import KBEntry
 from kubepulse.service.cache import ClusterCache
-from kubepulse.service.crds import GROUP, NODE_FACTS, NODE_REPORTS, ROLLOUT_MONITORS, nodefacts_from_cr
+from kubepulse.service.crds import GROUP, NODE_FACTS, NODE_REPORTS, nodefacts_from_cr
 from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.snapshot.formats import SnapshotError
 
@@ -103,11 +103,3 @@ def node_view(
         },
         "risk": None,
     }
-
-
-def active_rollouts(cache: ClusterCache) -> int:
-    return sum(
-        1
-        for obj in cache.list_objects(ROLLOUT_MONITORS.name)
-        if (obj.get("status") or {}).get("phase") == "Watching"
-    )

@@ -466,23 +466,40 @@ def check_netpols(rendered: str) -> list[str]:
     core_out = pols["kubepulse-core"].get("egress") or []
     if not any(r.get("to") and all(selects(p, "victoriametrics") for p in r["to"]) and rule_ports(r) == {8428} for r in core_out):
         problems.append("kubepulse-core: no egress rule to VictoriaMetrics on 8428")
-    # Egress to external addresses: never every address. Only the DNS rule (53, which may be a link-local
-    # node-local cache) has no `to`; every 0.0.0.0/0 or ::/0 block excepts the link-local range, so a
-    # URL without a port cannot open port 80 to the cloud metadata service (169.254.169.254).
+    # Egress: only the DNS rule (53, which may be a link-local node-local cache) and the API-server rule
+    # (443/6443, no `to`: metadata endpoints serve on port 80) have no `to`. Every other rule with an
+    # any-address ipBlock must also carry a namespaceSelector peer (an ipBlock does not match pod or
+    # node IPs on every CNI, for example Cilium) and except the link-local ranges, so a URL without
+    # a port cannot open port 80 to the cloud metadata service (169.254.169.254).
+    saw_api = False
     for i, rule in enumerate(core_out):
-        if not rule.get("to") and rule_ports(rule) != {53}:
-            problems.append(f"kubepulse-core: egress[{i}] on {sorted(rule_ports(rule))} is open to every address")
-        for peer in rule.get("to") or []:
-            block = peer.get("ipBlock") or {}
-            if block.get("cidr") == "0.0.0.0/0" and "169.254.0.0/16" not in (block.get("except") or []):
+        ports = rule_ports(rule)
+        if not rule.get("to"):
+            if ports == {53}:
+                continue
+            if ports == {443, 6443}:
+                saw_api = True
+                continue
+            problems.append(f"kubepulse-core: egress[{i}] on {sorted(ports)} is open to every address")
+            continue
+        if ports & {443, 6443}:
+            problems.append(f"kubepulse-core: egress[{i}] puts the API-server ports in a rule with a `to`")
+        blocks = [p.get("ipBlock") or {} for p in rule["to"]]
+        any_v4 = [b for b in blocks if b.get("cidr") == "0.0.0.0/0"]
+        any_v6 = [b for b in blocks if b.get("cidr") == "::/0"]
+        for b in any_v4:
+            if "169.254.0.0/16" not in (b.get("except") or []):
                 problems.append(f"kubepulse-core: egress[{i}] ipBlock 0.0.0.0/0 does not except 169.254.0.0/16")
-            if block.get("cidr") == "::/0" and "fe80::/10" not in (block.get("except") or []):
+        for b in any_v6:
+            if "fe80::/10" not in (b.get("except") or []):
                 problems.append(f"kubepulse-core: egress[{i}] ipBlock ::/0 does not except fe80::/10")
-    if not any(
-        any((p.get("ipBlock") or {}).get("cidr") == "0.0.0.0/0" for p in r.get("to") or []) and {443, 6443} <= rule_ports(r)
-        for r in core_out
-    ):
-        problems.append("kubepulse-core: no egress rule for the API server (443, 6443)")
+        if (any_v4 or any_v6) and not any(p.get("namespaceSelector") == {} and "podSelector" not in p for p in rule["to"]):
+            problems.append(
+                f"kubepulse-core: egress[{i}] has an any-address ipBlock but no `namespaceSelector: {{}}` peer "
+                "(in-cluster pods would be unreachable on CNIs that do not match pod IPs with ipBlock)"
+            )
+    if not saw_api:
+        problems.append("kubepulse-core: no egress rule without `to` for the API server (443, 6443)")
     if not problems:
         print("chart_checks: netpols: core, VictoriaMetrics and kube-state-metrics admit only their clients")
     return problems

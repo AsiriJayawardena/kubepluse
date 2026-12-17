@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { handleUnauthorized } from '../../api/auth';
 import { setViewportWidth } from '../../test/matchMedia';
 import { renderRoute } from '../../test/render';
 import { navMode, SIDE_NAV_STORAGE_KEY } from './nav';
@@ -115,6 +116,62 @@ describe('side nav on small screens', () => {
     expect(first).toHaveFocus();
     await user.tab({ shift: true });
     expect(last).toHaveFocus();
+  });
+
+  it('is a modal dialog with the page behind it inert, and the page is live again once it closes', async () => {
+    setViewportWidth(360);
+    const { user } = renderRoute('/');
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(within(dialog).getByRole('navigation', { name: 'Side navigation' })).toBeInTheDocument();
+    expect(document.querySelector('.kp-shell__content')).toHaveAttribute('inert');
+    expect(screen.getByRole('banner', { name: 'KubePulse' })).toHaveAttribute('inert');
+    expect(dialog).not.toHaveAttribute('inert');
+
+    await user.keyboard('{Escape}');
+    expect(document.querySelector('.kp-shell__content')).not.toHaveAttribute('inert');
+    expect(screen.getByRole('banner', { name: 'KubePulse' })).not.toHaveAttribute('inert');
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+  });
+
+  it('is not a dialog or inert where the nav sits beside the page', async () => {
+    renderRoute('/');
+    await nav();
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+    expect(document.querySelector('.kp-shell__content')).not.toHaveAttribute('inert');
+  });
+
+  it('leaves the keyboard to a modal opened over the drawer: focus stays in it and Escape closes only it', async () => {
+    setViewportWidth(360);
+    const { user } = renderRoute('/');
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Side navigation' })).getByRole('link', { name: 'Overview' })).toHaveFocus());
+
+    // A 401 opens the sign-in dialog while the drawer is open.
+    act(() => handleUnauthorized());
+    const modal = await screen.findByRole('dialog', { name: 'Sign in with a dashboard token' });
+    const input = within(modal).getByLabelText('Dashboard token');
+    await waitFor(() => expect(input).toHaveFocus());
+    // The nav is inert while the modal is over it.
+    expect(screen.getByRole('dialog', { name: 'Navigation', hidden: true })).toHaveAttribute('inert');
+
+    // Tab is not pulled into the nav.
+    await user.tab();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('dialog', { name: 'Navigation', hidden: true }).contains(document.activeElement)).toBe(false);
+    expect(modal.contains(document.activeElement)).toBe(true);
+
+    // Escape closes the modal only; the drawer stays open.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sign in with a dashboard token' })).toBeNull());
+    expect(shell()).toHaveClass('kp-shell--nav-drawer');
+    expect(screen.getByRole('dialog', { name: 'Navigation' })).not.toHaveAttribute('inert');
+
+    // A second Escape closes the drawer.
+    await user.keyboard('{Escape}');
+    expect(shell()).toHaveClass('kp-shell--nav-hidden');
   });
 
   it('closes on a scrim click and returns focus to the menu button', async () => {

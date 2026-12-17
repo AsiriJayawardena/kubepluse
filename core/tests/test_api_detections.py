@@ -356,6 +356,7 @@ def test_a_sustained_fault_is_one_timeline_item_and_a_fault_after_a_gap_is_anoth
             "object": "worker-1",
             "actor": None,
             "severity": None,
+            "rollout_id": None,
         }
         assert items[0]["title"] == "holt-winters: worker-2 probe_cross_node_success (risk 0.80)"
         # A window that starts mid-episode does not repeat it.

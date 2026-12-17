@@ -149,6 +149,13 @@ _KEY_VALUE = re.compile(
     r"(?i)(\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key|client[_-]?secret)"
     r"[\"']?[ \t]*[:=][ \t]*[\"']?)((?![{\[])[^\s\"',;&<>{}\[\]]{4,})"
 )
+# The space-separated flag form: `--password hunter2`, `--db-api-key "x"`. Short flags (`-p`) are not
+# sensitive by name. The value may not start with "-" (the next flag).
+_FLAG_VALUE = re.compile(
+    r"(?i)((?<![\w-])--(?:[a-z0-9]+[-_])*"
+    r"(?:password|passwd|pwd|pass|secret|token|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret)"
+    r"(?:[-_][a-z0-9]+)*[ \t]+[\"']?)((?![-{\[])[^\s\"',;&<>{}\[\]]+)"
+)
 _USERINFO = re.compile(r"(?<=://)([^/\s:@]+:[^/\s@]+)(?=@)")
 _BOOTSTRAP = re.compile(r"\b[a-z0-9]{6}\.[a-z0-9]{16}\b")
 _ARN = re.compile(r"\barn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:\d{12}:[^\s\"',]+")
@@ -352,6 +359,7 @@ class Redactor:
                 out = self._sub(pattern, out, "token")
             out = _BEARER.sub(self._scheme, out)
             out = _KEY_VALUE.sub(self._key_value, out)
+            out = _FLAG_VALUE.sub(self._key_value, out)
             for pattern in (_USERINFO, _BOOTSTRAP, _ARN, _GCP_PROJECT, _AZURE_SUB):
                 out = self._sub(pattern, out, "token")
         if "emails" in self.mask or "hostnames" in self.mask:

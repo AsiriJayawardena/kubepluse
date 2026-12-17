@@ -2,13 +2,16 @@ import { Content } from '@carbon/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 
+import { useAuth } from '../../api/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { AppHeader, MENU_BUTTON_ID } from './AppHeader';
 import { AppSideNav } from './AppSideNav';
 import { isOverlayMode, navMode, readRailPreferred, storeRailPreferred } from './nav';
 import { SignInModal } from './SignInModal';
 
-const FOCUSABLE = 'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"])';
+const INERT = { inert: '' } as object;
+
+const FOCUSABLE ='a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"])';
 
 /**
  * Layout route: the UI shell header, the side nav and the routed view in Carbon's Content
@@ -60,7 +63,10 @@ export function AppShell() {
     }
   }
 
-  // Over the content: move focus into the nav, trap Tab inside it and close on Escape.
+  // Over the content: move focus into the nav, trap Tab inside it and close on Escape. A modal
+  // opened over the drawer (a 401 opens the sign-in dialog) owns the keyboard: the trap and the
+  // Escape handling stand down, so Escape closes only the topmost layer. The listener runs in the
+  // capture phase, before the modal's own handler closes it, so the modal still counts as open.
   useEffect(() => {
     if (!overlay) return;
     const nav = document.getElementById('kp-side-nav');
@@ -70,6 +76,8 @@ export function AppShell() {
     first?.focus();
 
     function onKeyDown(event: KeyboardEvent) {
+      // Carbon Modal: `.cds--modal.is-visible` while open.
+      if (document.querySelector('.cds--modal.is-visible')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         close();
@@ -89,9 +97,16 @@ export function AppShell() {
         head.focus();
       }
     }
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [overlay, close]);
+
+  // While the nav is a dialog, the page behind it is inert (no focus, no clicks, hidden from
+  // assistive technology); while a modal is over the nav, the nav is inert too. React 18 has no
+  // boolean `inert` prop, so it is set as an empty attribute.
+  const { promptOpen } = useAuth();
+  const backgroundInert = overlay ? INERT : {};
+  const navInert = promptOpen ? INERT : {};
 
   return (
     <div className={`kp-shell kp-shell--nav-${mode}`}>
@@ -100,6 +115,7 @@ export function AppShell() {
         menuOpen={mode === 'drawer'}
         onToggleMenu={toggle}
         compact={breakpoint === 'sm'}
+        inertProps={backgroundInert}
       />
       <AppSideNav
         mode={mode}
@@ -108,8 +124,14 @@ export function AppShell() {
         onNavigate={() => {
           if (overlay) close();
         }}
+        inertProps={navInert}
       />
-      <Content id="main-content" tabIndex={-1} className={`kp-shell__content kp-shell__content--${mode}`}>
+      <Content
+        id="main-content"
+        tabIndex={-1}
+        className={`kp-shell__content kp-shell__content--${mode}`}
+        {...backgroundInert}
+      >
         <Outlet />
       </Content>
       <SignInModal />

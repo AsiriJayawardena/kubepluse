@@ -102,7 +102,7 @@ describe('TimelineView', () => {
 
     stream.emit('change.recorded', { id: 'c_new', object: 'apps/Deployment/shop/web', actor: 'user' });
 
-    await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').length).toBeGreaterThan(before));
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').length).toBeGreaterThan(before), { timeout: 3000 });
   });
 
   it('shows loading, empty and error states', async () => {

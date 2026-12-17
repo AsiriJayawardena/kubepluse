@@ -37,7 +37,7 @@ describe('charts do not redraw for unrelated renders', () => {
     stream.emit('remediation.updated', { id: 's_1', finding_id: 'f_x', state: 'running', valid: null });
     stream.emit('change.recorded', { id: 'c_1', object: 'apps/Deployment/shop/web' });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(1500); // past the SSE coalescing window, so the refetches happen
     });
     expect(chartRenders.count).toBe(base);
   });
@@ -52,7 +52,7 @@ describe('charts do not redraw for unrelated renders', () => {
     stream.emit('finding.resolved', { id: 'f_x' });
     stream.emit('assessment.updated', { id: 'to-1-24' });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(1500);
     });
     expect(chartRenders.count).toBe(base);
   });

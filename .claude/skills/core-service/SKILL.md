@@ -87,6 +87,13 @@ The contract is data-formats §9 and the configuration is `incidents`.
 - Write status through the status subresource, retrying on conflict.
 - Controllers stay idempotent: reconcile the desired state, never "do once".
 
+**RolloutMonitor as built** (`service/rollouts.py`; crds.md "How core runs it"; api.md "Rollouts"):
+- `NodeHistory` is a cache listener on every replica (attached before informers start): Node, NodeReport and NodeFacts events become `NodeListSnapshot`s at the event time, only on a tracked change; first lists build one baseline. Bounded: 2 h, pinned back to an hour before the watched rollout's start, newest older snapshot kept as the baseline, at most 20,000.
+- `RolloutTracker` is driven by `DetectionLoop` each window: `plan` (event loop: monitors in the cache, rows in the store; one rollout at a time, newest wins, older ones `Superseded`, a deleted monitor `MonitorDeleted`), `context` (the loop's one worker thread: `engine.build_context`), then the window is scored with the context instead of the always-on call, then `apply` (store row, steps and one recommendation per window, monitor creation in autoDetect mode, status patch, SSE, metrics).
+- Auto-detected and stored rollouts pass their stored id, versions and start as the `RolloutSpec`, so restarts and leader changes rebuild the same context. After a restart, stored steps older than the new history go in as explicit step events.
+- Hysteresis state is stored with the rollout and restored at the first scored window of a leader term. Status repair: a failed patch is repeated next window; a finished row whose monitor says otherwise is re-patched.
+- Tracking runs without a metrics store (phase, kind, steps, cohorts; no recommendation). Tests: `tests/test_service_rollouts.py` (fake API server, cache fed on the synthetic grid, frame extractor), `test_api_rollouts.py`, `test_store_rollouts.py`.
+
 ## Store (SQLAlchemy 2, Alembic)
 
 | Table | Holds |
@@ -118,7 +125,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 
 ## Self-observability
 
-- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`.
+- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Rollouts: `kubepulse_core_rollouts_active`, `kubepulse_core_recommendation{rollout_id,action}` (watched rollout only; removed when it ends), `kubepulse_core_rollout_windows_total{result}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`.
 - **Event loop:** `kubepulse_core_event_loop_lag_seconds` (how late the loop ran a 250 ms timer), `kubepulse_core_event_loop_stalls_total` (blocked over 1 s; the watchdog logs where the loop thread is, as `path:function:line` only), `kubepulse_core_gc_pause_seconds{generation}`, `kubepulse_core_log_records_dropped_total` (`service/loopwatch.py`, `service/logs.py`).
 - **Logs:** structured JSON with request ids and controller keys. Never log object specs that may contain sensitive data. Records go through a bounded queue to one writer thread, so a stalled stderr never blocks the loop (records are dropped and counted instead). `httpx`/`httpcore` stay at WARNING.
 

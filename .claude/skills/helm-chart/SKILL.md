@@ -51,6 +51,8 @@ charts/kubepulse/
 - **VictoriaMetrics:** ingress from agents (node CIDRs, because they use hostNetwork) and from core.
 - **Canary:** ingress from other canaries and from node IPs.
 
+Core egress: the API server (443, 6443) is a rule with no `to`; every other external port (Prometheus, provider, Git, Postgres) is one rule whose `to` has `namespaceSelector: {}` plus an any-address `ipBlock` excepting the link-local metadata ranges. An `ipBlock` alone does not match pod or node IPs on every CNI (Cilium by default), which would break in-cluster Prometheus, LLM and Postgres. `chart_checks.py netpols` enforces this.
+
 Document that some CNIs don't enforce NetworkPolicies for hostNetwork traffic.
 
 ## Admission policy (`security.admissionPolicy`)

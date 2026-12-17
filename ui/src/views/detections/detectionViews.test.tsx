@@ -181,7 +181,8 @@ describe('live detections', () => {
     const seriesBefore = series();
     const nodeBefore = nodeCalls();
     stream.emit('detection.created', { id: 'd_new', ts: '2026-12-15T13:00:00Z', detector: 'rules', entity_kind: 'node', entity: 'cp-1', risk: 0.7 });
-    await waitFor(() => expect(nodeCalls()).toBeGreaterThan(nodeBefore));
+    // After the 1 s coalescing window (src/sse/invalidation.ts).
+    await waitFor(() => expect(nodeCalls()).toBeGreaterThan(nodeBefore), { timeout: 3000 });
     expect(series()).toBe(seriesBefore);
   });
 });

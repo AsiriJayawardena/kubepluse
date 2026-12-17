@@ -34,9 +34,11 @@ from kubepulse.remediation.relnotes import (
 from kubepulse.remediation.relnotes.build_index import (
     BuildError,
     _download,
+    _fetch,
     build_index,
     fetch_changelogs,
     index_bytes,
+    resolve_commit,
     write_index,
 )
 from kubepulse.remediation.relnotes.parse import Passage, parse_changelog
@@ -186,6 +188,107 @@ def test_downloads_only_from_the_raw_host() -> None:
         _download("https://example.com/CHANGELOG-1.24.md")
     with pytest.raises(BuildError, match="invalid git ref"):
         fetch_changelogs("1.24", "1.24", ref="../x y", from_dir=None, cache_dir=None)
+
+
+def test_downloads_refuse_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    hits: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"moved")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        with pytest.raises(BuildError, match="redirect refused"):
+            _fetch(f"{base}/start")
+        assert hits == ["/start"]
+        assert _fetch(f"{base}/direct") == b"moved"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_resolve_commit_pins_the_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{sha}\trefs/heads/master\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert resolve_commit("master") == sha
+    assert calls[0][:2] == ["git", "ls-remote"] and "refs/heads/master" in calls[0]
+    with pytest.raises(BuildError, match="invalid git ref"):
+        resolve_commit("--upload-pack=x")
+
+    def empty_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", empty_run)
+    with pytest.raises(BuildError, match="no such ref"):
+        resolve_commit("nope")
+
+
+def test_cli_download_build_pins_the_resolved_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    module = importlib.import_module("kubepulse.remediation.relnotes.build_index")
+    sha = "89abcdef0123456789abcdef0123456789abcdef"
+    urls: list[str] = []
+    monkeypatch.setattr(module, "resolve_commit", lambda ref="master": sha)
+
+    def fake_download(url: str) -> bytes | None:
+        urls.append(url)
+        name = url.rsplit("/", 1)[-1]
+        path = DATA / name
+        return path.read_bytes() if path.is_file() else None
+
+    monkeypatch.setattr(module, "_download", fake_download)
+    out = tmp_path / "idx.jsonl.gz"
+    code = cli.main(["relnotes", "build", "--first", "1.23", "--last", "1.25", "--out", str(out)])
+    assert code == 0
+    assert urls and all(f"/kubernetes/{sha}/CHANGELOG/" in u for u in urls)
+    header = json.loads(index_text(out).splitlines()[0])
+    assert header["commit"] == sha
+    assert header["source_url"] == f"https://github.com/kubernetes/kubernetes/blob/{sha}/CHANGELOG"
+
+
+def index_text(path: Path) -> str:
+    import gzip
+
+    return gzip.decompress(path.read_bytes()).decode("utf-8")
+
+
+def test_cli_from_dir_build_records_a_given_commit(tmp_path: Path) -> None:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    out = tmp_path / "idx.jsonl.gz"
+    argv = ["relnotes", "build", "--from-dir", str(DATA), "--first", "1.23", "--last", "1.25"]
+    assert cli.main([*argv, "--commit", sha, "--out", str(out)]) == 0
+    header = json.loads(index_text(out).splitlines()[0])
+    assert header["commit"] == sha and f"/blob/{sha}/" in header["source_url"]
 
 
 def test_cli_builds_from_a_directory_without_network(

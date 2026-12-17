@@ -110,7 +110,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
   | `md` | Icon rail; each icon has a Carbon tooltip with its label | The toggle opens it full width over the content, with a scrim |
   | Below `md` | Hidden; a `HeaderMenuButton` (hamburger) in the header | Opens it as a drawer over the content, with a scrim |
 
-  Over the content (`md` overlay, small-screen drawer) it traps focus, closes on Escape, a scrim click or a followed link, and returns focus to the control that opened it. A skip-to-content link comes first in the header.
+  Over the content (`md` overlay, small-screen drawer) it traps focus, closes on Escape, a scrim click or a followed link, and returns focus to the control that opened it. While open it is a modal dialog (`role="dialog"`, `aria-modal`, labelled "Navigation") and the header and page behind it are `inert`. A modal opened over it (the sign-in dialog after a 401) owns the keyboard: the nav's Tab trap and Escape handling stand down, the nav is `inert` meanwhile, and Escape closes only the topmost layer. The nav is pinned to the viewport (below the header, one viewport tall), so its foot control stays visible on long pages. A skip-to-content link comes first in the header.
 - **Entries, grouped** under small headings (`label-01`, `$text-helper`), separated by space, not lines:
   - **Monitor:** Overview, Nodes, Detections, Timeline
   - **Upgrade:** Upgrade readiness, Findings, Rollouts
@@ -207,7 +207,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 
 - **Dialog:** a header action opens a modal with a masked token field and a "Keep me signed in on this browser" checkbox, checked by default. Unchecked, the token stays in memory for this page only and nothing is written to storage.
 - **Sending:** `Authorization: Bearer` on every API call and on the SSE fetch; never in a URL, never logged.
-- **Clearing:** the stored token is removed on Sign out, on any 401 from the API or the SSE fetch (a stale or rotated token), and when the user signs in with a different token.
+- **Clearing:** the stored token is removed on Sign out, on any 401 from the API or the SSE fetch (a stale or rotated token), and when the user signs in with a different token. Signing out (or removing the stored token) in one tab signs out the other tabs too, through the `storage` event; a different token stored by another tab replaces this tab's.
 - **Risk:** any script running on core's origin can read `localStorage`, so an XSS bug would expose the token.
 - **Mitigations:** the strict CSP (`script-src 'self'`, no inline scripts, `connect-src 'self'`); no third-party origins or scripts; the token is a dashboard bearer token only, never a cluster credential; clearing on 401 and sign-out. A leaked token is rotated by the operator in the chart values.
 

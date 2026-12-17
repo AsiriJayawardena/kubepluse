@@ -598,6 +598,23 @@ export function defaultRoutes(): Routes {
         ? { body: nodeDetail(node) }
         : problem(404, 'not-found', 'node not found', 'Not Found');
     },
+    'GET /api/v1/findings': ({ query }) => {
+      const status = query.get('status') ?? 'open';
+      const severities = query.getAll('severity');
+      const namespace = query.get('namespace');
+      const kind = query.get('kind');
+      const all = FINDINGS.filter(
+        (f) =>
+          (status === 'all' || f.status === status) &&
+          (severities.length === 0 || severities.includes(f.severity)) &&
+          (namespace === null || (f.object.namespace ?? '') === namespace) &&
+          (!kind || f.object.kind === kind),
+      );
+      const limit = Number(query.get('limit') ?? 50);
+      const start = Number(query.get('cursor') ?? 0);
+      const items = all.slice(start, start + limit);
+      return { body: { items, next_cursor: start + limit < all.length ? String(start + limit) : null } };
+    },
     'GET /api/v1/findings/:id': ({ params }) =>
       params.id === criticalFinding.id
         ? { body: findingDetailFixture }

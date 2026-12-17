@@ -5,8 +5,9 @@ the same on SQLite and Postgres. JSON columns hold the spec documents as written
 
 Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit` (revision 0001)
 and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remediations` and
-`provider_calls` (revision 0003). Later tracks add their own tables (incidents, rollouts,
-detections, ...) in new Alembic revisions; nothing here assumes they are absent.
+`provider_calls` (revision 0003), Phase 2 slice 3a `detections` (revision 0004) and slice 3b
+`rollouts`, `rollout_steps` and `recommendations` (revision 0005). Later tracks add their own
+tables (incidents, ...) in new Alembic revisions; nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -260,4 +261,83 @@ class Detection(Base):
         Index("ix_detections_ts", "ts"),
         Index("ix_detections_entity", "entity_kind", "entity", "ts"),
         Index("ix_detections_detector", "detector", "ts"),
+        Index("ix_detections_rollout", "rollout_id", "ts"),  # revision 0005
     )
+
+
+class Rollout(Base):
+    """A watched rollout (data-formats §5 RolloutContext; crds.md RolloutMonitor; revision 0005).
+
+    `id` is the rollout id (`r_…`). `cr_name`/`cr_uid` name its RolloutMonitor (null when tracked
+    without one). `cohorts` holds the node names (`{upgraded: [...], pending: [...]}`), `current_step`
+    the latest step to start, `recommendation` the latest §5 Recommendation, `hysteresis` the
+    recommender's state (restored by a new leader) and `status` the CR status core last computed
+    (the repair pattern re-patches it).
+    """
+
+    __tablename__ = "rollouts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    cr_name: Mapped[str | None] = mapped_column(String(253))
+    cr_uid: Mapped[str | None] = mapped_column(String(64))
+    origin: Mapped[str] = mapped_column(String(8))
+    phase: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(32))
+    from_version: Mapped[str] = mapped_column(String(64), default="")
+    to_version: Mapped[str] = mapped_column(String(64), default="")
+    started_at: Mapped[str] = mapped_column(TS)
+    ended_at: Mapped[str | None] = mapped_column(TS)
+    cohorts: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    current_step: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    action: Mapped[str | None] = mapped_column(String(16))
+    risk: Mapped[float | None] = mapped_column(Float)
+    recommendation: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    hysteresis: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    status: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_rollouts_started", "started_at", "id"),
+        Index("ix_rollouts_phase", "phase"),
+        Index("ix_rollouts_cr", "cr_name"),
+    )
+
+
+class RolloutStepRecord(Base):
+    """One rollout step (data-formats §5 RolloutStep; revision 0005). Ids are stable as history grows."""
+
+    __tablename__ = "rollout_steps"
+
+    rollout_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    node: Mapped[str] = mapped_column(String(253))
+    ts_start: Mapped[str] = mapped_column(TS)
+    ts_end: Mapped[str | None] = mapped_column(TS)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_rollout_steps_rollout", "rollout_id", "ts_start"),
+        Index("ix_rollout_steps_start", "ts_start", "id"),
+    )
+
+
+class RecommendationRecord(Base):
+    """One evaluated window's §5 Recommendation (revision 0005); one row per (rollout, window)."""
+
+    __tablename__ = "recommendations"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rollout_id: Mapped[str] = mapped_column(String(32))
+    ts: Mapped[str] = mapped_column(TS)
+    action: Mapped[str] = mapped_column(String(16))
+    risk: Mapped[float] = mapped_column(Float)
+    state: Mapped[str] = mapped_column(String(16))
+    since: Mapped[str | None] = mapped_column(TS)
+    reasons: Mapped[list[Any]] = mapped_column(default=list)
+    created_at: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (Index("ux_recommendations_window", "rollout_id", "ts", unique=True),)

@@ -30,9 +30,14 @@ One fault run and one control run on fresh clusters, 2026-12-13. The 3 + 3 repet
 |---|---|---|---|---|
 | `results/scenarios/S6-pdb-blocks-drain/fault-1` | fault | true | matched: `readiness-pdb-blocks-drain` on `PodDisruptionBudget/s6-critical` | impact observed when the cordon reached 120 s |
 | `results/scenarios/S6-pdb-blocks-drain/control-1` | control | true | clean (1 finding, none at high or above) | no impact |
-| `results/scenarios/S6-pdb-blocks-drain/fault-2` | fault | true | matched: `readiness-pdb-blocks-drain` on `PodDisruptionBudget/s6-critical` | re-run at HEAD 800d64a on 2026-12-16; impact observed 138 s after the action |
-| `results/scenarios/S6-pdb-blocks-drain/control-2` | control | true | clean (1 finding, none at high or above) | re-run at HEAD 800d64a; no impact |
+| `results/scenarios/S6-pdb-blocks-drain/fault-2` | fault | true | matched: `readiness-pdb-blocks-drain` on `PodDisruptionBudget/s6-critical` | re-run at git_sha 800d64a, `git_dirty: true`, on 2026-12-16; impact observed 138 s after the action |
+| `results/scenarios/S6-pdb-blocks-drain/control-2` | control | true | clean (1 finding, none at high or above) | re-run at git_sha 800d64a, `git_dirty: true`; no impact |
 | `results/scenarios/S6-pdb-blocks-drain/dev-fault-1` | fault | true | matched | development run on `kubepulse-default` with `--keep-cluster`; not a reported run (it left that cluster behind) |
+
+## Provenance
+
+- Manifests: `fault-2` and `control-2` have `git_sha` 800d64a with `git_dirty: true`; `fault-1` and `control-1` have `git_sha` 1f81958 with `git_dirty: true`. No run was made on a clean tree.
+- `kb_tag` is null in every run because the KB is not frozen yet (`kb-v1` pending).
 
 ## Known gaps and deviations from reality
 

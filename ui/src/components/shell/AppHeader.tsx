@@ -15,6 +15,8 @@ export interface AppHeaderProps {
   onToggleMenu: () => void;
   /** Small screens: the live indicator shows its icon only (its label stays for screen readers). */
   compact: boolean;
+  /** Spread onto the header: `inert` while the nav is open over the page. */
+  inertProps?: object;
 }
 
 /**
@@ -23,9 +25,9 @@ export interface AppHeaderProps {
  * Global actions: LiveIndicator, ThemeMenu and AuthMenu (sign in or out with a dashboard token); the
  * notification bell lands with the notification surfaces. All three stay reachable at 360 px.
  */
-export function AppHeader({ showMenuButton, menuOpen, onToggleMenu, compact }: AppHeaderProps) {
+export function AppHeader({ showMenuButton, menuOpen, onToggleMenu, compact, inertProps }: AppHeaderProps) {
   return (
-    <Header aria-label="KubePulse" className={compact ? 'kp-header kp-header--compact' : 'kp-header'}>
+    <Header aria-label="KubePulse" className={compact ? 'kp-header kp-header--compact' : 'kp-header'} {...inertProps}>
       <SkipToContent href="#main-content" />
       {showMenuButton ? (
         <HeaderMenuButton

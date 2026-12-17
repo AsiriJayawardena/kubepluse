@@ -17,11 +17,14 @@ The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
 - the UpgradeAssessment controller;
 - the change journal's writer (`core.changes`), which stores records and publishes `change.recorded`;
 - the runtime evaluation loop (`service/detections.py`): detections stored and published as
-  `detection.created`, on one worker thread, only with a metrics store configured;
+  `detection.created`, on one worker thread, only with a metrics store configured; the same loop
+  tracks rollouts (`service/rollouts.py`: RolloutMonitor creation in autoDetect mode, the rollout
+  context, recommendations, CR status; tracked without a metrics store too);
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
 - the daily retention job: remediation jobs past their deadline (failed as interrupted), audit,
   provider calls and finished remediation jobs (`audit.retentionDays`), changes
-  (`core.changes.retentionDays`) and detections (`intelligence.runtime.detectionRetentionDays`).
+  (`core.changes.retentionDays`), detections and finished rollouts
+  (`intelligence.runtime.detectionRetentionDays`).
 
 Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served. A new term
 waits for the previous term's tasks to finish first, so two journal runs never overlap.
@@ -70,6 +73,7 @@ from kubepulse.service.loopwatch import LoopWatch, install_gc_timing
 from kubepulse.service.metrics import AGENTS
 from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.promql import PromqlClient
+from kubepulse.service.rollouts import NodeHistory, RolloutTracker
 from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
@@ -203,6 +207,19 @@ class CoreService:
         # baseline. Every replica builds records; only the leader's `run` writes them.
         self.journal = ChangeRecorder(store=store, publish=self.publish, config=settings.core.changes)
         self.cache.add_listener(self.journal.on_cache_event)
+        # Node-list snapshots for the rollout context, on every replica (a leader change keeps them).
+        self.rollout_history = NodeHistory()
+        self.cache.add_listener(self.rollout_history.on_cache_event)
+        self.rollouts: RolloutTracker | None = None
+        if settings.intelligence.runtime.enabled:
+            self.rollouts = RolloutTracker(
+                settings.intelligence.runtime,
+                cache=self.cache,
+                store=store,
+                kube=kube,
+                history=self.rollout_history,
+                publish=self.publish,
+            )
         # Advise-only remediation jobs (ADR-0005): read the cache and the KB, never write to a cluster.
         self.remediations = RemediationJobs(
             settings=settings,
@@ -226,6 +243,7 @@ class CoreService:
             publish=self.publish,
             cluster=settings.global_.cluster_name or "default",
             data_dir=options.data_dir,
+            rollouts=self.rollouts,
         )
         self.elector: LeaderElector | None = None
         self.discovered = asyncio.Event()
@@ -353,7 +371,7 @@ class CoreService:
         self._spawn(self.assessments.run(), "assessment-controller", leader=True)
         if self.journal.enabled:
             self._spawn(self.journal.run(), "change-journal", leader=True)
-        if self.detections.enabled:
+        if self.detections.active:
             self._spawn(self.detections.run(), "runtime-detections", leader=True)
         self._spawn(self._snapshot_loop(), "snapshot-scheduler", leader=True)
         self._spawn(self._retention_loop(), "retention", leader=True)
@@ -517,6 +535,14 @@ class CoreService:
                 log.info("detection retention removed %d rows", removed)
         except Exception:
             log.exception("detection retention failed")
+        try:
+            removed = await asyncio.to_thread(
+                self.store.prune_rollouts, self.settings.intelligence.runtime.detection_retention_days
+            )
+            if removed:
+                log.info("rollout retention removed %d finished rollouts", removed)
+        except Exception:
+            log.exception("rollout retention failed")
         # Provider calls are always recorded (AGENTS.md rule 16), so they are always pruned.
         try:
             calls, jobs = await asyncio.to_thread(self.remediations.prune, self.settings.audit.retention_days)

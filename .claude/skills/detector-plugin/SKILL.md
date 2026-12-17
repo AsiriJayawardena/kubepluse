@@ -22,7 +22,7 @@ class Detector(Protocol):
 - Detectors are stateless between `fit` calls except for their model, so `score` is pure: the same window gives the same detections. Persist models under `/data/models/<detector>/<cluster>/`.
 - Detectors with a model also expose `refit_seconds` and `history_seconds` (`types.Scheduled`); the engine uses them for the refit schedule.
 
-**Built so far.** Phase 2 slice 3a: baseline mode, always on, with `rules` and `holt-winters`. Slice 3b (track R1, library only): rollout context, step and cohort modes, masking during rollouts, attribution and recommendations with hysteresis. The RolloutMonitor controller, store and API that call them are the wiring track.
+**Built so far.** Phase 2 slice 3a: baseline mode, always on, with `rules` and `holt-winters`. Slice 3b (track R1, library only): rollout context, step and cohort modes, masking during rollouts, attribution and recommendations with hysteresis. Slice 3b track R2 wires them into core (`service/rollouts.py`, `service/detections.py`): the node history, the RolloutMonitor controller, the store and `/api/v1/rollouts` (core-service skill, "RolloutMonitor as built").
 
 | Module | Holds |
 |---|---|

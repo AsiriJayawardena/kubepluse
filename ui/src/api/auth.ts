@@ -138,7 +138,25 @@ export function closeSignIn(): void {
   emit({ promptOpen: false, reason: null });
 }
 
-/** Tests: back to a signed-out state. `reload` simulates a page reload: the token is read from sessionStorage again. */
+/**
+ * Another tab changed the stored token (the browser fires `storage` in the other tabs only).
+ * Signing out there clears the token here too; a different token replaces this tab's. A tab that
+ * signed in with "Keep me signed in" off holds a memory-only token and is also signed out by
+ * another tab's sign-out: the intent of a sign-out is to end sessions on this browser.
+ */
+function onStorage(event: StorageEvent): void {
+  // `key` is null when the whole storage was cleared.
+  if (event.key !== null && event.key !== STORAGE_KEY) return;
+  restore();
+  const next = event.key === null ? null : event.newValue?.trim() || null;
+  if (next === token) return;
+  token = next;
+  emit({ signedIn: next !== null, version: state.version + 1, promptOpen: next === null ? state.promptOpen : false, reason: next === null ? state.reason : null });
+}
+
+if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+
+/** Tests: back to a signed-out state. `reload` simulates a page reload: the token is read from localStorage again. */
 export function resetAuth({ reload = false }: { reload?: boolean } = {}): void {
   token = null;
   restored = !reload;

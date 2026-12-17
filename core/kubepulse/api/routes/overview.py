@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from kubepulse.api.deps import Core, Reader, format_time, store_call
 from kubepulse.api.models import Overview
 from kubepulse.api.problems import responses
-from kubepulse.api.views import active_rollouts, node_ready
+from kubepulse.api.views import node_ready
 
 router = APIRouter(prefix="/api/v1", tags=["overview"])
 
@@ -29,6 +29,7 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
             since_ts=since, investigate=thresholds.investigate, pause=thresholds.pause
         )
     )
+    rollouts = await store_call(lambda: core.store.count_rollouts("Watching"))
     return {
         "cluster": {
             "version": core.cache.server_version,
@@ -38,7 +39,7 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
         "findings": findings,
         # Incidents land with the incident controller (Phase 2, track B2); zero until then.
         "incidents": {"open": 0, "critical": 0},
-        "rollouts": {"active": active_rollouts(core.cache)},
+        "rollouts": {"active": rollouts},
         "agents": agents,
         "detections": detections,
         "last_assessment": (

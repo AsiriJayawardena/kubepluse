@@ -13,6 +13,9 @@ are never resolved by this one.
 Change records (data-formats §8) are inserted in batches; an id that is already stored is skipped
 (the id is deterministic, so a second replica or a new leader writing the same record is a no-op).
 They are listed newest first and pruned by `core.changes.retentionDays`.
+
+Rollouts (revision 0005) are upserted by the leader once per evaluated window, together with their
+steps and one recommendation row per (rollout, window); finished ones are pruned with detections.
 """
 
 from __future__ import annotations
@@ -43,7 +46,10 @@ from kubepulse.store.models import (
     Detection,
     Finding,
     ProviderCall,
+    RecommendationRecord,
     Remediation,
+    Rollout,
+    RolloutStepRecord,
     SnapshotRecord,
 )
 
@@ -134,6 +140,9 @@ class DetectionFilter:
     min_risk: float | None = None  # inclusive
     from_ts: str | None = None  # inclusive, YYYY-MM-DDTHH:MM:SSZ
     to_ts: str | None = None  # inclusive
+    rollout_id: str | None = None  # tied to this rollout
+    step_id: str | None = None
+    mode: str | None = None
 
 
 @dataclass
@@ -324,6 +333,92 @@ def detection_document(row: Detection) -> dict[str, Any]:
         "explanation": row.explanation,
         "rollout_id": row.rollout_id,
         "step_id": row.step_id,
+    }
+
+
+ROLLOUT_COLUMNS: Final = (
+    "id",
+    "cr_name",
+    "cr_uid",
+    "origin",
+    "phase",
+    "reason",
+    "kind",
+    "from_version",
+    "to_version",
+    "started_at",
+    "ended_at",
+    "cohorts",
+    "current_step",
+    "action",
+    "risk",
+    "recommendation",
+    "hysteresis",
+    "status",
+    "created_at",
+    "updated_at",
+)
+# data-formats §5 step order, for steps that share a start.
+STEP_KIND_ORDER: Final = (
+    "cp_upgrade",
+    "node_cordon",
+    "node_drain",
+    "node_upgrade",
+    "node_uncordon",
+    "node_replace",
+)
+ROLLOUT_HISTORY_LIMIT: Final = 1440
+
+
+def rollout_row(row: Rollout) -> dict[str, Any]:
+    """Every column of a rollout, for the leader's planning (internal; never served as is)."""
+    return {column: getattr(row, column) for column in ROLLOUT_COLUMNS}
+
+
+def rollout_summary(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The `Rollout` shape of `GET /api/v1/rollouts` (api.md, "Rollouts")."""
+    cohorts = row.get("cohorts") or {}
+    return {
+        "id": row["id"],
+        "name": row.get("cr_name"),
+        "origin": row["origin"],
+        "phase": row["phase"],
+        "reason": row.get("reason"),
+        "kind": row["kind"],
+        "from_version": row.get("from_version") or "",
+        "to_version": row.get("to_version") or "",
+        "started_at": row["started_at"],
+        "ended_at": row.get("ended_at"),
+        "cohorts": {
+            "upgraded": len(cohorts.get("upgraded") or []),
+            "pending": len(cohorts.get("pending") or []),
+        },
+        "current_step": row.get("current_step"),
+        "recommendation": row.get("recommendation"),
+        "updated_at": row["updated_at"],
+    }
+
+
+def step_document(row: RolloutStepRecord) -> dict[str, Any]:
+    """data-formats §5 RolloutStep."""
+    return {"id": row.id, "kind": row.kind, "node": row.node, "ts_start": row.ts_start, "ts_end": row.ts_end}
+
+
+def _step_key(doc: Mapping[str, Any]) -> tuple[str, int, str]:
+    kind = str(doc["kind"])
+    rank = STEP_KIND_ORDER.index(kind) if kind in STEP_KIND_ORDER else len(STEP_KIND_ORDER)
+    return (str(doc["ts_start"]), rank, str(doc["node"]))
+
+
+def recommendation_document(row: RecommendationRecord) -> dict[str, Any]:
+    """data-formats §5 Recommendation."""
+    return {
+        "rollout_id": row.rollout_id,
+        "ts": row.ts,
+        "action": row.action,
+        "risk": row.risk,
+        "reasons": list(row.reasons),
+        "hysteresis": {"state": row.state, "since": row.since},
     }
 
 
@@ -1259,6 +1354,12 @@ class Store:
                 query = query.where(Detection.ts >= flt.from_ts)
             if flt.to_ts:
                 query = query.where(Detection.ts <= flt.to_ts)
+            if flt.rollout_id:
+                query = query.where(Detection.rollout_id == flt.rollout_id)
+            if flt.step_id:
+                query = query.where(Detection.step_id == flt.step_id)
+            if flt.mode:
+                query = query.where(Detection.mode == flt.mode)
             if cursor:
                 ts, detection_id = decode_cursor(cursor, 2)
                 query = query.where(
@@ -1373,3 +1474,236 @@ class Store:
         starts.sort(key=lambda d: d["id"])
         starts.sort(key=lambda d: d["ts"], reverse=True)
         return starts[:limit]
+
+    # ------------------------------------------------------------ rollouts
+
+    def rollout_rows(self) -> list[dict[str, Any]]:
+        """Every stored rollout with all columns, oldest start first (retention keeps them few)."""
+        with self._read("rollout_rows") as session:
+            rows = session.scalars(select(Rollout).order_by(Rollout.started_at, Rollout.id)).all()
+            return [rollout_row(r) for r in rows]
+
+    def get_rollout_row(self, rollout_id: str) -> dict[str, Any] | None:
+        with self._read("rollout_get") as session:
+            row = session.get(Rollout, rollout_id)
+            return rollout_row(row) if row is not None else None
+
+    def save_rollout(
+        self,
+        values: Mapping[str, Any],
+        steps: Sequence[Mapping[str, Any]] = (),
+        recommendation: Mapping[str, Any] | None = None,
+        *,
+        reset: bool = False,
+    ) -> None:
+        """Upsert one rollout, its steps and this window's recommendation in one transaction.
+
+        `values` holds `id` and the columns to set (all required columns for a new rollout). Steps
+        are inserted or updated by id. The recommendation is inserted once per (rollout, `ts`): a
+        window scored again keeps its first row. `reset` drops the rollout's earlier row, steps and
+        history first (a new RolloutMonitor under an old name, so the same id).
+        """
+        now = self._clock()
+        rollout_id = str(values["id"])
+        with self._write("rollout_save") as session:
+            row = session.get(Rollout, rollout_id)
+            if reset and row is not None:
+                session.execute(delete(RolloutStepRecord).where(RolloutStepRecord.rollout_id == rollout_id))
+                session.execute(
+                    delete(RecommendationRecord).where(RecommendationRecord.rollout_id == rollout_id)
+                )
+                session.delete(row)
+                session.flush()
+                row = None
+            fields = {k: v for k, v in values.items() if k in ROLLOUT_COLUMNS and k != "id"}
+            fields.pop("created_at", None)
+            fields.pop("updated_at", None)
+            if row is None:
+                session.add(Rollout(id=rollout_id, created_at=now, updated_at=now, **fields))
+            else:
+                for key, value in fields.items():
+                    setattr(row, key, value)
+                row.updated_at = now
+            if steps:
+                wanted = {str(s["id"]): s for s in steps}
+                existing = {
+                    r.id: r
+                    for r in session.scalars(
+                        select(RolloutStepRecord).where(
+                            RolloutStepRecord.rollout_id == rollout_id,
+                            RolloutStepRecord.id.in_(list(wanted)),
+                        )
+                    )
+                }
+                for step_id, step in wanted.items():
+                    record = existing.get(step_id)
+                    current = (
+                        str(step["kind"]),
+                        str(step["node"]),
+                        str(step["ts_start"]),
+                        step.get("ts_end"),
+                    )
+                    if record is None:
+                        session.add(
+                            RolloutStepRecord(
+                                rollout_id=rollout_id,
+                                id=step_id,
+                                kind=current[0],
+                                node=current[1],
+                                ts_start=current[2],
+                                ts_end=current[3],
+                                created_at=now,
+                                updated_at=now,
+                            )
+                        )
+                    elif (record.kind, record.node, record.ts_start, record.ts_end) != current:
+                        record.kind, record.node, record.ts_start, record.ts_end = current
+                        record.updated_at = now
+            ts = (recommendation or {}).get("ts")
+            if recommendation is not None and ts:
+                stored = session.scalar(
+                    select(RecommendationRecord.seq).where(
+                        RecommendationRecord.rollout_id == rollout_id, RecommendationRecord.ts == str(ts)
+                    )
+                )
+                if stored is None:
+                    hysteresis = recommendation.get("hysteresis") or {}
+                    session.add(
+                        RecommendationRecord(
+                            rollout_id=rollout_id,
+                            ts=str(ts),
+                            action=str(recommendation["action"]),
+                            risk=float(recommendation["risk"]),
+                            state=str(hysteresis.get("state") or recommendation["action"]),
+                            since=hysteresis.get("since"),
+                            reasons=list(recommendation.get("reasons") or []),
+                            created_at=now,
+                        )
+                    )
+
+    def update_rollout(self, rollout_id: str, **values: Any) -> dict[str, Any] | None:
+        """Set some columns of a stored rollout; None when it is not stored."""
+        with self._write("rollout_update") as session:
+            row = session.get(Rollout, rollout_id)
+            if row is None:
+                return None
+            for key, value in values.items():
+                if key in ROLLOUT_COLUMNS and key not in ("id", "created_at", "updated_at"):
+                    setattr(row, key, value)
+            row.updated_at = self._clock()
+            return rollout_row(row)
+
+    def list_rollouts(self, *, phases: Sequence[str] = (), limit: int, cursor: str | None = None) -> Page:
+        """Newest first by (started_at desc, id asc); the cursor is that pair."""
+        with self._read("rollout_list") as session:
+            query = select(Rollout)
+            if phases:
+                query = query.where(Rollout.phase.in_(list(phases)))
+            if cursor:
+                started, rollout_id = decode_cursor(cursor, 2)
+                query = query.where(
+                    or_(
+                        Rollout.started_at < str(started),
+                        and_(Rollout.started_at == str(started), Rollout.id > str(rollout_id)),
+                    )
+                )
+            rows = session.scalars(
+                query.order_by(Rollout.started_at.desc(), Rollout.id).limit(limit + 1)
+            ).all()
+            items = [rollout_summary(rollout_row(r)) for r in rows[:limit]]
+            next_cursor = (
+                encode_cursor([rows[limit - 1].started_at, rows[limit - 1].id]) if len(rows) > limit else None
+            )
+            return Page(items, next_cursor)
+
+    def rollout_steps(self, rollout_id: str) -> list[dict[str, Any]]:
+        """The rollout's stored steps, oldest first (data-formats §5 order)."""
+        with self._read("rollout_steps") as session:
+            rows = session.scalars(
+                select(RolloutStepRecord).where(RolloutStepRecord.rollout_id == rollout_id)
+            ).all()
+            return sorted((step_document(r) for r in rows), key=_step_key)
+
+    def rollout_history(self, rollout_id: str, *, limit: int = ROLLOUT_HISTORY_LIMIT) -> list[dict[str, Any]]:
+        """The latest `limit` recommendations of the rollout, oldest first."""
+        with self._read("rollout_history") as session:
+            rows = session.scalars(
+                select(RecommendationRecord)
+                .where(RecommendationRecord.rollout_id == rollout_id)
+                .order_by(RecommendationRecord.ts.desc())
+                .limit(limit)
+            ).all()
+            return [recommendation_document(r) for r in reversed(rows)]
+
+    def count_rollouts(self, phase: str = "Watching") -> int:
+        with self._read("rollout_count") as session:
+            return int(session.scalar(select(func.count()).where(Rollout.phase == phase)) or 0)
+
+    def prune_rollouts(self, retention_days: int, *, now: datetime | None = None) -> int:
+        """Delete rollouts that ended before the cutoff (with their steps and history), and every
+        recommendation row older than it. Returns the number of rollouts deleted."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("rollout_prune") as session:
+            ended = func.coalesce(Rollout.ended_at, Rollout.updated_at)
+            ids = list(session.scalars(select(Rollout.id).where(Rollout.phase != "Watching", ended < cutoff)))
+            if ids:
+                session.execute(delete(RolloutStepRecord).where(RolloutStepRecord.rollout_id.in_(ids)))
+                session.execute(delete(RecommendationRecord).where(RecommendationRecord.rollout_id.in_(ids)))
+                session.execute(delete(Rollout).where(Rollout.id.in_(ids)))
+            session.execute(delete(RecommendationRecord).where(RecommendationRecord.ts < cutoff))
+            return len(ids)
+
+    def timeline_steps(
+        self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int
+    ) -> list[dict[str, Any]]:
+        """Step starts in the window, in timeline order (ts desc, id asc), after the cursor.
+
+        A step stored under two rollouts (one superseded the other) is one item, under the older
+        rollout id (the smallest).
+        """
+        with self._read("timeline_steps") as session:
+            query = select(
+                RolloutStepRecord.id,
+                RolloutStepRecord.kind,
+                RolloutStepRecord.node,
+                RolloutStepRecord.ts_start,
+                func.min(RolloutStepRecord.rollout_id),
+            ).where(RolloutStepRecord.ts_start >= from_ts, RolloutStepRecord.ts_start <= to_ts)
+            if after is not None:
+                query = query.where(
+                    keyset_after(RolloutStepRecord.ts_start, RolloutStepRecord.id, "step", after)
+                )
+            rows = session.execute(
+                query.group_by(
+                    RolloutStepRecord.id,
+                    RolloutStepRecord.kind,
+                    RolloutStepRecord.node,
+                    RolloutStepRecord.ts_start,
+                )
+                .order_by(RolloutStepRecord.ts_start.desc(), RolloutStepRecord.id)
+                .limit(limit)
+            ).all()
+            rollout_ids = sorted({str(r[4]) for r in rows})
+            versions = {
+                str(rid): (str(f or ""), str(t or ""))
+                for rid, f, t in session.execute(
+                    select(Rollout.id, Rollout.from_version, Rollout.to_version).where(
+                        Rollout.id.in_(rollout_ids)
+                    )
+                ).all()
+            }
+        out = []
+        for step_id, kind, node, ts_start, rollout_id in rows:
+            from_version, to_version = versions.get(str(rollout_id), ("", ""))
+            out.append(
+                {
+                    "id": str(step_id),
+                    "kind": str(kind),
+                    "node": str(node),
+                    "ts_start": str(ts_start),
+                    "rollout_id": str(rollout_id),
+                    "from_version": from_version,
+                    "to_version": to_version,
+                }
+            )
+        return out

@@ -284,6 +284,7 @@ def _cmd_relnotes_build(args: argparse.Namespace) -> int:
         BuildError,
         build_index,
         fetch_changelogs,
+        resolve_commit,
         write_index,
     )
     from kubepulse.remediation.relnotes.parse import minor_key
@@ -292,14 +293,17 @@ def _cmd_relnotes_build(args: argparse.Namespace) -> int:
         first, last = minor_key(args.first), minor_key(args.last)
         if first[0] != last[0] or first[1] > last[1]:
             raise BuildError("--first and --last must be minors of one major, first <= last")
+        commit = args.commit
+        if not args.from_dir and not commit:
+            commit = resolve_commit(args.ref)  # pin: downloads and cited URLs use the sha
         files = fetch_changelogs(
             args.first,
             args.last,
-            ref=args.ref,
+            ref=commit if (commit and not args.from_dir) else args.ref,
             from_dir=Path(args.from_dir) if args.from_dir else None,
             cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         )
-        header, passages = build_index(files, ref=args.ref, commit=args.commit, retrieved=args.retrieved)
+        header, passages = build_index(files, ref=args.ref, commit=commit, retrieved=args.retrieved)
         out = Path(args.out) if args.out else BUNDLED
         size = write_index(out, header, passages)
     except (BuildError, ValueError, OSError) as exc:
@@ -521,7 +525,11 @@ def build_parser() -> argparse.ArgumentParser:
     relnotes_build.add_argument("--first", default="1.24", metavar="1.NN", help="First minor (default 1.24)")
     relnotes_build.add_argument("--last", default="1.37", metavar="1.NN", help="Last minor (default 1.37)")
     relnotes_build.add_argument("--ref", default="master", help="Git ref of kubernetes/kubernetes to read")
-    relnotes_build.add_argument("--commit", metavar="SHA", help="Source commit to record (40 hex digits)")
+    relnotes_build.add_argument(
+        "--commit",
+        metavar="SHA",
+        help="Source commit (40 hex digits); default: --ref via git ls-remote",
+    )
     relnotes_build.add_argument("--retrieved", metavar="YYYY-MM-DD", help="Retrieval date (default today)")
     relnotes_build.add_argument("--from-dir", metavar="DIR", help="Read CHANGELOG-1.NN.md here; no network")
     relnotes_build.add_argument("--cache-dir", metavar="DIR", help="Reuse and save downloaded files here")

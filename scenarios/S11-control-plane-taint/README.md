@@ -29,8 +29,13 @@ One fault run and one control run, each on a fresh cluster, run on 2026-12-13. T
 |---|---|---|---|---|
 | `results/scenarios/S11-control-plane-taint/fault-1` | fault | true | matched: `k8s-1.24-kubeadm-control-plane-taint-added` on `DaemonSet/s11-agent` (7 findings in all) | impact observed 27 s after the action |
 | `results/scenarios/S11-control-plane-taint/control-1` | control | true | clean (7 findings, none at high or above) | no impact within 120 s |
-| `results/scenarios/S11-control-plane-taint/fault-2` | fault | true | matched: `k8s-1.24-kubeadm-control-plane-taint-added` on `DaemonSet/s11-agent` (7 findings) | re-run at HEAD 800d64a; impact observed 26 s after the action |
-| `results/scenarios/S11-control-plane-taint/control-2` | control | true | clean (7 findings, none at high or above) | re-run at HEAD 800d64a; no impact |
+| `results/scenarios/S11-control-plane-taint/fault-2` | fault | true | matched: `k8s-1.24-kubeadm-control-plane-taint-added` on `DaemonSet/s11-agent` (7 findings) | re-run at git_sha 800d64a, `git_dirty: true`; impact observed 26 s after the action |
+| `results/scenarios/S11-control-plane-taint/control-2` | control | true | clean (7 findings, none at high or above) | re-run at git_sha 800d64a, `git_dirty: true`; no impact |
+
+## Provenance
+
+- Manifests: `fault-2` and `control-2` have `git_sha` 800d64a with `git_dirty: true`; `fault-1` and `control-1` have `git_sha` 1f81958 with `git_dirty: true`. No run was made on a clean tree.
+- `kb_tag` is null in every run because the KB is not frozen yet (`kb-v1` pending).
 
 ## Known gaps and deviations from reality
 

@@ -98,6 +98,9 @@ class FakeEngine:
     def costs(self) -> dict[str, DetectorCost]:
         return {"rules": DetectorCost(windows=1)}
 
+    def build_context(self, history: Any, **kwargs: Any) -> None:
+        return None  # no rollout: the always-on path
+
 
 class FakeExtractor:
     def __init__(self) -> None:

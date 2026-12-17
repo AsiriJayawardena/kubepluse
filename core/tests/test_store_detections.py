@@ -69,7 +69,7 @@ def test_v0004_upgrades_a_populated_v0003_store_and_downgrades_cleanly(tmp_path:
     old = Store(engine, clock=lambda: at(0))
     old.add_audit(actor="token", action="assessment.create")
 
-    upgrade(engine)
+    upgrade(engine, "0004")
     assert current_revision(engine) == "0004"
     assert {i["name"] for i in inspect(engine).get_indexes("detections")} == {
         "ix_detections_ts",

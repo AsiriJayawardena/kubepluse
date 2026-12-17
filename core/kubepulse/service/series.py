@@ -12,8 +12,9 @@ from __future__ import annotations
 import logging
 import math
 import re
+import statistics
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
@@ -264,6 +265,21 @@ class ClusterSeries:
     series: list[tuple[str, list[Point]]]
 
 
+def cohort_medians(
+    series: Sequence[tuple[str, Sequence[Point]]], groups: Sequence[tuple[str, Sequence[str]]]
+) -> list[tuple[str, list[Point]]]:
+    """Per group, the median at each timestamp over the group's nodes that have a sample then."""
+    by_node = dict(series)
+    out: list[tuple[str, list[Point]]] = []
+    for group, members in groups:
+        values: dict[str, list[float]] = {}
+        for node in members:
+            for ts, value in by_node.get(node, ()):
+                values.setdefault(ts, []).append(value)
+        out.append((group, [(ts, float(statistics.median(v))) for ts, v in sorted(values.items())]))
+    return out
+
+
 @dataclass(frozen=True)
 class PingState:
     """The last readiness ping: `at` is when it finished (None before the first)."""
@@ -323,6 +339,14 @@ class SeriesService:
                 per_node[node] = [(_ts(ts), value) for ts, value in element.points]
         series = sorted(per_node.items())
         return ClusterSeries(feature.name, feature.unit, plan.start, plan.end, plan.step, series)
+
+    def cohorts(
+        self, feature: Feature, plan: RangePlan, groups: Sequence[tuple[str, Sequence[str]]]
+    ) -> tuple[ClusterSeries, list[tuple[str, list[Point]]]]:
+        """The cluster query, then per group the median over its nodes that have a sample at each
+        timestamp (api.md, "Rollouts": `/rollouts/{id}/cohorts`)."""
+        result = self.cluster(feature, plan)
+        return result, cohort_medians(result.series, groups)
 
     def refresh_availability(self) -> FeatureAvailability:
         if self.client is not None:

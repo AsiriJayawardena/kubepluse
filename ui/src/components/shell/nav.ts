@@ -32,8 +32,8 @@ export interface NavGroup {
 
 /**
  * Side-nav groups and entries in the order docs/specs/ui-design.md ("UI shell") lists them.
- * Open findings are counted on Upgrade readiness, which lists them today; the Findings entry is
- * the cross-assessment list, not built yet.
+ * Open findings are counted on Upgrade readiness (one assessment's findings); the Findings entry
+ * is the cross-assessment list.
  */
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
@@ -49,7 +49,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: 'Upgrade',
     items: [
       { label: 'Upgrade readiness', to: '/readiness', icon: Upgrade, built: true, badge: 'open-findings' },
-      { label: 'Findings', to: '/findings', icon: Report, built: false },
+      { label: 'Findings', to: '/findings', icon: Report, built: true },
       { label: 'Rollouts', to: '/rollouts', icon: Deploy, built: false },
     ],
   },

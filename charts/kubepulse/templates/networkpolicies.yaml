@@ -42,7 +42,7 @@ does not apply either, which is why the chart refuses that with auth mode none.
 {{- $bundled := include "kubepulse.bundled" . -}}
 {{- $ksm := include "kubepulse.ksmEnabled" . -}}
 {{- /* Ports core may reach on any address (see above). */ -}}
-{{- $anyPorts := list "443" "6443" -}}
+{{- $anyPorts := list -}}
 {{- if not $bundled }}{{ $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.collection.prometheusUrl) }}{{ end -}}
 {{- if or (ne $v.remediation.mode "none") (ne $v.incidents.explain "off") -}}
 {{- $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.remediation.provider.baseUrl) -}}
@@ -94,10 +94,21 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # API server and the configured external endpoints, by port, to any address except the link-local
-    # ranges (cloud metadata at 169.254.169.254, fe80::/10, AWS IPv6 metadata fd00:ec2::254): a
-    # base URL without a port would otherwise open port 80 to the metadata service (see the header).
+    # API server: no `to`, by port. Metadata endpoints serve on port 80, so an except protects nothing.
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+    {{- $otherPorts := without (uniq $anyPorts) "443" "6443" }}
+    {{- if $otherPorts }}
+    # Other endpoints (Prometheus, provider, Git, Postgres). Two peers: in-cluster pods match the
+    # namespaceSelector on every CNI (an ipBlock is meant for cluster-external IPs and, for example,
+    # Cilium does not match pod or node IPs with it); external addresses match the ipBlock, which
+    # excepts the link-local ranges (cloud metadata at 169.254.169.254, fe80::/10, AWS IPv6
+    # metadata fd00:ec2::254) so a base URL without a port cannot open port 80 to the metadata service.
     - to:
+        - namespaceSelector: {}
         - ipBlock:
             cidr: 0.0.0.0/0
             except: [169.254.0.0/16]
@@ -105,10 +116,11 @@ spec:
             cidr: ::/0
             except: [fe80::/10, fd00:ec2::254/128]
       ports:
-        {{- range $p := uniq $anyPorts }}
+        {{- range $p := $otherPorts }}
         - protocol: TCP
           port: {{ $p }}
         {{- end }}
+    {{- end }}
     {{- if $bundled }}
     - to:
         - podSelector:

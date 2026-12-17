@@ -436,10 +436,19 @@ unless your CNI loses the SNAT path to the API server.
 | `kubepulse-kube-state-metrics` (bundled) | TCP 8080 only from VictoriaMetrics | The API server (443, 6443) |
 
 - **Why core egress is by port.** Kubernetes NetworkPolicy matches IP addresses and ports, never
-  host names. The API server's address is not known to the chart, and egress to a hosted provider
-  or a Git host can only be narrowed to its port, which then opens that port to every address
-  except the link-local ranges (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254/128`), so a base URL
-  without a port cannot reach the cloud metadata service. DNS stays open to any address (node-local
+  host names. The API server's address is not known to the chart, so TCP 443 and 6443 are one rule
+  with no `to` (the metadata services serve on port 80, so an except would protect nothing there).
+  Egress to Prometheus, the provider, the Git host, the KB git URL and Postgres can only be
+  narrowed to the port, with two peers in one rule: `namespaceSelector: {}` (every pod in every
+  namespace) and an `ipBlock` for any address except the link-local ranges (`169.254.0.0/16`,
+  `fe80::/10`, `fd00:ec2::254/128`), so a base URL without a port cannot reach the cloud metadata
+  service. Both peers are needed. The Kubernetes NetworkPolicy documentation says of `ipBlock`:
+  "These should be cluster-external IPs, since Pod IPs are ephemeral and unpredictable"
+  (kubernetes.io/docs/concepts/services-networking/network-policies/), and whether an `ipBlock`
+  matches pod or node IPs depends on the CNI. Cilium by default does not, so without the
+  `namespaceSelector` peer an in-cluster Prometheus, LLM (Ollama), Postgres or git server would be
+  unreachable there, while kindnet and Calico would hide the bug. A self-managed API server on the
+  host network is covered by the no-`to` rule. DNS stays open to any address (node-local
   DNS caches sit on a link-local address). To
   restrict by host name, use an egress proxy or a CNI-specific policy (for example Cilium's
   `toFQDNs` or Calico's domain-based rules).

@@ -1,10 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { queryKeys } from '../api/queryKeys';
 import { renderRoute } from '../test/render';
-import { applyInvalidations, invalidationsFor } from './invalidation';
+import { applyInvalidations, createInvalidationBatcher, INVALIDATION_DELAY_MS, invalidationsFor } from './invalidation';
 import type { StreamEvent } from './stream';
 
 const event = (type: string, data: unknown = {}): StreamEvent => ({ type, data, id: '1' });
@@ -82,15 +82,87 @@ describe('applyInvalidations', () => {
   });
 });
 
+describe('createInvalidationBatcher', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function keysOf(spy: { mock: { calls: unknown[][] } }): unknown[] {
+    return spy.mock.calls.map(([filters]) => (filters as { queryKey: unknown }).queryKey);
+  }
+
+  it('turns a burst of detections into one invalidation per key', () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const batcher = createInvalidationBatcher(client);
+
+    for (let i = 0; i < 20; i += 1) {
+      batcher.push(event('detection.created', { id: `d_${i}`, entity_kind: 'cluster', entity: 'cluster', risk: 0.8 }));
+      vi.advanceTimersByTime(20);
+    }
+    expect(spy).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(INVALIDATION_DELAY_MS);
+
+    expect(keysOf(spy)).toEqual([queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all]);
+  });
+
+  it('invalidates distinct keys independently and again after the window', () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const batcher = createInvalidationBatcher(client);
+
+    batcher.push(event('detection.created', { entity_kind: 'node', entity: 'cp-1' }));
+    batcher.push(event('detection.created', { entity_kind: 'node', entity: 'worker-1' }));
+    vi.advanceTimersByTime(INVALIDATION_DELAY_MS);
+    // detections, overview, timeline once each, plus the nodes list and each node's detail.
+    expect(keysOf(spy)).toEqual([
+      queryKeys.detections.all,
+      queryKeys.overview,
+      queryKeys.timeline.all,
+      queryKeys.nodes.list(),
+      queryKeys.nodes.detail('cp-1'),
+      queryKeys.nodes.detail('worker-1'),
+    ]);
+
+    batcher.push(event('assessment.updated'));
+    vi.advanceTimersByTime(INVALIDATION_DELAY_MS);
+    expect(spy).toHaveBeenCalledTimes(8);
+  });
+
+  it('is not postponed by a steady stream, never touches series, and cancel drops pending work', () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    const batcher = createInvalidationBatcher(client);
+
+    for (let i = 0; i < 10; i += 1) {
+      batcher.push(event('assessment.updated'));
+      vi.advanceTimersByTime(INVALIDATION_DELAY_MS / 5);
+    }
+    // Two seconds of events, a window every second: refetched at least once while still streaming.
+    expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(keysOf(spy).some((k) => (k as string[])[0] === 'series')).toBe(false);
+
+    spy.mockClear();
+    batcher.push(event('assessment.updated'));
+    batcher.cancel();
+    vi.advanceTimersByTime(INVALIDATION_DELAY_MS * 2);
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
 describe('LiveStreamProvider', () => {
-  it('refetches the overview when a finding event arrives', async () => {
+  it('refetches the overview when a finding event arrives, after the coalescing window', async () => {
     const { api, stream } = renderRoute('/');
     await screen.findByText('v1.23.17');
     expect(api.callsTo('GET', '/api/v1/overview')).toHaveLength(1);
 
     stream.emit('finding.created', { id: 'f_new', severity: 'high' });
 
-    await waitFor(() => expect(api.callsTo('GET', '/api/v1/overview')).toHaveLength(2));
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/overview')).toHaveLength(2), { timeout: 3000 });
   });
 
   it('refetches everything after a reconnect, in case the replay buffer missed events', async () => {

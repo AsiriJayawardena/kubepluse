@@ -2,12 +2,14 @@
 
 Build time only: core never downloads anything. The tool reads `CHANGELOG-1.NN.md` for a range of
 minors, either from a directory (`--from-dir`, `--cache-dir`) or from
-`https://raw.githubusercontent.com/kubernetes/kubernetes/<ref>/CHANGELOG/` (the only host it talks to),
-keeps the release-relevant passages (`parse.py`) and writes one gzip file of JSON lines:
+`https://raw.githubusercontent.com/kubernetes/kubernetes/<sha>/CHANGELOG/` (the only host it talks to,
+no redirects followed; `<sha>` is `--commit` or the commit `--ref` resolves to through `git ls-remote`,
+so the cited `blob/<sha>` URLs never move), keeps the release-relevant passages (`parse.py`) and
+writes one gzip file of JSON lines:
 
-- line 1, the header: `format`, `index_version`, `retrieved`, `source_url`, `commit` (null when not
-  given: raw.githubusercontent.com does not reveal it), `minors`, `files` (per file: sha256 and
-  bytes of what was read) and `passages`;
+- line 1, the header: `format`, `index_version`, `retrieved`, `source_url`, `commit` (always set by
+  a download build; null only for a `--from-dir` build without `--commit`), `minors`, `files` (per
+  file: sha256 and bytes of what was read) and `passages`;
 - then one passage per line (`passage_line`), ordered by release.
 
 The output is deterministic: gzip carries no timestamp or name, lines have sorted keys, and
@@ -23,6 +25,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
@@ -49,23 +52,64 @@ def changelog_name(minor: str) -> str:
     return f"CHANGELOG-{minor}.md"
 
 
-def _download(url: str) -> bytes | None:
-    """The body, or None on 404 (a minor that has no changelog yet)."""
-    if not url.startswith(RAW_BASE + "/"):
-        raise BuildError("refusing to download from another host")
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect, so the one allowed host is the only host contacted."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None  # the 3xx then surfaces as an HTTPError
+
+
+_OPENER: Final = urllib.request.build_opener(_NoRedirect)
+
+
+def resolve_commit(ref: str = "master") -> str:
+    """The commit `ref` of kubernetes/kubernetes points to now (`git ls-remote`), as 40 hex digits."""
+    if not _REF.match(ref) or ref.startswith("-"):
+        raise BuildError(f"invalid git ref {ref!r}")
+    refs = [ref] if ref.startswith("refs/") else [f"refs/heads/{ref}", f"refs/tags/{ref}"]
+    try:
+        done = subprocess.run(  # noqa: S603
+            ["git", "ls-remote", "https://github.com/kubernetes/kubernetes", *refs],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BuildError(f"cannot resolve {ref!r}: {type(exc).__name__}") from exc
+    if done.returncode != 0:
+        raise BuildError(f"cannot resolve {ref!r}: git ls-remote failed")
+    for line in done.stdout.splitlines():
+        sha = line.split("\t", 1)[0].strip()
+        if _COMMIT.match(sha):
+            return sha
+    raise BuildError(f"cannot resolve {ref!r}: no such ref")
+
+
+def _fetch(url: str) -> bytes | None:
+    """GET without following redirects. The body, or None on 404."""
     request = urllib.request.Request(url, headers={"User-Agent": "kubepulse-relnotes-build"})  # noqa: S310
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
+        with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
             body: bytes = response.read(MAX_DOWNLOAD_BYTES + 1)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
+        if 300 <= exc.code < 400:
+            raise BuildError(f"{url}: redirect refused (HTTP {exc.code})") from exc
         raise BuildError(f"{url}: HTTP {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise BuildError(f"{url}: {type(exc).__name__}") from exc
     if len(body) > MAX_DOWNLOAD_BYTES:
         raise BuildError(f"{url}: larger than {MAX_DOWNLOAD_BYTES} bytes")
     return body
+
+
+def _download(url: str) -> bytes | None:
+    """The body, or None on 404 (a minor that has no changelog yet). One host, no redirects."""
+    if not url.startswith(RAW_BASE + "/"):
+        raise BuildError("refusing to download from another host")
+    return _fetch(url)
 
 
 def fetch_changelogs(

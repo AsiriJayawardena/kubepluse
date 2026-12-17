@@ -272,6 +272,7 @@ def test_timeline_merges_changes_and_findings(seeded: tuple[TestClient, Store]) 
         "object": "apps/Deployment/shop/api",
         "actor": None,
         "severity": "critical",
+        "rollout_id": None,
     }
     assert by_key[("2026-12-13T10:06:00Z", cid(4))]["title"] == "Node cp-1 deleted"
     assert by_key[("2026-12-13T10:05:00Z", cid(3))]["title"] == "ConfigMap shop/cfg: image web: a → b"

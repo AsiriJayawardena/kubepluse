@@ -155,8 +155,29 @@ PRECHANGE='{"status":"not_run"}'
 RESULT_WRITTEN=false
 STEPS_PID=""
 
+# BEGIN not_reportable_reason (tested by testbed/tests/run.sh, which extracts this function)
+# Prints why the run is not reportable, or nothing when it is. A run is reportable only when it ran on a
+# fresh cluster, recorded no error, and its last verify probe worked (the impact window was fully observed).
+LAST_PROBE_OK=false
+not_reportable_reason() {
+  if [ "$FRESH" != true ]; then
+    printf 'reused cluster (--reuse-cluster)'
+  elif [ -n "$ERRORS" ]; then
+    printf 'run recorded errors: %s' "$ERRORS" | tr -d '"'
+  elif [ "$LAST_PROBE_OK" != true ]; then
+    printf 'impact window not fully observed: the last verify probe failed or none ran'
+  fi
+}
+# END not_reportable_reason
+
 write_result() {
   local pass=false json t_inject=t_inject:=null t_impact=t_impact:=null final_state=final_state:=null
+  local reason reportable=true nr_reason=not_reportable_reason:=null
+  reason="$(not_reportable_reason)"
+  if [ -n "$reason" ]; then
+    reportable=false
+    nr_reason="not_reportable_reason=$reason"
+  fi
   if [ "$FATAL" = false ] && [ "$IMPACT_OBSERVED" = "$IMPACT_EXPECTED" ]; then pass=true; fi
   [ -z "$T_INJECT" ] || t_inject="t_inject=$T_INJECT"
   [ -z "$T_IMPACT" ] || t_impact="t_impact=$T_IMPACT"
@@ -167,7 +188,7 @@ write_result() {
     "$t_inject" "$t_impact" "impact_latency_s:=${IMPACT_LATENCY_S:-null}" \
     "impact_timeout_s:=$IMPACT_TIMEOUT_S" "$final_state" "probes:=$PROBES" \
     "prechange:=$PRECHANGE" "errors:=[$ERRORS]" "fresh_cluster:=$FRESH" \
-    "reportable:=$([ "$FRESH" = true ] && echo true || echo false)" \
+    "reportable:=$reportable" "$nr_reason" \
     "cluster_kept:=$KEEP" "written_at=$(utc_now)")" || json=""
   if [ -n "$json" ]; then
     printf '%s\n' "$json" >"$RUN_DIR/result.json"
@@ -392,8 +413,12 @@ while :; do
   probe post
   FINAL_STATE="$V_STATE"
   case "$V_RC" in
-    0 | 10 | 11) consecutive_errors=0 ;;
+    0 | 10 | 11)
+      consecutive_errors=0
+      LAST_PROBE_OK=true
+      ;;
     *)
+      LAST_PROBE_OK=false
       consecutive_errors=$((consecutive_errors + 1))
       if [ "$consecutive_errors" -ge 5 ]; then
         fatal verify_errors "verify.sh failed 5 times in a row (logs/verify.log)"

@@ -1,12 +1,17 @@
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { apiGet, setBearerToken } from './client';
-import { authHeaders, closeSignIn, getToken, handleUnauthorized, openSignIn, signIn, signOut } from './auth';
+import { authHeaders, closeSignIn, getToken, handleUnauthorized, openSignIn, signIn, signOut, useAuth } from './auth';
 import { installApi, problem } from '../test/api';
 
 afterEach(() => vi.restoreAllMocks());
 
 const KEY = 'kubepulse.token';
+
+function getAuthVersion(): number {
+  return renderHook(() => useAuth()).result.current.version;
+}
 
 describe('token store', () => {
   it('keeps the token in memory and localStorage by default, never in sessionStorage', () => {
@@ -108,6 +113,45 @@ describe('token store', () => {
     openSignIn();
     closeSignIn();
     handleUnauthorized();
+  });
+});
+
+describe('other tabs (storage event)', () => {
+  const fire = (key: string | null, newValue: string | null) =>
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    });
+
+  it('signs this tab out when another tab removes the stored token', () => {
+    signIn('tok');
+    const version = getAuthVersion();
+    fire(KEY, null);
+    expect(getToken()).toBeNull();
+    expect(authHeaders()).toEqual({});
+    expect(getAuthVersion()).toBe(version + 1);
+  });
+
+  it('takes over a different token stored by another tab', () => {
+    signIn('old');
+    fire(KEY, ' new ');
+    expect(getToken()).toBe('new');
+    expect(authHeaders()).toEqual({ Authorization: 'Bearer new' });
+  });
+
+  it('signs in a signed-out tab when another tab signs in', () => {
+    fire(KEY, 'from-other-tab');
+    expect(getToken()).toBe('from-other-tab');
+  });
+
+  it('is signed out when the whole storage is cleared, and ignores other keys and unchanged tokens', () => {
+    signIn('tok');
+    const version = getAuthVersion();
+    fire('kubepulse.sideNav', 'rail');
+    fire(KEY, 'tok');
+    expect(getToken()).toBe('tok');
+    expect(getAuthVersion()).toBe(version);
+    fire(null, null);
+    expect(getToken()).toBeNull();
   });
 });
 
