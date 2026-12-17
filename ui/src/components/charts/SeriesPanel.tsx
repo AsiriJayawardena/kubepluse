@@ -8,9 +8,11 @@ import type { TimeWindow } from '../../lib/timeWindow';
 import { RISK_BAND_LABEL, formatRisk, riskBand } from '../../lib/risk';
 import { colorScale, contextColor, paletteSlots, riskColors } from '../../theme/palette';
 import { useTheme } from '../../theme/theme-context';
+import { kpTokens, type ResolvedTheme } from '../../theme/tokens';
 import { EmptyState, Loading } from '../data/states';
 import { Notice } from '../feedback';
 import { describeSeriesError } from './seriesErrors';
+import type { StepMarker, ValueThreshold } from './chartOptions';
 import type { DetectionMarker } from './detectionMarkers';
 import { hasData, latest, layoutSeries, type ChartSeries, type Interval, type MultipleOrder } from './seriesModel';
 import { SeriesTable } from './SeriesTable';
@@ -34,7 +36,8 @@ export interface SeriesPanelProps {
   series: readonly ChartSeries[];
   /** Unit from core's response (`ratio`, `seconds`, `cores`, `bytes`). */
   unit: string | null;
-  window: TimeWindow;
+  /** The window shown, for the empty state and the chart's spoken label. */
+  window: Pick<TimeWindow, 'description'>;
   /** Fixed value domain, for ratios. */
   domain?: readonly [number, number];
   /** Upgrade windows, drawn as markers. */
@@ -45,10 +48,21 @@ export interface SeriesPanelProps {
   order?: MultipleOrder;
   /** Plain-text notes under the chart, such as probes that are not reported. */
   notes?: readonly string[];
+  /** Series colours for a single chart; palette slots in order by default. A module-level function. */
+  colorsFor?: (theme: ResolvedTheme, seriesNames: readonly string[]) => Record<string, string>;
+  /** Rollout steps, drawn as labelled vertical lines (the active one in --kp-accent). Pass a stable reference. */
+  steps?: readonly StepMarker[];
+  /** Labelled horizontal context lines (risk thresholds). Pass a stable reference. */
+  valueThresholds?: readonly ValueThreshold[];
+  /** Draw a filled area (risk over time). */
+  area?: boolean;
+  /** The empty state's text, when the default (no samples in the metrics store) doesn't fit. */
+  empty?: { title: string; body: string };
 }
 
 const NO_MARKERS: readonly Interval[] = [];
 const NO_DETECTIONS: readonly DetectionMarker[] = [];
+const NO_STEPS: readonly StepMarker[] = [];
 const CHART_HEIGHT = '260px';
 const MULTIPLE_HEIGHT = '150px';
 
@@ -70,6 +84,11 @@ export function SeriesPanel({
   detections = NO_DETECTIONS,
   order = 'lowest-first',
   notes = [],
+  colorsFor = colorScale,
+  steps = NO_STEPS,
+  valueThresholds,
+  area = false,
+  empty,
 }: SeriesPanelProps) {
   const headingId = useId();
   const [asTable, setAsTable] = useState(false);
@@ -79,9 +98,10 @@ export function SeriesPanel({
   const names = layout.series.map((s) => s.name).join('\u0000');
   const colors = useMemo(
     // Small multiples colour each chart themselves; the four-series limit applies to one chart only.
-    () => (layout.mode === 'single' ? colorScale(resolved, names ? names.split('\u0000') : []) : {}),
-    [resolved, names, layout.mode],
+    () => (layout.mode === 'single' ? colorsFor(resolved, names ? names.split('\u0000') : []) : {}),
+    [resolved, names, layout.mode, colorsFor],
   );
+  const accent = kpTokens[resolved]['--kp-accent'];
   const ready = status.state === 'ready' && hasData(series);
 
   return (
@@ -121,10 +141,14 @@ export function SeriesPanel({
         <>
           {status.stale ? <StaleNotice error={status.stale.error} updatedAt={status.stale.updatedAt} /> : null}
           {!hasData(series) ? (
-            <EmptyState title="No data in this window">
-              The metrics store has no samples for {title.toLowerCase()} in the {window.description.toLowerCase()}. The
-              agent may not be reporting yet.
-            </EmptyState>
+            empty ? (
+              <EmptyState title={empty.title}>{empty.body}</EmptyState>
+            ) : (
+              <EmptyState title="No data in this window">
+                The metrics store has no samples for {title.toLowerCase()} in the {window.description.toLowerCase()}. The
+                agent may not be reporting yet.
+              </EmptyState>
+            )
           ) : asTable ? (
             <SeriesTable label={`${title}, data table`} series={layout.series} unit={unit ?? ''} />
           ) : (
@@ -142,6 +166,10 @@ export function SeriesPanel({
                     markers={markers}
                     detections={detections}
                     bandColors={riskColors[resolved]}
+                    steps={steps}
+                    accentColor={accent}
+                    valueThresholds={valueThresholds}
+                    area={area}
                   />
                 ) : (
                   <div className="kp-chart__multiples">
@@ -171,6 +199,7 @@ export function SeriesPanel({
             </div>
           )}
           {markers.length > 0 ? <p className="kp-chart__note">{markerNote(markers)}</p> : null}
+          {steps.length > 0 ? <p className="kp-chart__note">{stepNote(steps)}</p> : null}
           {detections.length > 0 ? <p className="kp-chart__note">{detectionNote(detections)}</p> : null}
           {notes.map((note) => (
             <p key={note} className="kp-chart__note">
@@ -236,6 +265,15 @@ function Multiple({
 function detectionNote(detections: readonly DetectionMarker[]): string {
   const top = detections.reduce((a, b) => (b.risk > a.risk ? b : a));
   return `${detections.length} ${detections.length === 1 ? 'detection is' : 'detections are'} marked on the chart; the highest is ${RISK_BAND_LABEL[riskBand(top.risk)].toLowerCase()} risk (${formatRisk(top.risk)}): ${top.detail}`;
+}
+
+/** The step lines in text: how many, and which one is current. */
+function stepNote(steps: readonly StepMarker[]): string {
+  const active = steps.find((s) => s.active);
+  const count = `${steps.length} rollout ${steps.length === 1 ? 'step is' : 'steps are'} marked on the chart at their start`;
+  return active
+    ? `${count}; the current step, ${active.label}, started ${formatTimestamp(active.ts.toISOString()) ?? ''}.`
+    : `${count}.`;
 }
 
 function markerNote(markers: readonly Interval[]): string {

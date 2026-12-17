@@ -1,0 +1,272 @@
+"""Incident types (data-formats §9, `kubepulse-incident/v1`).
+
+`Incident` is the frozen, spec-shaped view that the engine returns and the store keeps; `to_dict`
+gives the §9 JSON with keys in spec order and `from_dict` reads it back (for `IncidentEngine.restore`
+after a leader change). Times are UTC strings `YYYY-MM-DDTHH:MM:SSZ`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Final, Literal, cast
+
+FORMAT: Final = "kubepulse-incident/v1"
+
+EntityKind = Literal["workload", "node", "cluster"]
+State = Literal["open", "resolved"]
+IncidentType = Literal[
+    "image_pull",
+    "crash_loop",
+    "oom",
+    "config_error",
+    "unschedulable",
+    "probe_failure",
+    "node_down",
+    "node_pressure",
+    "network",
+    "unknown",
+]
+Severity = Literal["low", "medium", "high", "critical"]
+TriggerKind = Literal["reason", "event", "detection", "rule"]
+UpdateKind = Literal["opened", "updated", "resolved", "reopened"]
+AgentState = Literal["reporting", "silent", "missing"]
+
+ENTITY_KINDS: Final = ("workload", "node", "cluster")
+STATES: Final = ("open", "resolved")
+TYPES: Final = (
+    "image_pull",
+    "crash_loop",
+    "oom",
+    "config_error",
+    "unschedulable",
+    "probe_failure",
+    "node_down",
+    "node_pressure",
+    "network",
+    "unknown",
+)
+SEVERITIES: Final = ("low", "medium", "high", "critical")  # ascending
+TRIGGER_KINDS: Final = ("reason", "event", "detection", "rule")
+CLUSTER: Final = "cluster"
+MAX_TRIGGERS: Final = 500
+MAX_POD_KEYS: Final = 50
+MAX_LINKED_CHANGES: Final = 50
+
+# ---------------------------------------------------------------- time
+
+
+def parse_time(value: object) -> datetime | None:
+    """An RFC 3339 string (Kubernetes Time or MicroTime) or a datetime, as an aware UTC datetime."""
+    if isinstance(value, datetime):
+        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def format_time(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def require_time(value: object, what: str) -> datetime:
+    parsed = parse_time(value)
+    if parsed is None:
+        raise ValueError(f"{what}: not a timestamp")
+    return parsed
+
+
+# ---------------------------------------------------------------- keys
+
+
+def node_key(name: str) -> str:
+    return f"/Node//{name}"
+
+
+def node_name(key: str) -> str | None:
+    """The node name of a Node object key, or None for any other key."""
+    return key[len("/Node//") :] if key.startswith("/Node//") else None
+
+
+def key_kind(key: str) -> tuple[str, str]:
+    """(group, kind) of an object key `group/kind/namespace/name`; ("", "") for `cluster`."""
+    parts = key.split("/", 3)
+    return (parts[0], parts[1]) if len(parts) == 4 else ("", "")
+
+
+def incident_id(entity_kind: str, entity_key: str, opened_at: str) -> str:
+    digest = hashlib.sha256("\x00".join((entity_kind, entity_key, opened_at)).encode("utf-8"))
+    return "i_" + digest.hexdigest()[:16]
+
+
+# ---------------------------------------------------------------- parts
+
+
+@dataclass(frozen=True)
+class Trigger:
+    kind: TriggerKind
+    ref: str
+    ts: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind, "ref": self.ref, "ts": self.ts}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Trigger:
+        kind = str(data.get("kind"))
+        if kind not in TRIGGER_KINDS:
+            raise ValueError(f"trigger kind {kind!r}")
+        return cls(cast(TriggerKind, kind), str(data.get("ref") or ""), str(data.get("ts") or ""))
+
+
+@dataclass(frozen=True)
+class Cause:
+    """The matched rule row, the likely trigger change and the row's fixed confidence."""
+
+    rule: str
+    change_id: str | None
+    confidence: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"rule": self.rule, "change_id": self.change_id, "confidence": self.confidence}
+
+
+@dataclass(frozen=True)
+class Affected:
+    pods: int = 0
+    nodes: tuple[str, ...] = ()
+    pod_keys: tuple[str, ...] = ()
+    workloads: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pods": self.pods,
+            "nodes": list(self.nodes),
+            "pod_keys": list(self.pod_keys),
+            "workloads": list(self.workloads),
+        }
+
+
+@dataclass(frozen=True)
+class Incident:
+    """One incident (§9). Built by `IncidentEngine`; never mutated."""
+
+    id: str
+    entity_kind: EntityKind
+    entity_key: str
+    state: State
+    opened_at: str
+    type: IncidentType
+    severity: Severity
+    likely_cause: str
+    cause: Cause
+    resolved_at: str | None = None
+    reopened_at: str | None = None
+    last_signal_at: str | None = None
+    affected: Affected = field(default_factory=Affected)
+    during_rollout: str | None = None
+    triggers: tuple[Trigger, ...] = ()
+    linked_changes: tuple[str, ...] = ()
+    linked_findings: tuple[str, ...] = ()
+    analyses: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """The §9 JSON shape, keys in spec order."""
+        return {
+            "id": self.id,
+            "entity": {"kind": self.entity_kind, "key": self.entity_key},
+            "state": self.state,
+            "opened_at": self.opened_at,
+            "resolved_at": self.resolved_at,
+            "reopened_at": self.reopened_at,
+            "last_signal_at": self.last_signal_at,
+            "type": self.type,
+            "severity": self.severity,
+            "likely_cause": self.likely_cause,
+            "cause": self.cause.to_dict(),
+            "affected": self.affected.to_dict(),
+            "during_rollout": self.during_rollout,
+            "triggers": [t.to_dict() for t in self.triggers],
+            "linked_changes": list(self.linked_changes),
+            "linked_findings": list(self.linked_findings),
+            "analyses": list(self.analyses),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Incident:
+        """Read a §9 document back (a stored incident). Raises ValueError on an invalid one."""
+        entity = data.get("entity")
+        if not isinstance(entity, Mapping):
+            raise ValueError("incident: entity missing")
+        kind, state = str(entity.get("kind")), str(data.get("state"))
+        itype, severity = str(data.get("type")), str(data.get("severity"))
+        if kind not in ENTITY_KINDS or state not in STATES or itype not in TYPES or severity not in SEVERITIES:
+            raise ValueError("incident: unknown entity kind, state, type or severity")
+        raw_cause, raw_affected = data.get("cause"), data.get("affected")
+        cause: Mapping[str, Any] = raw_cause if isinstance(raw_cause, Mapping) else {}
+        affected: Mapping[str, Any] = raw_affected if isinstance(raw_affected, Mapping) else {}
+        confidence = cause.get("confidence")
+        return cls(
+            id=str(data.get("id") or ""),
+            entity_kind=cast(EntityKind, kind),
+            entity_key=str(entity.get("key") or ""),
+            state=cast(State, state),
+            opened_at=str(data.get("opened_at") or ""),
+            type=cast(IncidentType, itype),
+            severity=cast(Severity, severity),
+            likely_cause=str(data.get("likely_cause") or ""),
+            cause=Cause(
+                rule=str(cause.get("rule") or ""),
+                change_id=str(cause["change_id"]) if cause.get("change_id") else None,
+                confidence=float(confidence) if isinstance(confidence, int | float) else 0.0,
+            ),
+            resolved_at=_opt_str(data.get("resolved_at")),
+            reopened_at=_opt_str(data.get("reopened_at")),
+            last_signal_at=_opt_str(data.get("last_signal_at")),
+            affected=Affected(
+                pods=int(affected.get("pods") or 0),
+                nodes=tuple(str(n) for n in affected.get("nodes") or ()),
+                pod_keys=tuple(str(p) for p in affected.get("pod_keys") or ()),
+                workloads=tuple(str(w) for w in affected.get("workloads") or ()),
+            ),
+            during_rollout=_opt_str(data.get("during_rollout")),
+            triggers=tuple(Trigger.from_dict(t) for t in data.get("triggers") or () if isinstance(t, Mapping)),
+            linked_changes=tuple(str(c) for c in data.get("linked_changes") or ()),
+            linked_findings=tuple(str(f) for f in data.get("linked_findings") or ()),
+            analyses=tuple(str(a) for a in data.get("analyses") or ()),
+        )
+
+
+def _opt_str(value: object) -> str | None:
+    return str(value) if isinstance(value, str) and value else None
+
+
+@dataclass(frozen=True)
+class IncidentUpdate:
+    """One lifecycle step for core to store and announce.
+
+    `kind` is `opened`, `updated`, `resolved` or `reopened` (announced as `incident.opened`).
+    `fields` names the §9 fields an `updated` changed (never `last_signal_at` alone).
+    """
+
+    kind: UpdateKind
+    incident: Incident
+    fields: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AgentProblem:
+    """An agent silent on a `Ready` node: a KubePulse problem, reported as a finding (§9)."""
+
+    node: str
+    since: str | None
+    detections: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"node": self.node, "since": self.since, "detections": list(self.detections)}

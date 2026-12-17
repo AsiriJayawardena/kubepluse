@@ -1,0 +1,284 @@
+{{- /*
+In-cluster model server (remediation.localModel.enabled, default off; chart README, In-cluster model).
+llama.cpp's server (CPU, MIT) serving one Qwen2.5 instruct GGUF file through the OpenAI-compatible
+/v1/chat/completions. Core reaches it at the Service kubepulse-llm:8080, with the key below.
+
+- Deployment kubepulse-llm: one replica, Recreate (the model PVC is ReadWriteOnce). Restricted Pod
+  Security: UID 65532, read-only root filesystem, no capabilities, seccomp RuntimeDefault, no
+  ServiceAccount token. The upstream image runs as root by default; that it also starts as UID 65532
+  is UNVERIFIED until the kind smoke test (hack/smoke-localmodel.sh) has run. The model PVC is mounted
+  read-only in the server and read-write only in the init container.
+- Init container fetch-model: the same image (it carries curl and sha256sum; its Dockerfile has a curl
+  HEALTHCHECK), so no second image is pinned. It downloads the pinned URL when the file is missing or
+  its SHA-256 differs, checks the SHA-256 of what it downloaded, and fails (deleting the partial file)
+  on a mismatch. A present, verified file is not downloaded again. The URL is https only, passed in the
+  environment and never interpolated into the script.
+- Secret kubepulse-llm-key (key apiKey): random, kept across helm upgrade by lookup (as
+  kubepulse-vm-auth). The server reads it with --api-key-file; core mounts the same Secret at
+  /etc/kubepulse/llm/apiKey. /health needs no key (probes). With helm template (no cluster) lookup
+  returns nothing, so a fresh value is rendered each time: lint only.
+- NetworkPolicy: ingress only from core on 8080; egress DNS and TCP 443 (the download; NetworkPolicy
+  cannot name Hugging Face, so port 443 stays open to every address after the download too). Some
+  CNIs ignore policies for kubelet probes' node traffic; none is needed for them.
+- helm upgrade keeps the PVC (and so the model); disabling the option or helm uninstall deletes it.
+*/ -}}
+{{- if include "kubepulse.localModelEnabled" . }}
+{{- $v := .Values -}}
+{{- $lmv := $v.remediation.localModel -}}
+{{- $m := include "kubepulse.localModel" . | fromYaml -}}
+{{- $ns := include "kubepulse.systemNamespace" . -}}
+{{- $image := $v.images.localModel -}}
+{{- $existing := lookup "v1" "Secret" $ns (include "kubepulse.llmKeySecret" .) -}}
+{{- $key := randAlphaNum 40 | b64enc -}}
+{{- if and $existing $existing.data -}}
+{{- $key = index $existing.data "apiKey" | default $key -}}
+{{- end -}}
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: {{ include "kubepulse.llmKeySecret" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "llm") | nindent 4 }}
+data:
+  apiKey: {{ $key }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kubepulse-llm-models
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "llm") | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $lmv.storage.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $lmv.storage.size | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubepulse-llm
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "llm") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kubepulse.selectorLabels" (dict "root" . "component" "llm") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubepulse-llm
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "llm") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "llm") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubepulse.componentLabels" (dict "root" . "component" "llm") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-model
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              f="/models/${MODEL_FILE}"
+              if [ -f "$f" ] && echo "${MODEL_SHA256}  ${f}" | sha256sum -c - >/dev/null 2>&1; then
+                echo "fetch-model: ${MODEL_FILE} is present and its SHA-256 matches; nothing to download"
+                exit 0
+              fi
+              rm -f "$f" "${f}.part"
+              echo "fetch-model: downloading ${MODEL_FILE}"
+              curl -q --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
+                --connect-timeout 30 --retry 5 --retry-delay 10 --retry-connrefused \
+                --output "${f}.part" "${MODEL_URL}"
+              if ! echo "${MODEL_SHA256}  ${f}.part" | sha256sum -c -; then
+                rm -f "${f}.part"
+                echo "fetch-model: SHA-256 mismatch: refusing to use the download" >&2
+                exit 1
+              fi
+              mv "${f}.part" "$f"
+              echo "fetch-model: ${MODEL_FILE} downloaded and verified"
+          env:
+            - name: MODEL_URL
+              value: {{ $m.url | quote }}
+            - name: MODEL_FILE
+              value: {{ $m.file | quote }}
+            - name: MODEL_SHA256
+              value: {{ $m.sha256 | quote }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      containers:
+        - name: llama-server
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          # The image's entrypoint is /app/llama-server; these are its flags. --port is always set: the
+          # binary's own default is 9931.
+          args:
+            - --model
+            - {{ printf "/models/%s" $m.file | quote }}
+            - --alias
+            - {{ $m.alias | quote }}
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --ctx-size
+            - {{ $lmv.contextSize | quote }}
+            - --parallel
+            - "1"
+            {{- if gt (int $lmv.threads) 0 }}
+            - --threads
+            - {{ $lmv.threads | quote }}
+            {{- end }}
+            - --api-key-file
+            - /etc/kubepulse/llm-key/apiKey
+          env:
+            - name: HOME
+              value: /tmp
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          # /health answers 503 while the model loads and needs no key. The startup probe covers the
+          # load (up to 10 minutes); it does not include the download, which the init container does.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: {{ $lmv.resources.cpu | quote }}
+              memory: {{ $lmv.resources.memory | quote }}
+            limits:
+              {{- with $lmv.resources.cpuLimit }}
+              cpu: {{ . | quote }}
+              {{- end }}
+              memory: {{ $lmv.resources.memoryLimit | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: api-key
+              mountPath: /etc/kubepulse/llm-key
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: kubepulse-llm-models
+        - name: api-key
+          secret:
+            secretName: {{ include "kubepulse.llmKeySecret" . }}
+            defaultMode: 0440
+            items:
+              - key: apiKey
+                path: apiKey
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+{{- if $v.security.networkPolicies }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubepulse-llm
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "llm") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "llm") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "core") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The model download (Hugging Face and its CDN, https). NetworkPolicy matches addresses and ports,
+    # never host names, so port 443 is open to every address.
+    - ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}

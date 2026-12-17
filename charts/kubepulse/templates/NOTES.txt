@@ -48,6 +48,23 @@ instead, with no buffering; add a scrape job for it to your Prometheus.
 The LLM provider key comes from Secret {{ .Values.remediation.provider.apiKeySecret }} (key apiKey) in
 {{ include "kubepulse.systemNamespace" . }}; core does not start without it.
 {{- end }}
+{{- if .Values.remediation.localModel.enabled }}
+{{- $lm := include "kubepulse.localModel" . | fromYaml }}
+
+In-cluster model: llama.cpp serving {{ $lm.alias }} at the Service kubepulse-llm:8080 in
+{{ include "kubepulse.systemNamespace" . }}. The first start downloads the model file ({{ $lm.file }}) into
+its PVC and checks its SHA-256; watch it with:
+  kubectl -n {{ include "kubepulse.systemNamespace" . }} logs deploy/kubepulse-llm -c fetch-model -f
+Qwen2.5 1.5B on CPU is slow and weak at grounded fixes: expect minutes per suggestion (chart README,
+In-cluster model).
+{{- if lt (int .Values.remediation.localModel.contextSize) (add (int .Values.remediation.grounding.maxContextTokens) (int .Values.remediation.provider.maxTokens)) }}
+
+WARNING: remediation.localModel.contextSize ({{ .Values.remediation.localModel.contextSize }}) is below
+remediation.grounding.maxContextTokens + remediation.provider.maxTokens ({{ add (int .Values.remediation.grounding.maxContextTokens) (int .Values.remediation.provider.maxTokens) }}). A
+long grounding pack plus the answer may not fit the model's context and the server will refuse it.
+Lower remediation.grounding.maxContextTokens or raise remediation.localModel.contextSize (more memory).
+{{- end }}
+{{- end }}
 {{- if not .Values.agent.enabled }}
 
 API-only mode: agent.enabled=false. Node-level checks report "unknown" (GKE Autopilot, EKS Fargate).

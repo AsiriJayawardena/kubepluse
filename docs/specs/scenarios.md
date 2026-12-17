@@ -23,7 +23,7 @@ Every scenario needs:
 | S9 | Removed kubelet flag | flag removed | pre-change | 2 | 1 |
 | S10 | Clean upgrade (false-positive control) | none | all | 1 + 2 | 1–3 |
 | S11 | Control-plane taint added in 1.24 | taint added | pre-change + runtime | 1 | 1 |
-| S12 | containerd < 2.0 before 1.38 (blocked on the 1.38 sweep) | node requirement | pre-change | 1 (old node image), 2 to validate | 1 |
+| S12 | containerd < 2.0 before 1.39 (blocked until 1.39 is released and swept) | node requirement | pre-change | 1 (old node image), 2 to validate | 1 |
 | S13 | cgroup v1 before 1.35 | node requirement | pre-change | 2 | 1 |
 | S14 | Bad image: a missing tag (A) and an image that crashes at start (B) | everyday incident | incident (`image_pull`, `crash_loop`) linked to the triggering change | 1 | 2–3 |
 | S15 | Node outage: a worker stops | everyday incident | incident (`node_down`) with its affected pods | 1 | 2–3 |
@@ -170,12 +170,13 @@ S10 feeds the false-positive rates in E1 and E2.
 - **Verify:** impacted when the DaemonSet's scheduled count is below desired-including-control-plane, with control-plane pods missing.
 - **Ground truth:** `k8s-1.24-kubeadm-control-plane-taint-added` on `DaemonSet/s11-agent`.
 
-## S12: containerd < 2.0 before 1.38
+## S12: containerd < 2.0 before 1.39
 
-- **Retargeted from 1.36 to 1.38 (author decision, 2026-12-13); blocked until 1.38 is released and swept.** The 1.35 release blog asks for containerd 2.0 "before upgrading to the next Kubernetes version". However, CHANGELOG-1.36 (PR #136846) defers the removal of the kubelet's legacy configuration fallback to 1.37, and CHANGELOG-1.37 (PR #139121) defers it again to 1.38, "to align with containerd `v1.7` support". The v1.38 sneak-peek blog says that in 1.38 the legacy mechanism is "both deprecated and unavailable unless explicitly re-activated". The 1.38 KB sweep must confirm this against CHANGELOG-1.38 before the entry exists. If 1.38 defers again, S12 follows the release that enforces it. Sources and quotes: `kb/inventory/README.md`, section "Slice 3d".
+- **Follows the enforcing release, now 1.39 (2026-12-17); blocked until 1.39 is released and swept.** This applies the rule below. The 1.38 sweep found that 1.38 defers again. CHANGELOG-1.38 (Deprecation, PR #144484): "Changed the `kubelet` `CRILosingSupport` metric to report `1.39.0` instead of `1.38.0` as the release where the `cgroupDriver` fallback is planned to be removed." At v1.38.0, a kubelet on a runtime without `RuntimeConfig` logs a warning and falls back to the `cgroupDriver` in its own configuration (`cmd/kubelet/app/server.go`, `getCgroupDriverFromCRI`). The feature gate named in the sneak peek is not in CHANGELOG-1.38 or in `kube_features.go` at v1.38.0. A 1.38 upgrade therefore only warns, through the low-severity entry `k8s-1.38-containerd-v1-cgroup-driver-fallback-warning`. 1.39 is unreleased, and the date has moved three times, so if 1.39 defers again S12 moves again. Sources and quotes: `kb/inventory/README.md`, section "Slice 1.38".
+- **History: retargeted from 1.36 to 1.38 (author decision, 2026-12-13).** The 1.35 release blog asks for containerd 2.0 "before upgrading to the next Kubernetes version". However, CHANGELOG-1.36 (PR #136846) defers the removal of the kubelet's legacy configuration fallback to 1.37, and CHANGELOG-1.37 (PR #139121) defers it again to 1.38, "to align with containerd `v1.7` support". The v1.38 sneak-peek blog says that in 1.38 the legacy mechanism is "both deprecated and unavailable unless explicitly re-activated". The 1.38 KB sweep must confirm this against CHANGELOG-1.38 before the entry exists. If 1.38 defers again, S12 follows the release that enforces it. Sources and quotes: `kb/inventory/README.md`, section "Slice 3d".
 - **Testbed:** a kind node image whose bundled containerd is 1.7.x. Check `kubectl get nodes -o wide` (CONTAINER-RUNTIME) and pick the image from kind release notes.
-- **Ground truth:** `k8s-1.38-containerd-v2-required` on every such node, with target version 1.38. The id is provisional until the 1.38 sweep writes the entry.
-- **Validation:** Tier 2, kubelet 1.38 on a containerd 1.7 node, recording exactly what fails, including whether re-activating the legacy mechanism avoids the failure.
+- **Ground truth:** `k8s-1.39-containerd-v2-required` on every such node, with target version 1.39. The id is provisional until the 1.39 sweep writes the entry.
+- **Validation:** Tier 2, kubelet 1.39 on a containerd 1.7 node, recording exactly what fails, including whether re-activating the legacy mechanism avoids the failure. A kubelet 1.38 run on the same node may be recorded as the negative case: it should only warn.
 
 ## S13: cgroup v1 before 1.35 (Tier 2)
 

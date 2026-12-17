@@ -51,6 +51,18 @@ export type SeriesFeatureList = Schemas['FeatureList'];
 
 export type Problem = Schemas['Problem'];
 
+export type Rollout = Schemas['Rollout'];
+export type RolloutDetail = Schemas['RolloutDetail'];
+export type RolloutList = Schemas['RolloutList'];
+export type RolloutStep = Schemas['RolloutStep'];
+export type RolloutStepKind = RolloutStep['kind'];
+export type RolloutRecommendation = Schemas['RolloutRecommendation'];
+export type RolloutAction = RolloutRecommendation['action'];
+export type RolloutPhase = Rollout['phase'];
+export type RolloutKind = Rollout['kind'];
+export type CohortSeries = Schemas['CohortSeries'];
+export type CohortPoints = Schemas['CohortPoints'];
+
 export type Remediation = Schemas['Remediation'];
 export type RemediationState = Remediation['state'];
 export type Suggestion = Schemas['Suggestion'];

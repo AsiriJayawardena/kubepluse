@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.38-containerd-v1-cgroup-driver-fallback-warning
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: low

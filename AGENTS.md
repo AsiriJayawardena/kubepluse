@@ -94,6 +94,7 @@ Create directories as work lands, following this map.
 | Install on kind (bundled VictoriaMetrics, kube-state-metrics and the otelcol sidecar) | `make testbed-up PROFILE=default && make images CONTEXT=kind-kubepulse-default && make install CONTEXT=kind-kubepulse-default` |
 | Install on kind with dashboard token auth (generates the Secret; prints only the command to read it) | `make install CONTEXT=kind-kubepulse-default DASHBOARD_TOKEN=1` (runs `bash hack/install.sh install <context> --dashboard-token`) |
 | Chart smoke test on kind (ends with an uninstall; reinstall afterwards) | `bash hack/smoke-chart.sh kind-kubepulse-default` |
+| In-cluster model smoke test on kind (opt-in, not in CI; pulls a 316 MB image and downloads a 1.1 GB model; add `KUBEPULSE_DASHBOARD_TOKEN` for the Suggest-a-fix step) | `bash hack/smoke-localmodel.sh kind-kubepulse-default` |
 | Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
 | KB | `make kb-validate` (runs `cd core && uv run kubepulse kb validate ../kb`) |
 | Rebuild the bundled release-note index (R items; downloads `CHANGELOG-1.NN.md` from raw.githubusercontent.com) | `cd core && uv run kubepulse relnotes build [--first 1.24] [--last 1.37] [--cache-dir DIR] [--retrieved YYYY-MM-DD]` (offline: `--from-dir DIR`) |

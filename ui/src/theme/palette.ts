@@ -70,6 +70,19 @@ export function colorScale(theme: ResolvedTheme, seriesNames: readonly string[])
   return Object.fromEntries(seriesNames.map((name, i) => [name, slots[i] as string]));
 }
 
+/** Series names on the cohort chart. */
+export const COHORT_LABEL = { upgraded: 'Upgraded', pending: 'Pending' } as const;
+
+/**
+ * Cohort chart colours (docs/specs/ui-design.md, "Charts"): the upgraded cohort in slot 1, the
+ * pending cohort (the control group) in the context colour.
+ */
+export function cohortColorScale(theme: ResolvedTheme, seriesNames: readonly string[]): Record<string, string> {
+  return Object.fromEntries(
+    seriesNames.map((name) => [name, name === COHORT_LABEL.pending ? contextColor[theme] : paletteSlots[theme][0]]),
+  );
+}
+
 /**
  * Detection markers on charts, by risk band (lib/risk.ts). Warm hues are for attention states only:
  * yellow for low, orange for investigate, red for high. The band's name is always in the marker's

@@ -1,0 +1,6 @@
+description: Node facts show --feature-gates with SeparateTaintEvictionController in the kube-controller-manager static pod flags.
+current_version: '1.37'
+target_version: '1.38'
+server_version: v1.37.0
+node_versions:
+  cp-1: v1.37.0

@@ -48,6 +48,9 @@ export function formatSeriesValue(value: number, unit: string | null | undefined
       return formatBytes(value);
     case 'bool':
       return value >= 0.5 ? 'Active' : 'Inactive';
+    case 'risk':
+      // A rollout's window risk (0 to 1): two decimals, the way the detectors report it.
+      return value.toFixed(2);
     default:
       return unit ? `${trimmed(value, 2)} ${unit}` : trimmed(value, 2);
   }
@@ -66,6 +69,8 @@ export function unitAxisTitle(unit: string | null | undefined): string {
       return 'Memory';
     case 'bool':
       return 'State';
+    case 'risk':
+      return 'Risk';
     default:
       return unit ?? 'Value';
   }

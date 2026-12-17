@@ -1,0 +1,31 @@
+id: k8s-1.38-kube-scheduler-pod-scheduling-readiness-gate-removed
+title: kube-scheduler 1.38 removes the PodSchedulingReadiness feature gate
+component: kube-scheduler
+change_type: flag_removed
+applies:
+  version: '1.38'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: flag_removed
+  params:
+    component: kube-scheduler
+    flag: --feature-gates
+    value_regex: ^PodSchedulingReadiness=
+message: The kube-scheduler on {node} sets the feature gate {value}, which Kubernetes {version} removes because scheduling readiness is always enabled.
+remediation_hint: Remove PodSchedulingReadiness from --feature-gates in the kube-scheduler static Pod manifest and from any installer configuration that generates it before upgrading the control plane. Check the other control-plane components for the same gate, because the release note says "and related components".
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.38.md
+  kind: changelog
+  retrieved: '2026-12-17'
+  quote: Removed the `PodSchedulingReadiness` feature gate from `kube-scheduler` and related components because the feature is always enabled. Remove this gate from any `--feature-gates` configuration before upgrading.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.38.0/staging/src/k8s.io/component-base/featuregate/feature_gate.go
+  kind: source-code
+  retrieved: '2026-12-17'
+  quote: 'errs = append(errs, fmt.Errorf("unrecognized feature gate: %s", k))'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.38-kube-scheduler-pod-scheduling-readiness-gate-removed/positive
+  negative: fixtures/k8s-1.38-kube-scheduler-pod-scheduling-readiness-gate-removed/negative
+notes: 'Urgent Upgrade Notes ("ACTION REQUIRED"), PR #141741; the 1.38 release blog lists the gate among the removed long-stable gates. The note names kube-scheduler "and related components" without listing them; this entry covers kube-scheduler only, and a sibling entry for kube-apiserver (which also carried the gate in earlier releases) is not written because the changelog does not name it: UNVERIFIED, author to decide. Consequence of leaving the gate set is not stated; see the same inference and caveat in k8s-1.38-kube-controller-manager-separate-taint-eviction-gate-removed (unknown gate returned as an error in v1.38.0 component-base source; exit at startup inferred, UNVERIFIED). Severity high rests on it.'

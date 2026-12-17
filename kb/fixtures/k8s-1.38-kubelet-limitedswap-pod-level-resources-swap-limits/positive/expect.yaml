@@ -1,0 +1,7 @@
+findings:
+- kb_id: k8s-1.38-kubelet-limitedswap-pod-level-resources-swap-limits
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: low

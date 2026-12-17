@@ -19,6 +19,7 @@ risk introduced by version upgrades. The project overview is in the repository `
 | core Deployment, Service (8080 API, 8081 metrics) and SQLite PVC; LLM key and dashboard token mounts | |
 | agent DaemonSet (hostNetwork) with the otelcol sidecar (`agent.otelcol.enabled`), canary DaemonSet (pod network) | |
 | bundled metrics stack (`collection.mode: bundled`): VictoriaMetrics single-node (StatefulSet, PVC, Service `kubepulse-vm`) and kube-state-metrics | |
+| in-cluster model (`remediation.localModel.enabled`, default off): llama.cpp server, PVC, Service `kubepulse-llm`, generated key, NetworkPolicy ([In-cluster model](#in-cluster-model)) | |
 | NetworkPolicies for core, VictoriaMetrics and kube-state-metrics (`security.networkPolicies`) | |
 | Render guards and a strict values schema | |
 
@@ -205,7 +206,8 @@ ADR-0004: the agent's data channel and a reused metrics store; KubePulse builds 
   mounted Secret through `--metrics-auth-dir` (`docs/specs/config.md`).
   Probes switch to TCP, because `httpGet` cannot carry the credentials. To read the password:
   `kubectl -n kubepulse-system get secret kubepulse-vm-auth` (decode it yourself; the chart and its
-  checks never print it). This is the one Secret the chart renders; helm uninstall removes it.
+  checks never print it). With the in-cluster model on, the chart also renders
+  `kubepulse-llm-key` (below); these are the only two Secrets it renders. helm uninstall removes them.
 
 ### Existing Prometheus (`collection.mode: existing-prometheus`)
 
@@ -300,6 +302,82 @@ The default `http://ollama.kubepulse-system.svc:11434/v1` assumes an Ollama Serv
 host address (for example `host.docker.internal` on Docker Desktop), and the server must listen on
 an address the cluster can reach, not only on `127.0.0.1`.
 
+## In-cluster model
+
+`remediation.localModel.enabled=true` runs a small language model inside the cluster, so "Suggest a
+fix" works with no hosted provider, no key to manage, no per-call cost and no internet at run time
+(the download aside). It is **off by default** and chart-only (core never sees the key
+`remediation.localModel`; `docs/specs/config.md`, "Chart-only values").
+
+```bash
+helm upgrade --install kubepulse charts/kubepulse -n default --set remediation.localModel.enabled=true
+kubectl -n kubepulse-system logs deploy/kubepulse-llm -c fetch-model -f    # the first start downloads the model
+```
+
+**What it renders** (`templates/localmodel.yaml`; all in `kubepulse-system`):
+
+| Object | Detail |
+|---|---|
+| Deployment `kubepulse-llm` | One replica, Recreate. llama.cpp's `llama-server` (`images.localModel`: `ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87...`, CPU, MIT licence, about 316 MB compressed). Non-root UID 65532, read-only root filesystem, no capabilities, seccomp `RuntimeDefault`, no ServiceAccount token. Flags: `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (the binary's default is 9931), `--ctx-size`, `--parallel 1`, `--api-key-file`. Startup, readiness and liveness probes on `/health` |
+| Init container `fetch-model` | The same image (it carries `curl` and `sha256sum`, so no second image is pinned). Downloads the pinned URL into the PVC when the file is missing or its SHA-256 differs, verifies the SHA-256 of the download, and **fails on a mismatch**. A present, verified file is never downloaded again |
+| PVC `kubepulse-llm-models` | `storage.size` (5Gi): the model file. Kept by `helm upgrade`; deleted when you disable the option or uninstall (the model is downloaded again on the next enable) |
+| Service `kubepulse-llm` | Port 8080 |
+| Secret `kubepulse-llm-key` | Key `apiKey`, random, kept across `helm upgrade` by `lookup` (`helm template` renders a fresh one, for linting only). Mounted into the server (`--api-key-file`) and into core at `/etc/kubepulse/llm/apiKey`. Core sends it only to the Service URL. Rotate it by deleting the Secret and running `helm upgrade` |
+| NetworkPolicy `kubepulse-llm` | Ingress: TCP 8080 only from core. Egress: DNS and TCP 443 to any address (the download; NetworkPolicy matches addresses and ports, never host names, so it cannot be limited to Hugging Face, and it stays open after the download) |
+
+Core is wired automatically: `remediation.provider` is rendered as `baseUrl:
+http://kubepulse-llm.kubepulse-system.svc:8080/v1`, `model: <alias>` and the generated key. Core allows
+a key over plain http for `*.svc` hosts, and redaction still applies (and may be turned off only for
+cluster-local providers). Leave the provider keys at their defaults: any other value is a render error.
+
+**Models.** Pinned by Hugging Face repository commit and SHA-256 (values checked 2026-12-16 against
+the registry; the checksums were not recomputed on a downloaded file until the smoke test runs).
+
+| `preset` | Model file | Size | Licence | Use |
+|---|---|---|---|---|
+| `tiny` | Qwen2.5-0.5B-Instruct q4_k_m | 491 MB | Apache-2.0 | Very small nodes. Expect weak grounded fixes |
+| `default` | Qwen2.5-1.5B-Instruct q4_k_m | 1.12 GB | Apache-2.0 | The default |
+| `better` | Qwen2.5-1.5B-Instruct q8_0 | 1.89 GB | Apache-2.0 | More precise, more memory and time |
+
+**Why there is no 3B preset.** Qwen2.5-3B-Instruct is under the **Qwen Research License**, which
+allows research or evaluation use only ("Non-Commercial"). A preset would put a non-commercial model
+one flag away from a production install, so it is not offered. You may still name any GGUF file with
+`remediation.localModel.custom` (`url` over https, `sha256` required, `alias`); **you** are then
+responsible for its licence. The 7B model is Apache-2.0 but is not offered either: its repository was
+not examined and it does not fit a laptop.
+
+**Disk and memory.** The model file (above) lives on the PVC, and the image adds about 316 MB in each
+node that runs it (about 1.5 GB for the default preset in a kind node). The server needs at least the
+model's size in memory plus the context cache: the defaults request 2Gi and limit 3Gi, and ask for 1 CPU
+with no CPU limit. These are starting values to be measured on kind (UNVERIFIED until
+`hack/smoke-localmodel.sh` has run); `kubectl top pod -l app.kubernetes.io/component=llm` shows them.
+On an 8 GB laptop running kind, use `tiny` if the node comes under memory pressure.
+
+**Speed and quality: UNVERIFIED.** No tokens-per-second figure for these models on CPU comes from a
+primary source. Expect a suggestion to take minutes, not seconds, on a few CPU cores, and a 1.5B model
+to follow the grounded evidence loosely. Core asks for schema-constrained JSON (`response_format`
+`json_schema`), which guarantees valid JSON, not a correct fix: the validation chain still judges the
+answer. Core's `remediation.provider.timeoutSeconds` (120) may be too short on a slow CPU: raise it.
+The prompt plus the answer must fit `contextSize` (4096): `remediation.grounding.maxContextTokens`
+defaults to 6000, so lower it (for example 2500) or raise `contextSize` (more memory); `NOTES.txt`
+warns when they do not fit.
+
+**Not verified yet.** That the upstream image starts as UID 65532 with a read-only root filesystem (it
+runs as root by default); that its `sh`, `curl` and `sha256sum` exist as the init container assumes;
+the probe timings; and core's behaviour against a real llama.cpp answer. Run
+`bash hack/smoke-localmodel.sh kind-kubepulse-default` (sandbox only; it downloads about 1.4 GB).
+
+**Switching to a hosted provider** (for example `gpt-4o-mini`): turn the option off and use the
+[AI provider](#ai-provider) values; the PVC and the model are deleted with it.
+
+```bash
+helm upgrade kubepulse charts/kubepulse -n default --reuse-values \
+  --set remediation.localModel.enabled=false \
+  --set remediation.provider.baseUrl=https://api.openai.com/v1 \
+  --set remediation.provider.model=gpt-4o-mini \
+  --set remediation.provider.apiKeySecret=kubepulse-llm-hosted   # a Secret you create, key apiKey
+```
+
 ## Dashboard token auth on kind
 
 ```bash
@@ -325,6 +403,7 @@ The chart refuses to render, with a message that starts with `kubepulse:`, when:
 | `collection.mode: existing-prometheus` without `prometheusUrl` | core has nothing to query |
 | `core.hostNetwork: true` with `dashboard.auth.mode: none` | core listens on every interface, so on the host network the unauthenticated API would be served on every node IP, outside NetworkPolicy |
 | release namespace `kubepulse-system` or `kubepulse-agent` | see [Namespaces](#namespaces) |
+| `remediation.localModel.enabled` with `remediation.mode: none`, or with a `remediation.provider.baseUrl`, `model` or `apiKeySecret` other than the chart defaults | the chart renders the provider itself; a different value would be silently overridden |
 
 `helm template` does not know the cluster's API kinds; add
 `--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` to render the dry-run
@@ -431,7 +510,8 @@ unless your CNI loses the SNAT path to the API server.
 
 | Policy | Ingress | Egress |
 |---|---|---|
-| `kubepulse-core` | Default deny. Allowed: the kubelet's probes (node-originated traffic, which the common CNIs permit without a rule); TCP 8080 from any namespace only with `dashboard.ingress.enabled` (which needs token or oidc auth; the ingress controller's namespace is unknown to the chart, so narrow it with your own policy); TCP 8081 from VictoriaMetrics (bundled) | DNS (53/UDP and TCP, any address, so node-local DNS caches work); the API server (TCP 443 and 6443, any address); VictoriaMetrics pods on 8428 (bundled) or the port of `prometheusUrl`; the LLM provider's port from `remediation.provider.baseUrl` (when `remediation.mode` is not `none` or `incidents.explain` is not `off`; 443 for an https provider); 443 for the Git host in PR mode; the KB git URL's port; 5432 for Postgres |
+| `kubepulse-core` | Default deny. Allowed: the kubelet's probes (node-originated traffic, which the common CNIs permit without a rule); TCP 8080 from any namespace only with `dashboard.ingress.enabled` (which needs token or oidc auth; the ingress controller's namespace is unknown to the chart, so narrow it with your own policy); TCP 8081 from VictoriaMetrics (bundled) | DNS (53/UDP and TCP, any address, so node-local DNS caches work); the API server (TCP 443 and 6443, any address); VictoriaMetrics pods on 8428 (bundled) or the port of `prometheusUrl`; the LLM provider's port from `remediation.provider.baseUrl` (when `remediation.mode` is not `none` or `incidents.explain` is not `off`; 443 for an https provider); 443 for the Git host in PR mode; the KB git URL's port; 5432 for Postgres. With the in-cluster model on, the provider rule is instead TCP 8080 to the `kubepulse-llm` pods only |
+| `kubepulse-llm` (in-cluster model) | TCP 8080 only from core | DNS; TCP 443 to any address (the model download; NetworkPolicy cannot name Hugging Face) |
 | `kubepulse-vm` (bundled) | TCP 8428 only from core, the agent pods (when off the host network), and `platform.nodeCidrs` | DNS; kube-state-metrics 8080; core 8081 |
 | `kubepulse-kube-state-metrics` (bundled) | TCP 8080 only from VictoriaMetrics | The API server (443, 6443) |
 

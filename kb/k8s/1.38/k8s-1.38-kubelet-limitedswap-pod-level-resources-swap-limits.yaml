@@ -1,0 +1,38 @@
+id: k8s-1.38-kubelet-limitedswap-pod-level-resources-swap-limits
+title: kubelet 1.38 computes LimitedSwap limits from pod-level memory settings for Pods that use pod-level resources
+component: kubelet
+change_type: behavior_changed
+applies:
+  version: '1.38'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: node_requirement
+  params:
+    source: node_facts
+    field: kubelet.config.memorySwap.swapBehavior
+    parse: raw
+    at_risk_when:
+      operator: eq
+      value: LimitedSwap
+message: The kubelet on {node} sets memorySwap.swapBehavior to {value}. Kubernetes {version} sets swap limits for Pods that use pod-level resources from the Pod's pod-level memory settings, so a Pod whose pod-level memory request equals its memory limit gets no swap for itself or its containers. Check any such Pods that rely on swap.
+remediation_hint: Before upgrading, list the Pods on LimitedSwap nodes that set spec.resources (pod-level resources) and rely on swap. Give those Pods a pod-level memory limit above the request, or accept that they get no swap.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.38.md
+  kind: changelog
+  retrieved: '2026-12-17'
+  quote: Changed `kubelet` to configure pod-level and container-level cgroup v2 swap limits (`memory.swap.max`) for pods with pod-level resources (`PodLevelResources`) when `memorySwap.swapBehavior` is set to `LimitedSwap`.
+- url: https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
+  kind: blog
+  retrieved: '2026-12-17'
+  quote: a Pod whose pod-level memory request equals its memory limit gets no swap at all, for the Pod or any of its containers, even if a container sets a memory request lower than its limit.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.38.0/staging/src/k8s.io/kubelet/config/v1beta1/types.go
+  kind: source-code
+  retrieved: '2026-12-17'
+  quote: 'SwapBehavior string `json:"swapBehavior,omitempty"`'
+review:
+  status: draft
+fixtures:
+  positive: fixtures/k8s-1.38-kubelet-limitedswap-pod-level-resources-swap-limits/positive
+  negative: fixtures/k8s-1.38-kubelet-limitedswap-pod-level-resources-swap-limits/negative
+notes: 'Feature section, PR #143760; the release blog section "Pod-level resources: swap behavior changes on LimitedSwap nodes" gives the consequence (cgroup v2 Linux nodes only). OVER-APPROXIMATION: the change only matters for Pods that set spec.resources (pod-level resources, GA in 1.38) AND whose pod-level memory request equals the limit; this check sees only the node setting, so it fires on every LimitedSwap node whether or not such Pods exist. Pod-level memory settings are not tested because a node_requirement cannot read Pods; hence severity low and an advisory message. Same nested-struct limitation as k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped: when kubelet.config has no memorySwap block the node records missing_facts (data-formats 3.2). cgroup v1 is not tested; the blog scopes the change to cgroup v2 and the check does not read the cgroup version, so a LimitedSwap node on cgroup v1 would also be flagged (cgroup v1 kubelets refuse to start from 1.35 unless failCgroupV1 is false).'

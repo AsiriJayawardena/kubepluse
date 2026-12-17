@@ -11,6 +11,15 @@ deepCopy keeps the derivation from leaking into .Values for the other templates.
 */ -}}
 {{- $config := deepCopy (omit .Values "images" "hostPaths" "platform") -}}
 {{- $_ := set $config.collection "prometheusUrl" (include "kubepulse.promqlUrl" .) -}}
+{{- /* remediation.localModel is chart-only: core never sees it. When it is on, the chart renders the
+provider (templates/_localmodel.tpl; the validate guard keeps the user's provider keys at their defaults). */ -}}
+{{- $_ := unset $config.remediation "localModel" -}}
+{{- if .Values.remediation.localModel.enabled -}}
+{{- $lm := include "kubepulse.localModel" . | fromYaml -}}
+{{- $_ := set $config.remediation.provider "baseUrl" (include "kubepulse.llmBaseUrl" .) -}}
+{{- $_ := set $config.remediation.provider "model" $lm.alias -}}
+{{- $_ := set $config.remediation.provider "apiKeySecret" (include "kubepulse.llmKeySecret" .) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:

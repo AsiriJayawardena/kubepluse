@@ -1,0 +1,6 @@
+description: Same control-plane node whose kube-controller-manager sets a different feature gate, not the removed one.
+current_version: '1.37'
+target_version: '1.38'
+server_version: v1.37.0
+node_versions:
+  cp-1: v1.37.0

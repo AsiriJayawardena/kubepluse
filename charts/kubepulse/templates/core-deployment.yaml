@@ -136,8 +136,9 @@ spec:
               mountPath: /etc/kubepulse/metrics-auth
               readOnly: true
             {{- end }}
-            {{- if .Values.remediation.provider.apiKeySecret }}
-            # LLM provider key, read by core from /etc/kubepulse/llm/apiKey (hosted providers).
+            {{- if or .Values.remediation.provider.apiKeySecret .Values.remediation.localModel.enabled }}
+            # LLM provider key, read by core from /etc/kubepulse/llm/apiKey (hosted providers, or the
+            # key the chart generates for the in-cluster model).
             - name: llm-api-key
               mountPath: /etc/kubepulse/llm
               readOnly: true
@@ -177,12 +178,13 @@ spec:
               - key: password
                 path: password
         {{- end }}
-        {{- if .Values.remediation.provider.apiKeySecret }}
+        {{- if or .Values.remediation.provider.apiKeySecret .Values.remediation.localModel.enabled }}
         # The user creates this Secret with the key "apiKey"; the kubelet mounts it, the chart never
-        # reads or renders it (chart README, AI provider).
+        # reads or renders it (chart README, AI provider). With the in-cluster model it is the
+        # generated Secret kubepulse-llm-key (templates/localmodel.yaml).
         - name: llm-api-key
           secret:
-            secretName: {{ .Values.remediation.provider.apiKeySecret }}
+            secretName: {{ if .Values.remediation.localModel.enabled }}{{ include "kubepulse.llmKeySecret" . }}{{ else }}{{ .Values.remediation.provider.apiKeySecret }}{{ end }}
             defaultMode: 0440
             items:
               - key: apiKey

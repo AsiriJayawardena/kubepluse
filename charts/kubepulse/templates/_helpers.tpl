@@ -200,6 +200,7 @@ matches on the text after "kubepulse:"; keep the messages stable.
 {{- if and (eq $v.remediation.mode "pull-request") (or (not $v.remediation.gitops.repo) (not $v.remediation.gitops.tokenSecret)) -}}
 {{- fail "kubepulse: remediation.mode=pull-request requires remediation.gitops.repo and remediation.gitops.tokenSecret (the name of a Secret holding a token scoped to that repository)." -}}
 {{- end -}}
+{{- include "kubepulse.validateLocalModel" . -}}
 {{- if and (eq $v.collection.mode "existing-prometheus") (not $v.collection.prometheusUrl) -}}
 {{- fail "kubepulse: collection.mode=existing-prometheus requires collection.prometheusUrl, the PromQL endpoint that core queries." -}}
 {{- end -}}

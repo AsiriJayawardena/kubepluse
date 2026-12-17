@@ -294,6 +294,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rollouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Rollouts */
+        get: operations["list_rollouts_api_v1_rollouts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rollouts/{rollout_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Rollout */
+        get: operations["get_rollout_api_v1_rollouts__rollout_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rollouts/{rollout_id}/cohorts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rollout Cohorts */
+        get: operations["rollout_cohorts_api_v1_rollouts__rollout_id__cohorts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rollouts/{rollout_id}/detections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rollout Detections */
+        get: operations["rollout_detections_api_v1_rollouts__rollout_id__detections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/series": {
         parameters: {
             query?: never;
@@ -790,6 +858,55 @@ export interface components {
             series: components["schemas"]["NodePointsOut"][];
             /** Step */
             step: number;
+            /** To */
+            to: string;
+            /** Unit */
+            unit: string;
+        };
+        /** CohortCounts */
+        CohortCounts: {
+            /** Pending */
+            pending: number;
+            /** Upgraded */
+            upgraded: number;
+        };
+        /** CohortNodes */
+        CohortNodes: {
+            /** Pending */
+            pending: string[];
+            /** Upgraded */
+            upgraded: string[];
+        };
+        /** CohortPoints */
+        CohortPoints: {
+            /**
+             * Cohort
+             * @enum {string}
+             */
+            cohort: "upgraded" | "pending";
+            /** Nodes */
+            nodes: string[];
+            /**
+             * Points
+             * @description [ts, median over the cohort's nodes with a sample].
+             */
+            points: [
+                string,
+                number
+            ][];
+        };
+        /** CohortSeries */
+        CohortSeries: {
+            /** Feature */
+            feature: string;
+            /** From */
+            from: string;
+            /** Series */
+            series: components["schemas"]["CohortPoints"][];
+            /** Step */
+            step: number;
+            /** Steps */
+            steps: components["schemas"]["RolloutStep"][];
             /** To */
             to: string;
             /** Unit */
@@ -1427,6 +1544,20 @@ export interface components {
             /** Ready */
             ready: boolean;
         };
+        /** RecommendationHysteresis */
+        RecommendationHysteresis: {
+            /**
+             * Since
+             * @description When the action last changed.
+             */
+            since?: string | null;
+            /**
+             * State
+             * @description The level this window's risk alone gives.
+             * @enum {string}
+             */
+            state: "continue" | "investigate" | "pause";
+        };
         /**
          * Remediation
          * @description A remediation job (api.md, "Remediation jobs"). The id is also the suggestion id.
@@ -1496,6 +1627,81 @@ export interface components {
              */
             id: string;
         };
+        /**
+         * Rollout
+         * @description A tracked rollout (api.md, "Rollouts").
+         */
+        Rollout: {
+            cohorts: components["schemas"]["CohortCounts"];
+            /** @description The latest step to start. */
+            current_step?: components["schemas"]["RolloutStep"] | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** From Version */
+            from_version: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "kubeadm" | "managed-nodepool" | "cluster-api" | "manual";
+            /**
+             * Name
+             * @description The RolloutMonitor; null when tracked without one.
+             */
+            name?: string | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "auto" | "user";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "Watching" | "Completed" | "Aborted";
+            /**
+             * Reason
+             * @description Aborted only: Superseded or MonitorDeleted.
+             */
+            reason?: string | null;
+            /** @description The latest evaluated window's; null until the first one. */
+            recommendation?: components["schemas"]["RolloutRecommendation"] | null;
+            /** Started At */
+            started_at: string;
+            /**
+             * To Version
+             * @description "" until the target is known.
+             */
+            to_version: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * RolloutContext
+         * @description data-formats §5 RolloutContext: every stored step, oldest first.
+         */
+        RolloutContext: {
+            cohorts: components["schemas"]["CohortNodes"];
+            /** Ended At */
+            ended_at?: string | null;
+            /** From Version */
+            from_version: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "kubeadm" | "managed-nodepool" | "cluster-api" | "manual";
+            /** Rollout Id */
+            rollout_id: string;
+            /** Started At */
+            started_at: string;
+            /** Steps */
+            steps: components["schemas"]["RolloutStep"][];
+            /** To Version */
+            to_version: string;
+        };
         /** RolloutCounts */
         RolloutCounts: {
             /**
@@ -1503,6 +1709,116 @@ export interface components {
              * @default 0
              */
             active: number;
+        };
+        /** RolloutDetail */
+        RolloutDetail: {
+            cohorts: components["schemas"]["CohortCounts"];
+            context: components["schemas"]["RolloutContext"];
+            /** @description The latest step to start. */
+            current_step?: components["schemas"]["RolloutStep"] | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** From Version */
+            from_version: string;
+            /**
+             * History
+             * @description One per evaluated window, oldest first, at most the latest 1,440.
+             */
+            history: components["schemas"]["RolloutRecommendation"][];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "kubeadm" | "managed-nodepool" | "cluster-api" | "manual";
+            /**
+             * Name
+             * @description The RolloutMonitor; null when tracked without one.
+             */
+            name?: string | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "auto" | "user";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "Watching" | "Completed" | "Aborted";
+            /**
+             * Reason
+             * @description Aborted only: Superseded or MonitorDeleted.
+             */
+            reason?: string | null;
+            /** @description The latest evaluated window's; null until the first one. */
+            recommendation?: components["schemas"]["RolloutRecommendation"] | null;
+            /** Started At */
+            started_at: string;
+            /**
+             * To Version
+             * @description "" until the target is known.
+             */
+            to_version: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** RolloutList */
+        RolloutList: {
+            /** Items */
+            items: components["schemas"]["Rollout"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * RolloutRecommendation
+         * @description data-formats §5 Recommendation (advisory: KubePulse never pauses anything).
+         */
+        RolloutRecommendation: {
+            /**
+             * Action
+             * @description After hysteresis.
+             * @enum {string}
+             */
+            action: "continue" | "investigate" | "pause";
+            hysteresis: components["schemas"]["RecommendationHysteresis"];
+            /**
+             * Reasons
+             * @description Detection ids (GET /detections/{id}).
+             */
+            reasons: string[];
+            /**
+             * Risk
+             * @description This window's weighted risk over tied detections.
+             */
+            risk: number;
+            /** Rollout Id */
+            rollout_id: string;
+            /**
+             * Ts
+             * @description The evaluated window's end.
+             */
+            ts?: string | null;
+        };
+        /**
+         * RolloutStep
+         * @description data-formats §5 RolloutStep. `ts_end` is null while the step goes on.
+         */
+        RolloutStep: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cp_upgrade" | "node_cordon" | "node_drain" | "node_upgrade" | "node_uncordon" | "node_replace";
+            /** Node */
+            node: string;
+            /** Ts End */
+            ts_end?: string | null;
+            /** Ts Start */
+            ts_start: string;
         };
         /** SeverityCounts */
         SeverityCounts: {
@@ -1675,6 +1991,11 @@ export interface components {
              * @description Id of the item in its own endpoint (change id, finding id, ...).
              */
             ref: string;
+            /**
+             * Rollout Id
+             * @description step items only: the rollout (GET /rollouts/{id}) the step belongs to.
+             */
+            rollout_id?: string | null;
             /**
              * Severity
              * @description finding items only.
@@ -2992,6 +3313,320 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Remediation"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_rollouts_api_v1_rollouts_get: {
+        parameters: {
+            query?: {
+                /** @description Watching, Completed, Aborted or all; comma-separated. */
+                phase?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloutList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_rollout_api_v1_rollouts__rollout_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rollout id (r_...). */
+                rollout_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloutDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    rollout_cohorts_api_v1_rollouts__rollout_id__cohorts_get: {
+        parameters: {
+            query: {
+                /** @description A catalogue feature, for example `node_cpu`. */
+                feature: string;
+                /** @description RFC 3339; default preWindows x windowSeconds before the start. */
+                from?: string | null;
+                /** @description RFC 3339; default the end, or now. */
+                to?: string | null;
+                /** @description Seconds or a duration (30s, 5m). Raised to keep at most 1,000 points. */
+                step?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The rollout id (r_...). */
+                rollout_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortSeries"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    rollout_detections_api_v1_rollouts__rollout_id__detections_get: {
+        parameters: {
+            query?: {
+                /** @description Detections tied to this step. */
+                step_id?: string | null;
+                /** @description baseline, cohort or step. */
+                mode?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The rollout id (r_...). */
+                rollout_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetectionList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
                 };
             };
             /** @description Unauthorized */

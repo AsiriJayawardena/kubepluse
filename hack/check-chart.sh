@@ -213,6 +213,17 @@ render_and_validate "hosted LLM provider with apiKeySecret" "$TMP/llm-key.yaml" 
   --set remediation.provider.apiKeySecret=kubepulse-llm --set remediation.provider.baseUrl=https://api.openai.com/v1
 render_and_validate "bundled without kube-state-metrics" "$TMP/no-ksm.yaml" \
   --set collection.bundled.kubeStateMetrics.enabled=false
+LM_ON=(--set remediation.localModel.enabled=true)
+render_and_validate "in-cluster model (remediation.localModel, preset default)" "$TMP/lm-default.yaml" "${LM_ON[@]}"
+render_and_validate "in-cluster model, preset tiny" "$TMP/lm-tiny.yaml" "${LM_ON[@]}" --set remediation.localModel.preset=tiny
+render_and_validate "in-cluster model, preset better" "$TMP/lm-better.yaml" "${LM_ON[@]}" --set remediation.localModel.preset=better
+LM_SHA="$(printf 'a%.0s' $(seq 1 64))"
+render_and_validate "in-cluster model, custom url with sha256 and cpuLimit" "$TMP/lm-custom.yaml" "${LM_ON[@]}" \
+  --set remediation.localModel.custom.url=https://example.org/models/custom.gguf \
+  --set remediation.localModel.custom.sha256="$LM_SHA" \
+  --set remediation.localModel.resources.cpuLimit=4 --set remediation.localModel.threads=4
+render_and_validate "in-cluster model with networkPolicies off" "$TMP/lm-nonetpol.yaml" "${LM_ON[@]}" \
+  --set security.networkPolicies=false
 
 native_renders=()
 for r in "${RENDERS[@]}"; do native_renders+=("$(native "$r")"); done
@@ -240,6 +251,15 @@ py_check "VictoriaMetrics, kube-state-metrics and otelcol images pinned by diges
 py_check "apiKeySecret: core mounts key apiKey read-only at /etc/kubepulse/llm/apiKey" \
   hack/chart_checks.py llm-key "$(native "$TMP/llm-key.yaml")" kubepulse-llm
 py_check "defaults: no LLM key mount" hack/chart_checks.py llm-key "$(native "$TMP/defaults.yaml")" -
+py_check "in-cluster model off (defaults): nothing renders, provider untouched" \
+  hack/chart_checks.py localmodel "$(native "$TMP/defaults.yaml")" off
+py_check "in-cluster model, preset default: pinned image, non-root, verified download of the exact file, key, policies, core wiring" \
+  hack/chart_checks.py localmodel "$(native "$TMP/lm-default.yaml")" on:default
+py_check "in-cluster model, preset tiny: exact URL and sha256" hack/chart_checks.py localmodel "$(native "$TMP/lm-tiny.yaml")" on:tiny
+py_check "in-cluster model, preset better: exact URL and sha256" hack/chart_checks.py localmodel "$(native "$TMP/lm-better.yaml")" on:better
+py_check "in-cluster model, custom url: its url, sha256 and alias" hack/chart_checks.py localmodel "$(native "$TMP/lm-custom.yaml")" on:custom
+py_check "NetworkPolicies with the in-cluster model on: core, VictoriaMetrics and kube-state-metrics policies still hold" \
+  hack/chart_checks.py netpols "$(native "$TMP/lm-default.yaml")"
 py_check "NetworkPolicies (defaults, nodeCidrs empty): core, VictoriaMetrics, kube-state-metrics admit only their clients" \
   hack/chart_checks.py netpols "$(native "$TMP/defaults.yaml")"
 py_check "NetworkPolicies (kind values, nodeCidrs set)" hack/chart_checks.py netpols "$(native "$TMP/ci-kind.yaml")"
@@ -334,6 +354,19 @@ fi
 expect_present "defaults: core may reach the default local provider port (11434)" "$TMP/defaults.yaml" 'port: 11434$'
 expect_absent "hosted https provider: no local provider port, 443 only" "$TMP/llm-key.yaml" 'port: 11434$'
 
+expect_absent "in-cluster model off: no kubepulse-llm object" "$TMP/defaults.yaml" 'kubepulse-llm'
+expect_present "in-cluster model on: init container fetch-model" "$TMP/lm-default.yaml" 'name: fetch-model$'
+expect_present "in-cluster model on: model PVC" "$TMP/lm-default.yaml" '^  name: kubepulse-llm-models$'
+expect_present "in-cluster model on: server image pinned by tag and digest" "$TMP/lm-default.yaml" \
+  'image: "ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87450829dc927eca94657029b1a62c951acadc4587c91a786b6e7a2c5a"'
+expect_present "in-cluster model on: runs as UID 65532" "$TMP/lm-default.yaml" 'runAsUser: 65532'
+expect_absent "in-cluster model on: core config has no localModel key" "$TMP/lm-default.yaml" '^        localModel:'
+for lm in lm-default lm-tiny lm-better lm-custom; do
+  expect_absent "no render of the in-cluster model names a 3B model ($lm; Qwen Research License)" "$TMP/$lm.yaml" '[Qq]wen2\.5-3[Bb]'
+done
+expect_present "values.schema.json: the preset enum is tiny, default, better (no 3B)" "$CHART/values.schema.json" \
+  '"preset": \{"enum": \["tiny", "default", "better"\]'
+
 # ------------------------------------------------------------------ 6. render guards
 section "render guards: each one fails as intended"
 expect_render_failure() { # label expected-message-substring helm-args...
@@ -390,6 +423,25 @@ fi
 expect_render_failure "release namespace kubepulse-agent (chart-managed)" \
   'kubepulse: release namespace "kubepulse-agent" is managed by the chart' \
   --namespace kubepulse-agent
+expect_render_failure "in-cluster model with a different provider baseUrl" \
+  'kubepulse: remediation.localModel.enabled=true renders remediation.provider itself' \
+  "${LM_ON[@]}" --set remediation.provider.baseUrl=https://api.openai.com/v1
+expect_render_failure "in-cluster model with a different provider model" \
+  'kubepulse: remediation.localModel.enabled=true renders remediation.provider.model itself' \
+  "${LM_ON[@]}" --set remediation.provider.model=gpt-4o-mini
+expect_render_failure "in-cluster model with a provider apiKeySecret" \
+  'kubepulse: remediation.localModel.enabled=true uses a key the chart generates' \
+  "${LM_ON[@]}" --set remediation.provider.apiKeySecret=kubepulse-llm
+expect_render_failure "in-cluster model with remediation.mode none" \
+  'kubepulse: remediation.localModel.enabled=true needs remediation.mode advise or pull-request' \
+  "${LM_ON[@]}" --set remediation.mode=none
+if render "$TMP/lm-url-same.yaml" "${LM_ON[@]}" \
+  --set remediation.provider.baseUrl=http://kubepulse-llm.kubepulse-system.svc:8080/v1 \
+  --set remediation.provider.model=qwen2.5-1.5b-instruct; then
+  pass "in-cluster model: a provider baseUrl and model equal to the rendered ones are accepted"
+else
+  fail "in-cluster model: a provider baseUrl and model equal to the rendered ones are accepted"
+fi
 
 # ------------------------------------------------------------------ 7. values schema
 section "values.schema.json rejects unknown keys and bad values"
@@ -421,6 +473,19 @@ else
   fail "remediation.provider.seed=42 rejected or missing from core's config"
 fi
 expect_render_failure "VictoriaMetrics image reference with spaces" "$SCHEMA_MSG" --set 'images.victoriametrics=bad ref'
+expect_render_failure "localModel.preset 3b (not a preset: Qwen Research License)" "$SCHEMA_MSG" --set remediation.localModel.preset=3b
+expect_render_failure "localModel.preset unknown (7b)" "$SCHEMA_MSG" --set remediation.localModel.preset=7b
+expect_render_failure "localModel.custom.url without sha256" "$SCHEMA_MSG" \
+  --set remediation.localModel.custom.url=https://example.org/models/custom.gguf
+expect_render_failure "localModel.custom.url over http" "$SCHEMA_MSG" \
+  --set remediation.localModel.custom.url=http://example.org/models/custom.gguf --set remediation.localModel.custom.sha256="$LM_SHA"
+expect_render_failure "localModel.custom.sha256 not 64 hex characters" "$SCHEMA_MSG" \
+  --set remediation.localModel.custom.url=https://example.org/models/custom.gguf --set remediation.localModel.custom.sha256=abc123
+expect_render_failure "localModel.custom.sha256 in upper case" "$SCHEMA_MSG" \
+  --set remediation.localModel.custom.url=https://example.org/models/custom.gguf \
+  --set remediation.localModel.custom.sha256="$(printf 'A%.0s' $(seq 1 64))"
+expect_render_failure "unknown key in localModel" "$SCHEMA_MSG" --set remediation.localModel.bogus=1
+expect_render_failure "localModel server image with a space" "$SCHEMA_MSG" --set 'images.localModel=bad ref'
 if render "$TMP/ok.yaml" --set intelligence.preChange.targetVersion=1.35; then
   pass "valid targetVersion 1.35 accepted"
 else

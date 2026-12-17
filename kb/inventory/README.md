@@ -364,3 +364,55 @@ Counts (inventory rows; yes / partial / no): 1.35 has 28 rows (7 / 6 / 15), 1.36
 - [ ] `k8s-1.37-kubelet-event-record-qps-zero-unlimited`: reads node facts `kubelet.config.eventRecordQPS`; an absent value takes the documented default 50 (`when_absent`, types.go at v1.36.0), an uncollected `kubelet.config` is `missing_facts`.
 - [ ] Portworx pair (1.36): PersistentVolume and inline pod volume as separate entries, as for the other in-tree plugins.
 - [ ] `kb/inventory/1.37.csv` row for IPVS has no `kb_id` because its entry lives under 1.35.
+
+## Slice 1.38: Kubernetes 1.38 (2026-12-17)
+
+Counts (inventory rows; yes / partial / no): 1.38 has 57 rows (3 / 17 / 37). Entries: 6, of which 2 are `manual` (no fixtures) and 4 have a positive and a negative fixture. All are `draft`. Entries, fixtures and the CSV were authored with Write and Edit; a script was used only to check quotes (every quote a whitespace-normalised substring of the downloaded page or source file, at most 300 characters) and CSV shape. The gate `kubepulse kb validate ../kb` reported 206 valid entries, 0 problems, 394 fixtures passed, 0 failed.
+
+**Sweep.** `CHANGELOG-1.38.md` at master, the v1.38.0 section (released 2026-12-16): Urgent Upgrade Notes, Deprecation, API Change and Feature read in full; Other (Cleanup or Flake) read in full; Bug or Regression scanned by keyword only (removed, no longer, default, now reject, breaking, cgroup). The pre-release sections (alpha, beta, rc) were not swept. Also opened: the 1.38 release blog (https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/, the "Deprecations, removals and community updates" section), the 1.38 sneak peek (https://kubernetes.io/blog/2026/11/23/kubernetes-v1-38-sneak-peek/), `CHANGELOG-1.37.md` (the deferral line), and source at tag v1.38.0: `cmd/kubelet/app/server.go`, `pkg/features/kube_features.go` (searched, not quoted), `staging/src/k8s.io/kubelet/config/v1beta1/types.go` and `staging/src/k8s.io/component-base/featuregate/feature_gate.go`. The Deprecated API Migration Guide was not reopened (its latest removal section is 1.32, as in slice 3d).
+
+### The S12 answer (containerd < 2.0)
+
+**`k8s-1.38-containerd-v2-required` is NOT written. 1.38 does not enforce containerd 2.0 and defers again, to 1.39.** What a 1.38 kubelet does on containerd 1.7: it keeps running. It logs a warning and falls back to the `cgroupDriver` in its own configuration. Evidence:
+- CHANGELOG-1.38.md, Deprecation, PR #144484: "Changed the `kubelet` `CRILosingSupport` metric to report `1.39.0` instead of `1.38.0` as the release where the `cgroupDriver` fallback is planned to be removed. Changed the `kubeadm` preflight warning to refer to "a future release" instead of `1.38`."
+- CHANGELOG-1.37.md (the deferral to 1.38, PR #139121): "`kubelet`: Deferred the deprecation removal timeline for the configuration flags (and the related fallback behavior) from `v1.37` to `v1.38` to align with containerd `v1.7` support."
+- Source at v1.38.0, `cmd/kubelet/app/server.go`, function `getCgroupDriverFromCRI`: when `RuntimeConfig` returns `codes.Unimplemented` the kubelet registers `CRILosingSupport`, increments it with the label `"1.39.0"`, logs "CRI implementation should be updated to support RuntimeConfig. Falling back to using cgroupDriver from kubelet config." and returns nil. Other errors are retried three times and then returned (the kubelet exits).
+- The 1.38 sneak peek said the opposite: "In v1.38, the kubelet defaults to not allowing the legacy configuration mechanism: it will be both deprecated and unavailable unless explicitly re-activated." and named a `LegacyCgroupDriverFallback` gate that would re-activate it, and that "the kubelet will actually reject" the `cgroupDriver` field. That gate appears in none of CHANGELOG-1.38, the 1.38 release blog, CHANGELOG-1.37 or `kube_features.go` at v1.38.0 (searched), and the release blog's removals section does not mention the change. The sneak peek is superseded by PR #144484 and the v1.38.0 code.
+
+What is written instead: `k8s-1.38-containerd-v1-cgroup-driver-fallback-warning`, a `deprecation_warning` of severity `low`, a `node_requirement` on `status.nodeInfo.containerRuntimeVersion` (containerd below 2.0.0), the same check as `k8s-1.34-containerd-v1-support-ending`. It does not break anything at 1.38, so S12 as written in `docs/specs/scenarios.md` and `docs/specs/data-formats.md` 3.2 (containerd < 2.0 breaks at 1.38) has no source. A scenario with a hard break needs the release that removes the fallback (1.39 per the metric label, planned and already moved twice), which is not released. The caller updates the specs; the entry is not bent to fit S12. That a runtime lacking `RuntimeConfig` is containerd 1.x rests on the 1.34 and 1.35 blogs and "align with containerd v1.7 support"; containerd source was not opened.
+
+### What was written and what was not
+
+Entries (`kb/k8s/1.38/`):
+- `k8s-1.38-containerd-v1-cgroup-driver-fallback-warning` (above).
+- `k8s-1.38-kubelet-limitedswap-pod-level-resources-swap-limits`: `node_requirement`, `kubelet.config.memorySwap.swapBehavior` equals `LimitedSwap`; severity low because it cannot see Pods (it fires on every LimitedSwap node, an over-approximation) and has the nested-struct `missing_facts` limit of the 1.30 swap entry.
+- `k8s-1.38-kube-controller-manager-separate-taint-eviction-gate-removed` and `k8s-1.38-kube-scheduler-pod-scheduling-readiness-gate-removed`: `flag_removed` on `--feature-gates` with `value_regex`, the two removed gates whose note names a component. Severity high rests on an inference (an unknown gate is returned as an error in component-base source at v1.38.0; exit at startup is not stated).
+- `k8s-1.38-kubelet-userns-subid-range-must-end-below-2-32` and `k8s-1.38-kube-apiserver-oidc-issuer-rsa-key-over-4096-rejected`: `manual`; the at-risk state (`/etc/subuid`, Pod directories, the issuer's JWKS) is outside the snapshot.
+
+Left without entries, with reasons in each row: the kubectl WebSocket opt-out variables (client side, and a leftover variable does nothing); `metrics.k8s.io/v1alpha1` and `apidiscovery.k8s.io/v2beta1` (Go types and discovery content types, not served resource versions, so no `api_removed` entry although the release blog calls them API removals); the other removed feature gates and the DRA gates locked on (the notes do not name the carrying components); the kubelet env-file `#` rejection (file content not in the snapshot); Windows memory metrics; scheduler framework Go API changes; StrictIPCIDRValidation GA (same as slice 3d).
+
+### Open questions for the author (slice 1.38)
+38. S12: confirm that the spec is retargeted (S12 needs the release that removes the fallback, 1.39 per `CRILosingSupport`, or becomes a warning scenario at 1.38). The sneak-peek claim and the shipped code disagree; the shipped code and PR #144484 were used.
+39. Removed feature gates: two entries were written because the notes name a component. For the other removed or locked gates the inventory rows are `partial` with no entry. Decide whether to write one entry per gate and component pair (a check on `--feature-gates` and on `kubelet.config.featureGates`) or leave gates as inventory-only, as slices 3d did.
+40. Severity high for a leftover removed gate rests on an inference; the notes say only "remove before upgrading". Confirm or lower to medium.
+41. The LimitedSwap entry fires on every LimitedSwap node. Keep it as a low-severity advisory, make it `manual`, or drop it. Pod-level `spec.resources` with memory request equal to limit is the real condition and no check kind reads both.
+42. `metrics.k8s.io/v1alpha1` is called an API removal by the release blog but the changelog says "API types from `k8s.io/metrics`". Kept as `api_removed`/`no`, with no entry.
+43. The kubeadm bug-fix row groups nine PRs in one row; the sweep rule "every kubeadm item has a row" is met by the grouping.
+
+### Author review table (slice 1.38)
+
+| Entry | Sources opened | Quote checked | Open questions |
+|---|---|---|---|
+| `k8s-1.38-containerd-v1-cgroup-driver-fallback-warning` | CHANGELOG-1.38 (Deprecation), CHANGELOG-1.37, `server.go` at v1.38.0, 1.38 sneak peek, 1.38 release blog, `kube_features.go` at v1.38.0 | 3 of 3 verbatim | 38; containerd-1.x-lacks-RuntimeConfig link rests on blogs and the 1.37 changelog |
+| `k8s-1.38-kubelet-limitedswap-pod-level-resources-swap-limits` | CHANGELOG-1.38 (Feature), 1.38 release blog, `types.go` at v1.38.0 | 3 of 3 verbatim | 41 |
+| `k8s-1.38-kube-controller-manager-separate-taint-eviction-gate-removed` | CHANGELOG-1.38 (Urgent), 1.38 release blog, `feature_gate.go` at v1.38.0 | 2 of 2 verbatim | 39, 40 |
+| `k8s-1.38-kube-scheduler-pod-scheduling-readiness-gate-removed` | CHANGELOG-1.38 (Urgent), 1.38 release blog, `feature_gate.go` at v1.38.0 | 2 of 2 verbatim | 39, 40; "related components" not named |
+| `k8s-1.38-kubelet-userns-subid-range-must-end-below-2-32` | CHANGELOG-1.38 (Urgent, main and alpha.2 sections) | 2 of 2 verbatim | severity high vs critical; manual |
+| `k8s-1.38-kube-apiserver-oidc-issuer-rsa-key-over-4096-rejected` | CHANGELOG-1.38 (Urgent) | 2 of 2 verbatim | severity high is a curator choice; manual |
+
+### Author review checklist (slice 1.38)
+- [ ] The S12 decision above, and the spec change it needs in `docs/specs/scenarios.md` and `docs/specs/data-formats.md` 3.2 (not made by this slice).
+- [ ] The two feature-gate `flag_removed` entries and open questions 39 and 40.
+- [ ] The LimitedSwap entry (question 41).
+- [ ] The two manual entries (userns ID range, OIDC key size).
+- [ ] Inventory rows marked `partial` without `kb_id` (17 rows minus the 3 covered ones): reasons in `notes`.

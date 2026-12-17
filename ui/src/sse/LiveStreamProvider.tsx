@@ -2,8 +2,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { useAuth } from '../api/auth';
+import { useNotificationStore } from '../components/feedback/notificationContext';
 import { createInvalidationBatcher } from './invalidation';
 import { defaultStreamFactory, LiveContext, type LiveState, type LiveStreamFactory } from './live';
+import { notificationFor } from './rules';
 
 export interface LiveStreamProviderProps {
   children: ReactNode;
@@ -13,11 +15,12 @@ export interface LiveStreamProviderProps {
 
 /**
  * Owns the app's single SSE connection. Each event invalidates the matching queries
- * (invalidation.ts), coalesced per key for about a second; after a reconnect every query is invalidated, in case the replay buffer
- * missed something.
+ * (invalidation.ts), coalesced per key for about a second, and may raise a notification (rules.ts);
+ * after a reconnect every query is invalidated, in case the replay buffer missed something.
  */
 export function LiveStreamProvider({ children, factory = defaultStreamFactory }: LiveStreamProviderProps) {
   const queryClient = useQueryClient();
+  const notifications = useNotificationStore();
   // Signing in or out restarts the stream, so the next request carries the new token.
   const { version: authVersion } = useAuth();
   const [state, setState] = useState<LiveState>(() => ({ status: 'connecting', since: Date.now() }));
@@ -26,7 +29,11 @@ export function LiveStreamProvider({ children, factory = defaultStreamFactory }:
     if (!factory) return undefined;
     const batcher = createInvalidationBatcher(queryClient);
     const stream = factory({
-      onEvent: (event) => batcher.push(event),
+      onEvent: (event) => {
+        batcher.push(event);
+        const notification = notificationFor(event);
+        if (notification) notifications?.notify(notification);
+      },
       onStatus: (status) => setState({ status, since: Date.now() }),
       onReconnected: () => {
         // Series have no SSE events and poll on their own; refetching them here would redraw every chart.
@@ -38,7 +45,7 @@ export function LiveStreamProvider({ children, factory = defaultStreamFactory }:
       stream.stop();
       batcher.cancel();
     };
-  }, [factory, queryClient, authVersion]);
+  }, [factory, queryClient, authVersion, notifications]);
 
   return <LiveContext.Provider value={state}>{children}</LiveContext.Provider>;
 }

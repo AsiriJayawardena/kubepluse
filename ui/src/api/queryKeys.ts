@@ -37,10 +37,24 @@ export const queryKeys = {
     features: () => ['series', 'features'] as const,
     node: (node: string, feature: string, window: string) => ['series', 'node', node, feature, window] as const,
     cluster: (feature: string, window: string) => ['series', 'cluster', feature, window] as const,
+    /**
+     * A rollout's per-cohort medians. Under `series`, not `rollouts`: like every series it polls on
+     * its own and is never refetched by SSE events or a reconnect, which would redraw its chart.
+     */
+    cohorts: (rolloutId: string, feature: string) => ['series', 'cohorts', rolloutId, feature] as const,
+  },
+  rollouts: {
+    all: ['rollouts'] as const,
+    list: (filters: object) => ['rollouts', 'list', filters] as const,
+    /** The rollout core watches (phase Watching), for the overview tile and the rollouts page. */
+    active: () => ['rollouts', 'active'] as const,
+    detail: (id: string) => ['rollouts', 'detail', id] as const,
+    /** Every rollout's detections lists; `detection.created` invalidates this prefix. */
+    detectionsAll: ['rollouts', 'detections'] as const,
+    detections: (id: string, filters: object) => ['rollouts', 'detections', id, filters] as const,
   },
   // Resources whose endpoints land later (docs/specs/api.md, "Phasing"). Their SSE events already
   // have invalidation rules.
-  rollouts: { all: ['rollouts'] as const },
   incidents: { all: ['incidents'] as const },
   detections: {
     all: ['detections'] as const,

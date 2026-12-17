@@ -293,7 +293,7 @@ Applicability detail:
 - **Fixtures.** A positive fixture whose entry is not applicable fails, with the reason.
 
 **Scenario ground truth the KB must provide:**
-- `k8s-1.38-containerd-v2-required`, a `node_requirement` on the containerd runtime version (S12). Provisional: it is written by the 1.38 sweep once 1.38 is released, because the sources defer enforcement from 1.36 to 1.38 (`docs/specs/scenarios.md` S12).
+- `k8s-1.39-containerd-v2-required`, a `node_requirement` on the containerd runtime version (S12). Provisional. Enforcement was deferred from 1.36 to 1.37, then to 1.38, then to 1.39 (CHANGELOG-1.38, PR #144484), so the 1.39 sweep writes it once 1.39 is released. At 1.38 only the warning entry `k8s-1.38-containerd-v1-cgroup-driver-fallback-warning` applies (`docs/specs/scenarios.md` S12).
 - `k8s-1.35-cgroup-v1-unsupported`, a `node_requirement` on the cgroup version from node facts (S13)
 
 If the primary sources do not support these as named, the KB sweep records why, and `docs/specs/scenarios.md` is changed to match. The entries are not bent to fit the scenarios.
@@ -753,59 +753,173 @@ An incident groups everything about one failing node or workload: detections, Ku
 
 ```json
 {"id": "i_…", "entity": {"kind": "workload | node | cluster", "key": "apps/Deployment/shop/web"},
- "state": "open | resolved", "opened_at": "…", "resolved_at": null,
+ "state": "open | resolved", "opened_at": "…", "resolved_at": null, "reopened_at": null, "last_signal_at": "…",
  "type": "image_pull | crash_loop | oom | config_error | unschedulable | probe_failure | node_down | node_pressure | network | unknown",
  "severity": "low | medium | high | critical",
- "likely_cause": "Image tag registry.example/web:v2 was not found in the registry",
- "affected": {"pods": 3, "nodes": ["worker-2"]},
+ "likely_cause": "The image or tag doesn't exist: registry.example/web:v2. Likely trigger: change c_… at 2026-12-13T10:42:07Z by kubectl-set (image web: registry.example/web:v1 → registry.example/web:v2)",
+ "cause": {"rule": "image_pull.not_found", "change_id": "c_…", "confidence": 0.9},
+ "affected": {"pods": 3, "nodes": ["worker-2"], "pod_keys": ["/Pod/shop/web-7d9f8-abcde"], "workloads": ["apps/Deployment/shop/web"]},
  "during_rollout": null,
  "triggers": [{"kind": "reason | event | detection | rule", "ref": "…", "ts": "…"}],
  "linked_changes": ["c_…"], "linked_findings": [], "analyses": ["a_…"]}
 ```
 
-**Cause rules** (`core/kubepulse/incidents/rules.py`, matched in this order). Message matching is case-insensitive.
+The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `links.py`, `engine.py`, `rollback.py`, `pack.py`); core's incident controller feeds it and stores what it returns.
 
-| Signal | Type | Likely cause |
+- **`id`:** `i_` plus 16 hex digits of a sha256 over the entity kind, the entity key and `opened_at`. A re-open keeps the id.
+- **`entity`:** a workload or node object key (§1): `apps/Deployment/shop/web`, `/Node//worker-2`. A Pod without a controller is its own workload (`/Pod/shop/debug`). `cluster` is the key of the one cluster entity.
+- **Times:** `opened_at` and `resolved_at` are the evaluations that opened and resolved the incident. `reopened_at` is the latest re-open, else null. `last_signal_at` is the last evaluation at which a signal was active.
+- **`likely_cause`:** the rule's text, then what it is about (the image, the container and exit code, the event or condition message, the nodes, or the detection's signals), then the likely trigger change when there is one. Messages are cut at 300 characters. The text stays in the cluster; packs redact it.
+- **`cause`:** `rule` is the matched row's id (table below). `change_id` is the linked change the row names as the likely trigger, or null. `confidence` is the row's fixed value, or its higher value when such a change is linked. The confidences only rank causes: they are not calibrated probabilities.
+- **`affected`:**
+  - `pods` counts every pod that had a signal during the incident; for a node incident, every pod bound to the node while it was not ready.
+  - `pod_keys` lists the first 50 of them, sorted.
+  - `nodes` lists the nodes those pods ran on; for a node incident, the node itself; for `cluster`, the nodes whose probes dropped.
+  - `workloads` lists the workloads of those pods.
+- **`triggers`:** one per signal that joined the incident, stamped with the time the signal started. At most 500.
+  - `reason`: `<pod key>#<container>:<Reason>`, `<pod key>#PodScheduled=Unschedulable`, `<pod key>#Ready=False` or `<node key>#<Condition>=<Status>`
+  - `event`: the Event's id
+  - `detection`: the first detection id of each episode (detector, entity, top signal)
+  - `rule`: `agent_silent:<node key>` or `network:cluster`
+- **`linked_changes`:** nearest before opening first, at most 50. **`linked_findings`:** sorted ids.
+
+**Signals** (`signals.py`). Core evaluates every 15 s with the current pods, nodes and agent states, the recent Events and the recent detections. A signal is one condition on one object.
+
+| Source | Signal | Active while | Starts at |
+|---|---|---|---|
+| Container waiting reason | `ErrImagePull`, `ImagePullBackOff`, `ErrImageNeverPull`, `InvalidImageName`, `CrashLoopBackOff`, `CreateContainerConfigError` | the container shows it | first seen |
+| Container last termination | `OOMKilled` | the container is not ready, or it ended less than `openAfterSeconds` ago | first seen |
+| Container | `ContainerNotReady`: running but not ready | as named | first seen |
+| Pod condition | `Unschedulable`: `PodScheduled` is `False` with reason `Unschedulable` | as named | `lastTransitionTime` |
+| Pod condition | `PodNotReady`: `Ready` is `False` in phase `Running` with no container signal (a pod on an unreachable node) | as named | `lastTransitionTime` |
+| Node condition | `NodeReadyFalse`, `NodeReadyUnknown`, `MemoryPressure`, `DiskPressure`, `PIDPressure` (`True`) | the condition shows it | `lastTransitionTime` |
+| Agent Lease | `AgentSilent` (3 × `agent.heartbeatSeconds`, as in §5) | the agent is silent | when it went silent |
+| Event (table below) | as mapped | until `openAfterSeconds` after its last occurrence | its first occurrence when that falls after the previous evaluation, else first seen |
+| Detection (§5) | risk at or above `intelligence.runtime.thresholds.investigate` | until 2 × `windowSeconds` after its `ts` | its `ts` |
+
+- Pods that are being deleted, or have phase `Succeeded` or `Failed`, give no signals unless their node is not ready.
+- **Continuity:** a signal that disappears and comes back within `openAfterSeconds` holds without a break. The image-pull reasons count as one signal, so a pull that alternates between `ErrImagePull` and `ImagePullBackOff` holds.
+- **Event reasons.** Events about pods the cache no longer holds, and every other Event, are evidence (E items) only. Messages match by prefix, case-insensitively:
+
+| Event reason | Message | Signal |
 |---|---|---|
-| Container waiting `ErrImagePull` / `ImagePullBackOff`, message contains "not found" or "manifest unknown" | `image_pull` | The image or tag doesn't exist |
-| Same, message contains "unauthorized", "denied" or "authentication required" | `image_pull` | Registry credentials or permissions |
-| Same, message contains "timeout", "no such host" or "connection refused" | `image_pull` | Nodes can't reach the registry |
-| `InvalidImageName` | `image_pull` | Malformed image reference |
-| Last termination reason `OOMKilled` | `oom` | The container exceeded its memory limit |
-| `CrashLoopBackOff` | `crash_loop` | The app exits at start; the newest error log template (if any) is attached |
-| `CreateContainerConfigError` | `config_error` | A referenced ConfigMap or Secret (or a key in it) is missing |
-| `FailedScheduling` events | `unschedulable` | No node fits: the event message names the reason (resources, taints, affinity) |
-| `Unhealthy` events for readiness or liveness probes, with no other reason | `probe_failure` | Probe failing |
-| Node `Ready` is `False` or `Unknown` and the agent is silent | `node_down` | The node is down or unreachable |
-| Node `Ready` is `Unknown` while the agent still reports | `node_down` | The kubelet stopped reporting; the machine is up |
-| `MemoryPressure`, `DiskPressure` or `PIDPressure` is `True` | `node_pressure` | Node resource pressure |
-| Cross-node probe ratios drop on several nodes at once | `network` | Pod network problem |
-| A runtime detection at or above `investigate` with none of the above | `unknown` | From the detection's contributing signals |
+| `FailedScheduling` | any | `Unschedulable` |
+| `Unhealthy` | any | `Unhealthy` |
+| `Failed` | "Failed to pull image", "Error: ErrImagePull" | `ErrImagePull` |
+| `Failed` | "Error: ImagePullBackOff" | `ImagePullBackOff` |
+| `BackOff` | "Back-off pulling image" | `ImagePullBackOff` |
+| `Failed` | "Error: ErrImageNeverPull" | `ErrImageNeverPull` |
+| `Failed` | "Error: InvalidImageName" | `InvalidImageName` |
+| `InspectFailed` | any | `InvalidImageName` |
+| `BackOff` | "Back-off restarting failed container" | `CrashLoopBackOff` |
+| `Failed` | any other "Error: " message that names a configmap, a secret or a missing key ("couldn't find key") | `CreateContainerConfigError` |
 
-An agent that is silent while its node is `Ready` is a KubePulse problem, not a cluster incident. It is reported as a finding.
+**Grouping.** Every signal belongs to one entity:
+- pod signals and Events about pods go to the pod's workload. ReplicaSet pods belong to their Deployment and Job pods to their CronJob; a pod without a controller is its own workload;
+- pod signals on a node with `NodeReadyFalse` or `NodeReadyUnknown` go to that node instead, as **rolled-up** signals;
+- node signals and Events about Nodes go to the node;
+- detections go to their entity (§5), with two exceptions for detections whose top signal is a `probe_*` feature:
+  - while a node is not ready, they join that node (the first by name) as rolled-up signals. Its peers' probes to it fail because it is down;
+  - otherwise, when they come from `cluster` or from two or more nodes, they move to `cluster` with a `NetworkProbeDrop` rule signal.
 
-**Lifecycle**
-- **Open:** a rule signal holds for `incidents.openAfterSeconds`, or a detection reaches `investigate`.
-- **Merge:** later signals for the same entity join the open incident. Pods roll up to their owning workload. Pods on a `node_down` node roll up to the node incident instead of opening their own.
+Rolled-up signals add affected pods and keep the incident active, but they never open it or choose its type.
+
+**Cause rules** (`rules.py`, matched in this order). Message matching is case-insensitive. The image-pull rows match the messages of every image-pull signal of the entity, Events included, because `ImagePullBackOff`'s own message ("Back-off pulling image") never names the cause.
+
+| Rule | Signal | Type | Likely cause | Confidence (with a likely trigger change) |
+|---|---|---|---|---|
+| `image_pull.not_found` | `ErrImagePull` / `ImagePullBackOff`, message contains "not found" or "manifest unknown" | `image_pull` | The image or tag doesn't exist | 0.8 (0.9) |
+| `image_pull.auth` | Same, message contains "unauthorized", "denied" or "authentication required" | `image_pull` | Registry credentials or permissions | 0.7 (0.8) |
+| `image_pull.unreachable` | Same, message contains "timeout", "no such host" or "connection refused" | `image_pull` | Nodes can't reach the registry | 0.7 (0.7) |
+| `image_pull.invalid_name` | `InvalidImageName` | `image_pull` | Malformed image reference | 0.9 (0.9) |
+| `image_pull.other` | `ErrImagePull`, `ImagePullBackOff` or `ErrImageNeverPull` with any other message | `image_pull` | The image could not be pulled | 0.5 (0.7) |
+| `oom` | Last termination reason `OOMKilled` | `oom` | The container exceeded its memory limit | 0.8 (0.9) |
+| `crash_loop` | `CrashLoopBackOff` | `crash_loop` | The app exits at start; the newest error log template (if any) is attached | 0.5 (0.7) |
+| `config_error` | `CreateContainerConfigError` | `config_error` | A referenced ConfigMap or Secret (or a key in it) is missing | 0.8 (0.9) |
+| `unschedulable` | `Unschedulable`: `FailedScheduling` events or the pod condition | `unschedulable` | No node fits: the event message names the reason (resources, taints, affinity) | 0.7 (0.8) |
+| `probe_failure` | `Unhealthy` events (readiness, liveness or startup probes), or `ContainerNotReady`, with no other reason | `probe_failure` | Probe failing | 0.5 (0.6) |
+| `node_down.unreachable` | Node `Ready` is `False` or `Unknown` and the agent is silent | `node_down` | The node is down or unreachable | 0.8 |
+| `node_down.kubelet` | Node `Ready` is `Unknown` while the agent still reports | `node_down` | The kubelet stopped reporting; the machine is up | 0.7 |
+| `node_down.not_ready` | Node `Ready` is `False` while the agent still reports | `node_down` | The kubelet reports the node not ready | 0.7 |
+| `node_down.no_agent` | Node `Ready` is `False` or `Unknown` on a node without an agent Lease | `node_down` | The node is down or its kubelet stopped reporting (no agent on the node to tell which) | 0.6 |
+| `node_pressure` | `MemoryPressure`, `DiskPressure` or `PIDPressure` is `True` | `node_pressure` | Node resource pressure | 0.8 |
+| `network` | Cross-node probe ratios drop on several nodes at once (`NetworkProbeDrop`) | `network` | Pod network problem | 0.5 (0.6) |
+| `agent_problem` | The agent is silent while its node is `Ready`, or a detection there whose every signal is `agent_silent` | none | KubePulse's agent stopped reporting | n/a |
+| `unknown` | A runtime detection at or above `investigate` with none of the above | `unknown` | From the detection's contributing signals | 0.3 |
+
+An agent that is silent while its node is `Ready` is a KubePulse problem, not a cluster incident. The `agent_problem` row catches it before `unknown`. Its signals never open, extend or keep alive an incident. The library returns them as agent problems, and core reports them as a finding. When the node later stops being `Ready`, the silence becomes an ordinary `AgentSilent` signal that started when the agent went silent.
+
+**Lifecycle** (`engine.py`, a deterministic state machine: the evaluation time is an input).
+- **Open:** a signal that is not rolled up holds for `incidents.openAfterSeconds`, or a detection reaches `investigate`. A matching row is needed; the `agent_problem` row opens nothing.
+- **Type:** the first row matched by any signal the entity had since it first signalled. While the incident is open its type can only move up the table. A change is an update.
+- **Merge:** later signals for the same entity join the open incident. Pods roll up to their owning workload. Pods on a `node_down` node roll up to the node incident instead of opening their own (Grouping).
 - **Link:**
-  - changes to the entity, its pods' template, its ConfigMaps and its node within `incidents.changeLookbackMinutes` before opening, plus the entity's latest change of any age
-  - findings on the entity
-  - an active RolloutMonitor whose upgraded cohort contains the node, which sets `during_rollout`
-- **Severity:** `critical` if all replicas are unavailable or a control-plane node is down; `high` if more than half are; otherwise `medium`; `low` for `probe_failure` with full availability.
-- **Resolve:** no active signal for `incidents.resolveAfterMinutes`.
+  - changes to the entity, its pods' template, its ConfigMaps and its node within `incidents.changeLookbackMinutes` before opening, plus the entity's latest change of any age. "Its ConfigMaps" are those the pod spec references: volumes, projected sources, `envFrom` and `env[].valueFrom`. A re-open links its own window too. Links are kept once made;
+  - for `unschedulable`, also the label, taint, cordon, create and delete records of every Node in that window;
+  - for `cluster`, the records of category `network` in that window;
+  - findings on the entity;
+  - an active RolloutMonitor whose upgraded cohort contains one of the incident's nodes, which sets `during_rollout` to its rollout id.
+- **Likely trigger change:** among the linked changes made at or before opening, the nearest one of the kind its row names:
 
-**Incident evidence pack** (for the LLM; built by the same code as §6 packs). Every item is redacted.
+  | Rows | Kinds of change |
+  |---|---|
+  | `image_pull.*` | container images |
+  | `crash_loop`, `config_error` | images, `command`, `args`, `env`, `envFrom`, `volumes`, `volumeMounts`, `securityContext`, `workingDir`, or a referenced ConfigMap |
+  | `oom` | the same plus `resources` |
+  | `unschedulable` | `nodeSelector`, affinity, tolerations, topology spread, priority class, scheduler name, `resources`, `replicas`, or a Node record |
+  | `probe_failure` | probes, ports, plus the `crash_loop` kinds |
+  | `network` | category `network` |
+
+  A create of the workload itself counts for the workload rows. Containers added or removed count as image changes.
+- **Severity:**
+  - workload rows:
+    - Availability comes from the workload: `spec.replicas` and `status.availableReplicas` for Deployments, StatefulSets and ReplicaSets, and `status.desiredNumberScheduled` and `status.numberAvailable` for DaemonSets. A bare Pod is one replica, available when `Ready`.
+    - `critical` if none is available, `high` if more than half are unavailable, `low` for `probe_failure` with all available, otherwise `medium`. Unknown availability gives `medium`.
+  - nodes: `node_down` is `critical` on a control-plane node and `high` on others; other types are `medium`.
+  - `cluster`: `critical` when every node's probes dropped, `high` when more than half did, otherwise `medium`.
+  - While an incident is open, its severity keeps its peak.
+- **Resolve:** no active signal for `incidents.resolveAfterMinutes`. `resolved_at` is the evaluation that found the quiet period complete.
+- **Re-open:** an entity that would open again within `incidents.resolveAfterMinutes` after `resolved_at` re-opens the same incident: the same id, `reopened_at` set, `resolved_at` null. Core announces it as `incident.opened`. Later than that, a new incident opens.
+- **Restore:** after a leader change, core passes the stored open incidents (and those resolved within the re-open window) back in. Debounce timers start again from the inputs' own start times.
+
+**Rollback** (`rollback.py`). For a `rollback` action, KubePulse computes a §6 `json-patch` from the change record. The model never writes it.
+- **Building the patch:** the record's ops are reversed, last first:
+  - `replace` becomes `test` of the recorded value, then `replace` with `before`;
+  - `add` becomes `test`, then `remove`;
+  - `remove` becomes `add` of `before`.
+
+  The `test` ops make the patch fail when the field changed after the record. The target's `apiVersion` comes from the current object, or else the group's stable version.
+- **Not offered**, with the reason:
+  - a create: undoing it is a delete;
+  - a delete: re-creating an object is not a patch;
+  - a `redacted` record, which names the hidden keys;
+  - an object whose `metadata.generation` moved past the record's `generation.after`, or whose recorded fields no longer hold the recorded values;
+  - a record with nothing left to reverse.
+- **Left as they are, and the rollback says so:** annotation values, which the journal never keeps, and the kubelet version, which no patch changes.
+
+**Incident evidence pack** (for the LLM; `pack.py`, built from the same parts as §6 packs: object cleaning, credential scrubbing, the `Redactor` and the token budget). Every item is redacted.
 
 | Id | Content |
 |---|---|
-| `I1` | The incident: type, likely cause, entity, times, affected |
+| `I1` | The incident: type, likely cause, cause, entity, times, affected, workload availability |
 | `E1..n` | Kubernetes events: reason, redacted message, count, first and last seen |
 | `S1..n` | Status: container waiting and terminated states (reason, message, exit code) or node conditions |
-| `C1..n` | Linked change records (§8) |
+| `C1..n` | Linked change records (§8), each with whether a rollback can be computed and why not |
 | `L1..n` | New or rising log templates for the entity |
 | `D1..n` | Detections with contributing signals |
-| `G1..n` | Related objects as reduced YAML: the workload, a pod spec excerpt, ConfigMap key names, the Service, the node |
+| `G1..n` | Related objects as reduced YAML: the workload, a pod spec excerpt, ConfigMap key names (or "missing"), the Services that select the pods, the node (for `unschedulable`: every node's labels, taints and cordon) |
 | `K1..n` | KB entries of linked findings, if any |
+
+- **Selection:**
+  - E: Events about the entity, its pods and (for node incidents) the node, newest first, at most 10;
+  - S: at most 5 pods, or the node;
+  - C: the linked changes, nearest before opening first, at most 10;
+  - L: at most 10;
+  - D: the incident's detections, newest first, at most 5;
+  - G: at most 8 items;
+  - K: at most 3.
+- **Budget:** I1 always goes in, cut (`…[truncated]`) only when it alone exceeds `remediation.grounding.maxContextTokens`. The other items are added in the priority order C, S, E, D, L, G, K while they fit. Each one that does not fit is named in `metadata.dropped`. Items are numbered within their kind and listed in the table's order.
+- **Metadata:** `missing` names linked changes, objects and KB entries the inputs did not hold. When there are no log templates, `metadata.log_templates` says why (`agent.logTemplates` is off, or core does not read them yet).
 
 **IncidentAnalysis** (LLM output, schema-constrained)
 
@@ -818,7 +932,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
  "created_at": "…"}
 ```
 
-- **`rollback`** names a `change_id`. **KubePulse computes the reverse patch** from that record's `before` values; the model never writes it. When the record is `redacted`, rollback isn't offered.
+- **`rollback`** names a `change_id`. **KubePulse computes the reverse patch** from that record's `before` values ("Rollback" above); the model never writes it. When the record is `redacted`, or any other refusal rule applies, rollback isn't offered.
 - **`patch`** and **`scale`** carry a patch in the §6 format.
 - **`manual`** is text only (for example "add the missing key to ConfigMap app-config").
 - Each action with a patch gets a ValidationReport (§6): schema, evidence, kubeconform, dry_run, policy. `sandbox` is always `skipped`, because there is no scenario harness for arbitrary incidents. The ADR-0005 unsafe taxonomy applies.

@@ -13,7 +13,9 @@ kubepulse-core: default deny of ingress, plus egress limited to what core talks 
   address); the API server (443 and 6443 to any address, because its address is not known to the
   chart and a Service ClusterIP may be matched before or after DNAT depending on the CNI); the
   bundled VictoriaMetrics pod on 8428, or the port of collection.prometheusUrl; the LLM provider's
-  port (remediation.provider.baseUrl; 443 for a hosted https provider); the Git host (443, PR
+  port (remediation.provider.baseUrl; 443 for a hosted https provider; with remediation.localModel a
+  pod-selector rule to the kubepulse-llm pods on 8080 instead, and kubepulse-llm has its own policy in
+  localmodel.yaml); the Git host (443, PR
   mode); the KB git URL's port; Postgres 5432. NetworkPolicy matches addresses and ports, never
   host names: egress to a hosted provider or Git host opens that port to every address except the
   link-local ranges (cloud metadata services). Filter by
@@ -44,7 +46,10 @@ does not apply either, which is why the chart refuses that with auth mode none.
 {{- /* Ports core may reach on any address (see above). */ -}}
 {{- $anyPorts := list -}}
 {{- if not $bundled }}{{ $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.collection.prometheusUrl) }}{{ end -}}
-{{- if or (ne $v.remediation.mode "none") (ne $v.incidents.explain "off") -}}
+{{- /* With remediation.localModel the provider is the chart's own pod: it gets its own rule below
+(a pod selector), not an any-address port. */ -}}
+{{- $llm := include "kubepulse.localModelEnabled" . -}}
+{{- if and (not $llm) (or (ne $v.remediation.mode "none") (ne $v.incidents.explain "off")) -}}
 {{- $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.remediation.provider.baseUrl) -}}
 {{- end -}}
 {{- if eq $v.remediation.mode "pull-request" }}{{ $anyPorts = append $anyPorts "443" }}{{ end -}}
@@ -129,6 +134,16 @@ spec:
       ports:
         - protocol: TCP
           port: 8428
+    {{- end }}
+    {{- if $llm }}
+    # The in-cluster model server (remediation.localModel), by pod selector.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "llm") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
     {{- end }}
 {{- if $bundled }}
 ---

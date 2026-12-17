@@ -21,6 +21,7 @@ charts/kubepulse/
     canary-*.yaml               DaemonSet, Service (headless, optional)
     vm-*.yaml                   VictoriaMetrics single (bundled), scrape ConfigMap
     ksm-*.yaml                  kube-state-metrics (bundled)
+    localmodel.yaml  _localmodel.tpl   in-cluster llama.cpp + Qwen2.5 (remediation.localModel, default off)
     priorityclass.yaml  networkpolicies.yaml  admissionpolicy.yaml  ingress.yaml  NOTES.txt
   schemas/                      JSON schemas generated from our CRDs (for kubeconform)
   ci/                           kind-values.yaml, existing-prometheus-values.yaml, gke-values.yaml, eks-values.yaml
@@ -54,6 +55,15 @@ charts/kubepulse/
 Core egress: the API server (443, 6443) is a rule with no `to`; every other external port (Prometheus, provider, Git, Postgres) is one rule whose `to` has `namespaceSelector: {}` plus an any-address `ipBlock` excepting the link-local metadata ranges. An `ipBlock` alone does not match pod or node IPs on every CNI (Cilium by default), which would break in-cluster Prometheus, LLM and Postgres. `chart_checks.py netpols` enforces this.
 
 Document that some CNIs don't enforce NetworkPolicies for hostNetwork traffic.
+
+## In-cluster model (`remediation.localModel`, chart-only, default off)
+
+Spec: `docs/specs/config.md` ("Chart-only values"); user text: chart README "In-cluster model".
+- `templates/localmodel.yaml` renders a Deployment (1 replica, Recreate, UID 65532, read-only root), an init container `fetch-model` (same llama.cpp image; downloads the pinned URL only when the file is missing or its sha256 differs, then `sha256sum -c`, fails on a mismatch), PVC, Service `kubepulse-llm:8080`, Secret `kubepulse-llm-key` (random, kept by `lookup`) and a NetworkPolicy (ingress core:8080; egress DNS and 443).
+- Presets live in `_localmodel.tpl` (file, size, sha256, repo commit; never in user values): `tiny`, `default`, `better`. **Never add a 3B preset** (Qwen Research License, non-commercial); a `custom {url, sha256, alias}` is allowed (https and sha256 enforced by the schema).
+- `remediation.localModel` is removed from core's ConfigMap (core is `extra="forbid"`); `core-configmap.yaml` renders `remediation.provider` (baseUrl, model alias, apiKeySecret `kubepulse-llm-key`) and `kubepulse.validateLocalModel` fails on a conflicting provider or `remediation.mode: none`.
+- Core's egress gets a pod-selector rule to the llm pods on 8080 (not the any-address rule). The image is pinned by digest (`images.localModel`). `chart_checks.py localmodel` asserts all of this (`off`, `on:tiny|default|better|custom`); `GENERATED_SECRETS` in `check_rbac` allows its Secret.
+- On kind: `bash hack/smoke-localmodel.sh kind-kubepulse-default` (opt-in; not in CI; never reads Secrets).
 
 ## Admission policy (`security.admissionPolicy`)
 

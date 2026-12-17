@@ -1,0 +1,14 @@
+- format: kubepulse-nodefacts/v1
+  node: cp-1
+  source: fixture
+  collected_at: '2026-12-17T00:00:00Z'
+  kubelet:
+    version: v1.37.0
+    flags:
+    - --node-ip=172.18.0.3
+  static_pods:
+  - component: kube-scheduler
+    image: registry.k8s.io/kube-scheduler:v1.37.0
+    flags:
+    - --leader-elect=true
+    - --feature-gates=TopologyAwareWorkloadScheduling=true

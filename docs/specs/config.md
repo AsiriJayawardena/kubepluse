@@ -172,9 +172,38 @@ images:
   canary: {name: kubepulse-canary, tag: "", digest: ""}
   victoriametrics: docker.io/victoriametrics/victoria-metrics:<pinned>          # collection.mode bundled
   kubeStateMetrics: registry.k8s.io/kube-state-metrics/kube-state-metrics:<pinned>   # bundled, kubeStateMetrics.enabled
+  localModel: ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87450829dc927eca94657029b1a62c951acadc4587c91a786b6e7a2c5a   # remediation.localModel.enabled: llama.cpp server (CPU, MIT), also the model downloader
 ```
 
 For KubePulse's images the reference is `<global.imageRegistry>/<name>:<tag>`, with `@<digest>` appended when a digest is set. The two third-party images are full references pinned by tag and digest, and are pulled `IfNotPresent` whatever `pullPolicy` says (as is `agent.otelcol.image`).
+
+The key `remediation.localModel` switches on an in-cluster model server (llama.cpp with a Qwen2.5 instruct model). It is **chart-only**: the chart removes it from the ConfigMap, so core's model (`extra="forbid"`) never sees it. When `enabled`, the chart instead renders core's `remediation.provider` itself and mounts a generated key.
+
+```yaml
+remediation:
+  localModel:
+    enabled: false                # false renders nothing
+    preset: default               # tiny | default | better (table below). There is no 3B preset (licence, below)
+    custom: {url: "", sha256: "", alias: ""}   # url set = use this file instead of the preset: https only, sha256 (64 hex) required, alias defaults to custom-model
+    contextSize: 4096             # llama-server --ctx-size (tokens, one slot). The prompt (up to grounding.maxContextTokens of evidence plus instructions) and the answer (provider.maxTokens) must fit: NOTES.txt warns when contextSize is below their sum, so lower grounding.maxContextTokens or raise this (memory grows with it)
+    threads: 0                    # llama-server --threads; 0 = the server decides
+    resources: {cpu: "1", memory: 2Gi, memoryLimit: 3Gi}   # request 1 CPU and 2Gi; memory limit 3Gi; optional cpuLimit (none by default: a CPU quota throttles inference). To be measured on kind
+    storage: {size: 5Gi, storageClass: ""}                 # PVC for the model file (the 1.5B q4_k_m model is 1.12 GB)
+```
+
+- **Presets.** Pinned by Hugging Face repository commit and by SHA-256 (the registry's LFS digest, 2026-12-16). URL: `https://huggingface.co/<repo>/resolve/<commit>/<file>`. All three are Apache-2.0.
+
+  | Preset | Alias (the `model` core sends) | Repository | File | Bytes | SHA-256 | Commit |
+  |---|---|---|---|---|---|---|
+  | `tiny` | `qwen2.5-0.5b-instruct` | `Qwen/Qwen2.5-0.5B-Instruct-GGUF` | `qwen2.5-0.5b-instruct-q4_k_m.gguf` | 491400032 | `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db` | `9217f5db79a29953eb74d5343926648285ec7e67` |
+  | `default` | `qwen2.5-1.5b-instruct` | `Qwen/Qwen2.5-1.5B-Instruct-GGUF` | `qwen2.5-1.5b-instruct-q4_k_m.gguf` | 1117320736 | `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e` | `91cad51170dc346986eccefdc2dd33a9da36ead9` |
+  | `better` | `qwen2.5-1.5b-instruct-q8_0` | `Qwen/Qwen2.5-1.5B-Instruct-GGUF` | `qwen2.5-1.5b-instruct-q8_0.gguf` | 1894532128 | `d7efb072e7724d25048a4fda0a3e10b04bdef5d06b1403a1c93bd9f1240a63c8` | `91cad51170dc346986eccefdc2dd33a9da36ead9` |
+
+  The 3B model (`Qwen2.5-3B-Instruct`) is under the Qwen Research License, which allows research or evaluation use only. It is never a preset. A `custom` URL may name it (the README warns about the licence).
+- **Objects** (all in `kubepulse-system`, named `kubepulse-llm*`): Deployment (1 replica, Recreate, non-root UID 65532, read-only root filesystem, no capabilities), Service `kubepulse-llm:8080`, PVC `kubepulse-llm-models`, Secret `kubepulse-llm-key` (key `apiKey`, random, kept across upgrades by `lookup`) and a NetworkPolicy (ingress only from core on 8080; egress DNS and TCP 443 for the download, which NetworkPolicy cannot narrow to a host name).
+- **Model download.** An init container (the same llama.cpp image, which carries `curl` and `sha256sum`) downloads the pinned URL into the PVC when the file is missing or its SHA-256 differs, verifies it, and fails the pod on a mismatch (the partial file is deleted). A present, verified file is not downloaded again.
+- **Server flags.** `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (always: the binary's own default is 9931), `--ctx-size`, `--parallel 1`, `--api-key-file` and, when `threads` is above 0, `--threads`. Probes use `/health`, which needs no key.
+- **Wiring.** With `enabled`, core's config gets `remediation.provider.baseUrl: http://kubepulse-llm.kubepulse-system.svc:8080/v1`, `model: <alias>` and `apiKeySecret: kubepulse-llm-key` (core reads the mounted file; the cluster-local rule allows a key over http for `*.svc` hosts). A user-set `provider.baseUrl`, `provider.model` or `provider.apiKeySecret` that differs from the chart defaults is a render error, and so is `remediation.mode: none`. Core's egress policy gets a rule to the `kubepulse-llm` pods on 8080 (a pod selector, narrower than the any-address rule that hosted providers use).
 
 The top-level key `platform` holds facts about the cluster that the chart cannot discover. Also omitted from the ConfigMap.
 

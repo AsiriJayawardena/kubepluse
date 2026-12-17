@@ -1,0 +1,6 @@
+description: Same node with memorySwap.swapBehavior NoSwap, the default, so the LimitedSwap change does not apply.
+current_version: '1.37'
+target_version: '1.38'
+server_version: v1.37.0
+node_versions:
+  worker-1: v1.37.0

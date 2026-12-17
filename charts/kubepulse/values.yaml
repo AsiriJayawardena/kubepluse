@@ -45,6 +45,9 @@ images:
   # multi-arch index digest (linux/amd64 and linux/arm64 included). Always pulled IfNotPresent.
   victoriametrics: docker.io/victoriametrics/victoria-metrics:v1.158.0-scratch@sha256:9f41a91a12e6e71405f6312110a2e1c624be056bc0438de351b86b3a8afaa93d
   kubeStateMetrics: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+  # remediation.localModel.enabled: the llama.cpp CPU server (MIT), tag server-b13360, multi-arch
+  # index digest. It also runs the model download (it carries curl and sha256sum; chart README).
+  localModel: ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87450829dc927eca94657029b1a62c951acadc4587c91a786b6e7a2c5a
 
 # Chart-only: optional single-file hostPath mounts of the agent. Set false on distributions
 # without the file (a missing file makes the pod fail to start). Not passed to core.
@@ -342,6 +345,33 @@ remediation:
     seed: null
     # Per request; 429 and 5xx are retried at most twice.
     timeoutSeconds: 120
+  # Chart-only (omitted from core's config): an in-cluster llama.cpp server with a Qwen2.5 instruct
+  # model (docs/specs/config.md, Chart-only values; chart README, In-cluster model). When enabled the
+  # chart renders remediation.provider itself: leave the provider keys above at their defaults.
+  localModel:
+    enabled: false
+    # tiny (0.5B q4_k_m) | default (1.5B q4_k_m) | better (1.5B q8_0). All Apache-2.0. There is no 3B
+    # preset: that model's licence is research and evaluation only.
+    preset: default
+    # A file of your own instead of the preset: https URL, its SHA-256 (required with a url) and the
+    # model name core sends (default custom-model). Check the model's licence first.
+    custom:
+      url: ""
+      sha256: ""
+      alias: ""
+    # Tokens, one slot. The prompt plus provider.maxTokens must fit (NOTES.txt warns otherwise).
+    contextSize: 4096
+    # 0 = llama-server decides.
+    threads: 0
+    # Starting values, to be measured on kind. No CPU limit by default (a quota throttles inference);
+    # set cpuLimit to add one.
+    resources:
+      cpu: "1"
+      memory: 2Gi
+      memoryLimit: 3Gi
+    storage:
+      size: 5Gi
+      storageClass: ""
   grounding:
     # Bundled CHANGELOG index.
     releaseNotes:

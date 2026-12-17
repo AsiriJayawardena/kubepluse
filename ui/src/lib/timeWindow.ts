@@ -46,5 +46,10 @@ const MIN_STEP_SECONDS = 15;
  * draw faster and leave less to hover over; core's own default (range / 300) gives more.
  */
 export function stepFor(window: TimeWindow): number {
-  return Math.max(MIN_STEP_SECONDS, Math.ceil(window.seconds / MAX_POINTS));
+  return stepForSeconds(window.seconds);
+}
+
+/** The same rule for a range given in seconds (a rollout's span, say). */
+export function stepForSeconds(rangeSeconds: number): number {
+  return Math.max(MIN_STEP_SECONDS, Math.ceil(Math.max(0, rangeSeconds) / MAX_POINTS));
 }

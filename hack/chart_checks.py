@@ -17,6 +17,8 @@
                                                      otelcol) are pinned by sha256 digest
     chart_checks.py llm-key RENDERED SECRET|-        core mounts Secret SECRET (key apiKey) read-only at
                                                      /etc/kubepulse/llm/apiKey; "-" = no such mount
+    chart_checks.py localmodel RENDERED MODE         remediation.localModel: MODE off renders nothing; on:<preset>|on:custom
+                                                     checks the Deployment, pinned image, verified download, key, policies
     chart_checks.py netpols RENDERED                 bundled render: core, VictoriaMetrics and
                                                      kube-state-metrics policies admit only their clients
     chart_checks.py otelcol RENDERED MODE            the otelcol sidecar config: agent scrape, kubelet TLS,
@@ -50,6 +52,7 @@ FORBIDDEN_RESOURCES = {
     "serviceaccounts/token": "no minting of tokens",
     "certificatesigningrequests/approval": "no certificate approval",
 }
+GENERATED_SECRETS = {"kubepulse-vm-auth", "kubepulse-llm-key"}
 FORBIDDEN_VERBS = {"escalate", "bind", "impersonate", "deletecollection"}
 BUILTIN_ROLES = {"cluster-admin", "admin", "edit", "view"}
 # Free-form maps in values.schema.json whose keys are validated elsewhere (core).
@@ -58,6 +61,9 @@ PLACEHOLDER = re.compile(r"<[^>]+>")
 # Top-level values that are chart-only: documented in config.md under "Chart-only values" and
 # omitted from core's ConfigMap.
 CHART_ONLY_KEYS = {"images", "hostPaths", "platform"}
+# Chart-only keys below the top level (config.md, "Chart-only values"): the chart removes them from
+# core's ConfigMap too.
+CHART_ONLY_PATHS = (("remediation", "localModel"),)
 # The bundled VictoriaMetrics Service (templates/vm.yaml). In bundled mode the chart renders it
 # into core's config as collection.prometheusUrl (config.md, collection).
 BUNDLED_PROMQL_URL = "http://kubepulse-vm.kubepulse-system.svc:8428"
@@ -92,9 +98,10 @@ def check_rbac(paths: list[str]) -> list[str]:
         for doc in docs:
             kind = doc.get("kind")
             where = f"{Path(path).name}: {ident(doc)}"
-            # The one Secret the chart generates: the bundled VictoriaMetrics credentials (platform.metricsAuth).
-            # Everything else (tokens, keys, DSNs) is created by the user and only referenced.
-            if kind == "Secret" and (doc.get("metadata") or {}).get("name") != "kubepulse-vm-auth":
+            # The Secrets the chart generates: the bundled VictoriaMetrics credentials (platform.metricsAuth)
+            # and the in-cluster model's API key (remediation.localModel). Everything else (tokens, keys,
+            # DSNs) is created by the user and only referenced.
+            if kind == "Secret" and (doc.get("metadata") or {}).get("name") not in GENERATED_SECRETS:
                 problems.append(f"{where}: the chart must not render Secrets")
             if kind in ("Role", "ClusterRole"):
                 roles_checked += 1
@@ -169,9 +176,17 @@ def walk_compare(spec: Any, values: Any, path: str, problems: list[str]) -> None
         problems.append(f"{path.rstrip('.')}: default differs: spec {spec!r}, values {values!r}")
 
 
+def config_values(values_path: str) -> dict[str, Any]:
+    """values.yaml without the chart-only keys: what core's configuration holds."""
+    values = {k: v for k, v in load_yaml(values_path).items() if k not in CHART_ONLY_KEYS}
+    for parent, key in CHART_ONLY_PATHS:
+        (values.get(parent) or {}).pop(key, None)
+    return values
+
+
 def check_values_spec(config_md: str, values_path: str) -> list[str]:
     problems: list[str] = []
-    values = {k: v for k, v in load_yaml(values_path).items() if k not in CHART_ONLY_KEYS}
+    values = config_values(values_path)
     walk_compare(spec_values(config_md), values, "", problems)
     if not problems:
         print("chart_checks: values-spec: values.yaml mirrors every key and default in config.md")
@@ -273,8 +288,7 @@ def check_config_contract(rendered: str, values_path: str) -> list[str]:
         problems.append(f"kubepulse-core-config must have exactly the key config.yaml, has {sorted(data)}")
         return problems
     config = yaml.safe_load(data["config.yaml"])
-    values = {k: v for k, v in load_yaml(values_path).items() if k not in CHART_ONLY_KEYS}
-    expected = json.loads(json.dumps(values))
+    expected = json.loads(json.dumps(config_values(values_path)))
     if expected["collection"]["mode"] == "bundled":
         expected["collection"]["prometheusUrl"] = BUNDLED_PROMQL_URL
     if config != expected:
@@ -409,6 +423,176 @@ def check_llm_key(rendered: str, secret: str) -> list[str]:
     if not problems:
         state = f"mounts secret {secret} key apiKey at {LLM_KEY_DIR}/apiKey" if secret != "-" else "no key mount"
         print(f"chart_checks: llm-key: core {state}")
+    return problems
+
+
+# --------------------------------------------------------------------------- in-cluster model
+# The expected values are written out here on purpose, independent of templates/_localmodel.tpl
+# (research: hugging face API 2026-12-16; config.md, Chart-only values). 3B is never a preset.
+LLM_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87450829dc927eca94657029b1a62c951acadc4587c91a786b6e7a2c5a"
+LLM_PRESETS = {
+    "tiny": (
+        "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "9217f5db79a29953eb74d5343926648285ec7e67",
+        "qwen2.5-0.5b-instruct-q4_k_m.gguf", "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+        "qwen2.5-0.5b-instruct",
+    ),
+    "default": (
+        "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9",
+        "qwen2.5-1.5b-instruct-q4_k_m.gguf", "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+        "qwen2.5-1.5b-instruct",
+    ),
+    "better": (
+        "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9",
+        "qwen2.5-1.5b-instruct-q8_0.gguf", "d7efb072e7724d25048a4fda0a3e10b04bdef5d06b1403a1c93bd9f1240a63c8",
+        "qwen2.5-1.5b-instruct-q8_0",
+    ),
+}
+LLM_CUSTOM = ("https://example.org/models/custom.gguf", "a" * 64, "model.gguf", "custom-model")
+LLM_OBJECTS = (
+    ("Deployment", "kubepulse-llm"),
+    ("Service", "kubepulse-llm"),
+    ("PersistentVolumeClaim", "kubepulse-llm-models"),
+    ("Secret", "kubepulse-llm-key"),
+    ("NetworkPolicy", "kubepulse-llm"),
+)
+
+
+def container(spec: dict[str, Any], name: str, init: bool = False) -> dict[str, Any]:
+    key = "initContainers" if init else "containers"
+    return next((c for c in spec.get(key) or [] if c.get("name") == name), {})
+
+
+def check_localmodel(rendered: str, mode: str) -> list[str]:
+    """MODE off: nothing of the in-cluster model renders. MODE on:<preset>|on:custom: the Deployment,
+    its non-root securityContext, the pinned image, the verified download, the key mounts, the
+    NetworkPolicies and core's wiring."""
+    docs = load_docs(rendered)
+    problems: list[str] = []
+    core = find(docs, "Deployment", "kubepulse-core")
+    cm = find(docs, "ConfigMap", "kubepulse-core-config")
+    if core is None or cm is None:
+        return ["no kubepulse-core Deployment or ConfigMap"]
+    config = yaml.safe_load(cm["data"]["config.yaml"])
+    if "localModel" in (config.get("remediation") or {}):
+        problems.append("remediation.localModel leaked into core's config (core would refuse to start)")
+    if mode == "off":
+        for kind, name in LLM_OBJECTS:
+            if find(docs, kind, name) is not None:
+                problems.append(f"{kind}/{name} renders although remediation.localModel.enabled is false")
+        if (config["remediation"]["provider"]["baseUrl"], config["remediation"]["provider"]["apiKeySecret"]) != (
+            "http://ollama.kubepulse-system.svc:11434/v1", ""
+        ):
+            problems.append("the provider is not the chart default while the local model is off")
+        if not problems:
+            print("chart_checks: localmodel: off renders nothing and leaves the provider alone")
+        return problems
+    if not mode.startswith("on:"):
+        return [f"unknown mode {mode!r}"]
+    which = mode[3:]
+    if which == "custom":
+        url, sha, file, alias = LLM_CUSTOM
+    elif which in LLM_PRESETS:
+        repo, commit, file, sha, alias = LLM_PRESETS[which]
+        url = f"https://huggingface.co/{repo}/resolve/{commit}/{file}"
+    else:
+        return [f"unknown preset {which!r}"]
+    objs = {}
+    for kind, name in LLM_OBJECTS:
+        objs[kind] = find(docs, kind, name)
+        if objs[kind] is None:
+            problems.append(f"{kind}/{name} is missing")
+    if problems:
+        return problems
+    dep = objs["Deployment"]
+    spec = pod_spec(dep)
+    if dep["spec"].get("replicas") != 1 or (dep["spec"].get("strategy") or {}).get("type") != "Recreate":
+        problems.append("the model server must be one replica with the Recreate strategy")
+    psc = spec.get("securityContext") or {}
+    if not (psc.get("runAsNonRoot") is True and psc.get("runAsUser") == 65532 and psc.get("fsGroup") == 65532):
+        problems.append("the pod must run as non-root UID 65532 (the upstream image runs as root)")
+    if (psc.get("seccompProfile") or {}).get("type") != "RuntimeDefault":
+        problems.append("seccompProfile must be RuntimeDefault")
+    if spec.get("automountServiceAccountToken") is not False:
+        problems.append("the model server needs no ServiceAccount token")
+    srv, init = container(spec, "llama-server"), container(spec, "fetch-model", init=True)
+    for who, c in (("llama-server", srv), ("fetch-model", init)):
+        if c.get("image") != LLM_IMAGE:
+            problems.append(f"{who}: image {c.get('image')!r}, expected the pinned {LLM_IMAGE}")
+        sc = c.get("securityContext") or {}
+        if not (
+            sc.get("readOnlyRootFilesystem") is True
+            and sc.get("allowPrivilegeEscalation") is False
+            and (sc.get("capabilities") or {}).get("drop") == ["ALL"]
+            and not sc.get("privileged")
+        ):
+            problems.append(f"{who}: securityContext must be read-only root, no escalation, drop ALL")
+        if (c.get("resources") or {}).get("limits", {}).get("memory") is None:
+            problems.append(f"{who}: no memory limit")
+    args = [str(a) for a in srv.get("args") or []]
+
+    def flag(name: str) -> str | None:
+        return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+    for name, want in (
+        ("--model", f"/models/{file}"), ("--alias", alias), ("--host", "0.0.0.0"), ("--port", "8080"),
+        ("--parallel", "1"), ("--ctx-size", "4096"), ("--api-key-file", "/etc/kubepulse/llm-key/apiKey"),
+    ):
+        if flag(name) != want:
+            problems.append(f"llama-server {name} is {flag(name)!r}, expected {want!r}")
+    if "--api-key" in args:
+        problems.append("llama-server must read its key from a file (--api-key-file), never an argument")
+    env = {e["name"]: e.get("value") for e in init.get("env") or []}
+    for name, want in (("MODEL_URL", url), ("MODEL_SHA256", sha), ("MODEL_FILE", file)):
+        if env.get(name) != want:
+            problems.append(f"fetch-model {name} is {env.get(name)!r}, expected {want!r}")
+    if not str(env.get("MODEL_URL", "")).startswith("https://"):
+        problems.append("fetch-model URL must be https")
+    script = "\n".join(str(a) for a in init.get("args") or [])
+    for needle in ("sha256sum", "--proto '=https'", "exit 1"):
+        if needle not in script:
+            problems.append(f"fetch-model script lacks {needle!r}")
+    if "MODEL_URL" in script and "${MODEL_URL}" not in script:
+        problems.append("fetch-model must take the URL from its environment")
+    mounts = {m["name"]: m for m in srv.get("volumeMounts") or []}
+    if not (mounts.get("models", {}).get("readOnly") and mounts.get("api-key", {}).get("readOnly")):
+        problems.append("llama-server mounts the model and the key read-only")
+    if (srv.get("startupProbe") or {}).get("httpGet", {}).get("path") != "/health":
+        problems.append("llama-server needs a startup probe on /health")
+    for probe in ("readinessProbe", "livenessProbe"):
+        if (srv.get(probe) or {}).get("httpGet", {}).get("path") != "/health":
+            problems.append(f"llama-server needs a {probe} on /health")
+    key_src = next((v for v in spec.get("volumes") or [] if v["name"] == "api-key"), {}).get("secret") or {}
+    if key_src.get("secretName") != "kubepulse-llm-key" or key_src.get("items") != [{"key": "apiKey", "path": "apiKey"}]:
+        problems.append("the server's key must come from Secret kubepulse-llm-key, key apiKey")
+    if "apiKey" not in (objs["Secret"].get("data") or {}) or len(objs["Secret"]["data"]) != 1:
+        problems.append("Secret kubepulse-llm-key must hold exactly the key apiKey")
+    port = (objs["Service"]["spec"].get("ports") or [{}])[0].get("port")
+    if port != 8080:
+        problems.append(f"Service kubepulse-llm port {port}, expected 8080")
+    pol = objs["NetworkPolicy"]["spec"]
+    ing = pol.get("ingress") or []
+    if len(ing) != 1 or rule_ports(ing[0]) != {8080} or not all(selects(p, "core") for p in ing[0].get("from") or [None]):
+        problems.append("kubepulse-llm ingress must be 8080 from core only")
+    egress_ports = set().union(*(rule_ports(r) for r in pol.get("egress") or [{}]))
+    if egress_ports != {53, 443} or any(r.get("to") for r in pol.get("egress") or []):
+        problems.append(f"kubepulse-llm egress must be DNS and 443 only, got {sorted(egress_ports)}")
+    # core: provider rendered, key mounted from the generated Secret, egress to the llm pods only
+    prov = config["remediation"]["provider"]
+    want_prov = {"baseUrl": "http://kubepulse-llm.kubepulse-system.svc:8080/v1", "model": alias, "apiKeySecret": "kubepulse-llm-key"}
+    for k, v in want_prov.items():
+        if prov.get(k) != v:
+            problems.append(f"core provider.{k} is {prov.get(k)!r}, expected {v!r}")
+    problems.extend(check_llm_key(rendered, "kubepulse-llm-key"))
+    netpol = find(docs, "NetworkPolicy", "kubepulse-core")
+    core_out = ((netpol or {}).get("spec") or {}).get("egress") or []
+    to_llm = [r for r in core_out if r.get("to") and all(selects(p, "llm") for p in r["to"])]
+    if len(to_llm) != 1 or rule_ports(to_llm[0]) != {8080}:
+        problems.append("kubepulse-core: expected one egress rule to the llm pods on 8080")
+    for r in core_out:
+        if r.get("to") and any("ipBlock" in p for p in r["to"]) and 8080 in rule_ports(r):
+            problems.append("kubepulse-core: port 8080 must not be opened to any address for the in-cluster model")
+    if not problems:
+        print(f"chart_checks: localmodel: {which}: pinned image, non-root, verified download of {file}, key and policies wired")
     return problems
 
 
@@ -803,6 +987,8 @@ def main(argv: list[str]) -> int:
         problems = check_pinned_images(args)
     elif cmd == "llm-key" and len(args) == 2:
         problems = check_llm_key(*args)
+    elif cmd == "localmodel" and len(args) == 2:
+        problems = check_localmodel(*args)
     elif cmd == "netpols" and len(args) == 1:
         problems = check_netpols(args[0])
     elif cmd == "otelcol" and len(args) == 2:

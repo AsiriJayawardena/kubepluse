@@ -1,0 +1,25 @@
+id: k8s-1.38-kubelet-userns-subid-range-must-end-below-2-32
+title: kubelet 1.38 refuses to start when the kubelet user's subordinate ID range ends at or past 4294967295
+component: kubelet
+change_type: behavior_changed
+applies:
+  version: '1.38'
+  trigger: upgrade_crosses_version
+severity: high
+check:
+  kind: manual
+  params: {}
+message: Kubernetes {version} changes the user-namespace ID range handling. The kubelet refuses to start if the kubelet user's range in /etc/subuid and /etc/subgid ends at or past 4294967295, and also if a Pod directory still records the invalid range an earlier kubelet assigned. Check every node that runs Pods with hostUsers false.
+remediation_hint: Before upgrading the kubelet on a node, reduce the count of the kubelet user's /etc/subuid and /etc/subgid entries by at least one idsPerPod (65536 by default). Delete any Pod stuck in ContainerCreating with a FailedCreatePodSandBox event, or drain the node, so no Pod directory holds the invalid range.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.38.md
+  kind: changelog
+  retrieved: '2026-12-17'
+  quote: If the subordinate ID range for the `kubelet` user in `/etc/subuid` and `/etc/subgid` ends at or past 4294967295, for example `kubelet:65536:4294901760`, reduce the count by at least one `idsPerPod` (65536 by default).
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.38.md
+  kind: changelog
+  retrieved: '2026-12-17'
+  quote: Such a range contains an ID the kernel can't map, and the `kubelet` refuses to start with it.
+review:
+  status: draft
+notes: 'Urgent Upgrade Notes ("ACTION REQUIRED"), PR #141345. Manual: the at-risk state is the content of /etc/subuid and /etc/subgid on each node and the per-Pod directories under the kubelet root, none of which NodeFacts or the snapshot hold. The same note also fixes two things that are not risks: the kubelet no longer fails to start when the kubelet user exists but getsubids is missing, and Pods no longer get the range ending at 2^32-1. Severity high is a curator choice: the kubelet does not start, which the rubric would call critical, but it needs an unusual subuid range or Pods already stuck in ContainerCreating; author to confirm. Related 1.38 note (kubeadm preflight warning when getent is not in PATH, PR #141968) is an inventory row only.'

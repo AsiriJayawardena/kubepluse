@@ -29,6 +29,9 @@ vi.mock('../components/charts/ChartCanvas', async () => {
     markers?: unknown[];
     detections?: { id: string; band: string; label: string; detail: string }[];
     compact?: boolean;
+    steps?: { id: string; label: string; active: boolean }[];
+    valueThresholds?: { value: number; label: string }[];
+    area?: boolean;
   }) => {
     chartRenders.count += 1;
     return createElement('div', {
@@ -43,6 +46,10 @@ vi.mock('../components/charts/ChartCanvas', async () => {
       'data-detections': (props.detections ?? []).map((d) => d.id).join('|'),
       'data-detection-bands': (props.detections ?? []).map((d) => d.band).join('|'),
       'data-compact': String(Boolean(props.compact)),
+      'data-steps': (props.steps ?? []).map((s) => s.id).join('|'),
+      'data-active-step': (props.steps ?? []).find((s) => s.active)?.id ?? '',
+      'data-value-thresholds': (props.valueThresholds ?? []).map((t) => t.value).join('|'),
+      'data-area': String(Boolean(props.area)),
     });
   };
   return { default: memo(Stub as never, canvasPropsEqual as never) };

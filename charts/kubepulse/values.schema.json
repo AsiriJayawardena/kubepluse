@@ -33,7 +33,8 @@
         "agent": {"$ref": "#/definitions/image"},
         "canary": {"$ref": "#/definitions/image"},
         "victoriametrics": {"$ref": "#/definitions/imageRef", "description": "Bundled VictoriaMetrics single-node image (full reference; pin by digest)."},
-        "kubeStateMetrics": {"$ref": "#/definitions/imageRef", "description": "Bundled kube-state-metrics image (full reference; pin by digest)."}
+        "kubeStateMetrics": {"$ref": "#/definitions/imageRef", "description": "Bundled kube-state-metrics image (full reference; pin by digest)."},
+        "localModel": {"$ref": "#/definitions/imageRef", "description": "llama.cpp server image of remediation.localModel (full reference; pin by digest). Also runs the model download."}
       }
     },
     "platform": {
@@ -404,6 +405,49 @@
             "maxTokens": {"type": "integer", "minimum": 1},
             "seed": {"type": ["integer", "null"]},
             "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 3600}
+          }
+        },
+        "localModel": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Chart-only: not passed to core (docs/specs/config.md, Chart-only values). An in-cluster llama.cpp server with a Qwen2.5 instruct model.",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "preset": {"enum": ["tiny", "default", "better"], "description": "All Apache-2.0. There is no 3B preset: its licence is research and evaluation only."},
+            "custom": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "A model file of your own instead of the preset. A url needs its sha256.",
+              "properties": {
+                "url": {"type": "string", "pattern": "^$|^https://[^\\s'\"$`\\\\]+$", "description": "https only."},
+                "sha256": {"type": "string", "pattern": "^$|^[a-f0-9]{64}$", "description": "Lower-case hex SHA-256 of the file; required with a url."},
+                "alias": {"type": "string", "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "description": "The model name core sends; default custom-model."}
+              },
+              "if": {"required": ["url"], "properties": {"url": {"minLength": 1}}},
+              "then": {"required": ["sha256"], "properties": {"sha256": {"minLength": 64}}}
+            },
+            "contextSize": {"type": "integer", "minimum": 512, "maximum": 131072},
+            "threads": {"type": "integer", "minimum": 0, "maximum": 256},
+            "resources": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cpu", "memory", "memoryLimit"],
+              "description": "Requests cpu and memory; the memory limit is memoryLimit; a CPU limit only when cpuLimit is set.",
+              "properties": {
+                "cpu": {"$ref": "#/definitions/quantity"},
+                "memory": {"$ref": "#/definitions/quantity"},
+                "memoryLimit": {"$ref": "#/definitions/quantity"},
+                "cpuLimit": {"$ref": "#/definitions/quantity"}
+              }
+            },
+            "storage": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "size": {"$ref": "#/definitions/quantity"},
+                "storageClass": {"$ref": "#/definitions/optionalName"}
+              }
+            }
           }
         },
         "grounding": {

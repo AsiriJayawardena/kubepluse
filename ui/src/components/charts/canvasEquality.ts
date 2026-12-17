@@ -8,8 +8,9 @@ const sameDomain = (a?: readonly number[], b?: readonly number[]) => a === b || 
 
 /**
  * When the chart canvas may skip a render. Carbon Charts redraws the whole SVG whenever it gets new
- * `data` or `options`, so this is the redraw policy: `series` and `markers` by reference (callers
- * memoize them on the query data), colours and domain by value (callers may pass fresh literals).
+ * `data` or `options`, so this is the redraw policy: `series`, `markers`, `steps` and
+ * `valueThresholds` by reference (callers memoize them on the query data or keep them in module
+ * constants), colours and domain by value (callers may pass fresh literals).
  */
 export function canvasPropsEqual(a: CanvasOptionsInput, b: CanvasOptionsInput): boolean {
   return (
@@ -22,6 +23,10 @@ export function canvasPropsEqual(a: CanvasOptionsInput, b: CanvasOptionsInput): 
     a.height === b.height &&
     a.compact === b.compact &&
     a.markerColor === b.markerColor &&
+    a.steps === b.steps &&
+    a.accentColor === b.accentColor &&
+    a.valueThresholds === b.valueThresholds &&
+    a.area === b.area &&
     sameDomain(a.domain, b.domain) &&
     sameColors(a.colors, b.colors)
   );

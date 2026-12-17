@@ -1,0 +1,6 @@
+description: Node facts show the kubelet configured with memorySwap.swapBehavior LimitedSwap.
+current_version: '1.37'
+target_version: '1.38'
+server_version: v1.37.0
+node_versions:
+  worker-1: v1.37.0

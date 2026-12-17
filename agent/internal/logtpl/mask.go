@@ -45,10 +45,39 @@ var (
 	reSecretKV = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:orization)?|credentials?|access[_-]?key|private[_-]?key|session[_-]?id|cookie|signature)(?:[_.-][a-z0-9_.-]*)?["']?\s*[=:]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
 	reBlob     = regexp.MustCompile(`[A-Za-z0-9+/_=-]{20,}`)
 	reHexLong  = regexp.MustCompile(`\b[0-9A-Fa-f]{16,}\b`)
+
+	// "Authorization: Basic <b64>": the credential is masked whatever its shape (no digit or "="
+	// is needed), because the key says it is one.
+	reAuthScheme = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization["']?\s*[=:]\s*["']?(?:basic|bearer|digest|negotiate)\s+)\S+`)
+	// "--password hunter2", "--db-api-key abc": a flag whose name has a sensitive segment, with its
+	// value in the next word. The "=value" form is covered by reSecretKV. A "--password-file" flag
+	// is masked too, as in core (its path is not a secret, but a template loses nothing by it).
+	reFlagValue = regexp.MustCompile(`(?i)(^|[\s"'(\[])(--(?:[a-z0-9]+[-_])*` +
+		`(?:password|passwd|passphrase|pwd|pass|secrets?|tokens?|api[_-]?keys?|apikeys?|apikeyfile|access[_-]?keys?|secret[_-]?keys?|client[_-]?secrets?|credentials?|private[_-]?keys?|keys?|keyfile)` +
+		`(?:[-_][a-z0-9]+)*)(\s+|=)("[^"]*"|'[^']*'|\S+)`)
+	// "password is X", "token X": a secret word followed by its value in prose.
+	reProse = regexp.MustCompile(`(?i)\b(password|passwd|passphrase|pwd|secret|token|api[_ -]?key|apikey|access[_ -]?key|credentials?)(["']?)(\s+(?:(?:is|was|are|set\s+to|equals)\s+)?)("[^"]*"|'[^']*'|\S+)`)
+	// "curl -u user:pass", "--user user:pass".
+	reUserPass = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user|--proxy-user)(?:\s+|=)["']?[^\s:"']+:)([^\s"']+)`)
+	// "user:pass@host" without a scheme (with a scheme reURLCreds has already run).
+	reBareUserinfo = regexp.MustCompile(`(^|[\s"'(=,])([^\s:@/"'<>]+:)([^\s@/"'<>]+)@([A-Za-z0-9])`)
 )
 
 // secretKeywords prefilter the key=value mask: a line without one cannot match it.
 var secretKeywords = []string{"pass", "pwd", "secret", "token", "key", "auth", "credential", "cookie", "signature", "session"}
+
+// proseStop are the words that follow "password is" and the like without being a value:
+// "token is expired", "password is required". Without a verb the value must look like one.
+var proseStop = map[string]bool{
+	"required": true, "invalid": true, "incorrect": true, "wrong": true, "empty": true, "missing": true,
+	"expired": true, "not": true, "too": true, "valid": true, "null": true, "nil": true, "none": true,
+	"unset": true, "set": true, "blank": true, "disabled": true, "enabled": true, "mandatory": true,
+	"rejected": true, "revoked": true, "unknown": true, "a": true, "an": true, "the": true, "no": true,
+	"being": true, "already": true, "used": true, "stored": true, "ignored": true, "deprecated": true,
+	"ok": true, "and": true, "for": true, "of": true, "or": true, "in": true, "to": true, "must": true,
+	"should": true, "can": true, "cannot": true, "has": true, "have": true, "does": true, "did": true,
+	"expires": true, "refreshed": true, "rotated": true, "provided": true, "supplied": true, "present": true,
+}
 
 // hostSuffixes are the suffixes that make a name with a single dot a host name.
 var hostSuffixes = map[string]bool{
@@ -166,6 +195,12 @@ func maskSecrets(s, lower string) string {
 	if strings.Contains(s, "://") {
 		s = reURLCreds.ReplaceAllString(s, "${1}"+maskToken+"@")
 	}
+	if strings.IndexByte(s, '@') >= 0 && strings.IndexByte(s, ':') >= 0 {
+		s = reBareUserinfo.ReplaceAllString(s, "${1}${2}"+maskToken+"@${4}")
+	}
+	if strings.Contains(lower, "authorization") {
+		s = reAuthScheme.ReplaceAllString(s, "${1}"+maskToken)
+	}
 	if strings.Contains(lower, "bearer") {
 		s = reBearer.ReplaceAllString(s, "${1} "+maskToken)
 	}
@@ -183,7 +218,30 @@ func maskSecrets(s, lower string) string {
 		strings.Contains(s, "AIDA") || strings.Contains(s, "AROA") {
 		s = reAWSKey.ReplaceAllLiteralString(s, maskToken)
 	}
-	if containsAny(lower, secretKeywords) && (strings.IndexByte(s, '=') >= 0 || strings.IndexByte(s, ':') >= 0) {
+	if strings.Contains(lower, "-u") || strings.Contains(lower, "--user") || strings.Contains(lower, "--proxy-user") {
+		s = reUserPass.ReplaceAllStringFunc(s, func(match string) string {
+			sm := reUserPass.FindStringSubmatch(match)
+			// "docker run -u 1000:1000" is a uid and gid, not a credential.
+			if sm == nil || isAllDigits(sm[2]) || strings.HasPrefix(sm[2], maskToken) {
+				return match
+			}
+			return sm[1] + maskToken
+		})
+	}
+	if !containsAny(lower, secretKeywords) {
+		return s
+	}
+	if strings.Contains(s, "--") {
+		s = reFlagValue.ReplaceAllStringFunc(s, func(match string) string {
+			sm := reFlagValue.FindStringSubmatch(match)
+			// A value that starts with "-" is the next flag ("--password --verbose").
+			if sm == nil || (sm[3] != "=" && strings.HasPrefix(sm[4], "-")) || strings.HasPrefix(sm[4], maskToken) {
+				return match
+			}
+			return sm[1] + sm[2] + sm[3] + maskToken
+		})
+	}
+	if strings.IndexByte(s, '=') >= 0 || strings.IndexByte(s, ':') >= 0 {
 		s = reSecretKV.ReplaceAllStringFunc(s, func(match string) string {
 			sm := reSecretKV.FindStringSubmatch(match)
 			if sm == nil || strings.HasPrefix(sm[2], maskToken) { // already masked
@@ -192,7 +250,34 @@ func maskSecrets(s, lower string) string {
 			return sm[1] + maskToken
 		})
 	}
-	return s
+	return reProse.ReplaceAllStringFunc(s, func(match string) string {
+		sm := reProse.FindStringSubmatch(match)
+		if sm == nil || strings.HasPrefix(sm[4], maskToken) {
+			return match
+		}
+		val := strings.Trim(sm[4], `"'.,;)]}`)
+		if val == "" || proseStop[strings.ToLower(val)] {
+			return match
+		}
+		// "password is X" names a value; a bare "token X" is prose ("token bucket") unless X looks
+		// like a password.
+		if strings.TrimSpace(sm[3]) == "" && !looksPassword(val) {
+			return match
+		}
+		return sm[1] + sm[2] + sm[3] + maskToken
+	})
+}
+
+// looksPassword reports whether a word after a bare "password" or "token" is probably its
+// value: letters mixed with digits, or with punctuation a word does not have.
+func looksPassword(w string) bool {
+	if len(w) < 4 {
+		return false
+	}
+	if hasDigit(w) && hasLetter(w) {
+		return true
+	}
+	return strings.ContainsAny(w, "!@#$%^&*+=?~")
 }
 
 func containsAny(s string, subs []string) bool {

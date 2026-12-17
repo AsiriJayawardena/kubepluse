@@ -5,9 +5,12 @@
  * - `assessment.updated`: assessments and the overview
  * - `change.recorded`: the timeline and changes, plus the node when the object is a Node
  * - `agent.silent` / `agent.recovered`: the overview and the node
- * - `rollout.updated`, `recommendation.changed`: rollouts and the overview
+ * - `rollout.updated`: rollouts (lists, the watched one, details, their detections) and the overview, plus
+ *   the timeline (a new step is a timeline item); never the cohort series
+ * - `recommendation.changed`: rollouts and the overview
  * - `incident.*`, `analysis.updated`: incidents and the overview
- * - `detection.created`: detections, the overview, the timeline, the nodes list and that node (never series)
+ * - `detection.created`: detections, rollout detections, the overview, the timeline, the nodes list and that
+ *   node (never series)
  * - `remediation.updated`: remediations and findings
  *
  * Event data is untrusted input; fields are read defensively.
@@ -50,6 +53,7 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     case 'agent.recovered':
       return [queryKeys.overview, ...nodeKeys(field(event.data, 'node'))];
     case 'rollout.updated':
+      return [queryKeys.overview, queryKeys.rollouts.all, queryKeys.timeline.all];
     case 'recommendation.changed':
       return [queryKeys.overview, queryKeys.rollouts.all];
     case 'incident.opened':
@@ -61,7 +65,14 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
       // Never the series queries: markers come from the detections list, and refetching a series
       // would redraw its chart.
       const node = field(event.data, 'entity_kind') === 'node' ? field(event.data, 'entity') : null;
-      return [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, ...nodeKeys(node)];
+      // A detection tied to a rollout belongs in that rollout's list too; the event doesn't say which.
+      return [
+        queryKeys.detections.all,
+        queryKeys.rollouts.detectionsAll,
+        queryKeys.overview,
+        queryKeys.timeline.all,
+        ...nodeKeys(node),
+      ];
     }
     case 'remediation.updated':
       return [queryKeys.remediations.all, queryKeys.findings.all];

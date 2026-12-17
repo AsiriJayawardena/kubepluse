@@ -39,6 +39,33 @@ export interface CanvasOptionsInput {
   bandColors?: Readonly<Record<'low' | 'investigate' | 'high', string>>;
   /** A small multiple: no toolbar, no legend (its caption names the series). */
   compact?: boolean;
+  /**
+   * Rollout steps, drawn as labelled vertical lines: context colour (`markerColor`), the active
+   * step in `accentColor` (docs/specs/ui-design.md, "Charts", cohort chart).
+   */
+  steps?: readonly StepMarker[];
+  /** --kp-accent for the theme, from tokens.ts: the active step's line. */
+  accentColor?: string;
+  /** Labelled horizontal context lines, such as the risk thresholds (in `markerColor`). */
+  valueThresholds?: readonly ValueThreshold[];
+  /** Draw the first series as a filled area (risk over time) rather than a line. */
+  area?: boolean;
+}
+
+/** A rollout step's start, as a vertical line on a time chart. */
+export interface StepMarker {
+  id: string;
+  ts: Date;
+  /** "Drain worker-2". */
+  label: string;
+  /** The current step: drawn in --kp-accent. */
+  active: boolean;
+}
+
+/** A horizontal line at a value, such as the `investigate` threshold. */
+export interface ValueThreshold {
+  value: number;
+  label: string;
 }
 
 export function buildChartData(series: readonly ChartSeries[]): ChartDatum[] {
@@ -65,6 +92,15 @@ function detectionThresholds(markers: readonly DetectionMarker[], colors: NonNul
   }));
 }
 
+function stepThresholds(steps: readonly StepMarker[], color: string, accent: string) {
+  return steps.map((s) => ({
+    value: s.ts,
+    label: s.active ? `${s.label} (current step)` : s.label,
+    fillColor: s.active ? accent : color,
+    valueFormatter: formatTime,
+  }));
+}
+
 function formatTime(value: Date | number): string {
   return new Date(value).toISOString().slice(11, 19) + ' UTC';
 }
@@ -74,8 +110,15 @@ export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
   const maxPoints = Math.max(0, ...input.series.map((s) => s.points.length));
   const thresholds = [
     ...(input.markers?.length ? markerThresholds(input.markers, input.markerColor) : []),
+    ...(input.steps?.length ? stepThresholds(input.steps, input.markerColor, input.accentColor ?? input.markerColor) : []),
     ...(input.detections?.length && input.bandColors ? detectionThresholds(input.detections, input.bandColors) : []),
   ];
+  const valueThresholds = (input.valueThresholds ?? []).map((t) => ({
+    value: t.value,
+    label: t.label,
+    fillColor: input.markerColor,
+    valueFormatter: (value: number) => formatSeriesValue(Number(value), unit),
+  }));
   return {
     theme: input.theme,
     height: input.height,
@@ -88,6 +131,7 @@ export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
         scaleType: ScaleTypes.LINEAR,
         title: compact ? undefined : unitAxisTitle(unit),
         ...(input.domain ? { domain: [...input.domain] } : {}),
+        ...(valueThresholds.length > 0 ? { thresholds: valueThresholds } : {}),
         ticks: { formatter: (tick: number | Date) => formatSeriesValue(Number(tick), unit) },
       },
     },
