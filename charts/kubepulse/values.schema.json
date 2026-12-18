@@ -292,7 +292,8 @@
         "openAfterSeconds": {"type": "integer", "minimum": 0},
         "resolveAfterMinutes": {"type": "integer", "minimum": 0},
         "changeLookbackMinutes": {"type": "integer", "minimum": 0},
-        "explain": {"enum": ["off", "on_demand", "auto"]}
+        "explain": {"enum": ["off", "on_demand", "auto"]},
+        "retentionDays": {"type": "integer", "minimum": 1, "maximum": 3650}
       }
     },
     "intelligence": {

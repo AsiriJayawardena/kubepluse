@@ -30,6 +30,7 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
         )
     )
     rollouts = await store_call(lambda: core.store.count_rollouts("Watching"))
+    incidents = await store_call(core.store.incident_counts)
     return {
         "cluster": {
             "version": core.cache.server_version,
@@ -37,8 +38,7 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
             "nodes_ready": sum(1 for n in nodes if node_ready(n)),
         },
         "findings": findings,
-        # Incidents land with the incident controller (Phase 2, track B2); zero until then.
-        "incidents": {"open": 0, "critical": 0},
+        "incidents": incidents,
         "rollouts": {"active": rollouts},
         "agents": agents,
         "detections": detections,

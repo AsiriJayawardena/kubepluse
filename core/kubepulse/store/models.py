@@ -6,8 +6,9 @@ the same on SQLite and Postgres. JSON columns hold the spec documents as written
 Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit` (revision 0001)
 and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remediations` and
 `provider_calls` (revision 0003), Phase 2 slice 3a `detections` (revision 0004) and slice 3b
-`rollouts`, `rollout_steps` and `recommendations` (revision 0005). Later tracks add their own
-tables (incidents, ...) in new Alembic revisions; nothing here assumes they are absent.
+`rollouts`, `rollout_steps` and `recommendations` (revision 0005), and track I2 `incidents`,
+`incident_triggers` and `incident_links` (revision 0006). Later tracks add their own tables
+(analyses, ...) in new Alembic revisions; nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -341,3 +342,69 @@ class RecommendationRecord(Base):
     created_at: Mapped[str] = mapped_column(TS)
 
     __table_args__ = (Index("ux_recommendations_window", "rollout_id", "ts", unique=True),)
+
+
+class IncidentRecord(Base):
+    """An incident (data-formats §9; revision 0006). `id` is the deterministic §9 id; a re-open keeps it.
+
+    Triggers and links (changes, findings, analyses) live in their own tables. `namespace` is the
+    entity key's namespace ("" for nodes and the cluster), for the API's filter.
+    """
+
+    __tablename__ = "incidents"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    entity_kind: Mapped[str] = mapped_column(String(16))
+    entity_key: Mapped[str] = mapped_column(String(1024))
+    namespace: Mapped[str] = mapped_column(String(253), default="")
+    state: Mapped[str] = mapped_column(String(16))
+    type: Mapped[str] = mapped_column(String(32))
+    severity: Mapped[str] = mapped_column(String(16))
+    opened_at: Mapped[str] = mapped_column(TS)
+    resolved_at: Mapped[str | None] = mapped_column(TS)
+    reopened_at: Mapped[str | None] = mapped_column(TS)
+    last_signal_at: Mapped[str | None] = mapped_column(TS)
+    likely_cause: Mapped[str] = mapped_column(Text, default="")
+    cause: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    affected: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    during_rollout: Mapped[str | None] = mapped_column(String(64))
+    trigger_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_incidents_opened", "opened_at", "id"),
+        Index("ix_incidents_state", "state", "opened_at"),
+        Index("ix_incidents_entity", "entity_key", "opened_at"),
+        Index("ix_incidents_resolved", "resolved_at"),
+        Index("ix_incidents_reopened", "reopened_at"),
+    )
+
+
+class IncidentTriggerRecord(Base):
+    """One §9 trigger of an incident (revision 0006)."""
+
+    __tablename__ = "incident_triggers"
+
+    incident_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    ts: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (Index("ix_incident_triggers_incident", "incident_id", "ts"),)
+
+
+class IncidentLink(Base):
+    """A linked change, linked finding or analysis id of an incident (revision 0006).
+
+    `kind` is `change`, `finding` or `analysis`; `position` keeps the §9 list order.
+    """
+
+    __tablename__ = "incident_links"
+
+    incident_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (Index("ix_incident_links_ref", "kind", "ref"),)

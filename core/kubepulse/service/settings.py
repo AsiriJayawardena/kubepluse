@@ -244,6 +244,7 @@ class IncidentsConfig(_Model):
     resolve_after_minutes: int = Field(default=10, ge=0)
     change_lookback_minutes: int = Field(default=30, ge=0)
     explain: Literal["off", "on_demand", "auto"] = "on_demand"
+    retention_days: int = Field(default=30, ge=1)  # resolved incidents, after resolved_at
 
 
 # ---------------------------------------------------------------- intelligence

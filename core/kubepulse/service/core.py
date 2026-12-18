@@ -20,11 +20,14 @@ The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
   `detection.created`, on one worker thread, only with a metrics store configured; the same loop
   tracks rollouts (`service/rollouts.py`: RolloutMonitor creation in autoDetect mode, the rollout
   context, recommendations, CR status; tracked without a metrics store too);
+- the incident controller (`service/incidents.py`, when `incidents.enabled`): every 15 s on one
+  worker thread, incidents stored and published as `incident.opened`, `incident.updated` and
+  `incident.resolved`, agent problems stored as findings;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
 - the daily retention job: remediation jobs past their deadline (failed as interrupted), audit,
   provider calls and finished remediation jobs (`audit.retentionDays`), changes
   (`core.changes.retentionDays`), detections and finished rollouts
-  (`intelligence.runtime.detectionRetentionDays`).
+  (`intelligence.runtime.detectionRetentionDays`), resolved incidents (`incidents.retentionDays`).
 
 Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served. A new term
 waits for the previous term's tasks to finish first, so two journal runs never overlap.
@@ -65,6 +68,7 @@ from kubepulse.service.detections import DetectionLoop
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.events import Broadcaster
 from kubepulse.service.heartbeats import HeartbeatTracker
+from kubepulse.service.incidents import IncidentController
 from kubepulse.service.informer import PERSISTENT_FAILURES, Informer, InformerFactory
 from kubepulse.service.journal import ChangeRecorder
 from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, server_version
@@ -245,6 +249,14 @@ class CoreService:
             data_dir=options.data_dir,
             rollouts=self.rollouts,
         )
+        # The incident controller (service/incidents.py): leader only, one worker thread.
+        self.incidents = IncidentController(
+            settings,
+            cache=self.cache,
+            store=store,
+            heartbeats=self.heartbeats,
+            publish=self.publish,
+        )
         self.elector: LeaderElector | None = None
         self.discovered = asyncio.Event()
         self._stop = asyncio.Event()
@@ -326,6 +338,7 @@ class CoreService:
         await self.remediations.stop()
         await self._stop_leading()
         self.detections.close()
+        self.incidents.close()
         tasks, self._tasks = self._tasks, []
         if tasks:
             # The loops end on their own once _stop is set; the elector releases the Lease on its way out.
@@ -373,6 +386,8 @@ class CoreService:
             self._spawn(self.journal.run(), "change-journal", leader=True)
         if self.detections.active:
             self._spawn(self.detections.run(), "runtime-detections", leader=True)
+        if self.incidents.enabled:
+            self._spawn(self.incidents.run(), "incident-controller", leader=True)
         self._spawn(self._snapshot_loop(), "snapshot-scheduler", leader=True)
         self._spawn(self._retention_loop(), "retention", leader=True)
 
@@ -543,6 +558,12 @@ class CoreService:
                 log.info("rollout retention removed %d finished rollouts", removed)
         except Exception:
             log.exception("rollout retention failed")
+        try:
+            removed = await asyncio.to_thread(self.store.prune_incidents, self.settings.incidents.retention_days)
+            if removed:
+                log.info("incident retention removed %d resolved incidents", removed)
+        except Exception:
+            log.exception("incident retention failed")
         # Provider calls are always recorded (AGENTS.md rule 16), so they are always pruned.
         try:
             calls, jobs = await asyncio.to_thread(self.remediations.prune, self.settings.audit.retention_days)
@@ -576,6 +597,7 @@ class CoreService:
         loops = self.loop_health()
         checks["loops"] = loops
         checks["detectors"] = self.detections.report()
+        checks["incidents"] = self.incidents.report()
         # The metrics store is reported but never gates readiness (api.md, decided 2026-12-15): a
         # metrics outage must not take the dashboard, findings and change history out of the Service.
         return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)
@@ -616,6 +638,8 @@ class CoreService:
             failing.append("discovery")
         if self.detections.failing:
             failing.append("detections")
+        if self.incidents.failing:
+            failing.append("incidents")
         return {"ok": not stopped, "stopped": sorted(stopped)[:20], "failing": sorted(failing)[:20]}
 
     def _matching_assessment(self, key: tuple[str, str, tuple[str, ...], bool]) -> str | None:

@@ -8,8 +8,9 @@ Sources by type: `change` (the change journal, data-formats §8), `finding` (a f
 `first_seen` and resolving at `resolved_at`) and, from Phase 3, `remediation` (a remediation job
 finishing at `completed_at`) and `detection` (one item per detection episode start: consecutive
 windows for the same detector, entity and top feature, a new episode after a gap of more than 2
-windows) and, from Phase 2 slice 3b, `step` (one item per rollout step start, with its rollout id).
-`event` and `incident` are accepted and return nothing until their stores land.
+windows) and, from Phase 2 slice 3b, `step` (one item per rollout step start, with its rollout id),
+and from track I2 `incident` (an incident opening, re-opening and resolving, with its severity).
+`event` is accepted and returns nothing until the Events store lands.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import Any, Final
 from kubepulse.store.repo import Page, Store, encode_cursor, object_key_of
 
 TYPES: Final = ("event", "change", "finding", "detection", "step", "remediation", "incident")
-LIVE_TYPES: Final = frozenset({"change", "finding", "remediation", "detection", "step"})
+LIVE_TYPES: Final = frozenset({"change", "finding", "remediation", "detection", "step", "incident"})
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,26 @@ def step_item(doc: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def incident_item(ts: str, event: str, doc: Mapping[str, Any]) -> dict[str, Any]:
+    """An incident opening, re-opening or resolving (`store.timeline_incidents`; api.md "Incidents")."""
+    key = str(doc["entity"]["key"])
+    label = "the cluster" if key == "cluster" else object_label(key)
+    titles = {
+        "opened": f"{doc['severity']} {doc['type']} incident on {label}",
+        "reopened": f"re-opened: {doc['type']} incident on {label}",
+        "resolved": f"resolved: {doc['type']} incident on {label}",
+    }
+    return {
+        "ts": ts,
+        "type": "incident",
+        "title": titles[event],
+        "ref": doc["id"],
+        "object": key,
+        "actor": None,
+        "severity": doc["severity"],
+    }
+
+
 def _order(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ordered = sorted(items, key=lambda i: (i["type"], i["ref"]))
     return sorted(ordered, key=lambda i: i["ts"], reverse=True)
@@ -172,6 +193,9 @@ def timeline(store: Store, query: TimelineQuery) -> Page:
     if "step" in query.types:
         steps = store.timeline_steps(from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch)
         items.extend(step_item(d) for d in steps)
+    if "incident" in query.types:
+        rows = store.timeline_incidents(from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch)
+        items.extend(incident_item(ts, event, doc) for ts, event, doc in rows)
     ordered = _order(items)
     page = ordered[: query.limit]
     next_cursor = None

@@ -316,8 +316,8 @@ class ClusterOverview(_Out):
 
 
 class IncidentCounts(_Out):
-    open: int = 0
-    critical: int = 0
+    open: int = Field(default=0, description="Open incidents.")
+    critical: int = Field(default=0, description="Open incidents at critical.")
 
 
 class RolloutCounts(_Out):
@@ -456,7 +456,7 @@ class TimelineItem(_Out):
     ref: str = Field(description="Id of the item in its own endpoint (change id, finding id, ...).")
     object: str | None = Field(default=None, description="Key of the object the item is about, if any.")
     actor: ChangeActor | None = Field(default=None, description="change items only.")
-    severity: Severity | None = Field(default=None, description="finding items only.")
+    severity: Severity | None = Field(default=None, description="finding and incident items only.")
     rollout_id: str | None = Field(
         default=None, description="step items only: the rollout (GET /rollouts/{id}) the step belongs to."
     )
@@ -465,6 +465,123 @@ class TimelineItem(_Out):
 class Timeline(_Out):
     items: list[TimelineItem]
     next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------- incidents (data-formats §9)
+
+IncidentType = Literal[
+    "image_pull",
+    "crash_loop",
+    "oom",
+    "config_error",
+    "unschedulable",
+    "probe_failure",
+    "node_down",
+    "node_pressure",
+    "network",
+    "unknown",
+]
+IncidentSeverity = Literal["low", "medium", "high", "critical"]
+
+
+class IncidentEntity(_Out):
+    kind: Literal["workload", "node", "cluster"]
+    key: str = Field(description="Object key of the workload or node (/Node//<name>), or cluster.")
+
+
+class IncidentCause(_Out):
+    rule: str = Field(description="The matched cause-rule row (data-formats §9).")
+    change_id: str | None = Field(default=None, description="The likely trigger change, if any.")
+    confidence: float = Field(
+        description="The row's fixed confidence: it ranks causes, it is not calibrated."
+    )
+
+
+class IncidentAffected(_Out):
+    pods: int
+    nodes: list[str]
+    pod_keys: list[str] = Field(description="The first 50 affected pods, sorted.")
+    workloads: list[str]
+
+
+class IncidentTrigger(_Out):
+    kind: Literal["reason", "event", "detection", "rule"]
+    ref: str
+    ts: str = Field(description="When the signal started.")
+
+
+class _IncidentBase(_Out):
+    id: str
+    entity: IncidentEntity
+    state: Literal["open", "resolved"]
+    opened_at: str
+    resolved_at: str | None = None
+    reopened_at: str | None = Field(default=None, description="The latest re-open, else null.")
+    last_signal_at: str | None = None
+    type: IncidentType
+    severity: IncidentSeverity
+    likely_cause: str
+    cause: IncidentCause
+    affected: IncidentAffected
+    during_rollout: str | None = Field(
+        default=None, description="The rollout id when one of the incident's nodes is in its upgraded cohort."
+    )
+    linked_changes: list[str] = Field(description="Change ids, nearest before opening first (at most 50).")
+    linked_findings: list[str]
+    analyses: list[str] = Field(description="Incident analysis ids (empty until analyses land).")
+
+
+class IncidentSummary(_IncidentBase):
+    """An incident (data-formats §9) without its triggers."""
+
+    trigger_count: int
+
+
+class IncidentList(_Out):
+    items: list[IncidentSummary]
+    next_cursor: str | None = None
+
+
+class RollbackProposal(_Out):
+    """A rollback computed from a change record (data-formats §9, "Rollback"). Never applied."""
+
+    change_id: str
+    object: str
+    possible: bool
+    reason: str | None = Field(default=None, description="Why no rollback is offered (possible is false).")
+    patch: SuggestionPatch | None = Field(
+        default=None,
+        description="A json-patch whose test ops fail when the object moved on; null when not possible.",
+    )
+    description: str
+    steps: list[str]
+    notes: list[str] = Field(
+        description="What the rollback leaves as it is (annotation values, kubelet version)."
+    )
+    undo: str | None = None
+
+
+class IncidentChange(Change):
+    """A linked change record (data-formats §8) with its rollback, computed when served."""
+
+    likely_trigger: bool = Field(description="True for the incident's cause.change_id.")
+    rollback: RollbackProposal
+
+
+class IncidentTimelineItem(_Out):
+    ts: str
+    kind: Literal["opened", "reopened", "resolved", "trigger", "change"]
+    ref: str = Field(description="The incident id, the trigger's ref or the change id.")
+    title: str
+
+
+class IncidentDetail(_IncidentBase):
+    """`GET /incidents/{id}`: the incident with its triggers, linked changes and own timeline."""
+
+    triggers: list[IncidentTrigger]
+    changes: list[IncidentChange]
+    missing_changes: list[str] = Field(description="Linked change ids the store no longer holds.")
+    timeline: list[IncidentTimelineItem]
 
 
 # ---------------------------------------------------------------- nodes

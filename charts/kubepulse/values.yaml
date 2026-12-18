@@ -246,6 +246,8 @@ incidents:
   changeLookbackMinutes: 30
   # off | on_demand | auto
   explain: on_demand
+  # Resolved incidents are deleted this long after they resolved (the daily retention job).
+  retentionDays: 30
 
 intelligence:
   preChange:

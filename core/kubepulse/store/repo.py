@@ -16,6 +16,12 @@ They are listed newest first and pruned by `core.changes.retentionDays`.
 
 Rollouts (revision 0005) are upserted by the leader once per evaluated window, together with their
 steps and one recommendation row per (rollout, window); finished ones are pruned with detections.
+
+Incidents (revision 0006, data-formats §9) are upserted by the leader's incident controller: the row,
+its triggers (only the differences are written) and its links (replaced when they changed);
+`touch_incidents` refreshes `last_signal_at` alone. Resolved ones are pruned by
+`incidents.retentionDays`. Agent problems are runtime findings with no assessment
+(`sync_runtime_findings`), so an assessment run never resolves them.
 """
 
 from __future__ import annotations
@@ -31,7 +37,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, TypeVar
 
-from sqlalchemy import ColumnElement, Engine, Float, Select, and_, case, delete, func, or_, select, text, true
+from sqlalchemy import (
+    ColumnElement,
+    Engine,
+    Float,
+    Select,
+    and_,
+    case,
+    delete,
+    func,
+    or_,
+    select,
+    text,
+    true,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.compiler import compiles
@@ -47,6 +67,9 @@ from kubepulse.store.models import (
     Change,
     Detection,
     Finding,
+    IncidentLink,
+    IncidentRecord,
+    IncidentTriggerRecord,
     ProviderCall,
     RecommendationRecord,
     Remediation,
@@ -221,6 +244,16 @@ class DetectionFilter:
     rollout_id: str | None = None  # tied to this rollout
     step_id: str | None = None
     mode: str | None = None
+
+
+@dataclass(frozen=True)
+class IncidentFilter:
+    states: tuple[str, ...] = ()  # empty = every state
+    types: tuple[str, ...] = ()
+    severities: tuple[str, ...] = ()
+    namespace: str | None = None  # "" = entities without a namespace (nodes, the cluster)
+    entity_kind: str | None = None
+    entity: str | None = None  # exact entity key
 
 
 @dataclass
@@ -414,6 +447,106 @@ def detection_document(row: Detection) -> dict[str, Any]:
     }
 
 
+# (link kind, §9 field) of `incident_links`, in document order.
+INCIDENT_LINKS: Final = (
+    ("change", "linked_changes"),
+    ("finding", "linked_findings"),
+    ("analysis", "analyses"),
+)
+IN_CHUNK: Final = 500  # ids per IN (...) list
+
+
+def _chunks[T](values: Sequence[T], size: int = IN_CHUNK) -> Iterator[Sequence[T]]:
+    for start in range(0, len(values), size):
+        yield values[start : start + size]
+
+
+def incident_namespace(entity_kind: str, entity_key: str) -> str:
+    """The namespace of a workload entity's key; "" for nodes and the cluster."""
+    parts = entity_key.split("/", 3)
+    return parts[2] if entity_kind == "workload" and len(parts) == 4 else ""
+
+
+def incident_document(
+    row: IncidentRecord, links: Mapping[str, list[str]], triggers: list[dict[str, Any]] | None
+) -> dict[str, Any]:
+    """The data-formats §9 document (with `triggers`), or the API's IncidentSummary (without them,
+    with `trigger_count`) when `triggers` is None."""
+    doc: dict[str, Any] = {
+        "id": row.id,
+        "entity": {"kind": row.entity_kind, "key": row.entity_key},
+        "state": row.state,
+        "opened_at": row.opened_at,
+        "resolved_at": row.resolved_at,
+        "reopened_at": row.reopened_at,
+        "last_signal_at": row.last_signal_at,
+        "type": row.type,
+        "severity": row.severity,
+        "likely_cause": row.likely_cause,
+        "cause": dict(row.cause),
+        "affected": dict(row.affected),
+        "during_rollout": row.during_rollout,
+    }
+    if triggers is None:
+        doc["trigger_count"] = row.trigger_count
+    else:
+        doc["triggers"] = triggers
+    for kind, name in INCIDENT_LINKS:
+        doc[name] = list(links.get(kind, ()))
+    return doc
+
+
+def _incident_values(doc: Mapping[str, Any], trigger_count: int) -> dict[str, Any]:
+    entity = doc.get("entity") or {}
+    kind, key = str(entity.get("kind") or ""), str(entity.get("key") or "")
+    return {
+        "entity_kind": kind,
+        "entity_key": key,
+        "namespace": incident_namespace(kind, key),
+        "state": str(doc["state"]),
+        "type": str(doc["type"]),
+        "severity": str(doc["severity"]),
+        "opened_at": str(doc["opened_at"]),
+        "resolved_at": doc.get("resolved_at"),
+        "reopened_at": doc.get("reopened_at"),
+        "last_signal_at": doc.get("last_signal_at"),
+        "likely_cause": str(doc.get("likely_cause") or ""),
+        "cause": dict(doc.get("cause") or {}),
+        "affected": dict(doc.get("affected") or {}),
+        "during_rollout": doc.get("during_rollout"),
+        "trigger_count": trigger_count,
+    }
+
+
+def _finding_values(doc: Mapping[str, Any], assessment_id: str | None, now: str) -> dict[str, Any]:
+    """The columns of a finding row from a §4 document (`record_run`, `sync_runtime_findings`)."""
+    obj = doc["object"]
+    return {
+        "kb_id": doc["kb_id"],
+        "phase": doc.get("phase") or "pre-change",
+        "category": doc.get("category"),
+        "severity": doc["severity"],
+        "severity_rank": severity_rank(doc["severity"]),
+        "confidence": doc.get("confidence"),
+        "object_api_version": obj.get("apiVersion") or "",
+        "object_kind": obj.get("kind") or "",
+        "object_namespace": obj.get("namespace") or "",
+        "object_name": obj.get("name") or "",
+        "object_key": object_key_of(obj),
+        "field": doc.get("field"),
+        "evidence": dict(doc.get("evidence") or {}),
+        "message": doc.get("message") or "",
+        "remediation_hint": doc.get("remediation_hint"),
+        "sources": list(doc.get("sources") or []),
+        "snapshot_id": doc.get("snapshot_id"),
+        "current_version": doc.get("current_version"),
+        "target_version": doc.get("target_version"),
+        "kb_version": doc.get("kb_version"),
+        "assessment_id": assessment_id,
+        "last_seen": now,
+    }
+
+
 ROLLOUT_COLUMNS: Final = (
     "id",
     "cr_name",
@@ -566,7 +699,7 @@ def keyset_after(
     return or_(ts_column < c_ts, and_(ts_column == c_ts, ref_column > c_ref))
 
 
-def _history(row_history: list[Any], event: str, ts: str, assessment_id: str) -> list[Any]:
+def _history(row_history: list[Any], event: str, ts: str, assessment_id: str | None) -> list[Any]:
     return [*row_history, {"ts": ts, "event": event, "assessment_id": assessment_id}][-HISTORY_LIMIT:]
 
 
@@ -736,67 +869,64 @@ class Store:
 
     # ------------------------------------------------------------ findings
 
+    @staticmethod
+    def _upsert_findings(
+        session: Session,
+        findings: Sequence[Mapping[str, Any]],
+        assessment_id: str | None,
+        now: str,
+        outcome: RunOutcome,
+    ) -> None:
+        """Insert new findings, update known ones and reopen resolved ones (in `outcome`)."""
+        new_ids = [str(f["id"]) for f in findings]
+        existing = (
+            {r.id: r for r in session.scalars(select(Finding).where(Finding.id.in_(new_ids)))}
+            if new_ids
+            else {}
+        )
+        for doc in findings:
+            values = _finding_values(doc, assessment_id, now)
+            row = existing.get(str(doc["id"]))
+            if row is None:
+                row = Finding(
+                    id=str(doc["id"]),
+                    status="open",
+                    created_at=doc.get("created_at") or now,
+                    first_seen=now,
+                    history=_history([], "created", now, assessment_id),
+                    **values,
+                )
+                session.add(row)
+                session.flush()
+                outcome.created.append(finding_document(row))
+                continue
+            for key, value in values.items():
+                setattr(row, key, value)
+            if row.status != "open":
+                row.status = "open"
+                row.resolved_at = None
+                row.history = _history(list(row.history), "reopened", now, assessment_id)
+                session.flush()
+                outcome.reopened.append(finding_document(row))
+            else:
+                outcome.updated += 1
+
+    @staticmethod
+    def _resolve_findings(session: Session, stale: Sequence[Finding], now: str, outcome: RunOutcome) -> None:
+        for row in stale:
+            row.status = "resolved"
+            row.resolved_at = now
+            row.history = _history(list(row.history), "resolved", now, row.assessment_id)
+            session.flush()
+            outcome.resolved.append(finding_document(row))
+
     def record_run(self, assessment_id: str, findings: Sequence[Mapping[str, Any]]) -> RunOutcome:
         """Upsert one assessment run's findings; resolve this assessment's findings that disappeared."""
         now = self._clock()
         outcome = RunOutcome()
         new_ids = [str(f["id"]) for f in findings]
         with self._write("findings_record") as session:
-            existing = (
-                {r.id: r for r in session.scalars(select(Finding).where(Finding.id.in_(new_ids)))}
-                if new_ids
-                else {}
-            )
-            for doc in findings:
-                obj = doc["object"]
-                values = {
-                    "kb_id": doc["kb_id"],
-                    "phase": doc.get("phase") or "pre-change",
-                    "category": doc.get("category"),
-                    "severity": doc["severity"],
-                    "severity_rank": severity_rank(doc["severity"]),
-                    "confidence": doc.get("confidence"),
-                    "object_api_version": obj.get("apiVersion") or "",
-                    "object_kind": obj.get("kind") or "",
-                    "object_namespace": obj.get("namespace") or "",
-                    "object_name": obj.get("name") or "",
-                    "object_key": object_key_of(obj),
-                    "field": doc.get("field"),
-                    "evidence": dict(doc.get("evidence") or {}),
-                    "message": doc.get("message") or "",
-                    "remediation_hint": doc.get("remediation_hint"),
-                    "sources": list(doc.get("sources") or []),
-                    "snapshot_id": doc.get("snapshot_id"),
-                    "current_version": doc.get("current_version"),
-                    "target_version": doc.get("target_version"),
-                    "kb_version": doc.get("kb_version"),
-                    "assessment_id": assessment_id,
-                    "last_seen": now,
-                }
-                row = existing.get(str(doc["id"]))
-                if row is None:
-                    row = Finding(
-                        id=str(doc["id"]),
-                        status="open",
-                        created_at=doc.get("created_at") or now,
-                        first_seen=now,
-                        history=_history([], "created", now, assessment_id),
-                        **values,
-                    )
-                    session.add(row)
-                    session.flush()
-                    outcome.created.append(finding_document(row))
-                    continue
-                for key, value in values.items():
-                    setattr(row, key, value)
-                if row.status != "open":
-                    row.status = "open"
-                    row.resolved_at = None
-                    row.history = _history(list(row.history), "reopened", now, assessment_id)
-                    session.flush()
-                    outcome.reopened.append(finding_document(row))
-                else:
-                    outcome.updated += 1
+            self._upsert_findings(session, findings, assessment_id, now, outcome)
             stale = session.scalars(
                 select(Finding).where(
                     Finding.assessment_id == assessment_id,
@@ -804,13 +934,36 @@ class Store:
                     Finding.id.not_in(new_ids) if new_ids else true(),
                 )
             ).all()
-            for row in stale:
-                row.status = "resolved"
-                row.resolved_at = now
-                row.history = _history(list(row.history), "resolved", now, assessment_id)
-                session.flush()
-                outcome.resolved.append(finding_document(row))
+            self._resolve_findings(session, stale, now, outcome)
         return outcome
+
+    def sync_runtime_findings(self, kb_id: str, findings: Sequence[Mapping[str, Any]]) -> RunOutcome:
+        """Upsert the built-in runtime findings of one `kb_id` (agent problems, data-formats §9
+        "Core") and resolve that kb_id's open runtime findings that are no longer reported. They
+        belong to no assessment (`assessment_id` null), so an assessment run never resolves them."""
+        now = self._clock()
+        outcome = RunOutcome()
+        new_ids = [str(f["id"]) for f in findings]
+        with self._write("findings_runtime") as session:
+            self._upsert_findings(session, findings, None, now, outcome)
+            stale = session.scalars(
+                select(Finding).where(
+                    Finding.kb_id == kb_id,
+                    Finding.assessment_id.is_(None),
+                    Finding.status == "open",
+                    Finding.id.not_in(new_ids) if new_ids else true(),
+                )
+            ).all()
+            self._resolve_findings(session, stale, now, outcome)
+        return outcome
+
+    def open_finding_refs(self) -> list[dict[str, Any]]:
+        """`{id, kb_id, object_key}` of every open finding (incident links, data-formats §9)."""
+        with self._read("finding_refs") as session:
+            rows = session.execute(
+                select(Finding.id, Finding.kb_id, Finding.object_key).where(Finding.status == "open")
+            ).all()
+        return [{"id": str(i), "kb_id": str(k), "object_key": str(o)} for i, k, o in rows]
 
     def get_finding(self, finding_id: str) -> dict[str, Any] | None:
         with self._read("finding_get") as session:
@@ -989,6 +1142,16 @@ class Store:
         with self._read("change_get") as session:
             row = session.scalars(select(Change).where(Change.id == change_id)).first()
             return change_document(row) if row is not None else None
+
+    def get_changes(self, change_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """§8 documents of the given ids that are stored, by id."""
+        ids = list(dict.fromkeys(str(c) for c in change_ids))
+        out: dict[str, dict[str, Any]] = {}
+        with self._read("change_get_many") as session:
+            for chunk in _chunks(ids):
+                for row in session.scalars(select(Change).where(Change.id.in_(list(chunk)))):
+                    out[row.id] = change_document(row)
+        return out
 
     def list_changes(self, flt: ChangeFilter, *, limit: int, cursor: str | None = None) -> Page:
         """Newest first, by (ts, insert order)."""
@@ -1777,3 +1940,226 @@ class Store:
                 }
             )
         return out
+
+    # ------------------------------------------------------------ incidents (data-formats §9)
+
+    @staticmethod
+    def _incident_links(session: Session, ids: Sequence[str]) -> dict[str, dict[str, list[str]]]:
+        out: dict[str, dict[str, list[str]]] = {i: {} for i in ids}
+        for chunk in _chunks(list(ids)):
+            rows = session.execute(
+                select(IncidentLink.incident_id, IncidentLink.kind, IncidentLink.ref)
+                .where(IncidentLink.incident_id.in_(list(chunk)))
+                .order_by(IncidentLink.incident_id, IncidentLink.kind, IncidentLink.position)
+            ).all()
+            for incident_id, kind, ref in rows:
+                out[str(incident_id)].setdefault(str(kind), []).append(str(ref))
+        return out
+
+    @staticmethod
+    def _incident_triggers(session: Session, ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {i: [] for i in ids}
+        for chunk in _chunks(list(ids)):
+            rows = session.scalars(
+                select(IncidentTriggerRecord)
+                .where(IncidentTriggerRecord.incident_id.in_(list(chunk)))
+                .order_by(IncidentTriggerRecord.ts, IncidentTriggerRecord.kind, IncidentTriggerRecord.ref)
+            ).all()
+            for row in rows:
+                out[row.incident_id].append({"kind": row.kind, "ref": row.ref, "ts": row.ts})
+        return out
+
+    def _incident_documents(self, session: Session, rows: Sequence[IncidentRecord]) -> list[dict[str, Any]]:
+        ids = [r.id for r in rows]
+        links = self._incident_links(session, ids)
+        triggers = self._incident_triggers(session, ids)
+        return [incident_document(r, links[r.id], triggers[r.id]) for r in rows]
+
+    def save_incidents(self, docs: Sequence[Mapping[str, Any]]) -> None:
+        """Upsert §9 documents in one transaction: the row, its triggers (only the differences are
+        written) and its links (replaced when they changed)."""
+        if not docs:
+            return
+        now = self._clock()
+        with self._write("incidents_save") as session:
+            for doc in docs:
+                incident_id = str(doc["id"])
+                triggers: dict[tuple[str, str], str] = {}
+                for trigger in doc.get("triggers") or ():
+                    triggers.setdefault(
+                        (str(trigger["kind"]), str(trigger["ref"])), str(trigger.get("ts") or "")
+                    )
+                values = _incident_values(doc, len(triggers))
+                row = session.get(IncidentRecord, incident_id)
+                if row is None:
+                    session.add(IncidentRecord(id=incident_id, created_at=now, updated_at=now, **values))
+                else:
+                    for key, value in values.items():
+                        setattr(row, key, value)
+                    row.updated_at = now
+                stored = {
+                    (str(t.kind), str(t.ref)): t
+                    for t in session.scalars(
+                        select(IncidentTriggerRecord).where(IncidentTriggerRecord.incident_id == incident_id)
+                    )
+                }
+                for key, record in stored.items():
+                    if key not in triggers:
+                        session.delete(record)
+                    elif record.ts != triggers[key]:
+                        record.ts = triggers[key]
+                for (kind, ref), ts in triggers.items():
+                    if (kind, ref) not in stored:
+                        session.add(IncidentTriggerRecord(incident_id=incident_id, kind=kind, ref=ref, ts=ts))
+                wanted: list[tuple[str, str, int]] = []
+                for kind, name in INCIDENT_LINKS:
+                    refs = list(dict.fromkeys(str(r) for r in doc.get(name) or ()))
+                    wanted.extend((kind, ref, position) for position, ref in enumerate(refs))
+                current = sorted(
+                    (str(k), str(r), int(p))
+                    for k, r, p in session.execute(
+                        select(IncidentLink.kind, IncidentLink.ref, IncidentLink.position).where(
+                            IncidentLink.incident_id == incident_id
+                        )
+                    ).all()
+                )
+                if current != sorted(wanted):
+                    session.execute(delete(IncidentLink).where(IncidentLink.incident_id == incident_id))
+                    session.add_all(
+                        IncidentLink(incident_id=incident_id, kind=k, ref=r, position=p) for k, r, p in wanted
+                    )
+
+    def touch_incidents(self, seen: Mapping[str, str]) -> None:
+        """Set `last_signal_at` of stored incidents (id -> time): the cheap per-evaluation upsert."""
+        groups: dict[str, list[str]] = {}
+        for incident_id, ts in seen.items():
+            groups.setdefault(str(ts), []).append(str(incident_id))
+        if not groups:
+            return
+        with self._write("incidents_touch") as session:
+            for ts, ids in groups.items():
+                for chunk in _chunks(ids):
+                    session.execute(
+                        update(IncidentRecord)
+                        .where(IncidentRecord.id.in_(list(chunk)))
+                        .values(last_signal_at=ts)
+                    )
+
+    def incidents_for_restore(self, *, resolved_since: str) -> list[dict[str, Any]]:
+        """§9 documents of the open incidents and those resolved at or after `resolved_since`."""
+        with self._read("incidents_restore") as session:
+            rows = session.scalars(
+                select(IncidentRecord)
+                .where(
+                    or_(
+                        IncidentRecord.state == "open",
+                        and_(
+                            IncidentRecord.state == "resolved", IncidentRecord.resolved_at >= resolved_since
+                        ),
+                    )
+                )
+                .order_by(IncidentRecord.opened_at, IncidentRecord.id)
+            ).all()
+            return self._incident_documents(session, rows)
+
+    def get_incident(self, incident_id: str) -> dict[str, Any] | None:
+        with self._read("incident_get") as session:
+            row = session.get(IncidentRecord, incident_id)
+            return self._incident_documents(session, [row])[0] if row is not None else None
+
+    def list_incidents(self, flt: IncidentFilter, *, limit: int, cursor: str | None = None) -> Page:
+        """IncidentSummary documents, newest first by (opened_at desc, id asc); the cursor is that pair."""
+        with self._read("incident_list") as session:
+            query = select(IncidentRecord)
+            if flt.states:
+                query = query.where(IncidentRecord.state.in_(list(flt.states)))
+            if flt.types:
+                query = query.where(IncidentRecord.type.in_(list(flt.types)))
+            if flt.severities:
+                query = query.where(IncidentRecord.severity.in_(list(flt.severities)))
+            if flt.namespace is not None:
+                query = query.where(IncidentRecord.namespace == flt.namespace)
+            if flt.entity_kind:
+                query = query.where(IncidentRecord.entity_kind == flt.entity_kind)
+            if flt.entity is not None:
+                query = query.where(IncidentRecord.entity_key == flt.entity)
+            if cursor:
+                opened, incident_id = decode_cursor(cursor, 2)
+                query = query.where(
+                    or_(
+                        IncidentRecord.opened_at < str(opened),
+                        and_(IncidentRecord.opened_at == str(opened), IncidentRecord.id > str(incident_id)),
+                    )
+                )
+            rows = session.scalars(
+                query.order_by(IncidentRecord.opened_at.desc(), IncidentRecord.id).limit(limit + 1)
+            ).all()
+            page = list(rows[:limit])
+            links = self._incident_links(session, [r.id for r in page])
+            items = [incident_document(r, links[r.id], None) for r in page]
+            next_cursor = (
+                encode_cursor([rows[limit - 1].opened_at, rows[limit - 1].id]) if len(rows) > limit else None
+            )
+            return Page(items, next_cursor)
+
+    def incident_counts(self) -> dict[str, int]:
+        """The overview's `incidents`: open incidents and those of them at `critical`."""
+        with self._read("incident_counts") as session:
+            total, critical = session.execute(
+                select(
+                    func.count(),
+                    func.coalesce(func.sum(case((IncidentRecord.severity == "critical", 1), else_=0)), 0),
+                ).where(IncidentRecord.state == "open")
+            ).one()
+            return {"open": int(total), "critical": int(critical)}
+
+    def timeline_incidents(
+        self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int
+    ) -> list[tuple[str, str, dict[str, Any]]]:
+        """(ts, "opened" | "reopened" | "resolved", incident) in the window, in timeline order, after
+        the cursor. The incident is `{id, entity, type, severity}`."""
+        out: list[tuple[str, str, dict[str, Any]]] = []
+        columns = (
+            ("opened", IncidentRecord.opened_at),
+            ("reopened", IncidentRecord.reopened_at),
+            ("resolved", IncidentRecord.resolved_at),
+        )
+        with self._read("timeline_incidents") as session:
+            for event, column in columns:
+                query = select(IncidentRecord).where(column.is_not(None), column >= from_ts, column <= to_ts)
+                if after is not None:
+                    query = query.where(keyset_after(column, IncidentRecord.id, "incident", after))
+                rows = session.scalars(query.order_by(column.desc(), IncidentRecord.id).limit(limit)).all()
+                out.extend(
+                    (
+                        str(getattr(r, column.key)),
+                        event,
+                        {
+                            "id": r.id,
+                            "entity": {"kind": r.entity_kind, "key": r.entity_key},
+                            "type": r.type,
+                            "severity": r.severity,
+                        },
+                    )
+                    for r in rows
+                )
+        return out
+
+    def prune_incidents(self, retention_days: int, *, now: datetime | None = None) -> int:
+        """Delete incidents resolved before the cutoff, with their triggers and links."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("incidents_prune") as session:
+            ids = list(
+                session.scalars(
+                    select(IncidentRecord.id).where(
+                        IncidentRecord.state == "resolved", IncidentRecord.resolved_at < cutoff
+                    )
+                )
+            )
+            for chunk in _chunks(ids):
+                session.execute(
+                    delete(IncidentTriggerRecord).where(IncidentTriggerRecord.incident_id.in_(list(chunk)))
+                )
+                session.execute(delete(IncidentLink).where(IncidentLink.incident_id.in_(list(chunk))))
+                session.execute(delete(IncidentRecord).where(IncidentRecord.id.in_(list(chunk))))
+            return len(ids)

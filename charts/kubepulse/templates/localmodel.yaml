@@ -95,6 +95,10 @@ spec:
     metadata:
       labels:
         {{- include "kubepulse.componentLabels" (dict "root" . "component" "llm") | nindent 8 }}
+      annotations:
+        # llama-server reads --api-key-file once at start: a rotated key (Secret deleted, then
+        # helm upgrade) changes this hash and so restarts the pod. The hash does not reveal the key.
+        checksum/llm-key: {{ $key | sha256sum }}
     spec:
       automountServiceAccountToken: false
       nodeSelector:

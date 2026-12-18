@@ -116,6 +116,8 @@ The contract is data-formats §9 and the configuration is `incidents`.
 - Each leader term gets a new stop `threading.Event`, set in `run`'s `finally` and by `close`; `Interrupted` from a refit ends the window as `idle` without counting a failure.
 - At a term's first scored window, `Store.flag_sources` (detections of the last history at or above `investigate`, newest first, at most 500,000) goes to `engine.restore_flags` on the worker thread; a due refit is held back until that read succeeds.
 - `/readyz` `checks.detectors` adds `feature_errors` (the window's failed feature queries) and `fit_step_seconds` (api.md).
+- The loop's extractor is typed as `features.FrameSource` (`extract(start, end, *, step, features, stop)` and `errors`). `FeatureExtractor` and every test fake follow it, and `test_every_fake_extractor_follows_the_frame_source_protocol` checks the fakes' signatures, so drift fails a test instead of hanging the loop tests (review B1). Polling tests use `eventually(...)` with a deadline.
+- Failures the loop survives log a warning with the exception class only, and the traceback at debug (`_failed`).
 - The timeline's detection episodes are computed in SQL (`repo.episode_starts`: `LAG()` per episode key, epoch seconds per dialect), newest first under `limit`, with no row cap.
 
 ## Store (SQLAlchemy 2, Alembic)

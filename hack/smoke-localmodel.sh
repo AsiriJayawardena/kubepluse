@@ -122,10 +122,20 @@ else
   k -n "$NS" get pods -l app.kubernetes.io/component=llm 2>&1 || true
   exit 1
 fi
-check "init container verified the model (log says downloaded and verified, or present)" \
-  bash -c "kubectl --context '$CTX' -n $NS logs deploy/kubepulse-llm -c fetch-model | grep -Eq 'downloaded and verified|nothing to download'"
-llm_uid="$(k -n "$NS" get pod -l app.kubernetes.io/component=llm -o jsonpath='{.items[0].spec.securityContext.runAsUser}' 2>/dev/null || true)"
-check "the pod runs as UID 65532 and the server started (non-root start, UNVERIFIED until now)" test "$llm_uid" = 65532
+model_verified() {
+  k -n "$NS" logs deploy/kubepulse-llm -c fetch-model | grep -Eq 'downloaded and verified|nothing to download'
+}
+check "init container verified the model (log says downloaded and verified, or present)" model_verified
+# The chart sets the UID, so reading it back only proves the render. What the check needs is that the
+# server container (the pod's only regular container) actually started under it: ready, no restarts.
+llm_pod_field() { # jsonpath under .items[0] of the llm pod
+  k -n "$NS" get pod -l app.kubernetes.io/component=llm -o jsonpath="{.items[0].$1}" 2>/dev/null || true
+}
+llm_uid="$(llm_pod_field 'spec.securityContext.runAsUser')"
+llm_ready="$(llm_pod_field 'status.containerStatuses[0].ready')"
+llm_restarts="$(llm_pod_field 'status.containerStatuses[0].restartCount')"
+llm_started_non_root() { [ "$llm_uid" = 65532 ] && [ "$llm_ready" = true ] && [ "$llm_restarts" = 0 ]; }
+check "the server started as UID 65532: ready, 0 restarts (non-root start, UNVERIFIED until now)" llm_started_non_root
 llm_port="$(forward kubepulse-llm 8080)"
 health_ok() { test "$(http_code "http://127.0.0.1:$llm_port/health")" = 200; }
 check "llama.cpp /health returns 200 (within 300 s)" wait_until 300 5 health_ok

@@ -13,9 +13,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import logging
 import threading
 import time
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +31,7 @@ from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
 from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector
 from kubepulse.runtime.engine import FitPlan, RuntimeEngine
-from kubepulse.runtime.features import FeatureExtractor
+from kubepulse.runtime.features import FeatureExtractor, FrameSource
 from kubepulse.runtime.frame import empty_frame
 from kubepulse.runtime.registry import DetectorConfigError
 from kubepulse.runtime.types import Detection, DetectorCost, Interrupted, Signal
@@ -121,13 +124,23 @@ class FakeEngine:
 
 
 class FakeExtractor:
+    """A `features.FrameSource` that records its thread and can fail."""
+
     def __init__(self) -> None:
         self.threads: set[int] = set()
         self.error: Exception | None = None
         self.calls = 0
         self.errors: dict[str, str] = {}
 
-    def extract(self, start: float, end: float, **options: Any) -> Any:
+    def extract(
+        self,
+        start: float,
+        end: float,
+        *,
+        step: int | None = None,
+        features: Collection[str] | None = None,
+        stop: Callable[[], bool] | None = None,
+    ) -> Any:
         self.threads.add(threading.get_ident())
         self.calls += 1
         if self.error is not None:
@@ -175,6 +188,36 @@ def make_loop(
 
 def stored(store: Store) -> list[dict[str, Any]]:
     return store.list_detections(DetectionFilter(), limit=100).items
+
+
+async def eventually(predicate: Callable[[], bool], timeout: float = 10.0) -> None:
+    """Poll `predicate` until it holds; fail (never hang) after `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "condition not reached in time"
+        await asyncio.sleep(0.01)
+
+
+def test_every_fake_extractor_follows_the_frame_source_protocol() -> None:
+    """The loop's extractor contract (`features.FrameSource`): the fakes here and in
+    test_service_rollouts.py drifted from it once and hung the loop tests (review B1)."""
+    from test_service_rollouts import FrameExtractor
+
+    fakes = [FakeExtractor(), EmptyFrames(), FrameExtractor(empty_frame())]
+    wanted = inspect.signature(FrameSource.extract)
+    for fake in fakes:
+        assert isinstance(fake, FrameSource), type(fake).__name__
+        assert fake.errors == {}
+        got = inspect.signature(fake.extract)
+        for name in ("start", "end", "step", "features", "stop"):
+            assert name in got.parameters or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in got.parameters.values()
+            ), f"{type(fake).__name__}.extract has no {name}"
+        got.bind(0.0, 60.0, step=60, features=("probe_dns_success",), stop=lambda: False)
+    assert set(wanted.parameters) == {"self", "start", "end", "step", "features", "stop"}
+    real = FeatureExtractor(None, window_seconds=60)
+    assert isinstance(real, FrameSource)
+    inspect.signature(real.extract).bind(0.0, 60.0, step=60, features=(), stop=lambda: False)
 
 
 # ---------------------------------------------------------------- one window
@@ -249,22 +292,22 @@ def test_a_metrics_store_outage_skips_the_window_and_the_loop_keeps_going(tmp_pa
 
     async def scenario() -> None:
         task = asyncio.create_task(loop.run())
-        while loop.consecutive_failures < 3:
-            await asyncio.sleep(0.01)
-        assert not task.done()
-        assert loop.last_result == "skipped_metrics_store"
-        assert stored(store) == []
-        extractor.error = None  # the store is back
-        while loop.last_result != "ok":
-            await asyncio.sleep(0.01)
-        assert loop.consecutive_failures == 0
-        assert not task.done()
-        task.cancel()
+        try:
+            await eventually(lambda: loop.consecutive_failures >= 3)
+            assert not task.done()
+            assert loop.last_result == "skipped_metrics_store"
+            assert stored(store) == []
+            extractor.error = None  # the store is back
+            await eventually(lambda: loop.last_result == "ok")
+            assert loop.consecutive_failures == 0
+            assert not task.done()
+        finally:
+            task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert loop.running is False
 
-    asyncio.run(scenario())
+    asyncio.run(asyncio.wait_for(scenario(), timeout=60))  # a regression fails, never hangs
     assert len(stored(store)) == 1
     assert sample("kubepulse_core_detector_windows_total", result="skipped_metrics_store") - skipped >= 3
     store.close()
@@ -283,6 +326,24 @@ def test_a_failing_window_is_an_error_not_a_stop(tmp_path: Path, monkeypatch: py
     monkeypatch.undo()
     assert asyncio.run(loop.run_window()) == "ok"
     assert loop.consecutive_failures == 0
+    store.close()
+
+
+def test_a_failed_window_logs_its_class_and_a_debug_traceback(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = make_store(tmp_path)
+    extractor = FakeExtractor()
+    extractor.error = RuntimeError("secret-ish detail")
+    loop = make_loop(store, FakeEngine(), extractor, [])
+    with caplog.at_level(logging.DEBUG, logger="kubepulse.service.detections"):
+        assert asyncio.run(loop.run_window()) == "error"
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert [r.getMessage() for r in warnings] == ["detection window failed (RuntimeError)"]
+    assert "secret-ish" not in warnings[0].getMessage()  # the message stays class-only
+    (debug,) = [r for r in caplog.records if r.levelno == logging.DEBUG and r.exc_info]
+    assert debug.exc_info is not None
+    assert debug.exc_info[0] is RuntimeError  # review n4: the traceback is there, at debug
     store.close()
 
 
@@ -539,8 +600,16 @@ def test_the_real_engine_scores_a_failing_probe_from_a_stub_metrics_store(tmp_pa
 
 
 class EmptyFrames(FakeExtractor):
-    def extract(self, start: float, end: float, **options: Any) -> Any:
-        super().extract(start, end, **options)
+    def extract(
+        self,
+        start: float,
+        end: float,
+        *,
+        step: int | None = None,
+        features: Collection[str] | None = None,
+        stop: Callable[[], bool] | None = None,
+    ) -> Any:
+        super().extract(start, end, step=step, features=features, stop=stop)
         return empty_frame()
 
 

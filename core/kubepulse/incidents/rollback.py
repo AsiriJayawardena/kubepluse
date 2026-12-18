@@ -10,9 +10,11 @@ builds it from the record's `before` values (data-formats §8) as a §6 `json-pa
   the rollback says so in `notes`;
 - no rollback is offered (`possible: False`, with the `reason`) for a create (undoing it is a
   delete), a delete (re-creating an object is not a patch), a `redacted` record (a hidden env
-  literal, ConfigMap value or flag: the previous value is unknown), an object whose generation moved
-  past the record or whose recorded fields no longer hold the recorded values (when the current
-  object is given), and a record with nothing left to reverse.
+  literal, ConfigMap value or flag: the previous value is unknown), an op whose `value` or `before`
+  holds the stand-in `"<redacted>"` anywhere inside it (a map of annotations removed whole is not
+  marked `redacted`, yet its values are stand-ins: reversing it would write them), an object whose
+  generation moved past the record or whose recorded fields no longer hold the recorded values (when
+  the current object is given), and a record with nothing left to reverse.
 
 Nothing here applies anything: the patch goes to the validation chain and to people (rule 15).
 """
@@ -25,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from kubepulse.incidents.links import change_document
+from kubepulse.snapshot.formats import REDACTED
 
 # The stable version of each group whose objects the journal records, for the patch target when the
 # current object is not given. Another group needs the current object (or `api_version`).
@@ -117,12 +120,23 @@ def _refused(change_id: str, key: str, reason: str, notes: list[str] | None = No
     )
 
 
+def _holds_stand_in(value: Any) -> bool:
+    """True when `value` is, or holds anywhere inside it, the hidden-value stand-in `"<redacted>"`."""
+    if isinstance(value, str):
+        return value == REDACTED
+    if isinstance(value, Mapping):
+        return any(_holds_stand_in(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_holds_stand_in(v) for v in value)
+    return False
+
+
 def _hidden_names(ops: list[Mapping[str, Any]]) -> list[str]:
     names = []
     for op in ops:
         if op.get("value_changed") and not _is_annotation(str(op.get("path") or "")):
             names.append(str(op.get("key") or op.get("path")))
-        elif "<redacted>" in json.dumps([op.get("value"), op.get("before")]):
+        elif _holds_stand_in(op.get("value")) or _holds_stand_in(op.get("before")):
             names.append(str(op.get("path")))
     return sorted(set(names))
 
@@ -193,6 +207,15 @@ def compute_rollback(
                 f"{path} changed from {before} to {after_value}; no patch changes it, so it stays as it is"
             )
             continue
+        if _holds_stand_in(item.get("value")) or _holds_stand_in(item.get("before")):
+            # A map removed whole (or replaced) that held annotations shows their values as the
+            # stand-in without marking the record redacted: reversing it would write "<redacted>".
+            return _refused(
+                change_id,
+                key,
+                f"the recorded value at {path or '/'} holds hidden values (shown as {REDACTED}); "
+                "KubePulse never keeps them, so it can't restore them",
+            )
         if kind_of == "replace" and "value" in item and "before" in item:
             body += [
                 {"op": "test", "path": path, "value": item["value"]},

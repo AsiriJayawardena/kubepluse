@@ -44,7 +44,12 @@ from pathlib import Path
 from typing import Any, Final
 
 from kubepulse.runtime.engine import RuntimeEngine
-from kubepulse.runtime.features import FeatureExtractor, drain_state_provider, heartbeat_provider
+from kubepulse.runtime.features import (
+    FeatureExtractor,
+    FrameSource,
+    drain_state_provider,
+    heartbeat_provider,
+)
 from kubepulse.runtime.frame import align_down, iso, latest_ts
 from kubepulse.runtime.recommend import HysteresisState
 from kubepulse.runtime.registry import DetectorConfigError
@@ -87,6 +92,13 @@ SERIES_FEATURE: Final[Mapping[str, str | None]] = {
     "agent_silent": None,
     "pending_pods": None,
 }
+
+
+def _failed(what: str, exc: BaseException) -> None:
+    """Log a failure the loop survives: the warning names the exception class only (a message may
+    carry a URL or label values); the traceback goes to debug, so a broken window can be traced."""
+    log.warning("%s (%s)", what, exc.__class__.__name__)
+    log.debug("%s", what, exc_info=exc)
 
 
 def api_detection(doc: Mapping[str, Any]) -> dict[str, Any]:
@@ -134,7 +146,7 @@ class DetectionLoop:
         data_dir: Path | None = None,
         clock: Callable[[], float] = time.time,
         engine: RuntimeEngine | None = None,
-        extractor: FeatureExtractor | None = None,
+        extractor: FrameSource | None = None,
         rollouts: RolloutTracker | None = None,
     ) -> None:
         self.runtime = runtime
@@ -148,7 +160,7 @@ class DetectionLoop:
         self.engine = engine or RuntimeEngine.from_settings(
             runtime, cluster=cluster, data_dir=data_dir, seed=0
         )
-        self.extractor = extractor or FeatureExtractor(
+        self.extractor: FrameSource = extractor or FeatureExtractor(
             promql,
             window_seconds=runtime.window_seconds,
             providers={
@@ -289,7 +301,7 @@ class DetectionLoop:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a store outage delays the restore, not the window
-            log.warning("flagged points could not be read (%s)", exc.__class__.__name__)
+            _failed("flagged points could not be read", exc)
             return None
         self._flags_pending = False
         return rows
@@ -312,7 +324,7 @@ class DetectionLoop:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - tracking fails for this window, scoring goes on
-            log.warning("rollout tracking failed (%s)", exc.__class__.__name__)
+            _failed("rollout tracking failed", exc)
             return None, None
         return plan, ctx
 
@@ -339,7 +351,7 @@ class DetectionLoop:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - repaired from the store next window
-                log.warning("rollout window could not be recorded (%s)", exc.__class__.__name__)
+                _failed("rollout window could not be recorded", exc)
         return result
 
     async def _score(
@@ -368,7 +380,7 @@ class DetectionLoop:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
-            log.warning("detection window failed (%s)", exc.__class__.__name__)
+            _failed("detection window failed", exc)
             return None, self._finish("error", failed=True)
         if outcome.fit_seconds is not None:
             DETECTOR_FIT_SECONDS.observe(outcome.fit_seconds)
@@ -378,7 +390,7 @@ class DetectionLoop:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a store outage costs this window, not the loop
-            log.warning("storing detections failed (%s)", exc.__class__.__name__)
+            _failed("storing detections failed", exc)
             return None, self._finish("error", failed=True)
         for doc in fresh:
             DETECTIONS.labels(detector=str(doc["detector"])).inc()

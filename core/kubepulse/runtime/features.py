@@ -24,7 +24,7 @@ import string
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Literal, Protocol, runtime_checkable
 
 import numpy as np
 import yaml
@@ -239,6 +239,27 @@ class RangeClient(Protocol):
     """What the extractor needs from `kubepulse.service.promql.PromqlClient`."""
 
     def query_range(self, expr: str, start: float, end: float, step: float) -> list[Series]: ...
+
+
+@runtime_checkable
+class FrameSource(Protocol):
+    """What the detection loop needs from an extractor: `FeatureExtractor`, and every test fake.
+
+    `service/detections.py` types its extractor with this, so mypy checks the loop's calls and
+    `FeatureExtractor` against it; `tests/test_service_detections.py` checks each fake's signature.
+    """
+
+    errors: dict[str, str]  # "<feature>/<kind>" -> PromqlError kind, from the last extract
+
+    def extract(
+        self,
+        start: float,
+        end: float,
+        *,
+        step: int | None = None,
+        features: Collection[str] | None = None,
+        stop: StopFlag | None = None,
+    ) -> FeatureFrame: ...
 
 
 # A provider returns, for one timestamp (POSIX seconds), a value per node. Nodes it knows

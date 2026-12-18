@@ -107,7 +107,7 @@ def test_v0005_upgrades_a_populated_v0004_store_and_downgrades_cleanly(tmp_path:
     old.add_detections([detection(1, 0)])
     old.add_audit(actor="token", action="assessment.create")
 
-    upgrade(engine)
+    upgrade(engine, "0005")
     assert current_revision(engine) == "0005"
     assert set(inspect(engine).get_table_names()) >= NEW_TABLES
     assert {i["name"] for i in inspect(engine).get_indexes("rollouts")} == {
