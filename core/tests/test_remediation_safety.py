@@ -29,6 +29,7 @@ ADVISE_ONLY = [
     *sorted((CORE / "remediation").rglob("*.py")),
     *sorted((CORE / "redaction").rglob("*.py")),
     CORE / "api" / "routes" / "remediations.py",
+    CORE / "api" / "routes" / "analyses.py",
     CORE / "api" / "routes" / "audit.py",
 ]
 CLUSTER_MODULES = (

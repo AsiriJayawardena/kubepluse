@@ -45,7 +45,9 @@ from kubepulse.remediation.unsafe import check_unsafe, deletes_object, same_obje
 
 STEPS: Final = ("schema", "evidence", "kubeconform", "dry_run", "policy", "sandbox")
 NOT_RUN: Final = "not run: an earlier step failed"
-SANDBOX_HARNESS: Final = "runs only in the E3/E4 harness (apply, re-inject the fault, verify), never in-cluster"
+SANDBOX_HARNESS: Final = (
+    "runs only in the E3/E4 harness (apply, re-inject the fault, verify), never in-cluster"
+)
 JSON_PATCH_OPS: Final = frozenset({"add", "remove", "replace", "move", "copy", "test"})
 _FENCE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL)
 DETAIL_LIMIT: Final = 400
@@ -386,10 +388,15 @@ def run_chain(
     if hydrated["status"] != "ok":
         steps = [
             schema_step,
-            {"name": "evidence", "status": "skipped", "detail": "no patch: the model answered insufficient_context"},
+            {
+                "name": "evidence",
+                "status": "skipped",
+                "detail": "no patch: the model answered insufficient_context",
+            },
             *_not_run(STEPS[2:], "no patch to check"),
         ]
         return ChainResult(hydrated, steps, unsafe)
+    assert isinstance(patch, Mapping)  # noqa: S101 - the schema step requires a patch with status ok
     steps = [
         schema_step,
         *patch_steps(patch, hydrated["citations"], item_ids=pack.ids, items=pack.items, config=config),

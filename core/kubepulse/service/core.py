@@ -5,7 +5,8 @@ Every replica:
 - runs the agent-heartbeat informer and turns Lease ages into `agent.silent`/`agent.recovered`;
 - builds change records from cache events (`service.journal`; a follower keeps a short window);
 - runs the remediation jobs it accepts (`remediation.jobs`: advise only, limits counted in the
-  store, interrupted jobs failed on stop, jobs a crashed process left behind swept at start-up);
+  store, interrupted jobs failed on stop, jobs a crashed process left behind swept at start-up),
+  and the incident analysis jobs it accepts (`remediation.analysis_jobs`, the same rules);
 - pings the metrics store in the background; `/readyz` only reads the last result;
 - watches its own event loop (`service.loopwatch`: lag metric, stall watchdog, GC pauses);
 - serves the API (`kubepulse.api.app`).
@@ -22,10 +23,12 @@ The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
   context, recommendations, CR status; tracked without a metrics store too);
 - the incident controller (`service/incidents.py`, when `incidents.enabled`): every 15 s on one
   worker thread, incidents stored and published as `incident.opened`, `incident.updated` and
-  `incident.resolved`, agent problems stored as findings;
+  `incident.resolved`, agent problems stored as findings; with `incidents.explain: auto`, an
+  incident that opens (or rises) at high or critical starts one analysis job;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
-- the daily retention job: remediation jobs past their deadline (failed as interrupted), audit,
-  provider calls and finished remediation jobs (`audit.retentionDays`), changes
+- the daily retention job: remediation and analysis jobs past their deadline (failed as
+  interrupted), audit, provider calls and finished remediation and analysis jobs
+  (`audit.retentionDays`), changes
   (`core.changes.retentionDays`), detections and finished rollouts
   (`intelligence.runtime.detectionRetentionDays`), resolved incidents (`incidents.retentionDays`).
 
@@ -41,17 +44,20 @@ Shutdown: stop the leader tasks, release the Lease, stop informers, close the SS
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import logging
 import secrets
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
 from kubepulse.kb.loader import KnowledgeBase
+from kubepulse.remediation.analysis_jobs import AnalysisJobs, auto_worthy
 from kubepulse.remediation.credentials import ApiKeyFile
+from kubepulse.remediation.incident import IncidentPackInputs
 from kubepulse.remediation.jobs import RemediationJobs
 from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
 from kubepulse.service.cache import ClusterCache
@@ -68,7 +74,7 @@ from kubepulse.service.detections import DetectionLoop
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.events import Broadcaster
 from kubepulse.service.heartbeats import HeartbeatTracker
-from kubepulse.service.incidents import IncidentController
+from kubepulse.service.incidents import IncidentController, analysis_inputs
 from kubepulse.service.informer import PERSISTENT_FAILURES, Informer, InformerFactory
 from kubepulse.service.journal import ChangeRecorder
 from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, server_version
@@ -249,14 +255,27 @@ class CoreService:
             data_dir=options.data_dir,
             rollouts=self.rollouts,
         )
-        # The incident controller (service/incidents.py): leader only, one worker thread.
+        # The incident controller (service/incidents.py): leader only, one worker thread. Its events
+        # go through `_incident_event`, which also starts automatic analyses (`incidents.explain`).
         self.incidents = IncidentController(
             settings,
             cache=self.cache,
             store=store,
             heartbeats=self.heartbeats,
-            publish=self.publish,
+            publish=self._incident_event,
         )
+        # Advise-only incident analysis jobs (ADR-0009): the same provider objects as remediation.
+        self.analyses = AnalysisJobs(
+            settings=settings,
+            store=store,
+            inputs=self._analysis_inputs,
+            publish=self.publish,
+            ready=lambda: self.discovered.is_set() and self.cache.synced(),
+            identity=options.identity,
+            providers=self.remediations.providers,
+            default_provider=self.remediations.default_provider,
+        )
+        self._auto_analyses: set[concurrent.futures.Future[str | None]] = set()
         self.elector: LeaderElector | None = None
         self.discovered = asyncio.Event()
         self._stop = asyncio.Event()
@@ -286,6 +305,25 @@ class CoreService:
         else:
             self.broadcaster.publish(event_type, data)
 
+    def _incident_event(self, event_type: str, data: Any) -> None:
+        """An incident controller event (from its worker thread): published, and with
+        `incidents.explain: auto` an automatic analysis for a high or critical incident."""
+        self.publish(event_type, data)
+        if self.settings.incidents.explain != "auto" or not isinstance(data, Mapping):
+            return
+        loop = self._loop
+        if loop is None or loop.is_closed() or not auto_worthy(event_type, data):
+            return
+        future = asyncio.run_coroutine_threadsafe(self.analyses.auto(str(data.get("id") or "")), loop)
+        self._auto_analyses.add(future)
+        future.add_done_callback(self._auto_analyses.discard)
+
+    def _analysis_inputs(self, incident_id: str) -> IncidentPackInputs | None:
+        """An incident analysis pack's inputs from the store and this replica's cache (blocking)."""
+        return analysis_inputs(
+            self.store, self.cache, self.heartbeats, self.kb, incident_id, events=self.incidents.events
+        )
+
     # ------------------------------------------------------------ lifecycle
 
     def _spawn(self, coro: Coroutine[Any, Any, Any], name: str, *, leader: bool = False) -> None:
@@ -307,6 +345,10 @@ class CoreService:
             await self.remediations.sweep(at_startup=True)
         except Exception as exc:  # noqa: BLE001 - the retention job and the next POST sweep again
             log.warning("remediation start-up sweep failed (%s)", exc.__class__.__name__)
+        try:
+            await self.analyses.sweep(at_startup=True)  # the same for "Explain with AI"
+        except Exception as exc:  # noqa: BLE001 - the retention job and the next POST sweep again
+            log.warning("analysis start-up sweep failed (%s)", exc.__class__.__name__)
         self._spawn(self._discovery_loop(), "discovery")
         if self.series.configured:
             self._spawn(self._availability_loop(), "feature-availability")
@@ -336,6 +378,9 @@ class CoreService:
     async def stop(self) -> None:
         self._stop.set()
         await self.remediations.stop()
+        for future in list(self._auto_analyses):
+            future.cancel()
+        await self.analyses.stop()
         await self._stop_leading()
         self.detections.close()
         self.incidents.close()
@@ -528,6 +573,10 @@ class CoreService:
             await self.remediations.sweep()  # jobs past their deadline whose replica is gone
         except Exception:
             log.exception("remediation sweep failed")
+        try:
+            await self.analyses.sweep()
+        except Exception:
+            log.exception("analysis sweep failed")
         if self.settings.audit.enabled:
             try:
                 removed = await asyncio.to_thread(self.store.prune_audit, self.settings.audit.retention_days)
@@ -573,6 +622,12 @@ class CoreService:
                 log.info("remediation retention removed %d provider calls and %d jobs", calls, jobs)
         except Exception:
             log.exception("remediation retention failed")
+        try:
+            removed = await asyncio.to_thread(self.analyses.prune, self.settings.audit.retention_days)
+            if removed:
+                log.info("analysis retention removed %d finished analyses", removed)
+        except Exception:
+            log.exception("analysis retention failed")
 
     # ------------------------------------------------------------ queries used by the API
 

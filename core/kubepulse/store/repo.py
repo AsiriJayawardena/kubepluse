@@ -1800,7 +1800,9 @@ class Store:
             )
             for chunk in _chunks(ids):
                 session.execute(
-                    delete(IncidentLink).where(IncidentLink.kind == "analysis", IncidentLink.ref.in_(list(chunk)))
+                    delete(IncidentLink).where(
+                        IncidentLink.kind == "analysis", IncidentLink.ref.in_(list(chunk))
+                    )
                 )
                 session.execute(delete(AnalysisRecord).where(AnalysisRecord.id.in_(list(chunk))))
             return len(ids)

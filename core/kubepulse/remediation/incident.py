@@ -66,11 +66,14 @@ log = logging.getLogger(__name__)
 
 OUTCOMES: Final = ("ok", "insufficient_context", "rejected")
 ACTION_KINDS: Final = ("rollback", "patch", "scale", "manual")
-INCIDENT_SANDBOX: Final = "never run for incident actions: there is no scenario harness for arbitrary incidents"
+INCIDENT_SANDBOX: Final = (
+    "never run for incident actions: there is no scenario harness for arbitrary incidents"
+)
 DELETE_RULE: Final = "an incident action may not delete a whole object"
 MANUAL_NOTE: Final = "manual action: text only, not validated"
 DISCARDED_ROLLBACK: Final = (
-    "the model wrote a patch for this rollback; it was discarded: KubePulse computes rollbacks from change records"
+    "the model wrote a patch for this rollback; it was discarded: "
+    "KubePulse computes rollbacks from change records"
 )
 DISCARDED_MANUAL: Final = "the model wrote a patch for this manual action; it was discarded"
 IGNORED_CHANGE: Final = "change_id ignored: only a rollback names a change"
@@ -333,7 +336,9 @@ def check_answer(content: str, prepared: PreparedAnalysis, config: ChainConfig) 
         if not answer["citations"]:
             return _rejected(
                 [
-                    fail("schema", "a probable cause needs at least one citation: an uncited cause is rejected"),
+                    fail(
+                        "schema", "a probable cause needs at least one citation: an uncited cause is rejected"
+                    ),
                     _skip("citations"),
                 ]
             )

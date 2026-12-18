@@ -22,6 +22,11 @@ the loop is reported in `/readyz` `checks.loops.failing`; it never stops on its 
 The read side (`incident_detail`) builds the API's incident detail: the linked change records with a
 rollback computed from each record and the object in this replica's cache (`compute_rollback`), and
 the incident's own timeline. Rollbacks are proposals for people: nothing here writes to a cluster.
+
+`analysis_inputs` gathers what an incident analysis pack needs (api.md "Incident analyses"), on any
+replica: the stored incident, its linked change records, detections and findings, and from the cache
+the workload, its pods, the ConfigMaps they reference, the namespace's Services, every Node with its
+agent state, and the objects of the linked changes. Blocking: call it off the event loop.
 """
 
 from __future__ import annotations
@@ -58,8 +63,10 @@ from kubepulse.incidents import (
     pod_from_object,
     workload_from_object,
 )
-from kubepulse.incidents.model import CLUSTER, TYPES, AgentState, format_time
+from kubepulse.incidents.model import CLUSTER, TYPES, AgentState, format_time, node_key, parse_time
+from kubepulse.kb.loader import KnowledgeBase
 from kubepulse.prechange.findings import finding_id
+from kubepulse.remediation.incident import IncidentPackInputs
 from kubepulse.service.cache import ClusterCache
 from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.service.settings import Settings
@@ -76,6 +83,8 @@ __all__ = [
     "IncidentController",
     "IncidentStore",
     "agent_problem_finding",
+    "agent_state",
+    "analysis_inputs",
     "event_data",
     "incident_detail",
     "incident_summary",
@@ -98,6 +107,9 @@ WORKLOAD_KINDS: Final = (
     ("apps", "DaemonSet"),
 )
 STAGES: Final = ("restore", "inputs", "evaluate", "store", "latest_change", "findings")
+ANALYSIS_DETECTIONS: Final = 20  # detection refs read for an analysis pack (the pack keeps 5)
+ANALYSIS_FINDINGS: Final = 10  # linked findings read for an analysis pack (K items: 3)
+ANALYSIS_EVENT_LOOKBACK: Final = timedelta(hours=1)  # Events before opening an analysis may show
 
 # ---------------------------------------------------------------- self-metrics (api.md "Incidents")
 
@@ -358,6 +370,109 @@ def incident_detail(store: IncidentStore, cache: ClusterCache, incident_id: str)
     }
 
 
+def agent_state(heartbeats: HeartbeatTracker, name: str, epoch: float) -> tuple[AgentState, str | None]:
+    """A node's agent state and, when silent, since when (the last renewal plus the threshold)."""
+    status = heartbeats.status(name, epoch)
+    if status.state == "silent" and status.renewed_at is not None:
+        return "silent", format_time(datetime.fromtimestamp(status.renewed_at + heartbeats.threshold, UTC))
+    return status.state, None
+
+
+class AnalysisStore(Protocol):
+    """The store reads `analysis_inputs` uses (`store.repo.Store`)."""
+
+    def get_incident(self, incident_id: str) -> dict[str, Any] | None: ...
+
+    def get_changes(self, change_ids: Sequence[str]) -> dict[str, dict[str, Any]]: ...
+
+    def get_detection(self, detection_id: str) -> dict[str, Any] | None: ...
+
+    def get_finding(self, finding_id: str) -> dict[str, Any] | None: ...
+
+
+def analysis_inputs(
+    store: AnalysisStore,
+    cache: ClusterCache,
+    heartbeats: HeartbeatTracker,
+    kb: KnowledgeBase,
+    incident_id: str,
+    *,
+    events: Callable[[str], Sequence[Mapping[str, Any]]] | None = None,
+    clock: Callable[[], float] = time.time,
+) -> IncidentPackInputs | None:
+    """What one incident's analysis pack needs (data-formats §9, "Incident evidence pack"), or None
+    when the store no longer holds the incident. Blocking: store and cache reads only."""
+    doc = store.get_incident(incident_id)
+    if doc is None:
+        return None
+    incident = Incident.from_dict(doc)
+    lookup = CacheLookup(cache)
+    objects: dict[str, dict[str, Any]] = {}
+    pods = []
+    workload: WorkloadState | None = None
+    if incident.entity_kind == "workload":
+        workload_obj = lookup(incident.entity_key)
+        if workload_obj is not None:
+            objects[incident.entity_key] = workload_obj
+            workload = workload_from_object(workload_obj)
+        for key in incident.affected.pod_keys:
+            pod_obj = lookup(key)
+            if pod_obj is None:
+                continue
+            objects[key] = pod_obj
+            pods.append(pod_from_object(pod_obj, lookup=lookup))
+        for configmap in sorted({cm for pod in pods for cm in pod.configmaps}):
+            cm_obj = lookup(configmap)
+            if cm_obj is not None:
+                objects[configmap] = cm_obj
+        namespace = incident.entity_key.split("/", 3)[2] if incident.entity_key.count("/") >= 3 else ""
+        services = lookup.names.get(("", "Service"))
+        for svc in cache.list_objects(services) if services else ():
+            if (svc.get("metadata") or {}).get("namespace") == namespace:
+                objects[object_key(svc)] = svc
+    epoch = clock()
+    nodes = []
+    for node_obj in cache.list_objects("nodes"):
+        name = (node_obj.get("metadata") or {}).get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        objects[node_key(name)] = node_obj
+        state, since = agent_state(heartbeats, name, epoch)
+        nodes.append(node_from_object(node_obj, agent=state, agent_since=since))
+    linked = list(incident.linked_changes)
+    stored = store.get_changes(linked) if linked else {}
+    changes = [stored[c] for c in linked if c in stored]
+    for change in changes:
+        key = str(change.get("object") or "")
+        current = lookup(key)
+        if current is not None:
+            objects.setdefault(key, current)  # a rollback is checked against the object as it is now
+    refs = [t.ref for t in incident.triggers if t.kind == "detection"][-ANALYSIS_DETECTIONS:]
+    detections = [detection_from_dict(d) for d in (store.get_detection(r) for r in refs) if d is not None]
+    findings = [
+        f
+        for f in (store.get_finding(i) for i in incident.linked_findings[:ANALYSIS_FINDINGS])
+        if f is not None
+    ]
+    event_records = []
+    if events is not None:
+        opened = parse_time(incident.opened_at) or datetime.fromtimestamp(epoch, UTC)
+        rows = events(format_time(opened - ANALYSIS_EVENT_LOOKBACK))
+        event_records = [e for e in (event_from_object(row) for row in rows) if e is not None]
+    return IncidentPackInputs(
+        incident=incident,
+        events=event_records,
+        pods=pods,
+        nodes=nodes,
+        changes=changes,
+        detections=detections,
+        objects=objects,
+        workload=workload,
+        findings=findings,
+        kb_entries=kb.by_id(),
+    )
+
+
 # ---------------------------------------------------------------- the controller
 
 
@@ -594,11 +709,7 @@ class IncidentController:
             log.info("incidents restored: %d", len(term.written))
 
     def _agent(self, name: str, epoch: float) -> tuple[AgentState, str | None]:
-        status = self.heartbeats.status(name, epoch)
-        if status.state == "silent" and status.renewed_at is not None:
-            silent_since = datetime.fromtimestamp(status.renewed_at + self.heartbeats.threshold, UTC)
-            return "silent", format_time(silent_since)
-        return status.state, None
+        return agent_state(self.heartbeats, name, epoch)
 
     def _changes_since(self, term: _Term, now: datetime) -> str:
         start = now

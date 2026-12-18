@@ -98,6 +98,8 @@ def test_v0003_upgrades_a_populated_v0002_store_and_downgrades_cleanly(tmp_path:
         "ix_provider_calls_ts",
         "ix_provider_calls_suggestion",
     }
+    # Today's store code runs at head (start_remediation also counts incident analyses, revision 0007).
+    upgrade(engine)
     store = Store(engine, clock=clock())
     start(store, "s_1")
     store.add_provider_calls([call("c_1", "2026-12-16T10:00:00Z")])

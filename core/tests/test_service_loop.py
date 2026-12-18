@@ -13,6 +13,7 @@ scheduling outlier on a busy machine, but none may reach `STALL_BOUND`: the fake
 - snapshot writing and the snapshot diff endpoint
 - the remediation pack build, validation and the provider's first TLS set-up
 - the incident evaluation (its store reads) and the incident detail (store reads and rollbacks)
+- the incident analysis pack build (store and cache reads, redaction) and its answer checks
 - store calls behind API routes, and the store ping behind `/readyz`
 
 Plus the self-observability that would have named the culprit: the loop-lag histogram, the stall
@@ -27,7 +28,7 @@ import gc
 import ssl
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,18 +36,29 @@ import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
+from analysisfixtures import s14_world
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
+from kubepulse.remediation import analysis_jobs as analysis_jobs_module
 from kubepulse.remediation import engine as engine_module
+from kubepulse.remediation import incident as incident_module
 from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
-from kubepulse.remediation.provider import LLMProvider
+from kubepulse.remediation.provider import (
+    Attempt,
+    AttemptSink,
+    JsonSchema,
+    LLMProvider,
+    Message,
+    ProviderResult,
+)
 from kubepulse.remediation.replay import ReplayProvider
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.loopwatch import install_gc_timing
 from kubepulse.service.promql import PromqlClient
 from kubepulse.service.settings import parse_settings
+from kubepulse.snapshot.formats import utc_now
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import Store
 from promqlstub import StubStore
@@ -342,6 +354,86 @@ def test_the_incident_detail_runs_off_the_loop(
         assert_healthz_fast(client, slow.started)
         detail.join(timeout=10)
     assert answers[0].status_code == 404
+
+
+# ---------------------------------------------------------------- incident analyses
+
+
+class AnyAnswer:
+    """A provider that answers every prompt with the same content (the checks are what is timed)."""
+
+    name = "any"
+    model = "any-model"
+
+    def __init__(self, content: str) -> None:
+        self.content = content
+
+    async def complete(
+        self,
+        messages: Sequence[Message],
+        schema: JsonSchema,
+        *,
+        temperature: float,
+        max_tokens: int,
+        seed: int | None,
+        on_attempt: AttemptSink | None = None,
+    ) -> ProviderResult:
+        attempt = Attempt(
+            ts=utc_now(),
+            latency_ms=0,
+            outcome="ok",
+            structured_output=True,
+            response=self.content,
+            model=self.model,
+        )
+        if on_attempt is not None:
+            await on_attempt(attempt)
+        return ProviderResult(self.content, self.model, (attempt,), True)
+
+
+def analysis_core(cores: list[Core], tmp_path: Path, provider: LLMProvider) -> tuple[Core, str]:
+    env = make(cores, tmp_path)
+    env.core.analyses.providers = {provider.name: provider}
+    env.core.analyses.default_provider = provider.name
+    incident = s14_world()["incident"].to_dict()
+    env.store.save_incidents([incident])
+    return env, str(incident["id"])
+
+
+def test_a_slow_incident_pack_build_stays_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = Slow(analysis_jobs_module.prepare)
+    monkeypatch.setattr(analysis_jobs_module, "prepare", slow)
+    env, incident_id = analysis_core(cores, tmp_path, ReplayProvider())
+    with TestClient(env.app) as client:
+        ready(client)
+        answers: list[Any] = []
+        post = in_background(
+            lambda: answers.append(
+                client.post(f"/api/v1/incidents/{incident_id}/analysis", json={}, headers=AUTH)
+            )
+        )
+        assert_healthz_fast(client, slow.started)
+        post.join(timeout=10)
+    assert answers[0].status_code == 202
+
+
+def test_slow_incident_analysis_checks_stay_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = Slow(incident_module.check_answer)
+    monkeypatch.setattr(incident_module, "check_answer", slow)
+    answer = (
+        '{"insufficient_context": true, "probable_cause": "no cause", "confidence": 0, '
+        '"citations": [], "actions": []}'
+    )
+    env, incident_id = analysis_core(cores, tmp_path, AnyAnswer(answer))
+    with TestClient(env.app) as client:
+        ready(client)
+        job = client.post(f"/api/v1/incidents/{incident_id}/analysis", json={}, headers=AUTH).json()
+        assert_healthz_fast(client, slow.started)
+        poll(lambda: client.get(f"/api/v1/analyses/{job['id']}", headers=AUTH).json()["state"] == "completed")
 
 
 # ---------------------------------------------------------------- the store

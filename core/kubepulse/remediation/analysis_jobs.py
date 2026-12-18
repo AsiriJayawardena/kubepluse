@@ -192,7 +192,9 @@ class AnalysisJobs:
         """Queue and start a job, or answer the one covering the same evidence: (job, reused).
         Raises JobRefused."""
         if self.explain == "off":
-            raise JobRefused(403, "analysis-disabled", "incident analysis is disabled (incidents.explain is off)")
+            raise JobRefused(
+                403, "analysis-disabled", "incident analysis is disabled (incidents.explain is off)"
+            )
         if self.settings.remediation.mode == "none":
             raise JobRefused(
                 403,
@@ -201,7 +203,9 @@ class AnalysisJobs:
             )
         name = provider or self.default_provider
         if name not in self.providers:
-            raise JobRefused(400, "invalid-parameter", f"unknown provider; use {', '.join(sorted(self.providers))}")
+            raise JobRefused(
+                400, "invalid-parameter", f"unknown provider; use {', '.join(sorted(self.providers))}"
+            )
         incident = await asyncio.to_thread(self.store.get_incident, incident_id)
         if incident is None:
             raise JobRefused(404, "not-found", "incident not found")
@@ -215,7 +219,9 @@ class AnalysisJobs:
         try:
             prepared = await asyncio.to_thread(self.prepare, incident_id)
         except Exception as exc:  # noqa: BLE001 - shown as a problem, logged by class only
-            log.warning("incident %s: the evidence pack could not be built (%s)", incident_id, exc.__class__.__name__)
+            log.warning(
+                "incident %s: the evidence pack could not be built (%s)", incident_id, exc.__class__.__name__
+            )
             raise JobRefused(500, "pack-failed", "the evidence pack could not be built") from None
         if prepared is None:
             raise JobRefused(404, "not-found", "incident not found")
@@ -350,7 +356,9 @@ class AnalysisJobs:
             if checked is None:
                 ANALYSIS_RESULTS.labels(result="failed").inc()
                 log.warning("analysis %s failed: no usable provider answer or checks", job_id)
-                await self._finish(job_id, state="failed", error=outcome.error or "no answer", completed_at=utc_now())
+                await self._finish(
+                    job_id, state="failed", error=outcome.error or "no answer", completed_at=utc_now()
+                )
                 return
             model = outcome.model or provider.model
             analysis = (
@@ -367,11 +375,12 @@ class AnalysisJobs:
                 else None
             )
             ANALYSIS_RESULTS.labels(result=checked.outcome).inc()
+            # The job keeps the model it asked for (the reuse key); the analysis names the model
+            # the server answered with.
             if await self._finish(
                 job_id,
                 state="completed",
                 outcome=checked.outcome,
-                model=model,
                 analysis=analysis,
                 checks=checked.checks,
                 completed_at=utc_now(),
@@ -384,7 +393,10 @@ class AnalysisJobs:
             log.warning("analysis %s failed (%s)", job_id, exc.__class__.__name__)
             try:
                 await self._finish(
-                    job_id, state="failed", error=f"internal error ({exc.__class__.__name__})", completed_at=utc_now()
+                    job_id,
+                    state="failed",
+                    error=f"internal error ({exc.__class__.__name__})",
+                    completed_at=utc_now(),
                 )
             except Exception as store_exc:  # noqa: BLE001 - the stale sweep fails the job later
                 log.error("analysis %s: cannot store the failure (%s)", job_id, store_exc.__class__.__name__)

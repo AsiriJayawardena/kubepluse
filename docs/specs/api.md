@@ -224,7 +224,7 @@ An analysis job explains one incident with the LLM (ADR-0009; data-formats §9, 
    "provider_calls": 1}
   ```
 
-  `outcome`, `analysis` and `checks` are null until the job completes. `pack` (item ids, kinds and sources, never texts) is set when the job is created. `provider_calls` counts the job's audit records. An id that is not `a_` plus 16 hex digits answers 422; an unknown id 404. Reads follow the auth mode like the other reads.
+  `outcome`, `analysis` and `checks` are null until the job completes. `pack` (item ids, kinds and sources, never texts) is set when the job is created. `model` is the model the job asked for (`remediation.provider.model`, part of the reuse key); `analysis.model` is the model the server named in its answer. `provider_calls` counts the job's audit records. An id that is not `a_` plus 16 hex digits answers 422; an unknown id 404. Reads follow the auth mode like the other reads.
 - **SSE `analysis.updated`:** on every state change. Data: `{id, incident_id, state, outcome}`; `outcome` is null until the job completes. Fetch the job from `/analyses/{id}`.
 - **Audit:** one ProviderCall per HTTP request (`kind: incident_analysis`, `analysis_id` set), written as each request finishes, before the next is sent (AGENTS.md rule 16). The prompt in the record is the redacted one.
 - **Retention:** finished analyses are deleted `audit.retentionDays` after `completed_at`, together with their entry in the incident's `analyses`. Queued and running ones are kept.

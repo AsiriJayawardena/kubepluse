@@ -528,7 +528,10 @@ class _IncidentBase(_Out):
     )
     linked_changes: list[str] = Field(description="Change ids, nearest before opening first (at most 50).")
     linked_findings: list[str]
-    analyses: list[str] = Field(description="Incident analysis ids (empty until analyses land).")
+    analyses: list[str] = Field(
+        description="Incident analysis ids, oldest first (GET /api/v1/analyses/{id}). The controller never "
+        "removes them; retention does, with the analysis."
+    )
 
 
 class IncidentSummary(_IncidentBase):
@@ -582,6 +585,153 @@ class IncidentDetail(_IncidentBase):
     changes: list[IncidentChange]
     missing_changes: list[str] = Field(description="Linked change ids the store no longer holds.")
     timeline: list[IncidentTimelineItem]
+
+
+# ---------------------------------------------------------------- incident analyses (data-formats §9)
+
+AnalysisOutcome = Literal["ok", "insufficient_context", "rejected"]
+AnalysisActionKind = Literal["rollback", "patch", "scale", "manual"]
+
+
+class ActionValidation(_Out):
+    """The data-formats §6 ValidationReport of one action's patch, without `suggestion_id`."""
+
+    valid: bool = Field(
+        description="True only when the patch passed schema and evidence and no step failed. "
+        "Skipped steps are listed with the reason; sandbox is always skipped for incident actions."
+    )
+    unsafe: list[UnsafeFlag] = Field(description="ADR-0005 unsafe taxonomy; independent of valid.")
+    steps: list[ValidationStep] = Field(description="All six steps, in order.")
+
+
+class AnalysisAction(_Out):
+    """One checked action of an incident analysis (data-formats §9). Never applied."""
+
+    kind: AnalysisActionKind
+    description: str
+    change_id: str | None = Field(default=None, description="The rolled-back change (rollback only).")
+    patch: SuggestionPatch | None = Field(
+        default=None,
+        description="rollback: computed by KubePulse from the change record; patch and scale: the model's; "
+        "manual: null.",
+    )
+    patch_source: Literal["computed", "model"] | None = None
+    risk: str
+    undo: str
+    citations: list[str] = Field(description="Pack item ids that support this action.")
+    validation: ActionValidation | None = Field(
+        default=None, description="null for manual actions (text only, not validated)."
+    )
+    notes: list[str] = Field(description="What KubePulse changed or could not check about this action.")
+
+
+class DroppedAction(_Out):
+    """An action of the answer that broke a rule (data-formats §9): not offered, with the reason."""
+
+    index: int = Field(description="Its position in the model's answer.")
+    kind: AnalysisActionKind
+    description: str
+    reason: str
+
+
+class IncidentAnalysis(_Out):
+    """data-formats §9 IncidentAnalysis. Text, ids and patches are re-hydrated (real values)."""
+
+    id: str
+    incident_id: str
+    provider: str
+    model: str
+    prompt_version: str
+    insufficient_context: bool
+    probable_cause: str
+    confidence: float = Field(description="The model's own estimate, 0 to 1; not calibrated.")
+    citations: list[str] = Field(description="Pack item ids (I1, E1.., S1.., C1.., L1.., D1.., G1.., K1..).")
+    actions: list[AnalysisAction]
+    dropped_actions: list[DroppedAction]
+    flags: list[str] = Field(description="Problems found in the answer that did not reject it.")
+    created_at: str
+
+
+class AnalysisCheck(_Out):
+    name: Literal["schema", "citations"]
+    status: Literal["pass", "fail", "skipped"]
+    detail: str
+
+
+class IncidentPackItemRef(_Out):
+    id: str
+    kind: Literal[
+        "incident",
+        "event",
+        "status",
+        "change",
+        "log-template",
+        "detection",
+        "yaml",
+        "configmap-keys",
+        "node-labels",
+        "kb",
+    ]
+    source: str
+
+
+class IncidentPackSummary(_Out):
+    items: list[IncidentPackItemRef]
+    metadata: dict[str, Any] = Field(
+        description="max_context_tokens, token_estimate, dropped, missing, log_templates, redaction."
+    )
+
+
+class AnalysisJob(_Out):
+    """An incident analysis job (api.md, "Incident analyses"). The id is also the analysis id."""
+
+    id: str
+    incident_id: str
+    state: RemediationState
+    outcome: AnalysisOutcome | None = Field(
+        default=None,
+        description="Set when completed: ok, insufficient_context, or rejected "
+        "(analysis is null; see checks).",
+    )
+    trigger: Literal["request", "auto"]
+    provider: str
+    model: str
+    prompt_version: str
+    pack_sha256: str = Field(
+        description="sha256 of the redacted prompt: the same evidence gives the same hash."
+    )
+    requested_by: str
+    created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
+    error: str | None = Field(default=None, description="Why a failed job has no answer.")
+    analysis: IncidentAnalysis | None = Field(
+        default=None, description="null until completed, and when the answer was rejected."
+    )
+    checks: list[AnalysisCheck] | None = Field(
+        default=None, description="The answer checks; null until completed."
+    )
+    pack: IncidentPackSummary | None = Field(
+        default=None, description="Item ids and sources sent; never texts."
+    )
+    provider_calls: int = Field(description="Audit records of this job (one per provider request).")
+
+
+class AnalysisCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Default: remediation.provider.type (openai-compatible).",
+    )
+
+
+class AnalysisCreated(_Out):
+    id: str = Field(description="The analysis id; GET /api/v1/analyses/{id}.")
+    reused: bool = Field(
+        description="True when an earlier analysis of the same evidence answers the request (200)."
+    )
 
 
 # ---------------------------------------------------------------- nodes
@@ -797,7 +947,7 @@ class ProviderCallRecord(_Out):
 
     id: str
     ts: str
-    kind: str = Field(description="remediation (incident analyses later).")
+    kind: str = Field(description="remediation or incident_analysis.")
     provider: str
     model: str
     params: dict[str, Any]
@@ -812,7 +962,10 @@ class ProviderCallRecord(_Out):
     tokens_in: int | None = None
     tokens_out: int | None = None
     cost_usd: float | None = None
-    suggestion_id: str | None = None
+    suggestion_id: str | None = Field(default=None, description="The remediation job (kind remediation).")
+    analysis_id: str | None = Field(
+        default=None, description="The incident analysis (kind incident_analysis)."
+    )
 
 
 class AuditAction(_Out):

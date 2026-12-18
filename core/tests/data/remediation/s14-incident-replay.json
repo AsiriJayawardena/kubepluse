@@ -1,0 +1,11 @@
+{
+  "format": "kubepulse-replay/v1",
+  "recordings": {
+    "7f3f4795ecb2ba7e53a545e02b14c96239e299f09d95018f61917d23017bdc70": {
+      "content": "{\n  \"insufficient_context\": false,\n  \"probable_cause\": \"Change c_4b0f5d5c70260c7a (C1) set the image of web to kind-registry:5000/s14-web:v2, a tag the registry does not have: the pull fails with not found (S1, E1), so the new pods never start (I1).\",\n  \"confidence\": 0.85,\n  \"citations\": [\n    \"I1\",\n    \"C1\",\n    \"S1\",\n    \"E1\"\n  ],\n  \"actions\": [\n    {\n      \"kind\": \"rollback\",\n      \"description\": \"Roll back web to kind-registry:5000/s14-web:v1, the image before the change.\",\n      \"change_id\": \"c_4b0f5d5c70260c7a\",\n      \"patch\": null,\n      \"risk\": \"The Deployment runs v1 again, without what v2 was meant to add.\",\n      \"undo\": \"Re-apply change c_4b0f5d5c70260c7a.\",\n      \"citations\": [\n        \"C1\",\n        \"S1\"\n      ]\n    },\n    {\n      \"kind\": \"manual\",\n      \"description\": \"Push s14-web:v2 to the registry before setting it again.\",\n      \"change_id\": null,\n      \"patch\": null,\n      \"risk\": \"None.\",\n      \"undo\": \"Nothing to undo.\",\n      \"citations\": [\n        \"E1\"\n      ]\n    }\n  ]\n}",
+      "model": "recorded-model",
+      "tokens_in": 2900,
+      "tokens_out": 380
+    }
+  }
+}

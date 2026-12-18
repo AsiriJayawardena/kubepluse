@@ -39,6 +39,8 @@ class SentItems(Protocol):
 
     @property
     def sent(self) -> Sequence[PackItem]: ...
+
+
 _SECTION = re.compile(r"^<!-- section: (system|user) -->\s*$", re.MULTILINE)
 _BLOCK_TAG = re.compile(r"<(/?)(item)", re.IGNORECASE)
 
