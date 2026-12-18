@@ -105,6 +105,62 @@ def build_detection(
     )
 
 
+def piecewise_risk(value: float, anchors: Sequence[tuple[float, float]]) -> float:
+    """Risk piecewise linear through `anchors` ((x, risk) pairs, x increasing), flat outside them."""
+    xs = [x for x, _ in anchors]
+    ys = [y for _, y in anchors]
+    return round(float(np.interp(value, xs, ys)), 4)
+
+
+@dataclass(frozen=True)
+class Attribution:
+    """One feature's share of a detection whose risk comes from the whole entity (multivariate
+    detectors): `weight` is given, not derived from a per-feature risk."""
+
+    feature: str
+    delta: float
+    weight: float
+    phrase: str
+
+
+def entity_detection(
+    *,
+    detector: str,
+    mode: Mode,
+    entity_kind: EntityKind,
+    entity: str,
+    ts: str,
+    risk: float,
+    attributions: Sequence[Attribution],
+    lead: str,
+    rollout_id: str | None = None,
+    step_id: str | None = None,
+) -> Detection:
+    """A Detection with an entity-level `risk` and the top 3 attributions by weight (then name)."""
+    ranked = sorted(attributions, key=lambda a: (-a.weight, a.feature))
+    top = ranked[:MAX_SIGNALS]
+    signals = tuple(
+        Signal(feature=a.feature, entity=entity, delta=round(a.delta, 6), weight=round(a.weight, 3))
+        for a in top
+    )
+    more = len(ranked) - len(top)
+    explanation = f"{_subject(entity_kind, entity)} {lead}: " + "; ".join(a.phrase for a in top)
+    explanation += f" (and {more} more)." if more else "."
+    return Detection(
+        id=detection_id(detector, mode, entity_kind, entity, ts),
+        ts=ts,
+        detector=detector,
+        mode=mode,
+        entity_kind=entity_kind,
+        entity=entity,
+        risk=round(risk, 4),
+        contributing_signals=signals,
+        explanation=explanation,
+        rollout_id=rollout_id,
+        step_id=step_id,
+    )
+
+
 def fmt(value: float) -> str:
     """A short number for explanations: 3 significant digits, no exponent for everyday values."""
     return f"{value:.3g}"

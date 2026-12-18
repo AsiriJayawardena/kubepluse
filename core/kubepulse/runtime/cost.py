@@ -59,18 +59,24 @@ else:
 
 
 class CostMeter:
-    """Accumulates a detector's cost; `measure("score")` wraps one window, `measure("fit")` one fit."""
+    """Accumulates a detector's cost; `measure("score")` wraps one window, `measure("fit")` one fit.
 
-    def __init__(self) -> None:
+    `clock="process"` charges the whole process's CPU time instead of the calling thread's: for a
+    detector whose library computes on its own thread pool (torch with more than one thread). In
+    the service that also counts other threads, so it bounds the detector's CPU from above.
+    """
+
+    def __init__(self, clock: Literal["thread", "process"] = "thread") -> None:
         self._cost = DetectorCost()
+        self._cpu = time.thread_time if clock == "thread" else time.process_time
 
     @contextmanager
     def measure(self, kind: Literal["score", "fit"]) -> Iterator[None]:
-        cpu0, wall0 = time.thread_time(), time.perf_counter()
+        cpu0, wall0 = self._cpu(), time.perf_counter()
         try:
             yield
         finally:
-            cpu = time.thread_time() - cpu0
+            cpu = self._cpu() - cpu0
             wall_ms = (time.perf_counter() - wall0) * 1000.0
             c = self._cost
             if kind == "score":

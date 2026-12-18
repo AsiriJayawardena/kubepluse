@@ -60,6 +60,22 @@ dependencies = [
     "uvicorn==0.56.0",
 ]
 
+# Optional foundation-model forecasters (ADR-0006: "optional, offline first"; config.md, "Runtime
+# detectors"). Not in the default install or image: `uv sync --extra foundation`.
+# - chronos-forecasting (Apache-2.0) is amazon-science's inference library for the Chronos family;
+#   the `chronos` detector loads a Chronos-Bolt model with it from `modelPath`. It brings
+#   transformers, accelerate, einops and their dependencies into this extra only.
+# - torch is the CPU build from the PyTorch CPU index on Linux and Windows (no CUDA packages, see
+#   [tool.uv.sources]); macOS takes PyPI's build, which has no CUDA either.
+# Toto (`toto-ts`) is not listed: toto-ts 0.2.0 pins numpy==1.26.4, pandas==2.2.3,
+# scikit-learn==1.5.0 and transformers==4.52.1, and its inference path imports gluonts, which needs
+# pandas<3, so it cannot share core's environment (docs/research/foundation-forecasters.md).
+[project.optional-dependencies]
+foundation = [
+    "chronos-forecasting==3.0.0",
+    "torch==2.16.0",
+]
+
 [project.scripts]
 kubepulse = "kubepulse.cli:main"
 
@@ -74,6 +90,14 @@ dev = [
     "types-jsonschema==4.26.0.20261006",
     "types-PyYAML==6.0.12.20261206",
 ]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.hatch.version]
 path = "kubepulse/__init__.py"

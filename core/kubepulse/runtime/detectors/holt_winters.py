@@ -54,6 +54,7 @@ from typing import Any, Final, Literal
 import numpy as np
 
 from kubepulse.runtime.cost import CostMeter
+from kubepulse.runtime.detectors.params import ParamError
 from kubepulse.runtime.features import Catalogue, load_catalogue
 from kubepulse.runtime.frame import FloatArray, SeriesKey, ensure_normalized, iso, latest_ts, series
 from kubepulse.runtime.risk import Evidence, build_detection, fmt, sigma_risk
@@ -75,10 +76,6 @@ MAD_TO_SIGMA: Final = 1.4826
 METADATA_FORMAT: Final = "kubepulse-holt-winters-metadata/v1"
 METADATA_FILE: Final = "metadata.json"
 MAX_FIT_STEP_SECONDS: Final = 900  # data-formats §5, "Fit history"
-
-
-class ParamError(ValueError):
-    """A `holt-winters` param is unknown, of the wrong type or out of range (the value is not echoed)."""
 
 
 @dataclass(frozen=True)
