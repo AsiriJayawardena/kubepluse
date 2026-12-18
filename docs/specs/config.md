@@ -52,7 +52,7 @@ collection:
   bundled:
     victoriametrics: {retention: 15d, storage: 20Gi, resources: {cpu: 250m, memory: 512Mi}}
     kubeStateMetrics: {enabled: true}
-  events: {retentionDays: 30}     # core stores Kubernetes Events
+  events: {retentionDays: 30}     # core stores Kubernetes Events (data-formats §10); rows whose last occurrence is older are deleted daily (integer >= 1)
 
 core:
   replicas: 1                     # leader-elected; one active. More than 1 needs core.storage.type: postgres: the chart refuses to render sqlite with replicas > 1
@@ -259,6 +259,10 @@ Process options that are not part of the configuration file. The chart sets them
 **The evaluation loop** (`service/detections.py`): the leader runs it every `windowSeconds` when `intelligence.runtime.enabled` is true, `baseline` is in `modes` and `collection.prometheusUrl` is set. Extraction, fits and scoring run on one dedicated worker thread, so a fit of several seconds never stalls the API. A refit checks a stop flag between queries and between series, so shutdown and leadership loss abandon it at once; the previous models stay and the refit is still due. Fits leave out the points that detections at or above `investigate` named (detector-plugin skill, "Clean-history fits"); when a leader term starts, core rebuilds that list from the stored detections of the last `history_hours`, so a restart or a new leader never fits on anomalies flagged before. Core builds the detectors at start-up and refuses to start on a `DetectorConfigError`, with its message. Detections are stored (`detectionRetentionDays`, pruned daily) and published as SSE `detection.created` (api.md, "Runtime detections").
 
 **Rollout tracking** (`service/rollouts.py`; crds.md "RolloutMonitor"): the same leader loop, on the same worker thread, also builds the rollout context every window when `intelligence.runtime.enabled` is true, whether or not a metrics store is set. While it watches a rollout, the window is scored with the context (step and cohort modes, when enabled, need only the metrics store, not `baseline` in `modes`) and a recommendation is made; without a metrics store the rollout is still tracked (phase, kind, steps, cohorts) but has no recommendation. `autoDetect: false` leaves only the monitors people create.
+
+## Events store (`collection.events`)
+
+**The Events store** (`service/eventstore.py`; data-formats §10; api.md "Events"): the leader watches `events.k8s.io/v1` Events in every namespace, whether or not a metrics store, the runtime evaluation or incidents are configured. Its informer runs on its own thread and its writer is the leader task `events-store`, which merges Events into the store in batches (up to 500, after a 0.5 s linger) through a worker thread, never on the event loop. Events wait in a buffer of at most 20,000 Event objects (the newest version of each); when it is full the watch waits up to 10 s for room, then drops the Event and counts it, and a later relist brings it back while the API server still has it. A failed write keeps its batch and retries with backoff. Messages are scrubbed of credentials before they are stored (data-formats §10). `retentionDays` (integer ≥ 1) is applied by the leader's daily retention job. Events are always collected: there is no switch, and no reason is dropped.
 
 ## Incidents (`incidents`)
 

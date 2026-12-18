@@ -125,6 +125,18 @@ The same engine explains everyday incidents. This is a product feature, outside 
 - **Never applied.** In `pull-request` mode a validated action can become a PR the same way a remediation does.
 - **Tests:** `ReplayProvider` fixtures for S14 (A and B) and S15. Assert the citations include the change record (S14) or node status items (S15), that S14's rollback validates, and that the injection fixture is ignored.
 
+Settled in the implementation (Phase 2 track I4; data-formats §9 "IncidentAnalysis", api.md "Incident analyses"):
+
+- **Modules:** `remediation/incident.py` (`IncidentPackInputs`, `AnalysisConfig`, `prepare` (pack, redaction, `incident.v1` messages and their hash), `check_answer` (pure), `analyze_incident` (provider call; attempts go to `on_attempt(attempt, number)` before anything else is sent), `analysis_document`) and `remediation/analysis_jobs.py` (`AnalysisJobs`: gates, reuse, limits, audit, SSE, sweeps, `auto`). Core gathers the inputs in `service/incidents.py` `analysis_inputs` (store plus cache, any replica).
+- **Prompt:** `prompts/incident.v1.md` and `incident.v1.schema.json`. Citations match `^[IESCLDGK][0-9]{1,3}$`; every action carries its own citations; at most 5 actions.
+- **Answer checks reject** (`outcome: rejected`, `analysis: null`): schema (also an empty probable cause or no citation when `insufficient_context` is false) and citations (a top-level id that is not a pack item). **Flags** keep the answer: ids named in the text that the pack does not hold; actions on an `insufficient_context` answer (dropped).
+- **Actions are dropped with a reason** when uncited, citing an unknown item, a rollback of a change that is not a C item or that `compute_rollback` refuses (`rollback not offered: …`), or a patch/scale without a patch. A rollback's patch is always computed (a model patch is discarded with a note); `manual` is text only, not validated.
+- **Per-action validation** is `validate.validate_patch` (the refactored chain: `schema_check`, `body_problem`, `patch_steps`): any whole-object delete fails schema; a computed rollback's evidence step is its provenance; sandbox is skipped ("no scenario harness for arbitrary incidents"); unsafe runs with the incident entity as the subject.
+- **Same evidence, one analysis:** I1 leaves out `last_signal_at`, so the prompt hash (`pack_sha256`) is stable; `Store.start_analysis` returns an earlier queued, running or ok/insufficient analysis with the same hash, provider and model (200 `reused`). The job's `model` stays the requested one (the reuse key); `analysis.model` is the server's.
+- **Store:** revision 0007 (`analyses`, `provider_calls.analysis_id`). The analysis id is linked to the incident in the start transaction; `save_incidents` never drops analysis links. Limits share the remediation start lock and `concurrentJobs`. Retention: `audit.retentionDays`.
+- **Recorded fixture:** `tests/data/remediation/s14-incident-replay.json` under `analysisfixtures.S14_PROMPT_SHA256`; re-record on purpose when the template, the incident pack or redaction changes. The kind demo uses `testbed/llm-stub` (`explain`), labelled as a stand-in.
+- **Not built:** PR mode for incident actions, S14 B and S15 recordings, an `analysis` timeline type, and Events (E items) and log templates (L items) in core's live packs (their stores have not landed).
+
 ## Prompt injection
 
 Cluster objects can carry text that looks like instructions (annotations, ConfigMap keys, image names).

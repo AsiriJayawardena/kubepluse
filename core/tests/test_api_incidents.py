@@ -316,10 +316,14 @@ def test_timeline_has_incident_items(replica: Replica, client: TestClient) -> No
     }
 
 
-def test_openapi_has_the_incident_reads_but_no_analysis_routes() -> None:
+def test_openapi_has_the_incident_reads_and_the_analysis_routes() -> None:
     paths = openapi_document()["paths"]
     assert "/api/v1/incidents" in paths
     assert "/api/v1/incidents/{incident_id}" in paths
-    assert not [p for p in paths if "analys" in p]
+    # Phase 2 track I4 registered incident analyses (api.md "Phasing").
+    assert sorted(p for p in paths if "analys" in p) == [
+        "/api/v1/analyses/{analysis_id}",
+        "/api/v1/incidents/{incident_id}/analysis",
+    ]
     schemas = openapi_document()["components"]["schemas"]
     assert {"IncidentSummary", "IncidentDetail", "RollbackProposal", "IncidentTimelineItem"} <= set(schemas)

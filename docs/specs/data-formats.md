@@ -46,7 +46,7 @@ Core's cache snapshots leave the `NodeFacts` and `NodeReport` custom resources o
 
 ### Privacy and reduction rules (never weaken without an ADR)
 
-- **Never collected:** Secrets, Events (core stores Events separately), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, and anything in `metrics.k8s.io` or its subgroups (`custom.metrics.k8s.io`, `external.metrics.k8s.io`). As defence in depth, a resource whose plural is `secrets` is never requested in any API group, and an object of kind `Secret` in any group is dropped during reduction.
+- **Never collected:** Secrets, Events (core stores Events separately, §10), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, and anything in `metrics.k8s.io` or its subgroups (`custom.metrics.k8s.io`, `external.metrics.k8s.io`). As defence in depth, a resource whose plural is `secrets` is never requested in any API group, and an object of kind `Secret` in any group is dropped during reduction.
   - **Manifest input (ADR-0008):** when objects come from manifest files (`--from-manifests`, a fixture's `manifests/`), an object of a never-collected kind other than Secret is kept as its identity only, `{apiVersion, kind, metadata: {name, namespace}}`, and `meta.redaction.manifest_identities` is `true` (otherwise it is `false` or absent). Secrets are still dropped. Live collection never requests these kinds.
 - **Helm releases (opt-in):** decoded in memory from release Secrets. Only manifest identities are kept; values and manifest bodies are dropped.
 - **ConfigMaps:** data is kept only for the allowlist below. Every other ConfigMap keeps its metadata plus `kubepulseRedactedKeys: [key names]`.
@@ -482,7 +482,7 @@ findings:                      # [] for negative fixtures
 | `logtpl_error_rate`, `logtpl_new_templates` | node, workload | agent | no: needs `agent.logTemplates.enabled`; core does not read the `NodeReport` `logTemplates` section yet |
 | `apiserver_p99_latency`, `etcd_p99_latency` | cluster | metrics store (when exposed) | no: the bundled stack scrapes neither |
 | `cpu_saturation`, `memory_pressure`, `oom_kills_rate` | node | kubeletstats, kube-state-metrics | `cpu_saturation` and `memory_pressure` yes; `oom_kills_rate` no: its kube-state-metrics series is not verified on the testbed |
-| `eviction_failures`, `webhook_failures`, `image_pull_failures` | cluster, node | core Events store | no: Events-store counts are not joined into frames yet |
+| `eviction_failures`, `webhook_failures`, `image_pull_failures` | cluster, node | core Events store (§10) | no: the store exists, but its counts are not joined into frames yet |
 | `agent_silent` | node | heartbeat Lease age | yes, from core's heartbeat tracker (not PromQL) |
 
 v1 definitions:
@@ -783,7 +783,7 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
   - `workloads` lists the workloads of those pods.
 - **`triggers`:** one per signal that joined the incident, stamped with the time the signal started. At most 500.
   - `reason`: `<pod key>#<container>:<Reason>`, `<pod key>#PodScheduled=Unschedulable`, `<pod key>#Ready=False` or `<node key>#<Condition>=<Status>`
-  - `event`: the Event's id
+  - `event`: the stored Event's id (`e_…`, §10; `GET /events/{id}`)
   - `detection`: the first detection id of each episode (detector, entity, top signal)
   - `rule`: `agent_silent:<node key>` or `network:cluster`
 - **`linked_changes`:** nearest before opening first, at most 50. **`linked_findings`:** sorted ids.
@@ -895,6 +895,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 - **Inputs**, read every 15 s on one worker thread:
   - pods, nodes and workloads from the cluster cache (owner chains resolved through the cache);
   - agent states from the heartbeat tracker. `agent_since` is the Lease's last renewal plus 3 × `agent.heartbeatSeconds`;
+  - stored Events (§10) whose reason is in the Event reasons table above, about Pods and Nodes, with a last occurrence (`ts`) at most `openAfterSeconds` + 15 s ago: the newest 10,000. A store error in that read fails the evaluation (stage `inputs`), like any other input;
   - stored detections of the last three windows at or above `investigate`;
   - change records from `changeLookbackMinutes` before the oldest open incident's latest open time (or before now when none is open), at most 24 hours back and the newest 10,000, plus an entity's latest change when it opens. A store error in that lookup links nothing and is counted, never raised;
   - the open findings (ids and objects);
@@ -937,7 +938,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 | `K1..n` | KB entries of linked findings, if any |
 
 - **Selection:**
-  - E: Events about the entity, its pods and (for node incidents) the node, newest first, at most 10;
+  - E: stored Events (§10) about the entity, its pods and (for node and cluster incidents) its nodes, newest first, at most 10. Core reads at most 50 of them, from one hour before the incident opened;
   - S: at most 5 pods, or the node;
   - C: the linked changes, nearest before opening first, at most 10;
   - L: at most 10;
@@ -1002,3 +1003,42 @@ The model answers (`incident.v1.schema.json`):
   - `valid` as in §6: a patch, `schema` and `evidence` passed, and no step failed.
 - The ADR-0005 **unsafe taxonomy** runs on every patch, with the incident's entity (the workload or the Node) as "the finding's object". It never changes `valid`; both are shown.
 - Nothing is applied to any cluster. In `pull-request` mode a validated action could become a PR the way a remediation does (not built yet).
+
+## 10. Stored Kubernetes Event (`kubepulse-event/v1`)
+
+Kubernetes keeps an Event for `--event-ttl` (1 hour by default) after its last update. Core's Events store keeps what incidents, evidence packs and the timeline need for `collection.events.retentionDays`.
+
+```json
+{"id": "e_…", "ts": "2026-12-13T10:44:52Z", "first_seen": "2026-12-13T10:42:10Z", "type": "Normal | Warning",
+ "reason": "BackOff", "regarding": "/Pod/shop/web-7d9f8-abcde",
+ "note": "Back-off pulling image \"registry.example/web:v2\"", "reporting_controller": "kubelet", "count": 12}
+```
+
+**Source.** The leader watches `events.k8s.io/v1` Events in every namespace (`service/eventstore.py`): list in pages, then watch with bookmarks; `410 Gone` relists, and other errors relist after a backoff with jitter. Core's ClusterRole already grants get, list and watch on `events` in both `""` and `events.k8s.io`; core requests only the latter. Only the leader watches. Because the API server keeps an Event for an hour after its last update, a new leader's first list picks up what happened during a hand-over shorter than that. An Event that expires (a watch `DELETED`) leaves its row as it is.
+
+**Fields.** Exactly the ones above; everything else on the Event (`action`, `related`, `reportingInstance`, `deprecatedSource.host`, labels, annotations, managedFields) is dropped.
+- **`regarding`:** the object key (§1) of the Event's `regarding` object (`involvedObject` in `v1`).
+- **`first_seen`:** the earliest occurrence: `deprecatedFirstTimestamp`, else `eventTime`, else `metadata.creationTimestamp`. **`ts`:** the latest: `series.lastObservedTime`, else `deprecatedLastTimestamp`, else `first_seen`; never before `first_seen`. Both are stored at whole seconds (`YYYY-MM-DDTHH:MM:SSZ`).
+- **`reporting_controller`:** `reportingController`, else `deprecatedSource.component`, else "".
+- **`count`:** the occurrences in the row (below), at least 1.
+- An Event without a reason, a `regarding` object or any time is not stored, and is counted (`dropped{reason="unparsable"}`, api.md "Events").
+
+**Aggregation.** A row is one **episode** of one key (`regarding`, `reason`, `reporting_controller`):
+- An Event object already counted in a row stays in that row. Otherwise an occurrence at most 1 hour after the row's `ts` (or at most 1 hour before its `first_seen`) joins the row, and a longer gap starts a new row. One hour is the default Event TTL: an Event object not updated for longer has expired, and its repeats come back as a new object.
+- An Event object's own count grows as the API server folds repeats into it (`series.count`, `deprecatedCount`). The row adds only the increase since that object was last seen, so an object seen again (a relist, a new leader's list, a watch event that changed nothing) adds nothing. Per-object counts (the Event's uid, its count and last occurrence, at most 128 objects per row, the oldest dropped first) are kept beside the row for this only; they are never returned.
+- `note` and `type` follow the newest occurrence. Events of one key with different messages share the row.
+- An occurrence that falls within the gap of two stored rows joins the newer one.
+- Every reason is kept, Normal and Warning alike; nothing is dropped as noise.
+
+**`id`:** `e_` plus 16 hex digits of a sha256 over `regarding`, `reason`, `reporting_controller` and the `first_seen` the row was created with. It stays the same as the episode grows.
+
+**Redaction before storing.** Event messages are written by controllers and can quote command lines, URLs and configuration. Before a `note` is stored:
+- values of credential-named keys (`password=…`, `DB_PASSWORD: …`, `client-secret=…`, `?access_token=…`), `Bearer` and `Basic` credentials, URL user-info, JWTs, PEM blocks, well-known token prefixes, cloud credential ids, long random strings and e-mail addresses become `<redacted>`. These are the redaction layer's `tokens` and `emails` masks (security-privacy skill), with a fixed stand-in instead of numbered placeholders, plus key names that contain a credential word after a separator;
+- image digests (`sha256:…`) are kept;
+- the result is cut to 1,024 characters.
+
+IP addresses, host names, object names and image references stay: the store is in the cluster, the incident rules match on these messages (§9), and anything that leaves the cluster (an incident pack's E items) passes the full redaction layer again.
+
+**Retention.** Rows whose `ts` is more than `collection.events.retentionDays` old are deleted by the leader's daily retention job, 10,000 at a time.
+
+**Uses.** Incident signals and triggers (§9, the Event reasons table), E items of incident packs (§9), timeline `event` items and `GET /events` (api.md "Events"). Not yet: the `eviction_failures`, `webhook_failures` and `image_pull_failures` features (§5).

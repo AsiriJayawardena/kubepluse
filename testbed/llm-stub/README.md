@@ -7,8 +7,14 @@ or a local model. **It is not a model.** It answers with a fixed rule:
   protected Deployment or StatefulSet up by one replica, using only values from the grounding pack, and
   cites F1, K1 and the pack items it used.
 - **Any other finding:** `insufficient_context`, with no patch.
+- **Explain with AI on the S14 bad-image incident** (an `image_pull` incident whose pack holds the image
+  change record, rollback possible): it names that change as the likely trigger, answers a `rollback`
+  action that references the change id only (core computes the patch from the change record and
+  validates it), plus a `manual` registry check, citing I1, the C item and the failing status or event
+  items. Any other incident gets `insufficient_context`.
 
-Every summary starts with `[Stand-in provider, not an AI model]`. The reported model name is
+Every summary (and every incident probable cause and action description) starts with
+`[Stand-in provider, not an AI model]`. The reported model name is
 `kubepulse-llm-stub-not-a-model`, so the audit log and the dashboard show where the answer came from.
 Never use it for E3 or E4 results.
 
@@ -27,6 +33,10 @@ Then:
 
 To try it, you need a PDB that allows no disruptions, for example a one-replica Deployment with
 `minAvailable: 1`.
+
+For **Explain with AI**, run scenario S14 fault A (a missing image tag), open the `image_pull` incident
+and click **Explain with AI**. Needs `incidents.explain` other than `off` and token auth for the POST.
+`tests/test_llm_stub.py` (core) runs the stub's answer through core's checks on the recorded S14 pack.
 
 ## What it exercises
 

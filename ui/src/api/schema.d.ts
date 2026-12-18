@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/analyses/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Analysis */
+        get: operations["get_analysis_api_v1_analyses__analysis_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assessments": {
         parameters: {
             query?: never;
@@ -203,6 +220,23 @@ export interface paths {
         get: operations["get_incident_api_v1_incidents__incident_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/{incident_id}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Analysis */
+        post: operations["create_analysis_api_v1_incidents__incident_id__analysis_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -553,6 +587,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ActionValidation
+         * @description The data-formats §6 ValidationReport of one action's patch, without `suggestion_id`.
+         */
+        ActionValidation: {
+            /**
+             * Steps
+             * @description All six steps, in order.
+             */
+            steps: components["schemas"]["ValidationStep"][];
+            /**
+             * Unsafe
+             * @description ADR-0005 unsafe taxonomy; independent of valid.
+             */
+            unsafe: components["schemas"]["UnsafeFlag"][];
+            /**
+             * Valid
+             * @description True only when the patch passed schema and evidence and no step failed. Skipped steps are listed with the reason; sandbox is always skipped for incident actions.
+             */
+            valid: boolean;
+        };
         /** AgentCounts */
         AgentCounts: {
             /**
@@ -576,6 +631,143 @@ export interface components {
              * @enum {string}
              */
             state: "reporting" | "silent" | "missing";
+        };
+        /**
+         * AnalysisAction
+         * @description One checked action of an incident analysis (data-formats §9). Never applied.
+         */
+        AnalysisAction: {
+            /**
+             * Change Id
+             * @description The rolled-back change (rollback only).
+             */
+            change_id?: string | null;
+            /**
+             * Citations
+             * @description Pack item ids that support this action.
+             */
+            citations: string[];
+            /** Description */
+            description: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "rollback" | "patch" | "scale" | "manual";
+            /**
+             * Notes
+             * @description What KubePulse changed or could not check about this action.
+             */
+            notes: string[];
+            /** @description rollback: computed by KubePulse from the change record; patch and scale: the model's; manual: null. */
+            patch?: components["schemas"]["SuggestionPatch"] | null;
+            /** Patch Source */
+            patch_source?: ("computed" | "model") | null;
+            /** Risk */
+            risk: string;
+            /** Undo */
+            undo: string;
+            /** @description null for manual actions (text only, not validated). */
+            validation?: components["schemas"]["ActionValidation"] | null;
+        };
+        /** AnalysisCheck */
+        AnalysisCheck: {
+            /** Detail */
+            detail: string;
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "schema" | "citations";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pass" | "fail" | "skipped";
+        };
+        /** AnalysisCreate */
+        AnalysisCreate: {
+            /**
+             * Provider
+             * @description Default: remediation.provider.type (openai-compatible).
+             */
+            provider?: string | null;
+        };
+        /** AnalysisCreated */
+        AnalysisCreated: {
+            /**
+             * Id
+             * @description The analysis id; GET /api/v1/analyses/{id}.
+             */
+            id: string;
+            /**
+             * Reused
+             * @description True when an earlier analysis of the same evidence answers the request (200).
+             */
+            reused: boolean;
+        };
+        /**
+         * AnalysisJob
+         * @description An incident analysis job (api.md, "Incident analyses"). The id is also the analysis id.
+         */
+        AnalysisJob: {
+            /** @description null until completed, and when the answer was rejected. */
+            analysis?: components["schemas"]["IncidentAnalysis"] | null;
+            /**
+             * Checks
+             * @description The answer checks; null until completed.
+             */
+            checks?: components["schemas"]["AnalysisCheck"][] | null;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Created At */
+            created_at: string;
+            /**
+             * Error
+             * @description Why a failed job has no answer.
+             */
+            error?: string | null;
+            /** Id */
+            id: string;
+            /** Incident Id */
+            incident_id: string;
+            /** Model */
+            model: string;
+            /**
+             * Outcome
+             * @description Set when completed: ok, insufficient_context, or rejected (analysis is null; see checks).
+             */
+            outcome?: ("ok" | "insufficient_context" | "rejected") | null;
+            /** @description Item ids and sources sent; never texts. */
+            pack?: components["schemas"]["IncidentPackSummary"] | null;
+            /**
+             * Pack Sha256
+             * @description sha256 of the redacted prompt: the same evidence gives the same hash.
+             */
+            pack_sha256: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Provider */
+            provider: string;
+            /**
+             * Provider Calls
+             * @description Audit records of this job (one per provider request).
+             */
+            provider_calls: number;
+            /** Requested By */
+            requested_by: string;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "completed" | "failed";
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "request" | "auto";
         };
         /** Assessment */
         Assessment: {
@@ -1030,6 +1222,26 @@ export interface components {
              */
             weight: number;
         };
+        /**
+         * DroppedAction
+         * @description An action of the answer that broke a rule (data-formats §9): not offered, with the reason.
+         */
+        DroppedAction: {
+            /** Description */
+            description: string;
+            /**
+             * Index
+             * @description Its position in the model's answer.
+             */
+            index: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "rollback" | "patch" | "scale" | "manual";
+            /** Reason */
+            reason: string;
+        };
         /** FeatureList */
         FeatureList: {
             /** Checked At */
@@ -1214,6 +1426,47 @@ export interface components {
             /** Workloads */
             workloads: string[];
         };
+        /**
+         * IncidentAnalysis
+         * @description data-formats §9 IncidentAnalysis. Text, ids and patches are re-hydrated (real values).
+         */
+        IncidentAnalysis: {
+            /** Actions */
+            actions: components["schemas"]["AnalysisAction"][];
+            /**
+             * Citations
+             * @description Pack item ids (I1, E1.., S1.., C1.., L1.., D1.., G1.., K1..).
+             */
+            citations: string[];
+            /**
+             * Confidence
+             * @description The model's own estimate, 0 to 1; not calibrated.
+             */
+            confidence: number;
+            /** Created At */
+            created_at: string;
+            /** Dropped Actions */
+            dropped_actions: components["schemas"]["DroppedAction"][];
+            /**
+             * Flags
+             * @description Problems found in the answer that did not reject it.
+             */
+            flags: string[];
+            /** Id */
+            id: string;
+            /** Incident Id */
+            incident_id: string;
+            /** Insufficient Context */
+            insufficient_context: boolean;
+            /** Model */
+            model: string;
+            /** Probable Cause */
+            probable_cause: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Provider */
+            provider: string;
+        };
         /** IncidentCause */
         IncidentCause: {
             /**
@@ -1304,7 +1557,7 @@ export interface components {
             affected: components["schemas"]["IncidentAffected"];
             /**
              * Analyses
-             * @description Incident analysis ids (empty until analyses land).
+             * @description Incident analysis ids, oldest first (GET /api/v1/analyses/{id}). The controller never removes them; retention does, with the analysis.
              */
             analyses: string[];
             cause: components["schemas"]["IncidentCause"];
@@ -1383,6 +1636,30 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** IncidentPackItemRef */
+        IncidentPackItemRef: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "incident" | "event" | "status" | "change" | "log-template" | "detection" | "yaml" | "configmap-keys" | "node-labels" | "kb";
+            /** Source */
+            source: string;
+        };
+        /** IncidentPackSummary */
+        IncidentPackSummary: {
+            /** Items */
+            items: components["schemas"]["IncidentPackItemRef"][];
+            /**
+             * Metadata
+             * @description max_context_tokens, token_estimate, dropped, missing, log_templates, redaction.
+             */
+            metadata: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * IncidentSummary
          * @description An incident (data-formats §9) without its triggers.
@@ -1391,7 +1668,7 @@ export interface components {
             affected: components["schemas"]["IncidentAffected"];
             /**
              * Analyses
-             * @description Incident analysis ids (empty until analyses land).
+             * @description Incident analysis ids, oldest first (GET /api/v1/analyses/{id}). The controller never removes them; retention does, with the analysis.
              */
             analyses: string[];
             cause: components["schemas"]["IncidentCause"];
@@ -1788,6 +2065,11 @@ export interface components {
          * @description data-formats §6 ProviderCall: one HTTP request to the LLM provider, redacted prompt included.
          */
         ProviderCallRecord: {
+            /**
+             * Analysis Id
+             * @description The incident analysis (kind incident_analysis).
+             */
+            analysis_id?: string | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Error */
@@ -1796,7 +2078,7 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @description remediation (incident analyses later).
+             * @description remediation or incident_analysis.
              */
             kind: string;
             /** Latency Ms */
@@ -1820,7 +2102,10 @@ export interface components {
             provider: string;
             /** Response */
             response?: string | null;
-            /** Suggestion Id */
+            /**
+             * Suggestion Id
+             * @description The remediation job (kind remediation).
+             */
             suggestion_id?: string | null;
             /** Tokens In */
             tokens_in?: number | null;
@@ -2429,6 +2714,69 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_analysis_api_v1_analyses__analysis_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The analysis id (a_ plus 16 hex digits). */
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisJob"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
     list_assessments_api_v1_assessments_get: {
         parameters: {
             query?: {
@@ -3370,6 +3718,142 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    create_analysis_api_v1_incidents__incident_id__analysis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The incident id (i_ plus 16 hex digits). */
+                incident_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AnalysisCreate"] | null;
+            };
+        };
+        responses: {
+            /** @description An earlier analysis of the same evidence (reused). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisCreated"];
+                };
+            };
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisCreated"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled, analysis-disabled (incidents.explain off) or remediation-disabled */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: analysis-in-progress: another analysis of this incident is queued or running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Too Many Requests: too-many-jobs: remediation.limits.concurrentJobs reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Internal Server Error: pack-failed: the evidence pack could not be built */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable: cache-not-synced */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

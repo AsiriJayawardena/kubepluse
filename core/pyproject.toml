@@ -37,6 +37,11 @@ license = "Apache-2.0"
 #   of the `holt-winters` detector (the user chose it over a hand-written fit). It brings scipy,
 #   patsy and formulaic (with narwhals, interface-meta and wrapt) into the lock; core imports none
 #   of them directly.
+# - scikit-learn provides IsolationForest, the `isolation-forest` detector (seeded, deterministic).
+#   ADR-0006 named PyOD's IForest, which wraps this same class; PyOD 3.6.10 also requires numba
+#   (with llvmlite, a 57 MiB wheel) and matplotlib, which core never uses (ADR-0006 amendment,
+#   2026-12-18). scikit-learn adds joblib, cloudpickle and threadpoolctl; scipy and narwhals were
+#   already locked.
 dependencies = [
     "alembic==1.20.1",
     "certifi==2026.11.20",
@@ -49,6 +54,7 @@ dependencies = [
     "prometheus-client==0.26.0",
     "pydantic==2.14.4",
     "PyYAML==6.0.4",
+    "scikit-learn==1.10.0",
     "SQLAlchemy==2.1.10",
     "statsmodels==0.15.0",
     "uvicorn==0.56.0",
@@ -129,6 +135,7 @@ warn_unreachable = true
 files = ["kubepulse"]
 
 # statsmodels ships no type information; the holt-winters detector wraps its one call site.
+# scikit-learn neither; the isolation-forest detector wraps IsolationForest the same way.
 [[tool.mypy.overrides]]
-module = ["statsmodels", "statsmodels.*"]
+module = ["statsmodels", "statsmodels.*", "sklearn", "sklearn.*"]
 ignore_missing_imports = true
