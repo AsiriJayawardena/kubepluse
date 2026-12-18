@@ -52,8 +52,9 @@ def store() -> SyntheticStore:
     return SyntheticStore(NODES, data_start=T0, seed=7, season_seconds=3600, faults=FAULTS)
 
 
-def record(**extractor_options: Any) -> dict[str, Any]:
-    """Run the scenario; `extractor_options` go to the FeatureExtractor (batching tests)."""
+def record(windows: range = WINDOWS, **extractor_options: Any) -> dict[str, Any]:
+    """Run the scenario over `windows` (a prefix of WINDOWS gives a prefix of the golden);
+    `extractor_options` go to the FeatureExtractor (batching tests)."""
     clock = {"now": T0}
     detector = HoltWintersDetector(window_seconds=STEP, params=PARAMS)
     engine = RuntimeEngine([RulesDetector(), detector], window_seconds=STEP, seed=0)
@@ -80,16 +81,16 @@ def record(**extractor_options: Any) -> dict[str, Any]:
         extractor=extractor,
     )
     refits: dict[str, Any] = {}
-    windows: dict[str, Any] = {}
-    for i in WINDOWS:
+    scored: dict[str, Any] = {}
+    for i in windows:
         now = T0 + i * STEP
         clock["now"] = now
         outcome = loop._work(now)  # the loop's one window, synchronously
         if outcome.fit_seconds is not None:
             metadata = detector.metadata()
             refits[str(i)] = {"skipped": metadata["skipped"], "series": metadata["series"]}
-        windows[str(i)] = outcome.detections
-    return {"refits": refits, "windows": windows}
+        scored[str(i)] = outcome.detections
+    return {"refits": refits, "windows": scored}
 
 
 def load() -> dict[str, Any]:

@@ -293,8 +293,12 @@ def test_the_rollout_mask_drops_only_what_the_steps_explain() -> None:
     assert ("w2", "agent_silent") not in kept
     assert ("w2", "pod_restart_rate") not in kept  # churn while drained
     assert ("w1", "node_ready") in kept
-    assert ("w1", "pod_restart_rate") in kept
+    # Another node's churn too: w2's evicted pods land there (data-formats §5, rollout masking).
+    assert ("w1", "pod_restart_rate") not in kept
+    assert ("w1", "probe_cross_node_success") in kept  # not churn
     assert ("cluster", "pending_pods") not in kept  # a node is draining
+    later = {(r.entity, r.feature) for r in masked.itertuples() if r.ts.timestamp() >= ts(175)}
+    assert ("w1", "pod_restart_rate") in later  # back once the steps and their grace are over
 
 
 # ---------------------------------------------------------------- no false alarms through a rollout

@@ -163,7 +163,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
   - leading status icon, 20 px, in the status colour
   - title in `$text-primary` (`heading-compact-01`)
   - body in `$text-secondary` (`body-compact-01`)
-  - actions as ghost or tertiary blue buttons
+  - actions as ghost or tertiary blue buttons. Carbon's toast and inline notifications take no interactive content, so a toast or banner with an action renders Carbon's `ActionableNotification` (toast or inline form) instead. It keeps the role of its kind (not `alertdialog`), never takes focus when it appears, and does not close on Escape
 - **Shape:** square corners. Padding `spacing-05`; gap `spacing-04` between icon and text.
 - **Toasts:**
   - top right, below the header, stacked with `spacing-03`, at most 3 visible; they keep Carbon's overlay elevation

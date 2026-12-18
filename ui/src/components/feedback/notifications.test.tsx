@@ -112,6 +112,8 @@ describe('recommendation.changed in the app', () => {
     // Never takes focus on its own; its action opens the rollout and dismisses the toast.
     const open = within(alert).getByRole('button', { name: 'Open rollout monitor' });
     expect(open).not.toHaveFocus();
+    // No stray tab stops: Carbon's focus sentinels are off for this non-dialog role.
+    expect(within(alert).queryByText('Focus sentinel')).toBeNull();
     await user.click(open);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/rollouts/${ROLLOUT_ID}`));
     expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();

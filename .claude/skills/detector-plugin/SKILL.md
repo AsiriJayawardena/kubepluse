@@ -20,39 +20,43 @@ class Detector(Protocol):
 
 - Detectors register by name in `kubepulse.runtime.registry` and are configured from `intelligence.runtime.detectors` (`build_detectors`; the rules for names and params are in config.md, "Runtime detectors").
 - Detectors are stateless between `fit` calls except for their model, so `score` is pure: the same window gives the same detections. Persist models under `/data/models/<detector>/<cluster>/`.
-- Detectors with a model also expose `refit_seconds` and `history_seconds` (`types.Scheduled`); the engine uses them for the refit schedule.
+- Detectors with a model also expose `refit_seconds`, `history_seconds`, `fit_features` and `fit_steps()` (`types.Scheduled`), and their `fit` takes `step` (the fit step) and `stop` (a stop flag checked between series; it raises `types.Interrupted` and keeps the previous models). The engine uses them for the refit schedule and the fit plan.
 
 **Built so far.** Phase 2 slice 3a: baseline mode, always on, with `rules` and `holt-winters`. Slice 3b (track R1, library only): rollout context, step and cohort modes, masking during rollouts, attribution and recommendations with hysteresis. Slice 3b track R2 wires them into core (`service/rollouts.py`, `service/detections.py`): the node history, the RolloutMonitor controller, the store and `/api/v1/rollouts` (core-service skill, "RolloutMonitor as built").
 
 | Module | Holds |
 |---|---|
 | `runtime/types.py` | `Detection`, `Signal`, `DetectorCost`, `RolloutContext`, `RolloutStep`, `Recommendation`, the `Detector` and `Scheduled` protocols |
-| `runtime/frame.py` | FeatureFrame helpers: `normalize` (or `ensure_normalized`, which skips the work for frames it produced), `series`, `from_rows` |
-| `runtime/features.yaml`, `features.py` | Catalogue v1 (with `rollout` and `worse` per feature), `build_query`, `FeatureExtractor` and the `heartbeat_provider` and `drain_state_provider` adapters |
-| `runtime/rollout.py` | `NodeState`, `NodeListSnapshot`, `RolloutSpec`, `StepEvent`, `RolloutParams`, `build_rollout_context` (pure), version helpers, `rollout_spans` |
-| `runtime/masking.py` | `apply_drain_mask`, `apply_rollout_mask` |
+| `runtime/frame.py` | FeatureFrame helpers: `normalize` (or `ensure_normalized`, which skips the work for frames it produced), `series`, `from_rows`, and `Block`/`from_blocks` (the extractor's columnar path, equal to `normalize` of the same rows) |
+| `runtime/features.yaml`, `features.py` | Catalogue v1 (with `rollout` and `worse` per feature), `build_query`, `nodes_matcher`, `FeatureExtractor` and the `heartbeat_provider` and `drain_state_provider` adapters |
+| `runtime/rollout.py` | `NodeState`, `NodeListSnapshot`, `RolloutSpec`, `StepEvent`, `RolloutParams`, `build_rollout_context` (pure), version helpers (`version_precedence`: semver order), `rollout_spans` |
+| `runtime/masking.py` | `apply_drain_mask`, `apply_rollout_mask`, their row masks `drain_drop` and `rollout_drop`, `drain_grace_seconds` |
 | `runtime/risk.py` | `rule_risk`, `sigma_risk`, `build_detection` (top 3 signals, weights, explanation, id) |
 | `runtime/cost.py` | `CostMeter`: thread CPU time, wall latency, process peak RSS |
 | `runtime/registry.py` | `build_detectors`, `register`, `DetectorConfigError` |
 | `runtime/detectors/rules.py`, `holt_winters.py` | The two configured detectors (baseline mode) |
 | `runtime/detectors/mean_shift.py`, `did.py` | The modes' reference methods: `mean-shift` (step), `did` (cohort). Not configured under `detectors`; an enabled mode always runs its method |
 | `runtime/recommend.py` | `attribute` (the S8 rule), `rollout_risk`, `advance` (pure hysteresis), `HysteresisState`, `Recommender` |
-| `runtime/engine.py` | `evaluate()` (pure) and `RuntimeEngine` (schedule, clean-history fits, mode methods, `recommend`, `build_context`) |
+| `runtime/engine.py` | `evaluate()` (pure) and `RuntimeEngine` (schedule, `fit_plan`, clean-history fits, `restore_flags`, mode methods, `recommend`, `build_context`) |
 
-The always-on entry point, for the leader loop (blocking calls: run them with `asyncio.to_thread`):
+The always-on entry point, for the leader loop (blocking calls: run them on one worker thread):
 
 ```python
 engine = RuntimeEngine.from_settings(settings.intelligence.runtime, cluster=..., data_dir=...)
-extractor = FeatureExtractor(promql_client, window_seconds=..., providers={
+extractor = FeatureExtractor(promql_client, window_seconds=..., nodes=node_names, providers={
     "heartbeat": heartbeat_provider(tracker, node_names), "drain_state": drain_state_provider(states)})
+engine.restore_flags(store.flag_sources(since_ts=..., min_risk=engine.investigate), now)  # each leader term
 every windowSeconds:
     now = time.time()
     if engine.refit_due(now):
-        engine.fit(extractor.extract(now - engine.history_seconds(), now), now=now)
+        plan = engine.fit_plan(len(node_names()))      # fit step and features (data-formats §5, "Fit history")
+        history = extractor.extract(now - engine.history_seconds(), now, step=plan.step,
+                                    features=plan.features, stop=term_stop.is_set)
+        engine.fit(history, now=now, step=plan.step, stop=term_stop.is_set)
     detections = engine.evaluate(extractor.extract(now - engine.lookback_seconds(), now))
 ```
 
-`evaluate(window, ctx=None, *, detectors, catalogue=None, modes=MODES, min_risk=0.3, on_error=None, params=None)` is the pure function behind `RuntimeEngine.evaluate`. Without a context it is exactly the always-on evaluation. With one, it also rollout-masks the frame, scores step and cohort modes (for the detectors that support them), and ties detections to the rollout.
+`evaluate(window, ctx=None, *, detectors, catalogue=None, modes=MODES, min_risk=0.3, on_error=None, params=None, grace_seconds=None)` is the pure function behind `RuntimeEngine.evaluate`. Without a context it is exactly the always-on evaluation. With one, it also rollout-masks the frame, scores step and cohort modes (for the detectors that support them), and ties detections to the rollout.
 
 The rollout entry point, for the RolloutMonitor loop (the wiring track):
 
@@ -72,7 +76,9 @@ Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the Ro
 ## Features
 
 - `core/kubepulse/runtime/features.yaml` maps each feature to PromQL templates by entity kind (with `$node` and `$window` variables) or to a provider (core supplies `agent_silent` and `drain_state`). It also marks the features baseline detectors model, the pod-churn features, the mask inputs, and each baseline feature's `noise_floor`. Unavailable features are listed there with the reason (data-formats §5, v1 column).
-- `features.py` runs one range query per (feature, entity kind) for all nodes at once (step = `windowSeconds`, at most 10,000 points per query), drops NaN, never imputes, and returns a FeatureFrame. A failing query leaves its feature out (`extractor.errors`); if the store is unreachable for every query, it raises. Events-store counts are not joined yet.
+- `features.py` runs one range query per (feature, entity kind) (step = `windowSeconds`, or the fit step for refits; at most 10,000 points per series per query), drops NaN, never imputes, and returns a FeatureFrame. A failing query leaves its feature out (`extractor.errors`, reported in `/readyz` `checks.detectors.feature_errors`); if the store is unreachable for every query, it raises. Events-store counts are not joined yet.
+- **Bounded answers** (data-formats §5, "Node batches"): a node query covers every node while its estimated answer (48 bytes per point) fits 4 MiB; otherwise the cache's nodes are queried in sorted batches of at most 64 with `node=~"…"` (regex-escaped), and long ranges are split further. Any failing batch leaves the whole feature out. Each series becomes a `frame.Block` (two numpy arrays) at once.
+- **Fit history** (`RuntimeEngine.fit_plan`): only `fit_features` (baseline) plus the mask inputs, at the finest step from `fit_steps()` (multiples of the window that divide the season, at most 15 min) that keeps the history within 1,000,000 points. 60 s up to 28 nodes at the defaults, 480 s at 200. Measured at 200 nodes and 72 h (2026-12-17, synthetic store in another process): peak RSS growth 1,481 MiB before (with the 16 MiB cap lifted; with it, every node query failed `too_large`), 127 MiB after; `test_runtime_refit_scale.py` holds it under 250 MiB.
 - Offline mode exports Parquet per run (`results/e2/.../features.parquet`), so E2 replays without a cluster. Not built yet.
 
 ## Rollout context
@@ -102,10 +108,10 @@ Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the Ro
 | `cohort` | Do upgraded nodes behave worse than pending ones now? | Difference-in-differences per feature: (upgraded post − pre) − (pending post − pre), standardized; permutation p-value over node labels | Node-local regressions (S4, runtime or kubelet config) | Breaks that hit both cohorts (S1) |
 | `baseline` | Is this entity unlike its own history? | A detector-specific model fit on clean history | Drift, resource pressure (S7) | Changes masked by normal variance |
 
-**Drain masking.** Exclude a node's pod-churn features (restarts, pending pods) from `[cordon, uncordon + 2 min]`, or add the drain indicator as a covariate. Drains cause churn by design. Built as exclusion: `apply_drain_mask` drops a node's churn rows while `upgrade_window` (agent) or `drain_state` (core's cache) is 1 and for 120 s after. It drops the cluster's `pending_pods` while any node is masked, and it applies to fits and scores alike. Outside a rollout, `node_ready` and `agent_silent` are never masked.
+**Drain masking.** Exclude a node's pod-churn features (restarts, pending pods) from `[cordon, uncordon + 2 min]`, or add the drain indicator as a covariate. Drains cause churn by design. Built as exclusion: `apply_drain_mask` drops the churn rows of **every** node, and the cluster's, while `upgrade_window` (agent) or `drain_state` (core's cache) is 1 on any node and for the churn grace after, because evicted pods land on other nodes. The grace is `drain_grace_seconds(windowSeconds)` = max(120 s, the rate window), so 120 s at the defaults; a fit at a coarser step F adds F − windowSeconds, since its mask inputs were sampled every F. It applies to fits and scores alike. Outside a rollout, `node_ready` and `agent_silent` are never masked.
 
 **Masking during rollouts** (`apply_rollout_mask`, applied whenever `evaluate` or `fit` gets a context):
-- A node's churn during each of its steps plus 120 s, so replays without mask inputs behave like the live path.
+- Every node's churn (and the cluster's) during each step plus the churn grace, so replays without mask inputs behave like the live path.
 - `node_ready` and `agent_silent` of a node inside its own `cp_upgrade`/`node_upgrade`/`node_replace`, until the step ends plus `upgradeGraceSeconds` (180), and at most `maxUpgradeMaskMinutes` (10) after it began. This closes the D1 gap: a reboot during its upgrade step raises nothing, but a node that never comes back (S9) fires after the cap, tied to its open step.
 - `agent_silent` on every node during a `cp_upgrade` (a single API server restarts).
 - A node NotReady outside its own steps (S15 during a rollout) still fires, untied.
@@ -139,9 +145,13 @@ Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the Ro
 - Seasonality only with 2 full seasons observed, using statsmodels' heuristic initialisation. The trend is off unless `trend: true`.
 - Scoring follows new points from the fitted end state with the parameters fixed. This is the statsmodels recursion, and a test checks parity. Updates are clipped to ±3 scale, so a fault keeps standing out.
 - `z = residual / max(1.4826 × MAD, noise_floor)`. The sustained score is `min(|z_t|, |z_t−1|)` with the same sign. Risk is piecewise linear through (2, 0), (4, 0.6), (6, 0.8), (10, 1). A one-window spike scores 0.
-- Metadata (fit window, points, alpha, beta, gamma, sigma, seed, statsmodels and numpy versions, `fit_runs` from `history.attrs["run_ids"]`) goes to `<data-dir>/models/holt-winters/<cluster>/metadata.json`. Models are refit from the store at start-up, not loaded.
+- **Fit step** (config.md, holt-winters): a fit at a step F coarser than the window W uses only the F-grid points; `min_history_minutes` and seasonality count on that grid. The model is then converted for scoring every W (`to_scoring_step`): `α_W = 1 − (1 − α_F)^(W/F)`, likewise β, the trend × W/F, the seasonal states interpolated periodically from the F phases to the W phases with γ unchanged, and σ kept. At F = W nothing is converted. The metadata keeps the fitted (F) parameters and seasonal periods, plus `fit_step_seconds`.
+- Metadata (fit window, fit step, points, alpha, beta, gamma, sigma, seed, statsmodels and numpy versions, `fit_runs` from `history.attrs["run_ids"]`) goes to `<data-dir>/models/holt-winters/<cluster>/metadata.json`. Models are refit from the store at start-up, not loaded.
 
-**Clean-history fits** (`RuntimeEngine.fit`). A fit leaves out the drain-masked rows, the history's newest window (it is scored before it is learned), and every point a detection at or above `investigate` named. The window before each such point goes too, because the sustained score used it. Flags are forgotten after `history_hours`, so a fault lasting longer than that becomes the new normal.
+**Clean-history fits** (`RuntimeEngine.fit`). A fit leaves out the drain-masked rows, the history's newest window (it is scored before it is learned), and every point a detection at or above `investigate` named. The window before each such point goes too, because the sustained score used it. At a coarser fit step F, a flagged time marks the first F-grid point at or after it. Flags are forgotten after `history_hours`, so a fault lasting longer than that becomes the new normal. The exclusions are one boolean mask over the history (`drain_drop`, `rollout_drop`, and an `isin` over integer series-and-time keys for flags), so the history is copied once.
+
+- **Flags survive restarts.** When a leader term starts, `service/detections.py` reads the stored detections of the last history at or above `investigate` (`Store.flag_sources`) and passes them to `RuntimeEngine.restore_flags` before the term's first fit. A due refit waits until that read succeeds. No migration: the detections table is the record.
+- **Stop flag.** Each leader term has its own `threading.Event`, set when the term ends or core shuts down. The extraction checks it between queries, and the engine and `holt-winters` between detectors and series. `Interrupted` ends the window; the previous models stay, and the refit is still due.
 | `isolation-forest` | PyOD `IForest` (seeded) | Baseline and cohort, on multivariate feature vectors |
 | `toto` | Datadog Toto (Apache-2.0; weights `Datadog/Toto-Open-Base-1.0`; ~151M parameters) | Forecaster; anomaly score = standardized residual against the predictive interval. Offline first; CPU cost measured |
 | `chronos` | Chronos family (amazon-science; pick a small variant) | Same as `toto` |
@@ -211,8 +221,16 @@ Baseline mode (built) also covers:
 - metadata and cost
 - registry behaviour
 - the PromQL text of every query
+- churn on a node that is not drained while another node drains (masked), and churn after the grace plus the rate window (detected)
+- semver ordering of versions: `rc.9` before `rc.10`, a pre-release before its release, build metadata never newer
 
-The helpers are in `core/tests/runtimesignals.py` and `core/tests/rolloutsignals.py`:
+Refits at scale (`test_runtime_refit_scale.py`; review 2026-12-17):
+- a 200-node, 72-hour refit against a synthetic metrics store over HTTP, in a fresh interpreter: no answer over the 4 MiB budget, every feature present, peak RSS growth under 250 MiB (before the change: 1,481 MiB with the cap lifted, every node query `too_large` with it)
+- a 3-node golden (`tests/data/runtime/refit-small-cluster.json`, recorded with the code before the change by `refitgolden.py`): three refits and every detection identical, with one query per feature and with forced node batches. Regenerate it only for a deliberate behaviour change
+- the fit plan per cluster size, coarse-step models (a drop found within 2 windows, the conversion), node batches and escaping, a failing batch, the columnar frame, flags on a coarse grid, restored flags after a restart, the stop flag, and the coarse drain grace
+- in `test_service_detections.py`: a term ending mid-refit frees the worker at once, flags restored from the store before the first fit (and a refit held back while that read fails), and `feature_errors` and `fit_step_seconds` in the report
+
+The helpers are in `core/tests/runtimesignals.py`, `core/tests/rolloutsignals.py` and, for refits at scale, `core/tests/syntheticstore.py` (a deterministic store for any node, feature and time, in process or over HTTP):
 - `replay()` drives a `RuntimeEngine` the way the leader loop does, and `replay_rollout()` the way the RolloutMonitor loop will.
 - `History` builds node-list snapshots.
 - `upgrade()` gives a node's cordon, drain, upgrade and uncordon steps.

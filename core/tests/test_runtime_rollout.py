@@ -14,10 +14,12 @@ from kubepulse.runtime.rollout import (
     RolloutParams,
     RolloutSpec,
     StepEvent,
+    _version_key,
     build_rollout_context,
     image_tag,
     version_identity,
     version_matches,
+    version_precedence,
 )
 from kubepulse.runtime.types import RolloutContext
 from rolloutsignals import History, control_plane, node_state, static_images
@@ -307,6 +309,63 @@ def test_a_change_during_the_grace_period_keeps_the_rollout_open() -> None:
 )
 def test_version_matching(raw: str, target: str, want: bool) -> None:
     assert version_matches(raw, target) is want
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        ("1.38.0-rc.9", "1.38.0-rc.10"),  # numeric identifiers compare as numbers, not text
+        ("1.38.0-rc.10", "1.38.0"),  # a pre-release comes before its release
+        ("1.38.0-alpha", "1.38.0-alpha.1"),  # a shorter list first when the rest is equal
+        ("1.38.0-alpha.1", "1.38.0-alpha.beta"),  # numeric before alphanumeric
+        ("1.38.0-beta.2", "1.38.0-beta.11"),
+        ("1.38.0-rc.1", "1.38.0-rc.1.1"),
+        ("1.9.0", "1.10.0"),
+        ("1.24.9", "1.24.10"),
+        ("1.27.3-gke.99", "1.27.3-gke.100"),
+        ("not-a-version", "1.0.0"),  # unparsable text sorts first
+    ],
+)
+def test_versions_order_by_semver_precedence(older: str, newer: str) -> None:
+    assert version_precedence(older) < version_precedence(newer)
+    assert max([newer, older], key=_version_key) == newer
+    assert max([older, newer], key=_version_key) == newer
+
+
+def test_build_metadata_does_not_make_a_version_newer() -> None:
+    assert (
+        version_precedence("1.24.17+k3s2")
+        == version_precedence("1.24.17+k3s1")
+        == version_precedence("1.24.17")
+    )
+    assert max(["1.24.17+b", "1.24.17+a"], key=_version_key) == "1.24.17+b"  # still deterministic
+    # A node joining on the same version with other build metadata is no rollout start.
+    h = History(node_state("w1", "v1.24.17+k3s1")).at(0)
+    h.at(5, {"w2": node_state("w2", "v1.24.17+k3s2")})
+    assert build_rollout_context(h.snapshots, now=ts(6)) is None
+
+
+@pytest.mark.parametrize(
+    ("w1", "w2", "target"),
+    [
+        ("v1.38.0-rc.10", "v1.38.0-rc.9", "1.38.0-rc.10"),  # text order would pick rc.9
+        ("v1.38.0", "v1.38.0-rc.10", "1.38.0"),  # text order would pick the rc
+    ],
+)
+def test_the_rollout_targets_the_highest_version_by_precedence(w1: str, w2: str, target: str) -> None:
+    h = History(node_state("w1", "v1.38.0-rc.8"), node_state("w2", "v1.38.0-rc.8")).at(0)
+    h.at(5, {"w1": {"kubelet_version": w1}, "w2": {"kubelet_version": w2}})
+    ctx = build_rollout_context(h.snapshots, now=ts(6))
+    assert ctx is not None
+    assert (ctx.from_version, ctx.to_version) == ("1.38.0-rc.8", target)
+
+
+def test_a_release_node_joining_a_cluster_on_its_rc_starts_a_rollout() -> None:
+    h = History(node_state("w1", "v1.38.0-rc.10"), node_state("w2", "v1.38.0-rc.10")).at(0)
+    h.at(5, {"w3": node_state("w3", "v1.38.0")})  # newer than every rc (text order said older)
+    ctx = build_rollout_context(h.snapshots, now=ts(6))
+    assert ctx is not None
+    assert (ctx.from_version, ctx.to_version) == ("1.38.0-rc.10", "1.38.0")
 
 
 def test_version_identity_and_image_tags() -> None:

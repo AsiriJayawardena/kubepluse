@@ -77,6 +77,7 @@ incidents:                        # incident detection and analysis (data-format
   resolveAfterMinutes: 10
   changeLookbackMinutes: 30
   explain: on_demand              # off | on_demand | auto (auto: LLM analysis when a high or critical incident opens)
+  retentionDays: 30               # resolved incidents (with their triggers and links) are deleted this long after resolved_at by the daily retention job (integer >= 1); open ones are kept
 
 intelligence:
   preChange:
@@ -258,6 +259,10 @@ Process options that are not part of the configuration file. The chart sets them
 **The evaluation loop** (`service/detections.py`): the leader runs it every `windowSeconds` when `intelligence.runtime.enabled` is true, `baseline` is in `modes` and `collection.prometheusUrl` is set. Extraction, fits and scoring run on one dedicated worker thread, so a fit of several seconds never stalls the API. A refit checks a stop flag between queries and between series, so shutdown and leadership loss abandon it at once; the previous models stay and the refit is still due. Fits leave out the points that detections at or above `investigate` named (detector-plugin skill, "Clean-history fits"); when a leader term starts, core rebuilds that list from the stored detections of the last `history_hours`, so a restart or a new leader never fits on anomalies flagged before. Core builds the detectors at start-up and refuses to start on a `DetectorConfigError`, with its message. Detections are stored (`detectionRetentionDays`, pruned daily) and published as SSE `detection.created` (api.md, "Runtime detections").
 
 **Rollout tracking** (`service/rollouts.py`; crds.md "RolloutMonitor"): the same leader loop, on the same worker thread, also builds the rollout context every window when `intelligence.runtime.enabled` is true, whether or not a metrics store is set. While it watches a rollout, the window is scored with the context (step and cohort modes, when enabled, need only the metrics store, not `baseline` in `modes`) and a recommendation is made; without a metrics store the rollout is still tracked (phase, kind, steps, cohorts) but has no recommendation. `autoDetect: false` leaves only the monitors people create.
+
+## Incidents (`incidents`)
+
+**The incident loop** (`service/incidents.py`; data-formats §9, "Core"; api.md "Incidents"): the leader runs it every 15 seconds when `incidents.enabled` is true, whether or not a metrics store or the runtime evaluation is configured (without detections, the pod and node rows still work). Reading its inputs, the evaluation and the store writes run on one dedicated worker thread, never on the event loop. With `enabled: false` the loop does not start, nothing is stored or announced, and the incident reads answer what an earlier run stored. `openAfterSeconds`, `resolveAfterMinutes` and `changeLookbackMinutes` are the §9 timers; `intelligence.runtime.thresholds.investigate` and `windowSeconds` set when a detection counts as a signal and for how long. `explain` is accepted but unused until incident analyses land (api.md, "Phasing").
 
 ## Rules
 

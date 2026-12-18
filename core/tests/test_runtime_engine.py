@@ -14,7 +14,7 @@ from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector
 from kubepulse.runtime.detectors.rules import RulesDetector
 from kubepulse.runtime.engine import RuntimeEngine, evaluate
 from kubepulse.runtime.frame import from_rows, normalize
-from kubepulse.runtime.masking import DRAIN_GRACE_SECONDS, apply_drain_mask
+from kubepulse.runtime.masking import DRAIN_GRACE_SECONDS, apply_drain_mask, drain_grace_seconds
 from kubepulse.runtime.types import Detection, DetectorCost, RolloutContext
 from kubepulse.service.settings import Settings
 from runtimesignals import STEP, between, engine, frame_of, node, noise, probe, replay, ts
@@ -79,6 +79,47 @@ def test_mask_covers_the_grace_period_after_uncordon_and_only_churn() -> None:
     assert {i for e, f, i in kept if e == "w3"} == set(range(2 + grace, 6))
     assert {i for e, f, i in kept if e == "cluster"} == set(range(2 + grace, 6))  # any node draining
     assert "upgrade_window" not in set(masked["feature"])
+
+
+def evicted_churn(start: int) -> dict[tuple[str, str, str], np.ndarray]:
+    """w2 drains in windows 190-199 (only w2 has a mask input); w3, which is not drained, shows
+    restarts and pending pods from window `start` for 10 windows."""
+    n = 240
+    window = np.zeros(n)
+    window[190:200] = 1.0
+    restarts, pending = np.zeros(n), np.zeros(n)
+    restarts[start : start + 10] = 6.0
+    pending[start : start + 10] = 5.0
+    return {
+        WINDOW: window,
+        RESTARTS: np.zeros(n),
+        node("w3", "pod_restart_rate"): restarts,
+        node("w3", "pending_pods"): pending,
+    }
+
+
+def test_churn_on_another_node_during_a_drain_raises_nothing() -> None:
+    # The drained node's pods are evicted and land on w3 (data-formats §5, "Drain masking inputs").
+    results = replay(engine(), frame_of(evicted_churn(191)), range(180, 240))
+    assert [d for found in results.values() for d in found] == []
+
+
+def test_churn_after_the_grace_and_the_rate_window_is_detected() -> None:
+    # The mask ends at 199; grace (2 windows) plus the rate window (2 windows) is over by 203.
+    results = replay(engine(), frame_of(evicted_churn(205)), range(180, 240))
+    found = {(i, d.entity) for i, ds in results.items() for d in ds if d.risk >= 0.6}
+    assert {i for i, entity in found if entity == "w3"} == set(range(206, 215))
+    assert {entity for _, entity in found} == {"w3"}
+
+
+def test_the_churn_grace_is_at_least_the_rate_window() -> None:
+    assert drain_grace_seconds(15) == DRAIN_GRACE_SECONDS == 120
+    assert drain_grace_seconds(60) == 120
+    assert drain_grace_seconds(300) == 600  # rate() over 600 s: a row 300 s after the drain still holds it
+    mask = [1.0] + [0.0] * 11
+    frame = frame_of({WINDOW: mask, node("w3", "pending_pods"): [4.0] * 12})  # a 60 s grid
+    kept = apply_drain_mask(frame, grace_seconds=drain_grace_seconds(300))
+    assert [int((r.ts.timestamp() - ts(0)) // STEP) for r in kept.itertuples()] == [11]
 
 
 def test_core_drain_state_masks_like_the_agent_window() -> None:

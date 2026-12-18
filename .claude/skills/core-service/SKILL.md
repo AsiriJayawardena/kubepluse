@@ -111,6 +111,13 @@ The contract is data-formats §9 and the configuration is `incidents`.
 - Hysteresis state is stored with the rollout and restored at the first scored window of a leader term. Status repair: a failed patch is repeated next window; a finished row whose monitor says otherwise is re-patched.
 - Tracking runs without a metrics store (phase, kind, steps, cohorts; no recommendation). Tests: `tests/test_service_rollouts.py` (fake API server, cache fed on the synthetic grid, frame extractor), `test_api_rollouts.py`, `test_store_rollouts.py`.
 
+**Detection loop refits** (`service/detections.py`; data-formats §5 "Fit history"; detector-plugin skill):
+- A due refit asks `engine.fit_plan(len(nodes))` for the fit step and features, and the extractor (built with `nodes=node_names`) queries in node batches when one answer would pass its 4 MiB budget. The history is dropped before the window's frame is read.
+- Each leader term gets a new stop `threading.Event`, set in `run`'s `finally` and by `close`; `Interrupted` from a refit ends the window as `idle` without counting a failure.
+- At a term's first scored window, `Store.flag_sources` (detections of the last history at or above `investigate`, newest first, at most 500,000) goes to `engine.restore_flags` on the worker thread; a due refit is held back until that read succeeds.
+- `/readyz` `checks.detectors` adds `feature_errors` (the window's failed feature queries) and `fit_step_seconds` (api.md).
+- The timeline's detection episodes are computed in SQL (`repo.episode_starts`: `LAG()` per episode key, epoch seconds per dialect), newest first under `limit`, with no row cap.
+
 ## Store (SQLAlchemy 2, Alembic)
 
 | Table | Holds |

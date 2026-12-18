@@ -72,7 +72,7 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 
 ## Notification wrappers (no borders)
 
-- **Wrap, don't restyle.** Views never import Carbon notifications directly (an ESLint rule enforces this). Each wrapper renders Carbon's component with `lowContrast` and adds the class `kp-notice kp-notice--<kind>`.
+- **Wrap, don't restyle.** Views never import Carbon notifications directly (an ESLint rule enforces this). Each wrapper renders Carbon's component with `lowContrast` and adds the class `kp-notice kp-notice--<kind>`. Carbon's toast and inline notifications throw on interactive children, so `Toast` and `Banner` take an `action` prop and render `ActionableNotification` for it (role of the kind, `hasFocus={false}`, no close on Escape); never pass links or buttons as children.
 - **`overrides.scss`:**
   - Removes the start-side stripe and the outline on the element and on its `::before` and `::after`.
   - Sets the background: `--kp-accent-subtle` for info and success; `$layer-01` or `$layer-02` for the rest.

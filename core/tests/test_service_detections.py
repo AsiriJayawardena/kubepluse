@@ -26,8 +26,12 @@ from prometheus_client import REGISTRY
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
+from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector
+from kubepulse.runtime.engine import FitPlan, RuntimeEngine
+from kubepulse.runtime.features import FeatureExtractor
+from kubepulse.runtime.frame import empty_frame
 from kubepulse.runtime.registry import DetectorConfigError
-from kubepulse.runtime.types import Detection, DetectorCost, Signal
+from kubepulse.runtime.types import Detection, DetectorCost, Interrupted, Signal
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.crds import GROUP, NODE_REPORTS
 from kubepulse.service.detections import PERSISTENT_FAILURES, DetectionLoop
@@ -74,6 +78,9 @@ class FakeEngine:
         self.fit_calls = 0
         self.due = False
         self.errors: dict[str, str] = {}
+        self.investigate = 0.6
+        self.last_fit_step: int | None = None
+        self.restored: list[list[dict[str, Any]]] = []
 
     def refit_due(self, now: float) -> bool:
         return self.due
@@ -84,11 +91,22 @@ class FakeEngine:
     def lookback_seconds(self) -> int:
         return 180
 
-    def fit(self, history: Any, *, now: float) -> list[str]:
+    def fit_plan(self, nodes: int) -> FitPlan:
+        return FitPlan(60, ("probe_dns_success",), nodes)
+
+    def restore_flags(self, detections: list[dict[str, Any]], now: float) -> int:
+        self.threads.add(threading.get_ident())
+        self.restored.append(list(detections))
+        return len(detections)
+
+    def fit(
+        self, history: Any, *, now: float, ctx: Any = None, step: int = 60, stop: Any = None
+    ) -> list[str]:
         self.threads.add(threading.get_ident())
         self.fit_calls += 1
         time.sleep(self.fit_seconds)
         self.due = False
+        self.last_fit_step = step
         return ["rules"]
 
     def evaluate(self, window: Any) -> list[Detection]:
@@ -107,8 +125,9 @@ class FakeExtractor:
         self.threads: set[int] = set()
         self.error: Exception | None = None
         self.calls = 0
+        self.errors: dict[str, str] = {}
 
-    def extract(self, start: float, end: float) -> Any:
+    def extract(self, start: float, end: float, **options: Any) -> Any:
         self.threads.add(threading.get_ident())
         self.calls += 1
         if self.error is not None:
@@ -514,6 +533,128 @@ def test_the_real_engine_scores_a_failing_probe_from_a_stub_metrics_store(tmp_pa
     assert any(path.endswith("query_range") for path, _ in stub.requests)
     core.detections.close()
     core.store.close()
+
+
+# ---------------------------------------------------------------- refits: stop flag, flags, errors
+
+
+class EmptyFrames(FakeExtractor):
+    def extract(self, start: float, end: float, **options: Any) -> Any:
+        super().extract(start, end, **options)
+        return empty_frame()
+
+
+class SlowFit(HoltWintersDetector):
+    """A fit that runs for up to 30 s unless its stop flag is set."""
+
+    def __init__(self) -> None:
+        super().__init__(window_seconds=1)
+        self.started = threading.Event()
+        self.stopped = threading.Event()
+
+    def fit(self, history: Any, *, seed: int, step: int | None = None, stop: Any = None) -> None:
+        self.started.set()
+        for _ in range(3000):
+            if stop is not None and stop():
+                self.stopped.set()
+                raise Interrupted("stopped")
+            time.sleep(0.01)
+
+
+def test_a_term_that_ends_mid_refit_stops_the_fit_and_frees_the_worker(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    detector = SlowFit()
+    engine = RuntimeEngine([detector], window_seconds=1)
+    loop = DetectionLoop(
+        runtime_settings().intelligence.runtime,
+        store=store,
+        promql=None,
+        heartbeats=HeartbeatTracker(30),
+        node_names=lambda: ["w1"],
+        drain_states=lambda: {},
+        publish=lambda event, data: None,
+        engine=engine,
+        extractor=EmptyFrames(),  # type: ignore[arg-type]
+    )
+
+    async def scenario() -> float:
+        task = asyncio.create_task(loop.run())
+        assert await asyncio.to_thread(detector.started.wait, 10.0)
+        task.cancel()  # leadership lost
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        started = time.monotonic()
+        await asyncio.get_running_loop().run_in_executor(loop._pool(), lambda: None)
+        return time.monotonic() - started
+
+    waited = asyncio.run(scenario())
+    assert detector.stopped.is_set()
+    assert waited < 2.0  # the worker did not finish a 30 s refit first
+    assert engine.refit_due(time.time())  # nothing was marked fitted: the next term refits
+    loop.close()
+    store.close()
+
+
+def test_a_new_term_restores_flagged_points_from_the_store_before_fitting(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.add_detections(
+        [
+            detection(1, "2026-12-16T09:58:00Z", risk=0.9).to_dict(),
+            detection(2, "2026-12-16T09:59:00Z", risk=0.5).to_dict(),  # below investigate
+            detection(3, "2026-12-16T08:00:00Z", risk=0.9).to_dict(),  # older than the history
+        ]
+    )
+    engine = FakeEngine()
+    engine.due = True
+    loop = make_loop(store, engine, FakeExtractor(), [], clock=lambda: 1_797_415_200.0)  # 10:00 on the 16th
+    asyncio.run(loop.run_window())
+    assert [[d["ts"] for d in batch] for batch in engine.restored] == [["2026-12-16T09:58:00Z"]]
+    assert engine.fit_calls == 1
+    asyncio.run(loop.run_window())
+    assert len(engine.restored) == 1  # once per term
+    loop.close()
+    store.close()
+
+
+def test_a_refit_waits_until_the_flagged_points_can_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = make_store(tmp_path)
+    engine = FakeEngine([detection(1)])
+    engine.due = True
+    loop = make_loop(store, engine, FakeExtractor(), [])
+    monkeypatch.setattr(store, "flag_sources", lambda **kw: (_ for _ in ()).throw(OSError("locked")))
+    assert asyncio.run(loop.run_window()) == "ok"  # scored, but not refitted on unflagged history
+    assert engine.fit_calls == 0
+    monkeypatch.undo()
+    assert asyncio.run(loop.run_window()) == "ok"
+    assert engine.fit_calls == 1
+    loop.close()
+    store.close()
+
+
+def test_failed_feature_queries_and_the_fit_step_show_in_the_report(tmp_path: Path) -> None:
+    empty = json.dumps({"status": "success", "data": {"resultType": "matrix", "result": []}}).encode()
+
+    def respond(path: str, params: dict[str, str]) -> Response:
+        if "k8s_node_cpu_usage" in params.get("query", ""):
+            return 400, b'{"status":"error"}', 0.0
+        return 200, empty, 0.0
+
+    store = make_store(tmp_path)
+    engine = FakeEngine()
+    with StubStore(respond) as stub:
+        extractor = FeatureExtractor(PromqlClient(stub.url), window_seconds=1)
+        loop = make_loop(store, engine, extractor, [])  # type: ignore[arg-type]
+        assert loop.report()["fit_step_seconds"] is None
+        assert asyncio.run(loop.run_window()) == "ok"
+        report = loop.report()
+        assert report["feature_errors"] == {"cpu_saturation/node": "query"}
+        engine.due = True
+        asyncio.run(loop.run_window())
+    assert loop.report()["fit_step_seconds"] == 60
+    loop.close()
+    store.close()
 
 
 # ---------------------------------------------------------------- the drain-state input

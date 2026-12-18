@@ -393,7 +393,8 @@ class HoltWintersDetector:
 
         filled = np.interp(np.arange(n), np.flatnonzero(observed), points)
         period = self.params.seasonal_periods * self.step // step
-        seasonal = n_observed >= 2 * period and n >= 10 + 2 * (period // 2)
+        divides = (self.params.seasonal_periods * self.step) % step == 0  # fit_steps() always divide
+        seasonal = divides and n_observed >= 2 * period and n >= 10 + 2 * (period // 2)
         fitted = self._statsmodels(filled, seasonal, period)
         if fitted is None and seasonal:
             seasonal = False

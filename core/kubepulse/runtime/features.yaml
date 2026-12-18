@@ -1,12 +1,14 @@
 # Feature catalogue v1 (docs/specs/data-formats.md §5). features.py loads and checks this file.
 #
 # Every available feature has PromQL per entity kind, or a provider (core supplies the value).
-# features.py runs one range query per (feature, entity kind) for every node at once, with
-# step = intelligence.runtime.windowSeconds.
+# features.py runs one range query per (feature, entity kind), with step =
+# intelligence.runtime.windowSeconds (refits: the fit step), for every node at once while the answer
+# fits its body budget, else in node batches (data-formats §5, "Node batches").
 #
 # Template variables (string.Template; nothing else may start with $):
 #   $node    a node matcher: node!="" for every node (the default, which also drops pods that are
-#            not bound to a node), or node="<name>" (quoted and escaped)
+#            not bound to a node), node="<name>" (quoted and escaped), or node=~"a|b" for a batch
+#            (regex-escaped, then quoted)
 #   $window  the range of rate() and increase(): max(2 x windowSeconds, 120) seconds, for example
 #            120s. kube-state-metrics is scraped every 15 s (vm-scrape-config.yaml), so a range
 #            holds at least 8 samples
@@ -17,7 +19,7 @@
 #   provider     heartbeat | drain_state: supplied by core (features.py, FeatureExtractor)
 #   role         signal (scored) or mask (drain-masking input, never scored)
 #   baseline     true: baseline-mode detectors (holt-winters) model it per entity
-#   churn        true: a pod-churn feature, dropped for draining nodes (masking.py)
+#   churn        true: a pod-churn feature, dropped on every node while any node drains (masking.py)
 #   rollout      true: step and cohort modes score it, and a baseline detection on it can be tied to
 #                a node's upgrade step (data-formats §5, "Rollout evaluation"). cpu_saturation and
 #                memory_pressure are left out: drains move pods between nodes by design

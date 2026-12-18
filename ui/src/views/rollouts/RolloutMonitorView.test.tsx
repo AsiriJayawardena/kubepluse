@@ -28,6 +28,7 @@ describe('Rollout monitor: header, banner and summary', () => {
     expect(within(banner).getByText('Pause recommended')).toBeInTheDocument();
     expect(within(banner).getByText(/Risk 0\.86 since 12:38 UTC\. KubePulse never pauses a rollout itself/)).toBeInTheDocument();
     expect(banner).toHaveAttribute('role', 'alert');
+    expect(within(banner).queryByText('Focus sentinel')).toBeNull();
     expect(within(banner).queryByRole('button', { name: /close/i })).toBeNull();
     // The banner never takes focus; its action moves focus to the reasons.
     expect(document.activeElement).not.toBe(within(banner).getByRole('button', { name: 'View the reasons' }));

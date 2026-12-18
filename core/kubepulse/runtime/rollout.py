@@ -642,7 +642,8 @@ class Spans:
       `node_replace`): `[start, min(end + upgrade_grace, start + max_upgrade_mask)]`; an open step
       masks until the cap. `node_ready` and `agent_silent` are masked there.
     - `silent_all`: `cp_upgrade` spans, during which `agent_silent` is masked on every node.
-    - `churn[node]`: `[start, (end or the window end) + 120 s]` over every step of the node.
+    - `churn[node]`: `[start, (end or the window end) + drain_grace]` over every step of the node
+      (the churn grace, `masking.drain_grace_seconds`); `any_churn` masks every node's churn.
     - `settled[node]`: after this time the node's steps (plus grace) are over; cohort mode uses only
       later points.
     """

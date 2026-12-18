@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, TypeVar
 
-from sqlalchemy import ColumnElement, Engine, Float, and_, case, delete, func, or_, select, text, true
+from sqlalchemy import ColumnElement, Engine, Float, Select, and_, case, delete, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.compiler import compiles
@@ -88,6 +88,60 @@ def _epoch_postgres(element: _Epoch, compiler: Any, **kw: Any) -> str:
 
 def _epoch(column: ColumnElement[Any]) -> _Epoch:
     return _Epoch(column)
+
+
+def episode_starts(
+    *, from_ts: str, to_ts: str, gap_seconds: float, after: Sequence[Any] | None, limit: int
+) -> Select[Any]:
+    """The timeline's detection episode starts (`Store.timeline_detections`) as one statement.
+
+    The window reads `gap_seconds` before `from_ts`, so an episode that began earlier is seen to
+    continue. `LAG(ts)` per (detector, entity kind, entity, top feature), ordered by (ts, id), gives
+    each detection its predecessor; a start has none, or one more than `gap_seconds` earlier.
+    """
+    lead = (datetime.fromtimestamp(_parse_ts(from_ts) - gap_seconds, UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    top = func.coalesce(Detection.contributing_signals[(0, "feature")].as_string(), "")
+    previous = (
+        func.lag(Detection.ts)
+        .over(
+            partition_by=(Detection.detector, Detection.entity_kind, Detection.entity, top),
+            order_by=(Detection.ts, Detection.id),
+        )
+        .label("previous_ts")
+    )
+    window = (
+        select(
+            Detection.id,
+            Detection.ts,
+            Detection.detector,
+            Detection.entity_kind,
+            Detection.entity,
+            Detection.risk,
+            top.label("feature"),
+            previous,
+        )
+        .where(Detection.ts >= lead, Detection.ts <= to_ts)
+        .subquery("episodes")
+    )
+    c = window.c
+    conditions: list[ColumnElement[bool]] = [
+        c.ts >= from_ts,
+        or_(c.previous_ts.is_(None), (_epoch(c.ts) - _epoch(c.previous_ts)) > gap_seconds),
+    ]
+    if after is not None:
+        c_ts, c_type, c_ref = (str(v) for v in after)
+        if c_type < "detection":  # `keyset_after`, with the item type fixed to "detection"
+            conditions.append(c.ts <= c_ts)
+        elif c_type > "detection":
+            conditions.append(c.ts < c_ts)
+        else:
+            conditions.append(or_(c.ts < c_ts, and_(c.ts == c_ts, c.id > c_ref)))
+    return (
+        select(c.id, c.ts, c.detector, c.entity_kind, c.entity, c.feature, c.risk)
+        .where(*conditions)
+        .order_by(c.ts.desc(), c.id)
+        .limit(limit)
+    )
 
 
 class LimitError(Exception):
@@ -1469,54 +1523,15 @@ class Store:
         A detection that starts an episode inside the window has its predecessor (if any) at most
         `gap_seconds` earlier, so reading that far back before `from_ts` is enough.
 
-        The database finds the starts (`LAG()` over each episode key, SQLite 3.25+ and Postgres)
-        and returns only them, newest first and at most `limit`, so no read cap can drop the
-        newest rows of a busy window.
+        The database finds the starts (`episode_starts`: `LAG()` over each episode key, SQLite 3.25+
+        and Postgres) and returns only them, newest first and at most `limit`, so no read cap can
+        drop the newest rows of a busy window.
         """
-        lead = (datetime.fromtimestamp(_parse_ts(from_ts) - gap_seconds, UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        top = func.coalesce(Detection.contributing_signals[(0, "feature")].as_string(), "")
-        previous = (
-            func.lag(Detection.ts)
-            .over(
-                partition_by=(Detection.detector, Detection.entity_kind, Detection.entity, top),
-                order_by=(Detection.ts, Detection.id),
-            )
-            .label("previous_ts")
+        statement = episode_starts(
+            from_ts=from_ts, to_ts=to_ts, gap_seconds=gap_seconds, after=after, limit=limit
         )
-        window = (
-            select(
-                Detection.id,
-                Detection.ts,
-                Detection.detector,
-                Detection.entity_kind,
-                Detection.entity,
-                Detection.risk,
-                top.label("feature"),
-                previous,
-            )
-            .where(Detection.ts >= lead, Detection.ts <= to_ts)
-            .subquery("episodes")
-        )
-        c = window.c
-        conditions: list[ColumnElement[bool]] = [
-            c.ts >= from_ts,
-            or_(c.previous_ts.is_(None), (_epoch(c.ts) - _epoch(c.previous_ts)) > gap_seconds),
-        ]
-        if after is not None:
-            c_ts, c_type, c_ref = (str(v) for v in after)
-            if c_type < "detection":  # `keyset_after`, with the type fixed to "detection"
-                conditions.append(c.ts <= c_ts)
-            elif c_type > "detection":
-                conditions.append(c.ts < c_ts)
-            else:
-                conditions.append(or_(c.ts < c_ts, and_(c.ts == c_ts, c.id > c_ref)))
         with self._read("timeline_detections") as session:
-            rows = session.execute(
-                select(c.id, c.ts, c.detector, c.entity_kind, c.entity, c.feature, c.risk)
-                .where(*conditions)
-                .order_by(c.ts.desc(), c.id)
-                .limit(limit)
-            ).all()
+            rows = session.execute(statement).all()
         return [
             {
                 "id": str(detection_id),

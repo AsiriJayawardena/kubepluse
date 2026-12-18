@@ -889,6 +889,22 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 - **Re-open:** an entity that would open again within `incidents.resolveAfterMinutes` after `resolved_at` re-opens the same incident: the same id, `reopened_at` set, `resolved_at` null. Core announces it as `incident.opened`. Later than that, a new incident opens.
 - **Restore:** after a leader change, core passes the stored open incidents (and those resolved within the re-open window) back in. Debounce timers start again from the inputs' own start times.
 
+**Core** (`service/incidents.py`, leader only; config.md `incidents`; api.md "Incidents"). Core stores what the library returns.
+- **Inputs**, read every 15 s on one worker thread:
+  - pods, nodes and workloads from the cluster cache (owner chains resolved through the cache);
+  - agent states from the heartbeat tracker. `agent_since` is the Lease's last renewal plus 3 × `agent.heartbeatSeconds`;
+  - stored detections of the last three windows at or above `investigate`;
+  - change records from `changeLookbackMinutes` before the oldest open incident's latest open time (or before now when none is open), at most 24 hours back and the newest 10,000, plus an entity's latest change when it opens. A store error in that lookup links nothing and is counted, never raised;
+  - the open findings (ids and objects);
+  - the rollout the leader is watching: the newest stored rollout in phase `Watching`, with its upgraded cohort.
+- **Storing:** each evaluation stores every update and upserts every open incident. When only `last_signal_at` changed this is a cheap update. A restored incident therefore carries a fresh `last_signal_at`, and a leader change never resolves it early. When a write fails, the updates are kept and written (then announced) at the next evaluation.
+- **Leader terms:** a term starts with a fresh engine and a restore (open incidents, and those resolved within `resolveAfterMinutes`). It evaluates nothing until that read succeeds, so a new leader never opens a second incident for an entity that already has one. Within a term the evaluation time never goes backwards.
+- **Agent problems** are stored as findings (§4), not incidents:
+  - `kb_id` is `kubepulse-agent-silent` (built in, not a KB entry), `phase` `runtime`, `category` `agent_problem`, `severity` `medium`, and `confidence` null;
+  - `object` is the Node, `field` null, `evidence` `{since, detections}`, `sources` [], `assessment_id` null, and the `id` follows §4;
+  - a finding opens when the problem appears and resolves when it is gone. Core rewrites them only when the set of problems (node, since) changes, and at the start of each term.
+- **Retention:** resolved incidents, with their triggers and links, are deleted `incidents.retentionDays` after `resolved_at` by the leader's daily retention job. Open incidents are kept.
+
 **Rollback** (`rollback.py`). For a `rollback` action, KubePulse computes a §6 `json-patch` from the change record. The model never writes it.
 - **Building the patch:** the record's ops are reversed, last first:
   - `replace` becomes `test` of the recorded value, then `replace` with `before`;

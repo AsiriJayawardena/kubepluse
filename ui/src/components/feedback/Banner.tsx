@@ -1,4 +1,4 @@
-import { ActionableNotification, InlineNotification } from '@carbon/react';
+import { ActionableNotification, FeatureFlags, InlineNotification } from '@carbon/react';
 
 import { feedbackClassName, kindIconDescription, roleForKind, type FeedbackKind } from './kinds';
 import type { FeedbackAction } from './Toast';
@@ -24,22 +24,25 @@ export interface BannerProps {
 export function Banner({ kind, title, body, action, className }: BannerProps) {
   const classes = feedbackClassName(kind, { className: ['kp-banner', className].filter(Boolean).join(' ') });
   if (action) {
+    // No tabbable focus sentinels: see Toast.
     return (
-      <ActionableNotification
-        inline
-        lowContrast
-        kind={kind}
-        role={roleForKind(kind)}
-        title={title}
-        subtitle={body}
-        statusIconDescription={kindIconDescription[kind]}
-        actionButtonLabel={action.label}
-        onActionButtonClick={action.onClick}
-        hasFocus={false}
-        closeOnEscape={false}
-        hideCloseButton
-        className={classes}
-      />
+      <FeatureFlags enableFocusWrapWithoutSentinels>
+        <ActionableNotification
+          inline
+          lowContrast
+          kind={kind}
+          role={roleForKind(kind)}
+          title={title}
+          subtitle={body}
+          statusIconDescription={kindIconDescription[kind]}
+          actionButtonLabel={action.label}
+          onActionButtonClick={action.onClick}
+          hasFocus={false}
+          closeOnEscape={false}
+          hideCloseButton
+          className={classes}
+        />
+      </FeatureFlags>
     );
   }
   return (

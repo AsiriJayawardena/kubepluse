@@ -15,6 +15,7 @@ VALUES = REPO_ROOT / "charts" / "kubepulse" / "values.yaml"
 DEV_CONFIG = Path(__file__).resolve().parents[1] / "dev" / "config.yaml"
 # config.md "Chart-only values": core-configmap.yaml omits these from config.yaml.
 CHART_ONLY_KEYS = ("images", "hostPaths", "platform")
+CHART_ONLY_PATHS = (("remediation", "localModel"),)  # nested chart-only keys (hack/chart_checks.py)
 
 
 def test_chart_values_tree_loads_and_matches_defaults() -> None:
@@ -22,6 +23,8 @@ def test_chart_values_tree_loads_and_matches_defaults() -> None:
     values = yaml.safe_load(VALUES.read_text(encoding="utf-8"))
     for key in CHART_ONLY_KEYS:
         values.pop(key, None)
+    for parent, key in CHART_ONLY_PATHS:
+        (values.get(parent) or {}).pop(key, None)
     settings = parse_settings(values)
     defaults = Settings()
     # Every key the chart sets equals the model's default, except values the chart deliberately

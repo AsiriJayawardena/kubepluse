@@ -255,3 +255,71 @@ def test_episode_cursor_and_limit(store: Store) -> None:
     # so the detection at that timestamp is still to come; "finding" sorts after, so it is done.
     assert starts(store, after=(at(10), "change", "c_1")) == [(2, at(10)), (1, at(0))]
     assert starts(store, after=(at(10), "finding", "f_1")) == [(1, at(0))]
+
+
+def test_episodes_are_keyed_by_the_top_feature_even_without_signals(store: Store) -> None:
+    store.add_detections([det(1, 0, features=()), det(2, 1, features=()), det(3, 2, features=(PROBE, "x"))])
+    found = store.timeline_detections(from_ts=at(-60), to_ts=at(60), gap_seconds=120.0, after=None, limit=10)
+    assert [(d["id"][-1], d["feature"]) for d in found] == [("3", PROBE), ("1", "")]
+
+
+def test_a_window_with_more_rows_than_the_old_read_cap_keeps_its_newest_episode(tmp_path: Path) -> None:
+    # The old read was ascending and capped at 200,000 rows, so the newest episode was dropped.
+    engine = sqlite_engine(tmp_path / "busy.db")
+    upgrade(engine)
+    store = Store(engine, clock=lambda: at(0))
+    entities, minutes = 201, 1000  # 201,000 rows: one sustained episode per node from minute 0
+    columns = (
+        "id, ts, detector, mode, entity_kind, entity, risk, contributing_signals, features, "
+        "explanation, rollout_id, step_id, created_at"
+    )
+    stamps = [at(m) for m in range(minutes)]
+    with engine.begin() as connection:
+        for e in range(entities):
+            signals = f'[{{"feature": "{PROBE}", "entity": "w-{e}", "delta": -0.9, "weight": 1.0}}]'
+            connection.exec_driver_sql(
+                f"INSERT INTO detections ({columns}) VALUES (?, ?, 'rules', 'baseline', 'node', ?, 0.8, ?, "  # noqa: S608
+                f"'|{PROBE}|', '', NULL, NULL, ?)",
+                [(f"d_{e:06x}{m:010x}", stamps[m], f"w-{e}", signals, stamps[0]) for m in range(minutes)],
+            )
+    store.add_detections([det(10**9, 1500, entity="w-new")])
+    found = store.timeline_detections(from_ts=at(0), to_ts=at(1600), gap_seconds=120.0, after=None, limit=3)
+    assert [(d["entity"], d["ts"]) for d in found] == [("w-new", at(1500)), ("w-0", at(0)), ("w-1", at(0))]
+    everything = store.timeline_detections(
+        from_ts=at(0), to_ts=at(1600), gap_seconds=120.0, after=None, limit=1000
+    )
+    assert len(everything) == entities + 1  # one start per sustained episode, nothing else
+    store.close()
+    engine.dispose()
+
+
+def test_the_episode_query_renders_for_postgres() -> None:
+    from sqlalchemy.dialects import postgresql
+
+    from kubepulse.store.repo import episode_starts
+
+    statement = episode_starts(
+        from_ts=at(0), to_ts=at(60), gap_seconds=120.0, after=(at(30), "detection", "d_1"), limit=5
+    )
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "lag(detections.ts) OVER (PARTITION BY" in sql
+    assert "EXTRACT(EPOCH FROM CAST(episodes.ts AS TIMESTAMPTZ))" in sql
+    assert "#>>" in sql  # the top feature: contributing_signals #>> '{0, feature}'
+    assert "LIMIT" in sql
+
+
+def test_flag_sources_are_recent_detections_at_or_above_the_threshold(store: Store) -> None:
+    store.add_detections(
+        [
+            det(1, 0, risk=0.9),  # too old
+            det(2, 10, risk=0.5),  # below the threshold
+            det(3, 10, risk=0.6),
+            det(4, 20, risk=0.95, entity="cluster", kind="cluster", features=(PROBE, "pending_pods")),
+        ]
+    )
+    found = store.flag_sources(since_ts=at(5), min_risk=0.6)
+    assert [(d["ts"], d["entity_kind"], d["risk"]) for d in found] == [
+        (at(20), "cluster", 0.95),
+        (at(10), "node", 0.6),
+    ]
+    assert [s["feature"] for s in found[0]["contributing_signals"]] == [PROBE, "pending_pods"]

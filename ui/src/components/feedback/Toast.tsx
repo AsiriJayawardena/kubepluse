@@ -1,4 +1,4 @@
-import { ActionableNotification, ToastNotification } from '@carbon/react';
+import { ActionableNotification, FeatureFlags, ToastNotification } from '@carbon/react';
 
 import { feedbackClassName, kindIconDescription, roleForKind, type FeedbackKind } from './kinds';
 
@@ -36,22 +36,26 @@ export function Toast({ kind, title, body, action, onClose, className }: ToastPr
     return false;
   };
   if (action) {
+    // Without this flag Carbon adds two tabbable "Focus sentinel" spans for its alertdialog focus
+    // trap, even when the role is status or alert; with it, a non-dialog role has no trap at all.
     return (
-      <ActionableNotification
-        lowContrast
-        kind={kind}
-        role={roleForKind(kind)}
-        title={title}
-        subtitle={body}
-        statusIconDescription={kindIconDescription[kind]}
-        actionButtonLabel={action.label}
-        onActionButtonClick={action.onClick}
-        hasFocus={false}
-        closeOnEscape={false}
-        onClose={close}
-        hideCloseButton={!onClose}
-        className={classes}
-      />
+      <FeatureFlags enableFocusWrapWithoutSentinels>
+        <ActionableNotification
+          lowContrast
+          kind={kind}
+          role={roleForKind(kind)}
+          title={title}
+          subtitle={body}
+          statusIconDescription={kindIconDescription[kind]}
+          actionButtonLabel={action.label}
+          onActionButtonClick={action.onClick}
+          hasFocus={false}
+          closeOnEscape={false}
+          onClose={close}
+          hideCloseButton={!onClose}
+          className={classes}
+        />
+      </FeatureFlags>
     );
   }
   return (
