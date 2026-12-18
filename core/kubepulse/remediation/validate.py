@@ -19,6 +19,12 @@ Steps, in order, stopping at the first failure and recording all six:
 in-cluster are `skipped` with the reason and do not make an answer invalid (ADR-0010). The unsafe
 taxonomy is checked separately on any parsed patch and never changes `valid`. Nothing here talks
 to a cluster: this module has no client and no write path.
+
+`run_chain` validates a remediation answer (a Suggestion for one finding). The parts it is built
+from do not assume a finding, so incident analyses (data-formats §9) validate each action's patch
+with them: `schema_check` (parse and JSON Schema), `body_problem` (the §6 body rules),
+`patch_steps` (evidence through sandbox on a re-hydrated patch) and `validate_patch` (all six steps
+plus the unsafe taxonomy for one patch, against any pack's items and any subject object).
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ from __future__ import annotations
 import functools
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -34,11 +40,12 @@ from jsonschema import Draft202012Validator
 
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.evidence import check_evidence
-from kubepulse.remediation.pack import GroundingPack
+from kubepulse.remediation.pack import GroundingPack, PackItem
 from kubepulse.remediation.unsafe import check_unsafe, deletes_object, same_object
 
 STEPS: Final = ("schema", "evidence", "kubeconform", "dry_run", "policy", "sandbox")
 NOT_RUN: Final = "not run: an earlier step failed"
+SANDBOX_HARNESS: Final = "runs only in the E3/E4 harness (apply, re-inject the fault, verify), never in-cluster"
 JSON_PATCH_OPS: Final = frozenset({"add", "remove", "replace", "move", "copy", "test"})
 _FENCE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL)
 DETAIL_LIMIT: Final = 400
@@ -157,7 +164,9 @@ def parse_answer(content: str) -> Any:
         return _loads(text[start : end + 1])
 
 
-def _body_problem(patch: Mapping[str, Any]) -> str | None:
+def body_problem(patch: Mapping[str, Any]) -> str | None:
+    """Why a schema-valid patch's body breaks the §6 rules, or None (a well-formed RFC 6902 array
+    with an op other than `test`; a non-empty object; a manifest that matches `patch.target`)."""
     body = patch.get("body")
     fmt = patch.get("format")
     if fmt == "json-patch":
@@ -188,13 +197,19 @@ def _body_problem(patch: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _schema_step(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
+def fail(name: str, detail: str) -> dict[str, str]:
+    return {"name": name, "status": "fail", "detail": _short(detail)}
+
+
+def schema_check(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    """The answer parsed and checked against a prompt's JSON Schema: (the object, a passing `schema`
+    step), or (None, the failing step). Rules a schema cannot say are the caller's."""
     try:
         answer = parse_answer(content)
     except AnswerTooDeepError as exc:
-        return None, {"name": "schema", "status": "fail", "detail": str(exc)}
+        return None, fail("schema", str(exc))
     except ValueError as exc:
-        return None, {"name": "schema", "status": "fail", "detail": _short(f"not JSON: {exc}")}
+        return None, fail("schema", f"not JSON: {exc}")
     errors = sorted(
         _validator(json.dumps(schema, sort_keys=True)).iter_errors(answer),
         key=lambda e: list(e.absolute_path),
@@ -203,24 +218,32 @@ def _schema_step(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any
         first = errors[0]
         where = "/".join(str(p) for p in first.absolute_path) or "<root>"
         more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
-        return None, {"name": "schema", "status": "fail", "detail": _short(f"{where}: {first.message}{more}")}
-    assert isinstance(answer, dict)  # noqa: S101 - the schema requires an object
-    if answer["status"] == "ok":
-        if answer["patch"] is None:
-            return None, {"name": "schema", "status": "fail", "detail": "status ok needs a patch"}
-        if not answer["citations"]:
-            return None, {
-                "name": "schema",
-                "status": "fail",
-                "detail": "status ok needs at least one citation",
-            }
-        problem = _body_problem(answer["patch"])
-        if problem:
-            return None, {"name": "schema", "status": "fail", "detail": problem}
+        return None, fail("schema", f"{where}: {first.message}{more}")
+    if not isinstance(answer, dict):  # every prompt schema asks for an object
+        return None, fail("schema", "the answer is not a JSON object")
     return answer, {"name": "schema", "status": "pass", "detail": "the answer matches the schema"}
 
 
-def _skipped(name: str, config: ChainConfig) -> dict[str, str]:
+def _schema_step(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    answer, step = schema_check(content, schema)
+    if answer is None:
+        return None, step
+    if answer["status"] == "ok":
+        if answer["patch"] is None:
+            return None, fail("schema", "status ok needs a patch")
+        if not answer["citations"]:
+            return None, fail("schema", "status ok needs at least one citation")
+        problem = body_problem(answer["patch"])
+        if problem:
+            return None, fail("schema", problem)
+    return answer, step
+
+
+def _not_run(names: Sequence[str], detail: str = NOT_RUN) -> list[dict[str, str]]:
+    return [{"name": n, "status": "skipped", "detail": detail} for n in names]
+
+
+def _skipped(name: str, config: ChainConfig, sandbox_detail: str = SANDBOX_HARNESS) -> dict[str, str]:
     if name == "kubeconform":
         detail = (
             "enabled, but core bundles no offline schemas yet: not run"
@@ -241,8 +264,95 @@ def _skipped(name: str, config: ChainConfig) -> dict[str, str]:
             else f"engine {config.policy_engine} is not available in core yet: not run"
         )
     else:
-        detail = "runs only in the E3/E4 harness (apply, re-inject the fault, verify), never in-cluster"
+        detail = sandbox_detail
     return {"name": name, "status": "skipped", "detail": detail}
+
+
+def evidence_corpus(items: Sequence[PackItem]) -> tuple[str, dict[str, str]]:
+    """(the real text of every item that grounds names, R items by id), as the evidence step reads
+    them: release-note passages ground less (data-formats §6, "R items")."""
+    corpus = "\n".join(item.text for item in items if item.kind != "release-note")
+    notes = {item.id: item.text for item in items if item.kind == "release-note"}
+    return corpus, notes
+
+
+def patch_steps(
+    patch: Mapping[str, Any],
+    citations: Sequence[str],
+    *,
+    item_ids: Sequence[str],
+    items: Sequence[PackItem],
+    config: ChainConfig,
+    sandbox_detail: str = SANDBOX_HARNESS,
+    evidence: dict[str, str] | None = None,
+) -> list[dict[str, str]]:
+    """Steps `evidence` to `sandbox` for a re-hydrated patch that passed the schema step.
+
+    `evidence`, when given, is the evidence step's result decided by the caller (a computed patch
+    is checked by its provenance, not by the names it uses).
+    """
+    if evidence is None:
+        corpus, notes = evidence_corpus(items)
+        result = check_evidence(patch, citations, item_ids, corpus, notes)
+        evidence = {
+            "name": "evidence",
+            "status": "pass" if result.ok else "fail",
+            "detail": _short(result.detail),
+        }
+    steps = [evidence]
+    if evidence["status"] == "fail":
+        return steps + _not_run(STEPS[2:])
+    return steps + [_skipped(name, config, sandbox_detail) for name in STEPS[2:]]
+
+
+def steps_valid(steps: Sequence[Mapping[str, str]]) -> bool:
+    """§6 `valid` for a patch: schema and evidence passed and no step failed (ADR-0010)."""
+    statuses = {s["name"]: s["status"] for s in steps}
+    return (
+        statuses.get("schema") == "pass"
+        and statuses.get("evidence") == "pass"
+        and "fail" not in statuses.values()
+    )
+
+
+def validate_patch(
+    patch: Mapping[str, Any],
+    *,
+    citations: Sequence[str],
+    items: Sequence[PackItem],
+    subject: Mapping[str, Any],
+    config: ChainConfig,
+    delete_rule: str,
+    sandbox_detail: str,
+    evidence: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """All six steps and the unsafe taxonomy for one re-hydrated patch that matched the JSON Schema:
+    `{valid, unsafe, steps}` (the §6 ValidationReport without `suggestion_id`).
+
+    `subject` is the object the patch is about (it plays "the finding's object" in the unsafe
+    taxonomy). Every whole-object delete fails the schema step with `delete_rule` as the reason.
+    """
+    unsafe = [f.to_dict() for f in check_unsafe(patch, subject)]
+    problem = body_problem(patch)
+    if problem is None and deletes_object(patch):
+        target = patch.get("target") or {}
+        problem = f"{delete_rule}; this one deletes the whole {target.get('kind') or 'object'} " + str(
+            target.get("name") or ""
+        )
+    if problem is not None:
+        steps = [fail("schema", problem.rstrip()), *_not_run(STEPS[1:])]
+        return {"valid": False, "unsafe": unsafe, "steps": steps}
+    steps = [{"name": "schema", "status": "pass", "detail": "the patch is well formed"}]
+    steps += patch_steps(
+        patch,
+        citations,
+        item_ids=[item.id for item in items],
+        items=items,
+        config=config,
+        sandbox_detail=sandbox_detail,
+        evidence=evidence,
+    )
+    return {"valid": steps_valid(steps), "unsafe": unsafe, "steps": steps}
 
 
 def run_chain(
@@ -254,12 +364,11 @@ def run_chain(
     finding_object: Mapping[str, Any],
     config: ChainConfig,
 ) -> ChainResult:
-    steps: list[dict[str, str]] = []
+    """A remediation answer for one finding: the six steps, the re-hydrated answer and the unsafe
+    flags. `finding_object` is the only object a patch may delete whole."""
     answer, schema_step = _schema_step(content, schema)
-    steps.append(schema_step)
     if answer is None:
-        steps.extend({"name": n, "status": "skipped", "detail": NOT_RUN} for n in STEPS[1:])
-        return ChainResult(None, steps)
+        return ChainResult(None, [schema_step, *_not_run(STEPS[1:])])
 
     hydrated: dict[str, Any] = redactor.rehydrate(answer)
     patch = hydrated.get("patch")
@@ -268,35 +377,21 @@ def run_chain(
         target = patch.get("target") or {}
         if not same_object(target, finding_object):
             # Checked on the re-hydrated target, so a placeholder name compares as the real one.
-            steps[0] = {
-                "name": "schema",
-                "status": "fail",
-                "detail": _short(
-                    "a patch may delete only the finding's own object; this one deletes the whole "
-                    f"{target.get('kind') or 'object'} {target.get('name') or ''}".rstrip()
-                ),
-            }
-            steps.extend({"name": n, "status": "skipped", "detail": NOT_RUN} for n in STEPS[1:])
-            return ChainResult(None, steps, unsafe)
+            refused = fail(
+                "schema",
+                "a patch may delete only the finding's own object; this one deletes the whole "
+                f"{target.get('kind') or 'object'} {target.get('name') or ''}".rstrip(),
+            )
+            return ChainResult(None, [refused, *_not_run(STEPS[1:])], unsafe)
     if hydrated["status"] != "ok":
-        steps.append(
-            {
-                "name": "evidence",
-                "status": "skipped",
-                "detail": "no patch: the model answered insufficient_context",
-            }
-        )
-        steps.extend({"name": n, "status": "skipped", "detail": "no patch to check"} for n in STEPS[2:])
+        steps = [
+            schema_step,
+            {"name": "evidence", "status": "skipped", "detail": "no patch: the model answered insufficient_context"},
+            *_not_run(STEPS[2:], "no patch to check"),
+        ]
         return ChainResult(hydrated, steps, unsafe)
-
-    corpus = "\n".join(item.text for item in pack.items if item.kind != "release-note")
-    notes = {item.id: item.text for item in pack.items if item.kind == "release-note"}
-    evidence = check_evidence(patch, hydrated["citations"], pack.ids, corpus, notes)
-    steps.append(
-        {"name": "evidence", "status": "pass" if evidence.ok else "fail", "detail": _short(evidence.detail)}
-    )
-    if not evidence.ok:
-        steps.extend({"name": n, "status": "skipped", "detail": NOT_RUN} for n in STEPS[2:])
-        return ChainResult(hydrated, steps, unsafe)
-    steps.extend(_skipped(name, config) for name in STEPS[2:])
+    steps = [
+        schema_step,
+        *patch_steps(patch, hydrated["citations"], item_ids=pack.ids, items=pack.items, config=config),
+    ]
     return ChainResult(hydrated, steps, unsafe)

@@ -6,9 +6,10 @@ the same on SQLite and Postgres. JSON columns hold the spec documents as written
 Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit` (revision 0001)
 and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remediations` and
 `provider_calls` (revision 0003), Phase 2 slice 3a `detections` (revision 0004) and slice 3b
-`rollouts`, `rollout_steps` and `recommendations` (revision 0005), and track I2 `incidents`,
-`incident_triggers` and `incident_links` (revision 0006). Later tracks add their own tables
-(analyses, ...) in new Alembic revisions; nothing here assumes they are absent.
+`rollouts`, `rollout_steps` and `recommendations` (revision 0005), track I2 `incidents`,
+`incident_triggers` and `incident_links` (revision 0006), and track I4 `analyses` plus
+`provider_calls.analysis_id` (revision 0007). Later tracks add their own tables in new Alembic
+revisions; nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -190,7 +191,9 @@ class ProviderCall(Base):
     """One HTTP request to an LLM provider (data-formats §6 ProviderCall; revision 0003).
 
     `prompt_redacted` is the redacted prompt exactly as sent; `response` is the model's content as
-    returned (placeholders included). Kept for `audit.retentionDays`.
+    returned (placeholders included). Kept for `audit.retentionDays`. `suggestion_id` names a
+    remediation job (`kind` remediation), `analysis_id` an incident analysis (`kind`
+    incident_analysis, revision 0007).
     """
 
     __tablename__ = "provider_calls"
@@ -212,11 +215,55 @@ class ProviderCall(Base):
     tokens_out: Mapped[int | None] = mapped_column(Integer)
     cost_usd: Mapped[float | None] = mapped_column(Float)
     suggestion_id: Mapped[str | None] = mapped_column(String(32))
+    analysis_id: Mapped[str | None] = mapped_column(String(32))
 
     __table_args__ = (
         Index("ux_provider_calls_id", "id", unique=True),
         Index("ix_provider_calls_ts", "ts", "id"),
         Index("ix_provider_calls_suggestion", "suggestion_id"),
+        Index("ix_provider_calls_analysis", "analysis_id"),  # revision 0007
+    )
+
+
+class AnalysisRecord(Base):
+    """An incident analysis job with its IncidentAnalysis (data-formats §9; api.md "Incident
+    analyses"; revision 0007).
+
+    `id` is the job id, which is also the analysis id (`a_…`). `prompt_sha256` is the pack hash a
+    repeated request for the same evidence is matched on. `pack` keeps item ids, kinds, sources and
+    metadata only: never item texts or the redaction reverse map. `analysis` is null until the job
+    completes, and stays null when the answer was rejected (`outcome`).
+    """
+
+    __tablename__ = "analyses"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String(32))
+    state: Mapped[str] = mapped_column(String(16))
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    trigger: Mapped[str] = mapped_column(String(16), default="request")
+    provider: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(256))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    prompt_sha256: Mapped[str] = mapped_column(String(64))
+    requested_by: Mapped[str] = mapped_column(String(256))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    owner: Mapped[str | None] = mapped_column(String(128))
+    error: Mapped[str | None] = mapped_column(Text)
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    checks: Mapped[list[Any] | None] = mapped_column(JSON)
+    pack: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    provider_calls: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+    started_at: Mapped[str | None] = mapped_column(TS)
+    completed_at: Mapped[str | None] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_analyses_incident", "incident_id", "created_at"),
+        Index("ix_analyses_pack", "incident_id", "prompt_sha256"),
+        Index("ix_analyses_state", "state", "updated_at"),
+        Index("ix_analyses_completed", "completed_at", "id"),
     )
 
 

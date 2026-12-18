@@ -115,11 +115,12 @@ export function useDetectionsByIds(ids: readonly string[]): DetectionsById {
 }
 
 /**
- * Core's default reference period before a rollout's start (`preWindows` × `windowSeconds`, 30
- * minutes at the defaults; docs/specs/api.md "Rollouts"). Only used to size `step`: core picks the
- * window itself.
+ * Fallback for the reference period (core's default, 30 minutes) while the rollout detail has not
+ * loaded or lacks `reference_seconds`. Normally `detail.reference_seconds` is used
+ * (`preWindows` × `windowSeconds`; docs/specs/api.md "Rollouts"). Only used to size `step`: core
+ * picks the window itself.
  */
-const REFERENCE_SECONDS = 30 * 60;
+const FALLBACK_REFERENCE_SECONDS = 30 * 60;
 /** The longest window a series request covers (docs/specs/api.md, "Series catalogue"). */
 const MAX_RANGE_SECONDS = 7 * 24 * 60 * 60;
 
@@ -128,11 +129,15 @@ const MAX_RANGE_SECONDS = 7 * 24 * 60 * 60;
  * points over the window core picks: the reference period before the start, through the end (or
  * now).
  */
-export function cohortStep(rollout: Pick<Rollout, 'started_at' | 'ended_at'>, nowMs: number): number {
+export function cohortStep(
+  rollout: Pick<Rollout, 'started_at' | 'ended_at'> & { reference_seconds?: number },
+  nowMs: number,
+): number {
   const start = Date.parse(rollout.started_at);
   const end = rollout.ended_at ? Date.parse(rollout.ended_at) : nowMs;
   const span = Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) / 1_000 : 0;
-  return stepForSeconds(Math.min(span + REFERENCE_SECONDS, MAX_RANGE_SECONDS));
+  const reference = rollout.reference_seconds ?? FALLBACK_REFERENCE_SECONDS;
+  return stepForSeconds(Math.min(span + reference, MAX_RANGE_SECONDS));
 }
 
 /**
@@ -142,7 +147,7 @@ export function cohortStep(rollout: Pick<Rollout, 'started_at' | 'ended_at'>, no
  * metrics store configured) stops polling.
  */
 export function useRolloutCohorts(
-  rollout: Pick<Rollout, 'id' | 'phase' | 'started_at' | 'ended_at'>,
+  rollout: Pick<Rollout, 'id' | 'phase' | 'started_at' | 'ended_at'> & { reference_seconds?: number },
   feature: string,
   enabled = true,
 ) {

@@ -1,5 +1,8 @@
 """Versioned prompt templates (`prompts/<name>.v<N>.md` plus `<name>.v<N>.schema.json`).
 
+Two templates exist: `remediate.v1` (a finding's grounding pack, data-formats §6) and `incident.v1`
+(an incident's evidence pack, data-formats §9). Both render the same way.
+
 A template has a system section (rules and the JSON Schema) and a user section (the items). Pack
 items go into delimited data blocks only:
 
@@ -18,15 +21,24 @@ from __future__ import annotations
 import functools
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
-from kubepulse.remediation.pack import GroundingPack
+from kubepulse.remediation.pack import PackItem
 from kubepulse.remediation.provider import Message
 
 PROMPTS_DIR: Final = Path(__file__).resolve().parent / "prompts"
 REMEDIATE: Final = "remediate.v1"
+INCIDENT: Final = "incident.v1"
+
+
+class SentItems(Protocol):
+    """A pack as the prompt needs it: the redacted items, in order (`GroundingPack`, `IncidentPack`)."""
+
+    @property
+    def sent(self) -> Sequence[PackItem]: ...
 _SECTION = re.compile(r"^<!-- section: (system|user) -->\s*$", re.MULTILINE)
 _BLOCK_TAG = re.compile(r"<(/?)(item)", re.IGNORECASE)
 
@@ -72,7 +84,7 @@ def _attribute(value: str) -> str:
     return value.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def render_items(pack: GroundingPack) -> str:
+def render_items(pack: SentItems) -> str:
     blocks = []
     for item in pack.sent:
         blocks.append(
@@ -82,7 +94,7 @@ def render_items(pack: GroundingPack) -> str:
     return "\n\n".join(blocks)
 
 
-def render(template: PromptTemplate, pack: GroundingPack) -> list[Message]:
+def render(template: PromptTemplate, pack: SentItems) -> list[Message]:
     """The messages sent to the provider: redacted items only (`pack.sent`)."""
     schema_text = json.dumps(template.schema, indent=2, sort_keys=True)
     system = template.system.replace("{{schema}}", schema_text)

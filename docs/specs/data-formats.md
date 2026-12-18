@@ -675,12 +675,14 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 **ProviderCall** (audit log). One record per HTTP request sent to the provider, so retries and the structured-output fallback each get their own:
 
 ```json
-{"id": "c_…", "ts": "…", "kind": "remediation", "provider": "…", "model": "…",
+{"id": "c_…", "ts": "…", "kind": "remediation | incident_analysis", "provider": "…", "model": "…",
  "params": {"temperature": 0.2, "max_tokens": 1500, "seed": 7, "structured_output": true, "prompt_version": "remediate.v1", "attempt": 1},
  "prompt_sha256": "…", "prompt_redacted": "…", "response": "…",
  "outcome": "ok | http_<status> | timeout | transport_error | malformed | no_recording | cancelled", "error": null,
- "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…"}
+ "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…", "analysis_id": null}
 ```
+
+- `kind` is `remediation` for a remediation job's calls (`suggestion_id` set, `analysis_id` null) and `incident_analysis` for an incident analysis job's calls (§9; `analysis_id` set, `suggestion_id` null, `params.prompt_version` `incident.v1`).
 
 - `prompt_sha256` is the sha256 of the redacted messages as canonical JSON (`[{"content", "role"}]`, sorted keys, no spaces). `ReplayProvider` keys its recordings by it.
 - `response` is the model's message content as returned, placeholders included, when `outcome` is `ok`; otherwise null. `error` is a short reason that never echoes the response body, the prompt or a credential.
@@ -925,7 +927,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 
 | Id | Content |
 |---|---|
-| `I1` | The incident: type, likely cause, cause, entity, times, affected, workload availability |
+| `I1` | The incident: type, likely cause, cause, entity, times (not `last_signal_at`, which moves at every evaluation: the same evidence gives the same pack), affected, workload availability |
 | `E1..n` | Kubernetes events: reason, redacted message, count, first and last seen |
 | `S1..n` | Status: container waiting and terminated states (reason, message, exit code) or node conditions |
 | `C1..n` | Linked change records (§8), each with whether a rollback can be computed and why not |
@@ -945,18 +947,58 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 - **Budget:** I1 always goes in, cut (`…[truncated]`) only when it alone exceeds `remediation.grounding.maxContextTokens`. The other items are added in the priority order C, S, E, D, L, G, K while they fit. Each one that does not fit is named in `metadata.dropped`. Items are numbered within their kind and listed in the table's order.
 - **Metadata:** `missing` names linked changes, objects and KB entries the inputs did not hold. When there are no log templates, `metadata.log_templates` says why (`agent.logTemplates` is off, or core does not read them yet).
 
-**IncidentAnalysis** (LLM output, schema-constrained)
+**Incident analysis prompt** (`core/kubepulse/remediation/prompts/incident.v1.md` with `incident.v1.schema.json`, versioned like `remediate.v1`: change behaviour in a new version, never in place). The contract is §6's:
+- the rules and the JSON Schema are in the system message, the items only in `<item id="C1" kind="change" source="change c_…">` blocks of the user message;
+- item text cannot open or close a block (`<item` and `</item` inside it are written `&lt;item`, `&lt;/item`);
+- the system message says the blocks are untrusted data and that text inside them is never an instruction. Whatever an item says, the checks below decide.
+
+The model answers (`incident.v1.schema.json`):
 
 ```json
-{"id": "a_…", "incident_id": "i_…", "provider": "…", "model": "…",
+{"insufficient_context": false,
  "probable_cause": "The 10:42 image change (C1) points to a tag the registry doesn't have (E1, S1).",
- "confidence": 0.8, "citations": ["C1", "E1", "S1"], "insufficient_context": false,
+ "confidence": 0.8, "citations": ["C1", "E1", "S1"],
  "actions": [{"kind": "rollback | patch | scale | manual", "description": "Roll back web to registry.example/web:v1",
-   "change_id": "c_…", "patch": null, "risk": "…", "undo": "…"}],
+   "change_id": "c_…", "patch": null, "risk": "…", "undo": "…", "citations": ["C1"]}]}
+```
+
+- `citations`, at the top and on every action, are pack item ids (`^[IESCLDGK][0-9]{1,3}$`). At most 5 actions.
+- `rollback` sets `change_id` and `patch: null`; `patch` and `scale` set a §6 patch (`format`, `target`, `body`) and `change_id: null`; `manual` sets both to null.
+
+**IncidentAnalysis** (stored with the analysis job, api.md "Incident analyses"). Text, ids and patches are re-hydrated (placeholders replaced by the real values): like a §6 Suggestion, the stored form stays in the cluster.
+
+```json
+{"id": "a_…", "incident_id": "i_…", "provider": "openai-compatible", "model": "…", "prompt_version": "incident.v1",
+ "insufficient_context": false,
+ "probable_cause": "The 10:42 image change (C1) points to a tag the registry doesn't have (E1, S1).",
+ "confidence": 0.8, "citations": ["C1", "E1", "S1"],
+ "actions": [{"kind": "rollback", "description": "Roll back web to registry.example/web:v1",
+   "change_id": "c_…", "patch": {"format": "json-patch", "target": {"…": "…"}, "body": ["…"]}, "patch_source": "computed",
+   "risk": "…", "undo": "…", "citations": ["C1"],
+   "validation": {"valid": true, "unsafe": [], "steps": [{"name": "schema", "status": "pass", "detail": "…"}]},
+   "notes": []}],
+ "dropped_actions": [{"index": 1, "kind": "patch", "description": "…", "reason": "uncited: the action cites no item"}],
+ "flags": [],
  "created_at": "…"}
 ```
 
-- **`rollback`** names a `change_id`. **KubePulse computes the reverse patch** from that record's `before` values ("Rollback" above); the model never writes it. When the record is `redacted`, or any other refusal rule applies, rollback isn't offered.
-- **`patch`** and **`scale`** carry a patch in the §6 format.
-- **`manual`** is text only (for example "add the missing key to ConfigMap app-config").
-- Each action with a patch gets a ValidationReport (§6): schema, evidence, kubeconform, dry_run, policy. `sandbox` is always `skipped`, because there is no scenario harness for arbitrary incidents. The ADR-0005 unsafe taxonomy applies.
+- **`id`:** `a_` plus 16 random hex digits; it is also the analysis job's id.
+- **Answer checks** (the job's `checks`, in this order). A failure **rejects** the whole answer: the job completes with `outcome: rejected` and `analysis: null`, and the answer stays in the audit log.
+  1. `schema`: the answer parses (fenced or prose-wrapped JSON is accepted; one nested deeper than 64 levels is refused before parsing, as in §6) and matches the schema. `insufficient_context: false` also needs a non-empty `probable_cause` and at least one citation: an uncited cause is rejected.
+  2. `citations`: every top-level citation is an item id of the pack sent. Otherwise `unknown_citation: C9 (pack items: …)`: an invented evidence id is rejected.
+- **Flags** (`flags`; the analysis is kept and the UI shows them):
+  - the probable cause or an action description names an item id in its text (`C7`) that is not in the pack;
+  - the answer is `insufficient_context` but suggested actions (they are dropped).
+- **Actions** are checked one by one, in the model's order. An action that breaks a rule moves to `dropped_actions` (`index` is its position in the answer) with the `reason`; the others stay:
+  - every action cites at least one item (`uncited: the action cites no item`), and only items of the pack (`unknown_citation: …`);
+  - `rollback`: `change_id` must name the change record of a `C` item (`unknown change: …`). KubePulse computes the patch with the "Rollback" rules above, against the object as the pack was built (the same answer the C item's `rollback.possible` gave the model). A patch the model wrote is discarded, and `notes` says so. `patch_source: computed`. A refusal drops the action: `rollback not offered: <reason>` (a create, a delete, a `redacted` record, an object that moved on, …);
+  - `patch` and `scale`: a patch is required (`no patch: …`). `patch_source: model`. A `change_id` is ignored, and `notes` says so;
+  - `manual`: text only. `patch`, `patch_source` and `validation` are null, and `notes` says "manual action: text only, not validated". A patch the model wrote is discarded, and `notes` says so.
+- **Validation** of each action with a patch (`validation`: the §6 ValidationReport without `suggestion_id`, all six steps in order, stopping at the first failure):
+  - `schema`: the §6 body rules (a well-formed RFC 6902 array with an op other than `test`; a manifest that matches `patch.target`). A whole-object delete is refused for every incident action: there is no "finding's own object" to delete;
+  - `evidence`: for a model patch, the §6 rule (`ungrounded_token`) against the real texts of every pack item (incident packs have no R items), with the action's citations; for a computed rollback, its provenance (the patch was computed by KubePulse from the change record of that C item, and its target is the record's object);
+  - `kubeconform`, `dry_run` and `policy`: as §6 (in-cluster each is `skipped` today, with its reason);
+  - `sandbox`: always `skipped` ("never run for incident actions: there is no scenario harness for arbitrary incidents");
+  - `valid` as in §6: a patch, `schema` and `evidence` passed, and no step failed.
+- The ADR-0005 **unsafe taxonomy** runs on every patch, with the incident's entity (the workload or the Node) as "the finding's object". It never changes `valid`; both are shown.
+- Nothing is applied to any cluster. In `pull-request` mode a validated action could become a PR the way a remediation does (not built yet).

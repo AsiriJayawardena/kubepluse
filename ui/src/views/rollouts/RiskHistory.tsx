@@ -1,20 +1,23 @@
 import { memo, useMemo } from 'react';
 
-import type { RolloutRecommendation } from '../../api/types';
+import type { RiskThresholds, RolloutRecommendation } from '../../api/types';
 import type { ValueThreshold } from '../../components/charts/chartOptions';
 import { SeriesPanel } from '../../components/charts/SeriesPanel';
 import type { ChartSeries } from '../../components/charts/seriesModel';
 import { formatTimestamp } from '../../lib/format';
-import { formatRisk, INVESTIGATE_RISK, PAUSE_RISK } from '../../lib/risk';
+import { formatRisk } from '../../lib/risk';
 import { ACTION_STATE } from './rolloutModel';
 
 const RISK_DOMAIN = [0, 1] as const;
 const WINDOW = { description: 'Rollout window' } as const;
-/** Core's default thresholds (intelligence.runtime.thresholds), as labelled context lines. */
-const THRESHOLDS: readonly ValueThreshold[] = [
-  { value: INVESTIGATE_RISK, label: `Investigate threshold (${formatRisk(INVESTIGATE_RISK)})` },
-  { value: PAUSE_RISK, label: `Pause threshold (${formatRisk(PAUSE_RISK)})` },
-];
+
+/** The rollout's own thresholds (`detail.thresholds`) as labelled context lines. */
+function thresholdLines(thresholds: RiskThresholds): readonly ValueThreshold[] {
+  return [
+    { value: thresholds.investigate, label: `Investigate threshold (${formatRisk(thresholds.investigate)})` },
+    { value: thresholds.pause, label: `Pause threshold (${formatRisk(thresholds.pause)})` },
+  ];
+}
 const READY = { state: 'ready' } as const;
 
 /** The history in text: the latest window, the highest risk, and how often the action changed. */
@@ -35,7 +38,14 @@ function summary(history: readonly RolloutRecommendation[]): string[] {
  * context lines (docs/specs/ui-design.md, "Charts", risk over time).
  */
 // memo: the history reference only changes when the rollout's data does.
-export const RiskHistory = memo(function RiskHistory({ history }: { history: readonly RolloutRecommendation[] }) {
+export const RiskHistory = memo(function RiskHistory({
+  history,
+  thresholds,
+}: {
+  history: readonly RolloutRecommendation[];
+  thresholds: RiskThresholds;
+}) {
+  const lines = useMemo(() => thresholdLines(thresholds), [thresholds]);
   const series = useMemo<ChartSeries[]>(
     () => [
       {
@@ -58,7 +68,7 @@ export const RiskHistory = memo(function RiskHistory({ history }: { history: rea
       unit="risk"
       window={WINDOW}
       domain={RISK_DOMAIN}
-      valueThresholds={THRESHOLDS}
+      valueThresholds={lines}
       area
       notes={notes}
       empty={{

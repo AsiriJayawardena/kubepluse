@@ -51,6 +51,8 @@ export const queryKeys = {
     detail: (id: string) => ['rollouts', 'detail', id] as const,
     /** Every rollout's detections lists; `detection.created` invalidates this prefix. */
     detectionsAll: ['rollouts', 'detections'] as const,
+    /** One rollout's detections lists (every filter combination). */
+    detectionsOf: (id: string) => ['rollouts', 'detections', id] as const,
     detections: (id: string, filters: object) => ['rollouts', 'detections', id, filters] as const,
   },
   incidents: {

@@ -348,6 +348,12 @@ export const ROLLOUT_SCORING = { reference_seconds: 1800, thresholds: { investig
   'reference_seconds' | 'thresholds'
 >;
 
+/** Non-default scoring (a tuned install: stricter pause, a 1 h reference period) for the completed rollout. */
+export const ROLLOUT_SCORING_CUSTOM = { reference_seconds: 3600, thresholds: { investigate: 0.5, pause: 0.9 } } as const satisfies Pick<
+  RolloutDetail,
+  'reference_seconds' | 'thresholds'
+>;
+
 export const rolloutDetailFixture: RolloutDetail = {
   ...watchingRollout,
   ...ROLLOUT_SCORING,
@@ -413,7 +419,7 @@ function rolloutDetail(rollout: Rollout): RolloutDetail {
   if (rollout.id === ROLLOUT_ID) return rolloutDetailFixture;
   return {
     ...rollout,
-    ...ROLLOUT_SCORING,
+    ...(rollout.id === completedRollout.id ? ROLLOUT_SCORING_CUSTOM : ROLLOUT_SCORING),
     context: {
       rollout_id: rollout.id,
       kind: rollout.kind,

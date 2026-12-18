@@ -11,8 +11,8 @@
  * - `incident.*`: incidents (lists, a node's open incidents, the incident) and the overview, plus the timeline
  *   (an incident opening, re-opening or resolving is a timeline item)
  * - `analysis.updated`: incidents and the overview
- * - `detection.created`: detections, rollout detections, the overview, the timeline, the nodes list and that
- *   node (never series)
+ * - `detection.created`: detections, that rollout's detections (only when `rollout_id` is set), the overview,
+ *   the timeline, the nodes list and that node (never series)
  * - `remediation.updated`: remediations and findings
  *
  * Event data is untrusted input; fields are read defensively.
@@ -68,10 +68,12 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
       // Never the series queries: markers come from the detections list, and refetching a series
       // would redraw its chart.
       const node = field(event.data, 'entity_kind') === 'node' ? field(event.data, 'entity') : null;
-      // A detection tied to a rollout belongs in that rollout's list too; the event doesn't say which.
+      // A detection tied to a rollout belongs in that rollout's list only; `rollout_id` is null
+      // outside a rollout, and then no rollout's list changes.
+      const rollout = field(event.data, 'rollout_id');
       return [
         queryKeys.detections.all,
-        queryKeys.rollouts.detectionsAll,
+        ...(rollout ? [queryKeys.rollouts.detectionsOf(rollout)] : []),
         queryKeys.overview,
         queryKeys.timeline.all,
         ...nodeKeys(node),

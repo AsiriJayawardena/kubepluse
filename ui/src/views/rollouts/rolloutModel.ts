@@ -101,9 +101,17 @@ export function recommendationView(rec: RolloutRecommendation | null | undefined
 
 // ------------------------------------------------------------------ phase, versions, durations
 
-export const REASON_TEXT: Readonly<Record<string, string>> = {
+/** Why a rollout was aborted; a `Record` over the generated enum, so a new value fails to compile. */
+export type RolloutReason = NonNullable<Rollout['reason']>;
+
+export const REASON_TEXT: Readonly<Record<RolloutReason, string>> = {
   Superseded: 'A newer rollout took over: core watches one rollout at a time.',
   MonitorDeleted: 'Its RolloutMonitor was deleted.',
+};
+
+const ABORTED_LABEL: Readonly<Record<RolloutReason, string>> = {
+  Superseded: 'Aborted: superseded',
+  MonitorDeleted: 'Aborted: monitor deleted',
 };
 
 export function phaseView(rollout: Pick<Rollout, 'phase' | 'reason'>): { state: StateKind; label: string } {
@@ -115,12 +123,7 @@ export function phaseView(rollout: Pick<Rollout, 'phase' | 'reason'>): { state: 
     case 'Aborted':
       return {
         state: 'unknown',
-        label:
-          rollout.reason === 'Superseded'
-            ? 'Aborted: superseded'
-            : rollout.reason === 'MonitorDeleted'
-              ? 'Aborted: monitor deleted'
-              : 'Aborted',
+        label: rollout.reason ? ABORTED_LABEL[rollout.reason] : 'Aborted',
       };
   }
 }

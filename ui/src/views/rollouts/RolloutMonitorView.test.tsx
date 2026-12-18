@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { problem } from '../../test/api';
 import {
   cohortDetection,
+  completedRollout,
   ROLLOUT_ID,
   rolloutDetailFixture,
   stepDetection,
@@ -154,6 +155,16 @@ describe('Rollout monitor: cohort comparison', () => {
     expect(span / Number(call.searchParams.get('step'))).toBeLessThanOrEqual(241);
   });
 
+  it('sizes the step from the rollout’s own reference period, not a fixed 30 minutes', async () => {
+    const { api } = renderRoute(`/rollouts/${completedRollout.id}`);
+    await within(await section('Cohort comparison')).findByTestId('chart-canvas');
+    const call = api.callsTo('GET', `/api/v1/rollouts/${completedRollout.id}/cohorts`)[0]!;
+    // 72 minutes watched plus the fixture's 3600 s reference period: 132 minutes, not 102.
+    const step = Number(call.searchParams.get('step'));
+    expect(step).toBe(Math.max(15, Math.ceil((132 * 60) / 240)));
+    expect(step).toBeGreaterThan(Math.ceil((102 * 60) / 240));
+  });
+
   it('pre-selects the feature of the strongest reason, and switches feature on request', async () => {
     const rec = rolloutDetailFixture.recommendation!;
     const { user, api } = renderRoute(PATH, {
@@ -202,6 +213,12 @@ describe('Rollout monitor: risk over time', () => {
     expect(within(risk).getByText(/6 windows scored\. Latest risk 0\.86 \(Pause rollout\); highest 0\.86 .* The action changed 2 times\./)).toBeInTheDocument();
     expect(within(risk).getByRole('button', { name: 'View as table' })).toBeInTheDocument();
   });
+
+  it('draws the rollout’s own thresholds, not the defaults', async () => {
+    renderRoute(`/rollouts/${completedRollout.id}`);
+    const canvas = await within(await section('Risk over time')).findByTestId('chart-canvas');
+    expect(canvas).toHaveAttribute('data-value-thresholds', '0.5|0.9');
+  });
 });
 
 describe('Rollout monitor: detections', () => {
@@ -223,12 +240,18 @@ describe('Rollout monitor: detections', () => {
     expect(api.callsTo('GET', `/api/v1/rollouts/${ROLLOUT_ID}/detections`).at(-1)?.searchParams.get('step_id')).toBe('s_2b00000002');
   });
 
-  it('refetches when a detection is created', async () => {
+  it('refetches when a detection is created for this rollout, and not for none', async () => {
     const { api, stream } = renderRoute(PATH);
     await within(await section('Detections')).findByRole('table');
-    const before = api.callsTo('GET', `/api/v1/rollouts/${ROLLOUT_ID}/detections`).length;
-    stream.emit('detection.created', { id: 'd_new', entity_kind: 'node', entity: 'worker-1', risk: 0.9 });
-    await waitFor(() => expect(api.callsTo('GET', `/api/v1/rollouts/${ROLLOUT_ID}/detections`).length).toBeGreaterThan(before), { timeout: 3000 });
+    const count = () => api.callsTo('GET', `/api/v1/rollouts/${ROLLOUT_ID}/detections`).length;
+    const before = count();
+    // Outside a rollout (rollout_id null): no rollout's list is refetched. Wait past the 1 s batch.
+    stream.emit('detection.created', { id: 'd_none', entity_kind: 'node', entity: 'worker-1', risk: 0.9, rollout_id: null });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(count()).toBe(before);
+
+    stream.emit('detection.created', { id: 'd_new', entity_kind: 'node', entity: 'worker-1', risk: 0.9, rollout_id: ROLLOUT_ID });
+    await waitFor(() => expect(count()).toBeGreaterThan(before), { timeout: 3000 });
   });
 });
 

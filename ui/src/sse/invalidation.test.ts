@@ -43,15 +43,27 @@ const RULES: readonly [string, unknown, readonly (readonly unknown[])[]][] = [
   ['analysis.updated', {}, [queryKeys.overview, queryKeys.incidents.all]],
   [
     'detection.created',
-    { id: 'd_1', entity_kind: 'node', entity: 'cp-1', risk: 0.8 },
-    [queryKeys.detections.all, queryKeys.rollouts.detectionsAll, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.list(), queryKeys.nodes.detail('cp-1')],
+    { id: 'd_1', entity_kind: 'node', entity: 'cp-1', risk: 0.8, rollout_id: null },
+    [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.list(), queryKeys.nodes.detail('cp-1')],
+  ],
+  [
+    'detection.created',
+    { id: 'd_3', entity_kind: 'node', entity: 'cp-1', risk: 0.8, rollout_id: 'r_7d1e' },
+    [
+      queryKeys.detections.all,
+      queryKeys.rollouts.detectionsOf('r_7d1e'),
+      queryKeys.overview,
+      queryKeys.timeline.all,
+      queryKeys.nodes.list(),
+      queryKeys.nodes.detail('cp-1'),
+    ],
   ],
   [
     'detection.created',
     { id: 'd_2', entity_kind: 'cluster', entity: 'cluster', risk: 0.7 },
-    [queryKeys.detections.all, queryKeys.rollouts.detectionsAll, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all],
+    [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all],
   ],
-  ['detection.created', {}, [queryKeys.detections.all, queryKeys.rollouts.detectionsAll, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all]],
+  ['detection.created', {}, [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all]],
   ['remediation.updated', {}, [queryKeys.remediations.all, queryKeys.findings.all]],
   ['something.else', {}, []],
 ];
@@ -62,6 +74,20 @@ describe('detection.created and the series queries', () => {
       const keys = invalidationsFor({ type: 'detection.created', id: '1', data });
       expect(keys.some((k) => k[0] === 'series')).toBe(false);
     }
+  });
+});
+
+describe('detection.created and rollout detection lists', () => {
+  it('invalidates only the named rollout, and none when rollout_id is null or missing', () => {
+    const of = (data: unknown) => invalidationsFor({ type: 'detection.created', id: '1', data });
+    const detections = (keys: readonly (readonly unknown[])[]) => keys.filter((k) => k[0] === 'rollouts' && k[1] === 'detections');
+    expect(detections(of({ rollout_id: 'r_a' }))).toEqual([queryKeys.rollouts.detectionsOf('r_a')]);
+    expect(detections(of({ rollout_id: null }))).toEqual([]);
+    expect(detections(of({}))).toEqual([]);
+    // The prefix matches that rollout's filtered lists, not another rollout's.
+    const prefix = queryKeys.rollouts.detectionsOf('r_a');
+    expect(queryKeys.rollouts.detections('r_a', { mode: 'step' }).slice(0, prefix.length)).toEqual([...prefix]);
+    expect(queryKeys.rollouts.detections('r_b', {}).slice(0, prefix.length)).not.toEqual([...prefix]);
   });
 });
 
@@ -105,7 +131,7 @@ describe('createInvalidationBatcher', () => {
 
     vi.advanceTimersByTime(INVALIDATION_DELAY_MS);
 
-    expect(keysOf(spy)).toEqual([queryKeys.detections.all, queryKeys.rollouts.detectionsAll, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all]);
+    expect(keysOf(spy)).toEqual([queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all]);
   });
 
   it('invalidates distinct keys independently and again after the window', () => {
@@ -117,10 +143,9 @@ describe('createInvalidationBatcher', () => {
     batcher.push(event('detection.created', { entity_kind: 'node', entity: 'cp-1' }));
     batcher.push(event('detection.created', { entity_kind: 'node', entity: 'worker-1' }));
     vi.advanceTimersByTime(INVALIDATION_DELAY_MS);
-    // detections, rollout detections, overview, timeline once each, plus the nodes list and each node's detail.
+    // detections, overview, timeline once each, plus the nodes list and each node's detail.
     expect(keysOf(spy)).toEqual([
       queryKeys.detections.all,
-      queryKeys.rollouts.detectionsAll,
       queryKeys.overview,
       queryKeys.timeline.all,
       queryKeys.nodes.list(),
@@ -130,7 +155,7 @@ describe('createInvalidationBatcher', () => {
 
     batcher.push(event('assessment.updated'));
     vi.advanceTimersByTime(INVALIDATION_DELAY_MS);
-    expect(spy).toHaveBeenCalledTimes(9);
+    expect(spy).toHaveBeenCalledTimes(8);
   });
 
   it('is not postponed by a steady stream, never touches series, and cancel drops pending work', () => {

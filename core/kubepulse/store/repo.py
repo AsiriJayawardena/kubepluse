@@ -22,6 +22,11 @@ its triggers (only the differences are written) and its links (replaced when the
 `touch_incidents` refreshes `last_signal_at` alone. Resolved ones are pruned by
 `incidents.retentionDays`. Agent problems are runtime findings with no assessment
 (`sync_runtime_findings`), so an assessment run never resolves them.
+
+Incident analyses (revision 0007, api.md "Incident analyses") are jobs like remediations, started
+under the same start lock and counted with them against `remediation.limits.concurrentJobs`. An
+analysis id joins its incident's `analyses` link in the transaction that creates the job; the
+controller's re-saves never remove analysis links (it does not know about jobs on other replicas).
 """
 
 from __future__ import annotations
@@ -62,6 +67,7 @@ from kubepulse.kb.model import SEVERITIES, severity_rank
 from kubepulse.service.metrics import STORE_SECONDS
 from kubepulse.snapshot.formats import utc_now
 from kubepulse.store.models import (
+    AnalysisRecord,
     Assessment,
     AuditRecord,
     Change,
@@ -409,6 +415,31 @@ def provider_call_document(row: ProviderCall) -> dict[str, Any]:
         "tokens_out": row.tokens_out,
         "cost_usd": row.cost_usd,
         "suggestion_id": row.suggestion_id,
+        "analysis_id": row.analysis_id,
+    }
+
+
+def analysis_document(row: AnalysisRecord) -> dict[str, Any]:
+    """The `AnalysisJob` shape of `GET /api/v1/analyses/{id}` (api.md, "Incident analyses")."""
+    return {
+        "id": row.id,
+        "incident_id": row.incident_id,
+        "state": row.state,
+        "outcome": row.outcome,
+        "trigger": row.trigger,
+        "provider": row.provider,
+        "model": row.model,
+        "prompt_version": row.prompt_version,
+        "pack_sha256": row.prompt_sha256,
+        "requested_by": row.requested_by,
+        "created_at": row.created_at,
+        "started_at": row.started_at,
+        "completed_at": row.completed_at,
+        "error": row.error,
+        "analysis": row.analysis,
+        "checks": row.checks,
+        "pack": row.pack,
+        "provider_calls": row.provider_calls,
     }
 
 
@@ -1360,7 +1391,8 @@ class Store:
 
         Counting and inserting happen in one transaction that holds the start lock: core's write
         lock in this process, plus a transaction-scoped advisory lock on Postgres, so two replicas
-        cannot both see room under a limit and both insert.
+        cannot both see room under a limit and both insert. Active incident analyses count toward
+        `concurrent` too (api.md, "Rate limits and safety").
         """
         now = self._clock()
         swept = self.sweep_remediations(stale_before=stale_before)  # kept even when a limit refuses
@@ -1374,8 +1406,9 @@ class Store:
             same = [r.id for r in active if r.finding_id == finding_id]
             if len(same) >= per_finding:
                 raise LimitError("per_finding", same)
-            if len(active) >= concurrent:
-                raise LimitError("concurrent", [r.id for r in active])
+            analyses = self._active_analysis_ids(session)
+            if len(active) + len(analyses) >= concurrent:
+                raise LimitError("concurrent", [*(r.id for r in active), *analyses])
             row = Remediation(
                 id=remediation_id,
                 finding_id=finding_id,
@@ -1465,11 +1498,13 @@ class Store:
             return [remediation_document(r) for r in rows]
 
     def add_provider_calls(self, records: Sequence[Mapping[str, Any]]) -> None:
-        """Store ProviderCall documents and count them on their remediation (one transaction)."""
+        """Store ProviderCall documents and count them on their remediation or incident analysis
+        (one transaction)."""
         if not records:
             return
         with self._write("provider_calls_add") as session:
             counts: dict[str, int] = {}
+            analysis_counts: dict[str, int] = {}
             for doc in records:
                 session.add(
                     ProviderCall(
@@ -1489,22 +1524,32 @@ class Store:
                         tokens_out=doc.get("tokens_out"),
                         cost_usd=doc.get("cost_usd"),
                         suggestion_id=doc.get("suggestion_id"),
+                        analysis_id=doc.get("analysis_id"),
                     )
                 )
                 if doc.get("suggestion_id"):
                     counts[str(doc["suggestion_id"])] = counts.get(str(doc["suggestion_id"]), 0) + 1
+                if doc.get("analysis_id"):
+                    key = str(doc["analysis_id"])
+                    analysis_counts[key] = analysis_counts.get(key, 0) + 1
             for remediation_id, count in counts.items():
                 row = session.get(Remediation, remediation_id)
                 if row is not None:
                     row.provider_calls = row.provider_calls + count
+            for analysis_id, count in analysis_counts.items():
+                analysis = session.get(AnalysisRecord, analysis_id)
+                if analysis is not None:
+                    analysis.provider_calls = analysis.provider_calls + count
 
     def list_provider_calls(
-        self, *, suggestion_id: str | None = None, limit: int = 100
+        self, *, suggestion_id: str | None = None, analysis_id: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
         with self._read("provider_calls_list") as session:
             query = select(ProviderCall)
             if suggestion_id is not None:
                 query = query.where(ProviderCall.suggestion_id == suggestion_id)
+            if analysis_id is not None:
+                query = query.where(ProviderCall.analysis_id == analysis_id)
             rows = session.scalars(query.order_by(ProviderCall.seq).limit(limit)).all()
             return [provider_call_document(r) for r in rows]
 
@@ -1549,6 +1594,216 @@ class Store:
                 query.order_by(Remediation.completed_at.desc(), Remediation.id).limit(limit)
             ).all()
             return [(remediation_document(row), key) for row, key in rows]
+
+    # ------------------------------------------------------------ incident analyses (api.md)
+
+    @staticmethod
+    def _active_analysis_ids(session: Session) -> list[str]:
+        return list(
+            session.scalars(
+                select(AnalysisRecord.id)
+                .where(AnalysisRecord.state.in_(ACTIVE_STATES))
+                .order_by(AnalysisRecord.created_at.desc(), AnalysisRecord.id.desc())
+            )
+        )
+
+    def start_analysis(
+        self,
+        *,
+        analysis_id: str,
+        incident_id: str,
+        provider: str,
+        model: str,
+        prompt_version: str,
+        prompt_sha256: str,
+        trigger: str,
+        requested_by: str,
+        request_id: str | None,
+        owner: str | None,
+        pack: Mapping[str, Any] | None,
+        per_incident: int,
+        concurrent: int,
+        stale_before: str,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
+        """Queue an incident analysis, or answer the one that already covers the same evidence.
+
+        Returns (the job, the jobs just failed as interrupted, reused). In one transaction under the
+        remediation start lock:
+
+        1. an analysis of this incident with the same `prompt_sha256`, provider and model that is
+           queued, running, or completed with outcome `ok` or `insufficient_context` is returned as
+           it is (`reused`: no new job, no provider call);
+        2. otherwise `per_incident` active analyses of the incident raise LimitError("per_incident"),
+           and `concurrent` active remediation and analysis jobs together LimitError("concurrent");
+        3. otherwise the job is inserted and its id appended to the incident's `analyses` link.
+
+        Analyses still active with `updated_at` before `stale_before` are failed first as
+        `interrupted` (kept even when a limit refuses).
+        """
+        now = self._clock()
+        swept = self.sweep_analyses(stale_before=stale_before)
+        with self._write("analysis_start") as session:
+            lock_remediation_starts(session)
+            earlier = session.scalars(
+                select(AnalysisRecord)
+                .where(
+                    AnalysisRecord.incident_id == incident_id,
+                    AnalysisRecord.prompt_sha256 == prompt_sha256,
+                    AnalysisRecord.provider == provider,
+                    AnalysisRecord.model == model,
+                    or_(
+                        AnalysisRecord.state.in_(ACTIVE_STATES),
+                        and_(
+                            AnalysisRecord.state == "completed",
+                            AnalysisRecord.outcome.in_(("ok", "insufficient_context")),
+                        ),
+                    ),
+                )
+                .order_by(AnalysisRecord.created_at.desc(), AnalysisRecord.id.desc())
+                .limit(1)
+            ).first()
+            if earlier is not None:
+                return analysis_document(earlier), swept, True
+            active = session.execute(
+                select(AnalysisRecord.id, AnalysisRecord.incident_id)
+                .where(AnalysisRecord.state.in_(ACTIVE_STATES))
+                .order_by(AnalysisRecord.created_at.desc(), AnalysisRecord.id.desc())
+            ).all()
+            mine = [str(i) for i, incident in active if incident == incident_id]
+            if len(mine) >= per_incident:
+                raise LimitError("per_incident", mine)
+            remediations = list(
+                session.scalars(
+                    select(Remediation.id)
+                    .where(Remediation.state.in_(ACTIVE_STATES))
+                    .order_by(Remediation.created_at.desc(), Remediation.id.desc())
+                )
+            )
+            if len(active) + len(remediations) >= concurrent:
+                raise LimitError("concurrent", [*(str(i) for i, _ in active), *remediations])
+            row = AnalysisRecord(
+                id=analysis_id,
+                incident_id=incident_id,
+                state="queued",
+                outcome=None,
+                trigger=trigger,
+                provider=provider,
+                model=model,
+                prompt_version=prompt_version,
+                prompt_sha256=prompt_sha256,
+                requested_by=requested_by,
+                request_id=request_id,
+                owner=owner,
+                pack=dict(pack) if pack is not None else None,
+                provider_calls=0,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            last = session.scalar(
+                select(func.max(IncidentLink.position)).where(
+                    IncidentLink.incident_id == incident_id, IncidentLink.kind == "analysis"
+                )
+            )
+            session.add(
+                IncidentLink(
+                    incident_id=incident_id,
+                    kind="analysis",
+                    ref=analysis_id,
+                    position=0 if last is None else int(last) + 1,
+                )
+            )
+            session.flush()
+            return analysis_document(row), swept, False
+
+    def sweep_analyses(self, *, stale_before: str | None) -> list[dict[str, Any]]:
+        """Fail queued or running analyses as `interrupted` and return them (as `sweep_remediations`)."""
+        now = self._clock()
+        with self._write("analysis_sweep") as session:
+            query = select(AnalysisRecord).where(AnalysisRecord.state.in_(ACTIVE_STATES))
+            if stale_before is not None:
+                query = query.where(AnalysisRecord.updated_at < stale_before)
+            swept = []
+            for row in session.scalars(query).all():
+                row.state, row.error = "failed", INTERRUPTED
+                row.completed_at, row.updated_at = now, now
+                swept.append(analysis_document(row))
+            return swept
+
+    def update_analysis(self, analysis_id: str, **values: Any) -> dict[str, Any] | None:
+        """Set columns of an analysis that is still queued or running (unknown columns raise
+        TypeError); `updated_at` follows. None, changing nothing, when it is missing or finished."""
+        allowed = set(AnalysisRecord.__table__.columns.keys()) - {
+            "id",
+            "incident_id",
+            "prompt_sha256",
+            "created_at",
+            "updated_at",
+        }
+        unknown = set(values) - allowed
+        if unknown:
+            raise TypeError(f"unknown analysis fields {sorted(unknown)}")
+        with self._write("analysis_update") as session:
+            row = session.get(AnalysisRecord, analysis_id)
+            if row is None or row.state not in ACTIVE_STATES:
+                return None
+            for key, value in values.items():
+                setattr(row, key, value)
+            row.updated_at = self._clock()
+            session.flush()
+            return analysis_document(row)
+
+    def fail_active_analyses(self, ids: Sequence[str], error: str) -> list[dict[str, Any]]:
+        """Fail the analyses among `ids` that are still queued or running (core stopping)."""
+        if not ids:
+            return []
+        now = self._clock()
+        with self._write("analysis_fail") as session:
+            rows = session.scalars(
+                select(AnalysisRecord).where(
+                    AnalysisRecord.id.in_(list(ids)), AnalysisRecord.state.in_(ACTIVE_STATES)
+                )
+            ).all()
+            for row in rows:
+                row.state, row.error, row.completed_at, row.updated_at = "failed", error, now, now
+            return [analysis_document(r) for r in rows]
+
+    def get_analysis(self, analysis_id: str) -> dict[str, Any] | None:
+        with self._read("analysis_get") as session:
+            row = session.get(AnalysisRecord, analysis_id)
+            return analysis_document(row) if row is not None else None
+
+    def list_analyses(self, incident_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        """An incident's newest analyses first."""
+        with self._read("analysis_list") as session:
+            rows = session.scalars(
+                select(AnalysisRecord)
+                .where(AnalysisRecord.incident_id == incident_id)
+                .order_by(AnalysisRecord.created_at.desc(), AnalysisRecord.id.desc())
+                .limit(limit)
+            ).all()
+            return [analysis_document(r) for r in rows]
+
+    def prune_analyses(self, retention_days: int, *, now: datetime | None = None) -> int:
+        """Delete finished analyses completed before the cutoff, with their incident link; never
+        active ones."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("analyses_prune") as session:
+            ids = list(
+                session.scalars(
+                    select(AnalysisRecord.id).where(
+                        AnalysisRecord.state.not_in(ACTIVE_STATES),
+                        AnalysisRecord.completed_at.is_not(None),
+                        AnalysisRecord.completed_at < cutoff,
+                    )
+                )
+            )
+            for chunk in _chunks(ids):
+                session.execute(
+                    delete(IncidentLink).where(IncidentLink.kind == "analysis", IncidentLink.ref.in_(list(chunk)))
+                )
+                session.execute(delete(AnalysisRecord).where(AnalysisRecord.id.in_(list(chunk))))
+            return len(ids)
 
     # ------------------------------------------------------------ runtime detections
 
@@ -1976,7 +2231,12 @@ class Store:
 
     def save_incidents(self, docs: Sequence[Mapping[str, Any]]) -> None:
         """Upsert §9 documents in one transaction: the row, its triggers (only the differences are
-        written) and its links (replaced when they changed)."""
+        written) and its links (replaced when they changed).
+
+        Analysis links are only ever added here: the stored ones are kept, in order, and a
+        document's analysis ids that are not stored yet follow them. The controller's documents do
+        not know about analysis jobs another replica started (`start_analysis` links those), so a
+        re-save must never drop them; retention removes them with their analysis."""
         if not docs:
             return
         now = self._clock()
@@ -2010,10 +2270,6 @@ class Store:
                 for (kind, ref), ts in triggers.items():
                     if (kind, ref) not in stored:
                         session.add(IncidentTriggerRecord(incident_id=incident_id, kind=kind, ref=ref, ts=ts))
-                wanted: list[tuple[str, str, int]] = []
-                for kind, name in INCIDENT_LINKS:
-                    refs = list(dict.fromkeys(str(r) for r in doc.get(name) or ()))
-                    wanted.extend((kind, ref, position) for position, ref in enumerate(refs))
                 current = sorted(
                     (str(k), str(r), int(p))
                     for k, r, p in session.execute(
@@ -2022,6 +2278,13 @@ class Store:
                         )
                     ).all()
                 )
+                stored_analyses = [r for k, r, _ in sorted(current, key=lambda c: c[2]) if k == "analysis"]
+                wanted: list[tuple[str, str, int]] = []
+                for kind, name in INCIDENT_LINKS:
+                    refs = list(dict.fromkeys(str(r) for r in doc.get(name) or ()))
+                    if kind == "analysis":
+                        refs = list(dict.fromkeys([*stored_analyses, *refs]))
+                    wanted.extend((kind, ref, position) for position, ref in enumerate(refs))
                 if current != sorted(wanted):
                     session.execute(delete(IncidentLink).where(IncidentLink.incident_id == incident_id))
                     session.add_all(

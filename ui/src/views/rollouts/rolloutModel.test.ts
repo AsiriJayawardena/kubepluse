@@ -169,6 +169,8 @@ describe('cohort chart', () => {
     const step = cohortStep(completedRollout, now);
     // 72 minutes long, plus the reference.
     expect(((72 + 30) * 60) / step).toBeLessThanOrEqual(MAX_POINTS);
+    // The detail's reference_seconds replaces the 30-minute fallback: 72 + 60 minutes here.
+    expect(cohortStep({ ...completedRollout, reference_seconds: 3600 }, now)).toBe(Math.max(15, Math.ceil((132 * 60) / MAX_POINTS)));
     // A long-running rollout never asks for more than 7 days.
     expect(cohortStep({ started_at: '2026-10-01T00:00:00Z', ended_at: null }, now)).toBe(Math.ceil((7 * 86_400) / MAX_POINTS));
   });

@@ -1,4 +1,5 @@
-"""Remediation metrics, `kubepulse_core_*` (AGENTS.md rule 24). Labels carry no names or content."""
+"""Remediation and incident-analysis metrics, `kubepulse_core_*` (AGENTS.md rule 24; api.md
+"Incident analyses"). Labels carry no names or content."""
 
 from __future__ import annotations
 
@@ -26,4 +27,28 @@ PROVIDER_SECONDS: Final = Histogram(
     "Latency of LLM provider requests.",
     ["provider"],
     buckets=(0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300),
+)
+ANALYSIS_JOBS: Final = Gauge(
+    "kubepulse_core_analysis_jobs_active",
+    "Incident analysis jobs queued or running on this replica.",
+)
+ANALYSIS_RESULTS: Final = Counter(
+    "kubepulse_core_analysis_jobs_total",
+    "Finished incident analysis jobs: ok, insufficient_context, rejected (the answer failed the schema "
+    "or citation check), failed (no usable answer).",
+    ["result"],
+)
+ANALYSIS_SECONDS: Final = Histogram(
+    "kubepulse_core_analysis_seconds",
+    "Duration of incident analysis jobs, from running to the end (provider calls and checks).",
+    buckets=(0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600),
+)
+ANALYSIS_TOKENS: Final = Counter(
+    "kubepulse_core_analysis_tokens_total",
+    "Tokens of incident analysis provider calls, from the provider's usage: in (prompt), out (answer).",
+    ["direction"],
+)
+ANALYSIS_COST: Final = Counter(
+    "kubepulse_core_analysis_cost_usd_total",
+    "Cost of incident analysis provider calls in US dollars; stays 0 until a price table exists.",
 )

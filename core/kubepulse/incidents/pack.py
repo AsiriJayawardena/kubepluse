@@ -100,9 +100,12 @@ def _truncate(text: str, budget_tokens: int) -> str:
 
 
 def incident_view(incident: Incident, workload: WorkloadState | None) -> dict[str, Any]:
+    """I1. Without `last_signal_at`, which moves at every evaluation: the same evidence must give the
+    same pack (and prompt hash), so a repeated analysis request is answered by the earlier one."""
     view = incident.to_dict()
     view.pop("analyses", None)
     view.pop("triggers", None)
+    view.pop("last_signal_at", None)
     view["affected"]["pod_keys"] = view["affected"]["pod_keys"][:10]
     if workload is not None:
         view["availability"] = {"desired": workload.desired, "available": workload.available}

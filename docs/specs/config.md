@@ -76,7 +76,7 @@ incidents:                        # incident detection and analysis (data-format
   openAfterSeconds: 120           # a rule signal must hold this long before an incident opens
   resolveAfterMinutes: 10
   changeLookbackMinutes: 30
-  explain: on_demand              # off | on_demand | auto (auto: LLM analysis when a high or critical incident opens)
+  explain: on_demand              # off | on_demand | auto. off: analysis requests answer 403; on_demand: only when someone asks; auto: also when a high or critical incident opens (api.md "Incident analyses"). Needs remediation.mode other than none
   retentionDays: 30               # resolved incidents (with their triggers and links) are deleted this long after resolved_at by the daily retention job (integer >= 1); open ones are kept
 
 intelligence:
@@ -145,7 +145,7 @@ remediation:
   redaction:
     enabled: true                 # false is refused unless provider.baseUrl is cluster-local (as for apiKeySecret above): unmasked prompts never leave the cluster. Credentials by position (flag values, credential-named headers; data-formats §6) are removed either way
     mask: [ips, hostnames, tokens]                   # + uuids, emails, namespaces, labels (optional); hostnames also masks e-mail addresses
-  limits: {concurrentJobs: 4, perFinding: 1}       # queued or running jobs: 429 over concurrentJobs, 409 over perFinding (api.md)
+  limits: {concurrentJobs: 4, perFinding: 1}       # queued or running jobs: 429 over concurrentJobs (remediation and incident-analysis jobs together), 409 over perFinding (per finding, and per incident for analyses) (api.md)
 
 dashboard:
   enabled: true
@@ -154,7 +154,7 @@ dashboard:
 
 audit:
   enabled: true
-  retentionDays: 90               # audit actions, provider calls, and finished remediation jobs
+  retentionDays: 90               # audit actions, provider calls, and finished remediation and incident-analysis jobs
 
 security:
   networkPolicies: true           # core: default-deny ingress, egress by port; bundled VictoriaMetrics and kube-state-metrics: ingress from their clients only. The host-network agent is outside NetworkPolicy
@@ -262,7 +262,7 @@ Process options that are not part of the configuration file. The chart sets them
 
 ## Incidents (`incidents`)
 
-**The incident loop** (`service/incidents.py`; data-formats §9, "Core"; api.md "Incidents"): the leader runs it every 15 seconds when `incidents.enabled` is true, whether or not a metrics store or the runtime evaluation is configured (without detections, the pod and node rows still work). Reading its inputs, the evaluation and the store writes run on one dedicated worker thread, never on the event loop. With `enabled: false` the loop does not start, nothing is stored or announced, and the incident reads answer what an earlier run stored. `openAfterSeconds`, `resolveAfterMinutes` and `changeLookbackMinutes` are the §9 timers; `intelligence.runtime.thresholds.investigate` and `windowSeconds` set when a detection counts as a signal and for how long. `explain` is accepted but unused until incident analyses land (api.md, "Phasing").
+**The incident loop** (`service/incidents.py`; data-formats §9, "Core"; api.md "Incidents"): the leader runs it every 15 seconds when `incidents.enabled` is true, whether or not a metrics store or the runtime evaluation is configured (without detections, the pod and node rows still work). Reading its inputs, the evaluation and the store writes run on one dedicated worker thread, never on the event loop. With `enabled: false` the loop does not start, nothing is stored or announced, and the incident reads answer what an earlier run stored. `openAfterSeconds`, `resolveAfterMinutes` and `changeLookbackMinutes` are the §9 timers; `intelligence.runtime.thresholds.investigate` and `windowSeconds` set when a detection counts as a signal and for how long. `explain` gates incident analyses (api.md, "Incident analyses"): `off` refuses every request (403 `analysis-disabled`), `on_demand` (the default) sends nothing to the provider until someone asks, and `auto` also starts one analysis on the leader when an incident opens or re-opens at `high` or `critical`, or rises to one of them, unless it already has one. Analyses use the `remediation.provider`, `grounding.maxContextTokens`, `redaction`, `validation` and `limits` settings; with `remediation.mode: none` they are refused (403 `remediation-disabled`). With `enabled: false`, stored incidents can still be analysed.
 
 ## Rules
 

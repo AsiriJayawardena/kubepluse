@@ -125,7 +125,7 @@ function RolloutBody({ rollout, now }: { rollout: RolloutDetail; now: number }) 
               value: (
                 <span className="kp-cell-stack">
                   <PhaseLabel rollout={rollout} />
-                  {rollout.reason ? <span className="kp-muted">{REASON_TEXT[rollout.reason] ?? rollout.reason}</span> : null}
+                  {rollout.reason ? <span className="kp-muted">{REASON_TEXT[rollout.reason]}</span> : null}
                 </span>
               ),
             },
@@ -172,7 +172,7 @@ function RolloutBody({ rollout, now }: { rollout: RolloutDetail; now: number }) 
       </Section>
 
       <Section id="risk" title="Risk history">
-        <RiskHistory history={rollout.history} />
+        <RiskHistory history={rollout.history} thresholds={rollout.thresholds} />
       </Section>
 
       <Section

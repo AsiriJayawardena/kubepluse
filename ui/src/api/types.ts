@@ -53,6 +53,7 @@ export type Problem = Schemas['Problem'];
 
 export type Rollout = Schemas['Rollout'];
 export type RolloutDetail = Schemas['RolloutDetail'];
+export type RiskThresholds = Schemas['RiskThresholds'];
 export type RolloutList = Schemas['RolloutList'];
 export type RolloutStep = Schemas['RolloutStep'];
 export type RolloutStepKind = RolloutStep['kind'];
