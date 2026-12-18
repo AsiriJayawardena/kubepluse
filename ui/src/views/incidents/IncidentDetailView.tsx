@@ -254,7 +254,8 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
         title="Explain with AI"
         description="An optional explanation by the configured LLM, from this incident's redacted evidence, with every suggested action checked by KubePulse."
       >
-        <ExplainWithAI incident={incident} />
+        {/* Keyed by incident: the followed job and any refusal belong to this incident only. */}
+        <ExplainWithAI key={incident.id} incident={incident} />
       </Section>
 
       <Section id="timeline" title="Timeline" description="Oldest first: when the incident opened, each signal that joined it, and the linked changes.">

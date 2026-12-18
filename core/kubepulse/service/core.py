@@ -25,12 +25,15 @@ The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
   worker thread, incidents stored and published as `incident.opened`, `incident.updated` and
   `incident.resolved`, agent problems stored as findings; with `incidents.explain: auto`, an
   incident that opens (or rises) at high or critical starts one analysis job;
+- the Events store (`service/eventstore.py`, always on): a watch on `events.k8s.io/v1` Events,
+  scrubbed and merged into the store in batches; it feeds incident signals and pack E items;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
 - the daily retention job: remediation and analysis jobs past their deadline (failed as
   interrupted), audit, provider calls and finished remediation and analysis jobs
   (`audit.retentionDays`), changes
   (`core.changes.retentionDays`), detections and finished rollouts
-  (`intelligence.runtime.detectionRetentionDays`), resolved incidents (`incidents.retentionDays`).
+  (`intelligence.runtime.detectionRetentionDays`), resolved incidents (`incidents.retentionDays`),
+  Kubernetes Events (`collection.events.retentionDays`).
 
 Losing the Lease cancels the leader tasks (bounded to 2 s) while reads keep being served. A new term
 waits for the previous term's tasks to finish first, so two journal runs never overlap.
@@ -73,6 +76,7 @@ from kubepulse.service.crds import (
 from kubepulse.service.detections import DetectionLoop
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.events import Broadcaster
+from kubepulse.service.eventstore import EventStore
 from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.service.incidents import IncidentController, analysis_inputs
 from kubepulse.service.informer import PERSISTENT_FAILURES, Informer, InformerFactory
@@ -255,6 +259,14 @@ class CoreService:
             data_dir=options.data_dir,
             rollouts=self.rollouts,
         )
+        # The Events store (service/eventstore.py; data-formats §10): leader only, always on. It
+        # feeds the incident controller's Event signals and the analysis packs' E items.
+        self.events_store = EventStore(
+            settings.collection.events,
+            kube=kube,
+            store=store,
+            informer_kwargs=options.informer_kwargs,
+        )
         # The incident controller (service/incidents.py): leader only, one worker thread. Its events
         # go through `_incident_event`, which also starts automatic analyses (`incidents.explain`).
         self.incidents = IncidentController(
@@ -263,6 +275,7 @@ class CoreService:
             store=store,
             heartbeats=self.heartbeats,
             publish=self._incident_event,
+            events=self.events_store.signal_rows,
         )
         # Advise-only incident analysis jobs (ADR-0009): the same provider objects as remediation.
         self.analyses = AnalysisJobs(
@@ -321,7 +334,7 @@ class CoreService:
     def _analysis_inputs(self, incident_id: str) -> IncidentPackInputs | None:
         """An incident analysis pack's inputs from the store and this replica's cache (blocking)."""
         return analysis_inputs(
-            self.store, self.cache, self.heartbeats, self.kb, incident_id, events=self.incidents.events
+            self.store, self.cache, self.heartbeats, self.kb, incident_id, events=self.events_store.rows_about
         )
 
     # ------------------------------------------------------------ lifecycle
@@ -384,6 +397,7 @@ class CoreService:
         await self._stop_leading()
         self.detections.close()
         self.incidents.close()
+        self.events_store.close()
         tasks, self._tasks = self._tasks, []
         if tasks:
             # The loops end on their own once _stop is set; the elector releases the Lease on its way out.
@@ -433,6 +447,7 @@ class CoreService:
             self._spawn(self.detections.run(), "runtime-detections", leader=True)
         if self.incidents.enabled:
             self._spawn(self.incidents.run(), "incident-controller", leader=True)
+        self._spawn(self.events_store.run(), "events-store", leader=True)
         self._spawn(self._snapshot_loop(), "snapshot-scheduler", leader=True)
         self._spawn(self._retention_loop(), "retention", leader=True)
 
@@ -615,6 +630,12 @@ class CoreService:
                 log.info("incident retention removed %d resolved incidents", removed)
         except Exception:
             log.exception("incident retention failed")
+        try:
+            removed = await asyncio.to_thread(self.events_store.prune)
+            if removed:
+                log.info("event retention removed %d rows", removed)
+        except Exception:
+            log.exception("event retention failed")
         # Provider calls are always recorded (AGENTS.md rule 16), so they are always pruned.
         try:
             calls, jobs = await asyncio.to_thread(self.remediations.prune, self.settings.audit.retention_days)
@@ -655,6 +676,7 @@ class CoreService:
         checks["loops"] = loops
         checks["detectors"] = self.detections.report()
         checks["incidents"] = self.incidents.report()
+        checks["events"] = self.events_store.report()
         # The metrics store is reported but never gates readiness (api.md, decided 2026-12-15): a
         # metrics outage must not take the dashboard, findings and change history out of the Service.
         return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)
@@ -691,6 +713,10 @@ class CoreService:
             failing.extend(f"informer:{i.name}" for i in informers if i.failures >= PERSISTENT_FAILURES)
             if self.elector is not None and self.elector.consecutive_errors >= PERSISTENT_ERRORS:
                 failing.append("leader-election")
+            # The Events store's informer while this replica leads, and its writer (`events`).
+            events_stopped, events_failing = self.events_store.loop_problems()
+            stopped.extend(events_stopped)
+            failing.extend(events_failing)
         if self.discovery_failures >= PERSISTENT_DISCOVERY_FAILURES:
             failing.append("discovery")
         if self.detections.failing:

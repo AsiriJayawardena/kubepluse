@@ -282,7 +282,7 @@ def test_fit_masks_drains_and_passes_run_ids_to_the_metadata(tmp_path: object) -
 
 def test_from_settings_builds_the_default_detectors(tmp_path: object) -> None:
     eng = RuntimeEngine.from_settings(Settings().intelligence.runtime, cluster="kind")
-    assert [d.name for d in eng.detectors] == ["rules", "holt-winters"]
+    assert [d.name for d in eng.detectors] == ["rules", "holt-winters", "isolation-forest"]
     assert [d.name for d in eng.mode_detectors] == ["mean-shift", "did"]
     assert eng.window_seconds == 60
     assert eng.investigate == 0.6
@@ -294,7 +294,8 @@ def test_from_settings_builds_the_default_detectors(tmp_path: object) -> None:
     assert eng.rollout.end_grace_seconds == 600
     assert eng.rollout.weights == {"step": 1.0, "cohort": 1.0, "baseline": 0.75}
     assert eng.history_seconds() == 72 * 3600
-    assert set(eng.costs()) == {"rules", "holt-winters"}  # the mode methods appear once they score
+    assert set(eng.costs()) == {"rules", "holt-winters", "isolation-forest"}  # mode methods: once they score
+    assert eng.fit_steps() == eng.detectors[1].fit_steps()  # type: ignore[attr-defined]  # holt-winters' grid
 
 
 def test_lookback_with_a_rollout_reaches_the_reference_before_its_start() -> None:

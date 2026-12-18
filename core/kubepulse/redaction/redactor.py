@@ -11,7 +11,8 @@ Masks (`remediation.redaction.mask`, docs/specs/config.md):
 
 - `tokens`: PEM blocks, JWTs, well-known credential prefixes (GitHub, GitLab, Slack, OpenAI-style,
   AWS access keys), `Bearer` and `Basic` credentials (a `Basic` value that is a plain word is
-  prose: "basic authentication" stays), `password=`/`token:`-style values, URL user-info, kubeadm
+  prose: "basic authentication" stays), `password=`/`token:`-style values (also at the end of a longer
+  name: `DB_PASSWORD=`, `access_token=`, camelCase `dbPassword=`), URL user-info, kubeadm
   bootstrap tokens, cloud resource ids (AWS ARNs, GCP project ids, Azure subscription ids) and long
   random strings (32+ hex characters, or 32+ characters mixing letters and digits with high entropy).
 - `ips`: IPv4 and IPv6 addresses, CIDRs included (the prefix length stays: `IP_1/24`).
@@ -145,8 +146,12 @@ _PREFIXED = re.compile(
 )
 # `Authorization` schemes that carry the credential itself: `Bearer <token>` and `Basic <base64>`.
 _BEARER = re.compile(r"(?i)\b((?:bearer|basic)[ \t]+)([A-Za-z0-9._~+/-]{8,}=*)")
+# The credential word may end a longer name: `DB_PASSWORD=`, `access_token=`, `GITHUB_TOKEN:` and
+# camelCase `dbPassword=`. So the word starts after a non-alphanumeric character (`_` included, which
+# `\b` would not allow) or at a lower-to-upper camelCase boundary.
 _KEY_VALUE = re.compile(
-    r"(?i)(\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key|client[_-]?secret)"
+    r"(?i)((?:(?<![A-Za-z0-9])|(?-i:(?<=[a-z0-9])(?=[A-Z])))"
+    r"(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key|client[_-]?secret)"
     r"[\"']?[ \t]*[:=][ \t]*[\"']?)((?![{\[])[^\s\"',;&<>{}\[\]]{4,})"
 )
 # The space-separated flag form: `--password hunter2`, `--db-api-key "x"`. Short flags (`-p`) are not

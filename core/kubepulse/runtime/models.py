@@ -77,7 +77,9 @@ PINS: Final[Mapping[str, ModelPin]] = {
             licence="Apache-2.0",
             parameters=8_652_672,
             files=(
-                PinnedFile("config.json", 1120, "278f0086733031635fb1c861cb01c1bad6477420c7fcb19381a2993e335785e0"),
+                PinnedFile(
+                    "config.json", 1120, "278f0086733031635fb1c861cb01c1bad6477420c7fcb19381a2993e335785e0"
+                ),
                 PinnedFile(
                     "model.safetensors",
                     34_622_352,
@@ -93,7 +95,9 @@ PINS: Final[Mapping[str, ModelPin]] = {
             licence="Apache-2.0",
             parameters=47_718_016,
             files=(
-                PinnedFile("config.json", 1121, "9ca0ebbe049ccebacb0546361e8aa728f0cf104cd18d1838d78d296aa317bd21"),
+                PinnedFile(
+                    "config.json", 1121, "9ca0ebbe049ccebacb0546361e8aa728f0cf104cd18d1838d78d296aa317bd21"
+                ),
                 PinnedFile(
                     "model.safetensors",
                     190_888_824,
@@ -109,7 +113,9 @@ PINS: Final[Mapping[str, ModelPin]] = {
             licence="Apache-2.0",
             parameters=151_306_080,
             files=(
-                PinnedFile("config.json", 582, "e381ed28a05898bf2ea3386adb839f9f2742d66d97825db492b6658d4af1f778"),
+                PinnedFile(
+                    "config.json", 582, "e381ed28a05898bf2ea3386adb839f9f2742d66d97825db492b6658d4af1f778"
+                ),
                 PinnedFile(
                     "model.safetensors",
                     605_239_264,

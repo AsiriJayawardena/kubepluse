@@ -1,8 +1,10 @@
 """Detector registry: builds detectors from `intelligence.runtime.detectors` (config.md).
 
-- `rules` and `holt-winters` are built in.
-- `isolation-forest`, `toto` and `chronos` are known but not implemented yet: accepted, logged once
-  per process, and skipped. They never fail start-up, and their params are not checked yet.
+- `rules`, `holt-winters` and `isolation-forest` are built in and always available.
+- `chronos` and `toto` are the optional foundation-model forecasters. Their params are checked like
+  any other; when their libraries (the `foundation` extra; Toto by hand) or their weight files under
+  `modelPath` are missing, they are logged once per process as unavailable and skipped, so they
+  never fail start-up. A model that fails to load later is reported the same way by the detector.
 - Entries with `enabled: false` are skipped silently.
 - Any other name, a duplicate, an unknown or invalid param, or `modelPath`/`device` on a detector
   that takes no model files raises `DetectorConfigError`, so core refuses to start (config.md, Rules).
@@ -18,7 +20,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from kubepulse.runtime.detectors.forecaster import (
+    Family,
+    ForecasterDetector,
+    ForecasterParams,
+    availability,
+    backend_loader,
+)
 from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector, HoltWintersParams
+from kubepulse.runtime.detectors.isolation_forest import IsolationForestDetector, IsolationForestParams
 from kubepulse.runtime.detectors.params import ParamError
 from kubepulse.runtime.detectors.rules import RulesDetector
 from kubepulse.runtime.features import Catalogue
@@ -27,8 +37,8 @@ from kubepulse.service.settings import DetectorConfig
 
 log = logging.getLogger(__name__)
 
-NOT_IMPLEMENTED: Final = frozenset({"isolation-forest", "toto", "chronos"})
-_logged_not_implemented: set[str] = set()
+OPTIONAL: Final = frozenset({"toto", "chronos"})  # may be unavailable: logged once and skipped
+_logged_unavailable: set[str] = set()
 
 
 class DetectorConfigError(ValueError):
@@ -43,7 +53,8 @@ class BuildContext:
     catalogue: Catalogue | None = None
 
 
-Factory = Callable[[DetectorConfig, BuildContext], Detector]
+# A factory returns None when an optional detector cannot run here (after logging why).
+Factory = Callable[[DetectorConfig, BuildContext], Detector | None]
 
 
 def _no_model_files(config: DetectorConfig) -> None:
@@ -73,28 +84,75 @@ def _holt_winters(config: DetectorConfig, context: BuildContext) -> Detector:
     )
 
 
-_FACTORIES: dict[str, Factory] = {"rules": _rules, "holt-winters": _holt_winters}
+def _isolation_forest(config: DetectorConfig, context: BuildContext) -> Detector:
+    _no_model_files(config)
+    try:
+        params = IsolationForestParams.from_mapping(config.params)
+    except ParamError as exc:
+        raise DetectorConfigError(str(exc)) from None
+    return IsolationForestDetector(
+        window_seconds=context.window_seconds,
+        params=params,
+        catalogue=context.catalogue,
+        data_dir=context.data_dir,
+        cluster=context.cluster,
+    )
+
+
+def _forecaster(family: Family) -> Factory:
+    def build(config: DetectorConfig, context: BuildContext) -> Detector | None:
+        try:
+            params = ForecasterParams.from_mapping(family, config.params)
+        except ParamError as exc:
+            raise DetectorConfigError(str(exc)) from None
+        model_path = Path(config.model_path) if config.model_path else None
+        reason = availability(family, model_path)
+        if reason is not None or model_path is None:
+            if config.name not in _logged_unavailable:
+                _logged_unavailable.add(config.name)
+                log.warning("detector %s is unavailable: %s; it is accepted and skipped", config.name, reason)
+            return None
+        return ForecasterDetector(
+            family,
+            window_seconds=context.window_seconds,
+            loader=backend_loader(family, model_path, device=config.device or "cpu", params=params),
+            params=params,
+            catalogue=context.catalogue,
+            data_dir=context.data_dir,
+            cluster=context.cluster,
+        )
+
+    return build
+
+
+_FACTORIES: dict[str, Factory] = {
+    "rules": _rules,
+    "holt-winters": _holt_winters,
+    "isolation-forest": _isolation_forest,
+    "chronos": _forecaster("chronos"),
+    "toto": _forecaster("toto"),
+}
 
 
 def register(name: str, factory: Factory) -> None:
     """Add a detector factory under a name no other detector uses."""
-    if name in _FACTORIES or name in NOT_IMPLEMENTED:
+    if name in _FACTORIES:
         raise ValueError(f"detector {name} is already known")
     _FACTORIES[name] = factory
 
 
 def registered() -> list[str]:
-    """Names that build a detector."""
+    """Names that build a detector (the optional ones only where they are available)."""
     return sorted(_FACTORIES)
 
 
 def known() -> list[str]:
     """Every name the configuration accepts."""
-    return sorted(set(_FACTORIES) | NOT_IMPLEMENTED)
+    return sorted(_FACTORIES)
 
 
 def build_detectors(configs: Iterable[DetectorConfig], context: BuildContext | None = None) -> list[Detector]:
-    """The enabled, implemented detectors, in configuration order."""
+    """The enabled detectors that can run here, in configuration order."""
     context = context or BuildContext()
     seen: set[str] = set()
     built: list[Detector] = []
@@ -102,19 +160,16 @@ def build_detectors(configs: Iterable[DetectorConfig], context: BuildContext | N
         if config.name in seen:
             raise DetectorConfigError(f"detector {config.name} is listed twice")
         seen.add(config.name)
-        if config.name not in _FACTORIES and config.name not in NOT_IMPLEMENTED:
+        if config.name not in _FACTORIES:
             raise DetectorConfigError(
                 f"unknown detector {config.name}; known detectors: {', '.join(known())}"
             )
         if not config.enabled:
             log.debug("detector %s is disabled", config.name)
             continue
-        if config.name in NOT_IMPLEMENTED:
-            if config.name not in _logged_not_implemented:
-                _logged_not_implemented.add(config.name)
-                log.warning("detector %s is not implemented yet; it is accepted and skipped", config.name)
-            continue
-        built.append(_FACTORIES[config.name](config, context))
+        detector = _FACTORIES[config.name](config, context)
+        if detector is not None:
+            built.append(detector)
     return built
 
 
@@ -129,4 +184,6 @@ def params_of(detector: Detector) -> Mapping[str, object]:
             "history_hours": p.history_hours,
             "refit_minutes": p.refit_minutes,
         }
+    if isinstance(detector, IsolationForestDetector | ForecasterDetector):
+        return detector.params.to_dict()
     return {}

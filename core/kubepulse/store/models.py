@@ -7,9 +7,10 @@ Tables built in Phase 2 slice 1: `assessments`, `findings`, `snapshots`, `audit`
 and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remediations` and
 `provider_calls` (revision 0003), Phase 2 slice 3a `detections` (revision 0004) and slice 3b
 `rollouts`, `rollout_steps` and `recommendations` (revision 0005), track I2 `incidents`,
-`incident_triggers` and `incident_links` (revision 0006), and track I4 `analyses` plus
-`provider_calls.analysis_id` (revision 0007). Later tracks add their own tables in new Alembic
-revisions; nothing here assumes they are absent.
+`incident_triggers` and `incident_links` (revision 0006), track I4 `analyses` plus
+`provider_calls.analysis_id` (revision 0007), and track E1 `events`, the Kubernetes Events store
+(revision 0008). Later tracks add their own tables in new Alembic revisions; nothing here assumes
+they are absent.
 """
 
 from __future__ import annotations
@@ -455,3 +456,39 @@ class IncidentLink(Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
 
     __table_args__ = (Index("ix_incident_links_ref", "kind", "ref"),)
+
+
+class KubeEventRecord(Base):
+    """A stored Kubernetes Event episode (data-formats §10; revision 0008). `ts` is the latest
+    occurrence. The queries live in `store/events.py`.
+
+    `api_group`, `kind`, `namespace` and `name` are split from the `regarding` key for the API's
+    filters. `uids` maps each Event object counted in the row to `[count, last occurrence]` (at most
+    128), so a relist never counts an object twice; it never leaves the store.
+    """
+
+    __tablename__ = "events"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ts: Mapped[str] = mapped_column(TS)
+    first_seen: Mapped[str] = mapped_column(TS)
+    regarding: Mapped[str] = mapped_column(String(1024))
+    api_group: Mapped[str] = mapped_column(String(253), default="")
+    kind: Mapped[str] = mapped_column(String(253), default="")
+    namespace: Mapped[str] = mapped_column(String(253), default="")
+    name: Mapped[str] = mapped_column(String(253), default="")
+    reason: Mapped[str] = mapped_column(String(128))
+    type: Mapped[str] = mapped_column(String(16))
+    reporting_controller: Mapped[str] = mapped_column(String(256), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    uids: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_events_ts", "ts", "id"),
+        Index("ix_events_first_seen", "first_seen", "id"),
+        Index("ix_events_object", "regarding", "ts"),
+        Index("ix_events_reason", "reason", "ts"),
+    )

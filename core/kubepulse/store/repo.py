@@ -23,6 +23,11 @@ its triggers (only the differences are written) and its links (replaced when the
 `incidents.retentionDays`. Agent problems are runtime findings with no assessment
 (`sync_runtime_findings`), so an assessment run never resolves them.
 
+Kubernetes Events (revision 0008, data-formats §10) are merged by the leader's Events store in
+batches: one row per episode of (regarding, reason, reporting controller), counted idempotently per
+Event object, so a relist or a new leader never counts twice (`store/events.py` holds the
+statements). They are pruned by `collection.events.retentionDays`, 10,000 rows per transaction.
+
 Incident analyses (revision 0007, api.md "Incident analyses") are jobs like remediations, started
 under the same start lock and counted with them against `remediation.limits.concurrentJobs`. An
 analysis id joins its incident's `analyses` link in the transaction that creates the job; the
@@ -66,6 +71,8 @@ from sqlalchemy.sql.functions import FunctionElement
 from kubepulse.kb.model import SEVERITIES, severity_rank
 from kubepulse.service.metrics import STORE_SECONDS
 from kubepulse.snapshot.formats import utc_now
+from kubepulse.store import events as event_ops
+from kubepulse.store.events import EventFilter, EventObservation, MergeStats
 from kubepulse.store.models import (
     AnalysisRecord,
     Assessment,
@@ -76,6 +83,7 @@ from kubepulse.store.models import (
     IncidentLink,
     IncidentRecord,
     IncidentTriggerRecord,
+    KubeEventRecord,
     ProviderCall,
     RecommendationRecord,
     Remediation,
@@ -2427,3 +2435,77 @@ class Store:
                 session.execute(delete(IncidentLink).where(IncidentLink.incident_id.in_(list(chunk))))
                 session.execute(delete(IncidentRecord).where(IncidentRecord.id.in_(list(chunk))))
             return len(ids)
+
+    # ------------------------------------------------------------ Kubernetes Events (revision 0008)
+
+    def merge_events(self, observations: Sequence[EventObservation]) -> MergeStats:
+        """Merge Event versions into their episode rows (data-formats §10) in one transaction."""
+        if not observations:
+            return MergeStats()
+        with self._write("events_merge") as session:
+            return event_ops.merge_events(session, observations, now=self._clock())
+
+    def get_event(self, event_id: str) -> dict[str, Any] | None:
+        with self._read("event_get") as session:
+            row = session.get(KubeEventRecord, event_id)
+            return event_ops.event_document(row) if row is not None else None
+
+    def list_events(self, flt: EventFilter, *, limit: int, cursor: str | None = None) -> Page:
+        """Latest occurrence first, by (ts desc, id asc)."""
+        after = decode_cursor(cursor, 2) if cursor else None
+        with self._read("event_list") as session:
+            rows = session.scalars(event_ops.list_statement(flt, after=after, limit=limit + 1)).all()
+            items = [event_ops.event_document(r) for r in rows[:limit]]
+            next_cursor = (
+                encode_cursor([rows[limit - 1].ts, rows[limit - 1].id]) if len(rows) > limit else None
+            )
+            return Page(items, next_cursor)
+
+    def event_rows_since(
+        self, since: str, *, reasons: Sequence[str], kinds: Sequence[tuple[str, str]], limit: int
+    ) -> list[dict[str, Any]]:
+        """Rows whose latest occurrence is at or after `since` (the incident controller's input)."""
+        with self._read("event_rows_since") as session:
+            statement = event_ops.rows_since_statement(since, reasons=reasons, kinds=kinds, limit=limit)
+            return [event_ops.event_document(r) for r in session.scalars(statement)]
+
+    def event_rows_about(self, keys: Sequence[str], *, since: str, limit: int) -> list[dict[str, Any]]:
+        """Rows about these objects active at or after `since` (an analysis pack's E items)."""
+        if not keys:
+            return []
+        with self._read("event_rows_about") as session:
+            statement = event_ops.rows_about_statement(keys, since=since, limit=limit)
+            return [event_ops.event_document(r) for r in session.scalars(statement)]
+
+    def timeline_events(
+        self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int
+    ) -> list[dict[str, Any]]:
+        """Warning rows by `first_seen` in the window, in timeline order, after the cursor."""
+        condition = (
+            keyset_after(KubeEventRecord.first_seen, KubeEventRecord.id, "event", after)
+            if after is not None
+            else None
+        )
+        with self._read("timeline_events") as session:
+            statement = event_ops.timeline_statement(
+                from_ts=from_ts, to_ts=to_ts, after=condition, limit=limit
+            )
+            return [event_ops.event_document(r) for r in session.scalars(statement)]
+
+    def prune_events(
+        self, retention_days: int, *, now: datetime | None = None, chunk: int = event_ops.PRUNE_CHUNK
+    ) -> int:
+        """Delete rows whose latest occurrence is older than the retention, `chunk` per transaction,
+        so the write lock is never held for long."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime(event_ops.TS_FORMAT)
+        removed = 0
+        while True:
+            with self._write("events_prune") as session:
+                count = event_ops.prune_chunk(session, cutoff, chunk=chunk)
+            removed += count
+            if count < chunk:
+                return removed
+
+    def count_events(self) -> int:
+        with self._read("events_count") as session:
+            return event_ops.count_rows(session)

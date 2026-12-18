@@ -362,6 +362,32 @@ def test_golden_space_separated_flags_in_text(text: str, expected: str) -> None:
     assert Redactor().text(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The credential word at the end of a longer name: `_` is a word character, so a plain `\b`
+        # before the word missed these (found by the Events store work, 2026-12-19).
+        ("DB_PASSWORD=hunter2xyz", "DB_PASSWORD=TOKEN_1"),
+        ("MYSQL_ROOT_PASSWORD: s3cr3tpw", "MYSQL_ROOT_PASSWORD: TOKEN_1"),
+        ("GITHUB_TOKEN=plainvalue1", "GITHUB_TOKEN=TOKEN_1"),
+        ("AWS_SECRET_ACCESS_KEY=abcdEFGH1234", "AWS_SECRET_ACCESS_KEY=TOKEN_1"),
+        ("GET /cb?access_token=Zx9qPq1 failed", "GET /cb?access_token=TOKEN_1 failed"),
+        # camelCase names.
+        ("dbPassword=camelvalue1", "dbPassword=TOKEN_1"),
+        ('{"apiToken": "jsonval99"}', '{"apiToken": "TOKEN_1"}'),
+        # Look-alikes stay: the word must be followed by the separator, and a lowercase run with no
+        # boundary (`nopassword`) is not split.
+        ("tokenizer=bert", "tokenizer=bert"),
+        ("passwordless=true", "passwordless=true"),
+        ("pwdHistory=5x", "pwdHistory=5x"),
+        ("token bucket refilled", "token bucket refilled"),
+        ("nopassword=yesplease", "nopassword=yesplease"),
+    ],
+)
+def test_golden_compound_and_camel_case_credential_names(text: str, expected: str) -> None:
+    assert Redactor().text(text) == expected
+
+
 def test_shell_credentials_never_reach_a_rendered_prompt_or_the_pack() -> None:
     pack, _, messages = build(
         s1_finding(), s1_entry(), s1_snapshot([shell_workload()]), grounded=True, config=EngineConfig()

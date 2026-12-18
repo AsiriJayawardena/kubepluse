@@ -3,8 +3,9 @@
 Every 15 seconds while `incidents.enabled`, the leader:
 
 1. reads its inputs: pods, nodes and workloads from the cluster cache, agent states from the
-   heartbeat tracker, recent detections, change records, open findings and the watched rollout
-   from the store (Kubernetes Events once the Events store lands; api.md "Incidents");
+   heartbeat tracker, recent detections, change records, open findings, the watched rollout and
+   the recent Kubernetes Events of the §9 Event reasons from the store (the Events store,
+   data-formats §10; api.md "Incidents");
 2. runs `IncidentEngine.evaluate` (pure, CPU only);
 3. stores every update and upserts every open incident (only `last_signal_at` changed: a cheap
    update), then announces the stored updates as SSE `incident.opened` (also for a re-open),
@@ -397,11 +398,15 @@ def analysis_inputs(
     kb: KnowledgeBase,
     incident_id: str,
     *,
-    events: Callable[[str], Sequence[Mapping[str, Any]]] | None = None,
+    events: Callable[[Sequence[str], str], Sequence[Mapping[str, Any]]] | None = None,
     clock: Callable[[], float] = time.time,
 ) -> IncidentPackInputs | None:
     """What one incident's analysis pack needs (data-formats §9, "Incident evidence pack"), or None
-    when the store no longer holds the incident. Blocking: store and cache reads only."""
+    when the store no longer holds the incident. Blocking: store and cache reads only.
+
+    `events(keys, since)` gives the stored Events (data-formats §10) about these objects active since
+    then, newest first: the objects the pack's E items may name (the entity, its affected pods and,
+    for node and cluster incidents, its nodes), from an hour before the incident opened."""
     doc = store.get_incident(incident_id)
     if doc is None:
         return None
@@ -457,7 +462,10 @@ def analysis_inputs(
     event_records = []
     if events is not None:
         opened = parse_time(incident.opened_at) or datetime.fromtimestamp(epoch, UTC)
-        rows = events(format_time(opened - ANALYSIS_EVENT_LOOKBACK))
+        keys = {incident.entity_key, *incident.affected.pod_keys}
+        if incident.entity_kind != "workload":
+            keys |= {node_key(n) for n in incident.affected.nodes}
+        rows = events(sorted(keys), format_time(opened - ANALYSIS_EVENT_LOOKBACK))
         event_records = [e for e in (event_from_object(row) for row in rows) if e is not None]
     return IncidentPackInputs(
         incident=incident,
@@ -542,7 +550,8 @@ class IncidentController:
         self.publish = publish
         self.clock = clock
         self.interval = interval
-        # Events-store rows since a time (data-formats §9 "Signals"); None until that store lands.
+        # Events-store rows of the §9 Event reasons active since a time (data-formats §9 "Signals",
+        # §10); core passes `EventStore.signal_rows`. None: no Event signals.
         self.events = events
         self._executor: ThreadPoolExecutor | None = None
         self._term = _Term(IncidentEngine(self.config))

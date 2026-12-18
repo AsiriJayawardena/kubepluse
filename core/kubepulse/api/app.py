@@ -8,8 +8,8 @@ Endpoints of later phases (pull requests, settings PUT, workloads) are not regis
 they are absent from the OpenAPI document. The change journal (`/changes`), the timeline
 (`/timeline`, with the types that have a store), remediation jobs (`/findings/{id}/remediations`,
 `/remediations/{id}`), the audit log (`/audit`), rollouts (`/rollouts`), incidents (`/incidents`,
-`/incidents/{id}`) and incident analyses (`/incidents/{id}/analysis`, `/analyses/{id}`) are
-registered.
+`/incidents/{id}`), incident analyses (`/incidents/{id}/analysis`, `/analyses/{id}`) and stored
+Kubernetes Events (`/events`, `/events/{id}`) are registered.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from kubepulse.api.routes import (
     audit,
     changes,
     detections,
+    events,
     findings,
     health,
     incidents,
@@ -101,6 +102,7 @@ def create_app(
         nodes,
         series,
         changes,
+        events,
         detections,
         rollouts,
         incidents,

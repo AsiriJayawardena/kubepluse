@@ -2,7 +2,8 @@
 
 Nothing here opens a session, takes core's write lock or encodes cursors: `Store` (store/repo.py)
 wraps each function in its write lock or a read session, as it does for every other table. This
-module never imports store/repo.py, so repo.py can import it.
+module never imports store/repo.py, so repo.py can import it. The model is `models.KubeEventRecord`
+(revision 0008).
 
 **Rows.** One row per episode of (`regarding`, `reason`, `reporting_controller`): occurrences at most
 `EPISODE_GAP` apart. `uids` maps each Event object counted in the row to `[count, last occurrence]`,
@@ -23,23 +24,12 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, ClassVar, Final
+from typing import Any, Final
 
-from sqlalchemy import (
-    JSON,
-    ColumnElement,
-    Index,
-    Integer,
-    Select,
-    String,
-    Text,
-    and_,
-    delete,
-    func,
-    or_,
-    select,
-)
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select
+from sqlalchemy.orm import Session
+
+from kubepulse.store.models import KubeEventRecord
 
 TS_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
 EPISODE_GAP: Final = timedelta(hours=1)  # the default Event TTL (`--event-ttl`)
@@ -48,57 +38,14 @@ NOTE_LIMIT: Final = 1024
 PRUNE_CHUNK: Final = 10_000
 TYPES: Final = ("Normal", "Warning")
 
-# Column widths (Postgres enforces them; service/eventstore.py cuts values to fit).
+# Column widths of `models.KubeEventRecord` (Postgres enforces them; service/eventstore.py cuts
+# values to fit).
 REGARDING_WIDTH: Final = 1024
 NAME_WIDTH: Final = 253
 REASON_WIDTH: Final = 128
 TYPE_WIDTH: Final = 16
 CONTROLLER_WIDTH: Final = 256
 UID_WIDTH: Final = 128
-
-
-# ---------------------------------------------------------------- the model
-#
-# DRAFT (Phase A): the model sits on its own declarative base so it stays out of `Base.metadata`
-# until its Alembic revision lands. Phase B moves `KubeEventRecord` to store/models.py on `Base`
-# and imports it here.
-
-
-class _DraftBase(DeclarativeBase):
-    type_annotation_map: ClassVar[dict[Any, Any]] = {dict[str, Any]: JSON, list[Any]: JSON}
-
-
-TS = String(32)
-
-
-class KubeEventRecord(_DraftBase):
-    """A stored Kubernetes Event episode (data-formats §10). `ts` is the latest occurrence."""
-
-    __tablename__ = "events"
-
-    id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    ts: Mapped[str] = mapped_column(TS)
-    first_seen: Mapped[str] = mapped_column(TS)
-    regarding: Mapped[str] = mapped_column(String(REGARDING_WIDTH))
-    api_group: Mapped[str] = mapped_column(String(NAME_WIDTH), default="")
-    kind: Mapped[str] = mapped_column(String(NAME_WIDTH), default="")
-    namespace: Mapped[str] = mapped_column(String(NAME_WIDTH), default="")
-    name: Mapped[str] = mapped_column(String(NAME_WIDTH), default="")
-    reason: Mapped[str] = mapped_column(String(REASON_WIDTH))
-    type: Mapped[str] = mapped_column(String(TYPE_WIDTH))
-    reporting_controller: Mapped[str] = mapped_column(String(CONTROLLER_WIDTH), default="")
-    note: Mapped[str] = mapped_column(Text, default="")
-    count: Mapped[int] = mapped_column(Integer, default=1)
-    uids: Mapped[dict[str, Any]] = mapped_column(default=dict)
-    created_at: Mapped[str] = mapped_column(TS)
-    updated_at: Mapped[str] = mapped_column(TS)
-
-    __table_args__ = (
-        Index("ix_events_ts", "ts", "id"),
-        Index("ix_events_first_seen", "first_seen", "id"),
-        Index("ix_events_object", "regarding", "ts"),
-        Index("ix_events_reason", "reason", "ts"),
-    )
 
 
 # ---------------------------------------------------------------- inputs and outputs

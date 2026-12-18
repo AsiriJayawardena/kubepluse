@@ -160,6 +160,8 @@ files = ["kubepulse"]
 
 # statsmodels ships no type information; the holt-winters detector wraps its one call site.
 # scikit-learn neither; the isolation-forest detector wraps IsolationForest the same way.
+# torch, chronos and toto are optional (the foundation extra; Toto by hand) and imported lazily by
+# the forecaster backends, so the default environment type-checks without them.
 [[tool.mypy.overrides]]
-module = ["statsmodels", "statsmodels.*", "sklearn", "sklearn.*"]
+module = ["statsmodels", "statsmodels.*", "sklearn", "sklearn.*", "torch", "torch.*", "chronos", "chronos.*", "toto", "toto.*"]
 ignore_missing_imports = true

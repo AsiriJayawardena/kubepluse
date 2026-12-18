@@ -9,8 +9,9 @@ Sources by type: `change` (the change journal, data-formats §8), `finding` (a f
 finishing at `completed_at`) and `detection` (one item per detection episode start: consecutive
 windows for the same detector, entity and top feature, a new episode after a gap of more than 2
 windows) and, from Phase 2 slice 3b, `step` (one item per rollout step start, with its rollout id),
-and from track I2 `incident` (an incident opening, re-opening and resolving, with its severity).
-`event` is accepted and returns nothing until the Events store lands.
+and from track I2 `incident` (an incident opening, re-opening and resolving, with its severity),
+and from track E1 `event` (one item per stored Warning Event row at its `first_seen`, data-formats
+§10; Normal Events stay in `GET /events`).
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ from typing import Any, Final
 from kubepulse.store.repo import Page, Store, encode_cursor, object_key_of
 
 TYPES: Final = ("event", "change", "finding", "detection", "step", "remediation", "incident")
-LIVE_TYPES: Final = frozenset({"change", "finding", "remediation", "detection", "step", "incident"})
+LIVE_TYPES: Final = frozenset({"event", "change", "finding", "remediation", "detection", "step", "incident"})
+EVENT_NOTE_TITLE: Final = 120  # characters of an Event's note in its timeline title
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,25 @@ def incident_item(ts: str, event: str, doc: Mapping[str, Any]) -> dict[str, Any]
     }
 
 
+def event_item(doc: Mapping[str, Any]) -> dict[str, Any]:
+    """A stored Warning Event row at its first occurrence (`store.timeline_events`; api.md "Events")."""
+    title = f"{doc['reason']} on {object_label(str(doc['regarding']))}"
+    note = " ".join(str(doc.get("note") or "").split())
+    if note:
+        title += f": {note if len(note) <= EVENT_NOTE_TITLE else note[: EVENT_NOTE_TITLE - 1] + '…'}"
+    if int(doc.get("count") or 1) > 1:
+        title += f" ({doc['count']} times)"
+    return {
+        "ts": doc["first_seen"],
+        "type": "event",
+        "title": title,
+        "ref": doc["id"],
+        "object": doc["regarding"],
+        "actor": None,
+        "severity": None,
+    }
+
+
 def _order(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ordered = sorted(items, key=lambda i: (i["type"], i["ref"]))
     return sorted(ordered, key=lambda i: i["ts"], reverse=True)
@@ -166,6 +187,11 @@ def timeline(store: Store, query: TimelineQuery) -> Page:
     """One page of the merged timeline (blocking: call it off the event loop)."""
     fetch = query.limit + 1
     items: list[dict[str, Any]] = []
+    if "event" in query.types:
+        events = store.timeline_events(
+            from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch
+        )
+        items.extend(event_item(d) for d in events)
     if "change" in query.types:
         docs = store.timeline_changes(
             from_ts=query.from_ts, to_ts=query.to_ts, actors=query.actors, after=query.after, limit=fetch

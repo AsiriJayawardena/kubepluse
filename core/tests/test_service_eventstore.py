@@ -29,7 +29,7 @@ from typing import Any
 
 import pytest
 
-from eventfixtures import DraftEventRepo, backend, core_v1_event, k8s_event
+from eventfixtures import backend, core_v1_event, k8s_event
 from incidentcore import Replica, sample
 from incidentfixtures import BACKOFF_PULL, NOT_FOUND, TAINT_MESSAGE, at, deployment, node, pod, ts
 from kubepulse.incidents.rules import event_signal
@@ -45,7 +45,7 @@ from kubepulse.service.eventstore import (
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.settings import EventsConfig
 from kubepulse.store.events import EventFilter, EventObservation, MergeStats
-from kubepulse.store.repo import IncidentFilter
+from kubepulse.store.repo import IncidentFilter, Store
 
 from kubefake import FakeKubeClient
 
@@ -137,15 +137,15 @@ async def until(predicate: Callable[[], bool], timeout: float = 10.0) -> None:
         await asyncio.sleep(0.02)
 
 
-def stored(repo: DraftEventRepo, **kw: Any) -> list[dict[str, Any]]:
+def stored(repo: Store, **kw: Any) -> list[dict[str, Any]]:
     return repo.list_events(EventFilter(**kw), limit=500).items
 
 
-def count_of(repo: DraftEventRepo, key: str) -> int:
+def count_of(repo: Store, key: str) -> int:
     return sum(r["count"] for r in stored(repo, object_key=key))
 
 
-def make(tmp_path: Path, fake: FakeKubeClient, **kw: Any) -> tuple[EventStore, DraftEventRepo]:
+def make(tmp_path: Path, fake: FakeKubeClient, **kw: Any) -> tuple[EventStore, Store]:
     repo = backend(tmp_path)
     events = EventStore(
         EventsConfig(),
@@ -458,7 +458,7 @@ def test_a_forbidden_list_is_reported_and_retried(tmp_path: Path) -> None:
 class FlakyBackend:
     """A store backend whose first `failures` merges fail (a locked or unreachable store)."""
 
-    def __init__(self, repo: DraftEventRepo, failures: int) -> None:
+    def __init__(self, repo: Store, failures: int) -> None:
         self.repo = repo
         self.failures = failures
 
@@ -529,7 +529,7 @@ def test_canary_secrets_never_reach_the_store_files_or_the_logs(
 # ---------------------------------------------------------------- readers
 
 
-def seed(repo: DraftEventRepo) -> None:
+def seed(repo: Store) -> None:
     rows = [
         k8s_event("Unhealthy", LIVENESS, name="web-1", first=ts(0), last=ts(100), count=9, uid="a"),
         k8s_event("FailedScheduling", TAINT_MESSAGE, name="web-2", first=ts(10), last=ts(90), uid="b"),
@@ -598,10 +598,12 @@ POD_NAME = "s14-web-6c8d9f7b5-aaaaa"
 @pytest.mark.parametrize("with_events", [True, False])
 def test_an_unhealthy_event_alone_opens_a_probe_failure_incident(tmp_path: Path, with_events: bool) -> None:
     replica = Replica(tmp_path / "core")
-    repo = backend(tmp_path / "events")
-    events = EventStore(EventsConfig(), kube=replica.core.kube, store=repo)
-    if with_events:
-        replica.controller.events = events.signal_rows
+    events = replica.core.events_store  # core wires its readers into the controller and the packs
+    assert replica.controller.events == events.signal_rows
+    if not with_events:
+        replica.controller.events = None  # the controller as it was before the Events store
+    ingest = events.ingest
+    ingest.open()
     try:
         # Every container stays ready: pod status gives no signal at all. A liveness probe fails
         # intermittently and the kubelet folds each failure into one Event object.
@@ -618,9 +620,8 @@ def test_an_unhealthy_event_alone_opens_a_probe_failure_incident(tmp_path: Path,
                     count=1 + (t - 15) // 10,
                     uid="ev-liveness",
                 )
-                parsed = observe(raw)
-                assert parsed is not None
-                repo.merge_events([parsed])
+                assert ingest.offer(raw, via="watch")
+                replica.store.merge_events(ingest.take(100))  # the leader's writer, synchronously
             assert replica.round(t) == "ok"
         items = replica.store.list_incidents(IncidentFilter(), limit=10).items
         if not with_events:
@@ -633,12 +634,20 @@ def test_an_unhealthy_event_alone_opens_a_probe_failure_incident(tmp_path: Path,
         assert item["opened_at"] == ts(135)  # first occurrence at 15, held for openAfterSeconds
         assert item["severity"] == "low"  # every replica available
         assert LIVENESS in item["likely_cause"]
-        (row,) = stored(repo, object_key=f"/Pod/s14/{POD_NAME}")
+        (row,) = stored(replica.store, object_key=f"/Pod/s14/{POD_NAME}")
+        assert row["count"] == 29
         doc = replica.store.get_incident(item["id"])
         assert doc is not None
         event_triggers = [t for t in doc["triggers"] if t["kind"] == "event"]
         assert [t["ref"] for t in event_triggers] == [row["id"]]
         assert event_triggers[0]["ts"] == ts(15)
+
+        # An analysis pack's inputs carry the Event (E items), read through the Events store.
+        inputs = replica.core._analysis_inputs(item["id"])
+        assert inputs is not None
+        assert [(e.reason, e.regarding, e.count, e.ref) for e in inputs.events] == [
+            ("Unhealthy", f"/Pod/s14/{POD_NAME}", 29, row["id"])
+        ]
     finally:
+        ingest.close()
         replica.close()
-        repo.close()

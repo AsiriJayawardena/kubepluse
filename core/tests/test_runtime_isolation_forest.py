@@ -240,8 +240,10 @@ def test_cost_and_metadata_are_reported(tmp_path: Path) -> None:
         detector.score(between(full, ts(i) - 10 * STEP, ts(i)), None, "baseline")
     cost = detector.cost()
     assert (cost.fits, cost.windows) == (1, 3)
-    assert cost.latency_ms > 0 and cost.fit_latency_ms > 0
-    assert cost.cpu_seconds >= 0 and cost.fit_cpu_seconds >= 0
+    assert cost.latency_ms > 0
+    assert cost.fit_latency_ms > 0
+    assert cost.cpu_seconds >= 0
+    assert cost.fit_cpu_seconds >= 0
     assert cost.peak_rss_mb is None or cost.peak_rss_mb > 0
     document = json.loads((tmp_path / "models" / "isolation-forest" / "kind" / "metadata.json").read_text())
     assert document["format"] == "kubepulse-isolation-forest-metadata/v1"
@@ -376,7 +378,8 @@ def test_schedule_and_fit_steps() -> None:
     detector = IsolationForestDetector(window_seconds=60)
     assert (detector.refit_seconds, detector.history_seconds) == (3600, 72 * 3600)
     assert detector.fit_features == CATALOGUE.baseline_features
-    assert detector.fit_steps()[0] == 60 and detector.fit_steps()[-1] == 900
+    assert detector.fit_steps()[0] == 60
+    assert detector.fit_steps()[-1] == 900
     assert all(s % 60 == 0 for s in detector.fit_steps())
     with pytest.raises(ValueError, match="multiple of the window"):
         detector.fit(frame_of(busy_cluster(10)), seed=0, step=90)

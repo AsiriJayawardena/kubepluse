@@ -1,130 +1,26 @@
 """Events-store test helpers: recorded-style Event objects and the store backend.
 
-`DraftEventRepo` is the Events-store part of `store.repo.Store` while the `events` table has no
-Alembic revision yet (Phase A of the Events store): the same method names and signatures, the same
-write lock and session pattern, over a SQLite file whose `events` table comes from the draft model's
-own metadata. Phase B moves these methods into `Store` and `backend()` returns a migrated `Store`.
+`backend()` is a migrated SQLite `Store` (revision 0008 adds the `events` table, data-formats §10).
 """
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy.orm import Session, sessionmaker
-
 from incidentfixtures import ts
-from kubepulse.store import events as event_ops
-from kubepulse.store.db import sqlite_engine
-from kubepulse.store.events import EventFilter, EventObservation, KubeEventRecord, MergeStats
-from kubepulse.store.repo import Page, decode_cursor, encode_cursor, keyset_after
+from kubepulse.store.db import sqlite_engine, upgrade
+from kubepulse.store.repo import Store
 
 
-class DraftEventRepo:
-    """The Store's Events-store methods (blocking; core calls them off the event loop)."""
-
-    def __init__(self, path: Path, *, clock: Callable[[], str] = lambda: ts(0)) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.path = path
-        self.engine = sqlite_engine(path)
-        KubeEventRecord.metadata.create_all(self.engine)
-        self._sessions = sessionmaker(self.engine, expire_on_commit=False)
-        self._write_lock = threading.Lock()
-        self._clock = clock
-
-    def close(self) -> None:
-        self.engine.dispose()
-
-    @contextmanager
-    def _write(self, op: str) -> Iterator[Session]:
-        with self._write_lock, self._sessions.begin() as session:
-            yield session
-
-    @contextmanager
-    def _read(self, op: str) -> Iterator[Session]:
-        with self._sessions() as session:
-            yield session
-
-    # ------------------------------------------------------------ the methods Phase B adds to Store
-
-    def merge_events(self, observations: Sequence[EventObservation]) -> MergeStats:
-        """Merge Event versions into their episode rows (data-formats §10) in one transaction."""
-        if not observations:
-            return MergeStats()
-        with self._write("events_merge") as session:
-            return event_ops.merge_events(session, observations, now=self._clock())
-
-    def get_event(self, event_id: str) -> dict[str, Any] | None:
-        with self._read("event_get") as session:
-            row = session.get(KubeEventRecord, event_id)
-            return event_ops.event_document(row) if row is not None else None
-
-    def list_events(self, flt: EventFilter, *, limit: int, cursor: str | None = None) -> Page:
-        """Latest occurrence first, by (ts desc, id asc)."""
-        after = decode_cursor(cursor, 2) if cursor else None
-        with self._read("event_list") as session:
-            rows = session.scalars(event_ops.list_statement(flt, after=after, limit=limit + 1)).all()
-            items = [event_ops.event_document(r) for r in rows[:limit]]
-            next_cursor = (
-                encode_cursor([rows[limit - 1].ts, rows[limit - 1].id]) if len(rows) > limit else None
-            )
-            return Page(items, next_cursor)
-
-    def event_rows_since(
-        self, since: str, *, reasons: Sequence[str], kinds: Sequence[tuple[str, str]], limit: int
-    ) -> list[dict[str, Any]]:
-        with self._read("event_rows_since") as session:
-            statement = event_ops.rows_since_statement(since, reasons=reasons, kinds=kinds, limit=limit)
-            return [event_ops.event_document(r) for r in session.scalars(statement)]
-
-    def event_rows_about(self, keys: Sequence[str], *, since: str, limit: int) -> list[dict[str, Any]]:
-        if not keys:
-            return []
-        with self._read("event_rows_about") as session:
-            statement = event_ops.rows_about_statement(keys, since=since, limit=limit)
-            return [event_ops.event_document(r) for r in session.scalars(statement)]
-
-    def timeline_events(
-        self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int
-    ) -> list[dict[str, Any]]:
-        """Warning rows by `first_seen` in the window, in timeline order, after the cursor."""
-        condition = (
-            keyset_after(KubeEventRecord.first_seen, KubeEventRecord.id, "event", after)
-            if after is not None
-            else None
-        )
-        with self._read("timeline_events") as session:
-            statement = event_ops.timeline_statement(
-                from_ts=from_ts, to_ts=to_ts, after=condition, limit=limit
-            )
-            return [event_ops.event_document(r) for r in session.scalars(statement)]
-
-    def prune_events(
-        self, retention_days: int, *, now: datetime | None = None, chunk: int = event_ops.PRUNE_CHUNK
-    ) -> int:
-        """Delete rows whose latest occurrence is older than the retention, `chunk` per transaction,
-        so the write lock is never held for long."""
-        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime(event_ops.TS_FORMAT)
-        removed = 0
-        while True:
-            with self._write("events_prune") as session:
-                count = event_ops.prune_chunk(session, cutoff, chunk=chunk)
-            removed += count
-            if count < chunk:
-                return removed
-
-    def count_events(self) -> int:
-        with self._read("events_count") as session:
-            return event_ops.count_rows(session)
-
-
-def backend(tmp_path: Path, *, clock: Callable[[], str] = lambda: ts(0)) -> DraftEventRepo:
-    """The Events-store backend of a test (Phase B: a migrated `Store`)."""
-    return DraftEventRepo(tmp_path / "events.db", clock=clock)
+def backend(tmp_path: Path, *, clock: Callable[[], str] = lambda: ts(0)) -> Store:
+    """The Events-store backend of a test: a migrated SQLite store in `tmp_path/events.db`."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    engine = sqlite_engine(tmp_path / "events.db")
+    upgrade(engine)
+    return Store(engine, clock=clock)
 
 
 # ---------------------------------------------------------------- Event objects

@@ -1,8 +1,8 @@
 """The `kubepulse` command-line interface.
 
-Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`, `openapi`, `serve`. The other
-commands are registered so that `kubepulse --help` shows the full surface, and exit with code 2
-until their phase lands.
+Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`, `openapi`, `serve`,
+`replay`, `models list` and `models fetch`. The other commands are registered so that
+`kubepulse --help` shows the full surface, and exit with code 2 until their phase lands.
 
 ```
 kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --target 1.NN
@@ -16,6 +16,11 @@ kubepulse relnotes build [--first 1.24] [--last 1.37] [--ref master] [--commit S
 kubepulse serve [--config FILE] [--context CTX] [--namespace NS] [--data-dir DIR] [--kb DIR]
                 [--token-file FILE] [--llm-api-key-file FILE] [--metrics-auth-dir DIR]
                 [--ui-dir DIR] [--host ADDR] [--port 8080] [--metrics-port 8081] [--no-leader-elect]
+kubepulse replay --frame FILE [--config FILE] [--detector NAME ...] [--model-path DIR]
+                 [--context FILE] [--start TS] [--end TS] [--seed N] [--run-id ID ...]
+                 [--data-dir DIR] [--per-window] [--out FILE]
+kubepulse models list
+kubepulse models fetch NAME --dest DIR
 ```
 
 Exit codes:
@@ -335,6 +340,129 @@ def _cmd_relnotes_build(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# ---------------------------------------------------------------- replay and models (runtime detectors)
+
+
+def _timestamp(raw: str | None) -> float | None:
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+
+
+def _cmd_replay(args: argparse.Namespace) -> int:
+    # Offline: a stored FeatureFrame, no cluster and no metrics store (runtime/replay.py).
+    from kubepulse.runtime.engine import RuntimeEngine
+    from kubepulse.runtime.frame import iso
+    from kubepulse.runtime.registry import DetectorConfigError, params_of
+    from kubepulse.runtime.replay import ReplayError, read_frame, replay, window_ends
+    from kubepulse.runtime.types import RolloutContext, RolloutStep
+    from kubepulse.service.settings import ConfigError, load_settings, parse_settings
+
+    try:
+        settings = load_settings(args.config) if args.config else parse_settings({})
+        runtime = settings.intelligence.runtime
+        detectors = runtime.detectors
+        if args.detector:
+            wanted = list(dict.fromkeys(args.detector))
+            by_name = {d.name: d for d in detectors}
+            unknown = [n for n in wanted if n not in by_name]
+            if unknown:
+                raise ValueError(f"--detector {', '.join(unknown)} is not in the configuration's detectors")
+            detectors = [by_name[n].model_copy(update={"enabled": True}) for n in wanted]
+        if args.model_path:
+            detectors = [
+                d.model_copy(update={"model_path": args.model_path}) if d.name in ("toto", "chronos") else d
+                for d in detectors
+            ]
+        runtime = runtime.model_copy(update={"detectors": detectors})
+        engine = RuntimeEngine.from_settings(
+            runtime,
+            cluster="replay",
+            data_dir=Path(args.data_dir) if args.data_dir else None,
+            seed=args.seed,
+        )
+        frame = read_frame(Path(args.frame))
+        if args.run_id:
+            frame.attrs["run_ids"] = list(args.run_id)
+        ctx = None
+        if args.context:
+            doc = json.loads(Path(args.context).read_text(encoding="utf-8"))
+            ctx = RolloutContext(
+                rollout_id=str(doc["rollout_id"]),
+                kind=str(doc.get("kind", "manual")),
+                from_version=str(doc.get("from_version", "")),
+                to_version=str(doc.get("to_version", "")),
+                started_at=str(doc["started_at"]),
+                ended_at=doc.get("ended_at"),
+                steps=tuple(RolloutStep(**step) for step in doc.get("steps", [])),
+                cohorts={k: tuple(v) for k, v in (doc.get("cohorts") or {}).items()},
+            )
+        ends = window_ends(frame, engine.window_seconds, _timestamp(args.start), _timestamp(args.end))
+        result = replay(frame, engine, ends=ends, ctx=ctx)
+    except (ConfigError, DetectorConfigError, ReplayError, ValueError, KeyError, TypeError, OSError) as exc:
+        _err(f"replay: {exc}")
+        return EXIT_USAGE
+    document: dict[str, Any] = {
+        "format": "kubepulse-replay/v1",
+        "frame": {
+            "file": Path(args.frame).name,
+            "rows": len(frame),
+            "run_ids": frame.attrs.get("run_ids", []),
+        },
+        "window_seconds": engine.window_seconds,
+        "first_window": iso(ends[0]) if ends else None,
+        "last_window": iso(ends[-1]) if ends else None,
+        "windows": len(result.windows),
+        "seed": args.seed,
+        "detectors": [{"name": d.name, "params": dict(params_of(d))} for d in engine.detectors],
+        "detections": [d.to_dict() for d in result.detections()],
+        "recommendations": [w.recommendation.to_dict() for w in result.windows if w.recommendation],
+        "cost": result.summary(),
+    }
+    if args.per_window:
+        document["per_window"] = [
+            {"ts": w.ts, "fitted": list(w.fitted), "costs": {n: c.to_dict() for n, c in w.costs.items()}}
+            for w in result.windows
+        ]
+    try:
+        _emit(json.dumps(document, indent=1, sort_keys=True, ensure_ascii=False) + "\n", args.out)
+    except OSError as exc:
+        _err(f"cannot write {args.out}: {exc}")
+        return EXIT_USAGE
+    return EXIT_OK
+
+
+def _cmd_models_list(_: argparse.Namespace) -> int:
+    from kubepulse.runtime.models import PINS
+
+    for pin in PINS.values():
+        size = sum(f.size for f in pin.files)
+        print(
+            f"{pin.name:<20} {pin.family:<8} {pin.repo}@{pin.revision[:12]} {pin.licence} "
+            f"{pin.parameters / 1e6:.0f}M parameters, {size / 2**20:.0f} MiB"
+        )
+    return EXIT_OK
+
+
+def _cmd_models_fetch(args: argparse.Namespace) -> int:
+    # The one runtime command that touches the network (huggingface.co); never run at start-up.
+    from kubepulse.runtime.models import PINS, FetchError, fetch
+
+    if args.name not in PINS:
+        _err(f"models fetch: unknown model {args.name}; known: {', '.join(PINS)}")
+        return EXIT_USAGE
+    try:
+        dest = fetch(args.name, Path(args.dest))
+    except (FetchError, OSError) as exc:
+        _err(f"models fetch: {exc}")
+        return EXIT_USAGE
+    print(f"wrote {args.name} to {dest} (sizes and sha256 checked)")
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------- serve
 
 
@@ -560,6 +688,47 @@ def build_parser() -> argparse.ArgumentParser:
     openapi.set_defaults(func=_cmd_openapi)
 
     _add_serve_parser(commands)
+
+    replay_p = commands.add_parser(
+        "replay",
+        help="Score a stored FeatureFrame window by window, offline (E2; Toto and Chronos offline first)",
+    )
+    replay_p.add_argument(
+        "--frame", required=True, metavar="FILE", help="FeatureFrame: .jsonl, .csv or .parquet"
+    )
+    replay_p.add_argument("--config", metavar="FILE", help="Core config; its intelligence.runtime is used")
+    replay_p.add_argument(
+        "--detector",
+        action="append",
+        metavar="NAME",
+        help="Replay only these configured detectors (repeatable; enabled even if the config disables them)",
+    )
+    replay_p.add_argument("--model-path", metavar="DIR", help="modelPath for toto and chronos")
+    replay_p.add_argument("--context", metavar="FILE", help="A RolloutContext (data-formats §5) as JSON")
+    replay_p.add_argument("--start", metavar="TS", help="First window end (ISO 8601 or POSIX seconds)")
+    replay_p.add_argument("--end", metavar="TS", help="Last window end (ISO 8601 or POSIX seconds)")
+    replay_p.add_argument("--seed", type=int, default=0, help="Detector seed (default 0)")
+    replay_p.add_argument(
+        "--run-id", action="append", metavar="ID", help="Run ids of the frame (model metadata)"
+    )
+    replay_p.add_argument("--data-dir", metavar="DIR", help="Write model metadata under DIR/models/")
+    replay_p.add_argument("--per-window", action="store_true", help="Also report every window's cost")
+    replay_p.add_argument("--out", metavar="FILE", help="Write the report here instead of stdout")
+    replay_p.set_defaults(func=_cmd_replay)
+
+    models = commands.add_parser("models", help="Foundation-model weights for the toto and chronos detectors")
+    models_commands = models.add_subparsers(dest="models_command", metavar="SUBCOMMAND")
+    models_commands.required = True
+    models_list = models_commands.add_parser("list", help="The pinned models (repo, revision, licence, size)")
+    models_list.set_defaults(func=_cmd_models_list)
+    models_fetch = models_commands.add_parser(
+        "fetch", help="Download a pinned model revision from huggingface.co, checking sizes and sha256"
+    )
+    models_fetch.add_argument("name", metavar="NAME", help="A name from `models list`")
+    models_fetch.add_argument(
+        "--dest", required=True, metavar="DIR", help="Directory for the files (modelPath)"
+    )
+    models_fetch.set_defaults(func=_cmd_models_fetch)
 
     for name, (phase, help_text) in _NOT_YET.items():
         # add_help=False and parse_known_args: any arguments reach the "not implemented" message.
