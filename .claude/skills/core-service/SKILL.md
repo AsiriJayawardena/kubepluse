@@ -87,9 +87,34 @@ The contract is data-formats §9 and the configuration is `incidents`.
   - The result holds `updates`: `opened`, `updated` (with `fields`), `resolved`, and `reopened`, which is published as `incident.opened`.
   - It also holds `open` (upsert these each evaluation so `last_signal_at` stays fresh for a restore), `agent_problems` (report them as a finding, never an incident) and `pending`.
   - `now` must not go backwards.
-- `rollback.py`: `compute_rollback(change, current=cached_object)` builds the reverse JSON Patch with `test` guards, or the refusal reason.
+- `rollback.py`: `compute_rollback(change, current=cached_object)` builds the reverse JSON Patch with `test` guards, or the refusal reason. Any op whose `value` or `before` holds the stand-in `"<redacted>"` anywhere is refused, because an annotation-only map removed whole renders that stand-in without `diff.redacted`.
 - `pack.py`: `build_incident_pack(incident, redactor=, max_context_tokens=, events=, pods=, nodes=, changes=, detections=, objects=, workload=, log_templates=, findings=, kb_entries=)`. Call it through `asyncio.to_thread`. Store `pack.stored()` with the analysis.
 - Tests: `tests/test_incidents_{engine,rules,rollback,pack}.py` with `tests/incidentfixtures.py`. They cover recorded S14 A and B and S15 (and its control), the debounce, resolve and re-open, grouping, the agent problem, network, severity, restore, determinism and redaction canaries.
+
+**Incident controller as built** (`service/incidents.py`; data-formats §9 "Core"; api.md "Incidents"; config.md `incidents`):
+- `IncidentController` is built by `CoreService`. Its leader task is `incident-controller`, spawned only when `incidents.enabled`. It evaluates every 15 s, and all of each evaluation runs on one dedicated worker thread: reading the inputs, `engine.evaluate`, and the store writes.
+- **Store:** it depends on the `IncidentStore` Protocol, which `store.repo.Store` satisfies.
+  - Tables (revision 0006): `incidents`, `incident_triggers` and `incident_links`. Links hold changes, findings and analysis ids, with a position.
+  - `save_incidents` writes only the differences, and `touch_incidents` updates `last_signal_at` alone.
+- **Leader terms:** `start_term()` makes a fresh engine. The term's first evaluation restores from `incidents_for_restore` (open incidents, plus those resolved within `resolveAfterMinutes`). Nothing is evaluated until that read succeeds.
+- **Time:** `now` is clamped to `max(clock, previous evaluation)`, so a clock stepped back (NTP) never reaches the engine's backwards check.
+- **Each evaluation:**
+  - Every update and every open incident is upserted. A doc whose fingerprint (without `last_signal_at`) is unchanged gets a touch only.
+  - If a write fails, its updates stay pending; they are written, then published, at the next evaluation.
+  - SSE data carries ids, names and kinds only (`event_data`).
+- **Inputs:**
+  - from the cache: pods with their owner chain, nodes, and lazy workload availability;
+  - agent state from the heartbeat tracker; `agent_since` is the last renewal plus 3 × `heartbeatSeconds`;
+  - from the store: detections of the last 3 windows at or above `investigate`; changes since `lookback` before the oldest open incident's latest open time (at most 24 h back and 10,000 rows); `open_finding_refs`; and the newest rollout in phase `Watching`.
+  - `latest_change` catches store errors itself and counts them (`stage="latest_change"`).
+  - No Events are passed yet: the Events store has not landed. The `events` hook is ready for it.
+- **Agent problems** become findings with kb_id `kubepulse-agent-silent`, phase `runtime` and `assessment_id` null, through `Store.sync_runtime_findings`. They are rewritten only when the set (node, since) changes, or when a term starts.
+- **Reads:** `incident_detail` gives `GET /incidents/{id}`. Linked changes get `rollback_for`: `compute_rollback` against the cached object, refused with "the object no longer exists" when the synced cache lacks it, and annotated as unchecked before the cache syncs.
+- **`/readyz`:** `checks.incidents`; `incidents` appears in `checks.loops.failing` after 5 failed evaluations. Retention: `prune_incidents(incidents.retentionDays)` runs in the daily job.
+- **Tests:**
+  - `test_service_incidents.py` (with `incidentcore.Replica`): S14 and S15 replays, the agent-problem finding, a leader change with no early resolve, enabled false, store errors, a failed restore and write, and an NTP step back;
+  - `test_store_incidents.py`, `test_api_incidents.py`, and the incident cases in `test_service_loop.py`.
+- Not built yet: incident analyses (`POST /incidents/{id}/analysis`, `GET /analyses/{id}`, the `analyses` table), and passing incidents to the RolloutMonitor as reasons.
 
 ## Controllers (leader only)
 
@@ -151,7 +176,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 
 ## Self-observability
 
-- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Rollouts: `kubepulse_core_rollouts_active`, `kubepulse_core_recommendation{rollout_id,action}` (watched rollout only; removed when it ends), `kubepulse_core_rollout_windows_total{result}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`.
+- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Rollouts: `kubepulse_core_rollouts_active`, `kubepulse_core_recommendation{rollout_id,action}` (watched rollout only; removed when it ends), `kubepulse_core_rollout_windows_total{result}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`. Incidents (`service/incidents.py`): `kubepulse_core_incidents_open{type}`, `kubepulse_core_incident_evaluations_total{result}` (ok, idle, error), `kubepulse_core_incident_evaluation_seconds`, `kubepulse_core_incident_updates_total{kind}`, `kubepulse_core_incident_errors_total{stage}`.
 - **Event loop:** `kubepulse_core_event_loop_lag_seconds` (how late the loop ran a 250 ms timer), `kubepulse_core_event_loop_stalls_total` (blocked over 1 s; the watchdog logs where the loop thread is, as `path:function:line` only), `kubepulse_core_gc_pause_seconds{generation}`, `kubepulse_core_log_records_dropped_total` (`service/loopwatch.py`, `service/logs.py`).
 - **Logs:** structured JSON with request ids and controller keys. Never log object specs that may contain sensitive data. Records go through a bounded queue to one writer thread, so a stalled stderr never blocks the loop (records are dropped and counted instead). `httpx`/`httpcore` stay at WARNING.
 

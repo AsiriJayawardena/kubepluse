@@ -2003,11 +2003,11 @@ class Store:
                         select(IncidentTriggerRecord).where(IncidentTriggerRecord.incident_id == incident_id)
                     )
                 }
-                for key, record in stored.items():
-                    if key not in triggers:
+                for trigger_key, record in stored.items():
+                    if trigger_key not in triggers:
                         session.delete(record)
-                    elif record.ts != triggers[key]:
-                        record.ts = triggers[key]
+                    elif record.ts != triggers[trigger_key]:
+                        record.ts = triggers[trigger_key]
                 for (kind, ref), ts in triggers.items():
                     if (kind, ref) not in stored:
                         session.add(IncidentTriggerRecord(incident_id=incident_id, kind=kind, ref=ref, ts=ts))

@@ -41,6 +41,7 @@ from incidentfixtures import (
     pod,
     ts,
 )
+from kubepulse.incidents import Inputs
 from kubepulse.store.repo import ChangeFilter, FindingFilter, IncidentFilter
 
 DEPLOY = "apps/Deployment/s14/s14-web"
@@ -457,12 +458,37 @@ def test_the_cache_must_sync_before_the_first_evaluation(replica: Replica) -> No
     assert replica.controller.report()["evaluations"] == 0
 
 
-def test_the_evaluation_time_never_goes_backwards(replica: Replica) -> None:
+def test_an_ntp_step_back_is_clamped_and_never_stalls_the_loop(replica: Replica) -> None:
+    """Review m5: `IncidentEngine.evaluate` raises when time goes backwards; the controller passes
+    `max(clock, last evaluation)`, so a clock stepped back keeps the loop and the incident going."""
     _, cluster = s14(replica)
-    drive(replica, cluster, 0, 150)
-    cluster(100)
-    assert replica.round(100) == "ok"  # the clock stepped back: evaluated at 150 again, no error
+    engine = replica.controller._term.engine
+    seen: list[str] = []
+    real = engine.evaluate
+
+    def spy(now: Any, inputs: Any) -> Any:
+        seen.append(now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return real(now, inputs)
+
+    engine.evaluate = spy  # type: ignore[method-assign]
+    drive(replica, cluster, 0, 300)
+    (opened,) = replica.of("incident.opened")
+    with pytest.raises(ValueError, match="backwards"):
+        real(ts(0), Inputs())  # the engine itself refuses a step back
+    # NTP steps the clock back 10 minutes, then it advances again from there.
+    for t in range(-300, 315, STEP):
+        cluster(300)  # the pod still fails
+        assert replica.round(t) == "ok"
     assert replica.controller.report()["consecutive_failures"] == 0
+    assert seen[-41:] == [ts(300)] * 41  # clamped to the last evaluation, never earlier
+    assert seen == sorted(seen)
+    for t in range(315, 400, STEP):  # the clock passes the last evaluation: real time again
+        cluster(t)
+        assert replica.round(t) == "ok"
+    assert seen[-1] == ts(390)
+    assert replica.of("incident.opened") == [opened]  # no second incident, no early resolve
+    assert replica.of("incident.resolved") == []
+    assert replica.store.get_incident(opened["id"])["last_signal_at"] == ts(390)  # type: ignore[index]
 
 
 def test_readyz_reports_the_incident_loop(replica: Replica) -> None:

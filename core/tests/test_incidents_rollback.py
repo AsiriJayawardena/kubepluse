@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from typing import Any
 
 from incidentfixtures import (
     CM_CANARY,
@@ -170,3 +171,92 @@ def test_an_unknown_group_needs_the_current_object_or_a_version() -> None:
         "path": "/spec/peerSelector",
         "value": "has(node-role.kubernetes.io/master)",
     }
+
+
+def _cronjob(
+    template_metadata: dict[str, Any] | None, *, generation: int = 1, rv: str = "10"
+) -> dict[str, Any]:
+    template: dict[str, Any] = {
+        "spec": {
+            "template": {
+                "spec": {
+                    "restartPolicy": "Never",
+                    "containers": [{"name": "job", "image": "registry.example/job:v1"}],
+                }
+            }
+        }
+    }
+    if template_metadata is not None:
+        template["metadata"] = template_metadata
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+            "name": "nightly",
+            "namespace": "ops",
+            "uid": "uid-cronjob-nightly",
+            "resourceVersion": rv,
+            "generation": generation,
+            "managedFields": [mf("kubectl-client-side-apply", ts(-3600), api_version="batch/v1")],
+        },
+        "spec": {"schedule": "0 2 * * *", "jobTemplate": template},
+    }
+
+
+def test_a_map_of_annotations_removed_whole_is_not_rolled_back_with_stand_ins() -> None:
+    """Review m4: the journal renders the removed annotation values as "<redacted>" without marking
+    the record redacted; reversing the `remove` would write the stand-in back, and dry-run passes."""
+    old = _cronjob({"annotations": {"example.com/team": "payments-oncall"}})
+    new = _cronjob(None, generation=2, rv="11")
+    new["metadata"]["managedFields"] = [
+        mf("kubectl-client-side-apply", ts(-3600), api_version="batch/v1"),
+        mf("kubectl-edit", ts(0), api_version="batch/v1"),
+    ]
+    change = record("update", old, new)
+    diff = change.document()["diff"]
+    assert diff["redacted"] is False  # the shape the review found
+    assert diff["ops"] == [
+        {
+            "op": "remove",
+            "path": "/spec/jobTemplate/metadata",
+            "before": {"annotations": {"example.com/team": "<redacted>"}},
+        }
+    ]
+    assert "payments-oncall" not in str(diff)
+    rollback = compute_rollback(change, current=reduced(new))
+    assert not rollback.possible
+    assert rollback.patch is None
+    assert rollback.reason == (
+        "the recorded value at /spec/jobTemplate/metadata holds hidden values (shown as <redacted>); "
+        "KubePulse never keeps them, so it can't restore them"
+    )
+
+
+def test_any_op_holding_a_stand_in_deep_inside_is_refused() -> None:
+    """A stand-in nested in a list inside `value` (or `before`) refuses the whole rollback."""
+    doc: dict[str, Any] = {
+        "id": "c_00000000000000a1",
+        "object": "apps/Deployment/s14/s14-web",
+        "op": "update",
+        "generation": {"before": 1, "after": 2},
+        "diff": {
+            "format": "json-patch",
+            "ops": [
+                {"op": "replace", "path": "/spec/replicas", "value": 3, "before": 2},
+                {
+                    "op": "replace",
+                    "path": "/spec/template/spec/containers/0/args",
+                    "value": ["--mode", {"nested": ["<redacted>"]}],
+                    "before": ["--mode", "fast"],
+                },
+            ],
+            "redacted": False,
+        },
+    }
+    rollback = compute_rollback(doc)
+    assert not rollback.possible
+    assert rollback.reason is not None
+    assert "/spec/template/spec/containers/0/args" in rollback.reason
+    # Without the stand-in, the same record rolls back.
+    doc["diff"]["ops"][1]["value"] = ["--mode", "slow"]
+    assert compute_rollback(doc).possible

@@ -12,6 +12,7 @@ scheduling outlier on a busy machine, but none may reach `STALL_BOUND`: the fake
 - the change journal's diffing
 - snapshot writing and the snapshot diff endpoint
 - the remediation pack build, validation and the provider's first TLS set-up
+- the incident evaluation (its store reads) and the incident detail (store reads and rollbacks)
 - store calls behind API routes, and the store ping behind `/readyz`
 
 Plus the self-observability that would have named the culprit: the loop-lag histogram, the stall
@@ -309,6 +310,38 @@ def test_the_first_tls_set_up_stays_off_the_loop(
             ready(client)
             client.post(f"/api/v1/findings/{S1_FINDING_ID}/remediations", json={}, headers=AUTH)
             assert_healthz_fast(client, slow.started)
+
+
+# ---------------------------------------------------------------- incidents
+
+
+def test_a_slow_incident_evaluation_stays_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    slow = Slow(env.store.incidents_for_restore)
+    monkeypatch.setattr(env.store, "incidents_for_restore", slow)
+    with TestClient(env.app) as client:
+        # The leader's first evaluation restores from the store once the cache has synced.
+        assert_healthz_fast(client, slow.started)
+        poll(lambda: env.core.incidents.report()["last_result"] == "ok")
+
+
+def test_the_incident_detail_runs_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        slow = Slow(env.store.get_incident)
+        monkeypatch.setattr(env.store, "get_incident", slow)
+        answers: list[Any] = []
+        detail = in_background(
+            lambda: answers.append(client.get("/api/v1/incidents/i_0000000000000001", headers=AUTH))
+        )
+        assert_healthz_fast(client, slow.started)
+        detail.join(timeout=10)
+    assert answers[0].status_code == 404
 
 
 # ---------------------------------------------------------------- the store

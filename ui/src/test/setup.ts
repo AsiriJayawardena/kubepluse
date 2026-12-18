@@ -8,7 +8,7 @@ import { installMatchMedia, resetMatchMedia } from './matchMedia';
 
 // findBy*/waitFor give up after 1 s by default. Under the full parallel suite a view can take longer to
 // render its fetched data, which made otherwise passing tests flaky (TimelineView passed alone, failed in
-// the full run), so allow 5 s. Tests still fail fast on real misses within the 15 s test timeout.
+// the full run), so allow 5 s. Tests still fail on real misses within the 30 s test timeout (vite.config.ts).
 configure({ asyncUtilTimeout: 5000 });
 
 // Carbon Charts draws SVG with measurements jsdom doesn't have, and it is a lazy chunk in the app. Tests

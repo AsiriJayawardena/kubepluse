@@ -47,8 +47,12 @@ export default defineConfig(({ mode }) => {
       include: ['src/**/*.test.{ts,tsx}'],
       css: false,
       restoreMocks: true,
-      // Whole-page renders with Carbon are slow when the suite runs in parallel.
-      testTimeout: 15_000,
+      // Whole-page renders with Carbon are slow when the suite runs in parallel, and the first
+      // renderRoute() in each file also transforms the lazily imported views inside the test. With
+      // another heavy process on the machine (core's pytest) that first test took over 15 s in
+      // several files (2026-12-18 review, n5). Warming the views up in setup.ts is not an option:
+      // modules imported there would bypass the test files' vi.mock calls.
+      testTimeout: 30_000,
     },
   };
 });

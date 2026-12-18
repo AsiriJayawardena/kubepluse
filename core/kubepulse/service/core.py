@@ -559,7 +559,9 @@ class CoreService:
         except Exception:
             log.exception("rollout retention failed")
         try:
-            removed = await asyncio.to_thread(self.store.prune_incidents, self.settings.incidents.retention_days)
+            removed = await asyncio.to_thread(
+                self.store.prune_incidents, self.settings.incidents.retention_days
+            )
             if removed:
                 log.info("incident retention removed %d resolved incidents", removed)
         except Exception:

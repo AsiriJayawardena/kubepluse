@@ -194,7 +194,9 @@ def timeline(store: Store, query: TimelineQuery) -> Page:
         steps = store.timeline_steps(from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch)
         items.extend(step_item(d) for d in steps)
     if "incident" in query.types:
-        rows = store.timeline_incidents(from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch)
+        rows = store.timeline_incidents(
+            from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch
+        )
         items.extend(incident_item(ts, event, doc) for ts, event, doc in rows)
     ordered = _order(items)
     page = ordered[: query.limit]
