@@ -65,6 +65,12 @@ function ProviderCall({ call, now }: { call: ProviderCallRecord; now: number }) 
             · suggestion <code className="kp-code">{call.suggestion_id}</code>
           </>
         ) : null}
+        {call.analysis_id ? (
+          <>
+            {' '}
+            · incident analysis <code className="kp-code">{call.analysis_id}</code>
+          </>
+        ) : null}
       </p>
       <Button
         kind="ghost"
@@ -138,20 +144,34 @@ function matchesSuggestion(item: AuditItem, suggestion: string): boolean {
 }
 
 /**
+ * Whether an item belongs to the incident analysis named in `?analysis=`: its provider calls
+ * (`analysis_id`) and the `incident.analysis.request` actions that answered with it.
+ */
+function matchesAnalysis(item: AuditItem, analysis: string): boolean {
+  return item.provider_call?.analysis_id === analysis || item.action?.detail.analysis_id === analysis;
+}
+
+/**
  * Route `/audit`: what KubePulse sent to the LLM provider (redacted prompt, response, model,
  * latency, tokens) and the actions it recorded, newest first. `?suggestion=<id>` narrows the page
- * to one suggestion's calls.
+ * to one suggestion's calls, `?analysis=<id>` to one incident analysis's.
  */
 export function AuditView() {
   const [searchParams] = useSearchParams();
   const suggestion = searchParams.get('suggestion');
+  const analysis = searchParams.get('analysis');
   const [type, setType] = useState<string>(TYPES[0].value);
   const [hours, setHours] = useState<number>(24);
   const now = useNow(10_000);
 
   const query = useAudit({ type, windowHours: hours === 0 ? null : hours });
   const all = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
-  const items = useMemo(() => (suggestion ? all.filter((i) => matchesSuggestion(i, suggestion)) : all), [all, suggestion]);
+  const items = useMemo(
+    () =>
+      suggestion ? all.filter((i) => matchesSuggestion(i, suggestion)) : analysis ? all.filter((i) => matchesAnalysis(i, analysis)) : all,
+    [all, suggestion, analysis],
+  );
+  const narrowed = suggestion ?? analysis;
 
   return (
     <Grid>
@@ -164,11 +184,16 @@ export function AuditView() {
                 Provider calls and actions for suggestion <code className="kp-code">{suggestion}</code>. Prompts are shown as they
                 were sent: redacted.
               </>
+            ) : analysis ? (
+              <>
+                Provider calls and requests for incident analysis <code className="kp-code">{analysis}</code>. Prompts are shown as
+                they were sent: redacted.
+              </>
             ) : (
               'Every call to the LLM provider and every recorded action, newest first. Prompts are shown as they were sent: redacted.'
             )
           }
-          breadcrumbs={suggestion ? [{ label: 'Audit log', to: '/audit' }] : undefined}
+          breadcrumbs={narrowed ? [{ label: 'Audit log', to: '/audit' }] : undefined}
         />
         <ResponsiveFilters label="Audit filters" active={[type !== TYPES[0].value, hours !== 24].filter(Boolean).length}>
           <Select id="kp-audit-type" labelText="Type" size="sm" value={type} onChange={(e) => setType(e.target.value)}>
@@ -188,7 +213,11 @@ export function AuditView() {
         ) : query.data ? (
           items.length === 0 ? (
             <EmptyState title="Nothing in the audit log">
-              {suggestion ? 'No loaded entry matches this suggestion. Widen the window or load older entries.' : 'No entries in this window.'}
+              {suggestion
+                ? 'No loaded entry matches this suggestion. Widen the window or load older entries.'
+                : analysis
+                  ? 'No loaded entry matches this incident analysis. Widen the window or load older entries.'
+                  : 'No entries in this window.'}
             </EmptyState>
           ) : (
             <ol className="kp-timeline" aria-label="Audit entries">

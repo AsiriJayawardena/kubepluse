@@ -50,9 +50,10 @@ describe('Incident detail: S14, a bad image tag', () => {
     expect(within(cause).getByText(/rule-based, not calibrated/)).toBeInTheDocument();
     const trigger = within(cause).getByRole('link', { name: 'Deployment shop/web: image web: registry.example/web:v1 → registry.example/web:v2' });
     expect(trigger).toHaveAttribute('href', `#change-${S14_IMAGE_CHANGE_ID}`);
-    // No incident analyses in this release of core: said plainly, with no button.
-    expect(within(cause).getByText(/not available in this release of core/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /explain/i })).toBeNull();
+    // The rules' cause stands on its own; Explain with AI is its own section after it.
+    expect(within(cause).queryByRole('button', { name: /explain/i })).toBeNull();
+    const sections = Array.from(document.querySelectorAll('section.kp-section')).map((s) => s.id);
+    expect(sections.indexOf('explain')).toBe(sections.indexOf('cause') + 1);
   });
 
   it('proposes a rollback to v1 as a copyable JSON Patch, says it is a proposal only, and offers no apply control', async () => {

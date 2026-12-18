@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector, HoltWintersParams, ParamError
+from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector, HoltWintersParams
+from kubepulse.runtime.detectors.params import ParamError
 from kubepulse.runtime.detectors.rules import RulesDetector
 from kubepulse.runtime.features import Catalogue
 from kubepulse.runtime.types import Detector

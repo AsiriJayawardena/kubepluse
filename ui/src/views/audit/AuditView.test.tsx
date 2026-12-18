@@ -85,6 +85,49 @@ describe('AuditView', () => {
     expect(within(list).queryByText('timeout')).not.toBeInTheDocument();
   });
 
+  it('narrows to one incident analysis with ?analysis=: its provider calls and the requests answered with it', async () => {
+    const analysis = 'a_51400a1b2c3d4e5f';
+    const withAnalysis: AuditList = {
+      next_cursor: null,
+      items: [
+        {
+          type: 'provider_call',
+          ref: 'c_9',
+          ts: '2026-12-15T12:42:03Z',
+          provider_call: {
+            ...AUDIT.items[0]!.provider_call!,
+            id: 'c_9',
+            kind: 'incident_analysis',
+            model: 'kubepulse-llm-stub-not-a-model',
+            suggestion_id: null,
+            analysis_id: analysis,
+          },
+        },
+        {
+          type: 'action',
+          ref: '9',
+          ts: '2026-12-15T12:42:00Z',
+          action: {
+            id: 9,
+            ts: '2026-12-15T12:42:00Z',
+            action: 'incident.analysis.request',
+            actor: 'token',
+            target: 'Incident/i_a14e1d2c3b4f5061',
+            detail: { analysis_id: analysis, reused: false, provider: 'openai-compatible' },
+          },
+        },
+        ...AUDIT.items,
+      ],
+    };
+    renderRoute(`/audit?analysis=${analysis}`, { api: { 'GET /api/v1/audit': { body: withAnalysis } } });
+    const list = await screen.findByRole('list', { name: 'Audit entries' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(list).getByText('incident.analysis.request')).toBeInTheDocument();
+    expect(within(list).getAllByText(analysis).length).toBeGreaterThan(0);
+    expect(within(list).queryByText(/qwen2.5-coder/)).not.toBeInTheDocument();
+    expect(screen.getByText(/requests for incident analysis/)).toBeInTheDocument();
+  });
+
   it('sends the type and time window and pages with the cursor', async () => {
     const { api, user } = renderRoute('/audit', {
       api: {

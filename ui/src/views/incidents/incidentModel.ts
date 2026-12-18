@@ -141,6 +141,9 @@ export function changeAnchor(changeId: string): string {
   return `change-${changeId}`;
 }
 
+/** The id of the Explain with AI section on the incident page (`/incidents/:id#explain`). */
+export const EXPLAIN_ANCHOR = 'explain';
+
 export const TRIGGER_KIND_LABEL: Readonly<Record<IncidentTrigger['kind'], string>> = {
   reason: 'Signal',
   event: 'Event',

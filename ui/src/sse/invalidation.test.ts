@@ -40,7 +40,12 @@ const RULES: readonly [string, unknown, readonly (readonly unknown[])[]][] = [
   ['incident.opened', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all]],
   ['incident.updated', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all]],
   ['incident.resolved', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all]],
-  ['analysis.updated', {}, [queryKeys.overview, queryKeys.incidents.all]],
+  [
+    'analysis.updated',
+    { id: 'a_51400a1b2c3d4e5f', incident_id: 'i_a14e1d2c3b4f5061', state: 'completed', outcome: 'ok' },
+    [queryKeys.overview, queryKeys.incidents.all, queryKeys.analyses.detail('a_51400a1b2c3d4e5f')],
+  ],
+  ['analysis.updated', {}, [queryKeys.overview, queryKeys.incidents.all, queryKeys.analyses.all]],
   [
     'detection.created',
     { id: 'd_1', entity_kind: 'node', entity: 'cp-1', risk: 0.8, rollout_id: null },

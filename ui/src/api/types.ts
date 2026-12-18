@@ -92,3 +92,16 @@ export type IncidentType = IncidentSummary['type'];
 export type IncidentSeverity = IncidentSummary['severity'];
 export type IncidentState = IncidentSummary['state'];
 export type IncidentEntityKind = IncidentEntity['kind'];
+
+export type AnalysisJob = Schemas['AnalysisJob'];
+export type AnalysisJobState = AnalysisJob['state'];
+export type AnalysisOutcome = NonNullable<AnalysisJob['outcome']>;
+export type AnalysisCreated = Schemas['AnalysisCreated'];
+export type IncidentAnalysis = Schemas['IncidentAnalysis'];
+export type AnalysisAction = Schemas['AnalysisAction'];
+export type AnalysisActionKind = AnalysisAction['kind'];
+export type AnalysisCheck = Schemas['AnalysisCheck'];
+export type DroppedAction = Schemas['DroppedAction'];
+export type ActionValidation = Schemas['ActionValidation'];
+export type IncidentPackSummary = Schemas['IncidentPackSummary'];
+export type IncidentPackItemRef = Schemas['IncidentPackItemRef'];

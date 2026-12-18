@@ -10,7 +10,7 @@
  * - `recommendation.changed`: rollouts and the overview
  * - `incident.*`: incidents (lists, a node's open incidents, the incident) and the overview, plus the timeline
  *   (an incident opening, re-opening or resolving is a timeline item)
- * - `analysis.updated`: incidents and the overview
+ * - `analysis.updated`: that analysis job (every job when the event names none), incidents and the overview
  * - `detection.created`: detections, that rollout's detections (only when `rollout_id` is set), the overview,
  *   the timeline, the nodes list and that node (never series)
  * - `remediation.updated`: remediations and findings
@@ -62,8 +62,11 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     case 'incident.updated':
     case 'incident.resolved':
       return [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all];
-    case 'analysis.updated':
-      return [queryKeys.overview, queryKeys.incidents.all];
+    case 'analysis.updated': {
+      // The job itself (all jobs when the event names none), its incident's `analyses` list, the overview.
+      const id = field(event.data, 'id');
+      return [queryKeys.overview, queryKeys.incidents.all, id ? queryKeys.analyses.detail(id) : queryKeys.analyses.all];
+    }
     case 'detection.created': {
       // Never the series queries: markers come from the detections list, and refetching a series
       // would redraw its chart.

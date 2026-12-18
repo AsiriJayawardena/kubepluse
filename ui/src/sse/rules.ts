@@ -17,15 +17,23 @@
  * | `incident.opened`   | low             | warning | panel                                                       |
  * | `incident.resolved` | any             | info    | panel                                                       |
  *
- * `incident.updated` raises nothing. The other rows (findings, assessments, detections,
- * remediations, agents, analyses) join with the notification panel in Phase 4. Event data is
- * untrusted input, read defensively.
+ * `incident.updated` raises nothing. The `analysis.updated` rows, with Explain with AI:
+ *
+ * | state       | outcome                          | kind    | surface                                                     |
+ * |-------------|----------------------------------|---------|-------------------------------------------------------------|
+ * | `completed` | `ok`, `insufficient_context`     | info    | toast with "View analysis" (none on that incident's page) + panel |
+ * | `completed` | `rejected`                       | warning | toast with "View analysis" (none on that incident's page) + panel |
+ * | `failed`    |                                  | warning | toast with "View analysis" (none on that incident's page) + panel |
+ * | `queued`, `running` |                          | none    | the incident page updates in place                          |
+ *
+ * The other rows (findings, assessments, detections, remediations, agents) join with the
+ * notification panel in Phase 4. Event data is untrusted input, read defensively.
  */
 import type { NotifyInput } from '../components/feedback';
 import { formatRisk } from '../lib/risk';
 import { incidentHref, rolloutHref } from '../lib/links';
 import { formatTimestamp } from '../lib/format';
-import { entityPhrase, INCIDENT_TYPE_LABEL, isIncidentSeverity, isIncidentType } from '../views/incidents/incidentModel';
+import { entityPhrase, EXPLAIN_ANCHOR, INCIDENT_TYPE_LABEL, isIncidentSeverity, isIncidentType } from '../views/incidents/incidentModel';
 import type { StreamEvent } from './stream';
 
 type Action = 'continue' | 'investigate' | 'pause';
@@ -134,6 +142,49 @@ function incidentResolved(data: unknown): NotifyInput {
   };
 }
 
+const ANALYSIS_TEXT = {
+  ok: {
+    kind: 'info',
+    title: 'Incident explanation ready',
+    body: 'The model named a probable cause with its evidence, and KubePulse checked every suggested action. Advise only: nothing is applied.',
+  },
+  insufficient_context: {
+    kind: 'info',
+    title: 'Incident explanation: not enough evidence',
+    body: 'The model said the evidence sent to it does not support an explanation. The incident page says what the evidence pack lacked.',
+  },
+  rejected: {
+    kind: 'warning',
+    title: 'Incident explanation rejected',
+    body: "The model's answer failed KubePulse's checks, so no explanation is shown. The incident page lists the checks.",
+  },
+  failed: {
+    kind: 'warning',
+    title: 'Incident explanation failed',
+    body: 'No usable answer came back from the provider. The incident page shows why.',
+  },
+} as const;
+
+/** A finished incident analysis job: a toast with a link to it, quiet on its own incident's page. */
+function analysisUpdated(data: unknown): NotifyInput | null {
+  const d = record(data);
+  let key: keyof typeof ANALYSIS_TEXT;
+  if (d.state === 'failed') key = 'failed';
+  else if (d.state !== 'completed') return null;
+  else if (d.outcome === 'ok' || d.outcome === 'insufficient_context' || d.outcome === 'rejected') key = d.outcome;
+  else return null;
+  const incident = text(d.incident_id);
+  const { kind, title, body } = ANALYSIS_TEXT[key];
+  return {
+    kind,
+    surface: 'toast',
+    title,
+    body,
+    link: incident ? { to: incidentHref(incident, EXPLAIN_ANCHOR), label: 'View analysis' } : undefined,
+    quietOn: incident ? incidentHref(incident) : undefined,
+  };
+}
+
 /** The notification an event raises, or null when it raises none. */
 export function notificationFor(event: StreamEvent): NotifyInput | null {
   switch (event.type) {
@@ -143,6 +194,8 @@ export function notificationFor(event: StreamEvent): NotifyInput | null {
       return incidentOpened(event.data);
     case 'incident.resolved':
       return incidentResolved(event.data);
+    case 'analysis.updated':
+      return analysisUpdated(event.data);
     default:
       return null;
   }

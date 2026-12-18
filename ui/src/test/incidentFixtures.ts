@@ -11,10 +11,20 @@
  *   env value is hidden, so KubePulse can't restore it.
  * - A resolved out-of-memory incident whose linked change the journal no longer holds.
  *
- * Text follows core (core/kubepulse/incidents/rollback.py, service/incidents.py).
+ * Each has one incident analysis ("Explain with AI"; api.md "Incident analyses", data-formats §9):
+ *
+ * - S14: the testbed stand-in's answer (testbed/llm-stub `explain`, the shape of
+ *   core/tests/data/remediation/s14-incident-replay.json): the image change as the likely trigger, a
+ *   rollback whose patch KubePulse computed from the change record, and a manual registry check.
+ * - S15: the stand-in's `insufficient_context` (only S14 is scripted), started automatically.
+ * - The crash loop: an analysis still running, so a new request answers 409 `analysis-in-progress`.
+ * - The resolved OOM: rejected, because the model cited a change item the pack did not hold.
+ *
+ * Text follows core (core/kubepulse/incidents/rollback.py, service/incidents.py,
+ * remediation/incident.py, remediation/validate.py).
  */
-import type { Change, IncidentChange, IncidentDetail, IncidentSummary, TimelineItem } from '../api/types';
-import { problem, type Routes } from './routes';
+import type { AnalysisJob, Change, IncidentChange, IncidentDetail, IncidentSummary, TimelineItem } from '../api/types';
+import { problem, type Reply, type Routes } from './routes';
 
 export interface IncidentNodes {
   cp: string;
@@ -30,11 +40,23 @@ export const S14_IMAGE_CHANGE_ID = 'c_5140a1b2c3d4e5f6';
 export const S14_SCALE_CHANGE_ID = 'c_5140f6e5d4c3b2a1';
 export const CRASH_ENV_CHANGE_ID = 'c_e7a1b2c3d4e5f607';
 export const MISSING_CHANGE_ID = 'c_0a0b0c0d0e0f1011';
+export const S14_ANALYSIS_ID = 'a_51400a1b2c3d4e5f';
+export const S15_ANALYSIS_ID = 'a_5150b1c2d3e4f501';
+export const CRASH_ANALYSIS_ID = 'a_c1a5e0f1e2d3c4b5';
+export const RESOLVED_ANALYSIS_ID = 'a_d0e50a1b2c3d4e5f';
+
+/** The testbed stand-in provider's model name and its label (testbed/llm-stub/server.py). */
+export const STUB_MODEL = 'kubepulse-llm-stub-not-a-model';
+const STUB_LABEL = '[Stand-in provider, not an AI model]';
+const SANDBOX_DETAIL = 'never run for incident actions: there is no scenario harness for arbitrary incidents';
+const LOG_TEMPLATES_ABSENT = 'no log templates: agent.logTemplates is off, or core does not read them yet';
 
 export interface IncidentSet {
   /** Newest opened first, as core lists them. */
   summaries: IncidentSummary[];
   details: ReadonlyMap<string, IncidentDetail>;
+  /** The incidents' analysis jobs by id (`GET /analyses/{id}`). */
+  analyses: ReadonlyMap<string, AnalysisJob>;
   /** The linked change records, for `/changes`. */
   changes: Change[];
   /** The timeline's `incident` items (opened, re-opened, resolved). */
@@ -190,7 +212,7 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
       ],
       linked_changes: [imageChange.id, scaleChange.id],
       linked_findings: [],
-      analyses: [],
+      analyses: [S14_ANALYSIS_ID],
       changes: s14Changes,
       missing_changes: [],
     },
@@ -231,7 +253,7 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
       ],
       linked_changes: [],
       linked_findings: [],
-      analyses: [],
+      analyses: [S15_ANALYSIS_ID],
       changes: [],
       missing_changes: [],
     },
@@ -280,7 +302,7 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
       ],
       linked_changes: [envChange.id],
       linked_findings: [],
-      analyses: [],
+      analyses: [CRASH_ANALYSIS_ID],
       changes: [
         {
           ...envChange,
@@ -322,7 +344,7 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
       triggers: [{ kind: 'reason', ref: '/Pod/data/cache-0#redis:OOMKilled', ts: iso(26 * HOUR + 2 * MIN) }],
       linked_changes: [MISSING_CHANGE_ID],
       linked_findings: [],
-      analyses: [],
+      analyses: [RESOLVED_ANALYSIS_ID],
       changes: [],
       missing_changes: [MISSING_CHANGE_ID],
     },
@@ -341,9 +363,230 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
   });
   const open = details.filter((d) => d.state === 'open');
 
+  // ---------------------------------------------------------------- incident analyses
+  const s14Rollback = s14Changes[0]!.rollback;
+  const validationSteps = (evidence: string) => [
+    { name: 'schema' as const, status: 'pass' as const, detail: 'the patch is well formed' },
+    { name: 'evidence' as const, status: 'pass' as const, detail: evidence },
+    { name: 'kubeconform' as const, status: 'skipped' as const, detail: 'enabled, but core bundles no offline schemas yet: not run' },
+    { name: 'dry_run' as const, status: 'skipped' as const, detail: 'disabled (remediation.validation.dryRun: false)' },
+    { name: 'policy' as const, status: 'skipped' as const, detail: 'disabled (remediation.validation.policy.engine: none)' },
+    { name: 'sandbox' as const, status: 'skipped' as const, detail: SANDBOX_DETAIL },
+  ];
+  const s14Created = iso(18 * MIN);
+  const s14Done = iso(18 * MIN - 3_000);
+  const s14Analysis: AnalysisJob = {
+    id: S14_ANALYSIS_ID,
+    incident_id: S14_INCIDENT_ID,
+    state: 'completed',
+    outcome: 'ok',
+    trigger: 'request',
+    provider: 'openai-compatible',
+    model: STUB_MODEL,
+    prompt_version: 'incident.v1',
+    pack_sha256: '7f3f4795ecb2ba7e53a545e02b14c96239e299f09d95018f61917d23017bdc70',
+    requested_by: 'token',
+    created_at: s14Created,
+    started_at: s14Created,
+    completed_at: s14Done,
+    error: null,
+    provider_calls: 1,
+    checks: [
+      { name: 'schema', status: 'pass', detail: 'the answer matches the schema' },
+      { name: 'citations', status: 'pass', detail: '5 cited items, all in the pack of 11' },
+    ],
+    pack: {
+      items: [
+        { id: 'I1', kind: 'incident', source: `incident ${S14_INCIDENT_ID}` },
+        { id: 'E1', kind: 'event', source: 'event e_5140e1a2b3c4d5e6' },
+        { id: 'S1', kind: 'status', source: `pod ${s14Pods[0]}` },
+        { id: 'S2', kind: 'status', source: `pod ${s14Pods[1]}` },
+        { id: 'S3', kind: 'status', source: `pod ${s14Pods[2]}` },
+        { id: 'C1', kind: 'change', source: `change ${imageChange.id}` },
+        { id: 'C2', kind: 'change', source: `change ${scaleChange.id}` },
+        { id: 'G1', kind: 'yaml', source: 'object apps/Deployment/shop/web' },
+        { id: 'G2', kind: 'yaml', source: `pod spec ${s14Pods[0]}` },
+        { id: 'G3', kind: 'yaml', source: 'object /Service/shop/web' },
+        { id: 'G4', kind: 'node-labels', source: `nodes ${nodes.w1}, ${nodes.w2}` },
+      ],
+      metadata: {
+        max_context_tokens: 6000,
+        token_estimate: 2870,
+        dropped: [],
+        missing: [],
+        log_templates: { count: 0, note: LOG_TEMPLATES_ABSENT },
+        redaction: { enabled: true, mask: ['hostnames', 'ips', 'tokens'], placeholders: { HOST: 2 } },
+      },
+    },
+    analysis: {
+      id: S14_ANALYSIS_ID,
+      incident_id: S14_INCIDENT_ID,
+      provider: 'openai-compatible',
+      model: STUB_MODEL,
+      prompt_version: 'incident.v1',
+      insufficient_context: false,
+      probable_cause: `${STUB_LABEL} The pods cannot pull the container image (E1, S1, S2). The incident started after change ${imageChange.id} (C1) set a new image, so that change is the likely trigger.`,
+      confidence: 0.5,
+      citations: ['I1', 'C1', 'E1', 'S1', 'S2'],
+      actions: [
+        {
+          kind: 'rollback',
+          description: `${STUB_LABEL} Roll back change ${imageChange.id} to the image used before it.`,
+          change_id: imageChange.id,
+          patch: s14Rollback.patch,
+          patch_source: 'computed',
+          risk: "The workload runs the previous image again, without the new image's changes.",
+          undo: `Re-apply change ${imageChange.id}.`,
+          citations: ['I1', 'C1'],
+          validation: {
+            valid: true,
+            unsafe: [],
+            steps: validationSteps(
+              `computed by KubePulse from change ${imageChange.id} (C1), not written by the model; its target is the record's object apps/Deployment/shop/web`,
+            ),
+          },
+          notes: [],
+        },
+        {
+          kind: 'manual',
+          description: `${STUB_LABEL} Check that the new image tag exists in the registry, then push it.`,
+          change_id: null,
+          patch: null,
+          patch_source: null,
+          risk: 'None: this only checks the registry.',
+          undo: 'Nothing to undo.',
+          citations: ['C1', 'E1'],
+          validation: null,
+          notes: ['manual action: text only, not validated'],
+        },
+      ],
+      dropped_actions: [],
+      flags: [],
+      created_at: s14Done,
+    },
+  };
+
+  const s15Created = iso(9 * MIN - 5_000);
+  const s15Analysis: AnalysisJob = {
+    id: S15_ANALYSIS_ID,
+    incident_id: S15_INCIDENT_ID,
+    state: 'completed',
+    outcome: 'insufficient_context',
+    trigger: 'auto',
+    provider: 'openai-compatible',
+    model: STUB_MODEL,
+    prompt_version: 'incident.v1',
+    pack_sha256: '3c1d9a7e5b2f40618e9d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a291807f6e5d4c3',
+    requested_by: 'auto',
+    created_at: s15Created,
+    started_at: s15Created,
+    completed_at: iso(9 * MIN - 7_000),
+    error: null,
+    provider_calls: 1,
+    checks: [
+      { name: 'schema', status: 'pass', detail: 'the answer matches the schema' },
+      { name: 'citations', status: 'pass', detail: '1 cited items, all in the pack of 3' },
+    ],
+    pack: {
+      items: [
+        { id: 'I1', kind: 'incident', source: `incident ${S15_INCIDENT_ID}` },
+        { id: 'S1', kind: 'status', source: `node ${nodes.w2}` },
+        { id: 'G1', kind: 'yaml', source: `object /Node//${nodes.w2}` },
+      ],
+      metadata: {
+        max_context_tokens: 6000,
+        token_estimate: 940,
+        dropped: [],
+        missing: [],
+        log_templates: { count: 0, note: LOG_TEMPLATES_ABSENT },
+        redaction: { enabled: true, mask: ['hostnames', 'ips', 'tokens'], placeholders: {} },
+      },
+    },
+    analysis: {
+      id: S15_ANALYSIS_ID,
+      incident_id: S15_INCIDENT_ID,
+      provider: 'openai-compatible',
+      model: STUB_MODEL,
+      prompt_version: 'incident.v1',
+      insufficient_context: true,
+      probable_cause: `${STUB_LABEL} No canned explanation for this incident: only the S14 bad-image (image_pull) demo is scripted.`,
+      confidence: 0,
+      citations: ['I1'],
+      actions: [],
+      dropped_actions: [],
+      flags: [],
+      created_at: iso(9 * MIN - 7_000),
+    },
+  };
+
+  const crashCreated = iso(40_000);
+  const crashAnalysis: AnalysisJob = {
+    id: CRASH_ANALYSIS_ID,
+    incident_id: CRASH_INCIDENT_ID,
+    state: 'running',
+    outcome: null,
+    trigger: 'request',
+    provider: 'openai-compatible',
+    model: STUB_MODEL,
+    prompt_version: 'incident.v1',
+    pack_sha256: '9b8a7c6d5e4f30211f0e9d8c7b6a5948372615a4b3c2d1e0f9a8b7c6d5e4f302',
+    requested_by: 'token',
+    created_at: crashCreated,
+    started_at: iso(39_000),
+    completed_at: null,
+    error: null,
+    provider_calls: 0,
+    checks: null,
+    analysis: null,
+    pack: {
+      items: [
+        { id: 'I1', kind: 'incident', source: `incident ${CRASH_INCIDENT_ID}` },
+        { id: 'S1', kind: 'status', source: `pod ${crashPods[0]}` },
+        { id: 'S2', kind: 'status', source: `pod ${crashPods[1]}` },
+        { id: 'C1', kind: 'change', source: `change ${envChange.id}` },
+        { id: 'G1', kind: 'yaml', source: 'object apps/Deployment/payments/api' },
+      ],
+      metadata: { max_context_tokens: 6000, token_estimate: 1620, dropped: [], missing: [] },
+    },
+  };
+
+  const resolvedCreated = iso(25 * HOUR + 30 * MIN);
+  const resolvedAnalysis: AnalysisJob = {
+    id: RESOLVED_ANALYSIS_ID,
+    incident_id: RESOLVED_INCIDENT_ID,
+    state: 'completed',
+    outcome: 'rejected',
+    trigger: 'request',
+    provider: 'openai-compatible',
+    model: 'qwen2.5-7b-instruct',
+    prompt_version: 'incident.v1',
+    pack_sha256: 'e4d3c2b1a0f9e8d7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a3928170615',
+    requested_by: 'token',
+    created_at: resolvedCreated,
+    started_at: resolvedCreated,
+    completed_at: iso(25 * HOUR + 29 * MIN),
+    error: null,
+    provider_calls: 1,
+    checks: [
+      { name: 'schema', status: 'pass', detail: 'the answer matches the schema' },
+      { name: 'citations', status: 'fail', detail: 'unknown_citation: C1 (pack items: I1, S1, G1, G2)' },
+    ],
+    analysis: null,
+    pack: {
+      items: [
+        { id: 'I1', kind: 'incident', source: `incident ${RESOLVED_INCIDENT_ID}` },
+        { id: 'S1', kind: 'status', source: 'pod /Pod/data/cache-0' },
+        { id: 'G1', kind: 'yaml', source: 'object apps/StatefulSet/data/cache' },
+        { id: 'G2', kind: 'node-labels', source: `nodes ${nodes.w1}` },
+      ],
+      metadata: { max_context_tokens: 6000, token_estimate: 1105, dropped: [], missing: [`change ${MISSING_CHANGE_ID}`] },
+    },
+  };
+
   return {
     summaries,
     details: new Map(details.map((d) => [d.id, d])),
+    analyses: new Map([s14Analysis, s15Analysis, crashAnalysis, resolvedAnalysis].map((a) => [a.id, a])),
     changes: [imageChange, scaleChange, envChange],
     timeline,
     overview: { open: open.length, critical: open.filter((d) => d.severity === 'critical').length },
@@ -369,9 +612,29 @@ function namespaceOf(key: string): string {
   return parts.length >= 4 ? (parts[2] ?? '') : '';
 }
 
-/** `GET /incidents` and `GET /incidents/{id}` as core answers them, over an incident set. */
+const PROBLEMS = 'https://kubepulse.example.io/problems/';
+
+/** A refusal with RFC 7807 extension members (`analysis_id`) and headers (`Retry-After`), as core sends it. */
+export function analysisRefusal(status: number, type: string, detail: string, extra: Record<string, unknown> = {}, headers?: Record<string, string>): Reply {
+  return { status, headers, body: { type: `${PROBLEMS}${type}`, title: `HTTP ${status}`, status, detail, ...extra } };
+}
+
+const INCIDENT_ID = /^i_[0-9a-f]{16}$/;
+
+/**
+ * `GET /incidents`, `GET /incidents/{id}`, `GET /analyses/{id}` and `POST /incidents/{id}/analysis`
+ * as core answers them, over an incident set. The POST answers like core in auth mode `none` (403
+ * `writes-disabled`), as every write in the mocked API does; see `tokenModeAnalysisRoutes`.
+ */
 export function incidentRoutes(set: () => IncidentSet): Routes {
   return {
+    'GET /api/v1/analyses/:id': ({ params }) => {
+      const id = params.id ?? '';
+      if (!/^a_[0-9a-f]{16}$/.test(id)) return problem(422, null, 'analysis_id: string does not match the pattern', 'Unprocessable Entity');
+      const found = set().analyses.get(id);
+      return found ? { body: found } : problem(404, 'not-found', 'analysis not found', 'Not Found');
+    },
+    'POST /api/v1/incidents/:id/analysis': analysisRefusal(403, 'writes-disabled', 'writes are disabled when dashboard.auth.mode is none; use token or oidc'),
     'GET /api/v1/incidents': ({ query }) => {
       const states = choices(query, 'state', STATES, true);
       const types = choices(query, 'type', TYPES);
@@ -401,9 +664,37 @@ export function incidentRoutes(set: () => IncidentSet): Routes {
     },
     'GET /api/v1/incidents/:id': ({ params }) => {
       const id = params.id ?? '';
-      if (!/^i_[0-9a-f]{16}$/.test(id)) return problem(422, null, 'incident_id: string does not match the pattern', 'Unprocessable Entity');
+      if (!INCIDENT_ID.test(id)) return problem(422, null, 'incident_id: string does not match the pattern', 'Unprocessable Entity');
       const found = set().details.get(id);
       return found ? { body: found } : problem(404, 'not-found', 'incident not found', 'Not Found');
+    },
+  };
+}
+
+/**
+ * `POST /incidents/{id}/analysis` as core answers it in auth mode `token`, over the set's analyses
+ * (api.md "Incident analyses"): an incident whose latest analysis is queued or running answers 409
+ * `analysis-in-progress` with its id (the crash loop); one whose latest analysis is `ok` or
+ * `insufficient_context` answers 200 `{reused: true}` with it (the evidence is unchanged: S14, S15);
+ * otherwise (rejected, failed or none) 202 with `newId`, which `onCreate` can make answerable.
+ */
+export function tokenModeAnalysisRoutes(set: () => IncidentSet, newId = 'a_0f1e2d3c4b5a6978', onCreate?: (incidentId: string, id: string) => void): Routes {
+  return {
+    'POST /api/v1/incidents/:id/analysis': ({ params }) => {
+      const id = params.id ?? '';
+      if (!INCIDENT_ID.test(id)) return problem(422, null, 'incident_id: string does not match the pattern', 'Unprocessable Entity');
+      const incident = set().details.get(id);
+      if (!incident) return problem(404, 'not-found', 'incident not found', 'Not Found');
+      const latestId = incident.analyses.at(-1);
+      const latest = latestId ? set().analyses.get(latestId) : undefined;
+      if (latest && (latest.state === 'queued' || latest.state === 'running')) {
+        return analysisRefusal(409, 'analysis-in-progress', 'another analysis of this incident is queued or running', { analysis_id: latest.id });
+      }
+      if (latest && latest.state === 'completed' && (latest.outcome === 'ok' || latest.outcome === 'insufficient_context')) {
+        return { status: 200, headers: { Location: `/api/v1/analyses/${latest.id}` }, body: { id: latest.id, reused: true } };
+      }
+      onCreate?.(id, newId);
+      return { status: 202, headers: { Location: `/api/v1/analyses/${newId}` }, body: { id: newId, reused: false } };
     },
   };
 }

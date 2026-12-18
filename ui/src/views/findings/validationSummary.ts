@@ -10,6 +10,12 @@ export const STEP_LABEL: Readonly<Record<ValidationStep['name'], string>> = {
   sandbox: 'Sandbox',
 };
 
+/**
+ * What every validation report has: a suggestion's ValidationReport, or an incident action's
+ * ActionValidation (the same report without `suggestion_id`; data-formats §9).
+ */
+export type ValidationResult = Pick<ValidationReport, 'valid' | 'unsafe' | 'steps'>;
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
@@ -25,7 +31,7 @@ export interface ValidationSummary {
  * kubeconform, dry run, policy and sandbox are skipped (each with its reason), so a valid
  * suggestion reads "Schema and evidence checks passed; 4 checks skipped".
  */
-export function summarizeValidation(report: ValidationReport): ValidationSummary {
+export function summarizeValidation(report: ValidationResult): ValidationSummary {
   const failed = report.steps.find((s) => s.status === 'fail');
   const passed = report.steps.filter((s) => s.status === 'pass');
   const skipped = report.steps.filter((s) => s.status === 'skipped');

@@ -183,6 +183,10 @@ class RuntimeEngine:
         self.seed = seed
         self.catalogue = catalogue or load_catalogue()
         self.rollout = with_window(rollout or RolloutParams(), window_seconds)
+        for detector in self.detectors:  # configured detectors with a cohort mode (isolation-forest)
+            configure = getattr(detector, "configure_rollout", None)
+            if callable(configure):
+                configure(self.rollout)
         # The modes' reference methods: always present for an enabled mode, never configured as
         # detectors (config.md, "Runtime detectors"). They run only with a RolloutContext.
         self.mode_detectors: list[Detector] = []
@@ -253,12 +257,14 @@ class RuntimeEngine:
         return max(spans, default=0)
 
     def lookback_seconds(self, ctx: RolloutContext | None = None, now: float | None = None) -> int:
-        """How much recent data `evaluate` wants: back to the last fit, plus two windows.
+        """How much recent data `evaluate` wants: back to the last fit, and the forecasters' context
+        (`context_seconds`), plus two windows.
 
         With a context and `now`, also back to `preWindows` before the rollout started (step and
         cohort modes' reference), at most `MAX_ROLLOUT_LOOKBACK_SECONDS`.
         """
         spans = [d.refit_seconds for d in self._scheduled() if isinstance(d, Scheduled)]
+        spans += [int(getattr(d, "context_seconds", 0)) for d in self.detectors]
         base = max(spans, default=0) + 2 * self.window_seconds
         if ctx is None or now is None:
             return base

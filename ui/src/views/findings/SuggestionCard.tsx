@@ -8,13 +8,9 @@ import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
 import { StateLabel, type StateKind } from '../../components/status/StateLabel';
 import { formatPercent } from '../../lib/format';
-import { suggestionAnchor } from './anchors';
+import { packAnchor, suggestionAnchor } from './anchors';
 import { PatchView } from './PatchView';
 import { UnsafeFlags, ValidationReportView } from './ValidationReportView';
-
-function packAnchor(jobId: string, itemId: string): string {
-  return `pack-${jobId}-${itemId}`;
-}
 
 const JOB_STATE: Readonly<Record<Remediation['state'], { state: StateKind; label: string }>> = {
   queued: { state: 'progress', label: 'Queued' },
@@ -23,18 +19,41 @@ const JOB_STATE: Readonly<Record<Remediation['state'], { state: StateKind; label
   failed: { state: 'failed', label: 'Failed' },
 };
 
-/** Citation chips (F1, K1, G1, ...), each linking to the pack item it names. */
-export function Citations({ citations, pack, jobId }: { citations: readonly string[]; pack: PackSummary | null | undefined; jobId: string }) {
+/** A pack item as a job stores it (id, kind and source; never its text). */
+export interface CitedItem {
+  id: string;
+  kind: string;
+  source: string;
+}
+
+/**
+ * Citation chips (F1, K1, G1, ...), each linking to the pack item it names: by default its entry in
+ * the job's pack list; `hrefFor` can send an item elsewhere (an incident's change item to its entry
+ * under Linked changes).
+ */
+export function Citations({
+  citations,
+  pack,
+  jobId,
+  hrefFor,
+  label = 'Citations',
+}: {
+  citations: readonly string[];
+  pack: { items: readonly CitedItem[] } | null | undefined;
+  jobId: string;
+  hrefFor?: (item: CitedItem) => string | null;
+  label?: string;
+}) {
   if (citations.length === 0) return <span className="kp-muted">No citations</span>;
   const items = new Map((pack?.items ?? []).map((item) => [item.id, item]));
   return (
-    <ul className="kp-chips" aria-label="Citations">
+    <ul className="kp-chips" aria-label={label}>
       {citations.map((id) => {
         const item = items.get(id);
         return (
           <li key={id}>
             {item ? (
-              <a className="kp-chip" href={`#${packAnchor(jobId, id)}`} title={`${item.kind}: ${item.source}`}>
+              <a className="kp-chip" href={hrefFor?.(item) ?? `#${packAnchor(jobId, id)}`} title={`${item.kind}: ${item.source}`}>
                 {id}
                 <span className="kp-visually-hidden">
                   , {item.kind}: {item.source}

@@ -69,7 +69,9 @@ class DraftEventRepo:
         with self._read("event_list") as session:
             rows = session.scalars(event_ops.list_statement(flt, after=after, limit=limit + 1)).all()
             items = [event_ops.event_document(r) for r in rows[:limit]]
-            next_cursor = encode_cursor([rows[limit - 1].ts, rows[limit - 1].id]) if len(rows) > limit else None
+            next_cursor = (
+                encode_cursor([rows[limit - 1].ts, rows[limit - 1].id]) if len(rows) > limit else None
+            )
             return Page(items, next_cursor)
 
     def event_rows_since(
@@ -190,7 +192,11 @@ def core_v1_event(
 ) -> dict[str, Any]:
     """A core/v1 Event (the involvedObject form)."""
     return {
-        "metadata": {"name": f"{name}.{reason.lower()}", "namespace": namespace, "uid": f"v1-{name}-{reason}"},
+        "metadata": {
+            "name": f"{name}.{reason.lower()}",
+            "namespace": namespace,
+            "uid": f"v1-{name}-{reason}",
+        },
         "involvedObject": {"apiVersion": "v1", "kind": "Pod", "name": name, "namespace": namespace},
         "reason": reason,
         "message": message,
@@ -203,6 +209,6 @@ def core_v1_event(
 
 
 def after_seconds(base: str, seconds: float) -> str:
-    return (datetime.strptime(base, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) + timedelta(seconds=seconds)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    return (
+        datetime.strptime(base, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) + timedelta(seconds=seconds)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -6,11 +6,13 @@ thread, so the same history and window give the same detections.
 
 **Vectors.** Each node at each window is a vector of its `baseline: true` features (features.yaml),
 standardised against the node's OWN clean history: `z = (x - median) / scale`, with `scale =
-max(1.4826 x MAD, noise_floor)` per (node, feature). A dead zone then drops ordinary noise:
+max(1.4826 x MAD, noise_floor / 2)` per (node, feature). A dead zone then drops ordinary noise:
 `v = sign(z) x max(|z| - deadzone_sigmas, 0)`, so a feature contributes only once it leaves
-`deadzone_sigmas` (2) scales of its own median. Without the dead zone the forest spends most of its
-splits on harmless noise in the features that did not move, and an anomaly in two features scores
-like an ordinary point (measured on synthetic data while building this, 2026-12-18).
+`deadzone_sigmas` (2) scales of its own median, and never for a deviation below its noise floor.
+Without the dead zone the forest spends most of its splits on harmless noise in the features that
+did not move, and an anomaly in two of seven features scores like an ordinary point; with the full
+noise floor as the scale, quiet features never leave the dead zone in clean history and the forest
+has nothing to split on (both measured on synthetic data while building this, 2026-12-18).
 
 **Forests.** One forest per feature set, pooled over the nodes (each node is still compared with
 its own history through its standardisation, and the cost of a window does not grow with one model
@@ -43,7 +45,7 @@ history, 1 at the most unusual clean vector.
   windows after its steps settled (a majority present). When the pending cohort's median excess
   is itself at least `SHARED_EXCESS` (1), the change is cluster-wide (the S1 lesson): no cohort
   detection. Else each upgraded node's risk is the anchors at `e_u - max(e_pending, 0)`, and it is
-  reported only when one of its attributed features is a rollout feature moving in its worse
+  reported only when its strongest attributed feature is a rollout feature moving in its worse
   direction (drains move CPU and memory between nodes by design). `step_id` is its upgrade step.
 
 **Explanation** (per-feature deviation, not path attribution): the features of the scoring forest
@@ -71,7 +73,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
-import numpy.typing as npt
 
 from kubepulse.runtime.cost import CostMeter
 from kubepulse.runtime.detectors import params as checks
@@ -97,6 +98,7 @@ log = logging.getLogger(__name__)
 
 NAME: Final = "isolation-forest"
 MAD_TO_SIGMA: Final = 1.4826
+SCALE_FLOOR_FRACTION: Final = 0.5  # the scale is at least half the noise floor
 MIN_FEATURES: Final = 2
 MIN_TRAIN_ROWS: Final = 32
 MAX_TRAIN_ROWS: Final = 200_000
@@ -239,7 +241,9 @@ class IsolationForestDetector:
         self.params = params or IsolationForestParams()
         self.catalogue = catalogue or load_catalogue()
         self.rollout = rollout or RolloutParams(window_seconds=window_seconds)
-        self.model_dir = data_dir / "models" / NAME / _safe_component(cluster) if data_dir is not None else None
+        self.model_dir = (
+            data_dir / "models" / NAME / _safe_component(cluster) if data_dir is not None else None
+        )
         self.seed = 0
         self._fit = _Fit(fit_step=window_seconds)
         self._meter = CostMeter()
@@ -309,9 +313,11 @@ class IsolationForestDetector:
         start = end - self.history_seconds
         min_points = self._min_points(fit_step)
         grids: dict[str, dict[str, tuple[FloatArray, FloatArray]]] = {}
+        seen: set[str] = set()
         for (kind, node, feature), (ts, values) in series(frame, self.catalogue.baseline_features).items():
             if kind != "node":
                 continue
+            seen.add(node)
             keep = ts > start
             if fit_step != self.step:
                 keep &= np.mod(ts, fit_step) == 0
@@ -320,10 +326,12 @@ class IsolationForestDetector:
             ts, values = ts[keep], values[keep]
             median = float(np.median(values))
             spread = MAD_TO_SIGMA * float(np.median(np.abs(values - median)))
-            scale = max(spread, self.catalogue.noise_floor(feature))
+            scale = max(spread, SCALE_FLOOR_FRACTION * self.catalogue.noise_floor(feature))
             fitted.baselines[(node, feature)] = Baseline(median, scale, int(values.size))
             grids.setdefault(node, {})[feature] = (ts, values)
         nodes = sorted(grids)
+        for node in sorted(seen - set(grids)):
+            fitted.skipped[node] = "insufficient_history"
         if not nodes:
             return
         order = [f.name for f in self.catalogue.features if f.baseline]
@@ -439,7 +447,12 @@ class IsolationForestDetector:
         return out
 
     def _score_nodes(
-        self, fit: _Fit, values: Mapping[str, Mapping[str, FloatArray]], times: Sequence[float], *, together: bool
+        self,
+        fit: _Fit,
+        values: Mapping[str, Mapping[str, FloatArray]],
+        times: Sequence[float],
+        *,
+        together: bool,
     ) -> dict[str, list[_Scored | None]]:
         """Each node's vectors at `times`, scored. With `together`, every time must use the same
         forest (the full one when all of them have every full feature, else steady)."""
@@ -466,8 +479,8 @@ class IsolationForestDetector:
             scores = -np.asarray(forest.model.score_samples(self._transform(z)), dtype=np.float64)
             excess = forest.excess(scores)
             for (node, i, _), score, e in zip(items, scores.tolist(), excess.tolist(), strict=True):
-                raw = tuple(float(values[node][f][i]) for f in forest.features)
-                out[node][i] = _Scored(forest, float(times[i]), raw, float(score), float(e))
+                observed = tuple(float(values[node][f][i]) for f in forest.features)
+                out[node][i] = _Scored(forest, float(times[i]), observed, float(score), float(e))
         return out
 
     def _forest_for(
@@ -477,9 +490,8 @@ class IsolationForestDetector:
             forest = fit.forests.get(name)
             if forest is None or forest.status != "fitted" or node not in forest.nodes:
                 continue
-            if all(
-                f in columns and all(not math.isnan(float(columns[f][i])) for i in at) for f in forest.features
-            ):
+            present = (f in columns and not np.isnan(columns[f][list(at)]).any() for f in forest.features)
+            if all(present):
                 return forest
         return None
 
@@ -508,7 +520,7 @@ class IsolationForestDetector:
                     ts=iso(end),
                     risk=risk,
                     attributions=self._attribute(fit, node, last),
-                    lead=f"is unlike its own history ({self._phrase(last.forest, sustained)})",
+                    lead=f"is unlike its own history, {self._phrase(last.forest, sustained)}",
                 )
             )
         return detections
@@ -553,8 +565,9 @@ class IsolationForestDetector:
             if risk <= 0:
                 continue
             attributions = self._attribute(fit, node, latest[node])
-            if not any(self._worse(a.feature, a.delta) for a in attributions):
-                continue  # not a rollout risk (CPU or memory moved, or a feature improved)
+            strongest = max(attributions, key=lambda a: (a.weight, a.feature))
+            if not self._worse(strongest.feature, strongest.delta):
+                continue  # not a rollout risk: CPU or memory moved most, or a feature improved
             step = upgrade_step_of(ctx, node, end)
             detections.append(
                 entity_detection(
@@ -583,9 +596,10 @@ class IsolationForestDetector:
 
     def _phrase(self, forest: Forest, sustained: float) -> str:
         if sustained >= 1.0:
-            return f"its vector is more isolated than any clean-history vector for two windows ({forest.name} forest)"
-        share = self.params.contamination
-        return f"its vector is in the most isolated {share:.0%} of clean history for two windows ({forest.name} forest)"
+            where = "more isolated than any clean-history vector"
+        else:
+            where = f"among the most isolated {self.params.contamination:.0%} of clean-history vectors"
+        return f"{where} for two windows (isolation forest on its {forest.name} vector)"
 
     def _attribute(self, fit: _Fit, node: str, scored: _Scored) -> list[Attribution]:
         """Per-feature deviation from the node's clean median (module docstring, Explanation)."""
@@ -659,7 +673,9 @@ class IsolationForestDetector:
             log.warning("%s: cannot write model metadata (%s)", NAME, exc.strerror or exc.__class__.__name__)
 
 
-def _complete_rows(columns: Mapping[str, tuple[FloatArray, FloatArray]], features: Sequence[str]) -> FloatArray:
+def _complete_rows(
+    columns: Mapping[str, tuple[FloatArray, FloatArray]], features: Sequence[str]
+) -> FloatArray:
     """The rows (times) at which every one of `features` has a value, as a (rows x features) matrix."""
     common: FloatArray | None = None
     for feature in features:

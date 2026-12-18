@@ -1,5 +1,5 @@
-import type { UnsafeFlag, ValidationReport, ValidationStep } from '../../api/types';
-import { STEP_LABEL, summarizeValidation } from './validationSummary';
+import type { UnsafeFlag, ValidationStep } from '../../api/types';
+import { STEP_LABEL, summarizeValidation, type ValidationResult } from './validationSummary';
 import { KpTable } from '../../components/data/KpTable';
 import { Notice } from '../../components/feedback';
 import { StateLabel, type StateKind } from '../../components/status/StateLabel';
@@ -38,8 +38,26 @@ export function UnsafeFlags({ flags }: { flags: readonly UnsafeFlag[] }) {
   );
 }
 
-/** The validation report: a one-line summary, the unsafe flags, then every step with its detail. */
-export function ValidationReportView({ report, hideUnsafe = false }: { report: ValidationReport; hideUnsafe?: boolean }) {
+/**
+ * The validation report: a one-line summary, the unsafe flags, then every step with its detail.
+ * `stepNote` adds a sentence under a step's detail (an incident action's sandbox step says why it
+ * never runs).
+ */
+export function ValidationReportView({
+  report,
+  hideUnsafe = false,
+  label = 'Validation steps',
+  stepNote,
+  cardsBelowMd = false,
+}: {
+  report: ValidationResult;
+  hideUnsafe?: boolean;
+  /** The steps table's accessible name. */
+  label?: string;
+  stepNote?: (step: ValidationStep) => string | null;
+  /** Stack the steps as cards below `md` (KpTable). */
+  cardsBelowMd?: boolean;
+}) {
   const summary = summarizeValidation(report);
   return (
     <div className="kp-validation">
@@ -48,10 +66,11 @@ export function ValidationReportView({ report, hideUnsafe = false }: { report: V
       </p>
       {hideUnsafe ? null : <UnsafeFlags flags={report.unsafe} />}
       <KpTable<ValidationStep>
-        label="Validation steps"
+        label={label}
         rows={report.steps}
         rowKey={(s) => s.name}
         size="sm"
+        cardsBelowMd={cardsBelowMd}
         columns={[
           { key: 'name', header: 'Check', render: (s) => STEP_LABEL[s.name] },
           {
@@ -62,7 +81,18 @@ export function ValidationReportView({ report, hideUnsafe = false }: { report: V
           {
             key: 'detail',
             header: 'Detail or reason skipped',
-            render: (s) => s.detail || <span className="kp-muted">No detail</span>,
+            render: (s) => {
+              const note = stepNote?.(s) ?? null;
+              const detail = s.detail || <span className="kp-muted">No detail</span>;
+              return note ? (
+                <span className="kp-cell-stack">
+                  <span>{detail}</span>
+                  <span className="kp-muted">{note}</span>
+                </span>
+              ) : (
+                detail
+              );
+            },
           },
         ]}
         empty={<span className="kp-muted">No steps were recorded.</span>}

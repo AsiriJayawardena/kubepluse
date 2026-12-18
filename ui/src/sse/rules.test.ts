@@ -114,8 +114,56 @@ describe('notificationFor: incident.*', () => {
   });
 });
 
+const analysis = (state: string, outcome: string | null, extra: Record<string, unknown> = {}) =>
+  event('analysis.updated', { id: 'a_51400a1b2c3d4e5f', incident_id: 'i_a14e1d2c3b4f5061', state, outcome, ...extra });
+
+// One row per `analysis.updated` line of docs/specs/ui-design.md, "What raises what".
+describe('notificationFor: analysis.updated', () => {
+  it('completed ok: an info toast with "View analysis", quiet on that incident’s own page', () => {
+    expect(notificationFor(analysis('completed', 'ok'))).toEqual({
+      kind: 'info',
+      surface: 'toast',
+      title: 'Incident explanation ready',
+      body: 'The model named a probable cause with its evidence, and KubePulse checked every suggested action. Advise only: nothing is applied.',
+      link: { to: '/incidents/i_a14e1d2c3b4f5061#explain', label: 'View analysis' },
+      quietOn: '/incidents/i_a14e1d2c3b4f5061',
+    });
+  });
+
+  it('completed insufficient_context: an info toast', () => {
+    expect(notificationFor(analysis('completed', 'insufficient_context'))).toMatchObject({
+      kind: 'info',
+      surface: 'toast',
+      title: 'Incident explanation: not enough evidence',
+      link: { to: '/incidents/i_a14e1d2c3b4f5061#explain', label: 'View analysis' },
+      quietOn: '/incidents/i_a14e1d2c3b4f5061',
+    });
+  });
+
+  it('completed rejected, or failed: a warning toast that stays', () => {
+    expect(notificationFor(analysis('completed', 'rejected'))).toMatchObject({ kind: 'warning', surface: 'toast', title: 'Incident explanation rejected' });
+    expect(notificationFor(analysis('failed', null))).toMatchObject({
+      kind: 'warning',
+      surface: 'toast',
+      title: 'Incident explanation failed',
+      quietOn: '/incidents/i_a14e1d2c3b4f5061',
+    });
+  });
+
+  it('queued and running raise nothing: the incident page updates in place', () => {
+    expect(notificationFor(analysis('queued', null))).toBeNull();
+    expect(notificationFor(analysis('running', null))).toBeNull();
+  });
+
+  it('reads untrusted data defensively', () => {
+    expect(notificationFor(event('analysis.updated', 'junk'))).toBeNull();
+    expect(notificationFor(analysis('completed', 'explode'))).toBeNull();
+    expect(notificationFor(analysis('completed', 'ok', { incident_id: 42 }))).toMatchObject({ kind: 'info', link: undefined, quietOn: undefined });
+  });
+});
+
 describe('notificationFor: other events', () => {
-  it.each(['rollout.updated', 'finding.created', 'detection.created', 'incident.updated', 'something.else'])('%s raises nothing yet', (type) => {
+  it.each(['rollout.updated', 'finding.created', 'detection.created', 'incident.updated', 'remediation.updated', 'something.else'])('%s raises nothing yet', (type) => {
     expect(notificationFor(event(type, { action: 'pause', severity: 'critical' }))).toBeNull();
   });
 });

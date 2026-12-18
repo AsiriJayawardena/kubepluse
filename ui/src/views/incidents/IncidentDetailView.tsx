@@ -18,6 +18,7 @@ import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { findingHref, nodeHref, rolloutHref, workloadHref } from '../../lib/links';
 import { objectKeyLabel } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
+import { ExplainWithAI } from './ExplainWithAI';
 import { IncidentTimeline } from './IncidentTimeline';
 import { DuringRolloutTag, IncidentStateLabel } from './IncidentLabels';
 import {
@@ -25,6 +26,7 @@ import {
   changeTitle,
   entityHref,
   entityLabel,
+  EXPLAIN_ANCHOR,
   formatConfidence,
   incidentTitle,
   INCIDENT_TYPE_LABEL,
@@ -136,56 +138,50 @@ function Summary({ incident, now }: { incident: IncidentDetail; now: number }) {
 /**
  * The likely cause from the fixed rules (data-formats §9, "Cause rules"): the rule's sentence, its
  * id, its confidence (a fixed value per rule, not a probability) and the change it names as the
- * likely trigger. Then where Explain with AI will sit once core serves incident analyses.
+ * likely trigger.
  */
 function LikelyCause({ incident }: { incident: IncidentDetail }) {
   const { cause } = incident;
   const trigger = cause.change_id ? incident.changes.find((c) => c.id === cause.change_id) : undefined;
   return (
-    <>
-      <div className="kp-incident-cause">
-        <p className="kp-incident-cause__text">{incident.likely_cause}</p>
-        <KeyValueList
-          label="Likely cause"
-          items={[
-            { label: 'Rule', value: <Mono>{cause.rule}</Mono> },
-            {
-              label: 'Confidence',
-              value: (
-                <span className="kp-cell-stack">
-                  <span>
-                    <span className="kp-num">{formatConfidence(cause.confidence)}</span> · rule-based, not calibrated
-                  </span>
-                  <span className="kp-muted">A fixed value per rule that ranks causes; it is not a probability.</span>
+    <div className="kp-incident-cause">
+      <p className="kp-incident-cause__text">{incident.likely_cause}</p>
+      <KeyValueList
+        label="Likely cause"
+        items={[
+          { label: 'Rule', value: <Mono>{cause.rule}</Mono> },
+          {
+            label: 'Confidence',
+            value: (
+              <span className="kp-cell-stack">
+                <span>
+                  <span className="kp-num">{formatConfidence(cause.confidence)}</span> · rule-based, not calibrated
                 </span>
-              ),
-            },
-            {
-              label: 'Likely trigger',
-              value: trigger ? (
-                <span className="kp-cell-stack">
-                  <Link href={`#${changeAnchor(trigger.id)}`}>{changeTitle(trigger)}</Link>
-                  <span className="kp-muted">
-                    <Timestamp iso={trigger.ts} /> · tool <code className="kp-code">{trigger.manager ?? 'not known'}</code>
-                  </span>
+                <span className="kp-muted">A fixed value per rule that ranks causes; it is not a probability.</span>
+              </span>
+            ),
+          },
+          {
+            label: 'Likely trigger',
+            value: trigger ? (
+              <span className="kp-cell-stack">
+                <Link href={`#${changeAnchor(trigger.id)}`}>{changeTitle(trigger)}</Link>
+                <span className="kp-muted">
+                  <Timestamp iso={trigger.ts} /> · tool <code className="kp-code">{trigger.manager ?? 'not known'}</code>
                 </span>
-              ) : cause.change_id ? (
-                <span className="kp-cell-stack">
-                  <Mono>{cause.change_id}</Mono>
-                  <span className="kp-muted">No longer stored by the change journal.</span>
-                </span>
-              ) : (
-                <span className="kp-muted">None: no linked change is of the kind this rule looks for.</span>
-              ),
-            },
-          ]}
-        />
-      </div>
-      <p className="kp-incident-explain">
-        <strong>Explain with AI:</strong> not available in this release of core, which does not run incident analyses yet.
-        The likely cause above comes from fixed rules, not from a model.
-      </p>
-    </>
+              </span>
+            ) : cause.change_id ? (
+              <span className="kp-cell-stack">
+                <Mono>{cause.change_id}</Mono>
+                <span className="kp-muted">No longer stored by the change journal.</span>
+              </span>
+            ) : (
+              <span className="kp-muted">None: no linked change is of the kind this rule looks for.</span>
+            ),
+          },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -253,6 +249,14 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
         <LikelyCause incident={incident} />
       </Section>
 
+      <Section
+        id={EXPLAIN_ANCHOR}
+        title="Explain with AI"
+        description="An optional explanation by the configured LLM, from this incident's redacted evidence, with every suggested action checked by KubePulse."
+      >
+        <ExplainWithAI incident={incident} />
+      </Section>
+
       <Section id="timeline" title="Timeline" description="Oldest first: when the incident opened, each signal that joined it, and the linked changes.">
         <IncidentTimeline items={incident.timeline} triggers={incident.triggers} linkedChanges={linked} now={now} />
       </Section>
@@ -290,9 +294,10 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
 
 /**
  * Route `/incidents/:id` (docs/specs/ui-design.md, "Incident detail"): the summary, the likely cause
- * from the rules, the incident's timeline, the linked changes with their rollback proposals (never
- * applied: there is no apply control), the affected pods, nodes and workloads, and linked findings.
- * Updates live from SSE `incident.*` and polls while open.
+ * from the rules, Explain with AI (an optional LLM analysis, advise only), the incident's timeline,
+ * the linked changes with their rollback proposals (never applied: there is no apply control), the
+ * affected pods, nodes and workloads, and linked findings. Updates live from SSE `incident.*` and
+ * `analysis.updated`, and polls while open.
  */
 export function IncidentDetailView() {
   const { id = '' } = useParams();

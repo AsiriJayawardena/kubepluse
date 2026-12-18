@@ -38,13 +38,6 @@
   margin-block-end: $spacing-05;
 }
 
-.kp-incident-explain {
-  @include type.type-style('body-compact-01');
-
-  margin-block-start: $spacing-04;
-  color: $text-secondary;
-}
-
 .kp-incident-timeline .kp-timeline__title {
   overflow-wrap: anywhere;
 }
@@ -148,9 +141,120 @@
 }
 
 // Carbon's multi-line snippet scrolls inside itself; the wrapper only keeps it from widening the page.
-.kp-rollback__code {
+.kp-rollback__code,
+.kp-analysis__code {
   min-inline-size: 0;
   max-inline-size: 100%;
+}
+
+// Explain with AI (docs/specs/ui-design.md, "Explain with AI"): the request row, the analysis on
+// $layer-01, its actions on $layer-02 inside it, separated by space. No borders or stripes; the
+// patch scrolls inside its own code block, never the page.
+.kp-explain__actions {
+  flex-wrap: wrap;
+}
+
+.kp-explain__earlier {
+  margin-block-start: $spacing-07;
+}
+
+.kp-explain__earlier-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  list-style: none;
+}
+
+.kp-analysis {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-06;
+  min-inline-size: 0;
+  margin-block-start: $spacing-05;
+  padding: $spacing-05;
+  background-color: $layer-01;
+  color: $text-primary;
+  overflow-wrap: anywhere;
+}
+
+.kp-analysis__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03 $spacing-05;
+}
+
+.kp-analysis__meta {
+  @include type.type-style('body-compact-01');
+}
+
+.kp-analysis__part {
+  min-inline-size: 0;
+}
+
+.kp-analysis__heading {
+  @include type.type-style('productive-heading-02');
+
+  margin-block-end: $spacing-03;
+  color: $text-primary;
+}
+
+.kp-analysis__cause {
+  @include type.type-style('body-01');
+
+  max-inline-size: 48rem;
+  margin-block-end: $spacing-04;
+}
+
+.kp-analysis__checks,
+.kp-analysis__dropped,
+.kp-analysis__flags {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+  list-style: none;
+}
+
+.kp-analysis__detail,
+.kp-analysis__source {
+  overflow-wrap: anywhere;
+}
+
+.kp-analysis__actions {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+  list-style: none;
+}
+
+// One action, on the next layer up.
+.kp-analysis-action {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+  min-inline-size: 0;
+  padding: $spacing-05;
+  background-color: $layer-02;
+}
+
+.kp-analysis-action__title {
+  @include type.type-style('heading-compact-01');
+}
+
+.kp-analysis-action__description,
+.kp-analysis-action__source {
+  @include type.type-style('body-compact-01');
+
+  max-inline-size: 48rem;
+}
+
+// Inside an action the patch and step labels sit closer than in a linked change.
+.kp-analysis-action .kp-rollback__label {
+  margin-block: 0;
+}
+
+.kp-analysis-action .kp-rollback__target {
+  margin-block-end: 0;
 }
 
 .kp-rollback__note {
