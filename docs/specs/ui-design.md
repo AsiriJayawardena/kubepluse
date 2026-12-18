@@ -117,7 +117,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
   - **Investigate:** Incidents, Workloads
   - **System:** Settings, Audit log
 - **Not built yet** (a placeholder page): the entry stays, with its label in `$text-helper` and a gray "Soon" `Tag`. Its page says so plainly, lists what it will show and links to what works today, so it never looks broken.
-- **Badges:** a count beside an entry when it is non-zero: open findings on Upgrade readiness, detections in the last 24 h at investigate or above on Detections (both from the overview). Visual only; screen readers get the count as the link's description, so the link's name stays its label. In the rail the count sits on the icon's corner.
+- **Badges:** a count beside an entry when it is non-zero: open findings on Upgrade readiness, detections in the last 24 h at investigate or above on Detections, open incidents on Incidents (all from the overview). Visual only; screen readers get the count as the link's description, so the link's name stays its label. In the rail the count sits on the icon's corner.
 - **Active entry:** Carbon's selected style (`$background-selected` and the 3 px `$border-interactive` indicator, a functional indicator per principle 5) and `aria-current="page"`.
 
 ### Responsive layout
@@ -140,6 +140,14 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 - **Rollouts** (`/rollouts`): the watched rollout first, on a `$layer-01` panel: versions, kind, recommendation, cohort progress (a Carbon `ProgressBar`, upgraded nodes out of all) and the current step. Then a table of rollouts (cards below `md`) with a phase filter (default: ended) and cursor paging. With no rollout at all, the empty state explains auto-detection and the RolloutMonitor resource.
 - **Rollout monitor** (`/rollouts/:id`), in this order: a `Banner` (error) while the action is `pause` and the rollout is watched; the summary (versions, phase and reason, origin, kind, duration); the recommendation (action, risk, since, and each reason detection with its explanation and node); the step timeline; the cohort chart; risk over time; the rollout's detections with mode and step filters.
 - **Step timeline:** one row per node, nodes with steps in the order of their first step, then the pending nodes ("Not started"). Each row draws its steps to scale over the rollout's span (finished steps in `--kp-context`, the current step in `--kp-accent`; decorative and `aria-hidden`), above the same steps as text (kind, start, duration, "In progress"). The current step's row is tinted `--kp-accent-subtle`. The track shrinks with the page; it never scrolls sideways.
+- **Incidents** (`/incidents`): the default view lists open incidents first, then resolved ones, as two tables (newest opened first, each with its own cursor paging); the State filter (Open first, Open, Resolved, All) shows one list instead. The filters (state, type, severity at or above, namespace with "No namespace: nodes and the cluster", entity kind) are applied by core and kept in the URL, so the overview tile can link to a filtered list. A row shows the severity, the type and entity (linking to the incident), the likely cause (two lines with More), the cause confidence marked "rule-based", when it opened (and "re-opened" when it was), the last signal, the affected pods and nodes, and a "During rollout" tag. Cards below `lg`. The empty state says what opens an incident. Node detail lists the node's own open incidents the same way.
+- **Incident detail** (`/incidents/:id`), in this order:
+  - the header: severity, type, the entity linked to its Node or Workload page, the state with its times (opened, re-opened, resolved, last signal), and the rollout it happened during, linked to its monitor;
+  - the **likely cause** panel on `--kp-accent-subtle`: the rule's sentence, the rule id, the confidence labelled "rule-based, not calibrated", and the likely trigger change, linked to its entry under Linked changes;
+  - **Explain with AI** once core serves incident analyses; until then one muted line says it is not available in this release of core, with no button;
+  - the incident's timeline, oldest first: opened, re-opened, resolved, each trigger in words, and each linked change (the first 25, then "Show all");
+  - **linked changes**, each with its summary, tool, actor and time, the diff behind "Show details and diff", and its **rollback proposal**. When core offers one: "Proposal only: KubePulse never applies changes", the description, the steps, the JSON Patch in a copyable code block that scrolls inside itself, the notes and the undo. When core refuses: "No rollback offered" and core's reason in plain words. **No apply control exists anywhere.** A notice names linked changes the change journal no longer holds;
+  - the affected pods, nodes (linked) and workloads (linked), and the linked findings (linked to Finding detail).
 - **Cohort chart feature:** a menu of catalogue features, defaulting to the top reason detection's `series_feature`, else `probe_success:cross_node_pod`. Requests ask for at most 240 points over the rollout's span. When the metrics store is down the chart shows its notice and the rest of the page stays.
 - **Toggles:** Carbon's `Toggle` draws its on state in `$support-success` (green), so binary view options use a `Checkbox` instead.
 
@@ -190,8 +198,9 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | `detection.created` | risk ≥ `investigate` | warning | Panel |
 | `remediation.updated` | validated, failed or unsafe | info, warning or error | Toast + panel |
 | `agent.silent` / `agent.recovered` | any | warning / info | Panel; overview tile |
-| `incident.opened` | high or critical | error | Toast + panel; overview tile |
-| `incident.opened` | low or medium | warning | Panel; overview tile |
+| `incident.opened` | high or critical | error | Toast with "View incident" (none on that incident's page) + panel; overview tile |
+| `incident.opened` | medium | warning | Toast with "View incident" (none on that incident's page) + panel; overview tile |
+| `incident.opened` | low | warning | Panel; overview tile |
 | `incident.resolved` | any | info | Panel |
 | `analysis.updated` | ready, or ready with failed checks | info or warning | Toast + panel |
 | `change.recorded` | any | none | Timeline and workload pages update live; no notification |

@@ -1726,28 +1726,19 @@ class Store:
         values: Mapping[str, Any],
         steps: Sequence[Mapping[str, Any]] = (),
         recommendation: Mapping[str, Any] | None = None,
-        *,
-        reset: bool = False,
     ) -> None:
         """Upsert one rollout, its steps and this window's recommendation in one transaction.
 
         `values` holds `id` and the columns to set (all required columns for a new rollout). Steps
         are inserted or updated by id. The recommendation is inserted once per (rollout, `ts`): a
-        window scored again keeps its first row. `reset` drops the rollout's earlier row, steps and
-        history first (a new RolloutMonitor under an old name, so the same id).
+        window scored again keeps its first row. Nothing is ever deleted here: a new RolloutMonitor
+        under an old name has its own id (data-formats §5 `rollout_id`), so it never meets the
+        older rollout's rows.
         """
         now = self._clock()
         rollout_id = str(values["id"])
         with self._write("rollout_save") as session:
             row = session.get(Rollout, rollout_id)
-            if reset and row is not None:
-                session.execute(delete(RolloutStepRecord).where(RolloutStepRecord.rollout_id == rollout_id))
-                session.execute(
-                    delete(RecommendationRecord).where(RecommendationRecord.rollout_id == rollout_id)
-                )
-                session.delete(row)
-                session.flush()
-                row = None
             fields = {k: v for k, v in values.items() if k in ROLLOUT_COLUMNS and k != "id"}
             fields.pop("created_at", None)
             fields.pop("updated_at", None)
@@ -1892,42 +1883,50 @@ class Store:
         """Step starts in the window, in timeline order (ts desc, id asc), after the cursor.
 
         A step stored under two rollouts (one superseded the other) is one item, under the older
-        rollout id (the smallest).
+        rollout: the earliest `started_at`, the smaller id on a tie (api.md, "Phasing"). The step id
+        is a hash of its kind, node and start, so one id is one step whatever rollout holds it. A
+        step whose rollout row is gone sorts last and keeps its rollout id, without versions.
         """
         with self._read("timeline_steps") as session:
-            query = select(
-                RolloutStepRecord.id,
-                RolloutStepRecord.kind,
-                RolloutStepRecord.node,
-                RolloutStepRecord.ts_start,
-                func.min(RolloutStepRecord.rollout_id),
-            ).where(RolloutStepRecord.ts_start >= from_ts, RolloutStepRecord.ts_start <= to_ts)
+            # The partition is one step id; every row of it has the same start, so the cursor can
+            # be applied before ranking.
+            where = [RolloutStepRecord.ts_start >= from_ts, RolloutStepRecord.ts_start <= to_ts]
             if after is not None:
-                query = query.where(
-                    keyset_after(RolloutStepRecord.ts_start, RolloutStepRecord.id, "step", after)
+                where.append(keyset_after(RolloutStepRecord.ts_start, RolloutStepRecord.id, "step", after))
+            started = func.coalesce(Rollout.started_at, "9999-12-31T23:59:59Z")
+            ranked = (
+                select(
+                    RolloutStepRecord.id.label("id"),
+                    RolloutStepRecord.kind.label("kind"),
+                    RolloutStepRecord.node.label("node"),
+                    RolloutStepRecord.ts_start.label("ts_start"),
+                    RolloutStepRecord.rollout_id.label("rollout_id"),
+                    Rollout.from_version.label("from_version"),
+                    Rollout.to_version.label("to_version"),
+                    func.row_number()
+                    .over(partition_by=RolloutStepRecord.id, order_by=(started, RolloutStepRecord.rollout_id))
+                    .label("rank"),
                 )
+                .outerjoin(Rollout, Rollout.id == RolloutStepRecord.rollout_id)
+                .where(*where)
+                .subquery()
+            )
             rows = session.execute(
-                query.group_by(
-                    RolloutStepRecord.id,
-                    RolloutStepRecord.kind,
-                    RolloutStepRecord.node,
-                    RolloutStepRecord.ts_start,
+                select(
+                    ranked.c.id,
+                    ranked.c.kind,
+                    ranked.c.node,
+                    ranked.c.ts_start,
+                    ranked.c.rollout_id,
+                    ranked.c.from_version,
+                    ranked.c.to_version,
                 )
-                .order_by(RolloutStepRecord.ts_start.desc(), RolloutStepRecord.id)
+                .where(ranked.c.rank == 1)
+                .order_by(ranked.c.ts_start.desc(), ranked.c.id)
                 .limit(limit)
             ).all()
-            rollout_ids = sorted({str(r[4]) for r in rows})
-            versions = {
-                str(rid): (str(f or ""), str(t or ""))
-                for rid, f, t in session.execute(
-                    select(Rollout.id, Rollout.from_version, Rollout.to_version).where(
-                        Rollout.id.in_(rollout_ids)
-                    )
-                ).all()
-            }
         out = []
-        for step_id, kind, node, ts_start, rollout_id in rows:
-            from_version, to_version = versions.get(str(rollout_id), ("", ""))
+        for step_id, kind, node, ts_start, rollout_id, from_version, to_version in rows:
             out.append(
                 {
                     "id": str(step_id),
@@ -1935,8 +1934,8 @@ class Store:
                     "node": str(node),
                     "ts_start": str(ts_start),
                     "rollout_id": str(rollout_id),
-                    "from_version": from_version,
-                    "to_version": to_version,
+                    "from_version": str(from_version or ""),
+                    "to_version": str(to_version or ""),
                 }
             )
         return out

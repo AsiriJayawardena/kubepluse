@@ -65,6 +65,7 @@ from kubepulse.runtime.registry import BuildContext, build_detectors
 from kubepulse.runtime.risk import MIN_REPORTED_RISK
 from kubepulse.runtime.rollout import (
     NodeListSnapshot,
+    NodeTimeline,
     RolloutParams,
     RolloutSpec,
     StepEvent,
@@ -452,14 +453,15 @@ class RuntimeEngine:
 
     def build_context(
         self,
-        history: Iterable[NodeListSnapshot],
+        history: Iterable[NodeListSnapshot] | NodeTimeline | None,
         *,
         spec: RolloutSpec | None = None,
         step_events: Iterable[StepEvent] = (),
         cluster_api: bool = False,
         now: float | None = None,
     ) -> RolloutContext | None:
-        """`rollout.build_rollout_context` with this engine's rollout parameters."""
+        """`rollout.build_rollout_context` with this engine's rollout parameters (a snapshot list or
+        the node history's `NodeTimeline`)."""
         return build_rollout_context(
             history, spec=spec, step_events=step_events, cluster_api=cluster_api, now=now, params=self.rollout
         )

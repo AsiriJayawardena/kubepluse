@@ -48,8 +48,74 @@ describe('notificationFor: recommendation.changed', () => {
   });
 });
 
+const opened = (severity: string, extra: Record<string, unknown> = {}) =>
+  event('incident.opened', {
+    id: 'i_a14e1d2c3b4f5061',
+    entity_kind: 'workload',
+    entity: 'apps/Deployment/shop/web',
+    type: 'image_pull',
+    severity,
+    opened_at: '2026-12-15T12:40:00Z',
+    reopened: false,
+    ...extra,
+  });
+
+// One row per `incident.*` line of docs/specs/ui-design.md, "What raises what".
+describe('notificationFor: incident.*', () => {
+  it.each(['critical', 'high'])('opened at %s: an error toast with a link to the incident, quiet on its own page', (severity) => {
+    expect(notificationFor(opened(severity))).toEqual({
+      kind: 'error',
+      surface: 'toast',
+      title: `${severity.charAt(0).toUpperCase()}${severity.slice(1)} incident: Image pull failure on Deployment shop/web`,
+      body: 'Opened 2026-12-15 12:40:00 UTC. The incident page names the likely cause and the changes made just before.',
+      link: { to: '/incidents/i_a14e1d2c3b4f5061', label: 'View incident' },
+      quietOn: '/incidents/i_a14e1d2c3b4f5061',
+    });
+  });
+
+  it('opened at medium: a warning toast; at low: a warning in the panel only', () => {
+    expect(notificationFor(opened('medium'))).toMatchObject({ kind: 'warning', surface: 'toast', title: 'Medium incident: Image pull failure on Deployment shop/web' });
+    expect(notificationFor(opened('low'))).toMatchObject({ kind: 'warning', surface: 'panel', link: { to: '/incidents/i_a14e1d2c3b4f5061', label: 'View incident' } });
+  });
+
+  it('a re-open says so, and names a node or the cluster in words', () => {
+    const reopened = notificationFor(opened('high', { reopened: true, entity_kind: 'node', entity: '/Node//worker-2', type: 'node_down' }));
+    expect(reopened).toMatchObject({ kind: 'error', surface: 'toast', title: 'High incident re-opened: Node down on node worker-2' });
+    expect(reopened?.body).toMatch(/^It had resolved, and its signals came back\./);
+    expect(notificationFor(opened('critical', { entity_kind: 'cluster', entity: 'cluster', type: 'network' }))?.title).toBe(
+      'Critical incident: Network problem on the cluster',
+    );
+  });
+
+  it('resolved: info in the panel; updated: nothing', () => {
+    expect(
+      notificationFor(event('incident.resolved', { id: 'i_d0e5011a2b3c4d5e', entity_kind: 'workload', entity: 'apps/StatefulSet/data/cache', type: 'oom', severity: 'medium', resolved_at: '2026-12-14T12:00:00Z' })),
+    ).toEqual({
+      kind: 'info',
+      surface: 'panel',
+      title: 'Incident resolved: Out of memory on StatefulSet data/cache',
+      body: 'Resolved 2026-12-14 12:00:00 UTC.',
+      link: { to: '/incidents/i_d0e5011a2b3c4d5e', label: 'View incident' },
+    });
+    expect(notificationFor(event('incident.updated', { id: 'i_a14e1d2c3b4f5061', severity: 'critical', fields: ['severity'] }))).toBeNull();
+  });
+
+  it('reads untrusted data defensively', () => {
+    expect(notificationFor(event('incident.opened', 'junk'))).toEqual({
+      kind: 'warning',
+      surface: 'panel',
+      title: 'Incident opened',
+      body: 'The incident page names the likely cause and the changes made just before.',
+      link: undefined,
+      quietOn: undefined,
+    });
+    expect(notificationFor(opened('severe', { type: 'explode', entity_kind: 'pod' }))).toMatchObject({ surface: 'panel', title: 'Incident opened' });
+    expect(notificationFor(event('incident.resolved', null))?.title).toBe('Incident resolved');
+  });
+});
+
 describe('notificationFor: other events', () => {
-  it.each(['rollout.updated', 'finding.created', 'detection.created', 'something.else'])('%s raises nothing yet', (type) => {
+  it.each(['rollout.updated', 'finding.created', 'detection.created', 'incident.updated', 'something.else'])('%s raises nothing yet', (type) => {
     expect(notificationFor(event(type, { action: 'pause', severity: 'critical' }))).toBeNull();
   });
 });

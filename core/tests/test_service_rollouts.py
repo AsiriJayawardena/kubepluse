@@ -14,8 +14,13 @@ real engine runs (rules, plus the step and cohort reference methods). Covered:
 - the end: Completed, the series removed, and the always-on path resumes;
 - a leader change restores the hysteresis state from the store;
 - status repair after failed patches (while watching and at completion);
-- superseding, a deleted monitor, tracking without a metrics store;
+- superseding, a deleted monitor (core's or a user's: never replaced by an auto-detected one, M1),
+  two rollouts in a row under one monitor name (separate ids and records, M2), old-style ids, a
+  taken monitor name on create (adopted only when it is core's own, else another name, m2),
+  tracking without a metrics store;
 - the event loop is never blocked by a slow window.
+
+Every scenario runs under `run(...)`, which puts a deadline on `asyncio.run` (review m6).
 """
 
 from __future__ import annotations
@@ -23,13 +28,15 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import logging
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Coroutine
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
@@ -59,6 +66,11 @@ NODE_RESOURCE = ApiResource("", "v1", "nodes", "Node", False, frozenset({"list",
 OLD, NEW = "v1.23.17", "v1.24.0"
 COMPONENTS = ("kube-apiserver", "kube-controller-manager", "kube-scheduler")
 MONITOR_PATH = "/apis/kubepulse.example.io/v1alpha1/rolloutmonitors"
+
+
+def run[T](coro: Coroutine[Any, Any, T], timeout: float = 120.0) -> T:
+    """`asyncio.run` with a deadline: a regression fails the test instead of hanging it (review m6)."""
+    return asyncio.run(asyncio.wait_for(coro, timeout=timeout))
 
 
 def sample(name: str, **labels: str) -> float | None:
@@ -392,7 +404,7 @@ def test_auto_detect_creates_a_monitor_when_a_kubelet_version_changes(tmp_path: 
         assert c.monitors() == {}
         await drive(c, 100, 104, upgrade_node(c, "w1", 100))
 
-    asyncio.run(scenario())
+    run(scenario())
     row = c.row()
     assert row["origin"] == "auto"
     assert row["phase"] == "Watching"
@@ -432,7 +444,7 @@ def test_auto_detect_creates_a_monitor_when_a_kubelet_version_changes(tmp_path: 
 
 def test_without_auto_detect_nothing_is_created(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy(), autoDetect=False)
-    asyncio.run(drive(c, 99, 104, upgrade_node(c, "w1", 100)))
+    run(drive(c, 99, 104, upgrade_node(c, "w1", 100)))
     assert c.rows() == []
     assert c.monitors() == {}
     assert c.core.detections.report()["rollout"]["watching"] is None
@@ -441,11 +453,13 @@ def test_without_auto_detect_nothing_is_created(tmp_path: Path) -> None:
 
 def test_a_monitor_someone_created_is_honoured_as_the_spec(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy())
-    c.add_monitor(user_monitor("to-1-24", 95, toVersion="1.24"))
-    asyncio.run(drive(c, 96, 104, upgrade_node(c, "w1", 100)))
+    uid = c.add_monitor(user_monitor("to-1-24", 95, toVersion="1.24"))["metadata"]["uid"]
+    run(drive(c, 96, 104, upgrade_node(c, "w1", 100)))
     row = c.row()
-    expected_id = "r_" + hashlib.sha256(b"spec\x00to-1-24").hexdigest()[:12]
+    # data-formats §5: over the name and the object's uid (review M2).
+    expected_id = "r_" + hashlib.sha256(f"spec\x00to-1-24\x00{uid}".encode()).hexdigest()[:12]
     assert row["id"] == expected_id
+    assert row["cr_uid"] == uid
     assert row["origin"] == "user"
     assert row["cr_name"] == "to-1-24"
     assert row["started_at"] == iso(ts(95))  # the monitor's creation
@@ -460,7 +474,7 @@ def test_a_monitor_someone_created_is_honoured_as_the_spec(tmp_path: Path) -> No
 
 def test_a_kubeadm_sequence_gives_the_right_steps_kind_and_cohorts(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy())
-    asyncio.run(drive(c, 99, 114, kubeadm(c, workers=("w1",))))
+    run(drive(c, 99, 114, kubeadm(c, workers=("w1",))))
     row = c.row()
     assert row["kind"] == "kubeadm"
     assert row["cohorts"] == {"upgraded": ["cp-1", "w1"], "pending": ["w2", "w3"]}
@@ -507,7 +521,7 @@ def test_a_cluster_wide_drop_at_a_step_pauses_after_the_hysteresis_windows_once(
             rows = c.rows()
             actions[i] = rows[0]["action"] if rows else None
 
-    asyncio.run(scenario())
+    run(scenario())
     assert all(actions[i] == "continue" for i in range(100, 113)), actions
     assert actions[113] == "pause"  # pause level at 112 and 113: raised after raiseWindows (2)
     assert all(actions[i] == "pause" for i in range(113, 118))
@@ -545,7 +559,7 @@ def test_a_cohort_only_regression_is_a_tied_cohort_detection_that_raises_the_act
     values = series[node("w2", "probe_large_payload_success")]
     values[124:] = 0.55  # only w2, after its upgrade (120-123); the rules threshold is 0.5
     c = Cluster(tmp_path, frame_of(series))
-    asyncio.run(drive(c, 99, 140, kubeadm(c, workers=("w1", "w2"))))
+    run(drive(c, 99, 140, kubeadm(c, workers=("w1", "w2"))))
     row = c.row()
     assert row["action"] in ("investigate", "pause")
     tied = c.store.list_detections(DetectionFilter(rollout_id=row["id"]), limit=200).items
@@ -563,7 +577,7 @@ def test_the_rollout_ends_completed_and_the_always_on_path_resumes(tmp_path: Pat
     series = healthy_cluster(220, seed=14)
     series[node("w2", "probe_dns_success")][138:] = 0.1  # after the rollout: a rules-level fault
     c = Cluster(tmp_path, frame_of(series))
-    asyncio.run(drive(c, 99, 134, kubeadm(c)))
+    run(drive(c, 99, 134, kubeadm(c)))
     row = c.row()
     assert row["phase"] == "Watching"
     assert sample("kubepulse_core_rollouts_active") == 1
@@ -571,7 +585,7 @@ def test_the_rollout_ends_completed_and_the_always_on_path_resumes(tmp_path: Pat
     async def finish() -> None:
         await drive(c, 135, 140, {})
 
-    asyncio.run(finish())
+    run(finish())
     row = c.row()
     assert row["phase"] == "Completed"
     assert row["ended_at"] == iso(ts(135))  # all on 1.24 and settled at 133, plus endGraceMinutes (2)
@@ -620,7 +634,7 @@ def test_a_leader_change_restores_the_hysteresis_state(tmp_path: Path) -> None:
         b.core.rollouts.start_term()
         await b.window(113)
 
-    asyncio.run(scenario())
+    run(scenario())
     row = store.rollout_rows()[0]
     assert row["action"] == "pause"  # raised in b's first window: the restored levels held one pause
     changed = a.of("recommendation.changed") + b.of("recommendation.changed")
@@ -636,13 +650,13 @@ def test_without_a_restore_a_new_leader_would_start_over(tmp_path: Path) -> None
     series = healthy_cluster(220, seed=12)
     drop_all(series, "probe_cross_node_success", 111, 0.6)
     c = Cluster(tmp_path, frame_of(series))
-    asyncio.run(drive(c, 99, 112, kubeadm(c, workers=("w1",))))
+    run(drive(c, 99, 112, kubeadm(c, workers=("w1",))))
     row = c.row()
     c.store.update_rollout(row["id"], hysteresis=None)  # nothing to restore
     assert c.core.rollouts is not None
     c.core.rollouts.start_term()
     c.core.detections.engine.recommender.forget(row["id"])
-    asyncio.run(drive(c, 113, 113, {}))
+    run(drive(c, 113, 113, {}))
     assert c.row()["action"] == "continue"
     c.close()
 
@@ -651,7 +665,7 @@ def test_a_restart_mid_rollout_keeps_the_id_and_the_steps_the_new_history_cannot
     fake = FakeKubeClient(extra_resources=KUBEPULSE_CRDS)
     store = make_store(tmp_path / "store")
     first = Cluster(tmp_path / "a", healthy(), fake=fake, store=store)
-    asyncio.run(drive(first, 99, 114, kubeadm(first, workers=("w1",))))
+    run(drive(first, 99, 114, kubeadm(first, workers=("w1",))))
     before = first.row()
     stored = {s["id"] for s in store.rollout_steps(before["id"])}
     assert len(stored) == 9
@@ -671,7 +685,7 @@ def test_a_restart_mid_rollout_keeps_the_id_and_the_steps_the_new_history_cannot
         facts=NEW,
     )
     assert second.core.rollout_history.first_ts() == ts(115)
-    asyncio.run(drive(second, 115, 124, upgrade_node(second, "w2", 120)))
+    run(drive(second, 115, 124, upgrade_node(second, "w2", 120)))
     after = second.row()
     assert after["id"] == before["id"]
     assert (after["kind"], after["started_at"], after["from_version"], after["to_version"]) == (
@@ -693,16 +707,16 @@ def test_a_restart_mid_rollout_keeps_the_id_and_the_steps_the_new_history_cannot
 
 def test_a_failed_status_patch_is_repeated_from_the_store(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy())
-    asyncio.run(drive(c, 99, 103, upgrade_node(c, "w1", 100)))
+    run(drive(c, 99, 103, upgrade_node(c, "w1", 100)))
     name = c.row()["cr_name"]
     path = f"{MONITOR_PATH}/{name}/status"
     c.fake.fail_next("PATCH", path, KubeApiError(500, "InternalError", method="PATCH", path=path))
     c.clock.now = ts(104)
     c.set("w2", cordoned=True)  # a change, so the next window has a new status to write
-    asyncio.run(drive(c, 104, 104, {}))
+    run(drive(c, 104, 104, {}))
     assert c.monitors()[name]["status"]["currentStep"]["node"] == "w1"  # the write failed
     assert c.row()["status"]["currentStep"]["node"] == "w2"  # the store has the new status
-    asyncio.run(drive(c, 105, 105, {}))
+    run(drive(c, 105, 105, {}))
     status = c.monitors()[name]["status"]
     assert status["currentStep"] == {"node": "w2", "kind": "node_drain", "start": iso(ts(104))}
     assert status_matches(status, c.row()["status"])
@@ -711,17 +725,17 @@ def test_a_failed_status_patch_is_repeated_from_the_store(tmp_path: Path) -> Non
 
 def test_a_completion_whose_patch_failed_is_repaired_in_a_later_window(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy())
-    asyncio.run(drive(c, 99, 134, kubeadm(c)))
+    run(drive(c, 99, 134, kubeadm(c)))
     name = c.row()["cr_name"]
     path = f"{MONITOR_PATH}/{name}/status"
     c.fake.fail_next("PATCH", path, KubeApiError(503, "ServiceUnavailable", method="PATCH", path=path))
-    asyncio.run(drive(c, 135, 135, {}))
+    run(drive(c, 135, 135, {}))
     assert c.row()["phase"] == "Completed"
     assert c.monitors()[name]["status"]["phase"] == "Watching"  # the write failed
-    asyncio.run(drive(c, 136, 136, {}))  # an always-on window: the repair pattern re-patches
+    run(drive(c, 136, 136, {}))  # an always-on window: the repair pattern re-patches
     assert c.monitors()[name]["status"]["phase"] == "Completed"
     patches = len(c.fake.patches)
-    asyncio.run(drive(c, 137, 138, {}))
+    run(drive(c, 137, 138, {}))
     assert len(c.fake.patches) == patches  # nothing more to write
     c.close()
 
@@ -731,10 +745,10 @@ def test_a_completion_whose_patch_failed_is_repaired_in_a_later_window(tmp_path:
 
 def test_a_newer_monitor_supersedes_the_watched_one(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy())
-    asyncio.run(drive(c, 99, 103, upgrade_node(c, "w1", 100)))
+    run(drive(c, 99, 103, upgrade_node(c, "w1", 100)))
     auto = c.row()
     c.add_monitor(user_monitor("mine", 104, toVersion="1.24"))
-    asyncio.run(drive(c, 104, 106, {}))
+    run(drive(c, 104, 106, {}))
     rows = {r["cr_name"]: r for r in c.rows()}
     assert rows[auto["cr_name"]]["phase"] == "Aborted"
     assert rows[auto["cr_name"]]["reason"] == "Superseded"
@@ -749,11 +763,11 @@ def test_a_newer_monitor_supersedes_the_watched_one(tmp_path: Path) -> None:
 
 def test_a_deleted_monitor_aborts_its_rollout_and_it_is_not_recreated(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy())
-    asyncio.run(drive(c, 99, 102, upgrade_node(c, "w1", 100)))
+    run(drive(c, 99, 102, upgrade_node(c, "w1", 100)))
     name = c.row()["cr_name"]
     c.fake.update(c.monitors()[name], event_type="DELETED")
     c.sync_monitors()
-    asyncio.run(drive(c, 105, 107, {}))  # past the grace for monitors core just created
+    run(drive(c, 105, 107, {}))  # past the grace for monitors core just created
     row = c.row()
     assert (row["phase"], row["reason"]) == ("Aborted", "MonitorDeleted")
     assert c.monitors() == {}
@@ -762,12 +776,225 @@ def test_a_deleted_monitor_aborts_its_rollout_and_it_is_not_recreated(tmp_path: 
     c.close()
 
 
+def test_a_deleted_user_monitor_aborts_its_rollout_and_no_auto_monitor_replaces_it(tmp_path: Path) -> None:
+    """Review M1: the rollout someone watched goes on after they delete its monitor; autoDetect
+    finds its start in the history, inside the stored rollout's span, and starts nothing."""
+    c = Cluster(tmp_path, healthy())
+    c.add_monitor(user_monitor("mine", 95, toVersion="1.24"))
+    run(drive(c, 96, 103, upgrade_node(c, "w1", 100)))
+    (row,) = c.rows()
+    assert (row["origin"], row["phase"]) == ("user", "Watching")
+    c.fake.update(c.monitors()["mine"], event_type="DELETED")
+    c.sync_monitors()
+    run(drive(c, 104, 112, upgrade_node(c, "w2", 106)))  # the upgrade goes on
+    (row,) = c.rows()
+    assert (row["phase"], row["reason"], row["origin"]) == ("Aborted", "MonitorDeleted", "user")
+    assert c.monitors() == {}
+    assert [m for m, _, _ in c.fake.requests if m == "POST"] == []  # no auto monitor, ever
+    assert {e["id"] for e in c.of("rollout.updated")} == {row["id"]}
+    assert sample("kubepulse_core_rollouts_active") == 0
+    assert c.core.detections.report()["rollout"]["watching"] is None
+    c.close()
+
+
+def test_two_rollouts_in_a_row_from_one_monitor_name_keep_separate_records(tmp_path: Path) -> None:
+    """Review M2: a new monitor under the name of a deleted one is a new rollout with its own id;
+    the first keeps its row, steps, recommendation history and detections."""
+    series = healthy_cluster(220, seed=15)
+    series[node("w1", "probe_dns_success")][104:106] = 0.1  # just after w1's upgrade (101-102)
+    series[node("w2", "probe_dns_success")][115:117] = 0.1  # just after w2's upgrade (111-112)
+    c = Cluster(tmp_path, frame_of(series))
+    first_uid = c.add_monitor(user_monitor("upgrade", 95, toVersion="1.24"))["metadata"]["uid"]
+    run(drive(c, 96, 105, upgrade_node(c, "w1", 100)))
+    c.fake.update(c.monitors()["upgrade"], event_type="DELETED")
+    c.sync_monitors()
+    run(drive(c, 106, 106, {}))
+    second_uid = c.add_monitor(user_monitor("upgrade", 107, toVersion="1.24"))["metadata"]["uid"]
+    run(drive(c, 107, 118, upgrade_node(c, "w2", 110)))
+
+    first, second = c.rows()  # oldest start first
+    assert first_uid != second_uid
+    assert first["id"] != second["id"]
+    assert (first["cr_name"], first["cr_uid"], first["phase"], first["reason"]) == (
+        "upgrade",
+        first_uid,
+        "Aborted",
+        "MonitorDeleted",
+    )
+    assert (second["cr_name"], second["cr_uid"], second["phase"]) == ("upgrade", second_uid, "Watching")
+    assert (first["started_at"], second["started_at"]) == (iso(ts(95)), iso(ts(107)))
+    assert c.monitors()["upgrade"]["status"]["rolloutId"] == second["id"]
+
+    first_steps = c.store.rollout_steps(first["id"])
+    second_steps = c.store.rollout_steps(second["id"])
+    assert [(s["kind"], s["node"]) for s in first_steps] == [
+        ("node_cordon", "w1"),
+        ("node_drain", "w1"),
+        ("node_upgrade", "w1"),
+        ("node_uncordon", "w1"),
+    ]
+    assert [(s["kind"], s["node"]) for s in second_steps] == [
+        ("node_cordon", "w2"),
+        ("node_drain", "w2"),
+        ("node_upgrade", "w2"),
+        ("node_uncordon", "w2"),
+    ]
+
+    first_history = c.store.rollout_history(first["id"])
+    second_history = c.store.rollout_history(second["id"])
+    assert [h["ts"] for h in first_history] == [iso(ts(i)) for i in range(96, 106)]
+    assert [h["ts"] for h in second_history] == [iso(ts(i)) for i in range(107, 119)]
+
+    first_found = c.store.list_detections(DetectionFilter(rollout_id=first["id"]), limit=100).items
+    second_found = c.store.list_detections(DetectionFilter(rollout_id=second["id"]), limit=100).items
+    assert first_found
+    assert second_found
+    assert {d["entity"] for d in first_found} == {"w1"}
+    assert all(d["ts"] <= iso(ts(105)) for d in first_found)
+    assert {d["entity"] for d in second_found} == {"w2"}
+    assert all(d["ts"] >= iso(ts(107)) for d in second_found)
+    # SSE detection.created names the rollout a detection is tied to (api.md).
+    tied = {e["id"]: e["rollout_id"] for e in c.of("detection.created")}
+    assert all(tied[d["id"]] == first["id"] for d in first_found)
+    assert all(tied[d["id"]] == second["id"] for d in second_found)
+    c.close()
+
+
+def test_a_rollout_stored_under_the_old_style_id_keeps_it(tmp_path: Path) -> None:
+    """Rollouts stored before M2 have ids over the monitor's name only; they still load and keep them,
+    from the store row or, when the store lost it, from the monitor's `status.rolloutId`."""
+    old_id = "r_" + hashlib.sha256(b"spec\x00to-1-24").hexdigest()[:12]
+    fake = FakeKubeClient(extra_resources=KUBEPULSE_CRDS)
+    obj = user_monitor("to-1-24", 95, toVersion="1.24")
+    obj["status"] = {"phase": "Watching", "rolloutId": old_id}
+    uid = fake.add(obj)["metadata"]["uid"]
+    store = make_store(tmp_path / "store")
+    store.save_rollout(
+        {
+            "id": old_id,
+            "cr_name": "to-1-24",
+            "cr_uid": uid,
+            "origin": "user",
+            "phase": "Watching",
+            "reason": None,
+            "kind": "manual",
+            "from_version": "1.23",
+            "to_version": "1.24",
+            "started_at": iso(ts(95)),
+            "ended_at": None,
+            "cohorts": {"upgraded": [], "pending": list(NODES)},
+            "current_step": None,
+            "action": "continue",
+            "risk": 0.0,
+            "recommendation": None,
+            "hysteresis": None,
+            "status": {"phase": "Watching", "rolloutId": old_id},
+        }
+    )
+    c = Cluster(tmp_path / "a", healthy(), fake=fake, store=store)
+    run(drive(c, 96, 104, upgrade_node(c, "w1", 100)))
+    (row,) = c.rows()
+    assert row["id"] == old_id
+    assert row["cohorts"]["upgraded"] == ["w1"]
+    assert {s["node"] for s in store.rollout_steps(old_id)} == {"w1"}
+    assert len(store.rollout_history(old_id)) == 9
+    assert c.monitors()["to-1-24"]["status"]["rolloutId"] == old_id
+    c.close()
+
+    # The store lost the row: the id recorded in the monitor's status is kept.
+    fresh = Cluster(tmp_path / "b", healthy(), fake=fake, initial={"w1": {"version": NEW}})
+    run(drive(fresh, 105, 106, {}))
+    (row,) = fresh.rows()
+    assert row["id"] == old_id
+    fresh.close()
+
+
+def foreign_monitor(name: str, *, managed: bool, rollout_id: str | None, phase: str | None) -> dict[str, Any]:
+    obj: dict[str, Any] = {
+        "apiVersion": f"{GROUP}/v1alpha1",
+        "kind": "RolloutMonitor",
+        "metadata": {"name": name, "creationTimestamp": iso(ts(0))},
+        "spec": {},
+    }
+    if managed:
+        obj["metadata"]["labels"] = {"app.kubernetes.io/managed-by": "kubepulse-core"}
+    status = {k: v for k, v in (("phase", phase), ("rolloutId", rollout_id)) if v is not None}
+    if status:
+        obj["status"] = status
+    return obj
+
+
+AUTO_ID = "r_" + hashlib.sha256(f"auto\x00{iso(ts(100))}".encode()).hexdigest()[:12]
+AUTO_NAME = f"r-2025-12-15-1-23-to-1-24-{AUTO_ID[2:6]}"
+LONG_NAME = f"r-2025-12-15-1-23-to-1-24-{AUTO_ID[2:10]}"
+
+
+def test_a_taken_monitor_name_is_adopted_when_it_is_core_s_own(tmp_path: Path) -> None:
+    """Review m2: a 409 on create (core made the object before a restart) reads the object and
+    adopts it: its uid is stored, so the uid checks stay on."""
+    c = Cluster(tmp_path, healthy())
+    schedule = upgrade_node(c, "w1", 100)
+    run(drive(c, 98, 101, schedule))
+    # Core's own monitor, created before the store recorded it; the cache has not listed it yet.
+    uid = c.fake.add(foreign_monitor(AUTO_NAME, managed=True, rollout_id=None, phase=None))["metadata"]["uid"]
+    run(drive(c, 102, 104, schedule))
+    row = c.row()
+    assert row["id"] == AUTO_ID
+    assert (row["cr_name"], row["cr_uid"]) == (AUTO_NAME, uid)
+    posts = [p for m, p, _ in c.fake.requests if m == "POST"]
+    assert posts == [MONITOR_PATH]  # the one that answered 409
+    assert ("GET", f"{MONITOR_PATH}/{AUTO_NAME}") in [(m, p) for m, p, _ in c.fake.requests]
+    assert set(c.monitors()) == {AUTO_NAME}
+    assert c.monitors()[AUTO_NAME]["status"]["rolloutId"] == AUTO_ID
+    c.close()
+
+
+def test_a_taken_monitor_name_that_is_not_core_s_own_gets_the_longer_name(tmp_path: Path) -> None:
+    c = Cluster(tmp_path, healthy())
+    schedule = upgrade_node(c, "w1", 100)
+    run(drive(c, 98, 101, schedule))
+    c.fake.add(
+        foreign_monitor(AUTO_NAME, managed=False, rollout_id=None, phase="Completed")
+    )  # someone else's
+    run(drive(c, 102, 102, schedule))
+    row = c.row()
+    assert row["cr_name"] == LONG_NAME
+    long = c.monitors()[LONG_NAME]
+    assert row["cr_uid"] == long["metadata"]["uid"]
+    assert long["metadata"]["labels"] == {"app.kubernetes.io/managed-by": "kubepulse-core"}
+    assert long["status"]["rolloutId"] == AUTO_ID
+    assert c.monitors()[AUTO_NAME]["status"] == {"phase": "Completed"}  # never written to
+    assert [p for m, p, _ in c.fake.requests if m == "POST"] == [MONITOR_PATH, MONITOR_PATH]
+    c.close()
+
+
+def test_a_taken_name_with_another_rollout_s_id_is_not_adopted_and_both_taken_means_store_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = Cluster(tmp_path, healthy())
+    schedule = upgrade_node(c, "w1", 100)
+    run(drive(c, 98, 101, schedule))
+    # Core's label, but another rollout's id: not this rollout's monitor. The longer name is taken too.
+    c.fake.add(foreign_monitor(AUTO_NAME, managed=True, rollout_id="r_ffffffffffff", phase="Completed"))
+    c.fake.add(foreign_monitor(LONG_NAME, managed=False, rollout_id=None, phase="Completed"))
+    with caplog.at_level(logging.WARNING, logger="kubepulse.service.rollouts"):
+        run(drive(c, 102, 105, schedule))
+    row = c.row()
+    assert (row["id"], row["phase"]) == (AUTO_ID, "Watching")  # tracked in the store only
+    assert (row["cr_name"], row["cr_uid"]) == (None, None)
+    assert [p for m, p, _ in c.fake.requests if m == "POST"] == [MONITOR_PATH, MONITOR_PATH]  # once
+    assert c.monitors()[AUTO_NAME]["status"] == {"phase": "Completed", "rolloutId": "r_ffffffffffff"}
+    warnings = [r for r in caplog.records if "names are taken" in r.getMessage()]
+    assert len(warnings) == 1
+    c.close()
+
+
 def test_without_a_metrics_store_a_rollout_is_tracked_but_not_scored(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy(), metrics=False)
     assert c.core.detections.enabled is False
     assert c.core.detections.active is True
     before = count("kubepulse_core_rollout_windows_total", result="not_scored")
-    asyncio.run(drive(c, 99, 104, upgrade_node(c, "w1", 100)))
+    run(drive(c, 99, 104, upgrade_node(c, "w1", 100)))
     row = c.row()
     assert row["phase"] == "Watching"
     assert row["recommendation"] is None
@@ -784,12 +1011,12 @@ def test_without_a_metrics_store_a_rollout_is_tracked_but_not_scored(tmp_path: P
 
 def test_a_metrics_store_outage_keeps_tracking_and_the_last_recommendation(tmp_path: Path) -> None:
     c = Cluster(tmp_path, healthy())
-    asyncio.run(drive(c, 99, 103, upgrade_node(c, "w1", 100)))
+    run(drive(c, 99, 103, upgrade_node(c, "w1", 100)))
     extractor = c.core.detections.extractor
     assert isinstance(extractor, FrameExtractor)
     extractor.error = PromqlError("unavailable", "the metrics store is unreachable")
     before = count("kubepulse_core_rollout_windows_total", result="skipped_metrics_store")
-    asyncio.run(drive(c, 104, 105, upgrade_node(c, "w2", 104)))
+    run(drive(c, 104, 105, upgrade_node(c, "w2", 104)))
     row = c.row()
     assert row["cohorts"]["upgraded"] == ["w1"]  # tracked through the outage
     assert (row["current_step"]["node"], row["current_step"]["kind"]) == ("w2", "node_upgrade")

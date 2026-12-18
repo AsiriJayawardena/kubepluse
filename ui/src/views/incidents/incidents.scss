@@ -1,0 +1,160 @@
+// Incidents and incident detail (docs/specs/ui-design.md, "Incidents", "Incident detail"). Carbon
+// tokens and --kp-* only; no borders, stripes or rounded cards. Long values wrap; the rollback patch
+// scrolls inside its own code block, never the page.
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+
+// Carbon `.cds--tag`: no outer margin beside a link or a heading.
+.kp-incident-tag.kp-incident-tag {
+  margin: 0;
+  align-self: flex-start;
+}
+
+.kp-incident-confidence-note {
+  @include type.type-style('helper-text-01');
+}
+
+.kp-incident-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03 $spacing-05;
+  margin-block-end: $spacing-05;
+}
+
+// The likely cause: on the accent tint, like "What to do" on a finding.
+.kp-incident-cause {
+  padding: $spacing-05;
+  background-color: var(--kp-accent-subtle);
+  color: $text-primary;
+  overflow-wrap: anywhere;
+}
+
+.kp-incident-cause__text {
+  @include type.type-style('body-01');
+
+  max-inline-size: 48rem;
+  margin-block-end: $spacing-05;
+}
+
+.kp-incident-explain {
+  @include type.type-style('body-compact-01');
+
+  margin-block-start: $spacing-04;
+  color: $text-secondary;
+}
+
+.kp-incident-timeline .kp-timeline__title {
+  overflow-wrap: anywhere;
+}
+
+// Linked changes: separated by space, each on $layer-01.
+.kp-incident-changes {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+  margin-block-end: $spacing-05;
+}
+
+.kp-incident-change {
+  min-inline-size: 0;
+  padding: $spacing-05;
+  background-color: $layer-01;
+  color: $text-primary;
+}
+
+.kp-incident-change__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+}
+
+.kp-incident-change__title {
+  @include type.type-style('heading-compact-01');
+
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.kp-incident-change__meta {
+  @include type.type-style('body-compact-01');
+
+  margin-block: $spacing-02 $spacing-03;
+  color: $text-secondary;
+  overflow-wrap: anywhere;
+}
+
+// The rollback proposal inside a linked change.
+.kp-rollback {
+  min-inline-size: 0;
+  margin-block-start: $spacing-05;
+}
+
+.kp-rollback__title {
+  @include type.type-style('heading-compact-01');
+
+  margin-block-end: $spacing-03;
+}
+
+.kp-rollback__proposal {
+  @include type.type-style('body-compact-01');
+
+  display: flex;
+  align-items: flex-start;
+  gap: $spacing-03;
+  max-inline-size: 48rem;
+  padding: $spacing-04;
+  background-color: var(--kp-accent-subtle);
+}
+
+.kp-rollback__icon {
+  flex: none;
+  margin-block-start: $spacing-01;
+  fill: var(--kp-accent);
+}
+
+.kp-rollback__description,
+.kp-rollback__reason,
+.kp-rollback__undo {
+  @include type.type-style('body-compact-01');
+
+  max-inline-size: 48rem;
+  margin-block-start: $spacing-04;
+  overflow-wrap: anywhere;
+}
+
+.kp-rollback__label {
+  @include type.type-style('label-01');
+
+  margin-block: $spacing-05 $spacing-02;
+  color: $text-secondary;
+}
+
+.kp-rollback__steps {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  padding-inline-start: $spacing-05;
+  list-style: decimal;
+}
+
+.kp-rollback__target {
+  @include type.type-style('body-compact-01');
+
+  margin-block-end: $spacing-03;
+  overflow-wrap: anywhere;
+}
+
+// Carbon's multi-line snippet scrolls inside itself; the wrapper only keeps it from widening the page.
+.kp-rollback__code {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.kp-rollback__note {
+  @include type.type-style('helper-text-01');
+
+  margin-block-start: $spacing-02;
+}

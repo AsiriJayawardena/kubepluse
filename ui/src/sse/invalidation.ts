@@ -8,7 +8,9 @@
  * - `rollout.updated`: rollouts (lists, the watched one, details, their detections) and the overview, plus
  *   the timeline (a new step is a timeline item); never the cohort series
  * - `recommendation.changed`: rollouts and the overview
- * - `incident.*`, `analysis.updated`: incidents and the overview
+ * - `incident.*`: incidents (lists, a node's open incidents, the incident) and the overview, plus the timeline
+ *   (an incident opening, re-opening or resolving is a timeline item)
+ * - `analysis.updated`: incidents and the overview
  * - `detection.created`: detections, rollout detections, the overview, the timeline, the nodes list and that
  *   node (never series)
  * - `remediation.updated`: remediations and findings
@@ -59,6 +61,7 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     case 'incident.opened':
     case 'incident.updated':
     case 'incident.resolved':
+      return [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all];
     case 'analysis.updated':
       return [queryKeys.overview, queryKeys.incidents.all];
     case 'detection.created': {

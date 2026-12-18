@@ -2,11 +2,14 @@
 data-formats §5 "Rollout evaluation"; api.md "Rollouts").
 
 `NodeHistory` runs on every replica (so a leader change keeps it). It is a cluster-cache listener:
-Node, NodeReport and NodeFacts events become the node-list snapshots that
-`runtime.rollout.build_rollout_context` reads, stamped with the event time. A snapshot is added only
-when a node's tracked state changes, and the first list of each resource builds one baseline
-snapshot. Bounds: the last `HISTORY_SECONDS`, extended back to an hour before the watched
-rollout's start (`pin`), plus the newest older snapshot as the baseline; at most `MAX_SNAPSHOTS`.
+Node, NodeReport and NodeFacts events become a change log that `runtime.rollout.build_rollout_context`
+reads as a `NodeTimeline` (data-formats §5, "Core's node history"): a baseline of every node, then
+one entry per tracked change of one node, stamped with the event time (never earlier than the entry
+before). The first lists of the resources build the baseline once; while they arrive it is the live
+state, copied only when the first change after it comes. Bounds: the last `HISTORY_SECONDS`,
+extended back to an hour before the watched rollout's start (`pin`) but never past
+`MAX_PIN_SECONDS`; older entries are folded into the baseline; at most `MAX_SNAPSHOTS` entries.
+Memory and the context build therefore grow with the number of changes, not changes x nodes.
 The listener runs on informer threads and only does dictionary work under its own lock.
 
 `RolloutTracker` runs on the leader, inside the evaluation loop (`service/detections.py`), and
@@ -19,8 +22,15 @@ orchestrates library calls only:
     ...                      the window is scored with that context (detections.py)
     apply    (event loop)    store (rollout, steps, recommendation) -> CR status -> SSE, metrics
 
-- autoDetect: with no monitor to watch, a rollout start found in the history creates one (unless
-  its id is already stored, whatever its phase).
+- autoDetect: with no monitor to watch, a rollout start found in the history creates one, unless
+  its id is already stored or the start falls inside a stored rollout's span (from `MAX_RETRO_SECONDS`
+  before its start to its end, or now), whatever that rollout's phase and origin: a deleted monitor
+  is never replaced by an auto-detected one for the same rollout (crds.md).
+- A monitor's rollout id comes from its name and uid, so a new object under an old name is a new
+  rollout and never overwrites the older one's records (data-formats §5 `rollout_id`).
+- Creating a monitor whose name is taken (409) reads the object and adopts it only when it is core's
+  (the `managed-by` label) and its `status.rolloutId` is empty or this rollout's; else one other
+  name is tried, then the rollout is tracked in the store only (crds.md, "Name taken").
 - A monitor someone created is the rollout's spec; the newest unfinished monitor wins and older
   ones are aborted (`Superseded`). A watched monitor that is deleted aborts its rollout.
 - `ctx.ended_at` marks the rollout Completed; the next window is always-on again.
@@ -37,6 +47,7 @@ import contextlib
 import json
 import logging
 import re
+import sys
 import threading
 import time
 from collections import deque
@@ -50,8 +61,10 @@ from kubepulse.runtime.frame import iso
 from kubepulse.runtime.recommend import LEVELS, HysteresisState
 from kubepulse.runtime.rollout import (
     MAX_RETRO_SECONDS,
+    Frame,
     NodeListSnapshot,
     NodeState,
+    NodeTimeline,
     RolloutSpec,
     StepEvent,
     epoch,
@@ -69,7 +82,8 @@ log = logging.getLogger(__name__)
 NODES: Final = "nodes"
 CONTROL_PLANE_LABELS: Final = ("node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master")
 HISTORY_SECONDS: Final = 2 * 3600.0
-MAX_SNAPSHOTS: Final = 20_000
+MAX_PIN_SECONDS: Final = 24 * 3600.0  # the pin's age cap (data-formats §5)
+MAX_SNAPSHOTS: Final = 100_000  # history entries: the baseline plus one per change
 TOUCH_SECONDS: Final = 300.0
 CLUSTER_API_GROUP: Final = "cluster.x-k8s.io"
 MANAGED_BY: Final = "app.kubernetes.io/managed-by"
@@ -135,7 +149,13 @@ def _static_images(facts: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
 
 
 class NodeHistory:
-    """Node-list snapshots for the rollout context, fed by cache events (module docstring)."""
+    """The node change log for the rollout context, fed by cache events (module docstring).
+
+    Layout: `_base` is every node at `_base_ts` (None while it is simply `_states`, the current
+    state: before the first change and after everything was folded); `_frames` are the entries after
+    it, `(ts, ((node, state),))`, or `(ts, ())` for a touch. The frame being assembled from first
+    lists (`_open`) gathers its changes in a dict until a later entry closes it.
+    """
 
     def __init__(
         self,
@@ -143,18 +163,23 @@ class NodeHistory:
         clock: Callable[[], float] = time.time,
         retention_seconds: float = HISTORY_SECONDS,
         max_snapshots: int = MAX_SNAPSHOTS,
+        max_pin_seconds: float = MAX_PIN_SECONDS,
     ) -> None:
         self.clock = clock
         self.retention_seconds = retention_seconds
-        self.max_snapshots = max_snapshots
-        self.dropped = 0  # snapshots dropped by the size cap
+        self.max_snapshots = max_snapshots  # entries: the baseline plus one per change
+        self.max_pin_seconds = max_pin_seconds
+        self.dropped = 0  # entries folded by the size cap
         self._lock = threading.Lock()
         self._nodes: dict[str, tuple[str, bool, bool | None, bool]] = {}
         self._reports: dict[str, tuple[bool | None, tuple[str, ...]]] = {}
         self._facts: dict[str, tuple[tuple[str, str], ...]] = {}
         self._states: dict[str, NodeState] = {}
-        self._snapshots: deque[NodeListSnapshot] = deque()
-        self._assembling = False  # the last snapshot is the baseline still being built from first lists
+        self._base: dict[str, NodeState] | None = None
+        self._base_ts: float | None = None
+        self._frames: deque[Frame] = deque()
+        self._open: dict[str, NodeState | None] | None = None  # the last frame, still being assembled
+        self._assembling = False  # the last entry is being built from first lists
         self._pin: float | None = None
 
     def on_cache_event(self, event: CacheEvent) -> None:
@@ -166,6 +191,7 @@ class NodeHistory:
         name = metadata.get("name") if isinstance(metadata, Mapping) else None
         if not isinstance(name, str) or not name:
             return
+        name = sys.intern(name)  # one string per node, however many entries name it
         deleted = event.type == "DELETED"
         with self._lock:
             if resource == NODES:
@@ -185,11 +211,7 @@ class NodeHistory:
             state = self._state_of(name)
             if state == self._states.get(name):
                 return
-            if state is None:
-                del self._states[name]
-            else:
-                self._states[name] = state
-            self._record(self.clock(), assembling=event.initial)
+            self._record(name, state, initial=event.initial)
 
     def _state_of(self, name: str) -> NodeState | None:
         node = self._nodes.get(name)
@@ -208,49 +230,114 @@ class NodeHistory:
             static_pod_images=self._facts.get(name, ()),
         )
 
-    def _record(self, ts: float, *, assembling: bool) -> None:
-        snapshot = NodeListSnapshot(ts, tuple(self._states[k] for k in sorted(self._states)))
-        if assembling and self._assembling and self._snapshots:
-            self._snapshots[-1] = snapshot
+    # ------------------------------------------------------------ the log (callers hold the lock)
+
+    def _last_ts(self) -> float | None:
+        return self._frames[-1][0] if self._frames else self._base_ts
+
+    def _record(self, name: str, state: NodeState | None, *, initial: bool) -> None:
+        """One tracked change. Before the first change and while first lists still arrive with no
+        entry after the baseline, the baseline is the live state: no copy, no entry."""
+        now = self.clock()
+        last = self._last_ts()
+        ts = now if last is None or now >= last else last  # a clock stepped back never reorders
+        if self._base_ts is None or (initial and self._assembling and not self._frames):
+            self._base = None
+            self._base_ts = ts
+        elif initial and self._assembling and self._open is not None:
+            self._open[name] = state  # the entry being assembled takes it, at the latest time
+            self._frames[-1] = (ts, ())
         else:
-            self._snapshots.append(snapshot)
-        self._assembling = assembling
+            self._seal()
+            if initial:
+                self._open = {name: state}
+                self._frames.append((ts, ()))
+            else:
+                self._frames.append((ts, ((name, state),)))
+        if state is None:
+            self._states.pop(name, None)
+        else:
+            self._states[name] = state
+        self._assembling = initial
         self._prune(ts)
+
+    def _seal(self) -> None:
+        """Before a new entry: freeze the baseline (it stops being the live state) and close the
+        entry being assembled."""
+        if self._base is None:
+            self._base = dict(self._states)
+        if self._open is not None:
+            self._frames[-1] = (self._frames[-1][0], tuple(self._open.items()))
+            self._open = None
+
+    def _fold(self) -> None:
+        """Apply the oldest entry to the baseline."""
+        if self._open is not None and len(self._frames) == 1:
+            self._seal()
+        ts, changes = self._frames.popleft()
+        base = self._base
+        assert base is not None  # noqa: S101 - frozen before the first entry
+        for name, state in changes:
+            if state is None:
+                base.pop(name, None)
+            else:
+                base[name] = state
+        self._base_ts = ts
+        if not self._frames:
+            self._base = None  # nothing after it: the baseline is the live state again
 
     def _prune(self, now: float) -> None:
         keep_from = now - self.retention_seconds
         if self._pin is not None:
-            keep_from = min(keep_from, self._pin)
-        snapshots = self._snapshots
-        while len(snapshots) >= 2 and snapshots[1].ts < keep_from:
-            snapshots.popleft()  # the newest snapshot before `keep_from` stays as the baseline
-        while len(snapshots) > self.max_snapshots:
-            snapshots.popleft()
+            keep_from = min(keep_from, max(self._pin, now - self.max_pin_seconds))
+        while self._frames and self._frames[0][0] < keep_from:
+            self._fold()  # the newest state before `keep_from` stays as the baseline
+        while self._frames and len(self._frames) + 1 > self.max_snapshots:
+            self._fold()
             self.dropped += 1
 
+    # ------------------------------------------------------------ API
+
     def pin(self, since: float | None) -> None:
-        """Keep everything from `since` on (the watched rollout's start minus an hour); None = unpin."""
+        """Keep everything from `since` on (the watched rollout's start minus an hour), but never
+        more than `max_pin_seconds` back; None = unpin."""
         with self._lock:
             self._pin = since
 
     def touch(self, now: float, *, every: float = TOUCH_SECONDS) -> None:
-        """Add a copy of the current state when nothing changed for `every` seconds, so a monitor
+        """Add an entry that changes nothing when nothing changed for `every` seconds, so a monitor
         created in a quiet cluster has a snapshot after its start and can end."""
         with self._lock:
-            if self._snapshots and now - self._snapshots[-1].ts >= every:
-                self._record(now, assembling=False)
+            last = self._last_ts()
+            if last is not None and now - last >= every:
+                self._seal()
+                self._frames.append((now, ()))
+                self._assembling = False
+                self._prune(now)
+
+    def timeline(self) -> NodeTimeline | None:
+        """The history as the builder reads it (a copy: O(nodes + entries)); None while empty."""
+        with self._lock:
+            if self._base_ts is None:
+                return None
+            base = dict(self._states if self._base is None else self._base)
+            frames = list(self._frames)
+            if self._open is not None:
+                frames[-1] = (frames[-1][0], tuple(self._open.items()))
+            return NodeTimeline(self._base_ts, base, frames)
 
     def snapshots(self) -> list[NodeListSnapshot]:
-        with self._lock:
-            return list(self._snapshots)
+        """The snapshot list the history stands for (tests and debugging: O(entries x nodes))."""
+        timeline = self.timeline()
+        return timeline.snapshots() if timeline is not None else []
 
     def first_ts(self) -> float | None:
         with self._lock:
-            return self._snapshots[0].ts if self._snapshots else None
+            return self._base_ts
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._snapshots)
+            return 0 if self._base_ts is None else len(self._frames) + 1
 
 
 # ---------------------------------------------------------------- documents
@@ -287,10 +374,11 @@ def _version_part(version: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", version.lower()).strip("-") or "unknown"
 
 
-def monitor_name(ctx: RolloutContext) -> str:
-    """`r-<start date>-<from>-to-<to>-<4 hex of the id>` (crds.md), at most 63 characters."""
+def monitor_name(ctx: RolloutContext, *, digits: int = 4) -> str:
+    """`r-<start date>-<from>-to-<to>-<4 hex of the id>` (crds.md), at most 63 characters; `digits`
+    8 gives the second name tried when the first is taken."""
     base = f"r-{ctx.started_at[:10]}-{_version_part(ctx.from_version)}-to-{_version_part(ctx.to_version)}"
-    return f"{base[:58].rstrip('-')}-{ctx.rollout_id.removeprefix('r_')[:4]}"
+    return f"{base[: 62 - digits].rstrip('-')}-{ctx.rollout_id.removeprefix('r_')[:digits]}"
 
 
 def monitor_body(name: str, ctx: RolloutContext) -> dict[str, Any]:
@@ -448,6 +536,19 @@ def _summary(values: Mapping[str, Any]) -> tuple[Any, ...]:
     )
 
 
+def reference_seconds(runtime: RuntimeConfig) -> int:
+    """The cohort reference period: `preWindows` x `windowSeconds` (data-formats §5, cohort mode)."""
+    return runtime.rollout.pre_windows * runtime.window_seconds
+
+
+def scoring_settings(runtime: RuntimeConfig) -> dict[str, Any]:
+    """What `GET /rollouts/{id}` reports of the configuration a rollout is scored with (api.md)."""
+    return {
+        "thresholds": {"investigate": runtime.thresholds.investigate, "pause": runtime.thresholds.pause},
+        "reference_seconds": reference_seconds(runtime),
+    }
+
+
 def updated_event(values: Mapping[str, Any]) -> dict[str, Any]:
     """SSE `rollout.updated` data (api.md, "Rollouts")."""
     cohorts = values.get("cohorts") or {}
@@ -481,8 +582,15 @@ class RolloutPlan:
     events: tuple[StepEvent, ...] = ()  # stored steps the history cannot show (after a restart)
     cluster_api: bool = False
     known: frozenset[str] = frozenset()  # rollout ids already stored: never restarted by autoDetect
+    spans: tuple[tuple[float, float], ...] = ()  # stored rollouts' spans: autoDetect starts nothing in them
     restore: HysteresisState | None = None
-    reset: bool = False  # a new monitor under the name of an older stored one
+
+    def stored(self, ctx: RolloutContext) -> bool:
+        """Is this auto-detected rollout one core has stored (crds.md: never a second monitor)?"""
+        if ctx.rollout_id in self.known:
+            return True
+        start = epoch(ctx.started_at)
+        return any(lo <= start <= hi for lo, hi in self.spans)
 
 
 class RolloutTracker:
@@ -509,6 +617,7 @@ class RolloutTracker:
         self._written: dict[str, str] = {}  # monitor name -> fingerprint of the last status patched
         self._created: dict[str, float] = {}  # monitor name -> when this process created it
         self._series: set[str] = set()  # rollout ids with kubepulse_core_recommendation series
+        self._unnamed: set[str] = set()  # rollouts whose monitor names were taken by other objects
         self._warned_no_crd = False
 
     # ------------------------------------------------------------ leader terms
@@ -554,12 +663,10 @@ class RolloutTracker:
                     await self._end(row, now, reason="MonitorDeleted", patch=False)
                     continue
             candidates.append((epoch(row["started_at"]), row["id"], row, watched))
-        resets: set[str] = set()
         for name, unwatched in monitors.items():
             stored = by_name.get(name)
             if stored is not None and stored["cr_uid"] and _uid(unwatched) not in (None, stored["cr_uid"]):
-                stored = None  # a new object under the name of an older one
-                resets.add(name)
+                stored = None  # a new object under the name of an older one: a new rollout (own id)
             if stored is not None:
                 continue  # watched above, or finished (its status is repaired below)
             if (unwatched.get("status") or {}).get("phase") in FINISHED:
@@ -576,7 +683,16 @@ class RolloutTracker:
         known = frozenset(str(r["id"]) for r in rows)
         if chosen is None:
             self.history.pin(None)
-            return RolloutPlan(spec=None, auto=self.auto_detect, cluster_api=cluster_api, known=known)
+            spans = tuple(
+                (
+                    epoch(r["started_at"]) - MAX_RETRO_SECONDS,
+                    epoch(r["ended_at"]) if r.get("ended_at") else now,
+                )
+                for r in rows
+            )
+            return RolloutPlan(
+                spec=None, auto=self.auto_detect, cluster_api=cluster_api, known=known, spans=spans
+            )
         _, _, current, monitor = chosen
         if current is not None and (current["origin"] == "auto" or monitor is None):
             spec = self._stored_spec(current)
@@ -600,7 +716,6 @@ class RolloutTracker:
             cluster_api=cluster_api,
             known=known,
             restore=restore,
-            reset=monitor is not None and _name(monitor) in resets,
         )
 
     def _recently_created(self, name: str, now: float) -> bool:
@@ -623,7 +738,8 @@ class RolloutTracker:
 
     @staticmethod
     def _monitor_spec(monitor: Mapping[str, Any], row: Mapping[str, Any] | None, now: float) -> RolloutSpec:
-        """A monitor someone created: its own versions as written, else what was derived before."""
+        """A monitor someone created: its own versions as written, else what was derived before.
+        Its id: the stored rollout's, else the one its status records, else from its name and uid."""
         spec = monitor.get("spec") or {}
         status = monitor.get("status") or {}
         name = _name(monitor) or "rollout"
@@ -634,8 +750,9 @@ class RolloutTracker:
             created_at=created if created is not None else now,
             from_version=_spec_version(spec.get("fromVersion")) or ((row or {}).get("from_version") or None),
             to_version=_spec_version(spec.get("toVersion")) or ((row or {}).get("to_version") or None),
-            rollout_id=row["id"] if row is not None else stored_id,
+            rollout_id=row["id"] if row is not None else (stored_id or None),
             started_at=epoch(row["started_at"]) if row is not None else None,
+            uid=_uid(monitor),
         )
 
     async def _carried_steps(self, rollout_id: str) -> tuple[StepEvent, ...]:
@@ -724,7 +841,7 @@ class RolloutTracker:
         """This window's rollout context. Blocking: ONLY on the evaluation loop's worker thread,
         which is the one thread that ever touches the engine."""
         self.history.touch(now)
-        history = self.history.snapshots()
+        history = self.history.timeline()
         if plan.spec is not None:
             ctx = engine.build_context(
                 history, spec=plan.spec, step_events=plan.events, cluster_api=plan.cluster_api, now=now
@@ -735,7 +852,7 @@ class RolloutTracker:
         if not plan.auto:
             return None
         ctx = engine.build_context(history, cluster_api=plan.cluster_api, now=now)
-        if ctx is None or ctx.ended_at is not None or ctx.rollout_id in plan.known:
+        if ctx is None or ctx.ended_at is not None or plan.stored(ctx):
             return None
         return ctx
 
@@ -808,9 +925,7 @@ class RolloutTracker:
             "hysteresis": dict(hysteresis) if hysteresis is not None else (row or {}).get("hysteresis"),
             "status": status,
         }
-        await asyncio.to_thread(
-            self.store.save_rollout, values, steps, recommendation, reset=plan.reset and row is None
-        )
+        await asyncio.to_thread(self.store.save_rollout, values, steps, recommendation)
         if recommendation is not None:
             self._restored.add(ctx.rollout_id)
         if origin == "auto" and name is None and phase == "Watching":
@@ -852,14 +967,38 @@ class RolloutTracker:
             self._series.add(ctx.rollout_id)
 
     async def _create_monitor(self, ctx: RolloutContext, now: float) -> str | None:
-        """Create the RolloutMonitor of an auto-detected rollout; its name is then stored."""
+        """Create the RolloutMonitor of an auto-detected rollout; its name and uid are then stored.
+
+        A taken name (409) is adopted only when the object is core's own for this rollout (crds.md,
+        "Name taken"); else the 8-digit name is tried once, and then the rollout stays in the store
+        only for the rest of this process."""
         if not self.cache.has_resource(ROLLOUT_MONITORS.name):
             if not self._warned_no_crd:
                 log.info("the RolloutMonitor CRD is not installed: rollouts are tracked in the store only")
                 self._warned_no_crd = True
             return None
-        name = monitor_name(ctx)
-        uid: str | None = None
+        if ctx.rollout_id in self._unnamed:
+            return None
+        for name in (monitor_name(ctx), monitor_name(ctx, digits=8)):
+            outcome, uid = await self._post_or_adopt(name, ctx)
+            if outcome == "failed":
+                return None  # retried next window
+            if outcome == "taken":
+                continue
+            self._created[name] = now
+            await asyncio.to_thread(self.store.update_rollout, ctx.rollout_id, cr_name=name, cr_uid=uid)
+            verb = "created" if outcome == "created" else "adopted its existing"
+            log.info("rollout %s detected: %s RolloutMonitor %s", ctx.rollout_id, verb, name)
+            return name
+        self._unnamed.add(ctx.rollout_id)
+        log.warning(
+            "rollout %s: both RolloutMonitor names are taken by other objects; tracked in the store only",
+            ctx.rollout_id,
+        )
+        return None
+
+    async def _post_or_adopt(self, name: str, ctx: RolloutContext) -> tuple[str, str | None]:
+        """("created" | "adopted", uid), ("taken", None) or ("failed", None)."""
         try:
             created = await asyncio.to_thread(
                 self.kube.request,
@@ -868,18 +1007,30 @@ class RolloutTracker:
                 body=monitor_body(name, ctx),
                 timeout=PATCH_TIMEOUT,
             )
-            uid = _uid(created) if isinstance(created, Mapping) else None
+            return "created", _uid(created) if isinstance(created, Mapping) else None
         except KubeApiError as exc:
             if exc.status != 409:
                 log.warning("creating rollout monitor %s failed (%s); retried next window", name, exc.status)
-                return None
+                return "failed", None
         except Exception as exc:  # noqa: BLE001 - the window goes on; the next one retries
             log.warning("creating rollout monitor %s failed (%s)", name, exc.__class__.__name__)
-            return None
-        self._created[name] = now
-        await asyncio.to_thread(self.store.update_rollout, ctx.rollout_id, cr_name=name, cr_uid=uid)
-        log.info("rollout %s detected: created RolloutMonitor %s", ctx.rollout_id, name)
-        return name
+            return "failed", None
+        try:
+            existing = await asyncio.to_thread(
+                self.kube.request, "GET", ROLLOUT_MONITORS.path(name=name), timeout=PATCH_TIMEOUT
+            )
+        except KubeApiError as exc:
+            log.warning("reading rollout monitor %s failed (%s); retried next window", name, exc.status)
+            return "failed", None
+        except Exception as exc:  # noqa: BLE001 - the window goes on; the next one retries
+            log.warning("reading rollout monitor %s failed (%s)", name, exc.__class__.__name__)
+            return "failed", None
+        existing = existing if isinstance(existing, Mapping) else None
+        recorded = ((existing or {}).get("status") or {}).get("rolloutId")
+        uid = _uid(existing)
+        if _managed(existing) and uid is not None and recorded in (None, "", ctx.rollout_id):
+            return "adopted", uid
+        return "taken", None
 
     async def _sync_status(
         self, name: str, status: Mapping[str, Any], monitor: Mapping[str, Any] | None

@@ -32,6 +32,10 @@ function badgeFor(badge: NavBadge | undefined, overview: Overview | undefined): 
     const count = SEVERITIES.reduce((sum, s) => sum + overview.findings[s], 0);
     return count > 0 ? { count, description: `${count} open ${count === 1 ? 'finding' : 'findings'}` } : null;
   }
+  if (badge === 'open-incidents') {
+    const count = overview.incidents.open;
+    return count > 0 ? { count, description: `${count} open ${count === 1 ? 'incident' : 'incidents'}` } : null;
+  }
   const count = overview.detections?.investigate ?? 0;
   return count > 0
     ? { count, description: `${count} ${count === 1 ? 'detection' : 'detections'} at investigate or above in the last 24 hours` }

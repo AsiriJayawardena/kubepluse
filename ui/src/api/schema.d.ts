@@ -175,6 +175,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Incidents */
+        get: operations["list_incidents_api_v1_incidents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/{incident_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Incident */
+        get: operations["get_incident_api_v1_incidents__incident_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kb": {
         parameters: {
             query?: never;
@@ -1166,18 +1200,278 @@ export interface components {
              */
             status: "ok";
         };
+        /** IncidentAffected */
+        IncidentAffected: {
+            /** Nodes */
+            nodes: string[];
+            /**
+             * Pod Keys
+             * @description The first 50 affected pods, sorted.
+             */
+            pod_keys: string[];
+            /** Pods */
+            pods: number;
+            /** Workloads */
+            workloads: string[];
+        };
+        /** IncidentCause */
+        IncidentCause: {
+            /**
+             * Change Id
+             * @description The likely trigger change, if any.
+             */
+            change_id?: string | null;
+            /**
+             * Confidence
+             * @description The row's fixed confidence: it ranks causes, it is not calibrated.
+             */
+            confidence: number;
+            /**
+             * Rule
+             * @description The matched cause-rule row (data-formats §9).
+             */
+            rule: string;
+        };
+        /**
+         * IncidentChange
+         * @description A linked change record (data-formats §8) with its rollback, computed when served.
+         */
+        IncidentChange: {
+            /**
+             * Actor
+             * @enum {string}
+             */
+            actor: "user" | "controller" | "unknown";
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "workload" | "config" | "network" | "scheduling" | "policy" | "node" | "other";
+            diff: components["schemas"]["ChangeDiff"];
+            /** Fields */
+            fields: string[];
+            generation: components["schemas"]["ChangeGeneration"];
+            /** Id */
+            id: string;
+            /**
+             * Likely Trigger
+             * @description True for the incident's cause.change_id.
+             */
+            likely_trigger: boolean;
+            /**
+             * Manager
+             * @description managedFields manager (the tool); null for deletes.
+             */
+            manager: string | null;
+            /** Manager Operation */
+            manager_operation?: string | null;
+            /**
+             * Object
+             * @description Object key group/kind/namespace/name.
+             */
+            object: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "create" | "update" | "delete";
+            rollback: components["schemas"]["RollbackProposal"];
+            /** Summary */
+            summary: string[];
+            /** Ts */
+            ts: string;
+        };
         /** IncidentCounts */
         IncidentCounts: {
             /**
              * Critical
+             * @description Open incidents at critical.
              * @default 0
              */
             critical: number;
             /**
              * Open
+             * @description Open incidents.
              * @default 0
              */
             open: number;
+        };
+        /**
+         * IncidentDetail
+         * @description `GET /incidents/{id}`: the incident with its triggers, linked changes and own timeline.
+         */
+        IncidentDetail: {
+            affected: components["schemas"]["IncidentAffected"];
+            /**
+             * Analyses
+             * @description Incident analysis ids (empty until analyses land).
+             */
+            analyses: string[];
+            cause: components["schemas"]["IncidentCause"];
+            /** Changes */
+            changes: components["schemas"]["IncidentChange"][];
+            /**
+             * During Rollout
+             * @description The rollout id when one of the incident's nodes is in its upgraded cohort.
+             */
+            during_rollout?: string | null;
+            entity: components["schemas"]["IncidentEntity"];
+            /** Id */
+            id: string;
+            /** Last Signal At */
+            last_signal_at?: string | null;
+            /** Likely Cause */
+            likely_cause: string;
+            /**
+             * Linked Changes
+             * @description Change ids, nearest before opening first (at most 50).
+             */
+            linked_changes: string[];
+            /** Linked Findings */
+            linked_findings: string[];
+            /**
+             * Missing Changes
+             * @description Linked change ids the store no longer holds.
+             */
+            missing_changes: string[];
+            /** Opened At */
+            opened_at: string;
+            /**
+             * Reopened At
+             * @description The latest re-open, else null.
+             */
+            reopened_at?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "low" | "medium" | "high" | "critical";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "resolved";
+            /** Timeline */
+            timeline: components["schemas"]["IncidentTimelineItem"][];
+            /** Triggers */
+            triggers: components["schemas"]["IncidentTrigger"][];
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "image_pull" | "crash_loop" | "oom" | "config_error" | "unschedulable" | "probe_failure" | "node_down" | "node_pressure" | "network" | "unknown";
+        };
+        /** IncidentEntity */
+        IncidentEntity: {
+            /**
+             * Key
+             * @description Object key of the workload or node (/Node//<name>), or cluster.
+             */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "workload" | "node" | "cluster";
+        };
+        /** IncidentList */
+        IncidentList: {
+            /** Items */
+            items: components["schemas"]["IncidentSummary"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * IncidentSummary
+         * @description An incident (data-formats §9) without its triggers.
+         */
+        IncidentSummary: {
+            affected: components["schemas"]["IncidentAffected"];
+            /**
+             * Analyses
+             * @description Incident analysis ids (empty until analyses land).
+             */
+            analyses: string[];
+            cause: components["schemas"]["IncidentCause"];
+            /**
+             * During Rollout
+             * @description The rollout id when one of the incident's nodes is in its upgraded cohort.
+             */
+            during_rollout?: string | null;
+            entity: components["schemas"]["IncidentEntity"];
+            /** Id */
+            id: string;
+            /** Last Signal At */
+            last_signal_at?: string | null;
+            /** Likely Cause */
+            likely_cause: string;
+            /**
+             * Linked Changes
+             * @description Change ids, nearest before opening first (at most 50).
+             */
+            linked_changes: string[];
+            /** Linked Findings */
+            linked_findings: string[];
+            /** Opened At */
+            opened_at: string;
+            /**
+             * Reopened At
+             * @description The latest re-open, else null.
+             */
+            reopened_at?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "low" | "medium" | "high" | "critical";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "resolved";
+            /** Trigger Count */
+            trigger_count: number;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "image_pull" | "crash_loop" | "oom" | "config_error" | "unschedulable" | "probe_failure" | "node_down" | "node_pressure" | "network" | "unknown";
+        };
+        /** IncidentTimelineItem */
+        IncidentTimelineItem: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "opened" | "reopened" | "resolved" | "trigger" | "change";
+            /**
+             * Ref
+             * @description The incident id, the trigger's ref or the change id.
+             */
+            ref: string;
+            /** Title */
+            title: string;
+            /** Ts */
+            ts: string;
+        };
+        /** IncidentTrigger */
+        IncidentTrigger: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "reason" | "event" | "detection" | "rule";
+            /** Ref */
+            ref: string;
+            /**
+             * Ts
+             * @description When the signal started.
+             */
+            ts: string;
         };
         /** KbEntry */
         KbEntry: {
@@ -1628,6 +1922,46 @@ export interface components {
             id: string;
         };
         /**
+         * RiskThresholds
+         * @description `intelligence.runtime.thresholds`: a window's risk at or above these gives the level.
+         */
+        RiskThresholds: {
+            /** Investigate */
+            investigate: number;
+            /** Pause */
+            pause: number;
+        };
+        /**
+         * RollbackProposal
+         * @description A rollback computed from a change record (data-formats §9, "Rollback"). Never applied.
+         */
+        RollbackProposal: {
+            /** Change Id */
+            change_id: string;
+            /** Description */
+            description: string;
+            /**
+             * Notes
+             * @description What the rollback leaves as it is (annotation values, kubelet version).
+             */
+            notes: string[];
+            /** Object */
+            object: string;
+            /** @description A json-patch whose test ops fail when the object moved on; null when not possible. */
+            patch?: components["schemas"]["SuggestionPatch"] | null;
+            /** Possible */
+            possible: boolean;
+            /**
+             * Reason
+             * @description Why no rollback is offered (possible is false).
+             */
+            reason?: string | null;
+            /** Steps */
+            steps: string[];
+            /** Undo */
+            undo?: string | null;
+        };
+        /**
          * Rollout
          * @description A tracked rollout (api.md, "Rollouts").
          */
@@ -1663,9 +1997,9 @@ export interface components {
             phase: "Watching" | "Completed" | "Aborted";
             /**
              * Reason
-             * @description Aborted only: Superseded or MonitorDeleted.
+             * @description Aborted only: Superseded (a newer monitor took over) or MonitorDeleted; else null.
              */
-            reason?: string | null;
+            reason?: ("Superseded" | "MonitorDeleted") | null;
             /** @description The latest evaluated window's; null until the first one. */
             recommendation?: components["schemas"]["RolloutRecommendation"] | null;
             /** Started At */
@@ -1749,13 +2083,20 @@ export interface components {
             phase: "Watching" | "Completed" | "Aborted";
             /**
              * Reason
-             * @description Aborted only: Superseded or MonitorDeleted.
+             * @description Aborted only: Superseded (a newer monitor took over) or MonitorDeleted; else null.
              */
-            reason?: string | null;
+            reason?: ("Superseded" | "MonitorDeleted") | null;
             /** @description The latest evaluated window's; null until the first one. */
             recommendation?: components["schemas"]["RolloutRecommendation"] | null;
+            /**
+             * Reference Seconds
+             * @description The cohort reference period: preWindows x windowSeconds. The default `from` of /cohorts is started_at minus this.
+             */
+            reference_seconds: number;
             /** Started At */
             started_at: string;
+            /** @description The risk thresholds core scores with now (configuration, not stored per rollout). */
+            thresholds: components["schemas"]["RiskThresholds"];
             /**
              * To Version
              * @description "" until the target is known.
@@ -1998,7 +2339,7 @@ export interface components {
             rollout_id?: string | null;
             /**
              * Severity
-             * @description finding items only.
+             * @description finding and incident items only.
              */
             severity?: ("critical" | "high" | "medium" | "low" | "info") | null;
             /** Title */
@@ -2899,6 +3240,146 @@ export interface operations {
             };
         };
     };
+    list_incidents_api_v1_incidents_get: {
+        parameters: {
+            query?: {
+                /** @description open, resolved or all; comma-separated. Default all. */
+                state?: string | null;
+                /** @description Incident types (data-formats §9); comma-separated. */
+                type?: string | null;
+                /** @description low, medium, high or critical; comma-separated. */
+                severity?: string | null;
+                /** @description Exact. "" selects the entities without one (nodes, the cluster). */
+                namespace?: string | null;
+                /** @description workload, node or cluster. */
+                entity_kind?: string | null;
+                /** @description An exact entity key, such as /Node//worker-2. */
+                entity?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_incident_api_v1_incidents__incident_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The incident id (i_ plus 16 hex digits). */
+                incident_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
     list_kb_api_v1_kb_get: {
         parameters: {
             query?: {
@@ -3412,7 +3893,7 @@ export interface operations {
                     "application/problem+json": unknown;
                 };
             };
-            /** @description Not Implemented */
+            /** @description Not Implemented: Only when dashboard.auth.mode is oidc, which is not implemented yet (not-implemented). */
             501: {
                 headers: {
                     [name: string]: unknown;
@@ -3475,7 +3956,7 @@ export interface operations {
                     "application/problem+json": unknown;
                 };
             };
-            /** @description Not Implemented */
+            /** @description Not Implemented: Only when dashboard.auth.mode is oidc, which is not implemented yet (not-implemented). */
             501: {
                 headers: {
                     [name: string]: unknown;
@@ -3557,7 +4038,7 @@ export interface operations {
                     "application/problem+json": unknown;
                 };
             };
-            /** @description Not Implemented */
+            /** @description Not Implemented: No metrics store is configured (metrics-store-not-configured), or dashboard.auth.mode is oidc, which is not implemented yet (not-implemented). */
             501: {
                 headers: {
                     [name: string]: unknown;
@@ -3659,7 +4140,7 @@ export interface operations {
                     "application/problem+json": unknown;
                 };
             };
-            /** @description Not Implemented */
+            /** @description Not Implemented: Only when dashboard.auth.mode is oidc, which is not implemented yet (not-implemented). */
             501: {
                 headers: {
                     [name: string]: unknown;

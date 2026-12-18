@@ -14,7 +14,7 @@ import {
 } from '@carbon/icons-react';
 
 /** A count shown beside a side-nav entry, read from the overview query. */
-export type NavBadge = 'open-findings' | 'detections-investigate';
+export type NavBadge = 'open-findings' | 'detections-investigate' | 'open-incidents';
 
 export interface NavItem {
   label: string;
@@ -56,7 +56,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     label: 'Investigate',
     items: [
-      { label: 'Incidents', to: '/incidents', icon: EventIncident, built: false },
+      { label: 'Incidents', to: '/incidents', icon: EventIncident, built: true, badge: 'open-incidents' },
       { label: 'Workloads', to: '/workloads', icon: Application, built: false },
     ],
   },

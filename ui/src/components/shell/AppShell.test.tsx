@@ -42,7 +42,7 @@ describe('side nav on large screens', () => {
     const monitor = within(sideNav).getByRole('list', { name: 'Monitor' });
     expect(within(monitor).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/', '/nodes', '/detections', '/timeline']);
     // A page that isn't built keeps its entry; its name stays the label, "Soon" is the description.
-    expect(within(sideNav).getByRole('link', { name: 'Incidents' })).toHaveAccessibleDescription('Not built yet');
+    expect(within(sideNav).getByRole('link', { name: 'Workloads' })).toHaveAccessibleDescription('Not built yet');
     expect(within(sideNav).getByRole('link', { name: 'Nodes' })).not.toHaveAccessibleDescription();
   });
 
@@ -66,13 +66,14 @@ describe('side nav on large screens', () => {
   it('describes the badge counts to screen readers, from the overview', async () => {
     renderRoute('/');
     const sideNav = await nav();
-    // overviewFixture: 1 critical + 1 medium open findings; 2 detections at investigate or above.
+    // overviewFixture: 1 critical + 1 medium open findings; 2 detections at investigate or above; 3 open incidents.
     await waitFor(() =>
       expect(within(sideNav).getByRole('link', { name: 'Upgrade readiness' })).toHaveAccessibleDescription('2 open findings'),
     );
     expect(within(sideNav).getByRole('link', { name: 'Detections' })).toHaveAccessibleDescription(
       '2 detections at investigate or above in the last 24 hours',
     );
+    expect(within(sideNav).getByRole('link', { name: 'Incidents' })).toHaveAccessibleDescription('3 open incidents');
   });
 });
 

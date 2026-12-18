@@ -166,7 +166,11 @@ def seed(store: Store) -> None:
 
 
 def build(
-    tmp_path: Path, *, metrics: StubStore | str | None = None, auth: Authenticator | None = None
+    tmp_path: Path,
+    *,
+    metrics: StubStore | str | None = None,
+    auth: Authenticator | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> tuple[CoreService, Store]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     engine = sqlite_engine(tmp_path / "kubepulse.db")
@@ -182,7 +186,9 @@ def build(
     )
     options = RuntimeOptions(data_dir=tmp_path / "data", namespace=None, identity="t", leader_elect=False)
     kb = load_kb(TEST_KB, schema_path=SCHEMA_PATH, check_fixtures=False)
-    settings = parse_settings({"agent": {"enabled": False}, "intelligence": {"runtime": {"enabled": False}}})
+    settings = parse_settings(
+        {"agent": {"enabled": False}, "intelligence": {"runtime": {"enabled": False, **(runtime or {})}}}
+    )
     return CoreService(settings, options, FakeKubeClient(), store, kb, promql), store
 
 
@@ -290,9 +296,31 @@ def test_the_detail_has_the_context_and_the_history(api: tuple[TestClient, Store
         (ago(1), "pause"),
     ]
     assert body["history"][-1] == recommendation(LIVE, 1, "pause", 0.9)
+    # The configuration it is scored with (api.md): the defaults, 30 windows of 60 s.
+    assert body["thresholds"] == {"investigate": 0.6, "pause": 0.8}
+    assert body["reference_seconds"] == 1800
     done = client.get(f"/api/v1/rollouts/{DONE}").json()
     assert (done["origin"], done["name"], done["phase"]) == ("user", "to-1-24", "Completed")
     assert done["ended_at"] == ago(2900)
+    aborted = client.get(f"/api/v1/rollouts/{OLD}").json()
+    assert (aborted["phase"], aborted["reason"]) == ("Aborted", "Superseded")
+
+
+def test_the_detail_reports_configured_thresholds_and_reference(tmp_path: Path) -> None:
+    core, store = build(
+        tmp_path,
+        runtime={
+            "windowSeconds": 30,
+            "thresholds": {"investigate": 0.5, "pause": 0.9},
+            "rollout": {"preWindows": 10},
+        },
+    )
+    seed(store)
+    with TestClient(create_app(core, Authenticator("none"), manage_lifecycle=False)) as client:
+        body = client.get(f"/api/v1/rollouts/{LIVE}").json()
+    assert body["thresholds"] == {"investigate": 0.5, "pause": 0.9}
+    assert body["reference_seconds"] == 300
+    store.close()
 
 
 # ---------------------------------------------------------------- GET /rollouts/{id}/detections
@@ -513,6 +541,25 @@ def test_the_openapi_document_has_the_rollout_endpoints_and_shapes() -> None:
         assert set(paths[path]) == {"get"}, path
     schemas = doc["components"]["schemas"]
     assert {"Rollout", "RolloutDetail", "RolloutList", "RolloutContext", "RolloutStep"} <= set(schemas)
+    # `reason` is an enum (null outside Aborted); the detail carries the scoring configuration.
+    reason = schemas["Rollout"]["properties"]["reason"]
+    assert {"enum": ["Superseded", "MonitorDeleted"], "type": "string"} in reason["anyOf"]
+    assert {"type": "null"} in reason["anyOf"]
+    detail = schemas["RolloutDetail"]
+    assert {"thresholds", "reference_seconds"} <= set(detail["required"])
+    assert set(schemas["RiskThresholds"]["properties"]) == {"investigate", "pause"}
+    # When each route answers 501 (api.md, "Rollouts"): only oidc, and for the chart no metrics store.
+    for path in (
+        "/api/v1/rollouts",
+        "/api/v1/rollouts/{rollout_id}",
+        "/api/v1/rollouts/{rollout_id}/detections",
+    ):
+        described = paths[path]["get"]["responses"]["501"]["description"]
+        assert "oidc" in described, path
+        assert "metrics" not in described, path
+    cohorts = paths["/api/v1/rollouts/{rollout_id}/cohorts"]["get"]["responses"]["501"]["description"]
+    assert "metrics-store-not-configured" in cohorts
+    assert "oidc" in cohorts
     assert {"RolloutRecommendation", "CohortSeries", "CohortPoints"} <= set(schemas)
     assert "rollout_id" in schemas["TimelineItem"]["properties"]
     assert set(schemas["CohortSeries"]["properties"]) == {

@@ -32,6 +32,7 @@ from kubepulse.api.routes.series import FeatureQuery, StepQuery
 from kubepulse.service.core import CoreService
 from kubepulse.service.detections import api_detections
 from kubepulse.service.promql import PromqlError
+from kubepulse.service.rollouts import reference_seconds, scoring_settings
 from kubepulse.service.series import MAX_RANGE, InvalidSeriesRequest
 from kubepulse.store.repo import DetectionFilter, rollout_summary
 
@@ -39,6 +40,16 @@ router = APIRouter(prefix="/api/v1", tags=["rollouts"])
 PHASES: Final = ("Watching", "Completed", "Aborted")
 MODES: Final = ("baseline", "cohort", "step")
 TS_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
+# When each route answers 501 (api.md, "Rollouts").
+OIDC_ONLY: Final = {
+    501: "Only when dashboard.auth.mode is oidc, which is not implemented yet (not-implemented)."
+}
+COHORTS_501: Final = {
+    501: (
+        "No metrics store is configured (metrics-store-not-configured), or dashboard.auth.mode is oidc, "
+        "which is not implemented yet (not-implemented)."
+    )
+}
 RolloutId = Annotated[str, Path(pattern=r"^r_[0-9a-f]{4,32}$", description="The rollout id (r_...).")]
 CohortFrom = Annotated[
     str | None,
@@ -62,7 +73,9 @@ async def _row(core: CoreService, rollout_id: str) -> dict[str, Any]:
     return dict(row)
 
 
-@router.get("/rollouts", response_model=RolloutList, responses=responses(400, 401, 422, 501))
+@router.get(
+    "/rollouts", response_model=RolloutList, responses=responses(400, 401, 422, 501, descriptions=OIDC_ONLY)
+)
 async def list_rollouts(
     core: Core,
     _: Reader,
@@ -77,7 +90,11 @@ async def list_rollouts(
     return {"items": page.items, "next_cursor": page.next_cursor}
 
 
-@router.get("/rollouts/{rollout_id}", response_model=RolloutDetail, responses=responses(401, 404, 422, 501))
+@router.get(
+    "/rollouts/{rollout_id}",
+    response_model=RolloutDetail,
+    responses=responses(401, 404, 422, 501, descriptions=OIDC_ONLY),
+)
 async def get_rollout(core: Core, _: Reader, rollout_id: RolloutId) -> Any:
     row = await _row(core, rollout_id)
     steps = await store_call(lambda: core.store.rollout_steps(rollout_id))
@@ -85,6 +102,7 @@ async def get_rollout(core: Core, _: Reader, rollout_id: RolloutId) -> Any:
     cohorts = row.get("cohorts") or {}
     return {
         **rollout_summary(row),
+        **scoring_settings(core.settings.intelligence.runtime),
         "context": {
             "rollout_id": row["id"],
             "kind": row["kind"],
@@ -120,7 +138,7 @@ async def _query[T](call: Callable[[], T]) -> T:
 @router.get(
     "/rollouts/{rollout_id}/cohorts",
     response_model=CohortSeries,
-    responses=responses(400, 401, 404, 422, 501, 502, 503),
+    responses=responses(400, 401, 404, 422, 501, 502, 503, descriptions=COHORTS_501),
 )
 async def rollout_cohorts(
     core: Core,
@@ -139,12 +157,11 @@ async def rollout_cohorts(
             "no metrics store is configured (collection.prometheusUrl)",
             problem_type="metrics-store-not-configured",
         )
-    runtime = core.settings.intelligence.runtime
     end = _moment(to_ts) if to_ts else (_moment(row["ended_at"]) if row["ended_at"] else datetime.now(UTC))
     if from_ts:
         start = _moment(from_ts)
     else:
-        reference = timedelta(seconds=runtime.rollout.pre_windows * runtime.window_seconds)
+        reference = timedelta(seconds=reference_seconds(core.settings.intelligence.runtime))
         start = max(_moment(row["started_at"]) - reference, end - MAX_RANGE)
     try:
         found = core.series.feature(feature)
@@ -170,7 +187,7 @@ async def rollout_cohorts(
 @router.get(
     "/rollouts/{rollout_id}/detections",
     response_model=DetectionList,
-    responses=responses(400, 401, 404, 422, 501),
+    responses=responses(400, 401, 404, 422, 501, descriptions=OIDC_ONLY),
 )
 async def rollout_detections(
     core: Core,

@@ -31,7 +31,8 @@ import type {
   Timeline,
   TimelineItem,
 } from '../api/types';
-import { defaultRoutes, seriesFeaturesFixture } from '../test/fixtures';
+import { defaultRoutes, ROLLOUT_SCORING, seriesFeaturesFixture } from '../test/fixtures';
+import { buildIncidents, incidentRoutes, type IncidentSet } from '../test/incidentFixtures';
 import { problem, type Routes } from '../test/routes';
 
 /** check-dist.mjs fails the production build when this string appears in dist/. */
@@ -423,6 +424,7 @@ function buildRollouts(now: number): DemoRollouts {
 
   const detail = (r: Rollout, rSteps: RolloutStep[], upgraded: string[], pending: string[], rHistory: RolloutRecommendation[]): RolloutDetail => ({
     ...r,
+    ...ROLLOUT_SCORING,
     context: {
       rollout_id: r.id,
       kind: r.kind,
@@ -495,6 +497,7 @@ interface Demo {
   timeline: TimelineItem[];
   rollouts: Rollout[];
   rolloutDetails: Map<string, RolloutDetail>;
+  incidents: IncidentSet;
 }
 
 function buildDemo(now: number): Demo {
@@ -576,6 +579,8 @@ function buildDemo(now: number): Demo {
   );
 
   const rollout = buildRollouts(now);
+  // S14 (bad image), S15 (node down), a crash loop after an env change, and a resolved OOM.
+  const incidents = buildIncidents(now, { cp: CP, w1: W1, w2: W2 }, DEMO_ROLLOUT_ID);
   const detections: Detection[] = [
     ...rollout.detections,
     {
@@ -752,7 +757,9 @@ function buildDemo(now: number): Demo {
         redacted: false,
       },
     },
+    ...incidents.changes,
   ];
+  changes.sort((a, b) => b.ts.localeCompare(a.ts));
 
   const objectKey = (f: Finding) =>
     `${f.object.apiVersion.includes('/') ? f.object.apiVersion.split('/')[0] : ''}/${f.object.kind}/${f.object.namespace ?? ''}/${f.object.name}`;
@@ -781,6 +788,7 @@ function buildDemo(now: number): Demo {
       }),
     ),
     ...rollout.timeline,
+    ...incidents.timeline,
     ...detections.map(
       (d): TimelineItem => ({
         ts: d.ts,
@@ -846,14 +854,26 @@ function buildDemo(now: number): Demo {
   const overview: Overview = {
     cluster: { version: 'v1.33.1', nodes: 3, nodes_ready: 3 },
     findings: counts,
-    incidents: { open: 0, critical: 0 },
+    incidents: incidents.overview,
     rollouts: { active: 1 },
     agents: { reporting: 3, silent: 0, missing: 0 },
     detections: { last_24h: 5, investigate: 4, pause: 2 },
     last_assessment: { id: 'to-1-34', target_version: '1.34', phase: 'Completed', completed_at: assessedAt, summary: counts },
   };
 
-  return { overview, nodes, findings, details, assessment, detections, changes, timeline, rollouts: rollout.rollouts, rolloutDetails: rollout.details };
+  return {
+    overview,
+    nodes,
+    findings,
+    details,
+    assessment,
+    detections,
+    changes,
+    timeline,
+    rollouts: rollout.rollouts,
+    rolloutDetails: rollout.details,
+    incidents,
+  };
 }
 
 // ------------------------------------------------------------------ series
@@ -998,6 +1018,7 @@ export function demoRoutes(): Routes {
       const timeline: Timeline = { items, next_cursor: null };
       return { body: timeline };
     },
+    ...incidentRoutes(() => demo().incidents),
     'GET /api/v1/changes': () => ({ body: { items: demo().changes, next_cursor: null } }),
     'GET /api/v1/changes/:id': ({ params }) => {
       const found = demo().changes.find((c) => c.id === params.id);

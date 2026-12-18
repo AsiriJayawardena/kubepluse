@@ -37,9 +37,9 @@ const RULES: readonly [string, unknown, readonly (readonly unknown[])[]][] = [
   ['agent.silent', 'not an object', [queryKeys.overview, queryKeys.nodes.all]],
   ['rollout.updated', {}, [queryKeys.overview, queryKeys.rollouts.all, queryKeys.timeline.all]],
   ['recommendation.changed', {}, [queryKeys.overview, queryKeys.rollouts.all]],
-  ['incident.opened', {}, [queryKeys.overview, queryKeys.incidents.all]],
-  ['incident.updated', {}, [queryKeys.overview, queryKeys.incidents.all]],
-  ['incident.resolved', {}, [queryKeys.overview, queryKeys.incidents.all]],
+  ['incident.opened', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all]],
+  ['incident.updated', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all]],
+  ['incident.resolved', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all]],
   ['analysis.updated', {}, [queryKeys.overview, queryKeys.incidents.all]],
   [
     'detection.created',

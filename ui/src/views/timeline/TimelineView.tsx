@@ -1,5 +1,5 @@
 import { Button, Checkbox, CheckboxGroup, Column, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
-import { Activity, ChevronDown, ChevronRight, Deploy, Edit, MagicWand, Report } from '@carbon/icons-react';
+import { Activity, ChevronDown, ChevronRight, Deploy, Edit, EventIncident, MagicWand, Report } from '@carbon/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 
@@ -16,7 +16,7 @@ import { RiskLabel } from '../../components/status/RiskLabel';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatTimestamp } from '../../lib/format';
-import { findingHref, nodeHref, rolloutHref } from '../../lib/links';
+import { findingHref, incidentHref, nodeHref, rolloutHref } from '../../lib/links';
 import { nodeNameOf, objectKeyLabel } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
 import { ChangeDetails } from './ChangeDetails';
@@ -38,6 +38,7 @@ const ACTORS: readonly { value: ActorFilter; label: string }[] = [
 const TYPE_LABEL: Readonly<Record<(typeof LIVE_TIMELINE_TYPES)[number], string>> = {
   change: 'Changes',
   finding: 'Findings',
+  incident: 'Incidents',
   remediation: 'Suggestions',
   detection: 'Detections',
   step: 'Rollout steps',
@@ -116,6 +117,33 @@ function FindingRow({ item, now }: { item: TimelineItem; now: number }) {
       </div>
       <p className="kp-timeline__meta">
         <Timestamp iso={item.ts} relativeTo={now} />
+      </p>
+    </>
+  );
+}
+
+/** An incident opening, re-opening or resolving; the title links to the incident. */
+function IncidentRow({ item, now }: { item: TimelineItem; now: number }) {
+  return (
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <EventIncident size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Incident
+        </span>
+        {item.severity ? <SeverityLabel severity={item.severity} /> : null}
+        <Link as={RouterLink} to={incidentHref(item.ref)} className="kp-timeline__title">
+          {item.title}
+        </Link>
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} />
+        {item.object ? (
+          <>
+            {' '}
+            · <Mono>{item.object === 'cluster' ? 'the cluster' : objectKeyLabel(item.object)}</Mono>
+          </>
+        ) : null}
       </p>
     </>
   );
@@ -223,9 +251,10 @@ function groupByDay(items: readonly TimelineItem[]): { day: string; items: Timel
 }
 
 /**
- * Route `/timeline`: config changes from the change journal and findings on one list, newest
- * first, with type, actor and time-window filters. Updates live from SSE `change.recorded` and
- * `finding.*`. Events, detections, steps and incidents join when core serves them.
+ * Route `/timeline`: config changes from the change journal, findings, incidents, detections,
+ * rollout steps and suggestions on one list, newest first, with type, actor and time-window filters.
+ * Updates live from SSE `change.recorded`, `finding.*`, `incident.*`, `detection.created` and
+ * `rollout.updated`. Events join when core serves them.
  */
 export function TimelineView() {
   const [windowHours, setWindowHours] = useState<number>(24);
@@ -253,7 +282,7 @@ export function TimelineView() {
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title="Timeline"
-          description="Configuration changes, findings, detections, rollout steps and suggestions, newest first. Changes come from the change journal as they happen; updates live."
+          description="Configuration changes, findings, incidents, detections, rollout steps and suggestions, newest first. Changes come from the change journal as they happen; updates live."
         />
 
         <ResponsiveFilters
@@ -320,6 +349,8 @@ export function TimelineView() {
                               <ChangeRow item={item} change={changeById.get(item.ref)} now={now} />
                             ) : item.type === 'finding' ? (
                               <FindingRow item={item} now={now} />
+                            ) : item.type === 'incident' ? (
+                              <IncidentRow item={item} now={now} />
                             ) : item.type === 'detection' ? (
                               <DetectionRow item={item} now={now} />
                             ) : item.type === 'remediation' ? (

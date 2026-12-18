@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { never, problem } from '../../test/api';
 import { criticalFinding, imageChange, nodeLabelChange, ROLLOUT_ID } from '../../test/fixtures';
+import { CRASH_INCIDENT_ID, S14_INCIDENT_ID, S15_INCIDENT_ID } from '../../test/incidentFixtures';
 import { renderRoute } from '../../test/render';
 
 function item(title: string | RegExp): HTMLElement {
@@ -17,7 +18,7 @@ describe('TimelineView', () => {
     await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
 
     const [call] = api.callsTo('GET', '/api/v1/timeline');
-    expect(call?.searchParams.get('types')).toBe('change,finding,remediation,detection,step');
+    expect(call?.searchParams.get('types')).toBe('change,finding,incident,remediation,detection,step');
     expect(call?.searchParams.get('actor')).toBe('user,unknown');
     const from = Date.parse(call?.searchParams.get('from') ?? '');
     expect(Date.now() - from).toBeGreaterThan(23.9 * 3_600_000);
@@ -81,6 +82,7 @@ describe('TimelineView', () => {
     await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('actor')).toBe('all'));
 
     await user.click(screen.getByRole('checkbox', { name: 'Findings' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Incidents' }));
     await user.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
     await user.click(screen.getByRole('checkbox', { name: 'Detections' }));
     await user.click(screen.getByRole('checkbox', { name: 'Rollout steps' }));
@@ -229,6 +231,30 @@ describe('TimelineView: detection items', () => {
 
     stream.emit('rollout.updated', { id: ROLLOUT_ID, phase: 'Watching' });
 
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').length).toBeGreaterThan(before), { timeout: 3000 });
+  });
+});
+
+describe('TimelineView: incident items', () => {
+  it('shows incidents opening, re-opening and resolving with their severity, each linked to the incident', async () => {
+    renderRoute('/timeline');
+    const opened = await screen.findByRole('link', { name: 'critical image_pull incident on Deployment shop/web' });
+    expect(opened).toHaveAttribute('href', `/incidents/${S14_INCIDENT_ID}`);
+    expect(within(opened.closest('li')!).getByText('Critical')).toBeInTheDocument();
+    expect(within(opened.closest('li')!).getByText('Incident')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 're-opened: crash_loop incident on Deployment payments/api' })).toHaveAttribute(
+      'href',
+      `/incidents/${CRASH_INCIDENT_ID}`,
+    );
+    expect(screen.getByRole('link', { name: 'high node_down incident on Node worker-2' })).toHaveAttribute('href', `/incidents/${S15_INCIDENT_ID}`);
+    expect(screen.getByRole('checkbox', { name: 'Incidents' })).toBeChecked();
+  });
+
+  it('refetches when an incident opens', async () => {
+    const { api, stream } = renderRoute('/timeline');
+    await screen.findByRole('link', { name: 'critical image_pull incident on Deployment shop/web' });
+    const before = api.callsTo('GET', '/api/v1/timeline').length;
+    stream.emit('incident.opened', { id: 'i_00000000000000ff', entity_kind: 'workload', entity: 'apps/Deployment/shop/cart', type: 'oom', severity: 'low' });
     await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').length).toBeGreaterThan(before), { timeout: 3000 });
   });
 });

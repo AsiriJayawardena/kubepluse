@@ -1,8 +1,9 @@
 """Store revision 0005: rollouts, their steps and recommendations (api.md "Rollouts").
 
 Migration up and down on a populated store; upsert of a rollout with its steps and one
-recommendation per window; reset; listing with phases and the cursor; step order; history; counts;
-retention; the timeline's step items; and the detection filters by rollout, step and mode.
+recommendation per window; two rollouts under one monitor name; listing with phases and the cursor;
+step order; history; counts; retention; the timeline's step items (a shared step under the rollout
+that started first); and the detection filters by rollout, step and mode.
 """
 
 from __future__ import annotations
@@ -175,19 +176,37 @@ def test_a_rollout_is_upserted_with_its_steps_and_one_recommendation_per_window(
     }
 
 
-def test_update_and_reset(store: Store) -> None:
+def test_update(store: Store) -> None:
     rid = "r_000000000002"
     store.save_rollout(rollout(rid), [step("s_a", "node_cordon", "w1", 1)], rec(rid, 1))
     updated = store.update_rollout(rid, phase="Aborted", reason="Superseded", ended_at=at(5), id="r_x")
     assert updated is not None
     assert (updated["id"], updated["phase"], updated["reason"]) == (rid, "Aborted", "Superseded")
     assert store.update_rollout("r_ffffffffffff", phase="Aborted") is None
-    store.save_rollout(rollout(rid, 10, cr_uid="uid-new"), [step("s_z", "node_cordon", "w2", 11)], reset=True)
-    row = store.get_rollout_row(rid)
-    assert row is not None
-    assert (row["phase"], row["cr_uid"], row["started_at"]) == ("Watching", "uid-new", at(10))
-    assert [s["id"] for s in store.rollout_steps(rid)] == ["s_z"]  # the old rollout's steps are gone
-    assert store.rollout_history(rid) == []
+
+
+def test_two_rollouts_under_one_monitor_name_keep_their_own_rows(store: Store) -> None:
+    """Review M2: a new monitor under an old name has its own id, and saving it deletes nothing."""
+    first, second = "r_000000000002", "r_000000000003"
+    store.save_rollout(
+        rollout(first, cr_name="upgrade", cr_uid="uid-1", phase="Aborted", reason="MonitorDeleted"),
+        [step("s_a", "node_cordon", "w1", 1)],
+        rec(first, 1),
+    )
+    store.save_rollout(
+        rollout(second, 10, cr_name="upgrade", cr_uid="uid-2"),
+        [step("s_z", "node_cordon", "w2", 11)],
+        rec(second, 11),
+    )
+    one, two = store.get_rollout_row(first), store.get_rollout_row(second)
+    assert one is not None
+    assert two is not None
+    assert (one["phase"], one["cr_uid"], one["started_at"]) == ("Aborted", "uid-1", at(0))
+    assert (two["phase"], two["cr_uid"], two["started_at"]) == ("Watching", "uid-2", at(10))
+    assert [s["id"] for s in store.rollout_steps(first)] == ["s_a"]
+    assert [s["id"] for s in store.rollout_steps(second)] == ["s_z"]
+    assert [h["ts"] for h in store.rollout_history(first)] == [at(1)]
+    assert [h["ts"] for h in store.rollout_history(second)] == [at(11)]
 
 
 # ---------------------------------------------------------------- reads
@@ -311,6 +330,29 @@ def test_timeline_steps_one_item_per_step_start_with_the_older_rollout(store: St
         "s_2",
     ]
     assert [i["id"] for i in store.timeline_steps(after=(at(3), "step", "s_3"), **window)] == ["s_1", "s_2"]
+
+
+def test_a_shared_step_goes_to_the_rollout_that_started_first_not_the_smaller_id(store: Store) -> None:
+    """Review m3: the older rollout is the earliest `started_at`; the id only breaks a tie."""
+    older, newer = "r_ffffffffff01", "r_000000000001"  # the older one has the larger id
+    store.save_rollout(rollout(older, 0), [step("s_1", "node_cordon", "w1", 5)])
+    store.save_rollout(
+        rollout(newer, 4, from_version="1.24", to_version="1.25"),
+        [step("s_1", "node_cordon", "w1", 5), step("s_2", "node_drain", "w1", 6)],
+    )
+    items = store.timeline_steps(from_ts=at(0), to_ts=at(10), after=None, limit=10)
+    assert [(i["id"], i["rollout_id"]) for i in items] == [("s_2", newer), ("s_1", older)]
+    assert (items[1]["from_version"], items[1]["to_version"]) == ("1.23", "1.24")
+    # The cursor still pages through one item per step.
+    page = store.timeline_steps(from_ts=at(0), to_ts=at(10), after=None, limit=1)
+    assert [i["id"] for i in page] == ["s_2"]
+    rest = store.timeline_steps(from_ts=at(0), to_ts=at(10), after=(at(6), "step", "s_2"), limit=10)
+    assert [(i["id"], i["rollout_id"]) for i in rest] == [("s_1", older)]
+    # A tie on the start: the smaller id.
+    store.save_rollout(rollout("r_00000000000a", 0), [step("s_9", "node_uncordon", "w2", 7)])
+    store.save_rollout(rollout("r_00000000000b", 0), [step("s_9", "node_uncordon", "w2", 7)])
+    (tied,) = store.timeline_steps(from_ts=at(7), to_ts=at(7), after=None, limit=10)
+    assert tied["rollout_id"] == "r_00000000000a"
 
 
 def test_detections_filter_by_rollout_step_and_mode(store: Store) -> None:

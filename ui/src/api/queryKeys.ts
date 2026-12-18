@@ -53,9 +53,12 @@ export const queryKeys = {
     detectionsAll: ['rollouts', 'detections'] as const,
     detections: (id: string, filters: object) => ['rollouts', 'detections', id, filters] as const,
   },
-  // Resources whose endpoints land later (docs/specs/api.md, "Phasing"). Their SSE events already
-  // have invalidation rules.
-  incidents: { all: ['incidents'] as const },
+  incidents: {
+    all: ['incidents'] as const,
+    /** Every incident list: the incidents page, a node's open incidents. */
+    list: (filters: object) => ['incidents', 'list', filters] as const,
+    detail: (id: string) => ['incidents', 'detail', id] as const,
+  },
   detections: {
     all: ['detections'] as const,
     list: (filters: object) => ['detections', 'list', filters] as const,

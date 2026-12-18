@@ -203,8 +203,10 @@ def latest_ts(frame: FeatureFrame) -> float | None:
 
 
 def iso(seconds: float) -> str:
-    """POSIX seconds as `YYYY-MM-DDTHH:MM:SSZ`."""
-    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """POSIX seconds as `YYYY-MM-DDTHH:MM:SSZ` (fractions dropped). Formatted field by field:
+    `strftime` costs about 18 µs a call on Windows, and a rollout context formats two per step."""
+    d = datetime.fromtimestamp(seconds, UTC)
+    return f"{d.year:04d}-{d.month:02d}-{d.day:02d}T{d.hour:02d}:{d.minute:02d}:{d.second:02d}Z"
 
 
 def align_down(seconds: float, step: int) -> float:

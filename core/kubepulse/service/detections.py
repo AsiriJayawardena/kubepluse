@@ -116,8 +116,10 @@ def api_detections(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def event_data(doc: Mapping[str, Any]) -> dict[str, Any]:
-    """SSE `detection.created` data."""
-    return {k: doc[k] for k in ("id", "ts", "detector", "entity_kind", "entity", "risk")}
+    """SSE `detection.created` data (api.md): `rollout_id` is null outside a rollout."""
+    data = {k: doc[k] for k in ("id", "ts", "detector", "entity_kind", "entity", "risk")}
+    data["rollout_id"] = doc.get("rollout_id")
+    return data
 
 
 @dataclass

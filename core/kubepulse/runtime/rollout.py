@@ -7,6 +7,11 @@ optional explicit step events (`StepEvent`: Tier 2 `step_*` events, fault-equiva
 returns the latest rollout in the history, ongoing or ended, or None. Rebuilding from a longer
 history keeps the rollout id and the ids of the steps already seen.
 
+The history may also be given as a `NodeTimeline`: a baseline plus the changes after it, the form
+core's node history keeps (`service/rollouts.py`). Every rule below reads only the nodes that change
+from one snapshot to the next, so a build costs O(nodes + changes), never O(snapshots x nodes); a
+snapshot list is converted to a timeline first. The result is the same for both forms.
+
 **Start.** Without a spec, a rollout starts at the first snapshot where a node's kubelet version
 changes, a node joins on a version newer than every node before it, or a control-plane node's
 Kubernetes static-pod image changes. When the node that changed had been cordoned or NotReady just
@@ -42,8 +47,9 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
@@ -72,12 +78,13 @@ DEFAULT_WEIGHTS: Final[Mapping[str, float]] = {"step": 1.0, "cohort": 1.0, "base
 # ---------------------------------------------------------------- inputs
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class NodeState:
     """One node as core saw it. `ready` and `upgrade_window` are None when unknown.
 
     `static_pod_images` are (component, image) pairs from the node's NodeFacts (control-plane nodes);
-    empty means unknown, so a missing list is never read as a change.
+    empty means unknown, so a missing list is never read as a change. Slotted: the node history keeps
+    one per change.
     """
 
     name: str
@@ -100,7 +107,8 @@ class NodeListSnapshot:
 
 @dataclass(frozen=True)
 class RolloutSpec:
-    """An explicit RolloutMonitor. `rollout_id` pins the id (the CR's `status.rolloutId`)."""
+    """An explicit RolloutMonitor. `rollout_id` pins the id (the CR's `status.rolloutId`); without
+    it the id comes from `name` and `uid` (the object's `metadata.uid`; `created_at` without one)."""
 
     name: str
     created_at: float
@@ -109,6 +117,7 @@ class RolloutSpec:
     rollout_id: str | None = None
     started_at: float | None = None
     kind: RolloutKind | None = None
+    uid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +128,85 @@ class StepEvent:
     node: str
     ts_start: float
     ts_end: float | None = None
+
+
+Change = tuple[str, NodeState | None]  # a node and its new state; None: it left
+Frame = tuple[float, tuple[Change, ...]]  # (time, the nodes that changed then); () changes nothing
+
+
+@dataclass(frozen=True)
+class NodeTimeline:
+    """A node history as a baseline and the changes after it (data-formats §5, "Core's node history").
+
+    `base` is every node at `base_ts`; `frames` follow in time order (never before `base_ts`), each
+    the nodes that changed at its time. It stands for the snapshot list whose snapshot 0 is the
+    base and whose snapshot k is frame k-1 applied to snapshot k-1, but its size grows with the
+    number of changes, not with changes x nodes.
+    """
+
+    base_ts: float
+    base: Mapping[str, NodeState]
+    frames: Sequence[Frame] = ()
+
+    @classmethod
+    def of(cls, snapshots: Iterable[NodeListSnapshot]) -> NodeTimeline | None:
+        """The timeline of a snapshot list (ordered by time, ties kept in order); None if empty."""
+        ordered = sorted(snapshots, key=lambda s: s.ts)
+        if not ordered:
+            return None
+        base = prev = _by_name(ordered[0])
+        frames: list[Frame] = []
+        for snapshot in ordered[1:]:
+            cur = _by_name(snapshot)
+            changes = tuple(
+                (name, cur.get(name))
+                for name in sorted(prev.keys() | cur.keys())
+                if prev.get(name) != cur.get(name)
+            )
+            frames.append((snapshot.ts, changes))
+            prev = cur
+        return cls(ordered[0].ts, base, tuple(frames))
+
+    @property
+    def last_ts(self) -> float:
+        return self.frames[-1][0] if self.frames else self.base_ts
+
+    def stamps(self) -> list[float]:
+        """The time of each snapshot it stands for."""
+        return [self.base_ts, *(ts for ts, _ in self.frames)]
+
+    def until(self, now: float) -> NodeTimeline | None:
+        """Only what was seen at or before `now`; None when the base is later."""
+        if self.base_ts > now:
+            return None
+        if self.last_ts <= now:
+            return self
+        cut = bisect_right([ts for ts, _ in self.frames], now)
+        return replace(self, frames=tuple(self.frames[:cut]))
+
+    def state_at(self, k: int) -> dict[str, NodeState]:
+        """Every node at snapshot `k` (0 = the base)."""
+        state = dict(self.base)
+        for _, changes in self.frames[:k]:
+            _apply(state, changes)
+        return state
+
+    def snapshots(self) -> list[NodeListSnapshot]:
+        """The snapshot list it stands for, nodes by name (tests and debugging: O(changes x nodes))."""
+        state = dict(self.base)
+        out = [NodeListSnapshot(self.base_ts, tuple(state[k] for k in sorted(state)))]
+        for ts, changes in self.frames:
+            _apply(state, changes)
+            out.append(NodeListSnapshot(ts, tuple(state[k] for k in sorted(state))))
+        return out
+
+
+def _apply(state: MutableMapping[str, NodeState], changes: Iterable[Change]) -> None:
+    for name, new in changes:
+        if new is None:
+            state.pop(name, None)
+        else:
+            state[name] = new
 
 
 @dataclass(frozen=True)
@@ -246,20 +334,24 @@ class _Trigger:
     to_identity: str
 
 
-def _identities(snapshot: NodeListSnapshot) -> dict[str, str]:
-    out = {}
-    for state in snapshot.nodes:
-        identity = version_identity(state.kubelet_version)
-        if identity:
-            out[state.name] = identity
-    return out
+def _identity(state: NodeState | None) -> str:
+    return version_identity(state.kubelet_version) if state is not None else ""
 
 
-def _most_common(identities: Iterable[str]) -> str:
-    counts = Counter(identities)
+def _id_counts(state: Mapping[str, NodeState]) -> Counter[str]:
+    """How many nodes run each kubelet version identity (nodes without one are not counted)."""
+    return Counter(i for i in map(_identity, state.values()) if i)
+
+
+def _most_common(counts: Counter[str]) -> str:
     if not counts:
         return ""
     return min(counts, key=lambda v: (-counts[v], _version_key(v)))
+
+
+def _held(state: NodeState) -> bool:
+    """Cordoned or NotReady: the run a retro start reaches back through."""
+    return state.unschedulable or state.ready is False
 
 
 def _static_tags(state: NodeState) -> dict[str, str]:
@@ -274,88 +366,142 @@ def _by_name(snapshot: NodeListSnapshot) -> dict[str, NodeState]:
     return {state.name: state for state in snapshot.nodes}
 
 
-def _find_trigger(snapshots: Sequence[NodeListSnapshot], first: int) -> _Trigger | None:
-    """The first rollout start at or after snapshot index `first` (compared with the one before)."""
-    for k in range(max(first, 1), len(snapshots)):
-        prev, cur = snapshots[k - 1], snapshots[k]
-        before, after = _identities(prev), _identities(cur)
-        present = _by_name(prev)
-        highest = max((version_precedence(v) for v in before.values()), default=None)
-        candidates: list[str] = []
-        movers: list[str] = []
-        for name, identity in after.items():
-            if name in before and before[name] != identity:
-                candidates.append(identity)
-                movers.append(name)
-            elif name not in present and highest is not None and version_precedence(identity) > highest:
-                candidates.append(identity)  # a surge node on a newer version
-        current = _by_name(cur)
-        for name, state in current.items():
-            old = present.get(name)
-            if old is None or not state.control_plane:
+def _find_trigger(timeline: NodeTimeline, stamps: Sequence[float], first: int) -> _Trigger | None:
+    """The first rollout start at or after snapshot index `first` (compared with the one before).
+
+    Only the nodes a frame changes can start a rollout, so each snapshot is compared with the one
+    before through its changes; the version counts and each node's cordoned-or-NotReady run are
+    kept as the frames are applied.
+    """
+    state = dict(timeline.base)
+    counts = _id_counts(state)
+    held_since = {name: 0 for name, s in state.items() if _held(s)}  # snapshot index the run began at
+    begin = max(first, 1)
+    for k, (_, changes) in enumerate(timeline.frames, start=1):
+        if k >= begin:
+            trigger = _trigger_at(k, changes, state, counts, held_since, stamps)
+            if trigger is not None:
+                return trigger
+        for name, new in changes:
+            old = state.get(name)
+            old_id, new_id = _identity(old), _identity(new)
+            if old_id:
+                counts[old_id] -= 1
+                if not counts[old_id]:
+                    del counts[old_id]
+            if new_id:
+                counts[new_id] += 1
+            if new is None:
+                state.pop(name, None)
+                held_since.pop(name, None)
                 continue
-            old_tags, new_tags = _static_tags(old), _static_tags(state)
+            state[name] = new
+            if _held(new):
+                held_since.setdefault(name, k)
+            else:
+                held_since.pop(name, None)
+    return None
+
+
+def _trigger_at(
+    k: int,
+    changes: Sequence[Change],
+    before: Mapping[str, NodeState],
+    counts: Counter[str],
+    held_since: Mapping[str, int],
+    stamps: Sequence[float],
+) -> _Trigger | None:
+    """Does snapshot k (its `changes` against snapshot k-1, which is `before`) start a rollout?"""
+    candidates: list[str] = []
+    movers: list[str] = []
+    for name, new in changes:
+        if new is None:
+            continue
+        old = before.get(name)
+        identity = _identity(new)
+        if identity:
+            if old is not None:
+                if _identity(old) not in ("", identity):
+                    candidates.append(identity)
+                    movers.append(name)
+            elif counts and version_precedence(identity) > max(map(version_precedence, counts)):
+                candidates.append(identity)  # a surge node on a newer version
+        if old is not None and new.control_plane:
+            old_tags, new_tags = _static_tags(old), _static_tags(new)
             for component, tag in new_tags.items():
                 if component in old_tags and old_tags[component] != tag and parse_version(tag) is not None:
                     candidates.append(tag)
                     movers.append(name)
-        from_identity = _most_common(before.values())
-        if not candidates:
-            continue
-        to_identity = max(candidates, key=_version_key)
-        if to_identity == from_identity:
-            continue
-        started = cur.ts
-        for name in sorted(set(movers)):
-            started = min(started, _retro_start(snapshots, k, name))
-        return _Trigger(k, started, from_identity, to_identity)
-    return None
+    if not candidates:
+        return None
+    from_identity = _most_common(counts)
+    to_identity = max(candidates, key=_version_key)
+    if to_identity == from_identity:
+        return None
+    started = stamps[k]
+    for name in sorted(set(movers)):
+        started = min(started, _retro_start(stamps, k, held_since.get(name)))
+    return _Trigger(k, started, from_identity, to_identity)
 
 
-def _retro_start(snapshots: Sequence[NodeListSnapshot], k: int, name: str) -> float:
-    """When `name` became cordoned or NotReady without a break before snapshot k (else snapshot k)."""
-    started = snapshots[k].ts
-    for j in range(k - 1, -1, -1):
-        state = _by_name(snapshots[j]).get(name)
-        if state is None or not (state.unschedulable or state.ready is False):
-            break
-        if snapshots[k].ts - snapshots[j].ts > MAX_RETRO_SECONDS:
-            break
-        started = snapshots[j].ts
-    return started
+def _retro_start(stamps: Sequence[float], k: int, held_from: int | None) -> float:
+    """When the mover became cordoned or NotReady without a break before snapshot k, at most
+    `MAX_RETRO_SECONDS` earlier (else snapshot k). `held_from` is the snapshot its run began at."""
+    if held_from is None:
+        return stamps[k]
+    j = max(held_from, bisect_left(stamps, stamps[k] - MAX_RETRO_SECONDS, 0, k))
+    return stamps[j] if j < k else stamps[k]
 
 
 # ---------------------------------------------------------------- end
 
 
-def _settled(snapshot: NodeListSnapshot, to_version: str) -> bool:
-    return bool(snapshot.nodes) and all(
-        version_matches(n.kubelet_version, to_version)
-        and not n.unschedulable
-        and n.ready is not False
-        and n.upgrade_window is not True
-        for n in snapshot.nodes
-    )
-
-
 def _find_end(
-    snapshots: Sequence[NodeListSnapshot], start: int, to_version: str, now: float, grace: float
+    timeline: NodeTimeline, stamps: Sequence[float], start: int, to_version: str, now: float, grace: float
 ) -> tuple[float | None, int]:
-    """(ended_at, index of the first snapshot after the rollout) or (None, len) while it goes on."""
-    if not to_version:
-        return None, len(snapshots)
+    """(ended_at, index of the first snapshot after the rollout) or (None, len) while it goes on.
+
+    A snapshot is settled when it has nodes and every one is on `to_version`, schedulable, not
+    NotReady and without an open upgrade window; the count of unsettled nodes follows the frames.
+    """
+    n = len(stamps)
+    if not to_version or start >= n:
+        return None, n
+    matches: dict[str, bool] = {}
+
+    def unsettled(node: NodeState) -> int:
+        ok = matches.get(node.kubelet_version)
+        if ok is None:
+            ok = matches[node.kubelet_version] = version_matches(node.kubelet_version, to_version)
+        settled = (
+            ok and not node.unschedulable and node.ready is not False and node.upgrade_window is not True
+        )
+        return 0 if settled else 1
+
+    state = timeline.state_at(start)
+    waiting = sum(map(unsettled, state.values()))
     done: float | None = None
-    for k in range(start, len(snapshots)):
-        ts = snapshots[k].ts
+    for k in range(start, n):
+        if k > start:
+            for name, new in timeline.frames[k - 1][1]:
+                old = state.get(name)
+                if old is not None:
+                    waiting -= unsettled(old)
+                if new is None:
+                    state.pop(name, None)
+                else:
+                    state[name] = new
+                    waiting += unsettled(new)
+        ts = stamps[k]
         if done is not None and ts >= done + grace:
             return done + grace, k
-        if not _settled(snapshots[k], to_version):
+        if not state or waiting:
             done = None  # a change inside the grace period starts the wait again
         elif done is None:
             done = ts
     if done is not None and now >= done + grace:
-        return done + grace, len(snapshots)
-    return None, len(snapshots)
+        return done + grace, n
+    return None, n
 
 
 # ---------------------------------------------------------------- steps
@@ -433,59 +579,82 @@ class _NodeSteps:
         self._open("node_replace", ts, ts)
 
 
-def _derive_steps(snapshots: Sequence[NodeListSnapshot], start: float, end: float) -> list[_Step]:
-    reference = None
-    for snapshot in snapshots:
-        if snapshot.ts < start:
-            reference = snapshot
-    inside = [s for s in snapshots if start <= s.ts <= end]
-    names = sorted({n.name for s in ([reference] if reference else []) + inside for n in s.nodes})
-    steps: list[_Step] = []
-    for name in names:
-        machine = _NodeSteps(name)
-        prev = _by_name(reference).get(name) if reference is not None else None
-        known = reference is not None  # absence in the reference means "not a node yet"
-        notready_since: float | None = None
-        for snapshot in inside:
-            ts = snapshot.ts
-            cur = _by_name(snapshot).get(name)
-            if cur is None:
-                if prev is not None:
-                    machine.removed(ts)
-                prev, known, notready_since = None, True, None
-                continue
-            if prev is None:
-                if known:
-                    machine.joined(ts, cur.ready)
-                prev, known = cur, True
-                notready_since = ts if cur.ready is False else None
-                continue
-            old_tags, new_tags = dict(prev.static_pod_images), dict(cur.static_pod_images)
-            if cur.control_plane and any(
-                c in old_tags and old_tags[c] != image for c, image in new_tags.items()
-            ):
-                machine.static_change(ts)
-            if cur.unschedulable and not prev.unschedulable:
-                machine.cordon(ts)
-            if cur.ready is False and prev.ready is not False:
-                notready_since = ts
-                if cur.unschedulable:
-                    machine.upgrade_start(ts)
-            old_version = version_identity(prev.kubelet_version)
-            new_version = version_identity(cur.kubelet_version)
-            if old_version and new_version and old_version != new_version:
-                ongoing = prev.ready is False and notready_since is not None
-                machine.upgrade_start(notready_since if ongoing and notready_since is not None else ts)
-                if cur.ready is not False:
-                    machine.upgrade_end(ts)
-            if prev.ready is False and cur.ready is not False:
-                machine.ready(ts)
-                notready_since = None
-            if prev.unschedulable and not cur.unschedulable:
-                machine.uncordon(ts)
-            prev = cur
-        steps.extend(machine.out)
-    return steps
+def _derive_steps(timeline: NodeTimeline, stamps: Sequence[float], start: float, end: float) -> list[_Step]:
+    """Every node's steps from the snapshots in [start, end], compared with the last one before
+    `start` (the reference). Without a reference, the first snapshot inside is where each node's
+    machine begins: a node there has not joined, and one absent there joins when it appears.
+
+    A node's machine moves only when the node changes, so only the frames inside are walked, each
+    for the nodes it changes.
+    """
+    reference = bisect_left(stamps, start) - 1  # the last snapshot before the start
+    last = bisect_right(stamps, end) - 1  # the last snapshot inside
+    if reference >= 0:
+        prev = timeline.state_at(reference)
+        notready: dict[str, float] = {}
+        frames = timeline.frames[reference:last]  # snapshots reference+1 .. last
+    elif last >= 0:  # the base itself is inside: every machine begins there
+        prev = dict(timeline.base)
+        notready = {name: timeline.base_ts for name, s in prev.items() if s.ready is False}
+        frames = timeline.frames[:last]
+    else:
+        return []
+    machines: dict[str, _NodeSteps] = {}
+    for ts, changes in frames:
+        for name, cur in changes:
+            machine = machines.get(name)
+            if machine is None:
+                machine = machines[name] = _NodeSteps(name)
+            _node_change(machine, prev, notready, name, cur, ts)
+    return [step for machine in machines.values() for step in machine.out]
+
+
+def _node_change(
+    machine: _NodeSteps,
+    prev: dict[str, NodeState],
+    notready: dict[str, float],
+    name: str,
+    cur: NodeState | None,
+    ts: float,
+) -> None:
+    """One node's change at `ts` through its step machine (module docstring, "Steps"); `prev` and
+    `notready` (since when the node is NotReady) are updated."""
+    old = prev.get(name)
+    if cur is None:
+        if old is not None:
+            machine.removed(ts)
+        prev.pop(name, None)
+        notready.pop(name, None)
+        return
+    prev[name] = cur
+    if old is None:
+        machine.joined(ts, cur.ready)
+        if cur.ready is False:
+            notready[name] = ts
+        else:
+            notready.pop(name, None)
+        return
+    old_tags, new_tags = dict(old.static_pod_images), dict(cur.static_pod_images)
+    if cur.control_plane and any(c in old_tags and old_tags[c] != image for c, image in new_tags.items()):
+        machine.static_change(ts)
+    if cur.unschedulable and not old.unschedulable:
+        machine.cordon(ts)
+    if cur.ready is False and old.ready is not False:
+        notready[name] = ts
+        if cur.unschedulable:
+            machine.upgrade_start(ts)
+    old_version = version_identity(old.kubelet_version)
+    new_version = version_identity(cur.kubelet_version)
+    if old_version and new_version and old_version != new_version:
+        since = notready.get(name)
+        machine.upgrade_start(since if old.ready is False and since is not None else ts)
+        if cur.ready is not False:
+            machine.upgrade_end(ts)
+    if old.ready is False and cur.ready is not False:
+        machine.ready(ts)
+        notready.pop(name, None)
+    if old.unschedulable and not cur.unschedulable:
+        machine.uncordon(ts)
 
 
 def _step_id(kind: str, node: str, start: str) -> str:
@@ -529,14 +698,19 @@ def _kind(steps: Sequence[RolloutStep], *, cluster_api: bool) -> RolloutKind:
 
 
 def _rollout_id(spec: RolloutSpec | None, started_at: float) -> str:
+    """data-formats §5 `rollout_id`: the recorded id, else from the monitor's name and uid (its
+    creation time without one), else from the start of an auto-detected rollout."""
     if spec is not None and spec.rollout_id:
         return spec.rollout_id
-    seed = f"spec\x00{spec.name}" if spec is not None else f"auto\x00{iso(started_at)}"
+    if spec is None:
+        seed = f"auto\x00{iso(started_at)}"
+    else:
+        seed = "\x00".join(("spec", spec.name, spec.uid or iso(spec.created_at)))
     return f"r_{hashlib.sha256(seed.encode()).hexdigest()[:12]}"
 
 
 def build_rollout_context(
-    history: Iterable[NodeListSnapshot],
+    history: Iterable[NodeListSnapshot] | NodeTimeline | None,
     *,
     spec: RolloutSpec | None = None,
     step_events: Iterable[StepEvent] = (),
@@ -546,16 +720,18 @@ def build_rollout_context(
 ) -> RolloutContext | None:
     """The latest rollout in `history` (ongoing or ended), or None (module docstring for the rules).
 
-    `now` (POSIX seconds) defaults to the newest snapshot; snapshots after it are ignored.
-    `cluster_api` is True when the Cluster API CRDs are present.
+    `history` is a snapshot list or a `NodeTimeline` (the same result for both). `now` (POSIX
+    seconds) defaults to the newest snapshot; snapshots after it are ignored. `cluster_api` is True
+    when the Cluster API CRDs are present.
     """
     params = params or RolloutParams()
-    snapshots = sorted(history, key=lambda s: s.ts)
+    timeline = history if isinstance(history, NodeTimeline) else NodeTimeline.of(history or ())
     if now is None:
-        now = snapshots[-1].ts if snapshots else (spec.created_at if spec is not None else None)
+        now = timeline.last_ts if timeline is not None else (spec.created_at if spec is not None else None)
     if now is None:
         return None
-    snapshots = [s for s in snapshots if s.ts <= now]
+    timeline = timeline.until(now) if timeline is not None else None
+    stamps = timeline.stamps() if timeline is not None else []
     events = sorted(
         (e for e in step_events if e.ts_start <= now),
         key=lambda e: (e.ts_start, e.kind, e.node),
@@ -563,34 +739,37 @@ def build_rollout_context(
 
     if spec is not None:
         started_at = spec.started_at if spec.started_at is not None else spec.created_at
-        first = next((k for k, s in enumerate(snapshots) if s.ts > started_at), len(snapshots))
-        trigger = _find_trigger(snapshots, first)
-        at_start = [s for s in snapshots if s.ts <= started_at]
-        base = at_start[-1] if at_start else (snapshots[0] if snapshots else None)
-        from_id = (
-            trigger.from_identity
-            if trigger is not None
-            else _most_common(_identities(base).values())
-            if base is not None
-            else ""
-        )
+        trigger = None
+        from_id = ""
+        ended_at: float | None = None
+        if timeline is not None:
+            trigger = _find_trigger(timeline, stamps, bisect_right(stamps, started_at))
+            base = timeline.state_at(
+                max(bisect_right(stamps, started_at) - 1, 0)
+            )  # the start, else the first
+            from_id = trigger.from_identity if trigger is not None else _most_common(_id_counts(base))
         to_id = version_identity(spec.to_version) or (trigger.to_identity if trigger is not None else "")
         from_display, to_display = _display(from_id, to_id) if to_id else (from_id, "")
         from_version = spec.from_version or from_display
         to_version = spec.to_version or to_display
-        start_index = next((k for k, s in enumerate(snapshots) if s.ts >= started_at), len(snapshots))
-        ended_at, _ = _find_end(snapshots, start_index, to_version, now, params.end_grace_seconds)
+        if timeline is not None:
+            start_index = bisect_left(stamps, started_at)
+            ended_at, _ = _find_end(timeline, stamps, start_index, to_version, now, params.end_grace_seconds)
     else:
+        if timeline is None:
+            return None
         found: tuple[_Trigger, float | None] | None = None
         search = 1
         while True:
-            trigger = _find_trigger(snapshots, search)
+            trigger = _find_trigger(timeline, stamps, search)
             if trigger is None:
                 break
             from_version, to_version = _display(trigger.from_identity, trigger.to_identity)
-            ended_at, search = _find_end(snapshots, trigger.index, to_version, now, params.end_grace_seconds)
+            ended_at, search = _find_end(
+                timeline, stamps, trigger.index, to_version, now, params.end_grace_seconds
+            )
             found = (trigger, ended_at)
-            if ended_at is None or search >= len(snapshots):
+            if ended_at is None or search >= len(stamps):
                 break
         if found is None:
             return None
@@ -599,21 +778,25 @@ def build_rollout_context(
         from_version, to_version = _display(trigger.from_identity, trigger.to_identity)
 
     end = epoch(iso(ended_at)) if ended_at is not None else now
-    derived = _derive_steps(snapshots, started_at, end)
+    derived = _derive_steps(timeline, stamps, started_at, end) if timeline is not None else []
     explicit = [_Step(e.kind, e.node, e.ts_start, e.ts_end) for e in events if e.ts_start <= end]
     steps = _to_steps([*derived, *explicit])
 
-    latest = snapshots[-1] if snapshots else None
-    current = sorted(n.name for n in latest.nodes) if latest is not None else []
-    versions = {n.name: n.kubelet_version for n in latest.nodes} if latest is not None else {}
+    latest = timeline.state_at(len(timeline.frames)) if timeline is not None else {}
+    current = sorted(latest)
     replayed = {
         e.node
         for e in events
         if e.kind in ("node_upgrade", "node_replace") and e.ts_end is not None and e.ts_end <= now
     }
-    upgraded = [n for n in current if version_matches(versions[n], to_version) or n in replayed]
-    upgraded += sorted(replayed - set(current)) if latest is None else []
-    pending = [n for n in current if n not in upgraded]
+    upgraded = [
+        name
+        for name in current
+        if version_matches(latest[name].kubelet_version, to_version) or name in replayed
+    ]
+    upgraded += sorted(replayed - set(current)) if timeline is None else []
+    on_target = set(upgraded)
+    pending = [name for name in current if name not in on_target]
 
     kind = spec.kind if spec is not None and spec.kind is not None else _kind(steps, cluster_api=cluster_api)
     return RolloutContext(

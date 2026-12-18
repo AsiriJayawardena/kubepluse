@@ -8,6 +8,7 @@ each problem, never the offending input.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any, Final
 
@@ -132,9 +133,17 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(Exception, _unhandled)
 
 
-# Documented error responses, for the OpenAPI document.
-def responses(*codes: int) -> dict[int | str, dict[str, Any]]:
+# Documented error responses, for the OpenAPI document. `descriptions` says when a code is answered
+# (appended to the status phrase), for codes whose cause is not obvious (api.md: 501 means oidc).
+def responses(*codes: int, descriptions: Mapping[int, str] | None = None) -> dict[int | str, dict[str, Any]]:
+    notes = descriptions or {}
     return {
-        code: {"model": Problem, "description": HTTPStatus(code).phrase, "content": {PROBLEM_JSON: {}}}
+        code: {
+            "model": Problem,
+            "description": f"{HTTPStatus(code).phrase}: {notes[code]}"
+            if code in notes
+            else HTTPStatus(code).phrase,
+            "content": {PROBLEM_JSON: {}},
+        }
         for code in codes
     }

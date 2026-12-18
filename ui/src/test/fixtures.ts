@@ -22,15 +22,23 @@ import type {
   RolloutStep,
   SeriesFeatureList,
   Timeline,
+  TimelineItem,
 } from '../api/types';
 import type { Detection } from '../api/detections';
 // ./routes, not ./api: the dev mock server (src/mock/) loads these fixtures outside Vitest.
+import { buildIncidents, incidentRoutes } from './incidentFixtures';
 import { problem, type Routes } from './routes';
+
+/**
+ * The incidents (src/test/incidentFixtures.ts) at the fixtures' clock, on cp-1, worker-1 and
+ * worker-2; the crash loop happened during the watched rollout.
+ */
+export const INCIDENTS = buildIncidents(Date.parse('2026-12-15T13:00:00Z'), { cp: 'cp-1', w1: 'worker-1', w2: 'worker-2' }, 'r_7d1e5a9c0b2f');
 
 export const overviewFixture: Overview = {
   cluster: { version: 'v1.23.17', nodes: 3, nodes_ready: 3 },
   findings: { critical: 1, high: 0, medium: 1, low: 0, info: 0 },
-  incidents: { open: 0, critical: 0 },
+  incidents: INCIDENTS.overview,
   rollouts: { active: 0 },
   agents: { reporting: 2, silent: 1, missing: 0 },
   detections: { last_24h: 3, investigate: 2, pause: 1 },
@@ -334,8 +342,15 @@ export const watchingRollout: Rollout = {
   updated_at: '2026-12-15T13:00:00Z',
 };
 
+/** Core's defaults (config.md): preWindows 30 × windowSeconds 60, and the investigate and pause thresholds. */
+export const ROLLOUT_SCORING = { reference_seconds: 1800, thresholds: { investigate: 0.6, pause: 0.8 } } as const satisfies Pick<
+  RolloutDetail,
+  'reference_seconds' | 'thresholds'
+>;
+
 export const rolloutDetailFixture: RolloutDetail = {
   ...watchingRollout,
+  ...ROLLOUT_SCORING,
   context: {
     rollout_id: ROLLOUT_ID,
     kind: 'kubeadm',
@@ -398,6 +413,7 @@ function rolloutDetail(rollout: Rollout): RolloutDetail {
   if (rollout.id === ROLLOUT_ID) return rolloutDetailFixture;
   return {
     ...rollout,
+    ...ROLLOUT_SCORING,
     context: {
       rollout_id: rollout.id,
       kind: rollout.kind,
@@ -666,8 +682,13 @@ export const imageChange: Change = {
   },
 };
 
+/** Newest first, as core orders the timeline. */
+function newestFirst(items: TimelineItem[]): TimelineItem[] {
+  return [...items].sort((a, b) => b.ts.localeCompare(a.ts));
+}
+
 export const timelineFixture: Timeline = {
-  items: [
+  items: newestFirst([
     {
       ts: '2026-12-15T10:00:04Z',
       type: 'finding',
@@ -695,7 +716,8 @@ export const timelineFixture: Timeline = {
       actor: 'user',
       severity: null,
     },
-  ],
+    ...INCIDENTS.timeline,
+  ]),
   next_cursor: null,
 };
 
@@ -766,6 +788,7 @@ function seriesValues(feature: string): number[] {
 /** Every endpoint the dashboard calls, answered from the fixtures. POST answers 403 as auth mode `none` does. */
 export function defaultRoutes(): Routes {
   return {
+    ...incidentRoutes(() => INCIDENTS),
     'GET /api/v1/overview': { body: overviewFixture },
     'GET /api/v1/nodes': { body: { items: NODES, next_cursor: null } },
     'GET /api/v1/detections': ({ query }) => {
@@ -890,10 +913,13 @@ export function defaultRoutes(): Routes {
     },
     'GET /api/v1/audit': { body: { items: [], next_cursor: null } },
     'GET /api/v1/kb': { body: kbListFixture },
-    'GET /api/v1/timeline': { body: timelineFixture },
+    'GET /api/v1/timeline': ({ query }) => {
+      const types = (query.get('types') ?? '').split(',').filter(Boolean);
+      return { body: { ...timelineFixture, items: timelineFixture.items.filter((i) => types.length === 0 || types.includes(i.type)) } };
+    },
     'GET /api/v1/changes': { body: { items: [nodeLabelChange, imageChange], next_cursor: null } },
     'GET /api/v1/changes/:id': ({ params }) => {
-      const change = [nodeLabelChange, imageChange].find((c) => c.id === params.id);
+      const change = [nodeLabelChange, imageChange, ...INCIDENTS.changes].find((c) => c.id === params.id);
       return change ? { body: change } : problem(404, 'not-found', 'change not found', 'Not Found');
     },
   };

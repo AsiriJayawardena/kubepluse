@@ -33,11 +33,30 @@ describe('OverviewView', () => {
     );
   });
 
-  it('never shows a made-up incident count: incidents are not available yet', async () => {
+  it('counts open and critical incidents, each linked to the filtered incidents list', async () => {
     renderRoute('/');
     await screen.findByText('v1.23.17');
-    expect(within(tile('Open incidents')).getByText('Not available yet')).toBeInTheDocument();
-    expect(within(tile('Open incidents')).queryByText('0')).toBeNull();
+    const incidents = tile('Open incidents');
+    expect(within(incidents).getByText('3')).toBeInTheDocument();
+    expect(within(incidents).getByText('1 critical')).toBeInTheDocument();
+    expect(within(incidents).getByRole('link', { name: 'View critical incidents' })).toHaveAttribute(
+      'href',
+      '/incidents?state=open&severity=critical',
+    );
+    expect(within(incidents).getByRole('link', { name: 'View open incidents' })).toHaveAttribute('href', '/incidents?state=open');
+  });
+
+  it('says when no incident is open, and when none of the open ones is critical', async () => {
+    const quiet = renderRoute('/', { api: { 'GET /api/v1/overview': { body: { ...overviewFixture, incidents: { open: 0, critical: 0 } } } } });
+    await screen.findByText('v1.23.17');
+    expect(within(tile('Open incidents')).getByText('0')).toBeInTheDocument();
+    expect(within(tile('Open incidents')).getByText('No open incidents')).toBeInTheDocument();
+    quiet.unmount();
+
+    renderRoute('/', { api: { 'GET /api/v1/overview': { body: { ...overviewFixture, incidents: { open: 2, critical: 0 } } } } });
+    await screen.findByText('v1.23.17');
+    expect(within(tile('Open incidents')).getByText('None critical')).toBeInTheDocument();
+    expect(within(tile('Open incidents')).queryByRole('link', { name: 'View critical incidents' })).toBeNull();
   });
 
   it('has one primary action, Run assessment, which leads to Upgrade readiness', async () => {

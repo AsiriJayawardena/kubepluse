@@ -664,6 +664,7 @@ class NodeList(_Out):
 # ---------------------------------------------------------------- rollouts (data-formats §5)
 
 RolloutPhase = Literal["Watching", "Completed", "Aborted"]
+RolloutReason = Literal["Superseded", "MonitorDeleted"]
 RolloutKind = Literal["kubeadm", "managed-nodepool", "cluster-api", "manual"]
 StepKind = Literal["cp_upgrade", "node_cordon", "node_drain", "node_upgrade", "node_uncordon", "node_replace"]
 RecommendedAction = Literal["continue", "investigate", "pause"]
@@ -725,7 +726,10 @@ class Rollout(_Out):
     name: str | None = Field(default=None, description="The RolloutMonitor; null when tracked without one.")
     origin: Literal["auto", "user"]
     phase: RolloutPhase
-    reason: str | None = Field(default=None, description="Aborted only: Superseded or MonitorDeleted.")
+    reason: RolloutReason | None = Field(
+        default=None,
+        description="Aborted only: Superseded (a newer monitor took over) or MonitorDeleted; else null.",
+    )
     kind: RolloutKind
     from_version: str
     to_version: str = Field(description='"" until the target is known.')
@@ -739,10 +743,26 @@ class Rollout(_Out):
     updated_at: str
 
 
+class RiskThresholds(_Out):
+    """`intelligence.runtime.thresholds`: a window's risk at or above these gives the level."""
+
+    investigate: float
+    pause: float
+
+
 class RolloutDetail(Rollout):
     context: RolloutContext
     history: list[RolloutRecommendation] = Field(
         description="One per evaluated window, oldest first, at most the latest 1,440."
+    )
+    thresholds: RiskThresholds = Field(
+        description="The risk thresholds core scores with now (configuration, not stored per rollout)."
+    )
+    reference_seconds: int = Field(
+        description=(
+            "The cohort reference period: preWindows x windowSeconds. The default `from` of "
+            "/cohorts is started_at minus this."
+        )
     )
 
 

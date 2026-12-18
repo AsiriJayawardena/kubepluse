@@ -25,6 +25,7 @@ import { PageHeader } from '../../components/shell/PageHeader';
 import { formatPercent } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
 import { FindingsTable } from '../findings/FindingsTable';
+import { NodeIncidents } from '../incidents/NodeIncidents';
 import { AgentCell, UpgradeWindowSummary } from './NodeCells';
 import { canaryPeers, readFacts, readReport, readyState, taintLabel, type ConditionView } from './nodeModel';
 
@@ -147,6 +148,14 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
             { label: 'Last report', value: report?.reportedAt ? <Timestamp iso={report.reportedAt} relativeTo={now} /> : null },
           ]}
         />
+      </Section>
+
+      <Section
+        id="incidents"
+        title="Open incidents"
+        description="Incidents KubePulse has open on this node (node down or under pressure). Workload incidents are listed on the Incidents page."
+      >
+        <NodeIncidents node={node.name} now={now} />
       </Section>
 
       <Section

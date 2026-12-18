@@ -77,11 +77,28 @@ def _generated_at() -> str | None:
         return None
 
 
+def _null_device(out: str) -> bool:
+    """`/dev/null` or the platform's null device. On Windows that is `nul` in any directory (Git
+    Bash turns `/dev/null` into `nul` for Windows programs), and `/dev/null` itself names no file."""
+    if out in ("/dev/null", os.devnull):
+        return True
+    return os.name == "nt" and Path(out).name.rstrip(": ").upper() == "NUL"
+
+
 def _emit(text: str, out: str | None) -> None:
+    """Write `text` to stdout or `out`. A regular file is replaced atomically (written beside it,
+    then renamed); a device, pipe or the null device is written directly, since nothing can be
+    renamed onto it (`--out /dev/null`, `--out nul` on Windows)."""
     if out is None:
         sys.stdout.write(text)
         return
     path = Path(out)
+    special = _null_device(out) or (path.exists() and not path.is_file() and not path.is_dir())
+    if special:
+        target = Path(os.devnull) if _null_device(out) else path
+        with target.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        return
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8", newline="\n")
     tmp.replace(path)

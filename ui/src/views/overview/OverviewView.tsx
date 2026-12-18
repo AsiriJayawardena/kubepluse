@@ -20,7 +20,7 @@ import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { SEVERITIES } from '../../components/status/severity';
 import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
-import { assessmentHref, rolloutHref } from '../../lib/links';
+import { assessmentHref, incidentsHref, rolloutHref } from '../../lib/links';
 import { useNow } from '../../lib/useNow';
 import { assessmentState } from '../readiness/assessmentState';
 import { RecommendationLabel } from '../rollouts/RolloutLabels';
@@ -180,14 +180,36 @@ function HealthTiles({ data }: { data: Overview }) {
         </OverviewTile>
       </Cell>
       <Cell>
-        <OverviewTile label="Open incidents" value={<NotReported>Not available yet</NotReported>}>
-          Incident tracking is not available in this release of core.
-        </OverviewTile>
+        <IncidentsTile counts={data.incidents} />
       </Cell>
       <Cell>
         <RolloutsTile active={rollouts.active} />
       </Cell>
     </TileGrid>
+  );
+}
+
+/**
+ * Open incidents and how many of them are critical, each linked to the filtered incidents list
+ * (filters live in its URL).
+ */
+function IncidentsTile({ counts }: { counts: Overview['incidents'] }) {
+  const { open, critical } = counts;
+  return (
+    <OverviewTile label="Open incidents" value={open} link={{ to: incidentsHref({ state: 'open' }), label: 'View open incidents' }}>
+      {open === 0 ? (
+        <StateLabel state="ok" label="No open incidents" />
+      ) : critical > 0 ? (
+        <span className="kp-cell-stack">
+          <SeverityLabel severity="critical">{`${critical} critical`}</SeverityLabel>
+          <Link as={RouterLink} to={incidentsHref({ state: 'open', severity: 'critical' })}>
+            View critical incidents
+          </Link>
+        </span>
+      ) : (
+        <StateLabel state="investigate" label="None critical" />
+      )}
+    </OverviewTile>
   );
 }
 

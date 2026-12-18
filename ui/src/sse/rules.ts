@@ -8,12 +8,24 @@
  * | `investigate` | warning | toast + panel                                              |
  * | `continue`    | info    | panel                                                      |
  *
- * The other rows (findings, assessments, detections, remediations, agents, incidents, analyses)
- * join with the notification panel in Phase 4. Event data is untrusted input, read defensively.
+ * The `incident.*` rows, with the incidents view:
+ *
+ * | event               | severity        | kind    | surface                                                     |
+ * |---------------------|-----------------|---------|-------------------------------------------------------------|
+ * | `incident.opened`   | critical, high  | error   | toast with "View incident" (none on that incident's page) + panel |
+ * | `incident.opened`   | medium          | warning | toast with "View incident" (none on that incident's page) + panel |
+ * | `incident.opened`   | low             | warning | panel                                                       |
+ * | `incident.resolved` | any             | info    | panel                                                       |
+ *
+ * `incident.updated` raises nothing. The other rows (findings, assessments, detections,
+ * remediations, agents, analyses) join with the notification panel in Phase 4. Event data is
+ * untrusted input, read defensively.
  */
 import type { NotifyInput } from '../components/feedback';
 import { formatRisk } from '../lib/risk';
-import { rolloutHref } from '../lib/links';
+import { incidentHref, rolloutHref } from '../lib/links';
+import { formatTimestamp } from '../lib/format';
+import { entityPhrase, INCIDENT_TYPE_LABEL, isIncidentSeverity, isIncidentType } from '../views/incidents/incidentModel';
 import type { StreamEvent } from './stream';
 
 type Action = 'continue' | 'investigate' | 'pause';
@@ -72,11 +84,65 @@ function recommendationChanged(data: unknown): NotifyInput | null {
   }
 }
 
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** `Image pull failure on Deployment shop/web`; null when the event names neither type nor entity. */
+function incidentSubject(d: Record<string, unknown>): string | null {
+  const kind = d.entity_kind === 'workload' || d.entity_kind === 'node' || d.entity_kind === 'cluster' ? d.entity_kind : null;
+  const key = text(d.entity);
+  const what = isIncidentType(d.type) ? INCIDENT_TYPE_LABEL[d.type] : null;
+  if (kind && key) return `${what ?? 'Incident'} on ${entityPhrase({ kind, key })}`;
+  return what;
+}
+
+function incidentOpened(data: unknown): NotifyInput {
+  const d = record(data);
+  const id = text(d.id);
+  const severity = isIncidentSeverity(d.severity) ? d.severity : null;
+  const reopened = d.reopened === true;
+  const href = id ? incidentHref(id) : undefined;
+  const opened = formatTimestamp(text(d.opened_at));
+  const toast = severity === 'critical' || severity === 'high' || severity === 'medium';
+  const level = severity ? `${severity.charAt(0).toUpperCase()}${severity.slice(1)} incident` : 'Incident';
+  const head = reopened ? `${level} re-opened` : severity ? level : 'Incident opened';
+  const subject = incidentSubject(d);
+  return {
+    kind: severity === 'critical' || severity === 'high' ? 'error' : 'warning',
+    surface: toast ? 'toast' : 'panel',
+    title: subject ? `${head}: ${subject}` : head,
+    body: reopened
+      ? 'It had resolved, and its signals came back. The incident page names the likely cause and the changes made just before.'
+      : `${opened ? `Opened ${opened}. ` : ''}The incident page names the likely cause and the changes made just before.`,
+    link: href ? { to: href, label: 'View incident' } : undefined,
+    quietOn: href,
+  };
+}
+
+function incidentResolved(data: unknown): NotifyInput {
+  const d = record(data);
+  const id = text(d.id);
+  const resolved = formatTimestamp(text(d.resolved_at));
+  const subject = incidentSubject(d);
+  return {
+    kind: 'info',
+    surface: 'panel',
+    title: subject ? `Incident resolved: ${subject}` : 'Incident resolved',
+    body: resolved ? `Resolved ${resolved}.` : undefined,
+    link: id ? { to: incidentHref(id), label: 'View incident' } : undefined,
+  };
+}
+
 /** The notification an event raises, or null when it raises none. */
 export function notificationFor(event: StreamEvent): NotifyInput | null {
   switch (event.type) {
     case 'recommendation.changed':
       return recommendationChanged(event.data);
+    case 'incident.opened':
+      return incidentOpened(event.data);
+    case 'incident.resolved':
+      return incidentResolved(event.data);
     default:
       return null;
   }

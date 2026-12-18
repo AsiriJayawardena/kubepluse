@@ -1,25 +1,330 @@
-import { useParams } from 'react-router';
+import { Column, Grid, Link } from '@carbon/react';
+import { ArrowRight } from '@carbon/icons-react';
+import { useMemo } from 'react';
+import { Link as RouterLink, useParams } from 'react-router';
 
-import { PlaceholderPage } from '../../components/shell/PlaceholderPage';
+import { describeError, isApiError } from '../../api/client';
+import { useIncident } from '../../api/hooks/incidents';
+import type { IncidentDetail } from '../../api/types';
+import { DataNotices } from '../../components/data/DataNotices';
+import { KeyValueList } from '../../components/data/KeyValueList';
+import { Section } from '../../components/data/Section';
+import { EmptyState, Loading } from '../../components/data/states';
+import { Disclosure, EmptyValue, Mono } from '../../components/data/text';
+import { Timestamp } from '../../components/data/Timestamp';
+import { Notice } from '../../components/feedback';
+import { PageHeader } from '../../components/shell/PageHeader';
+import { SeverityLabel } from '../../components/status/SeverityLabel';
+import { findingHref, nodeHref, rolloutHref, workloadHref } from '../../lib/links';
+import { objectKeyLabel } from '../../lib/objects';
+import { useNow } from '../../lib/useNow';
+import { IncidentTimeline } from './IncidentTimeline';
+import { DuringRolloutTag, IncidentStateLabel } from './IncidentLabels';
+import {
+  changeAnchor,
+  changeTitle,
+  entityHref,
+  entityLabel,
+  formatConfidence,
+  incidentTitle,
+  INCIDENT_TYPE_LABEL,
+} from './incidentModel';
+import { LinkedChanges } from './LinkedChanges';
 
-/** Route `/incidents/:id`. Not available yet (docs/specs/api.md, "Phasing"). */
-export function IncidentDetailView() {
-  const { id = '' } = useParams();
+const CRUMBS = [{ label: 'Incidents', to: '/incidents' }] as const;
+/** Pod keys listed before "Show all". */
+const PODS_SHOWN = 10;
+
+function KeyList({ keys, href, empty }: { keys: readonly string[]; href: (key: string) => string | null; empty: string }) {
+  if (keys.length === 0) return <EmptyValue label={empty} />;
   return (
-    <PlaceholderPage
-      title="Incident detail"
-      description={
-        <>
-          Incident <code className="kp-code">{id}</code>. Not available yet: core does not serve incidents in this
-          release.
-        </>
-      }
-      planned={[
-        'Likely-cause banner from the incident rules',
-        'One timeline: changes, then events, then detections',
-        'Evidence: events, pod or node status, linked changes with their diffs, new log templates',
-        'Explain with AI (when allowed), with citations, per-action checks and undo notes',
+    <ul className="kp-code-list">
+      {keys.map((key) => {
+        const to = href(key);
+        return (
+          <li key={key}>
+            {to ? (
+              <Link as={RouterLink} to={to}>
+                {objectKeyLabel(key)}
+              </Link>
+            ) : (
+              <Mono>{objectKeyLabel(key)}</Mono>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Severity, type, entity, state and its times, and the rollout it happened during. */
+function Summary({ incident, now }: { incident: IncidentDetail; now: number }) {
+  const href = entityHref(incident.entity);
+  return (
+    <>
+      <div className="kp-incident-status">
+        <SeverityLabel severity={incident.severity} />
+        <IncidentStateLabel incident={incident} />
+        {incident.during_rollout ? <DuringRolloutTag /> : null}
+      </div>
+      <KeyValueList
+        label="Incident summary"
+        items={[
+          { label: 'Type', value: INCIDENT_TYPE_LABEL[incident.type] },
+          {
+            label: incident.entity.kind === 'node' ? 'Node' : incident.entity.kind === 'cluster' ? 'Entity' : 'Workload',
+            value: href ? (
+              <Link as={RouterLink} to={href}>
+                {entityLabel(incident.entity)}
+              </Link>
+            ) : (
+              entityLabel(incident.entity)
+            ),
+          },
+          {
+            label: 'Opened',
+            value: (
+              <>
+                <Timestamp iso={incident.opened_at} /> <span className="kp-muted">(<Timestamp iso={incident.opened_at} relativeTo={now} />)</span>
+              </>
+            ),
+          },
+          ...(incident.reopened_at
+            ? [
+                {
+                  label: 'Re-opened',
+                  value: (
+                    <>
+                      <Timestamp iso={incident.reopened_at} />{' '}
+                      <span className="kp-muted">(<Timestamp iso={incident.reopened_at} relativeTo={now} />)</span>
+                    </>
+                  ),
+                },
+              ]
+            : []),
+          {
+            label: 'Resolved',
+            value:
+              incident.state === 'resolved' && incident.resolved_at ? (
+                <Timestamp iso={incident.resolved_at} />
+              ) : (
+                <span className="kp-muted">Still open</span>
+              ),
+          },
+          {
+            label: 'Last signal',
+            value: incident.last_signal_at ? <Timestamp iso={incident.last_signal_at} relativeTo={now} /> : null,
+          },
+          { label: 'Signals', value: <span className="kp-num">{incident.triggers.length}</span> },
+          {
+            label: 'Rollout',
+            value: incident.during_rollout ? (
+              <Link as={RouterLink} to={rolloutHref(incident.during_rollout)} renderIcon={ArrowRight}>
+                Open rollout monitor
+              </Link>
+            ) : (
+              <EmptyValue label="Not during a rollout" />
+            ),
+          },
+          { label: 'Incident id', value: <Mono>{incident.id}</Mono> },
+        ]}
+      />
+    </>
+  );
+}
+
+/**
+ * The likely cause from the fixed rules (data-formats §9, "Cause rules"): the rule's sentence, its
+ * id, its confidence (a fixed value per rule, not a probability) and the change it names as the
+ * likely trigger. Then where Explain with AI will sit once core serves incident analyses.
+ */
+function LikelyCause({ incident }: { incident: IncidentDetail }) {
+  const { cause } = incident;
+  const trigger = cause.change_id ? incident.changes.find((c) => c.id === cause.change_id) : undefined;
+  return (
+    <>
+      <div className="kp-incident-cause">
+        <p className="kp-incident-cause__text">{incident.likely_cause}</p>
+        <KeyValueList
+          label="Likely cause"
+          items={[
+            { label: 'Rule', value: <Mono>{cause.rule}</Mono> },
+            {
+              label: 'Confidence',
+              value: (
+                <span className="kp-cell-stack">
+                  <span>
+                    <span className="kp-num">{formatConfidence(cause.confidence)}</span> · rule-based, not calibrated
+                  </span>
+                  <span className="kp-muted">A fixed value per rule that ranks causes; it is not a probability.</span>
+                </span>
+              ),
+            },
+            {
+              label: 'Likely trigger',
+              value: trigger ? (
+                <span className="kp-cell-stack">
+                  <Link href={`#${changeAnchor(trigger.id)}`}>{changeTitle(trigger)}</Link>
+                  <span className="kp-muted">
+                    <Timestamp iso={trigger.ts} /> · tool <code className="kp-code">{trigger.manager ?? 'not known'}</code>
+                  </span>
+                </span>
+              ) : cause.change_id ? (
+                <span className="kp-cell-stack">
+                  <Mono>{cause.change_id}</Mono>
+                  <span className="kp-muted">No longer stored by the change journal.</span>
+                </span>
+              ) : (
+                <span className="kp-muted">None: no linked change is of the kind this rule looks for.</span>
+              ),
+            },
+          ]}
+        />
+      </div>
+      <p className="kp-incident-explain">
+        <strong>Explain with AI:</strong> not available in this release of core, which does not run incident analyses yet.
+        The likely cause above comes from fixed rules, not from a model.
+      </p>
+    </>
+  );
+}
+
+function Affected({ incident }: { incident: IncidentDetail }) {
+  const { affected } = incident;
+  const pods = affected.pod_keys;
+  const podList = (keys: readonly string[]) => <KeyList keys={keys} href={() => null} empty="No pods" />;
+  return (
+    <KeyValueList
+      label="Affected"
+      items={[
+        {
+          label: 'Pods',
+          value: (
+            <span className="kp-cell-stack">
+              <span className="kp-num">
+                {affected.pods} {affected.pods === 1 ? 'pod' : 'pods'}
+                {affected.pods > pods.length ? `, the first ${pods.length} listed` : ''}
+              </span>
+              {pods.length > PODS_SHOWN ? (
+                <>
+                  {podList(pods.slice(0, PODS_SHOWN))}
+                  <Disclosure label={`Show ${pods.length - PODS_SHOWN} more`} openLabel="Show fewer">
+                    {podList(pods.slice(PODS_SHOWN))}
+                  </Disclosure>
+                </>
+              ) : pods.length > 0 ? (
+                podList(pods)
+              ) : null}
+            </span>
+          ),
+        },
+        {
+          label: 'Nodes',
+          value:
+            affected.nodes.length > 0 ? (
+              <ul className="kp-code-list">
+                {affected.nodes.map((node) => (
+                  <li key={node}>
+                    <Link as={RouterLink} to={nodeHref(node)}>
+                      {node}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyValue label="No nodes" />
+            ),
+        },
+        { label: 'Workloads', value: <KeyList keys={affected.workloads} href={workloadHref} empty="No workloads" /> },
       ]}
     />
+  );
+}
+
+function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number }) {
+  const linked = useMemo(() => new Set(incident.changes.map((c) => c.id)), [incident.changes]);
+  return (
+    <>
+      <Section id="summary" title="Summary">
+        <Summary incident={incident} now={now} />
+      </Section>
+
+      <Section id="cause" title="Likely cause" description="Named by fixed rules from the incident's signals and the changes made just before.">
+        <LikelyCause incident={incident} />
+      </Section>
+
+      <Section id="timeline" title="Timeline" description="Oldest first: when the incident opened, each signal that joined it, and the linked changes.">
+        <IncidentTimeline items={incident.timeline} triggers={incident.triggers} linkedChanges={linked} now={now} />
+      </Section>
+
+      <Section
+        id="changes"
+        title="Linked changes"
+        description="Recorded changes to the entity, its pods' template, its ConfigMaps and its node, nearest before the incident first. Each rollback is a proposal computed from the change record; KubePulse never applies it."
+      >
+        <LinkedChanges changes={incident.changes} missing={incident.missing_changes} now={now} />
+      </Section>
+
+      <Section id="affected" title="Affected">
+        <Affected incident={incident} />
+      </Section>
+
+      <Section id="findings" title="Linked findings" description="Open findings on the entity when the incident was linked.">
+        {incident.linked_findings.length > 0 ? (
+          <ul className="kp-code-list" aria-label="Linked findings">
+            {incident.linked_findings.map((id) => (
+              <li key={id}>
+                <Link as={RouterLink} to={findingHref(id)}>
+                  {`Finding ${id}`}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState title="No linked findings">No upgrade or runtime finding was open on this entity.</EmptyState>
+        )}
+      </Section>
+    </>
+  );
+}
+
+/**
+ * Route `/incidents/:id` (docs/specs/ui-design.md, "Incident detail"): the summary, the likely cause
+ * from the rules, the incident's timeline, the linked changes with their rollback proposals (never
+ * applied: there is no apply control), the affected pods, nodes and workloads, and linked findings.
+ * Updates live from SSE `incident.*` and polls while open.
+ */
+export function IncidentDetailView() {
+  const { id = '' } = useParams();
+  const query = useIncident(id);
+  const now = useNow(5_000);
+  const missing = isApiError(query.error) && (query.error.notFound || query.error.status === 422) && !query.data;
+  const title = query.data ? incidentTitle(query.data) : 'Incident';
+
+  return (
+    <Grid>
+      <Column sm={4} md={8} lg={16}>
+        <PageHeader
+          title={title}
+          documentTitle={query.data ? title : `Incident ${id}`}
+          breadcrumbs={CRUMBS}
+          description={
+            <>
+              Incident <Mono>{id}</Mono>
+            </>
+          }
+        />
+        {missing ? (
+          <Notice
+            kind="error"
+            title="Incident not found"
+            body={`Core has no incident with the id ${id}. Resolved incidents are deleted after incidents.retentionDays. ${describeError(query.error)}`}
+          />
+        ) : (
+          <DataNotices query={query} what="this incident" />
+        )}
+        {query.isPending ? <Loading what={`incident ${id}`} /> : query.data ? <IncidentBody incident={query.data} now={now} /> : null}
+      </Column>
+    </Grid>
   );
 }

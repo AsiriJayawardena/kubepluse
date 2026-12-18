@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { never, problem } from '../../test/api';
+import { S15_INCIDENT_ID } from '../../test/incidentFixtures';
 import { renderRoute } from '../../test/render';
 
 function row(name: string): HTMLElement {
@@ -120,5 +121,24 @@ describe('NodeDetailView', () => {
   it('says when the node does not exist', async () => {
     renderRoute('/nodes/nope');
     expect(await screen.findByRole('alert')).toHaveTextContent('Node not found');
+  });
+});
+
+describe('NodeDetailView: open incidents', () => {
+  it("lists the node's own open incidents, asked of core by entity", async () => {
+    const { api } = renderRoute('/nodes/worker-2');
+    const section = await screen.findByRole('region', { name: 'Open incidents' });
+    const link = await within(section).findByRole('link', { name: 'Node down' });
+    expect(link).toHaveAttribute('href', `/incidents/${S15_INCIDENT_ID}`);
+    expect(within(section).getByText('High')).toBeInTheDocument();
+    const params = api.callsTo('GET', '/api/v1/incidents').at(-1)!.searchParams;
+    expect(params.get('entity')).toBe('/Node//worker-2');
+    expect(params.get('state')).toBe('open');
+  });
+
+  it('says when the node has no open incident', async () => {
+    renderRoute('/nodes/cp-1');
+    const section = await screen.findByRole('region', { name: 'Open incidents' });
+    expect(await within(section).findByText('No open incidents')).toBeInTheDocument();
   });
 });

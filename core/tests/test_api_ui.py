@@ -6,6 +6,7 @@ The app is built with a stub service: none of these requests reaches a handler t
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import cast
 
@@ -133,3 +134,16 @@ def test_openapi_dump_equals_served_document(tmp_path: Path, capsys: pytest.Capt
     )
     assert main(["openapi"]) == 0
     assert capsys.readouterr().out == out.read_text(encoding="utf-8")
+
+
+def test_openapi_can_be_written_to_the_null_device(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--out /dev/null` (and `nul` on Windows, which Git Bash passes for it) writes nothing anywhere:
+    the atomic rename onto a device used to fail, and no `.tmp` file is left behind."""
+    monkeypatch.chdir(tmp_path)
+    for target in ("/dev/null", os.devnull):
+        assert main(["openapi", "--out", target]) == 0, target
+    assert list(tmp_path.iterdir()) == []
+    regular = tmp_path / "doc.json"
+    assert main(["openapi", "--out", str(regular)]) == 0
+    assert json.loads(regular.read_text(encoding="utf-8")) == openapi_document()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["doc.json"]  # the temporary file was renamed

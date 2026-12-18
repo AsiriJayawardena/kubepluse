@@ -6,7 +6,7 @@ The KubePulse dashboard: React 18, TypeScript (strict), Vite, TanStack Query, Re
 - API contract: [`docs/specs/api.md`](../docs/specs/api.md).
 - Decisions: ADR-0006 (stack) and ADR-0007 (design language).
 
-Built so far: the shell, the theme system, the `Notice` wrapper, status labels, live updates over SSE, metric charts (Carbon Charts, lazy-loaded; a shared time-window picker; Overview and node detail), and five views against core's current API: Cluster overview, Nodes (list and detail), Upgrade readiness, Finding detail and Timeline. Rollouts, Incidents, Workloads, the Findings list and Settings are placeholders until core serves their endpoints (docs/specs/api.md, "Phasing").
+Built so far: the shell, the theme system, the `Notice` wrapper, status labels, live updates over SSE, metric charts (Carbon Charts, lazy-loaded; a shared time-window picker; Overview and node detail), and the views against core's current API: Cluster overview, Nodes (list and detail), Detections, Timeline, Upgrade readiness, Findings (list and detail, with suggestions), Rollouts (list and monitor), Incidents (list and detail, with rollback proposals) and the Audit log. Workloads and Settings are placeholders until core serves their endpoints (docs/specs/api.md, "Phasing"); Explain with AI on an incident waits for core's incident analyses.
 
 ## Commands
 
@@ -60,7 +60,7 @@ scripts/check-dist.mjs     post-build checks on dist/ (also: no mock API or fixt
 scripts/mockApiPlugin.ts   the Vite plugin behind `pnpm dev:mock`
 ```
 
-Routes: `/`, `/readiness`, `/nodes`, `/nodes/:name`, `/timeline` and `/findings/:id` are built. `/rollouts`, `/rollouts/:id`, `/incidents`, `/incidents/:id`, `/workloads`, `/workloads/:ns/:kind/:name`, `/findings` and `/settings` are placeholders. `/__design` exists in dev builds only.
+Routes: `/`, `/readiness`, `/nodes`, `/nodes/:name`, `/detections`, `/timeline`, `/findings`, `/findings/:id`, `/rollouts`, `/rollouts/:id`, `/incidents`, `/incidents/:id` and `/audit` are built. `/workloads`, `/workloads/:ns/:kind/:name` and `/settings` are placeholders. `/__design` exists in dev builds only.
 
 **Live updates.** One stream connection per app reads `/api/v1/stream` with `fetch` (so it can send `Last-Event-ID` after any reconnect, and `Authorization` in auth mode `token`), reconnects with exponential backoff and jitter, and invalidates the matching queries per event (`src/sse/invalidation.ts`). The header's live indicator shows Live, Connecting, Reconnecting or Offline (down for over 10 s); views then show a "Live updates paused" notice.
 

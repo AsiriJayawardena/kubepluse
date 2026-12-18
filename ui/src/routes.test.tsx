@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { criticalFinding, kbEntry, ROLLOUT_ID } from './test/fixtures';
+import { S14_INCIDENT_ID } from './test/incidentFixtures';
 import { renderRoute } from './test/render';
 
 // Built views, against the mocked API: [path, page heading, document title].
@@ -15,12 +16,12 @@ const VIEWS: readonly [string, string, string][] = [
   ['/rollouts', 'Rollouts', 'Rollouts'],
   [`/rollouts/${ROLLOUT_ID}`, 'Rollout 1.23 to 1.24', 'Rollout 1.23 to 1.24'],
   [`/findings/${criticalFinding.id}`, kbEntry.title, `Finding ${criticalFinding.kb_id}`],
+  ['/incidents', 'Incidents', 'Incidents'],
+  [`/incidents/${S14_INCIDENT_ID}`, 'Image pull failure on Deployment shop/web', 'Image pull failure on Deployment shop/web'],
 ];
 
 // Views not built yet: [path, page heading, route parameter shown on the page].
 const PLACEHOLDERS: readonly [string, string, string | null][] = [
-  ['/incidents', 'Incidents', null],
-  ['/incidents/inc-1', 'Incident detail', 'inc-1'],
   ['/workloads', 'Workloads', null],
   ['/workloads/kube-system/Deployment/coredns', 'Workload detail', 'kube-system/Deployment/coredns'],
   ['/settings', 'Settings', null],
