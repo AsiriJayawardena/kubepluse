@@ -37,11 +37,17 @@ type CanaryResults struct {
 	Ratios map[string]float64
 	// Latency are kubepulse_probe_latency_seconds by probe.
 	Latency map[string]*metrics.HistogramValue
+	// Attempts are kubepulse_probe_attempts_total by probe; Failures kubepulse_probe_failures_total
+	// by probe and reason (only the known reasons).
+	Attempts map[string]float64
+	Failures map[failKey]float64
 }
 
 var (
-	ratioName   = metrics.ProbeSuccessRatio.Name
-	latencyName = metrics.ProbeLatencySeconds.Name
+	ratioName    = metrics.ProbeSuccessRatio.Name
+	latencyName  = metrics.ProbeLatencySeconds.Name
+	attemptsName = metrics.ProbeAttemptsTotal.Name
+	failuresName = metrics.ProbeFailuresTotal.Name
 )
 
 // histogramParts collects one probe's latency series while parsing.
@@ -58,7 +64,10 @@ type histogramParts struct {
 // incomplete or not cumulative, are dropped. It fails when the body exceeds MaxScrapeBytes or a
 // relevant line does not parse.
 func ParseCanaryMetrics(r io.Reader) (CanaryResults, error) {
-	res := CanaryResults{Ratios: map[string]float64{}, Latency: map[string]*metrics.HistogramValue{}}
+	res := CanaryResults{
+		Ratios: map[string]float64{}, Latency: map[string]*metrics.HistogramValue{},
+		Attempts: map[string]float64{}, Failures: map[failKey]float64{},
+	}
 	hists := map[string]*histogramParts{}
 	lr := &io.LimitedReader{R: r, N: MaxScrapeBytes + 1}
 	sc := bufio.NewScanner(lr)
@@ -69,7 +78,7 @@ func ParseCanaryMetrics(r io.Reader) (CanaryResults, error) {
 			continue
 		}
 		name, rest := splitName(line)
-		if name != ratioName && !strings.HasPrefix(name, latencyName+"_") {
+		if name != ratioName && name != attemptsName && name != failuresName && !strings.HasPrefix(name, latencyName+"_") {
 			continue
 		}
 		labels, value, err := parseSample(rest)
@@ -81,6 +90,14 @@ func ParseCanaryMetrics(r io.Reader) (CanaryResults, error) {
 			continue
 		}
 		switch name {
+		case attemptsName:
+			if labels["source"] == "canary" && wholeCount(value) {
+				res.Attempts[probe] = value
+			}
+		case failuresName:
+			if labels["source"] == "canary" && wholeCount(value) && slices.Contains(Reasons, labels["reason"]) {
+				res.Failures[failKey{probe, labels["reason"]}] = value
+			}
 		case ratioName:
 			if labels["source"] == "canary" && value >= 0 && value <= 1 {
 				res.Ratios[probe] = value

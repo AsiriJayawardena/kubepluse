@@ -1,0 +1,72 @@
+# S15 workload (docs/specs/scenarios.md, S15): a 2-replica Deployment spread across the workers, so
+# the worker that goes down holds one of its pods. Preferred (not required) anti-affinity: if the
+# node stays down long enough for its pod to be evicted, the replacement can still be scheduled on
+# the other worker, so the workload never turns unschedulable because of the scenario's own rules.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s15
+  labels:
+    kubepulse.example.io/scenario: S15
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s15-web
+  namespace: s15
+  labels:
+    app.kubernetes.io/name: s15-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s15-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: s15-web
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: s15-web
+      containers:
+        - name: web
+          image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          command: ["sh", "-c", "mkdir -p /tmp/www && echo s15-web > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

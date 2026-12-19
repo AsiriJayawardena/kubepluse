@@ -269,8 +269,10 @@ def test_node_batches_name_every_node_once_with_escaped_regexes() -> None:
     frame = extractor.extract(T0, T0 + HOUR, features=["probe_dns_success"])
     exprs = [expr for expr, *_ in store.queries]
     assert exprs == [
-        'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node=~"a\\\\.x|b\\\\.x"}[60s]))',
-        'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node=~"c-1\\\\.x|d\\\\+e"}[60s]))',
+        "avg by (node) (avg_over_time("
+        'kubepulse_probe_success_ratio{probe="dns",node=~"a\\\\.x|b\\\\.x"}[60s]))',
+        "avg by (node) (avg_over_time("
+        'kubepulse_probe_success_ratio{probe="dns",node=~"c-1\\\\.x|d\\\\+e"}[60s]))',
     ]
     assert sorted(set(frame["entity"])) == sorted(nodes)
     assert len(frame) == 4 * 61

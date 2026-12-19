@@ -67,7 +67,7 @@ func Get(ctx context.Context, client *http.Client, url string, timeout time.Dura
 		return 0, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("status %d", resp.StatusCode)
+		return 0, &HTTPStatusError{Code: resp.StatusCode}
 	}
 	if n > limit || (wantBytes >= 0 && n != wantBytes) {
 		return 0, fmt.Errorf("body of %d bytes, want %d", n, limit)

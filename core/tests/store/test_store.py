@@ -84,7 +84,7 @@ def test_upgrade_creates_tables_and_downgrade_removes_them(tmp_path: Path) -> No
     engine = sqlite_engine(tmp_path / "m.db")
     assert current_revision(engine) is None
     upgrade(engine)
-    assert current_revision(engine) == head_revision() == "0008"
+    assert current_revision(engine) == head_revision() == "0009"
     assert set(inspect(engine).get_table_names()) >= TABLES
     upgrade(engine)  # idempotent
     downgrade(engine, "base")

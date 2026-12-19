@@ -109,3 +109,47 @@ def test_usage_errors_exit_2(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as excinfo:
         main(argv)
     assert excinfo.value.code == 2
+
+
+# ---------------------------------------------------------------- --out files (`cli._emit`)
+
+
+def test_out_replaces_the_file_through_a_unique_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kubepulse import cli
+
+    target = tmp_path / "report.md"
+    target.write_text("old", encoding="utf-8")
+    made: list[str] = []
+    real = cli.tempfile.mkstemp
+
+    def spy(**kwargs: str) -> tuple[int, str]:
+        fd, name = real(**kwargs)  # type: ignore[call-overload]
+        made.append(name)
+        return fd, name
+
+    monkeypatch.setattr(cli.tempfile, "mkstemp", spy)
+    cli._emit("first\n", str(target))
+    cli._emit("second\n", str(target))
+    assert target.read_text(encoding="utf-8") == "second\n"
+    assert len(set(made)) == 2  # never one fixed `<name>.tmp`
+    assert all(Path(n).name.startswith("report.md.") and n.endswith(".tmp") for n in made)
+    assert all(Path(n).parent == tmp_path for n in made)  # beside the target: the rename is atomic
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["report.md"]
+
+
+def test_a_failed_out_write_removes_its_temp_file_and_keeps_the_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kubepulse import cli
+
+    target = tmp_path / "findings.json"
+    target.write_text("{}", encoding="utf-8")
+
+    def refuse(self: Path, other: Path) -> Path:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(PermissionError):
+        cli._emit('{"findings": []}\n', str(target))
+    assert target.read_text(encoding="utf-8") == "{}"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["findings.json"]

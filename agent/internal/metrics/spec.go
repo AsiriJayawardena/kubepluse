@@ -45,6 +45,16 @@ var (
 		Labels: []string{"node", "probe"},
 		Help:   "Probe round-trip latency in seconds.",
 	}
+	ProbeAttemptsTotal = Desc{
+		Name: "kubepulse_probe_attempts_total", Type: TypeCounter,
+		Labels: []string{"node", "probe", "source"},
+		Help:   "Probes started, by probe kind.",
+	}
+	ProbeFailuresTotal = Desc{
+		Name: "kubepulse_probe_failures_total", Type: TypeCounter,
+		Labels: []string{"node", "probe", "source", "reason"},
+		Help:   "Probes that failed, by probe kind and reason.",
+	}
 	LogtplEventsTotal = Desc{
 		Name: "kubepulse_logtpl_events_total", Type: TypeCounter,
 		Labels: []string{"node", "namespace", "container", "template_id", "level"},
@@ -98,6 +108,8 @@ func Spec() []Desc {
 	return []Desc{
 		ProbeSuccessRatio,
 		ProbeLatencySeconds,
+		ProbeAttemptsTotal,
+		ProbeFailuresTotal,
 		LogtplEventsTotal,
 		LogtplNewTemplatesTotal,
 		UpgradeWindow,

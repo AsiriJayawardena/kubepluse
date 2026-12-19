@@ -37,6 +37,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,9 +105,27 @@ def _emit(text: str, out: str | None) -> None:
         with target.open("w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         return
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    tmp.replace(path)
+    parent = path.parent  # `Path("out.md").parent` is `.`
+    # A unique name beside the target (never a fixed `<name>.tmp` another run could share), removed
+    # when anything fails before the rename.
+    fd, tmp_name = tempfile.mkstemp(dir=parent, prefix=path.name + ".", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        mode = path.stat().st_mode if path.is_file() else 0o666 & ~_umask()
+        tmp.chmod(mode & 0o7777)  # mkstemp makes it 0600; keep the usual permissions
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _umask() -> int:
+    """The process umask (reading it means setting it; the CLI is single-threaded)."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
 
 
 # ---------------------------------------------------------------- version

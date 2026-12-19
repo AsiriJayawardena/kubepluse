@@ -2,7 +2,6 @@ package canary
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
@@ -59,6 +58,7 @@ type ProberConfig struct {
 type Prober struct {
 	cfg     ProberConfig
 	latency map[string]*metrics.Histogram
+	tracker *probes.Tracker
 	ratios  atomic.Pointer[map[string]float64]
 
 	// Only Run's goroutine touches this.
@@ -88,9 +88,13 @@ func NewProber(cfg ProberConfig) *Prober {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	p := &Prober{cfg: cfg, latency: map[string]*metrics.Histogram{}}
+	p := &Prober{cfg: cfg, latency: map[string]*metrics.Histogram{},
+		tracker: probes.NewTracker("canary", cfg.Logger, cfg.Clock)}
 	for _, probe := range probes.CanaryProbes {
 		p.latency[probe] = metrics.NewHistogram(metrics.ProbeLatencyBuckets)
+		if p.enabled(probe) {
+			p.tracker.Register(probe)
+		}
 	}
 	p.ratios.Store(&map[string]float64{})
 	return p
@@ -160,11 +164,13 @@ func (p *Prober) round(ctx context.Context) {
 		p.offset += len(peers)
 		go func() {
 			defer wg.Done()
+			rec := p.tracker.Begin(probes.ProbeCrossNodePod, p.cfg.Timeout)
 			r := probes.Fanout(ctx, peers, offset, p.cfg.Concurrency,
 				probes.RoundDeadline(start, p.cfg.Interval, p.cfg.Timeout), p.cfg.Clock.Now,
-				func(ctx context.Context, addr string) (time.Duration, error) {
+				rec.Wrap(func(ctx context.Context, addr string) (time.Duration, error) {
 					return probes.Get(ctx, p.cfg.Client, "http://"+addr+"/ok", p.cfg.Timeout, -1)
-				}, observe(probes.ProbeCrossNodePod))
+				}), observe(probes.ProbeCrossNodePod))
+			p.endRound(ctx, rec, r)
 			set(probes.ProbeCrossNodePod, r)
 		}()
 	}
@@ -173,8 +179,10 @@ func (p *Prober) round(ctx context.Context) {
 		go func() {
 			defer wg.Done()
 			// At most 32 names (config), each bounded by the timeout: all run at once.
+			rec := p.tracker.Begin(probes.ProbeDNS, p.cfg.Timeout)
 			r := probes.Fanout(ctx, p.cfg.DNSNames, 0, len(p.cfg.DNSNames), start.Add(p.cfg.Interval), p.cfg.Clock.Now,
-				p.lookup, observe(probes.ProbeDNS))
+				rec.Wrap(p.lookup), observe(probes.ProbeDNS))
+			p.endRound(ctx, rec, r)
 			set(probes.ProbeDNS, r)
 		}()
 	}
@@ -183,10 +191,12 @@ func (p *Prober) round(ctx context.Context) {
 		peer := peers[p.cfg.Intn(len(peers))]
 		go func() {
 			defer wg.Done()
+			rec := p.tracker.Begin(probes.ProbeLargePayload, p.cfg.Timeout)
 			r := probes.Fanout(ctx, []string{peer}, 0, 1, start.Add(p.cfg.Interval), p.cfg.Clock.Now,
-				func(ctx context.Context, addr string) (time.Duration, error) {
+				rec.Wrap(func(ctx context.Context, addr string) (time.Duration, error) {
 					return probes.Get(ctx, p.cfg.Client, "http://"+addr+"/large", p.cfg.Timeout, int64(p.cfg.LargePayloadBytes))
-				}, observe(probes.ProbeLargePayload))
+				}), observe(probes.ProbeLargePayload))
+			p.endRound(ctx, rec, r)
 			set(probes.ProbeLargePayload, r)
 		}()
 	}
@@ -196,7 +206,13 @@ func (p *Prober) round(ctx context.Context) {
 	}
 }
 
-var errNoAddresses = errors.New("no addresses")
+// endRound logs the round's failures unless the process is shutting down (a cancelled round is not
+// a probe failure).
+func (p *Prober) endRound(ctx context.Context, rec *probes.RoundRec, r probes.Round) {
+	if ctx.Err() == nil {
+		rec.End(r)
+	}
+}
 
 func (p *Prober) lookup(ctx context.Context, name string) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
@@ -207,7 +223,7 @@ func (p *Prober) lookup(ctx context.Context, name string) (time.Duration, error)
 		return 0, err
 	}
 	if len(addrs) == 0 {
-		return 0, errNoAddresses
+		return 0, probes.ErrNoAddresses
 	}
 	return time.Since(start), nil
 }
@@ -228,7 +244,7 @@ func (p *Prober) Families() []metrics.Family {
 		latency.Samples = append(latency.Samples,
 			metrics.ProbeLatencySeconds.HistogramSample(p.latency[probe].Value(), p.cfg.NodeName, probe))
 	}
-	return []metrics.Family{ratio, latency}
+	return append([]metrics.Family{ratio, latency}, p.tracker.Families(p.cfg.NodeName)...)
 }
 
 func (p *Prober) enabled(probe string) bool {

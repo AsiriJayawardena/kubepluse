@@ -25,12 +25,18 @@ orchestrates library calls only:
 - autoDetect: with no monitor to watch, a rollout start found in the history creates one, unless
   its id is already stored or the start falls inside a stored rollout's span (from `MAX_RETRO_SECONDS`
   before its start to its end, or now), whatever that rollout's phase and origin: a deleted monitor
-  is never replaced by an auto-detected one for the same rollout (crds.md).
+  is never replaced by an auto-detected one for the same rollout (crds.md). Nor is a start that
+  continues the newest stored rollout when that one was aborted (`MonitorDeleted`, `Superseded`)
+  with the same versions and has not settled (`RolloutPlan.continues`): once nothing is watched the
+  history keeps 2 hours, so a slow rollout's later nodes look like a new start (data-formats §5).
+  Settling (the End rule on its `to_version`, held through the end grace) is checked each window
+  and stored as `settled_at`.
 - A monitor's rollout id comes from its name and uid, so a new object under an old name is a new
   rollout and never overwrites the older one's records (data-formats §5 `rollout_id`).
 - Creating a monitor whose name is taken (409) reads the object and adopts it only when it is core's
-  (the `managed-by` label) and its `status.rolloutId` is empty or this rollout's; else one other
-  name is tried, then the rollout is tracked in the store only (crds.md, "Name taken").
+  (the `managed-by` label), its `status.rolloutId` is empty or this rollout's, and it is not being
+  deleted; else one other name is tried, then the rollout is tracked in the store only (crds.md,
+  "Name taken").
 - A monitor someone created is the rollout's spec; the newest unfinished monitor wins and older
   ones are aborted (`Superseded`). A watched monitor that is deleted aborts its rollout.
 - `ctx.ended_at` marks the rollout Completed; the next window is always-on again.
@@ -68,6 +74,7 @@ from kubepulse.runtime.rollout import (
     RolloutSpec,
     StepEvent,
     epoch,
+    version_matches,
 )
 from kubepulse.runtime.types import Action, RolloutContext, StepKind
 from kubepulse.service.cache import CacheEvent, ClusterCache
@@ -90,6 +97,7 @@ MANAGED_BY: Final = "app.kubernetes.io/managed-by"
 MANAGER: Final = "kubepulse-core"
 SPEC_VERSION: Final = re.compile(r"^1\.[0-9]{1,2}$")
 FINISHED: Final = frozenset({"Completed", "Aborted"})
+CONTINUED_REASONS: Final = frozenset({"MonitorDeleted", "Superseded"})  # aborted, not finished
 MAX_REASONS: Final = 100  # the CRD's maxItems for status.recommendation.reasons
 CREATE_GRACE_SECONDS: Final = 120.0  # a monitor core just created may not be in the cache yet
 PATCH_TIMEOUT: Final = 10.0
@@ -334,6 +342,20 @@ class NodeHistory:
     def first_ts(self) -> float | None:
         with self._lock:
             return self._base_ts
+
+    def settled_on(self, version: str) -> bool:
+        """Does every current node meet the rollout End rule for `version` (data-formats §5): on it,
+        schedulable, not NotReady, no open upgrade window? False without nodes. The caller holds it
+        through the end grace."""
+        with self._lock:
+            states = list(self._states.values())
+        return bool(states) and all(
+            version_matches(s.kubelet_version, version)
+            and not s.unschedulable
+            and s.ready is not False
+            and s.upgrade_window is not True
+            for s in states
+        )
 
     def __len__(self) -> int:
         with self._lock:
@@ -583,6 +605,9 @@ class RolloutPlan:
     cluster_api: bool = False
     known: frozenset[str] = frozenset()  # rollout ids already stored: never restarted by autoDetect
     spans: tuple[tuple[float, float], ...] = ()  # stored rollouts' spans: autoDetect starts nothing in them
+    # (from, to) of the newest stored rollout when it was aborted and has not settled: a detected
+    # start with the same versions continues it (data-formats §5); None otherwise.
+    continues: tuple[str, str] | None = None
     restore: HysteresisState | None = None
 
     def stored(self, ctx: RolloutContext) -> bool:
@@ -590,7 +615,18 @@ class RolloutPlan:
         if ctx.rollout_id in self.known:
             return True
         start = epoch(ctx.started_at)
-        return any(lo <= start <= hi for lo, hi in self.spans)
+        if any(lo <= start <= hi for lo, hi in self.spans):
+            return True
+        return self.continues is not None and same_upgrade(self.continues, ctx.from_version, ctx.to_version)
+
+
+def same_upgrade(stored: tuple[str, str], from_version: str, to_version: str) -> bool:
+    """Does a detected rollout `from_version -> to_version` have a stored rollout's versions? Its
+    target is on the stored one, and its source too when both are known (data-formats §5)."""
+    stored_from, stored_to = stored
+    if not stored_to or not to_version or not version_matches(to_version, stored_to):
+        return False
+    return not stored_from or not from_version or version_matches(from_version, stored_from)
 
 
 class RolloutTracker:
@@ -607,6 +643,8 @@ class RolloutTracker:
         publish: Publish,
     ) -> None:
         self.auto_detect = runtime.auto_detect
+        self.end_grace = runtime.rollout.end_grace_minutes * 60.0
+        self._settling: dict[str, float] = {}  # aborted rollout id -> since when its nodes settled
         self.cache = cache
         self.store = store
         self.kube = kube
@@ -691,7 +729,12 @@ class RolloutTracker:
                 for r in rows
             )
             return RolloutPlan(
-                spec=None, auto=self.auto_detect, cluster_api=cluster_api, known=known, spans=spans
+                spec=None,
+                auto=self.auto_detect,
+                cluster_api=cluster_api,
+                known=known,
+                spans=spans,
+                continues=await self._continued(rows, now) if self.auto_detect else None,
             )
         _, _, current, monitor = chosen
         if current is not None and (current["origin"] == "auto" or monitor is None):
@@ -717,6 +760,43 @@ class RolloutTracker:
             known=known,
             restore=restore,
         )
+
+    async def _continued(self, rows: list[dict[str, Any]], now: float) -> tuple[str, str] | None:
+        """(from, to) of the newest stored rollout when it was aborted and has not settled, so a
+        detected start with its versions continues it (data-formats §5); None otherwise. Settling is
+        the rollout End rule held through the end grace (so the continuation has ended by then); it
+        is stored as `settled_at`. The hold is kept in memory and starts again after a restart."""
+        if not rows:
+            return None
+        newest = rows[-1]  # oldest start first
+        rollout_id = str(newest["id"])
+        to_version = str(newest.get("to_version") or "")
+        if (
+            newest["phase"] != "Aborted"
+            or newest.get("reason") not in CONTINUED_REASONS
+            or not to_version
+            or newest.get("settled_at")
+        ):
+            self._settling.clear()
+            return None
+        continues = str(newest.get("from_version") or ""), to_version
+        if not await asyncio.to_thread(self.history.settled_on, to_version):
+            self._settling.clear()
+            return continues
+        since = self._settling.get(rollout_id)
+        if since is None:
+            self._settling = {rollout_id: now}
+            since = now
+        if now - since < self.end_grace:
+            return continues
+        try:
+            await asyncio.to_thread(self.store.update_rollout, newest["id"], settled_at=iso(now))
+        except Exception as exc:  # noqa: BLE001 - checked again next window; a settled cluster starts nothing
+            log.warning("rollout %s: settled_at not stored (%s)", newest["id"], exc.__class__.__name__)
+            return None
+        newest["settled_at"] = iso(now)
+        log.info("aborted rollout %s settled: every node is on %s", newest["id"], to_version)
+        return None
 
     def _recently_created(self, name: str, now: float) -> bool:
         created = self._created.get(name)
@@ -1028,9 +1108,10 @@ class RolloutTracker:
         existing = existing if isinstance(existing, Mapping) else None
         recorded = ((existing or {}).get("status") or {}).get("rolloutId")
         uid = _uid(existing)
-        if _managed(existing) and uid is not None and recorded in (None, "", ctx.rollout_id):
+        deleting = bool(((existing or {}).get("metadata") or {}).get("deletionTimestamp"))
+        if _managed(existing) and uid is not None and recorded in (None, "", ctx.rollout_id) and not deleting:
             return "adopted", uid
-        return "taken", None
+        return "taken", None  # someone else's, another rollout's, or on its way out
 
     async def _sync_status(
         self, name: str, status: Mapping[str, Any], monitor: Mapping[str, Any] | None

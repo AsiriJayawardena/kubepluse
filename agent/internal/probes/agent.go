@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -71,6 +72,7 @@ type result struct {
 type Prober struct {
 	cfg     Config
 	latency *metrics.Histogram // cross_node_host
+	tracker *Tracker
 	last    atomic.Pointer[result]
 
 	// Only Run's goroutine touches these.
@@ -96,7 +98,11 @@ func New(cfg Config) *Prober {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	p := &Prober{cfg: cfg, latency: metrics.NewHistogram(metrics.ProbeLatencyBuckets)}
+	p := &Prober{cfg: cfg, latency: metrics.NewHistogram(metrics.ProbeLatencyBuckets),
+		tracker: NewTracker("agent", cfg.Logger, cfg.Clock)}
+	if cfg.CrossNode {
+		p.tracker.Register(ProbeCrossNodeHost)
+	}
 	p.last.Store(&result{})
 	return p
 }
@@ -138,12 +144,16 @@ func (p *Prober) round(ctx context.Context) {
 	start := p.cfg.Clock.Now()
 	res := &result{canary: p.scrape(ctx, targets.Local)}
 	if p.cfg.CrossNode {
+		rec := p.tracker.Begin(ProbeCrossNodeHost, p.cfg.Timeout)
 		r := Fanout(ctx, targets.Remote, p.offset, p.cfg.Concurrency,
 			RoundDeadline(start, p.cfg.Interval, p.cfg.Timeout), p.cfg.Clock.Now,
-			func(ctx context.Context, addr string) (time.Duration, error) {
+			rec.Wrap(func(ctx context.Context, addr string) (time.Duration, error) {
 				return Get(ctx, p.cfg.Client, "http://"+addr+"/ok", p.cfg.Timeout, -1)
-			},
+			}),
 			func(d time.Duration) { p.latency.Observe(d.Seconds()) })
+		if ctx.Err() == nil {
+			rec.End(r)
+		}
 		p.offset += r.Attempted
 		if ratio, ok := r.Ratio(); ok {
 			res.host = &ratio
@@ -236,7 +246,8 @@ func (p *Prober) Ratios() Ratios {
 	return out
 }
 
-// Families returns kubepulse_probe_success_ratio and kubepulse_probe_latency_seconds: the
+// Families returns kubepulse_probe_success_ratio, kubepulse_probe_latency_seconds and the probe
+// attempt and failure counters: the
 // agent's cross_node_host series and the local canary's re-exported ones.
 func (p *Prober) Families() []metrics.Family {
 	res := p.last.Load()
@@ -260,5 +271,19 @@ func (p *Prober) Families() []metrics.Family {
 				metrics.ProbeLatencySeconds.HistogramSample(res.canary.Latency[probe], node, probe))
 		}
 	}
-	return []metrics.Family{ratio, latency}
+	own := p.tracker.Families(node) // attempts, failures: cross_node_host, source="agent"
+	attempts, failures := own[0], own[1]
+	if res.canary != nil {
+		for _, probe := range slices.Sorted(maps.Keys(res.canary.Attempts)) {
+			attempts.Samples = append(attempts.Samples,
+				metrics.ProbeAttemptsTotal.Sample(res.canary.Attempts[probe], node, probe, "canary"))
+		}
+		for _, k := range slices.SortedFunc(maps.Keys(res.canary.Failures), func(a, b failKey) int {
+			return strings.Compare(a.probe+"/"+a.reason, b.probe+"/"+b.reason)
+		}) {
+			failures.Samples = append(failures.Samples,
+				metrics.ProbeFailuresTotal.Sample(res.canary.Failures[k], node, k.probe, "canary", k.reason))
+		}
+	}
+	return []metrics.Family{ratio, latency, attempts, failures}
 }

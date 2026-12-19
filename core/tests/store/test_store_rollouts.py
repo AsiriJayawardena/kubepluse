@@ -124,6 +124,7 @@ def test_v0005_upgrades_a_populated_v0004_store_and_downgrades_cleanly(tmp_path:
         "ux_recommendations_window"
     }
     assert "ix_detections_rollout" in {i["name"] for i in inspect(engine).get_indexes("detections")}
+    upgrade(engine)  # today's models write the columns later revisions add (0009: settled_at)
     store = Store(engine, clock=lambda: at(0))
     store.save_rollout(
         rollout("r_000000000001"), [step("s_1", "node_cordon", "w1", 1)], rec("r_000000000001", 1)
@@ -139,6 +140,48 @@ def test_v0005_upgrades_a_populated_v0004_store_and_downgrades_cleanly(tmp_path:
     upgrade(engine)
     assert store.get_rollout_row("r_000000000001") is None  # recreated empty
     upgrade(engine)  # idempotent
+
+
+def test_v0009_adds_settled_at_to_a_populated_v0008_store_and_downgrades_cleanly(tmp_path: Path) -> None:
+    """Review M2: `settled_at` marks an aborted rollout whose nodes all reached its target."""
+    engine = sqlite_engine(tmp_path / "m.db")
+    upgrade(engine, "0008")
+    columns = "id, cr_name, cr_uid, origin, phase, reason, kind, from_version, to_version, started_at"
+    with engine.begin() as conn:  # a row written by revision 0008 code (no settled_at column yet)
+        conn.exec_driver_sql(
+            f"INSERT INTO rollouts ({columns}, cohorts, created_at, updated_at) VALUES "  # noqa: S608
+            "('r_000000000009', 'mine', 'uid-1', 'user', 'Aborted', 'MonitorDeleted', 'manual', "
+            f"'1.23', '1.24', '{at(0)}', '{{}}', '{at(0)}', '{at(0)}')"
+        )
+    assert "settled_at" not in {c["name"] for c in inspect(engine).get_columns("rollouts")}
+
+    upgrade(engine, "0009")
+    assert current_revision(engine) == "0009"
+    store = Store(engine, clock=lambda: at(5))
+    row = store.get_rollout_row("r_000000000009")
+    assert row is not None
+    assert (row["phase"], row["reason"], row["settled_at"]) == ("Aborted", "MonitorDeleted", None)
+    store.update_rollout("r_000000000009", settled_at=at(90))
+    assert store.rollout_rows()[0]["settled_at"] == at(90)
+    store.save_rollout(rollout("r_000000000010", 100))  # a save without the column leaves it null
+    assert store.get_rollout_row("r_000000000010")["settled_at"] is None  # type: ignore[index]
+
+    downgrade(engine, "0008")
+    assert current_revision(engine) == "0008"
+    assert "settled_at" not in {c["name"] for c in inspect(engine).get_columns("rollouts")}
+    with engine.connect() as conn:
+        ids = [r[0] for r in conn.exec_driver_sql("SELECT id FROM rollouts ORDER BY id")]
+    assert ids == ["r_000000000009", "r_000000000010"]  # rows survive the downgrade
+    upgrade(engine)
+    assert Store(engine).get_rollout_row("r_000000000009")["settled_at"] is None  # type: ignore[index]
+    engine.dispose()
+
+
+def test_settled_at_is_never_served(store: Store) -> None:
+    store.save_rollout(rollout("r_000000000011", phase="Aborted", reason="MonitorDeleted"))
+    store.update_rollout("r_000000000011", settled_at=at(30))
+    (item,) = store.list_rollouts(limit=10).items
+    assert "settled_at" not in item
 
 
 # ---------------------------------------------------------------- upsert

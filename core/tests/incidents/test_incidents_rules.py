@@ -192,6 +192,11 @@ CASES: list[tuple[str, list[Observation], str | None]] = [
         from_node(node(ready="Unknown", since=ts(45), **NOT_READY_UNKNOWN), "missing"),  # type: ignore[arg-type]
         "missing",
     ),
+    (  # core cannot read the agent Leases (data-formats §9 "Core"): no agent signal, no agent claim
+        "node_down.no_agent",
+        from_node(node(ready="False", since=ts(45), reason="KubeletNotReady"), "unknown"),
+        "unknown",
+    ),
     ("node_pressure", from_node(node(pressure="MemoryPressure", since=ts(45)), "reporting"), "reporting"),
     (
         "network",

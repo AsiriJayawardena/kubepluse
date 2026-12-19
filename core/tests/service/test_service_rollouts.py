@@ -769,6 +769,73 @@ def test_a_deleted_user_monitor_aborts_its_rollout_and_no_auto_monitor_replaces_
     c.close()
 
 
+async def sparse(c: Cluster, first: int, last: int, schedule: Schedule, *, every: int = 10) -> None:
+    """Windows `first` to `last`, but only every `every` steps and where something changes: hours of
+    history cheaply (the clock only moves forward)."""
+    for i in sorted({*range(first, last + 1, every), *schedule}):
+        if not first <= i <= last:
+            continue
+        c.clock.now = ts(i)
+        for action in schedule.get(i, []):
+            action()
+        await c.window(i)
+
+
+V125 = "v1.25.0"
+
+
+def test_a_deleted_monitor_s_slow_rollout_is_not_detected_again_after_the_history_moves_on(
+    tmp_path: Path,
+) -> None:
+    """Review M2: the monitor is deleted early; nodes keep upgrading long after the unpinned 2-hour
+    history lost the rollout's start, so a later node's move looks like a new 1.23 -> 1.24 start
+    outside the stored span. It continues the aborted rollout: no second monitor or record. Once
+    every node is on 1.24 the rollout has settled, and the next upgrade is a new rollout."""
+    c = Cluster(tmp_path, healthy(), metrics=False)
+    c.add_monitor(user_monitor("mine", 95, toVersion="1.24"))
+    run(drive(c, 96, 103, upgrade_node(c, "w1", 100)))
+    c.fake.update(c.monitors()["mine"], event_type="DELETED")
+    c.sync_monitors()
+    run(drive(c, 104, 106, {}))
+    (row,) = c.rows()
+    assert (row["phase"], row["reason"], row["settled_at"]) == ("Aborted", "MonitorDeleted", None)
+
+    # w2 at 250 and w3 at 400: more than HISTORY_SECONDS (120 windows) after the start at 95.
+    run(sparse(c, 107, 420, merge(upgrade_node(c, "w2", 250), upgrade_node(c, "w3", 400))), timeout=300)
+    assert c.core.rollout_history.first_ts() is not None
+    assert c.core.rollout_history.first_ts() > ts(100)  # type: ignore[operator]  # the start is gone
+    assert [r["id"] for r in c.rows()] == [row["id"]]  # no second record
+    assert [m for m, _, _ in c.fake.requests if m == "POST"] == []  # and no monitor, ever
+    assert c.monitors() == {}
+    assert c.rows()[0]["settled_at"] is None  # cp-1 is still on 1.23
+
+    # cp-1 last: on 1.24 at 432, uncordoned at 433. Through the end grace (2 minutes here) it is
+    # still the aborted rollout going on; then it has settled.
+    run(sparse(c, 421, 434, upgrade_node(c, "cp-1", 430), every=1))
+    assert [r["id"] for r in c.rows()] == [row["id"]]
+    assert c.rows()[0]["settled_at"] is None  # held through the end grace
+    run(sparse(c, 435, 440, {}, every=1))
+    (settled,) = c.rows()
+    assert settled["settled_at"] == iso(ts(435))  # 433 + the 2-minute end grace
+    assert c.monitors() == {}
+    assert [m for m, _, _ in c.fake.requests if m == "POST"] == []
+
+    # A later 1.24 -> 1.25 upgrade is a new rollout with its own monitor.
+    w1_to_125 = {
+        450: [lambda: c.set("w1", cordoned=True)],
+        451: [lambda: c.set("w1", ready=False)],
+        452: [lambda: c.set("w1", version=V125, ready=True)],
+        453: [lambda: c.set("w1", cordoned=False)],
+    }
+    run(sparse(c, 441, 455, w1_to_125, every=1))
+    rows = c.rows()
+    summary = [(r["origin"], r["phase"], r["from_version"], r["to_version"], r["started_at"]) for r in rows]
+    assert len(rows) == 2, summary
+    assert (rows[1]["origin"], rows[1]["from_version"], rows[1]["to_version"]) == ("auto", "1.24", "1.25")
+    assert len([m for m, _, _ in c.fake.requests if m == "POST"]) == 1
+    c.close()
+
+
 def test_two_rollouts_in_a_row_from_one_monitor_name_keep_separate_records(tmp_path: Path) -> None:
     """Review M2: a new monitor under the name of a deleted one is a new rollout with its own id;
     the first keeps its row, steps, recommendation history and detections."""
@@ -918,6 +985,27 @@ def test_a_taken_monitor_name_is_adopted_when_it_is_core_s_own(tmp_path: Path) -
     assert ("GET", f"{MONITOR_PATH}/{AUTO_NAME}") in [(m, p) for m, p, _ in c.fake.requests]
     assert set(c.monitors()) == {AUTO_NAME}
     assert c.monitors()[AUTO_NAME]["status"]["rolloutId"] == AUTO_ID
+    c.close()
+
+
+def test_a_taken_monitor_name_that_is_being_deleted_is_not_adopted(tmp_path: Path) -> None:
+    """Review nit: core's own monitor on its way out (a finalizer holds it) must not be adopted; its
+    status writes would vanish with it."""
+    c = Cluster(tmp_path, healthy())
+    schedule = upgrade_node(c, "w1", 100)
+    run(drive(c, 98, 101, schedule))
+    # Core's label and no other rollout's id, so without the deletion it would be adopted. (Aborted
+    # earlier, so it is not a monitor to watch either.)
+    deleting = foreign_monitor(AUTO_NAME, managed=True, rollout_id=None, phase="Aborted")
+    deleting["metadata"]["deletionTimestamp"] = iso(ts(101))
+    deleting["metadata"]["finalizers"] = ["example.io/hold"]
+    c.fake.add(deleting)
+    run(drive(c, 102, 103, schedule))
+    row = c.row()
+    assert row["cr_name"] == LONG_NAME
+    assert row["cr_uid"] == c.monitors()[LONG_NAME]["metadata"]["uid"]
+    assert c.monitors()[AUTO_NAME]["status"] == {"phase": "Aborted"}  # never written to
+    assert [p for m, p, _ in c.fake.requests if m == "POST"] == [MONITOR_PATH, MONITOR_PATH]
     c.close()
 
 

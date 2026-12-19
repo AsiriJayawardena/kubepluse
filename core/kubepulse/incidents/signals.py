@@ -87,7 +87,8 @@ class Condition:
 
 @dataclass(frozen=True)
 class NodeState:
-    """A node plus its agent's heartbeat state (`reporting`, `silent` or `missing`)."""
+    """A node plus its agent's heartbeat state (`reporting`, `silent`, `missing`, or `unknown` while
+    core cannot read the agent Leases)."""
 
     name: str
     ready: str | None = None  # the Ready condition's status: True | False | Unknown; None = no condition

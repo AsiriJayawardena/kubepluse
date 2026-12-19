@@ -630,6 +630,14 @@ class CoreService:
                 log.info("incident retention removed %d resolved incidents", removed)
         except Exception:
             log.exception("incident retention failed")
+        if not self.incidents.enabled:
+            # Agent-problem findings an earlier run left open would stay open forever (data-formats §9).
+            try:
+                retired = await asyncio.to_thread(self.incidents.retire_agent_problems)
+                if retired:
+                    log.info("incidents disabled: resolved %d agent-problem findings", retired)
+            except Exception as exc:  # noqa: BLE001 - tried again at the next pass
+                log.warning("agent-problem findings could not be resolved (%s)", exc.__class__.__name__)
         try:
             removed = await asyncio.to_thread(self.events_store.prune)
             if removed:

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"kubepulse.example.io/agent/internal/metrics"
 	"kubepulse.example.io/agent/internal/probes"
 )
 
@@ -165,5 +166,34 @@ func TestPeerTargets(t *testing.T) {
 	got, ok := targets()
 	if !ok || len(got) != 2 || got[0] != "10.244.1.5:8080" || got[1] != "[fd00::7]:8080" {
 		t.Fatalf("targets = %v %v", got, ok)
+	}
+}
+
+// TestProberCountsFailuresByReason checks the canary's failure counters after a round with a broken
+// peer and a failing lookup, and that no label carries a peer address.
+func TestProberCountsFailuresByReason(t *testing.T) {
+	bad := brokenPeer(t)
+	p := newProber(func() ([]string, bool) { return []string{bad}, true }, 0, nil)
+	p.round(context.Background())
+	var text strings.Builder
+	if err := metrics.WriteText(&text, p.Families()); err != nil {
+		t.Fatal(err)
+	}
+	body := text.String()
+	if !strings.Contains(body, `kubepulse_probe_attempts_total{node="worker-2",probe="cross_node_pod",source="canary"} 1`+"\n") {
+		t.Errorf("no attempt counted:\n%s", body)
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "kubepulse_probe_failures_total") && strings.Contains(line, bad) {
+			t.Errorf("peer address in a label: %s", line)
+		}
+	}
+	_, fails := p.tracker.Counts(probes.ProbeCrossNodePod)
+	var total uint64
+	for _, n := range fails {
+		total += n
+	}
+	if total != 1 {
+		t.Errorf("failures for the broken peer = %v, want exactly 1", fails)
 	}
 }

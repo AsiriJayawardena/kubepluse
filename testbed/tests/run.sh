@@ -280,7 +280,7 @@ eq "kpjson get default" "dflt" "$(printf '{}' | kp_py "$KP_JSON_PY" get - missin
 eq "kpjson fields: missing keys print null" "1 null" "$(printf '{"a":1}' | kp_py "$KP_JSON_PY" fields - a b | tr '\t' ' ' | tr -d '\r')"
 check "kpjson host-memory is JSON" sh -c '"$1" -I "$2" host-memory | "$1" -I "$2" check-json - --require total_bytes,available_bytes' sh "$KP_PY" "$KP_JSON_PY"
 check "python sources compile" kp_py -c 'import sys; [compile(open(p, encoding="utf-8").read(), p, "exec") for p in sys.argv[1:]]' \
-  "$ROOT/testbed/kpjson.py" "$ROOT/scenarios/lib/scenario_tool.py"
+  "$ROOT/testbed/kpjson.py" "$ROOT/scenarios/lib/scenario_tool.py" "$ROOT/scenarios/lib/kpcore.py"
 
 # ------------------------------------------------------------------ 4. profiles and scenarios
 section "4. profiles, pins and scenario contracts"
@@ -446,6 +446,42 @@ ctl() { "$KP_PY" "$ROOT/scenarios/lib/scenario_tool.py" match-findings "$1" "$(k
 eq "match-findings --control: documented high finding is clean" clean "$(ctl "$(mk_ctl high readiness-x allowed)")"
 eq "match-findings --control: undocumented high finding" unexpected_high "$(ctl "$(mk_ctl high readiness-x other)")"
 eq "match-findings --control: undocumented medium finding is clean" clean "$(ctl "$(mk_ctl medium readiness-y other)")"
+
+# ------------------------------------------------------------------ kpcore.py (S14, S15 incident checks)
+section "kpcore.py: metrics parsing, statuses, amend (no cluster)"
+KPCORE="$ROOT/scenarios/lib/kpcore.py"
+check "kpcore: metrics summary, type rises, overall status" kp_py -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("kpcore", sys.argv[1])
+k = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(k)
+text = "\n".join([
+    "# TYPE kubepulse_core_incidents_open gauge",
+    "kubepulse_core_incidents_open{type=\"node_down\"} 1.0",
+    "kubepulse_core_incidents_open{type=\"image_pull\"} 0.0",
+    "kubepulse_core_agents{state=\"silent\"} 1.0",
+    "kubepulse_core_rollouts_active 0.0",
+    "kubepulse_core_sse_events_total{type=\"change.recorded\"} 7.0",
+])
+m = k.core_summary(k.parse_metrics(text))
+assert m["open"]["node_down"] == 1.0 and m["open"]["crash_loop"] == 0.0, m["open"]
+assert m["agents"]["silent"] == 1.0 and m["rollouts_active"] == 0.0, m
+base = k.core_summary(k.parse_metrics(text.replace("type=\"node_down\"} 1.0", "type=\"node_down\"} 0.0")))
+rises = k.type_rises([{"metrics": base}, {"metrics": m}])
+assert rises["node_down"] == 1.0 and rises["image_pull"] == 0.0, rises
+c = k.check
+assert k.overall([c("a", "", "pass", ""), c("b", "", "fail", "", required=False)]) == "pass"
+assert k.overall([c("a", "", "pass", ""), c("b", "", "skipped", "")]) == "partial"
+assert k.overall([c("a", "", "fail", ""), c("b", "", "skipped", "")]) == "fail"
+assert k.parse_ts("2026-12-19T12:00:00Z") is not None and k.parse_ts("2026-12-19T12:00:00.5+00:00").microsecond == 500000
+assert k.secs_between(k.parse_ts("2026-12-19T12:00:00Z"), k.parse_ts("2026-12-19T12:02:30.500Z")) == 150.5
+' "$(kp_native_path "$KPCORE")"
+mkdir -p "$TMP/gt"
+printf '{"checks":[{"id":"x","expect":"","status":"skipped","detail":"pending","required":true}],"status":"partial"}\n' >"$TMP/gt/ground-truth.json"
+check "kpcore amend: sets a check and recomputes the status" kp_py "$KPCORE" amend --run-dir "$(kp_native_path "$TMP/gt")" --id x --status pass --detail done
+eq "kpcore amend: status after amend" pass "$(kp_py "$KP_JSON_PY" get "$(kp_native_path "$TMP/gt/ground-truth.json")" status | tr -d '\r')"
+check_fails "kpcore check: S14 fault needs --variant" kp_py "$KPCORE" check --context kind-kubepulse-x --run-dir "$(kp_native_path "$TMP/gt")" \
+  --scenario S14 --mode fault --window-s 1 --namespace s14 --selector a=b
 
 # ------------------------------------------------------------------ summary
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

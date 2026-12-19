@@ -78,11 +78,14 @@ class Replica:
         store: Store | None = None,
         incidents: Mapping[str, Any] | None = None,
         record: bool = True,
+        agent: bool = False,
     ) -> None:
+        """`agent`: `agent.enabled`, so the loop waits for the first Lease list (`leases`); the
+        Lease informer itself is never started (no cluster)."""
         tmp_path.mkdir(parents=True, exist_ok=True)
         settings = parse_settings(
             {
-                "agent": {"enabled": False},
+                "agent": {"enabled": agent},
                 "collection": {"prometheusUrl": ""},
                 "incidents": dict(incidents or {}),
                 "intelligence": {"runtime": {"windowSeconds": 60, "detectors": [{"name": "rules"}]}},

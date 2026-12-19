@@ -40,7 +40,13 @@ for n in $(kind_nodes); do
   docker exec "$n" crictl rmi "$S14_IMAGE_REPO:$S14_GOOD_TAG" "$S14_IMAGE_REPO:$S14_CRASH_TAG" >/dev/null 2>&1 || true
 done
 docker rmi "$S14_IMAGE_REPO:$S14_GOOD_TAG" "$S14_IMAGE_REPO:$S14_CRASH_TAG" >/dev/null 2>&1 || true
-mkdir -p "$(kp_scn_cache_dir)"
-date +%s >"$(kp_scn_cache_dir)/S14.last-cleanup"
+# The next S14 run must wait only when this one may have left an incident on the entity: every
+# fault run, and a control run whose ground truth did not pass (an unexpected incident).
+gt_status="$(kp_py "$KP_JSON_PY" get "$(kp_native_path "$(kp_run_dir)/ground-truth.json")" status "" 2>/dev/null | tr -d '\r')" || gt_status=""
+if [ "${KP_MODE:-fault}" != control ] || [ "$gt_status" != pass ]; then
+  mkdir -p "$(kp_scn_cache_dir)"
+  date +%s >"$(kp_scn_cache_dir)/S14.last-cleanup"
+  log "recorded the cleanup time: the next S14 run on $CLUSTER_NAME waits until this run's incident is resolved and past its re-open window"
+fi
 log "S14 removed from $KCTX (cluster kept: not created by this run)"
 exit "$rc"

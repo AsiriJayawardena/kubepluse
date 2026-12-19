@@ -99,13 +99,15 @@ def test_promql_text_for_every_query() -> None:
         ),
         ("pending_pods", "cluster"): 'sum(kube_pod_status_phase{phase="Pending"})',
         ("probe_cross_node_success", "node"): (
-            'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="cross_node_pod",node!=""}[60s]))'
+            "avg by (node) (avg_over_time("
+            'kubepulse_probe_success_ratio{probe="cross_node_pod",node!=""}[60s]))'
         ),
         ("probe_dns_success", "node"): (
             'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node!=""}[60s]))'
         ),
         ("probe_large_payload_success", "node"): (
-            'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="large_payload",node!=""}[60s]))'
+            "avg by (node) (avg_over_time("
+            'kubepulse_probe_success_ratio{probe="large_payload",node!=""}[60s]))'
         ),
         ("cpu_saturation", "node"): (
             'max by (node) (k8s_node_cpu_usage{node!=""}) '
@@ -124,7 +126,9 @@ def test_node_matcher_quotes_and_escapes() -> None:
     assert node_matcher('w"1\\x') == 'node="w\\"1\\\\x"'
     feature = load_catalogue().get("probe_dns_success")
     query = build_query(feature, "node", window_seconds=60, node="worker-1")
-    assert query == 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node="worker-1"}[60s]))'
+    assert query == (
+        'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node="worker-1"}[60s]))'
+    )
 
 
 def test_rate_window_is_two_windows_but_at_least_two_minutes() -> None:

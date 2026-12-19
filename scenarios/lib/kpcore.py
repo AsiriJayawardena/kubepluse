@@ -788,20 +788,26 @@ def s14_fault_state(tools: Tools, a: argparse.Namespace) -> Tuple[Dict[str, Any]
         ]
         msgs = [w for w in hits if re.search(r"not found|manifest unknown", w.get("waiting_message") or "", re.I)]
         pull_events = 0
+        not_found_events = 0
         evs = tools.kjson("get", "events", "-n", a.namespace) or {}
         for e in evs.get("items") or []:
-            if e.get("reason") in ("Failed", "BackOff") and bad_tag in str(e.get("message") or ""):
+            msg = str(e.get("message") or "")
+            if e.get("reason") in ("Failed", "BackOff") and bad_tag in msg:
                 pull_events += 1
+                if re.search(r"not found|manifest unknown", msg, re.I):
+                    not_found_events += 1
         ev["pull_failure_events"] = pull_events
-        status = "pass" if hits else "fail"
-        detail = "%d container(s) of %s waiting in ErrImagePull/ImagePullBackOff, %d with 'not found' in the message; %d Failed/BackOff Event objects" % (
+        ev["not_found_events"] = not_found_events
+        status = "pass" if hits and (msgs or not_found_events) else "fail"
+        detail = "%d container(s) of %s waiting in ErrImagePull/ImagePullBackOff, %d with 'not found' in the status message; %d Failed/BackOff Event objects, %d of them saying 'not found'" % (
             len(hits),
             bad_tag,
             len(msgs),
             pull_events,
+            not_found_events,
         )
         if hits and not msgs:
-            detail += " (the current waiting reason is ImagePullBackOff, whose own message never names the cause; the rule reads the Events too)"
+            detail += " (the current waiting reason is ImagePullBackOff, whose own message never names the cause; the incident rule reads the Events too)"
         return check("fault_state", "new pods cannot pull the missing tag (image_pull, 'not found')", status, detail, value=None), ev
     # Variant B: crash at start with the FATAL line.
     hits = [

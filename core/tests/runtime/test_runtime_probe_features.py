@@ -100,7 +100,11 @@ class RawStore:
         assert match is not None, f"not a probe query this store understands: {expr}"
         assert (match["fn"] is None) == (match["range"] is None), expr
         matchers = [("__name__", "=", match["metric"]), *_MATCHER.findall(match["matchers"])]
-        chosen = [(labels, samples) for labels, samples in self.series if all(_matches(labels, *m) for m in matchers)]
+        chosen = [
+            (labels, samples)
+            for labels, samples in self.series
+            if all(_matches(labels, *m) for m in matchers)
+        ]
         points: dict[str, list[tuple[float, float]]] = defaultdict(list)
         t = start
         while t <= end:
@@ -205,7 +209,8 @@ def test_a_failed_round_before_a_collector_gap_is_not_held_through_it(store: Sto
     for feature in PROBES:
         got = values(frame, feature)
         assert got[T0] == 0.75, feature
-        assert T0 + 60 not in got and T0 + 120 not in got, feature  # no sample in the window: no row
+        assert T0 + 60 not in got, feature  # no sample in the window: no row
+        assert T0 + 120 not in got, feature
         assert got[T0 + 180] == 1.0, feature
         assert 0.0 not in got.values(), feature
     assert rule_hits(frame) == {}

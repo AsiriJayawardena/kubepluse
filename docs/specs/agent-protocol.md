@@ -102,12 +102,18 @@ The agent also probes **remote canary pod IPs from the host network**. That test
 - **Canary:** `cross_node_pod` is `GET /ok` on every peer; `dns` resolves every name in `dns.names` through the pod's resolver (cluster DNS; names are used as given, so the search domains apply unless a name ends in `.`); `large_payload` fetches `/large` from one random peer, so its ratio is 0 or 1. The canary labels its series with `NODE_NAME` (downward API) and `source="canary"`.
 - **Agent:** `cross_node_host` is `GET /ok` on every remote canary from the host network (`source="agent"`), when `crossNode.enabled`. Each round the agent also scrapes the local canary's `/metrics` (same timeout, body capped at 1 MiB) and re-exports only its `cross_node_pod`, `dns` and `large_payload` series, with the agent's own `node` label and `source="canary"`. When the scrape fails or there is no local canary, those series are absent until it recovers, and the `NodeReport` ratios they feed are omitted. The `NodeReport` `crossNodeSuccess` additionally needs the canary's `cross_node_pod` series (see `crds.md`).
 
+**Probe failures** (visibility only; the ratio semantics above are unchanged, and no sample is exported for a probe with nothing attempted):
+- **Counters.** `kubepulse_probe_attempts_total{node,probe,source}` counts probes started; `kubepulse_probe_failures_total{node,probe,source,reason}` counts the failed ones. `reason` is one of a fixed set: `timeout` (deadline exceeded or a network timeout, including a DNS timeout), `dns` (a resolver answer such as NXDOMAIN, or no address), `refused` (connection refused), `http_status` (status other than 200), `other` (everything else, including a wrong body size). Every reason is exposed at 0 for each enabled probe, so the first failure is an increase. No peer address or name is ever a label value. The canary exposes its own series (`source="canary"`); the agent re-exports them with its `node` label, like the ratios, and adds `source="agent"` series for `cross_node_host`. Counters reset when the process restarts, which PromQL `rate`/`increase` handle.
+- **Logs.** Each round that had failures writes at most one structured `warn` line per probe kind and reason, and at most one every 60 s for the same probe and reason. The line (`msg="probe failures"`) carries `probe`, `source`, `reason`, `failed`, `attempted`, `ok`, `skipped`, `round_ms`, `timeout_ms`, `suppressed` (failures of that probe and reason since the previous line that were not logged), and a `sample_target` (a peer address; peer identity is allowed in log fields) and `sample_error` for the first failure. The error text goes through the log-template masker's credential class and is cut at 256 characters.
+
 ## Metrics (Prometheus naming; all prefixed `kubepulse_`)
 
 | Metric | Type | Labels |
 |---|---|---|
 | `kubepulse_probe_success_ratio` | gauge | `node`, `probe` (`cross_node_pod`, `cross_node_host`, `dns`, `large_payload`), `source` (`canary`, `agent`) |
 | `kubepulse_probe_latency_seconds` | histogram | `node`, `probe` |
+| `kubepulse_probe_attempts_total` | counter | `node`, `probe`, `source` |
+| `kubepulse_probe_failures_total` | counter | `node`, `probe`, `source`, `reason` (`timeout`, `dns`, `refused`, `http_status`, `other`) |
 | `kubepulse_logtpl_events_total` | counter | `node`, `namespace`, `container`, `template_id`, `level` (`error`, `warn`, `info`, `unknown`) |
 | `kubepulse_logtpl_new_templates_total` | counter | `node`, `namespace`, `container` |
 | `kubepulse_upgrade_window` | gauge (0/1) | `node`, `reason` (`cordoned`, `kubelet-version-changed`, `boot-id-changed`, `static-pod-image-changed`) |

@@ -6,7 +6,8 @@ the likely cause and the confidence. A row matches when:
 - one of its `signals` was seen on the entity;
 - when it lists `messages`, a message of one of those signals contains one of them (case-insensitive);
 - when it lists `agent` states, the node's agent was in one of them (`silent` once `AgentSilent` was
-  seen during the incident, else the agent's current state);
+  seen during the incident, else the agent's current state; `unknown` while core cannot read the
+  agent Leases, which only `node_down.no_agent` accepts);
 - when `only` is set (the `agent_problem` row), every signal of the entity is one of its `signals`.
 
 A row whose `type` is None is not an incident: `agent_problem` (KubePulse's own agent is silent on a
@@ -217,10 +218,10 @@ RULES: Final[tuple[CauseRule, ...]] = (
         "node_down.no_agent",
         "node_down",
         frozenset({"NodeReadyFalse", "NodeReadyUnknown"}),
-        "The node is down or its kubelet stopped reporting (no agent on the node to tell which)",
+        "The node is down or its kubelet stopped reporting (no agent heartbeat to tell which)",
         0.6,
         0.6,
-        agent=frozenset({"missing"}),
+        agent=frozenset({"missing", "unknown"}),
     ),
     CauseRule(
         "node_pressure",
@@ -279,7 +280,7 @@ def _row_matches(
 def classify(seen: Mapping[str, Sequence[str]], *, agent: str | None = None) -> CauseRule | None:
     """The first row matched by the signals seen on one entity (signal name -> its messages).
 
-    `agent` is the node's agent state for the node rows (`silent`, `reporting` or `missing`; None
+    `agent` is the node's agent state for the node rows (`silent`, `reporting`, `missing` or `unknown`; None
     for workloads and the cluster). Returns None when no row matches.
     """
     signals = [s for s in seen if seen.get(s) is not None]

@@ -18,6 +18,7 @@ description: Contract and procedure for KubePulse fault scenarios - the scenario
 | `control.sh` | yes | A benign action of the same shape: same objects, same API calls |
 | `verify.sh` | yes | One probe; prints one JSON line. Exits 0 healthy, 10 impacted, 11 degraded; anything else is a probe error |
 | `collect.sh` | no | Evidence into the directory passed as `$1` |
+| `recover.sh` | no | Runs after `collect.sh` (post): restores the fault and observes recovery (S15 restarts its node and waits for the incident to resolve; S14 applies a computed rollback). May emit `recover` and `remediation_applied` and amend `ground-truth.json`. `cleanup.sh` still runs and must be idempotent |
 | `cleanup.sh` | no | Defaults to `testbed/down.sh $PROFILE` |
 | `steps.sh` | runtime scenarios that model a rollout | Performs rollout steps (cordon, drain, upgrade-equivalent, uncordon) and emits `step_start` and `step_end` events |
 | `manifests/` | no | YAML used by setup |
@@ -35,7 +36,9 @@ Every mutating script sources `testbed/lib.sh`, calls `load_profile` and `requir
 4. Baseline verify
 5. `steps.sh` (if present) running concurrently with the fault or control action
 6. Poll `verify.sh` until impact or timeout
-7. `collect.sh` → `snapshot-post/` → copy detections from core (`--with-kubepulse`) → `result.json` → cleanup
+7. `collect.sh` → `recover.sh` (if present) → `snapshot-post/` → copy detections from core (`--with-kubepulse`) → `result.json` → cleanup
+
+Scenario-specific ground truth that the impact check cannot express (the incident checks of S14 and S15) goes into `<run>/ground-truth.json`, written by the scenario (`scenarios/lib/kpcore.py`); `result.json` embeds it as `ground_truth`, next to `pass`, which stays the impact check.
 
 Events go into `events.jsonl`: `setup_start`, `setup_done`, `snapshot_pre`, `analyze_*`, `step_start`, `step_end`, `inject`, `detect` (copied from core detections), `impact` or `no_impact`, `recover`.
 

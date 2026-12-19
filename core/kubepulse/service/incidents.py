@@ -16,9 +16,17 @@ All of it runs on ONE dedicated worker thread, never on the event loop: the engi
 thread-safe and the inputs of a large cluster take real CPU. A leader term starts with a fresh
 engine and a restore from the store (open incidents and those resolved within the re-open window)
 and evaluates nothing until that read succeeded, so a new leader never opens a second incident for
-an entity that already has one. A failed store write keeps the updates for the next evaluation, and
-their events are sent once they are stored. After `PERSISTENT_FAILURES` failed evaluations in a row
-the loop is reported in `/readyz` `checks.loops.failing`; it never stops on its own.
+an entity that already has one; two open rows for one entity (an old leader's late write) are
+reduced to the newest, the others stored as resolved. When the term ends, an evaluation still
+running on the worker thread stores nothing more (the term's stop event). A failed store write
+keeps the updates for the next evaluation, merged per incident, and their events are sent once they
+are stored. After `PERSISTENT_FAILURES` failed evaluations in a row the loop is reported in
+`/readyz` `checks.loops.failing`; it never stops on its own.
+
+Change records for linking come from the term's `LinkChanges` (`service/linkchanges.py`): only the
+windows linking reads, read incrementally by insert order. Agent states are `unknown` while the
+agent Lease informer reports a failure; with `agent.enabled` nothing is evaluated before its first
+list (data-formats §9, "Core").
 
 The read side (`incident_detail`) builds the API's incident detail: the linked change records with a
 rollback computed from each record and the object in this replica's cache (`compute_rollback`), and
@@ -37,7 +45,9 @@ import dataclasses
 import hashlib
 import json
 import logging
+import threading
 import time
+from collections import Counter as Tally
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -70,10 +80,11 @@ from kubepulse.prechange.findings import finding_id
 from kubepulse.remediation.incident import IncidentPackInputs
 from kubepulse.service.cache import ClusterCache
 from kubepulse.service.heartbeats import HeartbeatTracker
+from kubepulse.service.linkchanges import LinkChanges
 from kubepulse.service.settings import Settings
 from kubepulse.service.timeline import change_title, object_label
 from kubepulse.snapshot.formats import object_key
-from kubepulse.store.repo import ChangeFilter, DetectionFilter, Page, RunOutcome
+from kubepulse.store.repo import ChangeFilter, ChangeHeads, DetectionFilter, Page, RunOutcome
 
 log = logging.getLogger(__name__)
 
@@ -98,9 +109,7 @@ PERSISTENT_FAILURES: Final = 5
 AGENT_PROBLEM_KB_ID: Final = "kubepulse-agent-silent"
 DETECTION_WINDOWS: Final = 3  # detections of the last three windows (the engine keeps two active)
 MAX_DETECTION_ROWS: Final = 5_000
-MAX_CHANGE_WINDOW: Final = timedelta(hours=24)
-MAX_CHANGE_ROWS: Final = 10_000
-MAX_PENDING_UPDATES: Final = 5_000  # updates kept across failed store writes
+MAX_PENDING_INCIDENTS: Final = 10_000  # incidents whose updates are kept across failed store writes
 WORKLOAD_KINDS: Final = (
     ("apps", "Deployment"),
     ("apps", "StatefulSet"),
@@ -160,6 +169,14 @@ class IncidentStore(Protocol):
     def get_changes(self, change_ids: Sequence[str]) -> dict[str, dict[str, Any]]: ...
 
     def list_changes(self, flt: ChangeFilter, *, limit: int, cursor: str | None = None) -> Page: ...
+
+    def max_change_seq(self) -> int: ...
+
+    def change_heads_since(self, seq: int, *, limit: int) -> ChangeHeads: ...
+
+    def change_heads_between(
+        self, from_ts: str, to_ts: str | None, *, limit: int, after: tuple[str, int] | None = None
+    ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]: ...
 
     def list_detections(self, flt: DetectionFilter, *, limit: int, cursor: str | None = None) -> Page: ...
 
@@ -494,16 +511,90 @@ def _latest_open(incident: Incident) -> str:
 
 
 @dataclass
+class _Pending:
+    """One incident's updates kept across failed store writes (data-formats §9, "Storing").
+
+    The document stored is the latest; the events sent are the first `opened` or `reopened` update,
+    then the final state: the last update itself, or for `updated` one update naming every field
+    that changed after that first open."""
+
+    last: IncidentUpdate
+    first_open: IncidentUpdate | None = None
+    fields: dict[str, None] = field(default_factory=dict)  # an ordered set
+    kinds: Tally[str] = field(default_factory=Tally)
+
+    @classmethod
+    def of(cls, update: IncidentUpdate) -> _Pending:
+        pending = cls(update)
+        pending.add(update, first=True)
+        return pending
+
+    def add(self, update: IncidentUpdate, *, first: bool = False) -> None:
+        if not first:
+            self.last = update
+        self.kinds[update.kind] += 1
+        if update.kind in ("opened", "reopened") and self.first_open is None:
+            self.first_open = update
+            self.fields.clear()
+        elif update.kind == "updated":
+            self.fields.update(dict.fromkeys(update.fields))
+
+    @property
+    def is_open(self) -> bool:
+        return self.last.incident.state == "open"
+
+    def events(self) -> list[IncidentUpdate]:
+        out = [self.first_open] if self.first_open is not None else []
+        last = self.last
+        if last is self.first_open:
+            return out
+        if last.kind != "updated":
+            return [*out, last]
+        if self.fields:
+            return [*out, IncidentUpdate("updated", last.incident, tuple(self.fields))]
+        return out
+
+
+def _cap_pending(pending: dict[str, _Pending]) -> dict[str, _Pending]:
+    """At most `MAX_PENDING_INCIDENTS`: incidents still open go first (the next evaluation writes
+    them again from the engine; only their events are lost), then the oldest kept."""
+    excess = len(pending) - MAX_PENDING_INCIDENTS
+    if excess <= 0:
+        return pending
+    gone = {i: None for i, p in pending.items() if p.is_open}  # oldest first (insertion order)
+    gone = dict.fromkeys(list(gone)[:excess])
+    if len(gone) < excess:
+        gone.update(dict.fromkeys([i for i in pending if i not in gone][: excess - len(gone)]))
+    lost_resolved = sum(1 for i in gone if not pending[i].is_open)
+    log.warning(
+        "incident store writes keep failing: dropped the pending updates of %d incidents (%d resolved)",
+        len(gone),
+        lost_resolved,
+    )
+    return {i: p for i, p in pending.items() if i not in gone}
+
+
+class _TermEnded(Exception):
+    """The leader term ended while an evaluation ran on the worker thread: store nothing more."""
+
+
+@dataclass
 class _Term:
-    """One leader term's state. Only the worker thread touches it after it is made."""
+    """One leader term's state. Only the worker thread touches it after it is made, except `stop`,
+    which `run` sets when the term ends."""
 
     engine: IncidentEngine
+    changes: LinkChanges
+    stop: threading.Event = field(default_factory=threading.Event)
     restored: bool = False
     last_now: datetime | None = None
     written: dict[str, tuple[str, str | None]] = field(default_factory=dict)  # id -> (fingerprint, signal)
-    pending: list[IncidentUpdate] = field(default_factory=list)
-    oldest_open: str | None = None  # the oldest latest-open time of the open incidents
-    agent_signature: tuple[tuple[str, str | None], ...] | None = None
+    pending: dict[str, _Pending] = field(default_factory=dict)  # incident id -> unstored updates
+    agent_signature: tuple[tuple[str, str | None, tuple[str, ...]], ...] | None = None
+
+    def check(self) -> None:
+        if self.stop.is_set():
+            raise _TermEnded
 
 
 @dataclass(frozen=True)
@@ -520,6 +611,11 @@ class _Failure(Exception):
         self.stage = stage
         self.cause = cause.__class__.__name__
         self.errors = {**errors, stage: self.cause}
+
+
+def _zero_open_gauges() -> None:
+    for incident_type in TYPES:
+        INCIDENTS_OPEN.labels(type=incident_type).set(0)
 
 
 class IncidentController:
@@ -539,6 +635,9 @@ class IncidentController:
     ) -> None:
         runtime = settings.intelligence.runtime
         self.enabled = settings.incidents.enabled
+        # With `agent.enabled` the heartbeat tracker is fed by the agent Lease informer, whose first
+        # list the loop waits for (data-formats §9, "Core"); without it every agent is `missing`.
+        self.agents = settings.agent.enabled
         self.config = IncidentConfig.from_settings(
             settings.incidents,
             investigate=runtime.thresholds.investigate,
@@ -554,7 +653,7 @@ class IncidentController:
         # §10); core passes `EventStore.signal_rows`. None: no Event signals.
         self.events = events
         self._executor: ThreadPoolExecutor | None = None
-        self._term = _Term(IncidentEngine(self.config))
+        self._term = self._new_term()
         self.running = False
         self.evaluations = 0
         self.last_evaluation_at: float | None = None
@@ -564,6 +663,7 @@ class IncidentController:
         self._pending = 0
         self._agent_problems = 0
         self._errors: dict[str, str] = {}
+        _zero_open_gauges()
 
     # ------------------------------------------------------------ state for /readyz
 
@@ -592,26 +692,35 @@ class IncidentController:
 
     # ------------------------------------------------------------ leader task
 
-    def start_term(self) -> None:
-        """A new leader term: a fresh engine, restored from the store at the first evaluation."""
-        self._term = _Term(IncidentEngine(self.config))
+    def _new_term(self) -> _Term:
+        return _Term(IncidentEngine(self.config), LinkChanges(self.config.lookback))
+
+    def start_term(self) -> _Term:
+        """A new leader term: a fresh engine, restored from the store at the first evaluation. An
+        evaluation of the previous term that is still running stores nothing more."""
+        self._term.stop.set()
+        self._term = self._new_term()
+        return self._term
 
     async def run(self) -> None:
         """Every `interval` seconds until cancelled (leadership lost or shutdown)."""
         if not self.enabled:
             return
         self.running = True
-        self.start_term()
+        term = self.start_term()
         try:
             while True:
                 started = time.monotonic()
                 await self.run_round()
                 await asyncio.sleep(max(0.0, self.interval - (time.monotonic() - started)))
         finally:
+            term.stop.set()  # a round still on the worker thread writes nothing more
             self.running = False
+            _zero_open_gauges()  # this replica no longer knows what is open
 
     def close(self) -> None:
         """Release the worker thread (after the leader task has ended)."""
+        self._term.stop.set()
         if self._executor is not None:
             self._executor.shutdown(wait=False, cancel_futures=True)
             self._executor = None
@@ -621,9 +730,17 @@ class IncidentController:
             self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kubepulse-incidents")
         return self._executor
 
+    def _agents_listed(self) -> bool:
+        """False while the agent Lease informer has neither listed nor failed (a new process)."""
+        return not self.agents or self.heartbeats.listed or self.heartbeats.failure is not None
+
+    def _agents_known(self) -> bool:
+        """Can agent states be read? Not while the agent Lease informer reports a failure."""
+        return not self.agents or (self.heartbeats.listed and self.heartbeats.failure is None)
+
     async def run_round(self) -> str:
         """One evaluation. Returns the metric's result label (`ok`, `idle` or `error`)."""
-        if not self.cache.synced():
+        if not self.cache.synced() or not self._agents_listed():
             return self._finish("idle", failed=False)
         term = self._term
         started = time.perf_counter()
@@ -634,6 +751,8 @@ class IncidentController:
             summary = await loop.run_in_executor(self._pool(), self._round, term)
         except asyncio.CancelledError:
             raise
+        except _TermEnded:
+            return self._finish("idle", failed=False)
         except _Failure as failure:
             self._errors = failure.errors
             INCIDENT_ERRORS.labels(stage=failure.stage).inc()
@@ -672,26 +791,32 @@ class IncidentController:
 
     def _round(self, term: _Term) -> _Summary:
         errors: dict[str, str] = {}
+        term.check()
         now = self._now(term)
         if not term.restored:
             try:
                 self._restore(term, now)
+            except _TermEnded:
+                raise
             except Exception as exc:  # evaluate nothing until the restore succeeds
                 raise _Failure("restore", exc, errors) from exc
+        agents_known = self._agents_known()
         try:
-            inputs = self._inputs(term, now, errors)
+            inputs = self._inputs(term, now, errors, agents_known=agents_known)
         except Exception as exc:  # a missing input could resolve incidents wrongly: skip the round
             raise _Failure("inputs", exc, errors) from exc
         try:
             result = term.engine.evaluate(now, inputs)
         except Exception as exc:
             raise _Failure("evaluate", exc, errors) from exc
-        term.oldest_open = min((_latest_open(i) for i in result.open), default=None)
+        term.check()  # the term ended meanwhile: the next leader evaluates from the store
         try:
             self._persist(term, result)
         except Exception as exc:  # the updates stay in `term.pending` and are written next time
             raise _Failure("store", exc, errors) from exc
-        self._report_agent_problems(term, result, format_time(now), errors)
+        if agents_known:  # while agent states are unknown, agent-problem findings stay as they are
+            term.check()
+            self._report_agent_problems(term, result, format_time(now), errors)
         open_by_type: dict[str, int] = {}
         for incident in result.open:
             open_by_type[incident.type] = open_by_type.get(incident.type, 0) + 1
@@ -699,33 +824,53 @@ class IncidentController:
 
     def _restore(self, term: _Term, now: datetime) -> None:
         rows = self.store.incidents_for_restore(resolved_since=format_time(now - self.config.resolve_after))
-        oldest: str | None = None
+        incidents: list[Incident] = []
         for row in rows:
             try:
-                incident = Incident.from_dict(row)
-                term.engine.restore([incident])
+                incidents.append(Incident.from_dict(row))
             except Exception as exc:  # noqa: BLE001 - one unreadable row must not block the others
                 log.warning("incident %s could not be restored (%s)", row.get("id"), exc.__class__.__name__)
+        # Two open incidents for one entity (an old leader's late write): keep the one opened or
+        # re-opened most recently and store the others as resolved (data-formats §9 "Leader terms").
+        newest: dict[tuple[str, str], Incident] = {}
+        for incident in incidents:
+            if incident.state != "open":
                 continue
-            doc = incident.to_dict()
-            term.written[incident.id] = (_fingerprint(doc), incident.last_signal_at)
-            if incident.state == "open":
-                opened = _latest_open(incident)
-                oldest = opened if oldest is None else min(oldest, opened)
-        term.oldest_open = oldest
+            ref = (incident.entity_kind, incident.entity_key)
+            rank = (_latest_open(incident), incident.last_signal_at or "", incident.id)
+            kept = newest.get(ref)
+            if kept is None or rank > (_latest_open(kept), kept.last_signal_at or "", kept.id):
+                newest[ref] = incident
+        keep = {i.id for i in newest.values()}
+        duplicates = [
+            dataclasses.replace(i, state="resolved", resolved_at=format_time(now))
+            for i in incidents
+            if i.state == "open" and i.id not in keep
+        ]
+        if duplicates:
+            term.check()
+            self.store.save_incidents([i.to_dict() for i in duplicates])
+            log.warning("incidents restored: %d duplicate open incidents stored as resolved", len(duplicates))
+            for duplicate in duplicates:
+                INCIDENT_UPDATES.labels(kind="resolved").inc()
+                event_type, data = event_data(IncidentUpdate("resolved", duplicate))
+                self.publish(event_type, data)
+        gone = {i.id for i in duplicates}
+        for incident in incidents:
+            if incident.id in gone:
+                continue
+            try:
+                term.engine.restore([incident])
+            except Exception as exc:  # noqa: BLE001 - one unreadable row must not block the others
+                log.warning("incident %s could not be restored (%s)", incident.id, exc.__class__.__name__)
+                continue
+            term.written[incident.id] = (_fingerprint(incident.to_dict()), incident.last_signal_at)
         term.restored = True
         if rows:
             log.info("incidents restored: %d", len(term.written))
 
     def _agent(self, name: str, epoch: float) -> tuple[AgentState, str | None]:
         return agent_state(self.heartbeats, name, epoch)
-
-    def _changes_since(self, term: _Term, now: datetime) -> str:
-        start = now
-        if term.oldest_open is not None:
-            oldest = datetime.strptime(term.oldest_open, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-            start = min(start, oldest)
-        return format_time(max(start - self.config.lookback, now - MAX_CHANGE_WINDOW))
 
     def _rollout(self) -> ActiveRollout | None:
         watching = [
@@ -738,7 +883,7 @@ class IncidentController:
             {"rollout_id": row["id"], "cohorts": row.get("cohorts") or {}, "ended_at": None}
         )
 
-    def _inputs(self, term: _Term, now: datetime, errors: dict[str, str]) -> Inputs:
+    def _inputs(self, term: _Term, now: datetime, errors: dict[str, str], *, agents_known: bool) -> Inputs:
         lookup = CacheLookup(self.cache)
         epoch = now.timestamp()
         pods = [pod_from_object(p, lookup=lookup) for p in self.cache.list_objects("pods")]
@@ -747,7 +892,10 @@ class IncidentController:
             name = (obj.get("metadata") or {}).get("name")
             if not isinstance(name, str) or not name:
                 continue
-            state, since = self._agent(name, epoch)
+            state: AgentState = "unknown"
+            since: str | None = None
+            if agents_known:
+                state, since = self._agent(name, epoch)
             nodes.append(node_from_object(obj, agent=state, agent_since=since))
         events = []
         if self.events is not None:
@@ -760,9 +908,7 @@ class IncidentController:
             DetectionFilter(from_ts=format_time(now - window), min_risk=self.config.investigate),
             limit=MAX_DETECTION_ROWS,
         ).items
-        changes = self.store.list_changes(
-            ChangeFilter(from_ts=self._changes_since(term, now)), limit=MAX_CHANGE_ROWS
-        ).items
+        changes = term.changes.refresh(self.store, now, term.engine.open_times())
 
         def latest_change(key: str) -> dict[str, Any] | None:
             # Called by the engine when an incident opens; it does not catch errors itself.
@@ -789,10 +935,14 @@ class IncidentController:
 
     def _persist(self, term: _Term, result: EvaluationResult) -> None:
         """Store the updates and every open incident; then announce the stored updates."""
-        updates = [*term.pending, *result.updates]
-        docs: dict[str, dict[str, Any]] = {}
-        for update in updates:
-            docs[update.incident.id] = update.incident.to_dict()
+        pending = term.pending
+        for update in result.updates:
+            entry = pending.get(update.incident.id)
+            if entry is None:
+                pending[update.incident.id] = _Pending.of(update)
+            else:
+                entry.add(update)
+        docs: dict[str, dict[str, Any]] = {i: p.last.incident.to_dict() for i, p in pending.items()}
         for incident in result.open:
             docs[incident.id] = incident.to_dict()
         full: list[dict[str, Any]] = []
@@ -812,24 +962,26 @@ class IncidentController:
             if touch:
                 self.store.touch_incidents(touch)
         except Exception:
-            term.pending = updates[-MAX_PENDING_UPDATES:]
+            term.pending = _cap_pending(pending)
             raise
-        term.pending = []
+        term.pending = {}
         for incident_id, mark in marks.items():
             if docs[incident_id].get("state") == "resolved":
                 term.written.pop(incident_id, None)
             else:
                 term.written[incident_id] = mark
-        for update in updates:
-            INCIDENT_UPDATES.labels(kind=update.kind).inc()
-            event_type, data = event_data(update)
-            self.publish(event_type, data)
+        for entry in pending.values():
+            for kind, count in entry.kinds.items():
+                INCIDENT_UPDATES.labels(kind=kind).inc(count)
+            for update in entry.events():
+                event_type, data = event_data(update)
+                self.publish(event_type, data)
 
     def _report_agent_problems(
         self, term: _Term, result: EvaluationResult, now: str, errors: dict[str, str]
     ) -> None:
-        """Agent problems as findings, rewritten only when the set changes (or a term starts)."""
-        signature = tuple((p.node, p.since) for p in result.agent_problems)
+        """Agent problems as findings, rewritten only when they change (or a term starts)."""
+        signature = tuple((p.node, p.since, p.detections) for p in result.agent_problems)
         if signature == term.agent_signature:
             return
         findings = [agent_problem_finding(p, now) for p in result.agent_problems]
@@ -841,6 +993,16 @@ class IncidentController:
             log.warning("agent problems could not be stored as findings (%s)", exc.__class__.__name__)
             return
         term.agent_signature = signature
+        self._announce_findings(outcome)
+
+    def retire_agent_problems(self) -> int:
+        """Resolve the agent-problem findings an earlier run left open (with `incidents.enabled:
+        false`; the leader's retention job at the start of each term). Blocking: off the loop."""
+        outcome = self.store.sync_runtime_findings(AGENT_PROBLEM_KB_ID, [])
+        self._announce_findings(outcome)
+        return len(outcome.resolved)
+
+    def _announce_findings(self, outcome: RunOutcome) -> None:
         for finding in [*outcome.created, *outcome.reopened]:
             self.publish(
                 "finding.created",
