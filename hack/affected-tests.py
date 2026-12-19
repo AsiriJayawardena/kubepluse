@@ -58,6 +58,19 @@ FOLDERS: tuple[str, ...] = (
 # files that import it directly or through a top-level helper module. One hop, not transitive: the
 # full suite catches the rest before a commit. `--check-table` prints the body to paste on drift.
 FANOUT: dict[str, tuple[str, ...]] = {
+    "api": ("cli", "remediation", "service"),
+    "changes": ("api", "incidents", "remediation", "service", "store"),
+    "cli": ("api", "prechange", "remediation", "runtime", "service"),
+    "graph": ("incidents", "kb", "prechange", "remediation"),
+    "incidents": ("api", "remediation", "service", "store"),
+    "kb": ("api", "cli", "graph", "incidents", "prechange", "redaction", "remediation", "service", "store"),
+    "prechange": ("cli", "graph", "kb", "service"),
+    "redaction": ("incidents", "remediation", "service"),
+    "remediation": ("api", "cli", "incidents", "redaction", "service"),
+    "runtime": ("api", "cli", "service"),
+    "service": ("api", "changes", "cli", "remediation", "runtime", "store"),
+    "snapshot": ("api", "changes", "cli", "graph", "incidents", "kb", "prechange", "redaction", "remediation", "service", "store", "testbed"),
+    "store": ("api", "remediation", "service"),
 }
 
 # Paths outside core/kubepulse and core/tests that core tests read. test_affected_tests.py checks
@@ -430,17 +443,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         paths = changed_files(REPO, opts.base)
     selection = select(paths)
+    pytest_args = selection.pytest_args()
 
     if opts.explain:
         print(explain(selection))
-    if selection.empty:
+    if not pytest_args:
         if not opts.explain:
             print("affected-tests: nothing under core/ or read by core tests changed; no tests to run", file=sys.stderr)
         return 0
     if opts.run:
-        return run_pytest(selection.pytest_args(), extra)
+        return run_pytest(pytest_args, extra)
     if not opts.explain:
-        print(shlex.join(selection.pytest_args()))
+        print(shlex.join(pytest_args))
     return 0
 
 

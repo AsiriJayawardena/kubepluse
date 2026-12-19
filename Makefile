@@ -4,6 +4,7 @@
 # Ownership: each target calls a script owned by one component, so this file rarely changes.
 #   guard-test        .claude/hooks/tests            (cluster guard)
 #   test-core         core/                          (graph-engineer, core-service-engineer, ...)
+#   test-core-*       hack/affected-tests.py, core/  (subsets of the core suite while working)
 #   test-agent        agent/                         (node-agent-engineer)
 #   test-ui           ui/                            (ui-engineer)
 #   test-chart        hack/check-chart.sh            (platform-engineer)
@@ -21,6 +22,8 @@ CONTEXT ?=
 S ?=
 ARGS ?=
 OUT ?=
+BASE ?=
+PKG ?=
 BIN := $(CURDIR)/bin
 export PATH := $(BIN):$(PATH)
 
@@ -40,14 +43,24 @@ tools: ## Install pinned helm, kubeconform, golangci-lint and kind v0.20.0 into 
 	bash hack/tools.sh
 
 # ---------------------------------------------------------------- tests
-.PHONY: test guard-test test-core test-agent test-ui test-chart test-testbed
+.PHONY: test guard-test test-core test-core-affected test-core-quick test-core-pkg test-agent test-ui test-chart test-testbed
 test: guard-test test-core kb-validate test-agent test-ui test-chart test-testbed ## Run every component's tests and linters
 
 guard-test: ## Cluster guard hook tests
 	$(PYTHON) -m unittest discover -s .claude/hooks/tests -v
 
-test-core: ## Core: pytest, ruff, mypy
+test-core: ## Core: the full pytest suite, ruff, mypy (the gate before a commit)
 	cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse
+
+test-core-affected: ## Core: only the test folders the changes can break, with fan-out (BASE=ref: since the merge base)
+	$(PYTHON) hack/affected-tests.py --explain --run $(if $(BASE),--base $(BASE))
+
+test-core-quick: ## Core: like test-core-affected, without tests marked slow
+	$(PYTHON) hack/affected-tests.py --explain --run $(if $(BASE),--base $(BASE)) -- -m "not slow"
+
+test-core-pkg: ## Core: one test folder, e.g. make test-core-pkg PKG=runtime (folders: core/tests/*/)
+	@test -n "$(PKG)" && test -d "core/tests/$(PKG)" || { echo "usage: make test-core-pkg PKG=<folder under core/tests>"; exit 2; }
+	cd core && uv run pytest -q tests/$(PKG)
 
 test-agent: ## Agent and canary: go test, go vet, golangci-lint
 	cd agent && go test ./... && go vet ./...

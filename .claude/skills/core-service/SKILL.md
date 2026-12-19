@@ -108,7 +108,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
   - `event_from_object` (`events.k8s.io/v1`, `v1`, or an Events-store row);
   - `detection_from_dict` (no pandas import);
   - `workload_from_object`.
-- `rules.py`: `RULES` (the table as data, one test per row in `tests/test_incidents_rules.py`), `EVENT_RULES`, `classify`, `describe` (likely-cause text), `CHANGE_KINDS` (which changes can be a row's likely trigger).
+- `rules.py`: `RULES` (the table as data, one test per row in `tests/incidents/test_incidents_rules.py`), `EVENT_RULES`, `classify`, `describe` (likely-cause text), `CHANGE_KINDS` (which changes can be a row's likely trigger).
 - `engine.py`: `IncidentEngine(IncidentConfig.from_settings(cfg.incidents, investigate=..., window_seconds=...))`.
   - `restore(stored)` once per leader term, then `evaluate(now, Inputs(...))` every 15 s in a worker thread.
   - The result holds `updates`: `opened`, `updated` (with `fields`), `resolved`, and `reopened`, which is published as `incident.opened`.
@@ -116,7 +116,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
   - `now` must not go backwards.
 - `rollback.py`: `compute_rollback(change, current=cached_object)` builds the reverse JSON Patch with `test` guards, or the refusal reason. Any op whose `value` or `before` holds the stand-in `"<redacted>"` anywhere is refused, because an annotation-only map removed whole renders that stand-in without `diff.redacted`.
 - `pack.py`: `build_incident_pack(incident, redactor=, max_context_tokens=, events=, pods=, nodes=, changes=, detections=, objects=, workload=, log_templates=, findings=, kb_entries=)`. Call it through `asyncio.to_thread`. Store `pack.stored()` with the analysis.
-- Tests: `tests/test_incidents_{engine,rules,rollback,pack}.py` with `tests/incidentfixtures.py`. They cover recorded S14 A and B and S15 (and its control), the debounce, resolve and re-open, grouping, the agent problem, network, severity, restore, determinism and redaction canaries.
+- Tests: `tests/incidents/test_incidents_{engine,rules,rollback,pack}.py` with `tests/incidentfixtures.py`. They cover recorded S14 A and B and S15 (and its control), the debounce, resolve and re-open, grouping, the agent problem, network, severity, restore, determinism and redaction canaries.
 
 **Incident controller as built** (`service/incidents.py`; data-formats §9 "Core"; api.md "Incidents"; config.md `incidents`):
 - `IncidentController` is built by `CoreService`. Its leader task is `incident-controller`, spawned only when `incidents.enabled`. It evaluates every 15 s, and all of each evaluation runs on one dedicated worker thread: reading the inputs, `engine.evaluate`, and the store writes.
@@ -163,14 +163,14 @@ The contract is data-formats §9 and the configuration is `incidents`.
   - first lists build the baseline once: while they arrive it is the live state, copied once when the first change comes, so start-up is O(N), not a sort per event;
   - `timeline()` hands the builder a `runtime.rollout.NodeTimeline`, and `build_rollout_context` walks only the nodes each entry changes: O(nodes + changes) per window. `snapshots()` materialises the full list (tests only);
   - bounds: 2 h; the pin (an hour before the watched rollout's start) reaches at most `MAX_PIN_SECONDS` (24 h) back, after which stored steps are carried as after a restart; older entries fold into the baseline; at most `MAX_SNAPSHOTS` (100,000) entries.
-  - At 2,000 nodes × 6 transitions: 4.3 MB and 0.5 s per build (it was 196 MB, with a cubic build). `tests/test_rollout_history_scale.py` holds the bounds; `tests/test_runtime_rollout_equivalence.py` checks the builder and the history against the old snapshot walk (`tests/rolloutreference.py`) on random histories and event streams.
+  - At 2,000 nodes × 6 transitions: 4.3 MB and 0.5 s per build (it was 196 MB, with a cubic build). `tests/service/test_rollout_history_scale.py` holds the bounds; `tests/runtime/test_runtime_rollout_equivalence.py` checks the builder and the history against the old snapshot walk (`tests/rolloutreference.py`) on random histories and event streams.
 - `RolloutTracker` is driven by `DetectionLoop` each window: `plan` (event loop: monitors in the cache, rows in the store; one rollout at a time, newest wins, older ones `Superseded`, a deleted monitor `MonitorDeleted`), `context` (the loop's one worker thread: `engine.build_context`), then the window is scored with the context instead of the always-on call, then `apply` (store row, steps and one recommendation per window, monitor creation in autoDetect mode, status patch, SSE, metrics).
 - Auto-detected and stored rollouts pass their stored id, versions and start as the `RolloutSpec`, so restarts and leader changes rebuild the same context. After a restart, stored steps older than the new history go in as explicit step events.
 - **Never a second monitor for a stored rollout** (review M1): in autoDetect mode, a detected start inside any stored rollout's span (`[started_at − 1 h, ended_at or now]`, any origin or phase) is ignored, so deleting a user's or core's monitor ends that rollout for good.
 - **Ids from name and uid** (review M2): a user monitor's id is a sha256 over `spec`, its name and `metadata.uid` (`creationTimestamp` without one). A new monitor under an old name is a new rollout; nothing is ever deleted on save (the old reset path is gone). Stored old-style ids (name only) keep loading from the row or `status.rolloutId`.
 - **409 on create** (review m2): GET the object; adopt it only with the `managed-by: kubepulse-core` label and `status.rolloutId` empty or this rollout's, storing its uid; else try the 8-hex-digit name once; if that is taken too, warn once and track in the store only for the process's life.
 - Hysteresis state is stored with the rollout and restored at the first scored window of a leader term. Status repair: a failed patch is repeated next window; a finished row whose monitor says otherwise is re-patched.
-- Tracking runs without a metrics store (phase, kind, steps, cohorts; no recommendation). Tests: `tests/test_service_rollouts.py` (fake API server, cache fed on the synthetic grid, frame extractor), `test_api_rollouts.py`, `test_store_rollouts.py`.
+- Tracking runs without a metrics store (phase, kind, steps, cohorts; no recommendation). Tests: `tests/service/test_service_rollouts.py` (fake API server, cache fed on the synthetic grid, frame extractor), `test_api_rollouts.py`, `test_store_rollouts.py`.
 
 **Detection loop refits** (`service/detections.py`; data-formats §5 "Fit history"; detector-plugin skill):
 - A due refit asks `engine.fit_plan(len(nodes))` for the fit step and features, and the extractor (built with `nodes=node_names`) queries in node batches when one answer would pass its 4 MiB budget. The history is dropped before the window's frame is read.
@@ -218,7 +218,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 
 ## Never block the event loop
 
-Every probe, API request and SSE stream shares one asyncio loop; `/healthz` on kind once missed its 3 s timeout. Rules, each covered by `tests/test_service_loop.py` (a slow fake per candidate; `/healthz` must answer within 200 ms):
+Every probe, API request and SSE stream shares one asyncio loop; `/healthz` on kind once missed its 3 s timeout. Rules, each covered by `tests/service/test_service_loop.py` (a slow fake per candidate; `/healthz` must answer within 200 ms):
 
 - Store calls, file I/O, PromQL (`urllib`), snapshot building and diffing, pack builds, validation, analysis and TLS context loading go through `asyncio.to_thread` (a 32-thread default executor). Health pings (store, metrics store) use their own two threads; the metrics-store ping runs in a background loop and `/readyz` only reads its result.
 - The cluster cache does reduction, digests and list comparisons **outside** its lock; the lock covers map updates only, because `/readyz` and the heartbeat loop read the cache on the loop.
@@ -226,6 +226,11 @@ Every probe, API request and SSE stream shares one asyncio loop; `/healthz` on k
 
 ## Testing
 
+- **Where tests live:** `core/tests/<package>/` mirrors `core/kubepulse/<package>/` (`service/`, `store/`, `api/`, `incidents/`, `changes/`, ...). Shared helpers (`kubefake.py`, `incidentcore.py`, `promqlstub.py`, ...) and the one `conftest.py` stay at the top of `core/tests/`; paths come from `conftest` (`REPO_ROOT`, `CORE_DIR`, `PACKAGE_DIR`, `DATA_DIR`), never from a test file's `__file__`. Basenames stay unique, and test modules never import each other (`tests/test_suite_layout.py`).
+- **Which tests to run:**
+  - while working: `make test-core-affected` (or `python hack/affected-tests.py --run`), or one folder with `make test-core-pkg PKG=service`; `make test-core-quick` skips tests marked `slow`;
+  - at handoff: the affected tests with their fan-out (`make test-core-affected`), plus `uv run ruff check .`, `uv run ruff format --check .` and `uv run mypy kubepulse`;
+  - the full suite (`make test-core`, or `cd core && uv run pytest -q`, about 3,000 tests) once before a commit or when asked, not after every change.
 - **Unit:** controllers against a fake cluster cache fed from recorded objects (fixtures and snapshots), plus the API through FastAPI's TestClient.
 - **Integration:** a kind job in CI installs the chart, creates an `UpgradeAssessment` and waits for `Completed` with findings. A `RolloutMonitor` test runs the S11 fault-equivalent steps.
 - **Change journal:**
@@ -234,6 +239,6 @@ Every probe, API request and SSE stream shares one asyncio loop; `/healthz` on k
   - a non-allowlisted ConfigMap edit records key names only
   - kubectl and controller managers map to the right actor
   - a 500-object burst loses nothing
-  - an end-to-end leak test (`tests/test_api_changes.py`): canaries in env values, ConfigMap data, annotations and container flags never reach the API, SSE, logs or the store files
+  - an end-to-end leak test (`tests/api/test_api_changes.py`): canaries in env values, ConfigMap data, annotations and container flags never reach the API, SSE, logs or the store files
 - **Incidents:** recorded objects from S14 (A and B) and S15 produce the expected type, roll-up, linked change and resolve time. A planned cordon and drain produces change records but no incident.
 - **Load:** a synthetic 5,000-object cluster cache keeps a snapshot under 10 s and core RSS under 1 GiB.

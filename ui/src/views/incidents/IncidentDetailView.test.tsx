@@ -89,6 +89,9 @@ describe('Incident detail: S14, a bad image tag', () => {
   it('shows one timeline of the opening, each signal in words and the linked changes, oldest first', async () => {
     renderRoute(`/incidents/${S14_INCIDENT_ID}`);
     const timeline = within(await section('Timeline')).getByRole('list', { name: 'Incident timeline' });
+    // The Event triggers are read through GET /events/{id}; wait for both.
+    await within(timeline).findByText(/^BackOff \(9 times\)/);
+    await within(timeline).findByText(/^Failed \(4 times\)/);
     const items = within(timeline).getAllByRole('listitem').map((li) => li.querySelector('.kp-timeline__title')?.textContent);
     expect(items).toEqual([
       'Deployment shop/web: replicas 2 → 3',
