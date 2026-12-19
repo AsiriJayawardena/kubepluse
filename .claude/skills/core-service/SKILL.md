@@ -39,7 +39,34 @@ Contracts: `docs/specs/api.md`, `docs/specs/crds.md`, `docs/specs/config.md`, `d
 
 ## Events store
 
-Watch `events.k8s.io/v1` Events and persist `{ts, type, reason, regarding (object key), note, reporting_controller, count}`. Retain them for `collection.events.retentionDays`. They are the source of `eviction_failures`, `webhook_failures` and `image_pull_failures`, and of timeline items.
+Watch `events.k8s.io/v1` Events and persist `{ts, first_seen, type, reason, regarding (object key), note, reporting_controller, count}`. Retain them for `collection.events.retentionDays`. They feed incident signals, pack E items and timeline items, and later `eviction_failures`, `webhook_failures` and `image_pull_failures` (not joined into frames yet; `runtime/`).
+
+**As built** (`service/eventstore.py`, `store/events.py`, revision 0008; data-formats §10; config.md "Events store"; api.md "Events"):
+- **Leader only, always on:** `EventStore.run` is the leader task `events-store`. It starts an `Informer` over `events.k8s.io/v1` Events cluster-wide (the generic informers exclude Events) and writes what it receives. The API server keeps an Event for an hour after its last update, so a new leader's first list covers a hand-over. The chart already grants get/list/watch on `events`.
+- **One Event version, on the informer thread:**
+  - `observe` reuses `incidents.event_from_object`, keeps only the §10 fields, normalises times to whole seconds and runs `scrub_note`. Unparsable Events are dropped and counted.
+  - `EventIngest.offer` drops a version that adds nothing to what this term wrote or buffered, coalesces versions of one object, or appends.
+  - The buffer holds at most 20,000 objects. When it is full the informer thread waits up to 10 s (back-pressure on the watch), then drops the version (`overflow`); a later relist brings it back.
+  - `DELETED` (TTL expiry) is ignored: the row stays.
+- **Writer:** batches of 500 after a 0.5 s linger, `merge_events` on a worker thread. A failed batch goes back to the front and is retried with backoff. Losing the Lease stops the informer and empties the buffer.
+- **Rows (`store/events.py`):**
+  - one row per episode of (regarding, reason, reporting_controller): a gap over 1 h starts a new row, and an object already counted stays in its row;
+  - `uids` keeps `[count, last]` per Event object (at most 128), so relists and new leaders count nothing twice;
+  - ids are `e_` plus a sha256 of the key and the creation `first_seen`;
+  - `note` and `type` follow the newest occurrence.
+- **Redaction before storing (`scrub_note`):** the redaction layer's `tokens` and `emails` masks with a fixed `<redacted>` stand-in, plus credential-named keys after a separator (`DB_PASSWORD=`, `?access_token=`). Image digests are protected; IPs and host names stay (packs redact again on the way out). Cut to 1,024 characters.
+- **Readers:**
+  - `signal_rows(since)` is the incident controller's `events` hook: the §9 Event reasons about Pods and Nodes, newest 10,000;
+  - `rows_about(keys, since)` feeds `analysis_inputs` (at most 50; the pack keeps 10);
+  - `Store.list_events`, `get_event` and `timeline_events` serve `GET /events`, `/events/{id}` and timeline `event` items (Warning rows at `first_seen`).
+- **Retention and health:**
+  - `prune` runs in the daily retention job, 10,000 rows per transaction;
+  - `/readyz` has `checks.events`, and `loop_problems()` gives `informer:events.events.k8s.io` (stopped or failing) and `events` (5 failed writes);
+  - metrics `kubepulse_core_events_*` (api.md "Events").
+- **Tests:**
+  - `test_store_events.py`: merging, episodes, idempotent relists, reads, retention, migration;
+  - `test_service_eventstore.py`: parsing, canaries, buffer, leader task with 410 relist, failed writes, an `Unhealthy`-only `probe_failure` incident, S14 with Events;
+  - `test_api_events.py`, and the Events case in `test_service_loop.py`.
 
 ## Change journal (`core/kubepulse/changes/`, leader writes)
 
@@ -107,7 +134,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
   - agent state from the heartbeat tracker; `agent_since` is the last renewal plus 3 × `heartbeatSeconds`;
   - from the store: detections of the last 3 windows at or above `investigate`; changes since `lookback` before the oldest open incident's latest open time (at most 24 h back and 10,000 rows); `open_finding_refs`; and the newest rollout in phase `Watching`.
   - `latest_change` catches store errors itself and counts them (`stage="latest_change"`).
-  - No Events are passed yet: the Events store has not landed. The `events` hook is ready for it.
+  - Events: `events=EventStore.signal_rows` (rows of the §9 Event reasons about Pods and Nodes active in the last `openAfterSeconds` + 15 s). Event triggers name the stored Event id (`GET /events/{id}`).
 - **Agent problems** become findings with kb_id `kubepulse-agent-silent`, phase `runtime` and `assessment_id` null, through `Store.sync_runtime_findings`. They are rewritten only when the set (node, since) changes, or when a term starts.
 - **Reads:** `incident_detail` gives `GET /incidents/{id}`. Linked changes get `rollback_for`: `compute_rollback` against the cached object, refused with "the object no longer exists" when the synced cache lacks it, and annotated as unchecked before the cache syncs.
 - **`/readyz`:** `checks.incidents`; `incidents` appears in `checks.loops.failing` after 5 failed evaluations. Retention: `prune_incidents(incidents.retentionDays)` runs in the daily job.
@@ -165,7 +192,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 | `recommendations` | Recommendations over time |
 | `remediations` | Suggestions with their validation reports |
 | `provider_calls` | Audit log of LLM calls |
-| `events` | Persisted Kubernetes Events |
+| `events` | Persisted Kubernetes Events (revision 0008): one row per episode, with per-object counts |
 | `snapshots` | Snapshot metadata (payload on the PVC) |
 | `settings_overrides` | Values set through the API |
 | `audit` | Settings changes and other audited actions |
@@ -185,7 +212,7 @@ The contract is data-formats §9 and the configuration is `incidents`.
 
 ## Self-observability
 
-- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Rollouts: `kubepulse_core_rollouts_active`, `kubepulse_core_recommendation{rollout_id,action}` (watched rollout only; removed when it ends), `kubepulse_core_rollout_windows_total{result}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`. Incident analyses (`remediation/metrics.py`): `kubepulse_core_analysis_jobs_active`, `kubepulse_core_analysis_jobs_total{result}` (ok, insufficient_context, rejected, failed), `kubepulse_core_analysis_seconds`, `kubepulse_core_analysis_tokens_total{direction}`, `kubepulse_core_analysis_cost_usd_total` (0 until a price table exists). Incidents (`service/incidents.py`): `kubepulse_core_incidents_open{type}`, `kubepulse_core_incident_evaluations_total{result}` (ok, idle, error), `kubepulse_core_incident_evaluation_seconds`, `kubepulse_core_incident_updates_total{kind}`, `kubepulse_core_incident_errors_total{stage}`.
+- **Metrics:** `kubepulse_core_informer_events_total{resource}`, `kubepulse_core_reconcile_seconds{controller}`, `kubepulse_core_jobs{state}`, `kubepulse_core_leader`, `kubepulse_core_metrics_query_seconds`, `kubepulse_core_store_seconds`, `kubepulse_core_changes_recorded_total{op,actor}`, `kubepulse_core_change_buffer`, `kubepulse_core_change_errors_total{stage}`. Rollouts: `kubepulse_core_rollouts_active`, `kubepulse_core_recommendation{rollout_id,action}` (watched rollout only; removed when it ends), `kubepulse_core_rollout_windows_total{result}`. Remediation (`remediation/metrics.py`): `kubepulse_core_remediation_jobs_active{state}`, `kubepulse_core_remediation_jobs_total{result}` (valid, invalid, insufficient_context, failed), `kubepulse_core_provider_requests_total{provider,outcome}`, `kubepulse_core_provider_request_seconds{provider}`. Incident analyses (`remediation/metrics.py`): `kubepulse_core_analysis_jobs_active`, `kubepulse_core_analysis_jobs_total{result}` (ok, insufficient_context, rejected, failed), `kubepulse_core_analysis_seconds`, `kubepulse_core_analysis_tokens_total{direction}`, `kubepulse_core_analysis_cost_usd_total` (0 until a price table exists). Incidents (`service/incidents.py`): `kubepulse_core_incidents_open{type}`, `kubepulse_core_incident_evaluations_total{result}` (ok, idle, error), `kubepulse_core_incident_evaluation_seconds`, `kubepulse_core_incident_updates_total{kind}`, `kubepulse_core_incident_errors_total{stage}`. Events store (`service/eventstore.py`): `kubepulse_core_events_ingested_total{via}`, `kubepulse_core_events_deduped_total{stage}`, `kubepulse_core_events_dropped_total{reason}`, `kubepulse_core_events_rows_written_total{op}`, `kubepulse_core_events_stored_rows`, `kubepulse_core_events_pruned_total`, `kubepulse_core_events_buffer`, `kubepulse_core_events_errors_total{stage}`.
 - **Event loop:** `kubepulse_core_event_loop_lag_seconds` (how late the loop ran a 250 ms timer), `kubepulse_core_event_loop_stalls_total` (blocked over 1 s; the watchdog logs where the loop thread is, as `path:function:line` only), `kubepulse_core_gc_pause_seconds{generation}`, `kubepulse_core_log_records_dropped_total` (`service/loopwatch.py`, `service/logs.py`).
 - **Logs:** structured JSON with request ids and controller keys. Never log object specs that may contain sensitive data. Records go through a bounded queue to one writer thread, so a stalled stderr never blocks the loop (records are dropped and counted instead). `httpx`/`httpcore` stay at WARNING.
 

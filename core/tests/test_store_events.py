@@ -10,7 +10,8 @@ Covered:
 - relist replays in any order and batching are idempotent; per-object counts are bounded;
 - reads: the API list (filters, order, cursor), the incident controller's rows, an analysis pack's
   rows, timeline items (Warning only, keyset);
-- retention in chunks.
+- retention in chunks;
+- revision 0008 upgrades a populated 0007 store and downgrades cleanly.
 """
 
 from __future__ import annotations
@@ -23,15 +24,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import inspect
 
 from eventfixtures import backend
-from incidentfixtures import at, ts
+from incidentfixtures import at, image_change, ts
 from kubepulse.incidents import event_from_object
+from kubepulse.store.db import current_revision, downgrade, sqlite_engine, upgrade
 from kubepulse.store.events import MAX_UIDS, EventFilter, EventObservation, event_id
-from kubepulse.store.repo import CursorError, Store
+from kubepulse.store.repo import ChangeFilter, CursorError, Store
 
 POD = "/Pod/s14/web-1"
 CRASH = "Back-off restarting failed container web in pod web-1_s14(uid-pod-web-1)"
+PREVIOUS, REVISION = "0007", "0008"
 
 
 def obs(
@@ -382,3 +386,36 @@ def test_retention_deletes_rows_whose_latest_occurrence_is_older_in_chunks(repo:
     assert ids(rows(repo)) == ["/Pod/s14/long#BackOff"]
     assert repo.prune_events(30, now=now, chunk=2) == 0
     assert repo.count_events() == 1
+
+
+# ---------------------------------------------------------------- migration
+
+
+def test_the_events_revision_upgrades_a_populated_store_and_downgrades_cleanly(tmp_path: Path) -> None:
+    engine = sqlite_engine(tmp_path / "m.db")
+    upgrade(engine, PREVIOUS)
+    assert "events" not in inspect(engine).get_table_names()
+    change, _ = image_change("v2", at_s=0)
+    Store(engine, clock=lambda: ts(0)).add_changes([change.document()])  # written by revision 0007 code
+
+    upgrade(engine, REVISION)
+    assert current_revision(engine) == REVISION
+    assert {i["name"] for i in inspect(engine).get_indexes("events")} == {
+        "ix_events_ts",
+        "ix_events_first_seen",
+        "ix_events_object",
+        "ix_events_reason",
+    }
+    store = Store(engine, clock=lambda: ts(0))
+    assert [c["id"] for c in store.list_changes(ChangeFilter(), limit=10).items] == [change.id]  # kept
+    store.merge_events([obs(count=3, last=40)])
+    assert store.count_events() == 1
+
+    downgrade(engine, PREVIOUS)
+    assert current_revision(engine) == PREVIOUS
+    assert "events" not in inspect(engine).get_table_names()
+    assert [c["id"] for c in Store(engine).list_changes(ChangeFilter(), limit=10).items] == [change.id]
+    upgrade(engine, REVISION)
+    assert Store(engine).count_events() == 0  # recreated empty
+    upgrade(engine)  # idempotent at head
+    engine.dispose()

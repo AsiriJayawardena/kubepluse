@@ -10,8 +10,10 @@ A fake API server (recorded-style `events.k8s.io/v1` objects) and a SQLite store
 - the leader task over the fake API server: first list, a watch update, `410 Gone` relist without
   counting twice, an expired Event, a forbidden list, a failed write retried without loss, readiness
   and loop reports, metrics;
-- the incident controller fed by the store: an `Unhealthy` Event alone (every container ready) opens
-  a `probe_failure` incident with an `event` trigger; without Events it opens nothing.
+- the incident controller fed by core's Events store: an `Unhealthy` Event alone (every container
+  ready) opens a `probe_failure` incident with an `event` trigger, and the analysis pack's inputs
+  carry the Event; without Events it opens nothing. S14 with the kubelet's Events gives the same one
+  `image_pull` incident linked to the image change, with `event` triggers too.
 """
 
 from __future__ import annotations
@@ -31,7 +33,18 @@ import pytest
 
 from eventfixtures import backend, core_v1_event, k8s_event
 from incidentcore import Replica, sample
-from incidentfixtures import BACKOFF_PULL, NOT_FOUND, TAINT_MESSAGE, at, deployment, node, pod, ts
+from incidentfixtures import (
+    BACKOFF_PULL,
+    NOT_FOUND,
+    REGISTRY,
+    TAINT_MESSAGE,
+    at,
+    deployment,
+    image_change,
+    node,
+    pod,
+    ts,
+)
 from kubepulse.incidents.rules import event_signal
 from kubepulse.service.eventstore import (
     EVENTS_INFORMER_NAME,
@@ -650,4 +663,71 @@ def test_an_unhealthy_event_alone_opens_a_probe_failure_incident(tmp_path: Path,
         ]
     finally:
         ingest.close()
+        replica.close()
+
+
+def test_s14_with_events_links_the_image_change_and_records_event_triggers(tmp_path: Path) -> None:
+    """S14 (`kubectl set image` to a tag that does not exist) with the kubelet's Events in the store:
+    the same one `image_pull` incident as from pod status alone, now with `event` triggers too."""
+    replica = Replica(tmp_path / "core")
+    change, new_deployment = image_change("v2", at_s=0)
+    replica.changes([change])
+    buffer = replica.core.events_store.ingest
+    buffer.open()
+    bad = "s14-web-7f4b8c9d6-xxxxx"
+    try:
+        for t in range(0, 301, 15):
+            waiting = (
+                ("ErrImagePull", NOT_FOUND) if (t // 15) % 2 == 0 else ("ImagePullBackOff", BACKOFF_PULL)
+            )
+            failing = pod(
+                bad,
+                template_hash="7f4b8c9d6",
+                image=f"{REGISTRY}/s14-web:v2",
+                phase="Pending",
+                ready=False,
+                waiting=waiting,
+            )
+            old = [pod(f"s14-web-6c8d9f7b5-{s}") for s in ("aaaaa", "bbbbb", "ccccc")]
+            replica.objects(new_deployment, node("worker-1"), *old, *([failing] if t >= 15 else []))
+            if t >= 15:
+                pulls = 1 + (t - 15) // 30
+                buffer.offer(
+                    k8s_event(
+                        "Failed",
+                        f'Failed to pull image "{REGISTRY}/s14-web:v2": {NOT_FOUND}',
+                        name=bad,
+                        first=ts(15),
+                        last=ts(t),
+                        count=pulls,
+                        uid="ev-failed",
+                    ),
+                    via="watch",
+                )
+                buffer.offer(
+                    k8s_event(
+                        "BackOff",
+                        BACKOFF_PULL,
+                        name=bad,
+                        first=ts(30),
+                        last=ts(max(30, t)),
+                        count=pulls,
+                        uid="ev-backoff",
+                    ),
+                    via="watch",
+                )
+                replica.store.merge_events(buffer.take(100))
+            assert replica.round(t) == "ok"
+        (item,) = replica.store.list_incidents(IncidentFilter(), limit=10).items
+        assert item["type"] == "image_pull"
+        assert item["cause"] == {"rule": "image_pull.not_found", "change_id": change.id, "confidence": 0.9}
+        assert item["linked_changes"][0] == change.id
+        doc = replica.store.get_incident(item["id"])
+        assert doc is not None
+        stored_ids = {r["id"] for r in stored(replica.store, object_key=f"/Pod/s14/{bad}")}
+        assert {t["kind"] for t in doc["triggers"]} == {"reason", "event"}
+        assert {t["ref"] for t in doc["triggers"] if t["kind"] == "event"} == stored_ids
+        assert len(stored_ids) == 2
+    finally:
+        buffer.close()
         replica.close()

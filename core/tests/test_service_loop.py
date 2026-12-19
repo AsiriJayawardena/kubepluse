@@ -14,6 +14,7 @@ scheduling outlier on a busy machine, but none may reach `STALL_BOUND`: the fake
 - the remediation pack build, validation and the provider's first TLS set-up
 - the incident evaluation (its store reads) and the incident detail (store reads and rollbacks)
 - the incident analysis pack build (store and cache reads, redaction) and its answer checks
+- the Events store's batch writes and the `/events` reads
 - store calls behind API routes, and the store ping behind `/readyz`
 
 Plus the self-observability that would have named the culprit: the loop-lag histogram, the stall
@@ -37,6 +38,7 @@ from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
 from analysisfixtures import s14_world
+from eventfixtures import k8s_event
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
@@ -337,6 +339,30 @@ def test_a_slow_incident_evaluation_stays_off_the_loop(
         # The leader's first evaluation restores from the store once the cache has synced.
         assert_healthz_fast(client, slow.started)
         poll(lambda: env.core.incidents.report()["last_result"] == "ok")
+
+
+def test_slow_event_store_writes_and_reads_stay_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make(cores, tmp_path)
+    event = k8s_event(
+        "BackOff", "Back-off restarting failed container", name="web-1", first=utc_now(), uid="loop-ev"
+    )
+    env.core.kube.add({"apiVersion": "events.k8s.io/v1", "kind": "Event", **event})  # type: ignore[attr-defined]
+    slow_merge = Slow(env.store.merge_events)
+    monkeypatch.setattr(env.store, "merge_events", slow_merge)
+    with TestClient(env.app) as client:
+        # The leader's Events store lists the Event and merges it on a worker thread.
+        assert_healthz_fast(client, slow_merge.started)
+        poll(lambda: env.core.events_store.last_write_at is not None)
+        slow_list = Slow(env.store.list_events)
+        monkeypatch.setattr(env.store, "list_events", slow_list)
+        answers: list[Any] = []
+        listing = in_background(lambda: answers.append(client.get("/api/v1/events", headers=AUTH)))
+        assert_healthz_fast(client, slow_list.started)
+        listing.join(timeout=10)
+    assert answers[0].status_code == 200
+    assert [i["reason"] for i in answers[0].json()["items"]] == ["BackOff"]
 
 
 def test_the_incident_detail_runs_off_the_loop(

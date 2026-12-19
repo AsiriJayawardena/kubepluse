@@ -270,8 +270,9 @@ intelligence:
     autoDetect: true
     modes: [step, cohort, baseline]
     windowSeconds: 60
-    # Names: rules, holt-winters; isolation-forest, toto and chronos are not built yet (accepted,
-    # logged once, never run). Core refuses other names and unknown params (docs/specs/config.md,
+    # Names: rules, holt-winters, isolation-forest; toto and chronos are optional (they need the
+    # foundation extra, which the default image lacks, and weights under modelPath; without them they
+    # are logged once and skipped). Core refuses other names and unknown params (docs/specs/config.md,
     # Runtime detectors).
     detectors:
       - name: rules

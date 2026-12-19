@@ -22,7 +22,7 @@ class Detector(Protocol):
 - Detectors are stateless between `fit` calls except for their model, so `score` is pure: the same window gives the same detections. Persist models under `/data/models/<detector>/<cluster>/`.
 - Detectors with a model also expose `refit_seconds`, `history_seconds`, `fit_features` and `fit_steps()` (`types.Scheduled`), and their `fit` takes `step` (the fit step) and `stop` (a stop flag checked between series; it raises `types.Interrupted` and keeps the previous models). The engine uses them for the refit schedule and the fit plan.
 
-**Built so far.** Phase 2 slice 3a: baseline mode, always on, with `rules` and `holt-winters`. Slice 3b (track R1, library only): rollout context, step and cohort modes, masking during rollouts, attribution and recommendations with hysteresis. Slice 3b track R2 wires them into core (`service/rollouts.py`, `service/detections.py`): the node history, the RolloutMonitor controller, the store and `/api/v1/rollouts` (core-service skill, "RolloutMonitor as built").
+**Built so far.** Phase 2 slice 3a: baseline mode, always on, with `rules` and `holt-winters`. Slice 3b (track R1, library only): rollout context, step and cohort modes, masking during rollouts, attribution and recommendations with hysteresis. Slice 3b track R2 wires them into core (`service/rollouts.py`, `service/detections.py`): the node history, the RolloutMonitor controller, the store and `/api/v1/rollouts` (core-service skill, "RolloutMonitor as built"). Slice 3c (2026-12-18): `isolation-forest` (baseline and cohort, default on), the optional forecasters `chronos` and `toto`, pinned model fetching, and offline replay of stored frames.
 
 | Module | Holds |
 |---|---|
@@ -31,10 +31,14 @@ class Detector(Protocol):
 | `runtime/features.yaml`, `features.py` | Catalogue v1 (with `rollout` and `worse` per feature), `build_query`, `nodes_matcher`, `FeatureExtractor` and the `heartbeat_provider` and `drain_state_provider` adapters |
 | `runtime/rollout.py` | `NodeState`, `NodeListSnapshot`, `RolloutSpec`, `StepEvent`, `RolloutParams`, `build_rollout_context` (pure), version helpers (`version_precedence`: semver order), `rollout_spans` |
 | `runtime/masking.py` | `apply_drain_mask`, `apply_rollout_mask`, their row masks `drain_drop` and `rollout_drop`, `drain_grace_seconds` |
-| `runtime/risk.py` | `rule_risk`, `sigma_risk`, `build_detection` (top 3 signals, weights, explanation, id) |
-| `runtime/cost.py` | `CostMeter`: thread CPU time, wall latency, process peak RSS |
-| `runtime/registry.py` | `build_detectors`, `register`, `DetectorConfigError` |
-| `runtime/detectors/rules.py`, `holt_winters.py` | The two configured detectors (baseline mode) |
+| `runtime/risk.py` | `rule_risk`, `sigma_risk`, `piecewise_risk`, `build_detection` (top 3 signals, weights, explanation, id), `entity_detection` (entity-level risk with given weights: multivariate detectors) |
+| `runtime/cost.py` | `CostMeter`: thread (or, for torch with several threads, process) CPU time, wall latency, process peak RSS |
+| `runtime/registry.py` | `build_detectors`, `register`, `DetectorConfigError`; optional detectors that cannot run are logged once and skipped |
+| `runtime/detectors/params.py` | `ParamError` and the typed param checks every configured detector uses |
+| `runtime/detectors/rules.py`, `holt_winters.py`, `isolation_forest.py` | Configured detectors that always run when enabled (`isolation-forest` also has a cohort mode) |
+| `runtime/detectors/forecaster.py` | `ForecasterDetector` (`chronos`, `toto`), the `Forecaster` protocol, `ChronosBackend`, `TotoBackend`, `availability` |
+| `runtime/models.py` | `PINS` (pinned Hugging Face revisions with sizes and sha256), `fetch`, `read_pin`, `missing_files` |
+| `runtime/replay.py` | `read_frame`, `write_frame`, `replay` (the leader loop over a stored frame, with cost per window), `context_at` |
 | `runtime/detectors/mean_shift.py`, `did.py` | The modes' reference methods: `mean-shift` (step), `did` (cohort). Not configured under `detectors`; an enabled mode always runs its method |
 | `runtime/recommend.py` | `attribute` (the S8 rule), `rollout_risk`, `advance` (pure hysteresis), `HysteresisState`, `Recommender` |
 | `runtime/engine.py` | `evaluate()` (pure) and `RuntimeEngine` (schedule, `fit_plan`, clean-history fits, `restore_flags`, mode methods, `recommend`, `build_context`) |
@@ -79,7 +83,7 @@ Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the Ro
 - `features.py` runs one range query per (feature, entity kind) (step = `windowSeconds`, or the fit step for refits; at most 10,000 points per series per query), drops NaN, never imputes, and returns a FeatureFrame. A failing query leaves its feature out (`extractor.errors`, reported in `/readyz` `checks.detectors.feature_errors`); if the store is unreachable for every query, it raises. Events-store counts are not joined yet.
 - **Bounded answers** (data-formats §5, "Node batches"): a node query covers every node while its estimated answer (48 bytes per point) fits 4 MiB; otherwise the cache's nodes are queried in sorted batches of at most 64 with `node=~"…"` (regex-escaped), and long ranges are split further. Any failing batch leaves the whole feature out. Each series becomes a `frame.Block` (two numpy arrays) at once.
 - **Fit history** (`RuntimeEngine.fit_plan`): only `fit_features` (baseline) plus the mask inputs, at the finest step from `fit_steps()` (multiples of the window that divide the season, at most 15 min) that keeps the history within 1,000,000 points. 60 s up to 28 nodes at the defaults, 480 s at 200. Measured at 200 nodes and 72 h (2026-12-17, synthetic store in another process): peak RSS growth 1,481 MiB before (with the 16 MiB cap lifted; with it, every node query failed `too_large`), 127 MiB after; `test_runtime_refit_scale.py` holds it under 250 MiB.
-- Offline mode exports Parquet per run (`results/e2/.../features.parquet`), so E2 replays without a cluster. Not built yet.
+- Offline: `kubepulse replay` scores a stored frame (JSON Lines, CSV, or Parquet with pyarrow) window by window like the leader loop. Exporting each E2 run's frame as Parquet (`results/e2/.../features.parquet`) is not built yet.
 
 ## Rollout context
 
@@ -152,11 +156,40 @@ Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the Ro
 
 - **Flags survive restarts.** When a leader term starts, `service/detections.py` reads the stored detections of the last history at or above `investigate` (`Store.flag_sources`) and passes them to `RuntimeEngine.restore_flags` before the term's first fit. A due refit waits until that read succeeds. No migration: the detections table is the record.
 - **Stop flag.** Each leader term has its own `threading.Event`, set when the term ends or core shuts down. The extraction checks it between queries, and the engine and `holt-winters` between detectors and series. `Interrupted` ends the window; the previous models stay, and the refit is still due.
-| `isolation-forest` | PyOD `IForest` (seeded) | Baseline and cohort, on multivariate feature vectors |
-| `toto` | Datadog Toto (Apache-2.0; weights `Datadog/Toto-Open-Base-1.0`; ~151M parameters) | Forecaster; anomaly score = standardized residual against the predictive interval. Offline first; CPU cost measured |
-| `chronos` | Chronos family (amazon-science; pick a small variant) | Same as `toto` |
+| `isolation-forest` | scikit-learn `IsolationForest` 1.10.0 (seeded; PyOD's `IForest` wraps it, ADR-0006 amendment) | Baseline and cohort, on multivariate per-node vectors. Default on |
+| `toto` | Datadog Toto (`toto-ts`, Apache-2.0; weights `Datadog/Toto-Open-Base-1.0`, 151M parameters, Apache-2.0) | Forecaster; anomaly score = standardized residual against the predictive interval. Optional, offline first. Not installable beside core (UNVERIFIED, never run) |
+| `chronos` | `chronos-forecasting` 3.0.0 (amazon-science, Apache-2.0) with Chronos-Bolt tiny or small weights (Apache-2.0) | Same as `toto`. Optional (the `foundation` extra), offline first |
 
-Install the foundation models as optional extras (`uv sync --extra tsfm`). The chart can mount model weights from a PVC or download them at start-up.
+Sources, licences, revisions and sizes: `docs/research/foundation-forecasters.md`. The foundation models are the `foundation` extra (`cd core && uv sync --extra foundation`: chronos-forecasting plus CPU-only torch); the default install and image do not include it. Weights are never downloaded at start-up: `kubepulse models fetch NAME --dest DIR` fetches a pinned revision with sizes and sha256 checked, and the chart mounts that directory as `modelPath` (not built in the chart yet).
+
+**`isolation-forest` as built** (params in config.md; `isolation_forest.py` docstring):
+- **Vectors:** per node and window, the `baseline: true` features, each standardised against the node's own clean history, `z = (x − median) / max(1.4826 × MAD, noise_floor / 2)`, then a dead zone `v = sign(z) × max(|z| − deadzone_sigmas, 0)` (2). Without the dead zone, noise in the features that did not move dilutes an anomaly in two of seven features into an ordinary score; with the full noise floor as the scale, quiet features never leave the dead zone and the forest has nothing to split on (both measured while building it).
+- **Forests:** pooled over nodes, one for the `full` vector (features that at least half the eligible nodes have) and one `steady` vector without the churn features, which scores a node while drain masking drops its churn. At least 2 features; the cluster entity is not scored. Training vectors are complete rows on the fit grid, at most 200,000 (seeded sample). Fit steps: every multiple of the window up to 15 minutes, so `holt-winters` decides the grid when both run.
+- **Score:** `s = −score_samples`; `t` = the training scores' (1 − contamination) quantile, `m` = their maximum; excess `e = (s − t) / (m − t)`. Baseline: sustained `min(e_t−1, e_t)`, risk through (0, 0), (1, 0.6), (1.5, 0.8), (2, 1.0). A forest whose vectors are all equal is `constant` and scores nothing.
+- **Cohort:** per node, the median excess over its last `cohortPostWindows` settled windows (a majority present); silent when the pending median is ≥ 1 (cluster-wide, S1); an upgraded node's risk is the anchors at `e_u − max(e_pending, 0)`, reported only when its strongest signal is a rollout feature moving in its worse direction (CPU and memory move with drains).
+- **Explanation:** per-feature deviation (not path attribution): features beyond the dead zone ranked by `|z|`, weight `|z| / Σ|z|`, delta = observed − node median.
+- **Known limits, measured:** the score saturates near the most isolated clean vector, so magnitude beyond the training range does not raise it. On synthetic busy nodes, two features moving 5 noise floors together scored 0.20 to 0.75 over five seeds (reported, rarely `investigate`); three features scored 0.79 to 1.0. A feature that never left its dead zone in clean history is invisible to the forest. Rules and `holt-winters` cover single-feature faults. E2's per-detector ECDF calibration replaces this mapping.
+- Metadata (forests with thresholds, per-node baselines, seed, fit runs, scikit-learn and numpy versions) to `<data-dir>/models/isolation-forest/<cluster>/metadata.json`; no pickles.
+
+**`chronos` and `toto` as built** (`forecaster.py`):
+- Zero-shot: `fit` records the seed only, and they are not `Scheduled`. Their `context_seconds` (`(context_windows + 2) × window`) extends the engine's lookback.
+- Per (entity, feature) of the `baseline` features, nodes and cluster: a series with values at both scored windows and `min_history_minutes` of observed context is scored. The context is the `context_windows` grid points before the two scored windows (never the scored ones), NaN for missing. One batched 2-step forecast gives q0.1, q0.5, q0.9; `scale = max((q0.9 − q0.1) / 2.563, noise_floor)`; `z = (observed − q0.5) / scale`; sustained and mapped as `holt-winters` (`sigma_risk`).
+- Backends behind the `Forecaster` protocol: `ChronosBackend` (`BaseChronosPipeline.from_pretrained(modelPath, device_map=device, dtype=float32)`, `predict_quantiles`; NaN handled by the pipeline's own mask) and `TotoBackend` (each entity's features as the variates of one `MaskedTimeseries`; leading NaN as padding, interior NaN carried forward for the context; quantiles from `num_samples` seeded samples). Tests use a fake.
+- Unavailable (libraries, weights, or a load failure): logged once with the reason class, never a path; the detector then scores nothing. `threads` torch threads (default 1); with more, process CPU time is charged.
+
+**Offline replay** (`replay.py`, `kubepulse replay --frame FILE [--config FILE] [--detector NAME] [--model-path DIR] [--context FILE] [--start TS] [--end TS] [--seed N] [--run-id ID] [--per-window] [--out FILE]`): walks the frame's window grid and at each end refits when due (fit plan, history slice at the fit step with the plan's features) and evaluates the lookback slice, exactly as `service/detections.py` does from the store. With a RolloutContext JSON, each window sees `context_at(ctx, now)` and a recommendation. The report (`kubepulse-replay/v1`) lists the detections, recommendations and `cost` per detector (CPU seconds and latency per window: mean, p95, max; peak RSS; refits). Frames: JSON Lines, CSV, or Parquet with pyarrow (data-formats §5, "Stored frames"). Parquet export from E2 runs is not built yet.
+
+**Cost as measured** (synthetic data only, `detector_cost.py` in the build session's scratchpad: 3 nodes × 9 features plus the cluster's pending pods; Intel i5-10300H, 8 logical CPUs, Windows 11, Python 3.12, torch 2.16.0+cpu, 2026-12-19):
+
+| Detector | Per window: CPU s mean (p95) | Latency ms mean (p95) | Peak RSS | Load or refit |
+|---|---|---|---|---|
+| `chronos` Chronos-Bolt tiny, 22 series × 512 context, 1 thread | 0.17 (0.20) | 171 (215) | 449 MiB (85 MiB before load) | load 13 s wall, 11.6 s CPU (mostly importing torch and transformers) |
+| `chronos` Chronos-Bolt small, same, 1 thread | 0.71 (0.92) | 739 (1,014) | 611 MiB | load 9.6 s wall, 9.3 s CPU |
+| `chronos` Chronos-Bolt small, same, 4 threads (process CPU) | 1.38 (1.56) | 419 (581) | 613 MiB | load 8.5 s |
+| `isolation-forest` 3 nodes, 72 h history at 60 s (12,960 vectors) | 0.010 (0.016) | 12 (14) | 177 MiB | refit 2.5 s CPU (first fit includes importing scikit-learn) |
+| `isolation-forest` 200 nodes, 72 h at a 420 s fit step (123,400 vectors) | 0.077 (0.094) | 79 (103) | +193 MiB over the synthetic frame | refit 5.1 s CPU |
+
+No detection fired in the 30 measured windows of each case. Toto: not measured (not installable beside core). The real-model test (`KUBEPULSE_TEST_CHRONOS_MODEL=DIR`, foundation extra) passes with Chronos-Bolt tiny and small: a drop at window 380 is found by 381 and nothing fires before it.
 
 ## Risk and recommendation
 
@@ -223,6 +256,11 @@ Baseline mode (built) also covers:
 - the PromQL text of every query
 - churn on a node that is not drained while another node drains (masked), and churn after the grace plus the rate window (detected)
 - semver ordering of versions: `rc.9` before `rc.10`, a pre-release before its release, build metadata never newer
+
+Slice 3c (`test_runtime_isolation_forest.py`, `test_runtime_forecaster.py`, `test_runtime_replay.py`):
+- `isolation-forest`: two features moving together reported within 2 windows, three reaching `investigate` within 2; a one-window spike scores nothing; seasonal noise (CPU, memory and pending pods on a cycle) stays below `investigate`; drain churn masked (and detected on every node without the mask); the steady vector still scores during a drain; too little history and a late node give no score; seeded determinism (and the seed reaches the forest); cost and metadata; a stale model; a constant forest; cohort: S4 shape named, the S1 shape not a cohort story, a CPU shift on an upgraded node not a rollout risk; params; fit steps; a coarse fit step
+- forecasters (fake backend): a step drop within 2 windows, a one-window spike, the interval-to-scale mapping and the noise floor, scored windows never in the context, NaN reaches the backend unimputed, too little history (no forecast call), seed and determinism, unavailable and failed loads (logged once, no path), a wrong forecast shape (an engine error), the engine's lookback, cost and metadata, params; opt-in real models (`KUBEPULSE_TEST_CHRONOS_MODEL`, `KUBEPULSE_TEST_TOTO_MODEL`)
+- replay: the live loop (`DetectionLoop._work` over the synthetic store, with rules, holt-winters and isolation-forest) and the replay of its exported JSON Lines frame give identical detections per window; frame files; the window grid; `context_at`; the `replay` command; `models fetch` against a mock transport (checked, refused, kept)
 
 Refits at scale (`test_runtime_refit_scale.py`; review 2026-12-17):
 - a 200-node, 72-hour refit against a synthetic metrics store over HTTP, in a fresh interpreter: no answer over the 4 MiB budget, every feature present, peak RSS growth under 250 MiB (before the change: 1,481 MiB with the cap lifted, every node query `too_large` with it)
