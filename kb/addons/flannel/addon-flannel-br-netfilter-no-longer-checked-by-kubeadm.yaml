@@ -1,0 +1,34 @@
+id: addon-flannel-br-netfilter-no-longer-checked-by-kubeadm
+title: kubeadm 1.30 stops checking bridge-nf-call-iptables, which Flannel with bridge delegation and kube-proxy in iptables or ipvs mode still needs
+component: flannel
+change_type: node_requirement
+applies:
+  version: "1.30"
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: manual
+  params: {}
+message: kubeadm {version} no longer checks that br_netfilter is loaded and net.bridge.bridge-nf-call-iptables is 1. Flannel with the default bridge CNI delegate and kube-proxy in iptables or ipvs mode needs both, so a node built or joined with kubeadm {version} can lack them without any preflight failure.
+remediation_hint: On every node that runs Flannel, load the br_netfilter module and set net.bridge.bridge-nf-call-iptables (and net.bridge.bridge-nf-call-ip6tables for IPv6) to 1 persistently, or switch kube-proxy to nftables mode or the ptp CNI delegate as the Flannel README suggests. Check the flannel pod log for the startup warning about the module or sysctl.
+sources:
+- url: https://raw.githubusercontent.com/flannel-io/flannel/master/README.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: the `br_netfilter` kernel module must be loaded and `net.bridge.bridge-nf-call-iptables` (and `net.bridge.bridge-nf-call-ip6tables` for IPv6) must be set to `1`.
+- url: https://raw.githubusercontent.com/flannel-io/flannel/master/README.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: Since Kubernetes 1.30, kubeadm no longer checks this.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.30.md
+  kind: changelog
+  retrieved: "2026-12-19"
+  quote: 'Kubeadm: the `bridge-nf-call-iptables=1` and `bridge-nf-call-ip6tables=1` preflight checks are removed since not all the network implementations require this setting'
+review:
+  status: draft
+notes: |-
+  manual: the at-risk state is a kernel module and two sysctls on each node. NodeFacts has `kernel_modules` (data-formats section 2), but `node_requirement` has no operator for "a list lacks an item" (at_risk_when over `kernel_modules[]` tests items that are present), the sysctls are not in NodeFacts, and the bridge delegate and kube-proxy mode are not read together by any check kind. No check kind fits, so the entry never fires and carries no fixtures (data-formats 3.1).
+  The Flannel README (master, retrieved 2026-12-19) applies the requirement when "pods are attached to a bridge (the default CNI delegate) and kube-proxy runs in `iptables` or `ipvs` mode"; it says Flannel logs a warning at startup if the module is missing or the sysctl is off, and calls br_netfilter deprecated in the Linux kernel. The README does not say which Flannel release added the statement: UNVERIFIED.
+  The changelog quote is the 1.30 kubeadm note; the same note appears twice in CHANGELOG-1.30.md (under "Other (Cleanup or Flake)", at lines 2242 and 2952, the second inside the section for a pre-release). Its sentence continues "network plugins are responsible for setting this correctly depending on whether or not they connect containers to Linux bridge". Trigger 1.30 follows the changelog. Clusters not built with kubeadm are unaffected by this particular change.
+  Flannel version support: the README says the manifest is for "Kubernetes v1.17+" and Documentation/kubernetes.md says "flanneld itself should work with any version of Kubernetes". Neither is a per-release matrix, so no component_version entry was written (see kb/inventory/addons.md).
+  Severity low: the failure needs a node without the module or sysctl, and Flannel warns at startup.

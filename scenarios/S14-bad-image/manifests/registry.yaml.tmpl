@@ -1,0 +1,46 @@
+# How the kind nodes reach the S14 registry container. setup.sh replaces @NODEPORT@ and
+# @REGISTRY_IP@ (the container's address on the docker network "kind") and applies it.
+#
+# The registry is a plain registry:2 container on the kind network, as in the kind docs. The docs
+# point containerd at it with a registry config_path patch at cluster creation; kubepulse-default
+# was created without one, so instead images are named localhost:@NODEPORT@/... : containerd uses
+# plain HTTP for localhost registries, and kube-proxy (iptables mode, route_localnet=1) forwards
+# localhost NodePorts. This selector-less Service and its EndpointSlice send that NodePort to the
+# container. Details and sources: README.md, "Registry".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s14-registry
+  labels:
+    kubepulse.example.io/scenario: S14
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: s14-registry
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000
+      nodePort: @NODEPORT@
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: registry-container
+  namespace: s14-registry
+  labels:
+    kubernetes.io/service-name: registry
+addressType: IPv4
+ports:
+  - name: http
+    port: 5000
+    protocol: TCP
+endpoints:
+  - addresses: ["@REGISTRY_IP@"]
+    conditions:
+      ready: true

@@ -5,6 +5,7 @@
  *
  * - `apply: 'serve'`: never part of `vite build`. vite.config.ts adds it only in mode `mock`.
  * - The demo data is loaded through the dev server (ssrLoadModule), so it is never bundled.
+ * - `/readyz` answers too (Settings reads core's readiness checks).
  * - `/api/v1/stream` answers an SSE stream that only sends keep-alive comments: the live
  *   indicator shows Live, and no events are made up.
  */
@@ -60,7 +61,7 @@ export function mockApi(): Plugin {
       server.config.logger.info('  KubePulse mock API: /api/ answers from src/mock/demoData.ts (auth mode none)');
       server.middlewares.use((req, res, next) => {
         const href = req.url ?? '';
-        if (!href.startsWith('/api/')) {
+        if (!href.startsWith('/api/') && !href.startsWith('/readyz')) {
           next();
           return;
         }

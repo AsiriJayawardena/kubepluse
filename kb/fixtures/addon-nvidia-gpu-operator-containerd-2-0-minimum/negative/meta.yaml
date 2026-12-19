@@ -1,0 +1,6 @@
+description: The same cluster with containerd 2.1.4 on the worker; it is inside the validated range, so no finding.
+current_version: "1.33"
+target_version: "1.34"
+server_version: "v1.33.5"
+node_versions:
+  gpu-1: "v1.33.5"

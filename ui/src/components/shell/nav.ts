@@ -63,7 +63,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     label: 'System',
     items: [
-      { label: 'Settings', to: '/settings', icon: Settings, built: false },
+      { label: 'Settings', to: '/settings', icon: Settings, built: true },
       { label: 'Audit log', to: '/audit', icon: DocumentTasks, built: true },
     ],
   },

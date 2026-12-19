@@ -16,6 +16,8 @@ const VIEWS: readonly [string, string, string][] = [
   ['/rollouts', 'Rollouts', 'Rollouts'],
   [`/rollouts/${ROLLOUT_ID}`, 'Rollout 1.23 to 1.24', 'Rollout 1.23 to 1.24'],
   [`/findings/${criticalFinding.id}`, kbEntry.title, `Finding ${criticalFinding.kb_id}`],
+  ['/settings', 'Settings', 'Settings'],
+  ['/workloads/shop/Deployment/web', 'web', 'Workload shop/web'],
   ['/incidents', 'Incidents', 'Incidents'],
   [`/incidents/${S14_INCIDENT_ID}`, 'Image pull failure on Deployment shop/web', 'Image pull failure on Deployment shop/web'],
 ];
@@ -23,8 +25,6 @@ const VIEWS: readonly [string, string, string][] = [
 // Views not built yet: [path, page heading, route parameter shown on the page].
 const PLACEHOLDERS: readonly [string, string, string | null][] = [
   ['/workloads', 'Workloads', null],
-  ['/workloads/kube-system/Deployment/coredns', 'Workload detail', 'kube-system/Deployment/coredns'],
-  ['/settings', 'Settings', null],
 ];
 
 describe('routes', () => {

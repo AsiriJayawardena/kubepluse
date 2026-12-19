@@ -278,6 +278,43 @@ class RunOutcome:
     updated: int = 0
 
 
+@dataclass(frozen=True)
+class ChangeHeads:
+    """One incremental read of change records (`Store.change_heads_since`)."""
+
+    items: list[dict[str, Any]]  # the linking fields of §8 records, in insert order
+    last: int  # the sequence number to read after next time
+    top: int  # the highest sequence number stored when read
+
+
+# The §8 fields linking reads (data-formats §9, "Link"), with the insert sequence number first.
+_CHANGE_HEAD: Final = (
+    Change.seq,
+    Change.id,
+    Change.ts,
+    Change.object_key,
+    Change.op,
+    Change.category,
+    Change.fields,
+    Change.summary,
+    Change.manager,
+)
+
+
+def _change_head(row: Sequence[Any]) -> dict[str, Any]:
+    _, change_id, ts, object_key, op, category, fields, summary, manager = row
+    return {
+        "id": change_id,
+        "ts": ts,
+        "object": object_key,
+        "op": op,
+        "category": category,
+        "fields": list(fields or ()),
+        "summary": list(summary or ()),
+        "manager": manager,
+    }
+
+
 # ---------------------------------------------------------------- row <-> document
 
 
@@ -605,6 +642,7 @@ ROLLOUT_COLUMNS: Final = (
     "recommendation",
     "hysteresis",
     "status",
+    "settled_at",
     "created_at",
     "updated_at",
 )
@@ -1221,6 +1259,43 @@ class Store:
                 encode_cursor([rows[limit - 1].ts, rows[limit - 1].seq]) if len(rows) > limit else None
             )
             return Page(items, next_cursor)
+
+    # The incident controller's change reads (data-formats §9, "Change records for linking"): only the
+    # columns linking reads, never the diff, so a term's cache stays small and cheap to fill.
+
+    def max_change_seq(self) -> int:
+        """The highest insert sequence number stored (0 when there is none)."""
+        with self._read("change_max_seq") as session:
+            return int(session.scalar(select(func.max(Change.seq))) or 0)
+
+    def change_heads_since(self, seq: int, *, limit: int) -> ChangeHeads:
+        """Linking fields of the records inserted after `seq` (insert order, at most `limit`), the
+        sequence number to read after next time, and the highest one stored."""
+        with self._read("change_heads_since") as session:
+            rows = session.execute(
+                select(*_CHANGE_HEAD).where(Change.seq > seq).order_by(Change.seq).limit(limit)
+            ).all()
+            top = int(session.scalar(select(func.max(Change.seq))) or 0)
+        items = [_change_head(r) for r in rows]
+        return ChangeHeads(items, int(rows[-1][0]) if rows else seq, top)
+
+    def change_heads_between(
+        self, from_ts: str, to_ts: str | None, *, limit: int, after: tuple[str, int] | None = None
+    ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]:
+        """Linking fields of the records with `from_ts <= ts <= to_ts` (no upper bound for None),
+        oldest first by (ts, seq), after the keyset `after`; and the keyset of the next page."""
+        with self._read("change_heads_between") as session:
+            query = select(*_CHANGE_HEAD).where(Change.ts >= from_ts)
+            if to_ts is not None:
+                query = query.where(Change.ts <= to_ts)
+            if after is not None:
+                query = query.where(
+                    or_(Change.ts > after[0], and_(Change.ts == after[0], Change.seq > after[1]))
+                )
+            rows = session.execute(query.order_by(Change.ts, Change.seq).limit(limit)).all()
+        items = [_change_head(r) for r in rows]
+        last = rows[-1] if len(rows) == limit else None
+        return items, (str(last[2]), int(last[0])) if last is not None else None
 
     def prune_changes(self, retention_days: int, *, now: datetime | None = None) -> int:
         cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")

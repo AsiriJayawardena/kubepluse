@@ -8,7 +8,7 @@
  */
 import { authHeaders, handleUnauthorized, signIn, signOut } from './auth';
 import type { paths } from './schema';
-import type { Problem } from './types';
+import type { Problem, Readiness } from './types';
 
 type HttpMethod = 'get' | 'post';
 
@@ -205,4 +205,30 @@ export function apiPost<P extends PathsWith<'post'>>(
 ): Promise<SuccessBody<Operation<P, 'post'>>> {
   const opts = (options ?? {}) as { params?: Record<string, unknown>; query?: Record<string, unknown>; signal?: AbortSignal };
   return request('POST', buildUrl(path, opts.params, opts.query), body, opts.signal);
+}
+
+/**
+ * GET `/readyz`. Core answers 503 with the same body when it is not ready, and that body is what
+ * the Settings page shows, so a 503 carrying checks is a result, not an error. Anything else (a
+ * proxy's page, no answer) is an ApiError. Readiness is open to the kubelet, so no token is sent.
+ */
+export async function apiGetReadiness(signal?: AbortSignal): Promise<Readiness> {
+  let response: Response;
+  try {
+    response = await fetch('/readyz', { headers: { Accept: 'application/json' }, signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ApiError(0, null, 'KubePulse core could not be reached');
+  }
+  if (response.ok || response.status === 503) {
+    try {
+      const parsed = (await response.json()) as Partial<Readiness> | null;
+      if (parsed && typeof parsed === 'object' && typeof parsed.checks === 'object' && parsed.checks !== null) {
+        return { ready: parsed.ready === true, checks: parsed.checks };
+      }
+    } catch {
+      // Not JSON: fall through to the error below.
+    }
+  }
+  throw new ApiError(response.status, null, `${response.status} ${response.statusText}`.trim() || 'Unexpected readiness answer');
 }

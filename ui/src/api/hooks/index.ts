@@ -180,3 +180,37 @@ export function useChange(id: string, enabled = true) {
     staleTime: Infinity,
   });
 }
+
+export interface ObjectChangesParams {
+  /** `""` selects cluster-scoped objects. */
+  namespace: string;
+  kind: string;
+  name: string;
+  /** Window size, ending now. */
+  windowHours: number;
+  actor: ActorFilter;
+}
+
+/**
+ * Change records for one object (`GET /api/v1/changes?namespace=&kind=&name=`), newest first. The
+ * workload and node pages use it for "Recent changes"; `change.recorded` invalidates `changes`.
+ */
+export function useObjectChanges(params: ObjectChangesParams) {
+  return useQuery({
+    queryKey: queryKeys.changes.list(params),
+    queryFn: ({ signal }) =>
+      apiGet('/api/v1/changes', {
+        query: {
+          namespace: params.namespace,
+          kind: params.kind,
+          name: params.name,
+          actor: params.actor,
+          from: toRfc3339(new Date(Date.now() - params.windowHours * 3_600_000)),
+          limit: 50,
+        },
+        signal,
+      }),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+}

@@ -1,0 +1,86 @@
+id: addon-longhorn-kubernetes-version-compatibility
+title: Longhorn version is outside the Kubernetes range stated in its installation requirements for the target minor
+component: longhorn
+change_type: addon_compatibility
+applies:
+  version: "1.24"
+  trigger: target_at_least_version
+severity: medium
+check:
+  kind: component_version
+  params:
+    component: longhorn
+    detect:
+      kind: DaemonSet
+      namespace: longhorn-system
+      name: longhorn-manager
+      container: longhorn-manager
+      image_regex: 'longhornio/longhorn-manager:v?(?P<version>\d+\.\d+\.\d+)'
+    supported:
+    - {k8s: "1.24", versions: ">=1.3.0, <1.8.0"}
+    - {k8s: "1.25", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.26", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.27", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.28", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.29", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.30", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.31", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.32", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.33", versions: ">=1.4.0, <1.11.3 || >=1.12.0, <1.13.0"}
+    - {k8s: "1.34", versions: ">=1.4.0"}
+    - {k8s: "1.35", versions: ">=1.4.0"}
+    - {k8s: "1.36", versions: ">=1.4.0"}
+    - {k8s: "1.37", versions: ">=1.4.0"}
+message: '{object} runs Longhorn {value}. Longhorn versions whose installation requirements allow Kubernetes {version}: {detail}.'
+remediation_hint: Before upgrading to the target Kubernetes minor, move Longhorn (one minor at a time, following the Longhorn upgrade guide) to a release whose installation requirements list that minor, and wait for all volumes to be healthy between steps. A Longhorn release that needs a newer Kubernetes than the cluster runs (for example 1.13 needs 1.34 or later) must not be installed first.
+sources:
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/archives/1.3.3/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: 'Kubernetes >= v1.18 and <= v1.24'
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/archives/1.4.4/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: 'Kubernetes >= v1.21'
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/archives/1.7.4/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: 'Kubernetes >= v1.21'
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/archives/1.8.3/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: 'Kubernetes >= v1.25'
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/archives/1.10.6/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: 'Kubernetes >= v1.25'
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/1.11.0/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: 'Kubernetes >= v1.25'
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/1.11.3/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: 'Kubernetes >= v1.34'
+- url: https://raw.githubusercontent.com/longhorn/website/master/content/docs/1.12.0/deploy/install/_index.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: Longhorn requires Kubernetes >= v1.25.
+- url: https://longhorn.io/docs/1.13.1/deploy/install/
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Longhorn requires Kubernetes >= v1.34.
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-longhorn-kubernetes-version-compatibility/positive
+  negative: fixtures/addon-longhorn-kubernetes-version-compatibility/negative
+notes: |-
+  How the rows were derived: the "Installation Requirements" list on each Longhorn minor's install page (docs source in `longhorn/website`, retrieved 2026-12-19; the live pages longhorn.io/docs/1.11.0 to 1.13.1 matched the source for the minors checked). Lowest and highest patch pages read per minor: 1.3.3 ">= v1.18 and <= v1.24"; 1.4.4, 1.5.6, 1.6.5 and 1.7.4 ">= v1.21"; 1.8.3, 1.9.3 and 1.10.6 ">= v1.25"; 1.11.0 ">= v1.25" but 1.11.3 and 1.11.4 ">= v1.34"; 1.12.0 and 1.12.3 ">= v1.25"; 1.13.0 and 1.13.2 ">= v1.34". Only a lower bound is stated for 1.4 and later, so each row's range is every Longhorn minor whose lower bound is at or below the row's Kubernetes minor, and 1.3 is also excluded from 1.25 on because its page states an upper bound of 1.24.
+  OPEN (anomaly): the 1.11 line's install page changes from ">= v1.25" (1.11.0 to 1.11.2, retrieved from the live site for 1.11.0-1.11.2) to ">= v1.34" at 1.11.3, then 1.12.x goes back to ">= v1.25". A requirement rising in a patch release and falling in the next minor looks like a docs edit, not a change in what runs. The entry follows the pages as written (<1.11.3 || >=1.12.0), so Longhorn 1.11.3 and later 1.11 patches on Kubernetes 1.25 to 1.33 are reported. The author should confirm against the 1.11.3 release notes (not opened).
+  OPEN: patch releases other than the ones named were not read; the install pages of 1.8.0 to 1.8.2, 1.9.0 to 1.9.2 and similar were assumed to match the last patch read for that minor. Longhorn 1.0 to 1.2 were not read, so they count as outside (versions >=1.3.0 or >=1.4.0). The 1.4 to 1.7 pages state no upper bound, so a Longhorn 1.4 to 1.7 on Kubernetes 1.34 or later is reported as supported, which is the page's wording and not a test result.
+  OPEN (conflict inside Longhorn's own docs): the Best Practices page (https://longhorn.io/docs/1.13.0/best-practices/, retrieved 2026-12-19) says "Please ensure your Kubernetes cluster is at least v1.21 before upgrading to Longhorn v1.13.0 because this is the minimum version Longhorn v1.13.0 supports." The install page for the same release says v1.34. The entry follows the install page (the Installation Requirements list, the page the other minors were read from); if the Best Practices page is right, the 1.13 rows are far too strict. The author decides.
+  Page wording: "A container runtime compatible with Kubernetes" and the Kubernetes lower bound are the only version statements in the requirements; the pages do not call the bound "tested" or "supported".
+  detect: DaemonSet longhorn-manager in namespace longhorn-system, container longhorn-manager, image longhornio/longhorn-manager:vX.Y.Z (docker.io/ prefix on v1.12.2), read from deploy/longhorn.yaml at tags v1.3.3 and v1.12.2 (retrieved 2026-12-19). Helm installs use the same image names; the chart was not opened. image_regex does not match longhorn-engine, longhorn-instance-manager or longhorn-ui.
+  Severity medium: the pages give a bound but do not say what fails outside it. Longhorn manages volumes, so the author may want it higher.
+  Storage PDB drain blockers are not here; see `readiness-pdb-blocks-drain`, whose sources already cite Longhorn (Node Drain Policy and the instance-manager PDB).

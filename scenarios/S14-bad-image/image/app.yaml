@@ -1,0 +1,3 @@
+# s14-web v1 configuration. v3 is built without this file and exits at start.
+listen: ":8080"
+root: /www

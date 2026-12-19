@@ -10,7 +10,7 @@ import (
 // This file ports the flag and config redaction of core/kubepulse/snapshot/nodefacts.py
 // (redact_flag, redact_flags, redact_config, normalize_flags and their helpers). The two must
 // agree on every input; testdata/redaction-cases.json is checked by both languages
-// (redact_test.go here and core/tests/test_agent_nodefacts_parity.py).
+// (redact_test.go here and core/tests/testbed/test_agent_nodefacts_parity.py).
 //
 // Python regular expressions are translated to RE2 as follows: Python's `$` (without MULTILINE)
 // also matches before a final newline, so it becomes `\n?$` here, where `$` matches only at the

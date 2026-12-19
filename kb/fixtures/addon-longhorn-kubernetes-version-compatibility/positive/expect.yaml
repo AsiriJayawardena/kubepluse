@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-longhorn-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    namespace: longhorn-system
+    name: longhorn-manager
+  min_severity: medium

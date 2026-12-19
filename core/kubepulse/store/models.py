@@ -321,7 +321,9 @@ class Rollout(Base):
     without one). `cohorts` holds the node names (`{upgraded: [...], pending: [...]}`), `current_step`
     the latest step to start, `recommendation` the latest §5 Recommendation, `hysteresis` the
     recommender's state (restored by a new leader) and `status` the CR status core last computed
-    (the repair pattern re-patches it).
+    (the repair pattern re-patches it). `settled_at` (revision 0009) is when core first saw every
+    node on an aborted rollout's `to_version`; until then a detected start with the same versions
+    continues it (data-formats §5).
     """
 
     __tablename__ = "rollouts"
@@ -344,6 +346,7 @@ class Rollout(Base):
     recommendation: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     hysteresis: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     status: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    settled_at: Mapped[str | None] = mapped_column(TS)
     created_at: Mapped[str] = mapped_column(TS)
     updated_at: Mapped[str] = mapped_column(TS)
 

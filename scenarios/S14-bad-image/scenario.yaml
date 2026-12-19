@@ -1,0 +1,129 @@
+# S14: bad image, an everyday incident. Spec: docs/specs/scenarios.md (S14). Ground truth is written
+# before the scripts and is never changed to make the incident engine pass (report misses instead).
+# This scenario checks the change journal and incidents (ADR-0009; data-formats sections 8-10),
+# outside RQ1-RQ4. Its ground truth is checked by scenarios/lib/kpcore.py into the run's
+# ground-truth.json, which result.json embeds as `ground_truth`.
+id: S14
+slug: S14-bad-image
+name: "Bad image: a missing tag (A) and an image that crashes at start (B)"
+summary: >-
+  A healthy 3-replica Deployment is updated with `kubectl set image` to a bad image: a tag the
+  registry does not have (A) or an image that exits 1 at start (B). The rolling update keeps the old
+  replicas, so the Service stays up, but no updated replica ever becomes ready. KubePulse should open
+  one incident on the Deployment, of type image_pull (A) or crash_loop (B), linked to the image change
+  record, with a rollback to the previous image proposed and nothing applied.
+category: everyday_incident
+detection_modes:
+  pre_change: false
+  runtime: []                         # no detector mode: the incident rules (data-formats section 9)
+  incidents: [image_pull, crash_loop]
+
+testbed:
+  tier: 1
+  profile: default                    # testbed/profiles/default.env; KubePulse must be installed (setup.sh)
+  kind_version: v0.25.0
+  node_image: kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e
+  nodes: {control_plane: 1, workers: 2}
+  cni: {name: kindnet}
+  kubepulse: installed from the working tree with token auth and the stand-in provider (testbed/llm-stub)
+  registry_image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+  app_base_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+versions:
+  current: "1.31"
+  target: "1.32"                      # unused: no pre-change part
+
+precondition:
+  - KubePulse core ready with the incident loop enabled and running (/readyz checks.incidents)
+  - a registry:2 container kubepulse-s14-registry on the docker network kind, published on 127.0.0.1:30501
+  - s14-web:v1 (healthy) and s14-web:v3 (prints "FATAL: config file /etc/s14/app.yaml not found", exits 1) pushed; v2 never pushed
+  - the nodes reach the registry at localhost:30501 (a selector-less NodePort Service and EndpointSlice in s14-registry; README "Registry")
+  - namespace s14, Deployment s14-web (3 replicas, image localhost:30501/s14-web:v1, readiness probe, default rolling update) and Service s14-web
+  - verify.sh healthy (an up-to-date replica is ready)
+
+fault:
+  method: none                        # a direct fault: the everyday mistake itself, not a substitute for an upgrade step
+  variants:
+    A: kubectl -n s14 set image deploy/s14-web web=localhost:30501/s14-web:v2
+    B: kubectl -n s14 set image deploy/s14-web web=localhost:30501/s14-web:v3
+  action: kubectl -n s14 set image deploy/s14-web web=localhost:30501/s14-web:<v2 for A | v3 for B>   # S14_VARIANT
+  script: inject.sh
+  equivalence:
+    claim: >-
+      n/a. The fault is the bad image change itself, made with the same kubectl command people use.
+      What makes the registry answer "not found" for v2 is that the tag was never pushed, as with a
+      typo or a tag that CI never published.
+    sources:
+      - url: https://kubernetes.io/docs/concepts/containers/images/
+        quote: "The status ImagePullBackOff means that a container could not start because Kubernetes could not pull a container image"
+        retrieved: 2026-12-19
+      - url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+        quote: "CrashLoopBackOff can be caused by issues like the following: Application errors that cause the container to exit."
+        retrieved: 2026-12-19
+    not_reproduced:
+      - registries that answer a missing tag differently (authentication errors on Docker Hub for an unknown repository, manifest unknown on some registries)
+      - images pulled over the network from a remote registry (here every pull is local, so pulls are fast)
+  real_upgrade_validation:
+    status: not-needed
+    tier: 1
+
+ground_truth:
+  pre_change:
+    expected_findings: []
+  runtime:
+    impact:
+      metric: updated_ready_replicas    # verify.sh: ready replicas of the Deployment's current ReplicaSet
+      healthy_min: 1
+      impacted_at_s: 120                 # no updated replica ready 120 s after the change
+      within_s: 240                      # IMPACT_TIMEOUT_S
+      expected: true
+    expected_detections: []
+  incidents:                             # checked by scenarios/lib/kpcore.py check --scenario S14
+    window_s: 240                        # open within 4 min of inject
+    expected:
+      - variant: A
+        entity: apps/Deployment/s14/s14-web
+        type: image_pull
+        cause_rule: image_pull.not_found # the registry answers "not found" (checked on the pod status in fault_state)
+        linked_change: {field: "spec.template.spec.containers[web].image", manager_prefix: kubectl, actor: user, is_cause_change: true}
+        rollback: {possible: true, restores: "localhost:30501/s14-web:v1"}
+        event_triggers: "at least one trigger of kind event (Failed or BackOff on an s14 pod), readable through GET /events/{id}"
+      - variant: B
+        entity: apps/Deployment/s14/s14-web
+        type: crash_loop
+        cause_rule: crash_loop
+        linked_change: {field: "spec.template.spec.containers[web].image", manager_prefix: kubectl, actor: user, is_cause_change: true}
+        rollback: {possible: true, restores: "localhost:30501/s14-web:v1"}
+        error_log_template: "FATAL: config file /etc/s14/app.yaml not found"
+    no_rollout_recommendation: true      # kubepulse_core_rollouts_active stays 0; with the token, GET /rollouts?phase=Watching is empty
+    analysis:                            # fault A, with the token and S14_ANALYSIS=1
+      provider: the stand-in (testbed/llm-stub), not a model
+      expect: completed with outcome ok; cites the change's C item; its rollback action has patch_source computed and validation.valid true
+      apply_in_sandbox: recover.sh applies the computed rollback (S14_APPLY_ROLLBACK=1) and verify.sh must be healthy again within 180 s
+    checks_without_token: >-
+      Without KUBEPULSE_DASHBOARD_TOKEN only core's metrics and /readyz are read: the incident check
+      becomes "kubepulse_core_incidents_open{type} rose within the window" (the metrics do not name
+      the entity), and every API-level item (type on the entity, cause rule, linked change, rollback,
+      Event triggers, log template, analysis) is recorded as skipped.
+
+control:
+  action: >-
+    kubectl -n s14 set image deploy/s14-web web=localhost:30501/s14-web:v1 plus a pod-template
+    annotation change (kubectl patch), so a rollout happens with the healthy image
+  script: control.sh
+  expected:
+    impact: false
+    incidents: none                    # no incident of any type opens within the window
+  expected_findings: []
+
+references:
+  - docs/specs/scenarios.md (S14)
+  - docs/specs/data-formats.md sections 8 (change record), 9 (incidents), 10 (stored Events)
+  - docs/specs/api.md "Incidents", "Incident analyses", "Events"
+  - https://kind.sigs.k8s.io/docs/user/local-registry/
+  - https://kubernetes.io/docs/concepts/containers/images/
+
+notes:
+  - Registry. The kind local-registry recipe needs a containerd config_path patch at cluster creation for node images before kind v0.27.0 (the kind docs - "NOTE - the containerd config patch is not necessary with images from kind v0.27.0+"); kubepulse-default runs a kind v0.25.0 image created without it. Images are therefore named localhost:30501/..., which containerd pulls over plain HTTP, and kube-proxy forwards that localhost NodePort to the registry container. README.md, "Registry", has the sources.
+  - The runs in README.md reuse kubepulse-default (--reuse-cluster), so they are not reportable. The 3 + 3 runs on fresh clusters are not done.
+  - Log templates are not read by core yet (api.md Incidents, "Inputs not wired yet"), and agent.logTemplates.enabled is false in the kind install, so the B item "attaches the new error log template" is expected to be a miss.

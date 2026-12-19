@@ -19,6 +19,7 @@ from kubepulse.runtime.features import (
     node_matcher,
     parse_catalogue,
     rate_window_seconds,
+    span_seconds,
 )
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.promql import PromqlClient, PromqlError
@@ -98,11 +99,13 @@ def test_promql_text_for_every_query() -> None:
         ),
         ("pending_pods", "cluster"): 'sum(kube_pod_status_phase{phase="Pending"})',
         ("probe_cross_node_success", "node"): (
-            'avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_pod",node!=""})'
+            'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="cross_node_pod",node!=""}[60s]))'
         ),
-        ("probe_dns_success", "node"): 'avg by (node) (kubepulse_probe_success_ratio{probe="dns",node!=""})',
+        ("probe_dns_success", "node"): (
+            'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node!=""}[60s]))'
+        ),
         ("probe_large_payload_success", "node"): (
-            'avg by (node) (kubepulse_probe_success_ratio{probe="large_payload",node!=""})'
+            'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="large_payload",node!=""}[60s]))'
         ),
         ("cpu_saturation", "node"): (
             'max by (node) (k8s_node_cpu_usage{node!=""}) '
@@ -121,13 +124,41 @@ def test_node_matcher_quotes_and_escapes() -> None:
     assert node_matcher('w"1\\x') == 'node="w\\"1\\\\x"'
     feature = load_catalogue().get("probe_dns_success")
     query = build_query(feature, "node", window_seconds=60, node="worker-1")
-    assert query == 'avg by (node) (kubepulse_probe_success_ratio{probe="dns",node="worker-1"})'
+    assert query == 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node="worker-1"}[60s]))'
 
 
 def test_rate_window_is_two_windows_but_at_least_two_minutes() -> None:
     assert rate_window_seconds(15) == 120
     assert rate_window_seconds(60) == 120
     assert rate_window_seconds(300) == 600
+
+
+def test_span_is_the_window_but_at_least_two_agent_scrapes() -> None:
+    assert span_seconds(1) == 30
+    assert span_seconds(15) == 30
+    assert span_seconds(30) == 30
+    assert span_seconds(60) == 60
+    assert span_seconds(300) == 300
+    feature = load_catalogue().get("probe_large_payload_success")
+    assert build_query(feature, "node", window_seconds=300).endswith("[300s]))")
+    assert build_query(feature, "node", window_seconds=15).endswith("[30s]))")
+
+
+def test_probe_features_average_their_window_and_keep_it_at_a_coarse_fit_step() -> None:
+    """data-formats §5, `probe_*_success`: the mean of the window's rounds, never the last round
+    alone, over the same span whatever the query step, so a coarse refit reads the scored feature."""
+    catalogue = load_catalogue()
+    probes = [f.name for f in catalogue.features if f.name.startswith("probe_")]
+    assert probes == ["probe_cross_node_success", "probe_dns_success", "probe_large_payload_success"]
+    for name in probes:
+        assert catalogue.get(name).queries["node"].startswith("avg by (node) (avg_over_time(")
+    with StubStore(lambda path, params: EMPTY) as store:
+        extractor = FeatureExtractor(client(store.url), window_seconds=60, clock=lambda: 0.0)
+        extractor.extract(T0, T0 + 3600, step=480, features=probes)
+    assert len(store.requests) == 3
+    for _, params in store.requests:
+        assert params["step"] == "480"
+        assert params["query"].endswith("[60s]))")
 
 
 @pytest.mark.parametrize(

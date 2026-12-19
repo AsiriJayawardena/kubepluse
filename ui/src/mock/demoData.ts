@@ -31,7 +31,7 @@ import type {
   Timeline,
   TimelineItem,
 } from '../api/types';
-import { defaultRoutes, ROLLOUT_SCORING, seriesFeaturesFixture } from '../test/fixtures';
+import { defaultRoutes, filterChanges, readyzFixture, ROLLOUT_SCORING, seriesFeaturesFixture } from '../test/fixtures';
 import { eventRoutes } from '../test/eventFixtures';
 import { buildIncidents, incidentRoutes, type IncidentSet } from '../test/incidentFixtures';
 import { problem, type Routes } from '../test/routes';
@@ -934,12 +934,27 @@ function points(feature: string, nodeIndex: number, query: URLSearchParams, now:
 
 const notFound = (what: string) => problem(404, 'not-found', `${what} not found`, 'Not Found');
 
+/** The healthy `/readyz` fixture with its timestamps moved so they are seconds old at `now`. */
+function demoReadiness(now: number) {
+  const delta = now - Date.parse('2026-12-15T13:00:00Z');
+  const shift = (value: unknown): unknown => {
+    if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) {
+      return new Date(Date.parse(value) + delta).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    }
+    if (Array.isArray(value)) return value.map(shift);
+    if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shift(v)]));
+    return value;
+  };
+  return shift(readyzFixture);
+}
+
 /** The demo routes, over the test fixtures' defaults (remediation jobs, audit, write refusals). */
 export function demoRoutes(): Routes {
   const demo = () => buildDemo(Date.now());
   return {
     ...defaultRoutes(),
     'GET /api/v1/overview': () => ({ body: demo().overview }),
+    'GET /readyz': () => ({ body: demoReadiness(Date.now()) }),
     'GET /api/v1/nodes': () => ({ body: { items: demo().nodes, next_cursor: null } }),
     'GET /api/v1/nodes/:name': ({ params }) => {
       const d = demo();
@@ -1021,7 +1036,7 @@ export function demoRoutes(): Routes {
     },
     ...incidentRoutes(() => demo().incidents),
     ...eventRoutes(() => demo().incidents.events),
-    'GET /api/v1/changes': () => ({ body: { items: demo().changes, next_cursor: null } }),
+    'GET /api/v1/changes': ({ query }) => ({ body: { items: query.get('name') === null ? demo().changes : filterChanges(demo().changes, query), next_cursor: null } }),
     'GET /api/v1/changes/:id': ({ params }) => {
       const found = demo().changes.find((c) => c.id === params.id);
       return found ? { body: found } : notFound('change');

@@ -1,0 +1,7 @@
+findings:
+- kb_id: addon-nvidia-gpu-operator-containerd-2-0-minimum
+  object:
+    apiVersion: v1
+    kind: Node
+    name: gpu-1
+  min_severity: low

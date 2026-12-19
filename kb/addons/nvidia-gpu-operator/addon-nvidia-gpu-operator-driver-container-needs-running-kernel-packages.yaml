@@ -1,0 +1,29 @@
+id: addon-nvidia-gpu-operator-driver-container-needs-running-kernel-packages
+title: GPU Operator driver container can fail to install on GPU nodes that run a kernel which is not the latest
+component: nvidia-gpu-operator
+change_type: node_requirement
+applies:
+  version: "1.24"
+  trigger: target_at_least_version
+severity: medium
+check:
+  kind: manual
+  params: {}
+message: GPU nodes are replaced or rebooted during a Kubernetes upgrade. If a GPU node then runs a kernel for which the distribution's package repository no longer carries kernel-headers and kernel-devel, the GPU Operator driver container cannot build or load the driver and GPU pods on that node stay without GPUs.
+remediation_hint: Before upgrading GPU nodes, make sure each node's running kernel has matching kernel-headers and kernel-devel packages in a repository the driver container can reach, or move the node to the latest kernel first. The GPU Operator documentation describes a workaround that mounts an archived repository list into the driver container through a ConfigMap. Where the cluster uses preinstalled host drivers, this does not apply.
+sources:
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/install-gpu-operator-outdated-kernels.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: On GPU nodes where the running kernel is not the latest, the driver container may fail to find the right version of these packages
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/install-gpu-operator-outdated-kernels.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: In general, upgrading your system to the latest kernel should fix this issue.
+review:
+  status: draft
+notes: |-
+  manual: the at-risk state is the match between a node's running kernel and the packages in a repository reachable from the driver container, which no snapshot object records (status.nodeInfo.kernelVersion gives the kernel, not the repository content), and the GPU Operator's own driver pods are not in the snapshot in a form any check reads. No check kind fits, so the entry never fires and carries no fixtures (data-formats 3.1).
+  The page ("Outdated Kernels in Cluster", latest docs, retrieved 2026-12-19) ties the failure to the driver container logging "Could not resolve Linux kernel version" and uses CentOS 7 as its worked example; it does not say which Kubernetes upgrade step triggers it. The link to a Kubernetes upgrade (node replacement or reboot onto a different kernel) is the curator's reading and is UNVERIFIED. Clusters that preinstall drivers on the host do not run the driver container; the platform-support page links a "preinstalled drivers and toolkit" section of the getting-started page, which was not read, so whether such clusters are unaffected is UNVERIFIED.
+  Kernel requirement: the 26.7 platform-support page says, for Ubuntu 22.04 LTS, "kernel versions 6.8 (non-precompiled driver containers only) 6.5 and 5.15 are LTS ESM kernels" and "The GPU Driver containers support these Linux kernels." No per-release kernel minimum was found on any platform-support page read, so no node_requirement on the kernel version was written.
+  Severity medium: GPU workloads on the affected node stop getting GPUs, other workloads are unaffected.

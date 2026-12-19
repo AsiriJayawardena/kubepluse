@@ -1,5 +1,5 @@
 {
-  "about": "Shared cases for NodeFacts flag and config redaction. agent/internal/facts/redact_test.go checks the Go port and core/tests/test_agent_nodefacts_parity.py checks core/kubepulse/snapshot/nodefacts.py against the same expectations; shlex cases check the kubelet env-file splitting against Python's shlex.split (null means it raises).",
+  "about": "Shared cases for NodeFacts flag and config redaction. agent/internal/facts/redact_test.go checks the Go port and core/tests/testbed/test_agent_nodefacts_parity.py checks core/kubepulse/snapshot/nodefacts.py against the same expectations; shlex cases check the kubelet env-file splitting against Python's shlex.split (null means it raises).",
   "kebab": [
     ["--tls-private-key-file", "tls-private-key-file"],
     ["tlsPrivateKeyFile", "tls-private-key-file"],

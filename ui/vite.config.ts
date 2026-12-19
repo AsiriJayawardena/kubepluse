@@ -17,8 +17,8 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       strictPort: true,
-      // Trailing slash: proxy /api/v1/... and /api/openapi.json, nothing else.
-      proxy: mock ? undefined : { '/api/': { target: CORE_URL } },
+      // Trailing slash: proxy /api/v1/... and /api/openapi.json, plus /readyz (Settings), nothing else.
+      proxy: mock ? undefined : { '/api/': { target: CORE_URL }, '/readyz': { target: CORE_URL } },
     },
     preview: {
       port: 4173,

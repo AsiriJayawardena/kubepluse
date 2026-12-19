@@ -142,8 +142,9 @@ class Inputs:
     - `events`: Events whose last occurrence is recent (at least the last `openAfterSeconds`).
     - `detections`: detections of the last two windows (any risk; the engine applies `investigate`).
     - `workloads`: availability by workload key, for severity (a lazy mapping is fine).
-    - `changes`: change records (`ChangeRecord` or §8 documents) from at least
-      `changeLookbackMinutes` before the oldest open incident's open time; the engine filters.
+    - `changes`: change records (`ChangeRecord`, §8 documents or `ChangeView`s) whose `ts` falls
+      within `changeLookbackMinutes` before an open time of an incident the engine holds
+      (`open_times`), or since `changeLookbackMinutes` before `now`; extra records are filtered out.
     - `latest_change(object_key)`: the newest change record of an object of any age, or None. Called
       only when an incident opens or re-opens.
     - `findings`: open findings (§4 documents or store rows with `id` and `object`).
@@ -359,6 +360,13 @@ class IncidentEngine:
 
     def get(self, incident_id: str) -> Incident | None:
         return next((i for i in self.incidents() if i.id == incident_id), None)
+
+    def open_times(self) -> list[datetime]:
+        """Every open and re-open time of the incidents the engine holds (open, and resolved within
+        the re-open window): linking reads changes within `lookback` before each (`Inputs.changes`)."""
+        held = [e.incident for e in self._entities.values() if e.incident is not None]
+        held += list(self._resolved.values())
+        return [t for live in held for t in live.open_times]
 
     def note_analysis(self, incident_id: str, analysis_id: str) -> Incident | None:
         """Record an analysis id on an incident the engine holds; returns the incident."""

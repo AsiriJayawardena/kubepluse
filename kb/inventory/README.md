@@ -416,3 +416,34 @@ Left without entries, with reasons in each row: the kubectl WebSocket opt-out va
 - [ ] The LimitedSwap entry (question 41).
 - [ ] The two manual entries (userns ID range, OIDC key size).
 - [ ] Inventory rows marked `partial` without `kb_id` (17 rows minus the 3 covered ones): reasons in `notes`.
+
+## Ecosystem sweep: Flannel, CSI drivers, Longhorn, Gatekeeper, NVIDIA GPU (2026-12-19)
+
+Phase 1 "Ecosystems" rows. Facts and decisions per project are in `kb/inventory/addons.md`. 34 source quotes in the entries below were machine-checked against the downloaded pages (whitespace normalised; HTML tables flattened to text); 0 mismatches.
+
+### Open questions for the author (ecosystem sweep)
+1. Longhorn 1.11.3 and later 1.11 patches: the install page changes from ">= v1.25" (1.11.0 to 1.11.2) to ">= v1.34" (1.11.3), then 1.12 returns to ">= v1.25". Is the 1.11.3 page a docs error? The entry follows the pages (`<1.11.3 || >=1.12.0`).
+2. Longhorn 1.13: the install page says Kubernetes >= v1.34, the Best Practices page for the same release says v1.21. Which governs? The entry follows the install page.
+3. Longhorn 1.4 to 1.7 state only a lower bound, so they are reported as supported on Kubernetes 1.34 and later. Longhorn 1.0 to 1.2 were not read and count as outside.
+4. NVIDIA GPU Operator: only the upstream "Kubernetes" column was used; some columns on 25.10 and 26.3 show 1.33-1.35. Should a narrower platform range win? Versions before 23.6 count as outside; releases after 26.7 count as outside until read.
+5. The GPU Operator containerd entries read a table of validated runtime versions, not a stated requirement, and fire on every node, not only GPU nodes (no GPU-node marker was verified). Keep, restrict with an `unless`, or drop?
+6. GCE PD CSI driver: the README version table is stale (newest row v1.13.x; the repository's `stable-master` overlay tags v1.26.0), so no matrix was written. Is a row-level entry from the stale table wanted?
+7. AWS EBS CSI driver and Gatekeeper publish no version table, only a support policy. Confirm no matrix entry is wanted.
+8. In-tree StorageClass provisioner names (`kubernetes.io/aws-ebs`, `kubernetes.io/gce-pd`) after the in-tree removal: no source read states what happens, and no check kind matches a StorageClass by field value. UNVERIFIED; no entry.
+9. Flannel `br_netfilter` entry is `manual`: no check kind tests "kernel module absent", and the sysctls are not in NodeFacts. Is a new operator for list membership wanted?
+10. Flannel README says kubeadm stopped checking in 1.30; the matching `CHANGELOG-1.30.md` bullet appears twice (v1.30.0 and v1.30.0-alpha.3). The entry's trigger (1.30) uses it.
+
+### Author review table (ecosystem sweep)
+
+| Entry | Sources opened | Quote checked | Open questions |
+|---|---|---|---|
+| `addon-longhorn-kubernetes-version-compatibility` | `longhorn/website` docs source for 1.3.3, 1.4.4, 1.5.6, 1.6.5, 1.7.4, 1.8.3, 1.9.3, 1.10.6, 1.11.0, 1.11.3, 1.12.0, 1.13.0; live `longhorn.io/docs/` install pages 1.11.0 to 1.13.1; 1.13.0 best-practices page; `deploy/longhorn.yaml` at v1.3.3 and v1.12.2 | 9 of 9 verbatim | 1, 2, 3 |
+| `addon-nvidia-gpu-operator-kubernetes-version-compatibility` | `platform-support.html` for 23.6.0, 23.9.0, 24.3.0, 24.6.0 to 24.6.2, 24.9.0 to 24.9.2, 25.3.0 to 25.3.4, 25.10, 26.3, 26.7 and latest; chart `operator.yaml` and `values.yaml` on main | 10 of 10 verbatim (table cells flattened) | 4 |
+| `addon-nvidia-gpu-operator-containerd-1-7-minimum` | `platform-support.html` for 24.9.2, 25.3.4, 25.10, 26.3 | 4 of 4 verbatim | 5 |
+| `addon-nvidia-gpu-operator-containerd-2-0-minimum` | `platform-support.html` for 26.3 and 26.7 | 3 of 3 verbatim | 5 |
+| `addon-nvidia-gpu-operator-driver-container-needs-running-kernel-packages` | `install-gpu-operator-outdated-kernels.html` (latest); `gpu-driver-upgrades.html` (latest) | 2 of 2 verbatim | link to a Kubernetes upgrade is the curator's reading; preinstalled-driver case not read |
+| `addon-nvidia-device-plugin-driver-and-runtime-prerequisites` | `NVIDIA/k8s-device-plugin` README on main; Kubernetes admission controllers page | 3 of 3 verbatim | which plugin release introduced the 570.86.15 floor: UNVERIFIED |
+| `addon-flannel-br-netfilter-no-longer-checked-by-kubeadm` | `flannel-io/flannel` README and `Documentation/kubernetes.md` on master; `CHANGELOG-1.30.md` | 3 of 3 verbatim | 9, 10 |
+| (no entry) AWS EBS CSI driver, GCE PD CSI driver | READMEs and `docs/install.md` on master; GCE `images/stable-master/image.yaml`; `CHANGELOG-1.25.md`; storage-classes docs at release-1.27 and release-1.28 | inventory quotes verbatim | 6, 7, 8 |
+| (no entry) Gatekeeper | `docs/Release_Management.md`, install docs and chart `values.yaml` on master | inventory quotes verbatim | 7 |
+

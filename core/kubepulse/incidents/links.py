@@ -60,7 +60,10 @@ def change_document(change: Any) -> dict[str, Any]:
 
 
 def view(change: Any) -> ChangeView | None:
-    """A `ChangeView`, or None for a record without an id, a time or an object."""
+    """A `ChangeView` (as given when it is one), or None for a record without an id, a time or an
+    object. Core's incident loop passes views it keeps between evaluations."""
+    if isinstance(change, ChangeView):
+        return change
     doc = change_document(change)
     ts = parse_time(doc.get("ts"))
     if not doc.get("id") or ts is None or not doc.get("object"):

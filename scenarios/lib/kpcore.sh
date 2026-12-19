@@ -1,0 +1,186 @@
+# shellcheck shell=bash
+# scenarios/lib/kpcore.sh: helpers shared by the incident scenarios (S14, S15). Source it after
+# testbed/lib.sh, the scenario's scenario.env, load_profile and require_sandbox_context: every
+# cluster call goes through kc (context-pinned) or scenarios/lib/kpcore.py with --context "$KCTX".
+#
+# KubePulse access (kpcore.py): a port-forward to the core Service. The API needs the dashboard
+# token, which these scripts never read: kpcore.py takes it from KUBEPULSE_DASHBOARD_TOKEN when the
+# user exported it, and otherwise uses only core's metrics (8081) and /readyz.
+
+KP_NAMESPACE="${KP_NAMESPACE:-kubepulse-system}"
+KP_AGENT_NAMESPACE="${KP_AGENT_NAMESPACE:-kubepulse-agent}"
+KP_CORE_SVC="${KP_CORE_SVC:-kubepulse-core}"
+KPCORE_PY="$KP_ROOT/scenarios/lib/kpcore.py"
+
+# kp_run_dir: the runner's run directory, or a scratch directory under .cache/ for standalone use.
+kp_run_dir() {
+  if [ -n "${KP_RUN_DIR:-}" ]; then
+    printf '%s\n' "$KP_RUN_DIR"
+  else
+    printf '%s\n' "$KP_ROOT/.cache/scenarios/${SCENARIO_ID:-scenario}"
+  fi
+}
+
+# kpcore SUBCOMMAND ARGS...: scenarios/lib/kpcore.py pinned to $KCTX and the KubePulse namespace.
+kpcore() {
+  local sub="$1"
+  shift
+  case "$sub" in
+    amend) kp_py "$KPCORE_PY" amend "$@" ;;
+    *) kp_py "$KPCORE_PY" "$sub" --context "$KCTX" --namespace-kp "$KP_NAMESPACE" --svc "$KP_CORE_SVC" "$@" ;;
+  esac
+}
+
+# kpcore_token_note: say whether the API-level checks can run, and how the user enables them.
+# Never reads the token or the Secret.
+kpcore_token_note() {
+  if [ -n "${KUBEPULSE_DASHBOARD_TOKEN:-}" ]; then
+    log "KUBEPULSE_DASHBOARD_TOKEN is set: API-level checks will run (the token is passed to kpcore.py through the environment only)"
+    return 0
+  fi
+  log "KUBEPULSE_DASHBOARD_TOKEN is not set: API-level checks (incident detail, linked changes, rollback, Event triggers, analysis) will be skipped and recorded as skipped"
+  cat >&2 <<EOF
+  To run them, read the dashboard token yourself and export it before the run (the scripts never read it):
+    export KUBEPULSE_DASHBOARD_TOKEN="\$(kubectl --context $KCTX -n $KP_NAMESPACE get secret kubepulse-dashboard-token -o jsonpath='{.data.token}' | base64 -d)"
+EOF
+}
+
+# kp_mark_cluster_created: remember that this run created the cluster, so cleanup.sh deletes it.
+# A reused cluster (for example kubepulse-default with KubePulse installed) is never deleted.
+kp_mark_cluster_created() {
+  local dir
+  dir="$(kp_run_dir)"
+  mkdir -p "$dir"
+  printf '%s\n' "$CLUSTER_NAME" >"$dir/.cluster-created-by-run"
+}
+
+# kp_cluster_created_by_run: 0 when kp_mark_cluster_created ran for this cluster in this run.
+kp_cluster_created_by_run() {
+  local f
+  f="$(kp_run_dir)/.cluster-created-by-run"
+  [ -f "$f" ] && [ "$(tr -d '\r\n' <"$f")" = "$CLUSTER_NAME" ]
+}
+
+# kp_scn_cache_dir: per-cluster scenario state; testbed/down.sh removes .cache/kind/<cluster>.
+kp_scn_cache_dir() {
+  printf '%s\n' "$KP_ROOT/.cache/kind/$CLUSTER_NAME/scenarios"
+}
+
+# kp_incident_setting NAME DEFAULT: an `incidents:` value from core's rendered config (ConfigMap
+# <release>-core-config), else DEFAULT.
+kp_incident_setting() {
+  local v
+  v="$(kc -n "$KP_NAMESPACE" get configmap "$KP_CORE_SVC-config" -o jsonpath='{.data.config\.yaml}' 2>/dev/null |
+    tr -d '\r' | awk -v key="$1" '
+      /^incidents:/ { inblock = 1; next }
+      inblock && /^[^[:space:]]/ { inblock = 0 }
+      inblock && $1 == key ":" { print $2; exit }')" || v=""
+  case "$v" in
+    '' | *[!0-9]*) printf '%s\n' "$2" ;;
+    *) printf '%s\n' "$v" ;;
+  esac
+}
+
+# kp_ensure_kubepulse CREATED: KubePulse must be installed and ready. On a cluster this run created
+# (CREATED=true) it is installed from the working tree with the stand-in provider and token auth
+# (hack/images.sh, testbed/llm-stub/up.sh, hack/install.sh); on a reused cluster a missing install
+# is an error, because these scripts never install over someone's cluster.
+kp_ensure_kubepulse() {
+  local created="${1:-false}"
+  if ! kc -n "$KP_NAMESPACE" get deployment "$KP_CORE_SVC" >/dev/null 2>&1; then
+    if [ "$created" != true ]; then
+      die "KubePulse is not installed on $KCTX. Install it first: make images CONTEXT=$KCTX && bash testbed/llm-stub/up.sh $KCTX && KUBEPULSE_EXTRA_VALUES=testbed/llm-stub/values.yaml bash hack/install.sh install $KCTX --dashboard-token"
+    fi
+    log "installing KubePulse on the fresh cluster $KCTX (images from the working tree, stand-in provider, token auth)"
+    bash "$KP_ROOT/hack/images.sh" "$KCTX"
+    bash "$KP_ROOT/testbed/llm-stub/up.sh" "$KCTX"
+    KUBEPULSE_EXTRA_VALUES="$KP_ROOT/testbed/llm-stub/values.yaml" bash "$KP_ROOT/hack/install.sh" install "$KCTX" --dashboard-token
+  fi
+  kc -n "$KP_NAMESPACE" rollout status "deployment/$KP_CORE_SVC" --timeout=300s
+  kc -n "$KP_AGENT_NAMESPACE" rollout status daemonset/kubepulse-agent --timeout=300s
+  kc -n "$KP_AGENT_NAMESPACE" rollout status daemonset/kubepulse-canary --timeout=300s
+  local m ready enabled running
+  m="$(kpcore metrics 2>/dev/null | tr -d '\r')" || m=""
+  [ -n "$m" ] || die "cannot reach KubePulse core through a port-forward"
+  IFS="$(printf '\t')" read -r ready enabled running <<EOF
+$(printf '%s' "$m" | kp_py "$KP_JSON_PY" fields - readyz_ready readyz_incidents.enabled readyz_incidents.running | tr -d '\r')
+EOF
+  [ "$ready" = true ] || die "KubePulse core is not ready (/readyz ready=$ready)"
+  [ "$enabled" = true ] && [ "$running" = true ] || die "KubePulse incidents are not enabled and running (/readyz checks.incidents enabled=$enabled running=$running)"
+  log "KubePulse core ready; incident loop enabled and running"
+}
+
+# kp_open_incidents TYPE: core's open incident count of TYPE (metrics), or empty when unreachable.
+kp_open_incidents() {
+  kpcore metrics 2>/dev/null | kp_py "$KP_JSON_PY" get - "metrics.open.$1" "" | tr -d '\r'
+}
+
+# kpcore_watch_start MODE EXPECT_TYPES ENTITY MAX_S: start the incident watcher in the background
+# (its output goes to files, so it never holds the runner's log pipe) and wait for its baseline.
+kpcore_watch_start() {
+  local run_dir dir i
+  run_dir="$(kp_run_dir)"
+  dir="$run_dir/artifacts/incident-watch"
+  mkdir -p "$dir"
+  rm -f "$dir/stop" "$dir/baseline.json" "$dir/watch.json"
+  kpcore watch --run-dir "$run_dir" --mode "$1" --expect-types "$2" --entity "$3" --max-s "$4" \
+    >"$dir/watch.out" 2>"$dir/watch.log" </dev/null &
+  printf '%s\n' "$!" >"$dir/pid"
+  i=0
+  while [ ! -s "$dir/baseline.json" ]; do
+    i=$((i + 1))
+    if [ "$i" -gt 40 ]; then
+      warn "the incident watcher has no baseline after 40 s (see $dir/watch.log)"
+      return 1
+    fi
+    sleep 1
+  done
+  log "incident watcher running (pid $(cat "$dir/pid"), mode $1, expect '${2:-none}', entity '${3:-any}')"
+}
+
+# kpcore_watch_stop: ask a running watcher to stop and wait up to 30 s.
+kpcore_watch_stop() {
+  local dir i
+  dir="$(kp_run_dir)/artifacts/incident-watch"
+  [ -f "$dir/pid" ] || return 0
+  if [ -f "$dir/watch.json" ] && grep -q '"stopped_at"' "$dir/watch.json" 2>/dev/null; then
+    return 0
+  fi
+  date -u +%Y-%m-%dT%H:%M:%SZ >"$dir/stop"
+  i=0
+  while ! grep -q '"stopped_at"' "$dir/watch.json" 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -le 30 ] || {
+      warn "the incident watcher did not stop within 30 s"
+      return 1
+    }
+    sleep 1
+  done
+}
+
+# kp_kubepulse_images FILE: the deployed KubePulse images and image IDs (provenance for the run).
+kp_kubepulse_images() {
+  {
+    kc -n "$KP_NAMESPACE" get pods -o jsonpath='{range .items[*]}{range .status.containerStatuses[*]}{.image}{"\t"}{.imageID}{"\n"}{end}{end}' 2>/dev/null
+    kc -n "$KP_AGENT_NAMESPACE" get pods -o jsonpath='{range .items[*]}{range .status.containerStatuses[*]}{.image}{"\t"}{.imageID}{"\n"}{end}{end}' 2>/dev/null
+  } | tr -d '\r' | sort -u >"$1"
+}
+
+# kp_node_container_check NODE: refuse unless NODE is a node container of this kind cluster
+# (`kind get nodes --name $CLUSTER_NAME` and the io.x-k8s.kind.cluster label). The guard hook does
+# not cover docker, so every docker stop/start of a node goes through this check.
+kp_node_container_check() {
+  local node="$1" label
+  case "$node" in
+    "$CLUSTER_NAME"-*) ;;
+    *) die "refusing: container '$node' is not named after the sandbox cluster $CLUSTER_NAME" ;;
+  esac
+  kind_nodes | grep -qx -- "$node" || die "refusing: '$node' is not a node of kind cluster $CLUSTER_NAME (kind get nodes --name $CLUSTER_NAME)"
+  label="$(docker inspect -f '{{index .Config.Labels "io.x-k8s.kind.cluster"}}' "$node" 2>/dev/null | tr -d '\r')" || label=""
+  [ "$label" = "$CLUSTER_NAME" ] || die "refusing: container '$node' carries kind cluster label '$label', not $CLUSTER_NAME"
+}
+
+# kp_container_running NAME: 0 when the docker container is running.
+kp_container_running() {
+  [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null | tr -d '\r')" = true ]
+}

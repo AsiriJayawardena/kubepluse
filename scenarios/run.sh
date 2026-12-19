@@ -15,8 +15,12 @@
 #
 # Timeline (fault-scenario skill): setup -> manifest.json -> snapshot-pre/ -> [baselines] ->
 # analyze -> baseline verify -> collect (artifacts/pre) -> steps.sh (concurrent) + inject or
-# control -> poll verify.sh until impact or timeout -> collect (artifacts/post) ->
+# control -> poll verify.sh until impact or timeout -> collect (artifacts/post) -> [recover.sh] ->
 # snapshot-post/ -> result.json -> cleanup.
+#
+# Optional scenario files read by the runner: recover.sh (restore the fault and observe recovery,
+# for example the S15 node restart) and ground-truth.json, written by the scenario into the run
+# directory (scenario-specific ground-truth checks), which result.json embeds as `ground_truth`.
 set -uo pipefail
 
 # shellcheck source=testbed/lib.sh
@@ -25,7 +29,7 @@ KP_LOG_TAG=run
 SCENARIO_TOOL="$KP_ROOT/scenarios/lib/scenario_tool.py"
 
 usage() {
-  sed -n '2,18p' "$KP_ROOT/scenarios/run.sh" | sed 's/^# \{0,1\}//'
+  sed -n '2,23p' "$KP_ROOT/scenarios/run.sh" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 
@@ -182,13 +186,19 @@ write_result() {
   [ -z "$T_INJECT" ] || t_inject="t_inject=$T_INJECT"
   [ -z "$T_IMPACT" ] || t_impact="t_impact=$T_IMPACT"
   [ -z "$FINAL_STATE" ] || final_state="final_state=$FINAL_STATE"
+  # Scenario-specific ground truth (for example the incident checks of S14 and S15), when the
+  # scenario wrote one. It is reported next to `pass`, which stays the impact check.
+  local ground_truth="ground_truth:=null"
+  if [ -f "$RUN_DIR/ground-truth.json" ] && kp_py "$KP_JSON_PY" check-json "$RUN_DIR/ground-truth.json" 2>/dev/null; then
+    ground_truth="ground_truth:=$(tr -d '\r' <"$RUN_DIR/ground-truth.json")"
+  fi
   json="$(kp_py "$KP_JSON_PY" object --pretty \
     "scenario=$SCENARIO_ID" "slug=$SLUG" "mode=$MODE" "run_id=$RUN_ID" \
     "impact_observed:=$IMPACT_OBSERVED" "impact_expected:=$IMPACT_EXPECTED" "pass:=$pass" \
     "$t_inject" "$t_impact" "impact_latency_s:=${IMPACT_LATENCY_S:-null}" \
     "impact_timeout_s:=$IMPACT_TIMEOUT_S" "$final_state" "probes:=$PROBES" \
     "prechange:=$PRECHANGE" "errors:=[$ERRORS]" "fresh_cluster:=$FRESH" \
-    "reportable:=$reportable" "$nr_reason" \
+    "reportable:=$reportable" "$nr_reason" "$ground_truth" \
     "cluster_kept:=$KEEP" "written_at=$(utc_now)")" || json=""
   if [ -n "$json" ]; then
     printf '%s\n' "$json" >"$RUN_DIR/result.json"
@@ -256,7 +266,7 @@ write_manifest "$RUN_DIR/manifest.json" \
   "fresh_cluster:=$FRESH" "node_image_id=$node_image_id" "testbed:=$testbed_doc" \
   "images.probe=${PROBE_IMAGE:-}" "images.extra=${EXTRA_IMAGES:-}" "images.node=$KIND_IMAGE" \
   "scenario_yaml_sha256=$(kp_sha256 "$SCN_DIR/scenario.yaml")" \
-  "settings.target_version=$TARGET_VERSION" "settings.impact_timeout_s:=$IMPACT_TIMEOUT_S" \
+  "settings.target_version=$TARGET_VERSION" "settings.variant=${SCENARIO_VARIANT:-}" "settings.impact_timeout_s:=$IMPACT_TIMEOUT_S" \
   "settings.poll_interval_s:=$POLL_INTERVAL_S" "settings.post_impact_observe_s:=$POST_IMPACT_OBSERVE_S" \
   "settings.analyze_args=${ANALYZE_ARGS:-}" "settings.expect_impact:=$EXPECT_IMPACT" "settings.healthy_min=${HEALTHY_MIN:-}" "settings.impacted_below=${IMPACTED_BELOW:-}" \
   "flags.with_kubepulse:=$WITH_KP" "flags.baselines:=$BASELINES" "flags.keep_cluster:=$KEEP" ||
@@ -461,6 +471,12 @@ fi
 # ------------------------------------------------------------------ 10. evidence after
 if [ -f "$SCN_DIR/collect.sh" ]; then
   run_logged collect-post bash "$SCN_DIR/collect.sh" "$RUN_DIR/artifacts/post" || add_error collect_post_failed
+fi
+# Optional: restore the fault and observe recovery (it may emit recover/remediation_applied and
+# amend ground-truth.json). cleanup.sh still runs afterwards and must be idempotent.
+if [ -f "$SCN_DIR/recover.sh" ]; then
+  log "recover.sh"
+  run_logged recover bash "$SCN_DIR/recover.sh" || add_error recover_failed
 fi
 take_snapshot snapshot-post || add_error snapshot_post_failed
 if [ "$WITH_KP" = true ]; then

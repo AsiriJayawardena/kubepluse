@@ -50,6 +50,7 @@ export type SeriesFeature = Schemas['FeatureOut'];
 export type SeriesFeatureList = Schemas['FeatureList'];
 
 export type Problem = Schemas['Problem'];
+export type Readiness = Schemas['Readiness'];
 
 export type Rollout = Schemas['Rollout'];
 export type RolloutDetail = Schemas['RolloutDetail'];

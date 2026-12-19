@@ -1,0 +1,72 @@
+# S14 workload (docs/specs/scenarios.md, S14): Deployment s14-web, 3 replicas, the healthy image,
+# a readiness probe, the default rolling update, and a Service. setup.sh replaces @IMAGE@ with
+# <registry>/s14-web:v1 and applies it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s14
+  labels:
+    kubepulse.example.io/scenario: S14
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s14-web
+  namespace: s14
+  labels:
+    app.kubernetes.io/name: s14-web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s14-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: s14-web
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+      containers:
+        - name: web
+          image: @IMAGE@
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s14-web
+  namespace: s14
+  labels:
+    app.kubernetes.io/name: s14-web
+spec:
+  selector:
+    app.kubernetes.io/name: s14-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

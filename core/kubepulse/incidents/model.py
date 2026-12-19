@@ -32,7 +32,8 @@ IncidentType = Literal[
 Severity = Literal["low", "medium", "high", "critical"]
 TriggerKind = Literal["reason", "event", "detection", "rule"]
 UpdateKind = Literal["opened", "updated", "resolved", "reopened"]
-AgentState = Literal["reporting", "silent", "missing"]
+# `unknown`: core cannot read the agent Leases right now (data-formats §9, "Core"); no agent signal.
+AgentState = Literal["reporting", "silent", "missing", "unknown"]
 
 ENTITY_KINDS: Final = ("workload", "node", "cluster")
 STATES: Final = ("open", "resolved")

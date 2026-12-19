@@ -1,0 +1,33 @@
+id: addon-nvidia-device-plugin-driver-and-runtime-prerequisites
+title: The standalone NVIDIA device plugin needs a host driver at 570.86.15 or later and nvidia-container-runtime as the default runtime
+component: nvidia-gpu-operator
+change_type: node_requirement
+applies:
+  version: "1.24"
+  trigger: target_at_least_version
+severity: low
+check:
+  kind: manual
+  params: {}
+message: The NVIDIA device plugin lists host prerequisites of NVIDIA drivers 570.86.15 or later and nvidia-container-runtime as the default low-level runtime. Replacing or rebuilding a GPU node during the upgrade with an older driver or without that runtime setting leaves the node without allocatable nvidia.com/gpu.
+remediation_hint: Check each GPU node image or node-pool template before the upgrade. Run nvidia-smi on a node to read the driver version, and confirm the container runtime configuration (for containerd, nvidia-ctk runtime configure --runtime=containerd --set-as-default) survives the node replacement. Clusters that use the GPU Operator get the driver and toolkit from the operator instead.
+sources:
+- url: https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/main/README.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: NVIDIA drivers >= 570.86.15
+- url: https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/main/README.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: nvidia-container-runtime configured as the default low-level runtime
+- url: https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/main/README.md
+  kind: docs
+  retrieved: "2026-12-19"
+  quote: Kubernetes version >= 1.10
+review:
+  status: draft
+notes: |-
+  manual: the driver version and the default-runtime setting live on the node (nvidia-smi, the runtime configuration file), not in Node status or in NodeFacts, so no check kind can read them. No fixtures (data-formats 3.1).
+  Scope: the README prerequisites list was read on the main branch on 2026-12-19, which describes the newest device plugin. Which plugin release introduced the 570.86.15 driver floor, and what older releases required, was not opened: UNVERIFIED. For older plugin releases the floor is lower, so a node with an older driver is only at risk with a recent plugin.
+  GPU-node taints: the README's example GPU pod carries the toleration "key: nvidia.com/gpu, operator: Exists, effect: NoSchedule", and the Kubernetes ExtendedResourceToleration admission plugin adds such tolerations to pods that request extended resources when it is enabled (kubernetes.io admission controllers page, retrieved 2026-12-19). Whether the plugin is enabled on a given control plane is an API server flag. The taint is applied by whoever creates the GPU nodes, not by a Kubernetes upgrade, so no taint entry was written; see kb/inventory/addons.md.
+  Severity low: the failure needs a node whose image does not meet the prerequisites, and the pages do not say how the plugin fails.

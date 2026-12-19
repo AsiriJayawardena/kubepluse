@@ -4,8 +4,8 @@ To add a kind, write `checks/<kind>.py` with a `check_<kind>(entry, ctx) -> Chec
 line to `CHECKS`. Every check kind of data-formats §3.2 is evaluated: the eleven below, plus `manual`,
 which never fires and is counted in coverage. The readiness kinds (`pdb_blocks_drain`,
 `webhook_blocks_on_failure`) run only for `any_upgrade` entries selected with `include_readiness`.
-`tests/test_prechange.py::TestCoverageAndFormat::test_every_schema_kind_has_an_evaluator` asserts that this
-registry covers the schema's kind enum.
+`tests/prechange/test_prechange.py::TestCoverageAndFormat::test_every_schema_kind_has_an_evaluator`
+asserts that this registry covers the schema's kind enum.
 """
 
 from __future__ import annotations

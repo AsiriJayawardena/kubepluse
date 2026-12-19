@@ -1,0 +1,46 @@
+id: addon-nvidia-gpu-operator-containerd-2-0-minimum
+title: Node runs containerd older than 2.0, below the range validated for GPU Operator 26.7
+component: nvidia-gpu-operator
+change_type: node_requirement
+applies:
+  version: "1.33"
+  trigger: target_at_least_version
+  when_detected:
+    kind: Deployment
+    name: gpu-operator
+    container: gpu-operator
+    image_regex: 'gpu-operator:v?26\.7\.\d+'
+severity: low
+check:
+  kind: node_requirement
+  params:
+    source: node_status
+    field: status.nodeInfo.containerRuntimeVersion
+    parse: runtime_version
+    at_risk_when:
+      operator: semver_lt
+      value: 2.0.0
+      runtime: containerd
+message: Node {node} reports container runtime {value}. GPU Operator 26.7 lists containerd 2.0 to 2.4 as the validated range, so the operator's toolkit and driver setup on this node is outside what NVIDIA validated.
+remediation_hint: Upgrade containerd on GPU nodes to 2.0 or later before moving to GPU Operator 26.7, or stay on GPU Operator 26.3, whose platform-support page lists containerd 1.7 to 2.3. Change the runtime and the operator in separate steps, and re-run the operator's validator on one GPU node first.
+sources:
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: The GPU Operator has been validated for the following container runtimes
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Containerd 2.0 - 2.4
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.3/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Containerd 1.7 - 2.3
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-nvidia-gpu-operator-containerd-2-0-minimum/positive
+  negative: fixtures/addon-nvidia-gpu-operator-containerd-2-0-minimum/negative
+notes: |-
+  Same basis and limits as addon-nvidia-gpu-operator-containerd-1-7-minimum: the 26.7 page lists the validated containerd range in a flattened table cell ("Containerd 2.0 - 2.4") and does not say an older runtime fails. Severity low. GPU Operator 26.7 is validated from Kubernetes 1.33, so the trigger is 1.33.
+  The check reads every node's runtime, not only GPU nodes (see the 1.7 entry). Operator releases after 26.7 are not matched by the regex.

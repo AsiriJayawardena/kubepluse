@@ -117,3 +117,16 @@ Other CoreDNS release-note items read (notes `coredns-1.8.7.md` to `coredns-1.15
 - MetalLB `NodeSelectors` empty-selector wording (the garbled source comment above) and the exact field list of the v1beta1 `NodeSelector` type.
 - Whether `CiliumEgressGatewayPolicy`, `CiliumL2AnnouncementPolicy` or `CiliumLoadBalancerIPPool` exist at other `apiVersion`s in older Cilium releases than those pinned. Slice 3 targets whatever the snapshot's CRDs serve; read `apiVersion` from the object, do not hard-code it.
 - Calico is not covered here; see the Calico adapter note in `docs/specs/data-formats.md` §1 (decision of 2026-12-12).
+
+## Ecosystem sections added 2026-12-19 (Phase 1 "Ecosystems")
+
+Retrieval date for these entries: 2026-12-19. All are `draft`. The sweep, including the projects that got no entry (AWS EBS CSI driver, GCE PD CSI driver, Gatekeeper) and the reasons, is in `kb/inventory/addons.md`.
+
+| Directory | Entries | Check kinds |
+|---|---|---|
+| `flannel/` | `addon-flannel-br-netfilter-no-longer-checked-by-kubeadm` | `manual` |
+| `longhorn/` | `addon-longhorn-kubernetes-version-compatibility` | `component_version` (DaemonSet `longhorn-manager`) |
+| `nvidia-gpu-operator/` | `addon-nvidia-gpu-operator-kubernetes-version-compatibility`, `addon-nvidia-gpu-operator-containerd-1-7-minimum`, `addon-nvidia-gpu-operator-containerd-2-0-minimum`, `addon-nvidia-gpu-operator-driver-container-needs-running-kernel-packages`, `addon-nvidia-device-plugin-driver-and-runtime-prerequisites` | `component_version` (Deployment `gpu-operator`), `node_requirement` x2, `manual` x2 |
+
+Gatekeeper's fail-closed webhook and Longhorn's drain-blocking PDB are covered by the generic `readiness-webhook-fail-closed` and `readiness-pdb-blocks-drain` rules, which already cite both projects. The in-tree-to-CSI removals for AWS EBS (1.27) and GCE PD (1.28) are covered by the `k8s-1.27-*` and `k8s-1.28-*` entries.
+

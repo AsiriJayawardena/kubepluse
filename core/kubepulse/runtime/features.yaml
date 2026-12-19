@@ -12,6 +12,11 @@
 #   $window  the range of rate() and increase(): max(2 x windowSeconds, 120) seconds, for example
 #            120s. kube-state-metrics is scraped every 15 s (vm-scrape-config.yaml), so a range
 #            holds at least 8 samples
+#   $span    the window's own range, for *_over_time() of a gauge: max(windowSeconds, 30) seconds,
+#            for example 60s. otelcol scrapes the agent every 15 s (agent-otelcol-config.yaml), so a
+#            span holds at least 2 samples, and consecutive windows share none at windowSeconds 30
+#            or more. Like $window it stays the same at a coarser fit step, so fits see the
+#            feature that is scored
 #
 # Fields:
 #   description, unit, source  documentation
@@ -74,8 +79,12 @@ features:
         * on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{$node}))
       cluster: 'sum(kube_pod_status_phase{phase="Pending"})'
 
+  # The probe features average the window's rounds (avg_over_time over $span), never read the last
+  # round alone: dns and large_payload are 0 or 1 per round, so one timed-out probe would read as a
+  # window of 0. A window without a sample has no row; nothing is carried over from an earlier
+  # window (data-formats §5, probe_*_success).
   - name: probe_cross_node_success
-    description: Mean success ratio of the canary's pod-to-pod probes from the node.
+    description: Mean success ratio of the canary's pod-to-pod probe rounds from the node in the window.
     unit: ratio
     source: canary via agent
     baseline: true
@@ -83,10 +92,10 @@ features:
     worse: low
     noise_floor: 0.05
     queries:
-      node: 'avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_pod",$node})'
+      node: 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="cross_node_pod",$node}[$span]))'
 
   - name: probe_dns_success
-    description: Mean success ratio of the canary's DNS lookups on the node.
+    description: Mean success ratio of the canary's DNS lookup rounds on the node in the window.
     unit: ratio
     source: canary via agent
     baseline: true
@@ -94,10 +103,10 @@ features:
     worse: low
     noise_floor: 0.05
     queries:
-      node: 'avg by (node) (kubepulse_probe_success_ratio{probe="dns",$node})'
+      node: 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",$node}[$span]))'
 
   - name: probe_large_payload_success
-    description: Success ratio of the canary's large-payload (MTU) probe on the node.
+    description: Mean success ratio of the canary's large-payload (MTU) probe rounds on the node in the window.
     unit: ratio
     source: canary via agent (MTU)
     baseline: true
@@ -105,7 +114,7 @@ features:
     worse: low
     noise_floor: 0.05
     queries:
-      node: 'avg by (node) (kubepulse_probe_success_ratio{probe="large_payload",$node})'
+      node: 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="large_payload",$node}[$span]))'
 
   - name: cpu_saturation
     description: CPU cores used on the node divided by its allocatable cores.

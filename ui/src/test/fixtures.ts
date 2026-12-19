@@ -14,6 +14,7 @@ import type {
   Node,
   NodeDetail,
   Overview,
+  Readiness,
   Remediation,
   CohortSeries,
   Rollout,
@@ -689,6 +690,103 @@ export const imageChange: Change = {
   },
 };
 
+/** `GET /readyz` of a healthy core (docs/specs/api.md): every check passes, the leader runs every loop. */
+export const readyzFixture: Readiness = {
+  ready: true,
+  checks: {
+    informers: { synced: true, resources: 24, pending: [] },
+    store: { ok: true },
+    metrics_store: { ok: true, checked: true, configured: true, missing: [], checked_at: '2026-12-15T12:00:00Z', pinged_at: '2026-12-15T12:59:50Z' },
+    leader: true,
+    loops: { ok: true, stopped: [], failing: [] },
+    detectors: {
+      enabled: true,
+      running: true,
+      windows: 312,
+      last_window_at: '2026-12-15T12:59:30Z',
+      last_result: 'ok',
+      consecutive_failures: 0,
+      errors: {},
+      feature_errors: {},
+      fit_step_seconds: 60,
+      costs: {
+        rules: { cpu_seconds: 0.0012, peak_rss_mb: 182.5, latency_ms: 4.2, windows: 312, fit_cpu_seconds: 0, fit_latency_ms: 0, fits: 0 },
+        'holt-winters': { cpu_seconds: 0.0394, peak_rss_mb: 182.5, latency_ms: 41.7, windows: 312, fit_cpu_seconds: 0.51, fit_latency_ms: 520, fits: 6 },
+      },
+      rollout: { tracking: true, watching: null },
+    },
+    incidents: {
+      enabled: true,
+      running: true,
+      evaluations: 1040,
+      last_evaluation_at: '2026-12-15T12:59:45Z',
+      last_result: 'ok',
+      consecutive_failures: 0,
+      open: 3,
+      pending: 1,
+      agent_problems: 1,
+      errors: {},
+    },
+    events: { running: true, synced: true, failure: null, buffer: 2, rows: 1288, last_write_at: '2026-12-15T12:59:55Z', consecutive_failures: 0, errors: {} },
+  },
+};
+
+/**
+ * A core that is not ready and degraded: the findings store did not answer (503), the metrics store
+ * is down so the detectors skip windows, one feature query failed, the Events watch is forbidden,
+ * and a loop stopped.
+ */
+export const readyzFailingFixture: Readiness = {
+  ready: false,
+  checks: {
+    ...readyzFixture.checks,
+    store: { ok: false },
+    metrics_store: { ok: false, checked: true, configured: true, missing: [], checked_at: '2026-12-15T12:00:00Z', pinged_at: null },
+    loops: { ok: false, stopped: ['incident-controller'], failing: ['detections'] },
+    detectors: {
+      ...(readyzFixture.checks.detectors as Record<string, unknown>),
+      last_result: 'skipped_metrics_store',
+      consecutive_failures: 6,
+      feature_errors: { 'node_cpu/node': 'timeout' },
+    },
+    events: { running: true, synced: false, failure: 'forbidden', buffer: 0, rows: 0, last_write_at: null, consecutive_failures: 0, errors: {} },
+  },
+};
+
+/** A controller's own change to shop/web (the HPA scaling it), hidden by the default `actor` filter. */
+export const controllerScaleChange: Change = {
+  id: 'c_c0a1e5ce00000001',
+  ts: '2026-12-15T09:45:00Z',
+  object: 'apps/Deployment/shop/web',
+  op: 'update',
+  generation: { before: 2, after: 2 },
+  manager: 'horizontal-pod-autoscaler',
+  manager_operation: 'Update',
+  actor: 'controller',
+  category: 'workload',
+  summary: ['replicas 2 → 3'],
+  fields: ['spec.replicas'],
+  diff: { format: 'json-patch', ops: [{ op: 'replace', path: '/spec/replicas', value: 3, before: 2 }], redacted: false },
+};
+
+/**
+ * Core's `GET /changes` filters over a list of records: `namespace`, `kind` and `name` pick one
+ * object (`namespace=` the cluster-scoped ones), and `actor` defaults to `user,unknown`.
+ */
+export function filterChanges(all: readonly Change[], query: URLSearchParams): Change[] {
+  const name = query.get('name');
+  const kind = query.get('kind');
+  const namespace = query.get('namespace');
+  const actors = (query.get('actor') ?? 'user,unknown').split(',');
+  return all
+    .filter((c) => {
+      const [, k = '', ns = '', ...rest] = c.object.split('/');
+      return (name === null || rest.join('/') === name) && (!kind || k === kind) && (namespace === null || ns === namespace);
+    })
+    .filter((c) => actors.includes('all') || actors.includes(c.actor))
+    .sort((a, b) => b.ts.localeCompare(a.ts));
+}
+
 /** Newest first, as core orders the timeline. */
 function newestFirst(items: TimelineItem[]): TimelineItem[] {
   return [...items].sort((a, b) => b.ts.localeCompare(a.ts));
@@ -798,6 +896,7 @@ export function defaultRoutes(): Routes {
     ...incidentRoutes(() => INCIDENTS),
     ...eventRoutes(() => INCIDENTS.events),
     'GET /api/v1/overview': { body: overviewFixture },
+    'GET /readyz': { body: readyzFixture },
     'GET /api/v1/nodes': { body: { items: NODES, next_cursor: null } },
     'GET /api/v1/detections': ({ query }) => {
       const min = Number(query.get('min_risk') ?? 0);
@@ -925,9 +1024,15 @@ export function defaultRoutes(): Routes {
       const types = (query.get('types') ?? '').split(',').filter(Boolean);
       return { body: { ...timelineFixture, items: timelineFixture.items.filter((i) => types.length === 0 || types.includes(i.type)) } };
     },
-    'GET /api/v1/changes': { body: { items: [nodeLabelChange, imageChange], next_cursor: null } },
+    // Without `name` the timeline's two records; with it, core's per-object filter.
+    'GET /api/v1/changes': ({ query }) => ({
+      body: {
+        items: query.get('name') === null ? [nodeLabelChange, imageChange] : filterChanges([nodeLabelChange, imageChange, ...INCIDENTS.changes, controllerScaleChange], query),
+        next_cursor: null,
+      },
+    }),
     'GET /api/v1/changes/:id': ({ params }) => {
-      const change = [nodeLabelChange, imageChange, ...INCIDENTS.changes].find((c) => c.id === params.id);
+      const change = [nodeLabelChange, imageChange, controllerScaleChange, ...INCIDENTS.changes].find((c) => c.id === params.id);
       return change ? { body: change } : problem(404, 'not-found', 'change not found', 'Not Found');
     },
   };

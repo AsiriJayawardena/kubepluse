@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 CATALOGUE_PATH: Final = Path(__file__).with_name("features.yaml")
 MAX_POINTS_PER_QUERY: Final = 10_000  # below Prometheus' 11,000-points-per-series limit
 MIN_RATE_WINDOW_SECONDS: Final = 120
+MIN_SPAN_SECONDS: Final = 30  # two of otelcol's 15 s scrapes of the agent (agent-otelcol-config.yaml)
 PROVIDER_RETENTION_SECONDS: Final = 2 * 3600
 CLUSTER_ENTITY: Final = "cluster"
 # Answers are kept to a quarter of the PromQL client's 16 MiB cap (service/promql.py). A point is
@@ -86,7 +87,7 @@ class FeatureDef(_Strict):
             raise ValueError(f"{self.name}: a mask feature is never scored")
         for kind, template in self.queries.items():
             try:
-                string.Template(template).substitute(node='node!=""', window="120s")
+                string.Template(template).substitute(node='node!=""', window="120s", span="60s")
             except (KeyError, ValueError) as exc:
                 raise ValueError(f"{self.name}/{kind}: bad template variable ({exc})") from None
         return self
@@ -200,6 +201,12 @@ def rate_window_seconds(window_seconds: int) -> int:
     return max(2 * window_seconds, MIN_RATE_WINDOW_SECONDS)
 
 
+def span_seconds(window_seconds: int) -> int:
+    """`$span`: the window's own range for `*_over_time()` of a gauge (data-formats §5,
+    `probe_*_success`). At 30 s or more it equals the window, so consecutive windows share no sample."""
+    return max(window_seconds, MIN_SPAN_SECONDS)
+
+
 def build_query(
     feature: FeatureDef,
     kind: EntityKind,
@@ -208,9 +215,11 @@ def build_query(
     node: str | None = None,
     matcher: str | None = None,
 ) -> str:
-    """The PromQL for one feature and entity kind, with `$node` and `$window` filled in.
+    """The PromQL for one feature and entity kind, with `$node`, `$window` and `$span` filled in.
 
     `matcher` (from `nodes_matcher`) replaces the node matcher; `node` names a single node.
+    `window_seconds` is always `windowSeconds`, also for a refit at a coarser step, so a fit reads
+    the same feature that is scored.
     """
     template = feature.queries.get(kind)
     if template is None:
@@ -218,6 +227,7 @@ def build_query(
     return string.Template(template).substitute(
         node=matcher if matcher is not None else node_matcher(node),
         window=f"{rate_window_seconds(window_seconds)}s",
+        span=f"{span_seconds(window_seconds)}s",
     )
 
 
@@ -246,7 +256,7 @@ class FrameSource(Protocol):
     """What the detection loop needs from an extractor: `FeatureExtractor`, and every test fake.
 
     `service/detections.py` types its extractor with this, so mypy checks the loop's calls and
-    `FeatureExtractor` against it; `tests/test_service_detections.py` checks each fake's signature.
+    `FeatureExtractor` against it; `tests/service/test_service_detections.py` checks each fake's signature.
     """
 
     errors: dict[str, str]  # "<feature>/<kind>" -> PromqlError kind, from the last extract

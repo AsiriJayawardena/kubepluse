@@ -82,6 +82,8 @@ export const queryKeys = {
     list: (params: object) => ['events', 'list', params] as const,
     detail: (id: string) => ['events', 'detail', id] as const,
   },
+  /** Core's `/readyz` checks (Settings, System health); polled, never invalidated by SSE events. */
+  health: ['health', 'readyz'] as const,
   audit: {
     all: ['audit'] as const,
     list: (params: object) => ['audit', 'list', params] as const,

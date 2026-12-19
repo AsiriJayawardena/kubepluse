@@ -27,6 +27,7 @@
 @use 'views/views';
 @use 'views/rollouts/rollouts';
 @use 'views/incidents/incidents';
+@use 'views/settings/settings';
 
 // Last, so the borderless rules follow Carbon's notification styles.
 @use 'theme/overrides';

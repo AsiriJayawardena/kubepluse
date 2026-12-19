@@ -1,0 +1,8 @@
+findings:
+- kb_id: addon-nvidia-gpu-operator-kubernetes-version-compatibility
+  object:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: gpu-operator
+    name: gpu-operator
+  min_severity: medium

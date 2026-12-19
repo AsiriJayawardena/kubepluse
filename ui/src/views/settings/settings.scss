@@ -1,0 +1,93 @@
+// Settings (docs/specs/ui-design.md, "Settings"): system health cards and the settings list.
+// Carbon tokens only; no borders, stripes or rounded cards.
+@use '@carbon/styles/scss/breakpoint' as *;
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+
+// One card per readiness check: a single column at 360 px, two from md.
+.kp-health {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $spacing-05;
+  margin-block: $spacing-05;
+  padding: 0;
+  list-style: none;
+
+  @include breakpoint(md) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.kp-health__item {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  min-inline-size: 0;
+  padding: $spacing-05;
+  background-color: $layer-01;
+}
+
+.kp-health__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-03 $spacing-05;
+}
+
+.kp-health__title {
+  @include type.type-style('heading-compact-01');
+
+  color: $text-primary;
+}
+
+.kp-health__summary {
+  @include type.type-style('body-compact-01');
+
+  color: $text-primary;
+}
+
+.kp-health__explanation {
+  @include type.type-style('body-compact-01');
+
+  color: $text-secondary;
+}
+
+.kp-health__facts {
+  @include type.type-style('body-compact-01');
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $spacing-02;
+  margin-block-start: $spacing-03;
+}
+
+.kp-health__fact {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: $spacing-01 $spacing-05;
+}
+
+.kp-health__fact-label {
+  color: $text-secondary;
+}
+
+.kp-health__fact-value {
+  color: $text-primary;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.kp-settings__value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+}
+
+// Carbon `.cds--tag`: no outer margin beside a value.
+.kp-settings__source.kp-settings__source {
+  margin: 0;
+}

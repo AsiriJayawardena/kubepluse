@@ -1,0 +1,88 @@
+id: addon-nvidia-gpu-operator-kubernetes-version-compatibility
+title: NVIDIA GPU Operator version is outside the Kubernetes range it was validated on for the target minor
+component: nvidia-gpu-operator
+change_type: addon_compatibility
+applies:
+  version: "1.24"
+  trigger: target_at_least_version
+severity: medium
+check:
+  kind: component_version
+  params:
+    component: nvidia-gpu-operator
+    detect:
+      kind: Deployment
+      name: gpu-operator
+      container: gpu-operator
+      image_regex: 'gpu-operator:v?(?P<version>\d+\.\d+\.\d+)'
+    supported:
+    - {k8s: "1.24", versions: "23.6.* || >=24.3.0, <25.0.0"}
+    - {k8s: "1.25", versions: ">=23.6.0, <25.0.0"}
+    - {k8s: "1.26", versions: ">=23.6.0, <25.0.0"}
+    - {k8s: "1.27", versions: ">=23.6.0, <25.0.0"}
+    - {k8s: "1.28", versions: ">=23.9.0, <25.0.0"}
+    - {k8s: "1.29", versions: ">=24.3.0, <25.4.0"}
+    - {k8s: "1.30", versions: ">=24.3.0, <25.11.0"}
+    - {k8s: "1.31", versions: ">=24.9.0, <25.11.0"}
+    - {k8s: "1.32", versions: ">=25.3.0, <26.4.0"}
+    - {k8s: "1.33", versions: ">=25.3.0, <26.8.0"}
+    - {k8s: "1.34", versions: ">=25.10.0, <26.8.0"}
+    - {k8s: "1.35", versions: ">=25.10.0, <26.8.0"}
+    - {k8s: "1.36", versions: ">=26.3.0, <26.8.0"}
+    - {k8s: "1.37", versions: ">=26.7.0, <26.8.0"}
+message: '{object} runs NVIDIA GPU Operator {value}. GPU Operator versions validated on Kubernetes {version}: {detail}.'
+remediation_hint: Before upgrading to the target Kubernetes minor, upgrade the GPU Operator (Helm chart) to a release whose platform-support page lists that minor, following the GPU Operator upgrade guide (upgrades are supported only within a major release or to the next one). The driver daemon set restarts on an operator upgrade, so plan it for a window when GPU workloads can be stopped.
+sources:
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/23.6.0/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 22.04 LTS 1.21—1.27
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/23.9.0/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 22.04 LTS 1.25—1.28
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/24.3.0/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 22.04 LTS 1 1.22—1.30
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/24.6.2/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 22.04 LTS 1 1.23—1.30
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/24.9.2/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 22.04 LTS 2 1.24—1.31
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/25.3.4/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 22.04 LTS 2 1.29—1.33
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/25.10/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 24.04 LTS 1.30—1.35
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.3/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 24.04 LTS 1.32—1.36
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: Ubuntu 24.04 LTS 1.33—1.37
+- url: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html
+  kind: vendor-docs
+  retrieved: "2026-12-19"
+  quote: The GPU Operator has been validated with the following operating systems and Kubernetes platforms
+review:
+  status: draft
+fixtures:
+  positive: fixtures/addon-nvidia-gpu-operator-kubernetes-version-compatibility/positive
+  negative: fixtures/addon-nvidia-gpu-operator-kubernetes-version-compatibility/negative
+notes: |-
+  How the rows were derived: the "Supported Operating Systems and Kubernetes Platforms" table on the platform-support page of each GPU Operator release (retrieved 2026-12-19), first data column "Kubernetes" (bare metal or VMs with GPU passthrough, upstream Kubernetes), one Ubuntu row quoted per page. Quotes are table cells flattened to text, so a footnote number can sit inside the cell text (24.3 to 25.3). Ranges per operator minor: 23.6: 1.21-1.27; 23.9: 1.25-1.28; 24.3: 1.22-1.30; 24.6: 1.22-1.30 (24.6.0 and 24.6.1) and 1.23-1.30 (24.6.2); 24.9: 1.24-1.31; 25.3: 1.29-1.33 (25.3.0 to 25.3.4 identical); 25.10: 1.30-1.35; 26.3: 1.32-1.36; 26.7: 1.33-1.37. A row's range is every operator minor whose range includes the row's minor. The operator versions are calendar versions (YY.M.patch) and parse as semver.
+  The page says the operator is "validated", not "supported", and the support-status table on the 26.7 page marks 26.7.x Supported, 26.3.x Deprecated and 25.10.x and lower End of Support. The entry follows the validated ranges.
+  Platform columns differ: on 25.10 and 26.3 two cells (one Ubuntu row on each) show a narrower 1.33-1.35 range in another column, and OpenShift, vSphere and similar columns carry their own versions. Only the first, upstream "Kubernetes" column was used; the other columns were not mapped to platform names. The author decides whether a narrower per-platform range should win.
+  OPEN: versions before 23.6 were not read (the 23.3.0 and 22.9.0 URLs returned 404), so they count as outside. Releases newer than 26.7 are reported as outside (<26.8.0) until a page lists them. The URLs 25.6.0, 25.6.1, 25.6, 25.10.0, 26.3.0 and 26.7.0 returned 404, so a 25.6 release, if it exists, was not read; its patch releases (for example 25.10.1) are assumed to match the minor page.
+  The docs URL for 25.10, 26.3 and 26.7 is the minor path (no patch-version path was served).
+  detect: Deployment gpu-operator, container gpu-operator, image nvcr.io/nvidia/gpu-operator:vX.Y.Z, read from deployments/gpu-operator/templates/operator.yaml (Deployment name gpu-operator in the release namespace) and values.yaml (operator.repository nvcr.io/nvidia, operator.image gpu-operator) on the main branch, retrieved 2026-12-19. The release namespace is not fixed (the docs examples use gpu-operator), so no namespace is set in detect.
+  Severity medium: the pages say what was validated and not what fails outside it. A GPU Operator mismatch affects driver and device-plugin pods on GPU nodes only, not other workloads.
