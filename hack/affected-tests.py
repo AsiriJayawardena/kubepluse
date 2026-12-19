@@ -221,16 +221,97 @@ def _imported_names(tree: ast.AST) -> list[str]:
 
 
 def _units_of(tree: ast.AST, units: frozenset[str]) -> set[str]:
+    """The kubepulse units (packages, root modules) `tree` imports, plus the source it reads
+    through `PACKAGE_DIR / "<unit>"` (tests that scan code, like test_remediation_safety)."""
     found: set[str] = set()
     for name in _imported_names(tree):
         parts = name.split(".")
         if parts[0] == "kubepulse" and len(parts) > 1 and parts[1] in units:
             found.add(parts[1])
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, ast.Div)
+            and isinstance(node.left, ast.Name)
+            and node.left.id == "PACKAGE_DIR"
+            and isinstance(node.right, ast.Constant)
+            and str(node.right.value).removesuffix(".py") in units
+        ):
+            found.add(str(node.right.value).removesuffix(".py"))
+    return found
+
+
+# A helper import: (helper module, the names imported from it, or None for the whole module).
+HelperUse = tuple[str, frozenset[str] | None]
+
+
+def _helper_uses(tree: ast.AST, helpers: Iterable[str]) -> list[HelperUse]:
+    known = set(helpers)
+    uses: list[HelperUse] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            uses.extend((a.name, None) for a in node.names if a.name in known)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in known:
+            uses.append((node.module, frozenset(a.name for a in node.names)))
+    return uses
+
+
+@dataclass
+class _Helper:
+    """A top-level helper module: what its module body imports, and what each function or class
+    (with the same-module functions it calls) imports on top of that."""
+
+    units: set[str]
+    uses: list[HelperUse]
+    local_units: dict[str, set[str]]
+    local_uses: dict[str, list[HelperUse]]
+
+    @classmethod
+    def parse(cls, tree: ast.Module, units: frozenset[str], helpers: Iterable[str]) -> _Helper:
+        helpers = list(helpers)
+        kinds = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        defs = {s.name: s for s in tree.body if isinstance(s, kinds)}
+        body = ast.Module(body=[s for s in tree.body if not isinstance(s, kinds)], type_ignores=[])
+        calls = {
+            name: {n.id for n in ast.walk(d) if isinstance(n, ast.Name) and n.id in defs}
+            for name, d in defs.items()
+        }
+        local_units: dict[str, set[str]] = {}
+        local_uses: dict[str, list[HelperUse]] = {}
+        for name in defs:
+            reach, todo = set(), [name]
+            while todo:
+                current = todo.pop()
+                if current not in reach:
+                    reach.add(current)
+                    todo.extend(calls[current])
+            local_units[name] = set().union(*(_units_of(defs[r], units) for r in reach))
+            local_uses[name] = [u for r in reach for u in _helper_uses(defs[r], helpers)]
+        return cls(_units_of(body, units), _helper_uses(body, helpers), local_units, local_uses)
+
+
+def _resolve(use: HelperUse, info: Mapping[str, _Helper], seen: set[HelperUse] | None = None) -> set[str]:
+    """The units a test depends on through one helper import (and the helpers that helper uses)."""
+    seen = set() if seen is None else seen
+    if use in seen:
+        return set()
+    seen.add(use)
+    module, names = use
+    helper = info[module]
+    picked = helper.local_units.keys() if names is None else names & helper.local_units.keys()
+    found = set(helper.units).union(*(helper.local_units[n] for n in picked))
+    for nested in [*helper.uses, *(u for n in picked for u in helper.local_uses[n])]:
+        found |= _resolve(nested, info, seen)
     return found
 
 
 def derive_fanout(core: Path = CORE) -> dict[str, tuple[str, ...]]:
-    """The FANOUT table as the imports give it today (product code and core/tests/<folder>/)."""
+    """The FANOUT table as the imports give it today (product code and core/tests/<folder>/).
+
+    Product code counts every import, at package granularity. A test file counts its own imports,
+    and through a top-level helper module that helper's module-level imports plus those of the
+    functions and classes the test imports from it (so a test that takes only a constant from
+    conftest does not depend on the packages conftest's helpers import lazily)."""
     package, tests = core / "kubepulse", core / "tests"
     units = frozenset(
         [p.name for p in package.iterdir() if (p / "__init__.py").is_file()]
@@ -246,26 +327,15 @@ def derive_fanout(core: Path = CORE) -> dict[str, tuple[str, ...]]:
             importers[unit].add(owner)
 
     helper_trees = {p.stem: _parse(p) for p in tests.glob("*.py") if not p.stem.startswith("test_")}
-    helper_units = {name: _units_of(tree, units) for name, tree in helper_trees.items()}
-
-    def helpers_of(tree: ast.AST) -> set[str]:
-        return {n.split(".")[0] for n in _imported_names(tree)} & helper_trees.keys()
-
-    helper_deps = {name: helpers_of(tree) for name, tree in helper_trees.items()}
+    info = {name: _Helper.parse(tree, units, helper_trees) for name, tree in helper_trees.items()}
     for path in tests.rglob("test_*.py"):
         rel = path.relative_to(tests).parts
         if len(rel) < 2 or rel[0] == "data":
             continue  # top-level suite checks and test data are not package tests
         tree = _parse(path)
         used = _units_of(tree, units)
-        seen: set[str] = set()
-        todo = list(helpers_of(tree))
-        while todo:
-            helper = todo.pop()
-            if helper not in seen:
-                seen.add(helper)
-                used |= helper_units[helper]
-                todo.extend(helper_deps[helper])
+        for use in _helper_uses(tree, helper_trees):
+            used |= _resolve(use, info)
         for unit in used:
             importers[unit].add(rel[0])
     return {unit: tuple(sorted(importers[unit] - {unit})) for unit in sorted(units)}

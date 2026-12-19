@@ -15,7 +15,6 @@ import math
 import subprocess
 import sys
 import textwrap
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -41,7 +40,8 @@ from refitgolden import load, record
 from runtimesignals import STEP, T0, frame_of, node, probe, ts
 from syntheticstore import SyntheticStore, node_names
 
-CORE = Path(__file__).resolve().parents[1]
+from conftest import CORE_DIR
+
 HOUR = 3600
 END = T0 + 100 * HOUR  # a multiple of 480 s
 BASELINE = load_catalogue().baseline_features
@@ -112,7 +112,7 @@ def test_a_200_node_refit_stays_bounded_and_no_answer_nears_the_cap() -> None:
             text=True,
             check=False,
             timeout=300,
-            cwd=CORE,
+            cwd=CORE_DIR,
         )
     assert result.returncode == 0, result.stderr[-2000:]
     got = json.loads(result.stdout.strip().splitlines()[-1])

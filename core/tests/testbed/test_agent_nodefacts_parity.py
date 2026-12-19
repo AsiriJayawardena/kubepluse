@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import shlex
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,7 +25,9 @@ from kubepulse.snapshot.nodefacts import (
     redact_flags,
 )
 
-AGENT_TESTDATA = Path(__file__).resolve().parents[2] / "agent" / "internal" / "facts" / "testdata"
+from conftest import REPO_ROOT
+
+AGENT_TESTDATA = REPO_ROOT / "agent" / "internal" / "facts" / "testdata"
 GOLDEN = AGENT_TESTDATA / "golden" / "nodefacts-cp-v2.json"
 CASES: dict[str, Any] = json.loads((AGENT_TESTDATA / "redaction-cases.json").read_text(encoding="utf-8"))
 

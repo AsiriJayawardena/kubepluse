@@ -45,6 +45,7 @@ from kubepulse.service.settings import Settings, parse_settings
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import DetectionFilter, Store
 from promqlstub import Response, StubStore
+from runtimesignals import FrameExtractor
 
 from conftest import SCHEMA_PATH, TEST_KB
 from kubefake import KUBEPULSE_CRDS, FakeKubeClient
@@ -200,9 +201,8 @@ async def eventually(predicate: Callable[[], bool], timeout: float = 10.0) -> No
 
 def test_every_fake_extractor_follows_the_frame_source_protocol() -> None:
     """The loop's extractor contract (`features.FrameSource`): the fakes here and in
-    test_service_rollouts.py drifted from it once and hung the loop tests (review B1)."""
-    from test_service_rollouts import FrameExtractor
-
+    test_service_rollouts.py (runtimesignals.FrameExtractor) drifted from it once and hung the loop
+    tests (review B1)."""
     fakes = [FakeExtractor(), EmptyFrames(), FrameExtractor(empty_frame())]
     wanted = inspect.signature(FrameSource.extract)
     for fake in fakes:

@@ -10,8 +10,12 @@ from typing import Any
 
 import pytest
 
+# Paths for every test, whatever folder it lives in: never build one from a test file's __file__.
 DATA_DIR = Path(__file__).parent / "data"
-REPO_ROOT = Path(__file__).resolve().parents[2]
+TESTS_DIR = Path(__file__).resolve().parent
+CORE_DIR = TESTS_DIR.parent
+PACKAGE_DIR = CORE_DIR / "kubepulse"
+REPO_ROOT = CORE_DIR.parent
 
 # Canary values. None of them, nor their base64 forms, may appear in any written snapshot file.
 CANARIES = (

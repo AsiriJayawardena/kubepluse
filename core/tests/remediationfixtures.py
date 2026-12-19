@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 from typing import Any, Final
 
 import yaml
@@ -19,9 +18,9 @@ from kubepulse.kb.loader import load_kb
 from kubepulse.kb.model import KBEntry
 from kubepulse.snapshot.model import Snapshot
 
-from conftest import S1_ID, S1_POSITIVE, SCHEMA_PATH, TEST_KB, snapshot_of
+from conftest import DATA_DIR, S1_ID, S1_POSITIVE, SCHEMA_PATH, TEST_KB, snapshot_of
 
-DATA: Final = Path(__file__).parent / "data"
+DATA: Final = DATA_DIR
 S1_REPLAY: Final = DATA / "remediation" / "s1-replay.json"
 S1_PROMPT_SHA256: Final = "2034b4369b0fa0bec004ddc03e34103fa145d5d61751e3c70feda771deb13f19"
 S1_UNGROUNDED_PROMPT_SHA256: Final = "ba776774d7e86711350b78e2db1e216e4f627bfa739ac5d9dccd3147f84f1fea"

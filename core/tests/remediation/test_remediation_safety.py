@@ -24,13 +24,14 @@ from kubepulse.service.defaults import DEFAULT_LLM_API_KEY_FILE
 from kubepulse.service.serve import ServeArgs, ServeError, check_llm_api_key, serve
 from kubepulse.service.settings import ConfigError, Settings, is_cluster_local, parse_settings
 
-CORE = Path(__file__).resolve().parents[1] / "kubepulse"
+from conftest import PACKAGE_DIR
+
 ADVISE_ONLY = [
-    *sorted((CORE / "remediation").rglob("*.py")),
-    *sorted((CORE / "redaction").rglob("*.py")),
-    CORE / "api" / "routes" / "remediations.py",
-    CORE / "api" / "routes" / "analyses.py",
-    CORE / "api" / "routes" / "audit.py",
+    *sorted((PACKAGE_DIR / "remediation").rglob("*.py")),
+    *sorted((PACKAGE_DIR / "redaction").rglob("*.py")),
+    PACKAGE_DIR / "api" / "routes" / "remediations.py",
+    PACKAGE_DIR / "api" / "routes" / "analyses.py",
+    PACKAGE_DIR / "api" / "routes" / "audit.py",
 ]
 CLUSTER_MODULES = (
     "kubernetes",
@@ -65,7 +66,7 @@ def test_advise_only_code_has_no_cluster_client(path: Path) -> None:
 def test_the_only_post_is_to_the_provider() -> None:
     hits = [p.name for p in ADVISE_ONLY if '"POST"' in p.read_text(encoding="utf-8")]
     assert hits == ["openai_compatible.py"]
-    text = (CORE / "remediation" / "openai_compatible.py").read_text(encoding="utf-8")
+    text = (PACKAGE_DIR / "remediation" / "openai_compatible.py").read_text(encoding="utf-8")
     assert '"POST", f"{self.base_url}/chat/completions"' in text
     assert "follow_redirects=False" in text
 

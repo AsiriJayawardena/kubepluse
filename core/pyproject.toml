@@ -109,10 +109,19 @@ packages = ["kubepulse"]
 include = ["kubepulse", "tests", "pyproject.toml"]
 
 [tool.pytest.ini_options]
+# Tests live in folders that mirror the package (tests/<package>/); the shared helper modules and the
+# one conftest.py stay at the top of tests/. Import mode is pytest's default, `prepend`, with no
+# __init__.py under tests/: each test module is imported by its basename, so basenames must be unique
+# (tests/test_suite_layout.py checks it), and `pythonpath` puts tests/ on sys.path so the helpers
+# (`from kubefake import ...`, `from conftest import ...`) import the same way from every folder.
+# `importlib` mode was not chosen: it would load conftest a second time when tests import from it.
+# Run a subset with `python ../hack/affected-tests.py --run` or `uv run pytest -q tests/<package>`.
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
 markers = [
     "benchmark: performance budget tests (run by default; deselect with -m 'not benchmark')",
+    "slow: scale and performance tests over about 20 s (run by default; quick runs use -m 'not slow')",
 ]
 xfail_strict = true
 

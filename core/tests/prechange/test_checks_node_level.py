@@ -10,46 +10,15 @@ from typing import Any
 import pytest
 import yaml
 
+from kbhelpers import facts, snap
 from kubepulse.kb.loader import load_kb
 from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.analyzer import analyze
-from kubepulse.snapshot.formats import FORMAT
-from kubepulse.snapshot.model import Snapshot, SnapshotMeta
-from kubepulse.snapshot.writer import build_payload
 
 from conftest import MASTER, SCHEMA_PATH, TEST_KB, cp_node, k8s_node, kb_entry_dict, make_entry, workload
 
 T = "2026-12-12T00:00:00Z"
 CONTROL_PLANE = "node-role.kubernetes.io/control-plane"
-
-
-def facts(node: str, **overrides: Any) -> dict[str, Any]:
-    """A NodeFacts record: everything known and unremarkable unless overridden."""
-    record: dict[str, Any] = {
-        "format": "kubepulse-nodefacts/v1",
-        "node": node,
-        "source": "fixture",
-        "cgroup": {"fs_type": "cgroup2fs", "version": "v2"},
-        "runtime": {"name": "containerd", "version": "1.6.21"},
-        "kernel": "6.8.0-45-generic",
-        "kubelet": {
-            "version": "v1.23.17",
-            "config": {"cgroupDriver": "systemd"},
-            "flags": ["--node-ip=10.0.0.5"],
-        },
-        "static_pods": [],
-        "kernel_modules": ["br_netfilter", "overlay"],
-    }
-    record.update(overrides)
-    return record
-
-
-def snap(objects: list[dict[str, Any]], records: list[dict[str, Any]] | None = None) -> Snapshot:
-    payload = build_payload(objects, records or [])
-    meta = SnapshotMeta(format=FORMAT, id=payload.id, source="fixture", current_version="1.23")
-    return Snapshot(
-        meta=meta, objects=tuple(payload.objects), nodefacts=tuple(payload.nodefacts), form="fixture"
-    )
 
 
 def run(

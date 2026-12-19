@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, Final
 
 from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector, HoltWintersParams
@@ -24,7 +23,9 @@ from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.service.settings import parse_settings
 from syntheticstore import Fault, SyntheticStore
 
-GOLDEN: Final = Path(__file__).parent / "data" / "runtime" / "refit-small-cluster.json"
+from conftest import DATA_DIR
+
+GOLDEN: Final = DATA_DIR / "runtime" / "refit-small-cluster.json"
 STEP: Final = 60
 T0: Final = 1_765_792_800.0  # 2025-12-15T10:00:00Z
 NODES: Final = ("w-a.internal", "w-b.internal", "w-c.internal")

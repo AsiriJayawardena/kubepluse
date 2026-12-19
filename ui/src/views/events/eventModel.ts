@@ -51,6 +51,6 @@ export function aboutWorkload(event: Pick<KubeEvent, 'regarding'>, workload: Wor
 }
 
 /** Warning rows first, then Normal; each group keeps core's order (latest first). */
-export function warningsFirst(events: readonly KubeEvent[]): KubeEvent[] {
+export function warningsFirst<T extends Pick<KubeEvent, 'type'>>(events: readonly T[]): T[] {
   return [...events.filter((e) => e.type === 'Warning'), ...events.filter((e) => e.type !== 'Warning')];
 }

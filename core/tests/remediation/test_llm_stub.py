@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -19,7 +18,9 @@ from kubepulse.incidents import Incident
 from kubepulse.remediation.incident import AnalysisConfig, check_answer, prepare
 from kubepulse.remediation.validate import ChainConfig
 
-SERVER = Path(__file__).resolve().parents[2] / "testbed" / "llm-stub" / "server.py"
+from conftest import REPO_ROOT
+
+SERVER = REPO_ROOT / "testbed" / "llm-stub" / "server.py"
 LABEL = "[Stand-in provider, not an AI model]"
 
 

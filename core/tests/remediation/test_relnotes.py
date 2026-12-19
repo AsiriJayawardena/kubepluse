@@ -44,9 +44,10 @@ from kubepulse.remediation.relnotes.build_index import (
 from kubepulse.remediation.relnotes.parse import Passage, parse_changelog
 from kubepulse.remediation.validate import ChainConfig, run_chain
 
+from conftest import DATA_DIR
 from remediationfixtures import as_content, s1_answer, s1_entry, s1_finding, s1_snapshot
 
-DATA = Path(__file__).parent / "data" / "relnotes"
+DATA = DATA_DIR / "relnotes"
 KUBEADM_PR = 107533  # "Kubeadm: apply second stage ... remove the label node-role.kubernetes.io/master"
 
 

@@ -9,10 +9,10 @@ import yaml
 
 from kubepulse.service.settings import ConfigError, Settings, load_settings, parse_settings
 
-from conftest import REPO_ROOT
+from conftest import CORE_DIR, REPO_ROOT
 
 VALUES = REPO_ROOT / "charts" / "kubepulse" / "values.yaml"
-DEV_CONFIG = Path(__file__).resolve().parents[1] / "dev" / "config.yaml"
+DEV_CONFIG = CORE_DIR / "dev" / "config.yaml"
 # config.md "Chart-only values": core-configmap.yaml omits these from config.yaml.
 CHART_ONLY_KEYS = ("images", "hostPaths", "platform")
 CHART_ONLY_PATHS = (("remediation", "localModel"),)  # nested chart-only keys (hack/chart_checks.py)

@@ -8,13 +8,12 @@ from typing import Any
 
 import pytest
 
+from kbhelpers import facts, snap, write_entry
 from kubepulse.kb.loader import load_kb
 from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.analyzer import analyze
 from kubepulse.prechange.findings import finding_id
 from kubepulse.prechange.flagmatch import FlagMatch, FlagParamsError, FlagSpec, find_flag
-from test_checks_node_level import facts, snap
-from test_kb import write_entry
 
 from conftest import SCHEMA_PATH, cp_node, k8s_node, kb_entry_dict, make_entry, workload
 

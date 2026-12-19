@@ -31,7 +31,7 @@ import hashlib
 import logging
 import threading
 import time
-from collections.abc import Callable, Collection, Coroutine
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +43,7 @@ from prometheus_client import REGISTRY
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
-from kubepulse.runtime.frame import epoch_seconds, iso
+from kubepulse.runtime.frame import iso
 from kubepulse.runtime.rollout import NodeState
 from kubepulse.runtime.types import FeatureFrame
 from kubepulse.service.cache import CacheEvent
@@ -57,7 +57,7 @@ from kubepulse.service.settings import parse_settings
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import DetectionFilter, Store
 from rolloutsignals import NODES, healthy_cluster
-from runtimesignals import between, frame_of, node, noise, ts
+from runtimesignals import FrameExtractor, frame_of, node, noise, ts
 
 from conftest import SCHEMA_PATH, TEST_KB
 from kubefake import KUBEPULSE_CRDS, FakeKubeClient
@@ -87,34 +87,6 @@ class Clock:
 
     def __call__(self) -> float:
         return self.now
-
-
-class FrameExtractor:
-    """Serves a synthetic frame in place of the metrics store, with the extractor's options: a
-    refit's `step` (only points on its grid) and `features` (only those)."""
-
-    def __init__(self, frame: FeatureFrame) -> None:
-        self.frame = frame
-        self.error: Exception | None = None
-        self.errors: dict[str, str] = {}
-
-    def extract(
-        self,
-        start: float,
-        end: float,
-        *,
-        step: int | None = None,
-        features: Collection[str] | None = None,
-        stop: Callable[[], bool] | None = None,
-    ) -> FeatureFrame:
-        if self.error is not None:
-            raise self.error
-        out = between(self.frame, start, end)
-        if features is not None:
-            out = out[out["feature"].isin(set(features))]
-        if step is not None:
-            out = out[np.mod(epoch_seconds(out), step) == 0]
-        return out.reset_index(drop=True)
 
 
 def node_obj(name: str, version: str = OLD, *, cordoned: bool = False, ready: bool = True) -> dict[str, Any]:

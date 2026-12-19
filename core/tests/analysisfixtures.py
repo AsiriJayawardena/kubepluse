@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 from typing import Any, Final
 
 from incidentfixtures import (
@@ -35,7 +34,9 @@ from incidentfixtures import (
 from kubepulse.incidents import IncidentEngine, Inputs, WorkloadState
 from kubepulse.remediation.incident import IncidentPackInputs
 
-DATA: Final = Path(__file__).parent / "data"
+from conftest import DATA_DIR
+
+DATA: Final = DATA_DIR
 S14_REPLAY: Final = DATA / "remediation" / "s14-incident-replay.json"
 S14_PROMPT_SHA256: Final = "7f3f4795ecb2ba7e53a545e02b14c96239e299f09d95018f61917d23017bdc70"
 S14_CHANGE_ID: Final = "c_4b0f5d5c70260c7a"

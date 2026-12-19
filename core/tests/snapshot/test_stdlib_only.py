@@ -5,9 +5,8 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
-from pathlib import Path
 
-CORE = Path(__file__).resolve().parents[1]
+from conftest import CORE_DIR
 
 STDLIB_MODULES = (
     "kubepulse",
@@ -49,7 +48,7 @@ PROBE = textwrap.dedent(
 
 def test_snapshot_modules_import_and_run_without_pyyaml() -> None:
     result = subprocess.run(  # noqa: S603 - fixed argv, current interpreter
-        [sys.executable, "-I", "-c", PROBE, str(CORE), *STDLIB_MODULES],
+        [sys.executable, "-I", "-c", PROBE, str(CORE_DIR), *STDLIB_MODULES],
         capture_output=True,
         text=True,
         check=False,

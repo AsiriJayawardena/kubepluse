@@ -7,11 +7,11 @@ from typing import Any
 
 import pytest
 
+from kbhelpers import write_entry
 from kubepulse.kb.loader import load_kb
 from kubepulse.kb.model import KBEntry
 from kubepulse.prechange.addons import ComponentParamsError, ComponentSpec, is_digest_only
 from kubepulse.prechange.analyzer import analyze
-from test_kb import write_entry
 
 from conftest import SCHEMA_PATH, kb_entry_dict, make_entry, snapshot_of, workload
 

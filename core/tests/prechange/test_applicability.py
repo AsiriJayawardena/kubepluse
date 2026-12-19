@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
+from kbhelpers import write_entry
 from kubepulse.kb.expect import load_expect
 from kubepulse.kb.loader import Fixture, load_kb, load_schema
 from kubepulse.kb.model import KBEntry
@@ -15,7 +16,6 @@ from kubepulse.prechange.addons import ComponentParamsError, DetectSpec
 from kubepulse.prechange.analyzer import AnalysisInputError, analyze
 from kubepulse.prechange.fixtures import run_fixture
 from kubepulse.prechange.report import findings_markdown
-from test_kb import write_entry
 
 from conftest import SCHEMA_PATH, kb_entry_dict, snapshot_of, workload
 

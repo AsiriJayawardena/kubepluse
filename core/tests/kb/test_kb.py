@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
+from kbhelpers import write_entry, write_fixture
 from kubepulse.kb.expect import ExpectError, parse_expect
 from kubepulse.kb.loader import KBError, KnowledgeBase, load_kb, select_entries
 from kubepulse.kb.versions import VersionError, applies, minors_between, parse_minor
@@ -22,38 +22,6 @@ SPEC = REPO_ROOT / "docs" / "specs" / "data-formats.md"
 
 
 # ======================================================================= helpers
-
-
-def write_fixture(
-    root: Path, entry_id: str, polarity: str, findings: list[dict[str, Any]] | None = None
-) -> str:
-    rel = f"fixtures/{entry_id}/{polarity}"
-    directory = root / rel
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "meta.yaml").write_text(
-        'current_version: "1.23"\ntarget_version: "1.24"\n', encoding="utf-8"
-    )
-    (directory / "objects.yaml").write_text("", encoding="utf-8")
-    if findings is None:
-        findings = (
-            []
-            if polarity == "negative"
-            else [{"kb_id": entry_id, "object": {"kind": "BGPPeer", "name": "x"}, "min_severity": "high"}]
-        )
-    (directory / "expect.yaml").write_text(yaml.safe_dump({"findings": findings}), encoding="utf-8")
-    return rel
-
-
-def write_entry(root: Path, relpath: str, doc: Any, *, fixtures: bool = True) -> Path:
-    path = root / relpath
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if isinstance(doc, dict) and fixtures and isinstance(doc.get("id"), str):
-        doc["fixtures"] = {
-            "positive": write_fixture(root, doc["id"], "positive"),
-            "negative": write_fixture(root, doc["id"], "negative"),
-        }
-    path.write_text(doc if isinstance(doc, str) else yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
-    return path
 
 
 def label_doc(entry_id: str = "k8s-1.24-x-label", **kwargs: Any) -> dict[str, Any]:

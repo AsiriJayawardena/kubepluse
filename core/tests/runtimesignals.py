@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 import numpy as np
 import numpy.typing as npt
@@ -43,6 +43,34 @@ def between(frame: FeatureFrame, start: float, end: float) -> FeatureFrame:
     """Rows with start < ts <= end (POSIX seconds)."""
     seconds = epoch_seconds(frame)
     return frame[(seconds > start) & (seconds <= end)].reset_index(drop=True)
+
+
+class FrameExtractor:
+    """Serves a synthetic frame in place of the metrics store, with the extractor's options: a
+    refit's `step` (only points on its grid) and `features` (only those)."""
+
+    def __init__(self, frame: FeatureFrame) -> None:
+        self.frame = frame
+        self.error: Exception | None = None
+        self.errors: dict[str, str] = {}
+
+    def extract(
+        self,
+        start: float,
+        end: float,
+        *,
+        step: int | None = None,
+        features: Collection[str] | None = None,
+        stop: Callable[[], bool] | None = None,
+    ) -> FeatureFrame:
+        if self.error is not None:
+            raise self.error
+        out = between(self.frame, start, end)
+        if features is not None:
+            out = out[out["feature"].isin(set(features))]
+        if step is not None:
+            out = out[np.mod(epoch_seconds(out), step) == 0]
+        return out.reset_index(drop=True)
 
 
 def noise(n: int, sd: float, seed: int) -> Array:

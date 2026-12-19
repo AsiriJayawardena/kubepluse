@@ -11,10 +11,11 @@ import time
 import urllib.parse
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
 
-DATA = Path(__file__).parent / "data" / "promql"
+from conftest import DATA_DIR
+
+DATA = DATA_DIR / "promql"
 
 Response = tuple[int, bytes, float]
 Responder = Callable[[str, dict[str, str]], Response]

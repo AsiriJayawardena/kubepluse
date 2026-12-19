@@ -46,7 +46,7 @@ describe('eventModel', () => {
       { id: 'b', type: 'Warning' },
       { id: 'c', type: 'Normal' },
       { id: 'd', type: 'Warning' },
-    ] as Parameters<typeof warningsFirst>[0];
+    ];
     expect(warningsFirst(rows).map((e) => e.id)).toEqual(['b', 'd', 'a', 'c']);
   });
 });
