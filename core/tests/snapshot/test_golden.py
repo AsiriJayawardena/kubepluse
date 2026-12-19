@@ -2,7 +2,7 @@
 
 The expected file was generated once from `conftest.sample_raw_objects()` and reviewed by hand.
 To regenerate it after an intended change to the reduction rules (which needs an ADR), run
-`KUBEPULSE_UPDATE_GOLDEN=1 uv run pytest tests/test_golden.py` and review the diff line by line.
+`KUBEPULSE_UPDATE_GOLDEN=1 uv run pytest tests/snapshot/test_golden.py` and review the diff line by line.
 """
 
 from __future__ import annotations

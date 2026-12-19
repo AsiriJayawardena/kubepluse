@@ -328,6 +328,7 @@ def test_readyz_stays_ready_and_reports_a_configured_store_that_is_down(
     assert response.json()["checks"]["informers"]["synced"] is True
 
 
+@pytest.mark.slow  # about 20 s
 def test_readyz_never_waits_for_a_hanging_metrics_store(tmp_path: Path, stores: list[Store]) -> None:
     # Review finding 4: the store accepts connections and never answers. Readiness must read the
     # background ping's cached result, answer well within the probe timeout, and stay ready.

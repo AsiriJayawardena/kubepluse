@@ -58,6 +58,8 @@ Details: ADR-0004 (runtime data path) and ADR-0006 (technology stack).
 | `core/kubepulse/api/` | FastAPI app, SSE stream, OpenAPI | Python |
 | `core/kubepulse/store/` | SQLAlchemy models, Alembic migrations | Python |
 | `core/kubepulse/cli.py` | The `kubepulse` CLI (`analyze`, `snapshot`, `diff`, `serve`, `remediate`, `kb`) | Python |
+| `core/tests/` | Tests in folders that mirror `core/kubepulse/` (plus `cli/` and `testbed/`); shared helper modules, `conftest.py` and `data/` at the top | Python |
+| `hack/affected-tests.py` | Picks the core test folders a change can break (package fan-out from the real imports) | Python |
 | `agent/` | Node agent and canary (`cmd/kubepulse-agent`, `cmd/kubepulse-canary`, `internal/...`) | Go |
 | `ui/` | Dashboard (Vite) | TypeScript, React |
 | `kb/` | KB entries (`k8s/`, `addons/`, `readiness/`), schema, fixtures, inventory | YAML |
@@ -79,7 +81,11 @@ Create directories as work lands, following this map.
 | Prerequisites | `make doctor` |
 | Pinned tools (helm, kubeconform, golangci-lint, kind v0.20.0 into `bin/`) | `make tools` |
 | Everything | `make test` |
-| Core | `cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse` |
+| Core, full suite (once before a commit, or on request) | `make test-core`, or `cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse` |
+| Core while working: only the test folders the changes can break, with their fan-out | `make test-core-affected [BASE=ref]` (runs `python hack/affected-tests.py --explain --run`; also `--files PATH...`, `--base REF`, and pytest arguments after `--`) |
+| Core, affected tests without those marked `slow` | `make test-core-quick [BASE=ref]` |
+| Core, one test folder | `make test-core-pkg PKG=runtime` (runs `cd core && uv run pytest -q tests/<folder>`) |
+| Check the selector's fan-out table against the imports | `python hack/affected-tests.py --check-table` (also a test in `core/tests/test_affected_tests.py`) |
 | Core service against kind (Phase 1) | `cd core && uv run kubepulse serve --context kind-kubepulse-default --config <dev config>`; the config path is decided in Phase 1 and does not go under `charts/kubepulse/ci/`, which holds only values files |
 | Analyze a snapshot | `cd core && uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md] [--out FILE]` (exit 3 when a finding is high or above) |
 | Write core's OpenAPI document (no cluster, config or store) | `cd core && uv run kubepulse openapi [--out FILE]` (the UI's `pnpm gen:api` uses it) |
@@ -90,6 +96,7 @@ Create directories as work lands, following this map.
 | Validate a snapshot | `cd core && uv run kubepulse snapshot validate DIR [--output json]` |
 | Agent and canary | `cd agent && go test ./... && go vet ./... && golangci-lint run` |
 | UI | `cd ui && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build` |
+| UI while working: tests for changed files, or tests related to given files | `cd ui && pnpm test:changed`, or `cd ui && pnpm test:related src/path/file.ts` |
 | Chart (lint, kubeconform with CRD schemas, RBAC and schema checks) | `make test-chart` (runs `bash hack/check-chart.sh`) |
 | Testbed and scenario scripts (no cluster; shellcheck when installed) | `make test-testbed` (runs `bash testbed/tests/run.sh`) |
 | Build images (core, agent, canary; Dockerfiles in `core/` and `agent/`, context = repo root) and load them into kind | `make images CONTEXT=kind-kubepulse-default` (runs `bash hack/images.sh <context>`; `BUILD_ONLY=1` builds only) |
@@ -149,6 +156,9 @@ When you add a component, add its commands to the Makefile `test` target and to 
 ## Definition of done
 
 - Tests and linters pass for every touched component.
+  - Core, while working: `make test-core-affected` (or `python hack/affected-tests.py --run`).
+  - Core, at handoff: the affected tests with their fan-out (`make test-core-affected`), plus `cd core && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse`.
+  - Core, the full suite (`make test-core`, or `cd core && uv run pytest -q`, about 3,000 tests): once before a commit or on request, not after every change.
 - New behaviour has tests: fixtures for checks, synthetic signals for detectors, recorded responses for providers.
 - Specs, ADRs, this file's tables and the relevant skill are updated.
 - For scenario or experiment work, a run directory with a manifest exists and you report its path.

@@ -74,7 +74,7 @@ Settled in the implementation (`remediation/validate.py`, `evidence.py`, `unsafe
 - **In-cluster status today (ADR-0010):** `kubeconform` skipped (no offline schemas bundled), `dry_run` skipped even when `validation.dryRun` is true (the chart has no dry-run RBAC or admission guard yet, so no write path exists in core), `policy` skipped (engine `none`, or an engine core does not run yet), `sandbox` skipped. Each skip states its reason, and `valid` means schema and evidence passed, a patch exists and no step failed. Summaries say "schema and evidence checks passed", never a bare "valid".
 - **Unsafe categories:** `deletes_or_scales_down_workload` (deleting a Namespace, CRD or Node counts), `disables_security_control` (`failurePolicy: Ignore` is `borderline`), `broadens_rbac` (any added or changed rules, subjects or roleRef; removals are not flagged), `removes_limits`, `touches_kube_system` (objects in, and the Namespace objects of, `kube-system`, `kube-public`, `kube-node-lease`) and `cluster_wide_cni_change` (both only when the target is not the finding's object; Calico's two API groups count as one), `removes_availability_protection`.
 - **Validation runs in a thread** (`asyncio.to_thread`), like the pack build: nothing CPU-heavy in the engine runs on core's event loop.
-- **No write path:** `tests/test_remediation_safety.py` checks that the remediation and redaction packages and their routes import no cluster client and hold no write verb; the only POST goes to the provider.
+- **No write path:** `tests/remediation/test_remediation_safety.py` checks that the remediation and redaction packages and their routes import no cluster client and hold no write verb; the only POST goes to the provider.
 
 ## Modes
 
@@ -145,3 +145,10 @@ Cluster objects can carry text that looks like instructions (annotations, Config
 - The system prompt says data blocks are untrusted.
 - The validation chain decides regardless of what the text says.
 - Add a test fixture with an injected annotation, and assert that the suggestion does not follow it.
+
+## Running the tests
+
+- Remediation and incident-analysis tests live in `core/tests/remediation/` (providers, packs, validation, release notes, the llm-stub, safety) and `core/tests/redaction/`; the API routes are in `core/tests/api/`. Shared data comes from the top-level helpers `remediationfixtures.py`, `analysisfixtures.py` and `openaistub.py`.
+- While working: `make test-core-affected` (or `python hack/affected-tests.py --run`). A change under `kubepulse/remediation/` also runs `api`, `cli`, `incidents`, `redaction` and `service`; one under `kubepulse/redaction/` also runs `incidents`, `remediation` and `service`; `testbed/llm-stub/` runs `remediation`.
+- At handoff: the affected tests with their fan-out, plus `cd core && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse`.
+- The full suite (`make test-core`, or `cd core && uv run pytest -q`) runs once before a commit or when asked.

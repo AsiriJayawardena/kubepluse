@@ -39,4 +39,5 @@ Load the matching skill before doing that kind of work:
 - Delegate multi-file work to subagents so the main context stays small. Read each handoff block before continuing.
 - Use plan mode for anything that touches more than about 5 files, crosses components, or changes a spec or ADR.
 - Write files with the Write and Edit tools, not shell heredocs.
+- Run the core tests a change can break, not the whole suite each time: `make test-core-affected` (or `python hack/affected-tests.py --run`; `--explain` says why each folder was picked) while working, the same plus ruff, format and mypy at handoff, and the full suite (`make test` or `cd core && uv run pytest -q`) once before a commit or when asked. Core tests live in `core/tests/<package>/`; shared helpers stay at the top of `core/tests/`.
 - Look up the active phase in `docs/roadmap.md` at the start of each session, and say which phase a task belongs to.

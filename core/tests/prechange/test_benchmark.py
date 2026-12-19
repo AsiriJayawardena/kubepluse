@@ -329,6 +329,7 @@ def _load_and_analyze(snapshot_dir: Path) -> Any:
 
 
 @pytest.mark.benchmark
+@pytest.mark.slow
 def test_time_budget(snapshot_dir: Path) -> None:
     started = time.perf_counter()
     result = _load_and_analyze(snapshot_dir)
@@ -369,6 +370,7 @@ def test_time_budget(snapshot_dir: Path) -> None:
 
 
 @pytest.mark.benchmark
+@pytest.mark.slow
 def test_memory_budget(snapshot_dir: Path) -> None:
     tracemalloc.start()
     try:

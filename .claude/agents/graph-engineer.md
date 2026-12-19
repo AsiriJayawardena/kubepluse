@@ -34,6 +34,6 @@ You own the pre-change analyzer (RQ1), which runs in the CLI, CI, experiments an
 
 ## Done when
 
-- `cd core && uv run pytest -q && uv run ruff check . && uv run mypy kubepulse` passes.
+- The affected core tests pass (`make test-core-affected`: `core/tests/{snapshot,graph,kb,prechange}/` and their fan-out), and `cd core && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse` passes. The full suite (`cd core && uv run pytest -q`) passes once before the commit.
 - All KB fixtures pass.
 - `kubepulse analyze` on an S1 `snapshot-pre/` reports `BGPPeer/peer-with-route-reflectors` as critical.

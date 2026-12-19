@@ -61,7 +61,7 @@ Keep template ids stable as `hash(namespace, container, first template text)`, a
 - **Table tests:** masker, CRI parser and the window state machine.
 - **Drain:** golden tests against Drain3 output on LogHub samples (record their versions).
 - **Fake client-go:** heartbeat, report and facts publishing (`internal/kube/kubetest` has a dynamic fake whose status apply replaces the status, as a forced apply does).
-- **Redaction parity:** `internal/facts/redact.go` ports `core/kubepulse/snapshot/nodefacts.py`. Change both together, and add the case to `internal/facts/testdata/redaction-cases.json`, which Go (`redact_test.go`) and Python (`core/tests/test_agent_nodefacts_parity.py`) both check. The golden record `testdata/golden/nodefacts-cp-v2.json` is hand-written; the Go test compares the collector's output with it and the Python test parses it.
+- **Redaction parity:** `internal/facts/redact.go` ports `core/kubepulse/snapshot/nodefacts.py`. Change both together, and add the case to `internal/facts/testdata/redaction-cases.json`, which Go (`redact_test.go`) and Python (`core/tests/testbed/test_agent_nodefacts_parity.py`) both check. The golden record `testdata/golden/nodefacts-cp-v2.json` is hand-written; the Go test compares the collector's output with it and the Python test parses it.
 - **Fake clock:** intervals and windows.
 - **Probes:** an `httptest` canary.
 - **e2e on kind:** every node shows a fresh Lease, NodeFacts and NodeReport; probe metrics reach the metrics store; kill and restore remote write and see the data replayed.

@@ -36,7 +36,7 @@ To try it, you need a PDB that allows no disruptions, for example a one-replica 
 
 For **Explain with AI**, run scenario S14 fault A (a missing image tag), open the `image_pull` incident
 and click **Explain with AI**. Needs `incidents.explain` other than `off` and token auth for the POST.
-`tests/test_llm_stub.py` (core) runs the stub's answer through core's checks on the recorded S14 pack.
+`tests/remediation/test_llm_stub.py` (core) runs the stub's answer through core's checks on the recorded S14 pack.
 
 ## What it exercises
 

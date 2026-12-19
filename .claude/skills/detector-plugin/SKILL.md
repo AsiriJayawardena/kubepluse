@@ -225,6 +225,11 @@ No detection fired in the 30 measured windows of each case. Toto: not measured (
 
 ## Tests
 
+Where they live and what to run:
+- Detector, feature, engine and rollout-context tests are in `core/tests/runtime/`; the detection loop, rollouts and the node history are in `core/tests/service/`. Synthetic signals come from the top-level helpers `runtimesignals.py` (with `FrameExtractor`, the fake metrics store) and `rolloutsignals.py`.
+- While working: `make test-core-affected` (a change under `kubepulse/runtime/` also runs `api`, `cli` and `service`), or one folder with `make test-core-pkg PKG=runtime`. `make test-core-quick` skips the scale tests marked `slow` (the 200-node refit, the 2,000-node history).
+- At handoff: the affected tests with their fan-out, plus `cd core && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse`. The full suite (`cd core && uv run pytest -q`) runs once before a commit or when asked.
+
 Synthetic-signal unit tests covering:
 - a step drop at a known step (step mode detects within 2 windows)
 - one bad node in the upgraded cohort (cohort detects; step stays quiet)

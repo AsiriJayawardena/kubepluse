@@ -96,6 +96,7 @@ REFIT = textwrap.dedent(
 # ---------------------------------------------------------------- 200 nodes
 
 
+@pytest.mark.slow
 def test_a_200_node_refit_stays_bounded_and_no_answer_nears_the_cap() -> None:
     nodes = node_names(200)
     engine = RuntimeEngine([RulesDetector(), HoltWintersDetector(window_seconds=STEP)], window_seconds=STEP)

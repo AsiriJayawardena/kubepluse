@@ -119,6 +119,8 @@ Exit codes: 0 when there are no findings at `high` or above; 3 when there are; 2
 
 ## Tests
 
+- Tests live in `core/tests/snapshot/`, `graph/`, `kb/`, `prechange/` and `cli/` (`kubepulse analyze`/`diff`). Shared builders are in `conftest.py` (`make_entry`, `snapshot_of`, `k8s_node`, ...) and `kbhelpers.py` (`write_entry`, `facts`, `snap`).
+- While working: `make test-core-affected`. A change under `kubepulse/graph/` also runs `incidents`, `kb`, `prechange` and `remediation`; one under `kubepulse/snapshot/` reaches nearly every folder, because everything reads snapshots. At handoff: the affected tests plus ruff, format and mypy; the full suite (`cd core && uv run pytest -q`) runs once before a commit. The 5,000-object benchmark is marked `slow`.
 - Every KB fixture runs as a parametrized case.
 - Every selector rule has unit tests.
 - Every adapter has fixtures.

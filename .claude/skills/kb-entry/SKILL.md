@@ -65,7 +65,7 @@ schema/kb-entry.schema.json    from data-formats §3.3
    - **Removals seen only in manifests:** put the manifests in `manifests/`.
    - **Predicate values:** write them as strings (`"true"`, `"1"`); data-formats §3.2 has the typing rules.
    - **Component:** use the specific component (`kube-controller-manager`, `kube-scheduler`, `etcd`, or the add-on name), not `kubernetes`, when the change belongs to it.
-7. Run `make kb-validate`, then `cd core && uv run pytest -q -k <id>`.
+7. Run `make kb-validate`, then `cd core && uv run pytest -q tests/kb tests/prechange -k <id>`. A change under `kb/` selects exactly those two folders (`make test-core-affected`); the full suite runs once before a commit.
 8. Hand over as `draft` with a checklist for the author: URLs opened, quote, version, check semantics.
 
 ## Add-on compatibility matrices

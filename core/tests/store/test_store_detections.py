@@ -263,6 +263,7 @@ def test_episodes_are_keyed_by_the_top_feature_even_without_signals(store: Store
     assert [(d["id"][-1], d["feature"]) for d in found] == [("3", PROBE), ("1", "")]
 
 
+@pytest.mark.slow  # about 20 s
 def test_a_window_with_more_rows_than_the_old_read_cap_keeps_its_newest_episode(tmp_path: Path) -> None:
     # The old read was ascending and capped at 200,000 rows, so the newest episode was dropped.
     engine = sqlite_engine(tmp_path / "busy.db")

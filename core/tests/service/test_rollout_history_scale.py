@@ -22,10 +22,14 @@ import time
 import tracemalloc
 from typing import Any
 
+import pytest
+
 from kubepulse.runtime.rollout import RolloutSpec, build_rollout_context
 from kubepulse.service.cache import CacheEvent
 from kubepulse.service.crds import NODE_REPORTS
 from kubepulse.service.rollouts import NodeHistory
+
+pytestmark = pytest.mark.slow  # scale tests: quick runs (`-m "not slow"`) skip them
 
 NODES = 2000
 T0 = 1_765_800_000.0
