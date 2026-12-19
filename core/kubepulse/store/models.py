@@ -8,9 +8,10 @@ and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remedi
 `provider_calls` (revision 0003), Phase 2 slice 3a `detections` (revision 0004) and slice 3b
 `rollouts`, `rollout_steps` and `recommendations` (revision 0005), track I2 `incidents`,
 `incident_triggers` and `incident_links` (revision 0006), track I4 `analyses` plus
-`provider_calls.analysis_id` (revision 0007), and track E1 `events`, the Kubernetes Events store
-(revision 0008). Later tracks add their own tables in new Alembic revisions; nothing here assumes
-they are absent.
+`provider_calls.analysis_id` (revision 0007), track E1 `events`, the Kubernetes Events store
+(revision 0008), `rollouts.settled_at` (revision 0009) and the Phase 4 API track
+`settings_overrides` (revision 0010). Later tracks add their own tables in new Alembic revisions;
+nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -280,6 +281,23 @@ class AuditRecord(Base):
     target: Mapped[str | None] = mapped_column(String(512))
     request_id: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class SettingsOverride(Base):
+    """One runtime override of a configuration key (config.md "Runtime overrides"; revision 0010).
+
+    `key` is the dotted camelCase path as config.yaml writes it (`remediation.mode`). `value` wraps
+    the value as `{"v": value}`, so a JSON null (`remediation.provider.seed: null`) is never confused
+    with SQL NULL. No writable key holds a credential.
+    """
+
+    __tablename__ = "settings_overrides"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    updated_at: Mapped[str] = mapped_column(TS)
+    updated_by: Mapped[str] = mapped_column(String(256))
+    request_id: Mapped[str | None] = mapped_column(String(64))
 
 
 class Detection(Base):

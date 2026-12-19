@@ -37,7 +37,8 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 
 | Method | Path | Purpose | Response |
 |---|---|---|---|
-| GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store connectivity, and no background loop that has stopped. The metrics store does **not** gate readiness (decided 2026-12-15): when it is down, core stays ready and degrades, `checks.metrics_store.ok` is `false`, and only the series endpoints fail (503), so the dashboard, findings and change history stay reachable during a metrics outage. `checks.loops` is `{ok, stopped, failing}`: `stopped` names loops (informers, discovery, heartbeats, leader tasks) that ended on their own and makes the replica not ready; `failing` names loops that keep failing (five rounds in a row: an informer, discovery, the elector) and is reported without changing readiness, so one broken API group cannot take a replica out. Loops survive any exception and retry with backoff | 200 or 503 |
+| GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store connectivity, and no background loop that has stopped. The metrics store does **not** gate readiness (decided 2026-12-15): when it is down, core stays ready and degrades, `checks.metrics_store.ok` is `false`, and only the series endpoints fail (503), so the dashboard, findings and change history stay reachable during a metrics outage. `checks.loops` is `{ok, stopped, failing}`: `stopped` names loops (informers, discovery, heartbeats, leader tasks) that ended on their own and makes the replica not ready; `failing` names loops that keep failing (five rounds in a row: an informer, discovery, the elector) and is reported without changing readiness, so one broken API group cannot take a replica out. Loops survive any exception and retry with backoff. Each check has its own schema in the OpenAPI document (see "Readiness") | 200 or 503 `{ready, checks}` |
+| GET | `/api/v1/about` | What this core is and how it is set up: version and commit, auth mode, remediation mode, AI provider and model, never a secret (see "About") | `About` |
 | GET | `/api/v1/overview` | Cluster overview view. `detections` counts the runtime detections of the last 24 h (see "Runtime detections"); `rollouts.active` counts the stored rollouts in phase `Watching` (see "Rollouts"); `incidents.open` counts the open incidents and `incidents.critical` those of them at `critical` (see "Incidents") | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, detections:{last_24h, investigate, pause}, last_assessment}` |
 | GET | `/api/v1/findings?severity=&phase=&kb_id=&namespace=&kind=&q=&status=open\|resolved` | List findings | `{items: Finding[], next_cursor}` |
 | GET | `/api/v1/findings/{id}` | Finding detail. `remediations` holds the finding's 20 newest remediation jobs, newest first, in the `GET /remediations/{id}` shape | `Finding` + `{kb_entry, remediations: Remediation[], history}` |
@@ -53,7 +54,7 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/nodes/{name}/series?feature=&from=&to=&step=` | One node's series for a catalogue feature (see "Series catalogue"). `from` defaults to `to` minus 1 h, `to` to now; the window is at most 7 d | `{feature, unit, from, to, step, points: [[ts, value]]}` |
 | GET | `/api/v1/series?feature=&from=&to=&step=` | The same feature for every node, for the overview. Same window and `step` rules | `{feature, unit, from, to, step, series: [{node, points: [[ts, value]]}]}` |
 | GET | `/api/v1/series/features` | The catalogue with each feature's availability in this cluster | `{items: [{feature, unit, description, availability}], checked_at}` |
-| GET | `/api/v1/workloads?namespace=&kind=` and `/api/v1/workloads/{ns}/{kind}/{name}` | Workloads with risk, findings and log-template trends | |
+| GET | `/api/v1/workloads?namespace=&kind=&limit=&cursor=` and `/api/v1/workloads/{ns}/{kind}/{name}` | Workloads from the cluster cache: replicas, status, images, owner, pods and restarts, and their open findings and incidents (see "Workloads"). Risk and log-template trends are not served yet | `{items: Workload[], next_cursor}`; detail `Workload` + `{selector, conditions, pod_list}` |
 | GET | `/api/v1/timeline?from=&to=&types=event,change,finding,detection,step,remediation,incident&actor=` | One merged timeline, newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive; the window defaults to the 24 hours before `to`, which defaults to now. `types` defaults to all. `change` items come from the change journal (data-formats §8) and follow `actor` (as in `/changes`, default `user,unknown`). A finding gives one item when it opens (`first_seen`) and one when it resolves (`resolved_at`); an incident gives the items listed under "Incidents". See "Phasing" | `{items: [{ts, type, title, ref, object, actor, severity, rollout_id}], next_cursor}`; `ref` is the item's id in its own endpoint, `actor` is set on change items only, `severity` on finding and incident items only, `rollout_id` on step items only |
 | GET | `/api/v1/changes?from=&to=&namespace=&kind=&name=&actor=user,controller,unknown,all&category=` | Change records (data-formats §8), newest first. `actor` and `category` take comma-separated lists; `actor` defaults to `user,unknown` (deletes are `unknown`, data-formats §8), and `all` removes the filter. `namespace=` (empty) selects cluster-scoped objects. `from` and `to` are inclusive | `{items: Change[], next_cursor}` |
 | GET | `/api/v1/changes/{id}` | One change record | `Change` |
@@ -68,22 +69,24 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | POST | `/api/v1/findings/{id}/remediations` | `{provider?, grounded?: true}`; starts a suggestion job (see "Remediation jobs"). Write permission; refused when `remediation.mode` is `none` | 202 `{id}` |
 | GET | `/api/v1/remediations/{id}` | The job with its Suggestion and ValidationReport (see "Remediation jobs") | `Remediation` |
 | POST | `/api/v1/remediations/{id}/pull-request` | Opens a PR (only when `remediation.mode = pull-request` and validation passed) | `{url}` |
-| GET, PUT | `/api/v1/settings` | Detectors, thresholds, providers (secrets never returned), redaction rules | |
+| GET, PUT | `/api/v1/settings` | The configuration in effect, with each runtime-writable key's origin (config file or runtime override) and the stored overrides (see "Settings"). PUT `{set?, reset?}` changes overrides: write permission, only the keys config.md "Runtime overrides" lists, audited. Secrets are never returned | `SettingsView` |
 | GET | `/api/v1/audit?from=&to=&type=provider_call,action` | Provider calls (data-formats §6 ProviderCall, redacted; remediation and incident-analysis calls) and audited API actions (settings changes, assessment, remediation and incident-analysis requests), newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive and optional (no bound by default); `type` takes a comma-separated list and defaults to both | `{items: [{ts, type, ref, provider_call, action}], next_cursor}`; `provider_call` is set on `provider_call` items and `action` (`{id, ts, actor, action, target, request_id, detail}`) on `action` items |
 | GET | `/api/v1/stream` | Server-Sent Events | see below |
 
-**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land. As of Phase 2 slice 3a (track D2), `GET /detections` and `GET /detections/{id}` are registered and the timeline's `detection` type returns one item per detection **episode start** (not per window): an episode is consecutive windows with a detection for the same (`detector`, `entity_kind`, `entity`, top contributing feature), and a new episode starts after a gap of more than 2 windows (`intelligence.runtime.windowSeconds`). `ref` is the detection id of the episode's first window, `object` the entity, and `title` is `"<detector>: <entity> <top feature> (risk 0.84)"` (the first window's risk, two decimals). A flapping fault therefore adds one item per episode, not one per window. As of Phase 3 track A1, `POST /findings/{id}/remediations`, `GET /remediations/{id}` and `GET /audit` are registered, and the timeline's `remediation` type returns one item per finished remediation job (at `completed_at`; `ref` is the remediation id, `object` the finding's object key). Its title ends in `failed`, `insufficient context`, `schema and evidence checks passed` or `validation failed`, never a bare "valid" (ADR-0010). As of Phase 2 slice 3b (track R2), the four `/rollouts` endpoints are registered (see "Rollouts") and the timeline's `step` type returns one item per rollout step **start** (`ts` = the step's `ts_start`; `ref` the step id; `rollout_id` its rollout; `object` the node's key `/Node//<node>`; `title` `"<kind> <node> (rollout <from_version> to <to_version>)"`). A step stored under two rollouts (one superseded the other) gives one item, under the older rollout: the one with the earliest `started_at` (the smaller id breaks a tie). As of Phase 2 track I2, `GET /incidents` and `GET /incidents/{id}` are registered (see "Incidents"), the overview's `incidents` counts come from the store, and the timeline's `incident` type returns items. As of Phase 2 track I4, `POST /incidents/{id}/analysis` and `GET /analyses/{id}` are registered (see "Incident analyses"), incidents list their analysis ids in `analyses`, provider calls of analyses appear in `GET /audit` (`kind: incident_analysis`), and SSE `analysis.updated` is sent. The timeline has no analysis type. As of Phase 2 track E1 (the Events store), `GET /events` and `GET /events/{id}` are registered (see "Events"), the timeline's `event` type returns items, incidents take Event signals (triggers of kind `event`), and incident analysis packs get E items.
+**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land. As of Phase 2 slice 3a (track D2), `GET /detections` and `GET /detections/{id}` are registered and the timeline's `detection` type returns one item per detection **episode start** (not per window): an episode is consecutive windows with a detection for the same (`detector`, `entity_kind`, `entity`, top contributing feature), and a new episode starts after a gap of more than 2 windows (`intelligence.runtime.windowSeconds`). `ref` is the detection id of the episode's first window, `object` the entity, and `title` is `"<detector>: <entity> <top feature> (risk 0.84)"` (the first window's risk, two decimals). A flapping fault therefore adds one item per episode, not one per window. As of Phase 3 track A1, `POST /findings/{id}/remediations`, `GET /remediations/{id}` and `GET /audit` are registered, and the timeline's `remediation` type returns one item per finished remediation job (at `completed_at`; `ref` is the remediation id, `object` the finding's object key). Its title ends in `failed`, `insufficient context`, `schema and evidence checks passed` or `validation failed`, never a bare "valid" (ADR-0010). As of Phase 2 slice 3b (track R2), the four `/rollouts` endpoints are registered (see "Rollouts") and the timeline's `step` type returns one item per rollout step **start** (`ts` = the step's `ts_start`; `ref` the step id; `rollout_id` its rollout; `object` the node's key `/Node//<node>`; `title` `"<kind> <node> (rollout <from_version> to <to_version>)"`). A step stored under two rollouts (one superseded the other) gives one item, under the older rollout: the one with the earliest `started_at` (the smaller id breaks a tie). As of Phase 2 track I2, `GET /incidents` and `GET /incidents/{id}` are registered (see "Incidents"), the overview's `incidents` counts come from the store, and the timeline's `incident` type returns items. As of Phase 2 track I4, `POST /incidents/{id}/analysis` and `GET /analyses/{id}` are registered (see "Incident analyses"), incidents list their analysis ids in `analyses`, provider calls of analyses appear in `GET /audit` (`kind: incident_analysis`), and SSE `analysis.updated` is sent. The timeline has no analysis type. As of Phase 2 track E1 (the Events store), `GET /events` and `GET /events/{id}` are registered (see "Events"), the timeline's `event` type returns items, incidents take Event signals (triggers of kind `event`), and incident analysis packs get E items. As of the Phase 4 API track, `GET /about`, `GET` and `PUT /settings`, `GET /workloads` and `GET /workloads/{ns}/{kind}/{name}` are registered, SSE `settings.changed` is sent, and `/readyz` `checks` is typed per check in the OpenAPI document (its JSON is unchanged). `POST /remediations/{id}/pull-request` is still not registered.
 
 ## Series catalogue (`/series`, `/nodes/{name}/series`)
 
-Core queries the metrics store (`collection.prometheusUrl`; the chart renders the VictoriaMetrics Service URL there in bundled mode) with PromQL it owns. A client names a **feature**, never a query. An unknown `feature` answers 400 `invalid-parameter`. Each expression is aggregated `by (node)`, and the node endpoint adds a `node="<name>"` matcher inside the selectors. `{w}` is `max(step, 5m)`. The detector slice extends this table (data-formats §5); names stay stable.
+Core queries the metrics store (`collection.prometheusUrl`; the chart renders the VictoriaMetrics Service URL there in bundled mode) with PromQL it owns. A client names a **feature**, never a query. An unknown `feature` answers 400 `invalid-parameter`. Each expression is aggregated `by (node)`, and the node endpoint adds a `node="<name>"` matcher inside the selectors. `{w}` is `max(step, 5m)`, the range of `rate()` and `increase()`. `{s}` is `max(step, 30s)`, the step's own span for `avg_over_time()` of a per-round gauge: each point is the mean of the probe rounds in its step, never the last round alone (data-formats §5, `probe_*_success`: VictoriaMetrics' default rollup and Prometheus' lookback both return the last 15 s round for a bare selector, and `dns` and `large_payload` are 0 or 1 per round). A step without a sample has no point; nothing carries over. The 30 s floor keeps at least two otelcol scrapes (every 15 s) in a span. The detector slice extends this table (data-formats §5); names stay stable.
 
 | Feature | Unit | PromQL (node matcher shown as `{n}`) | Source |
 |---|---|---|---|
-| `probe_success:cross_node_host` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_host"{n}})` | agent |
-| `probe_success:cross_node_pod` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="cross_node_pod"{n}})` | canary via agent |
-| `probe_success:dns` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="dns"{n}})` | canary via agent |
-| `probe_success:large_payload` | ratio | `avg by (node) (kubepulse_probe_success_ratio{probe="large_payload"{n}})` | canary via agent |
+| `probe_success:cross_node_host` | ratio | `avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="cross_node_host"{n}}[{s}]))` | agent |
+| `probe_success:cross_node_pod` | ratio | `avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="cross_node_pod"{n}}[{s}]))` | canary via agent |
+| `probe_success:dns` | ratio | `avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns"{n}}[{s}]))` | canary via agent |
+| `probe_success:large_payload` | ratio | `avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="large_payload"{n}}[{s}]))` | canary via agent |
+| `probe_failure_rate:<probe>` | ratio | `sum by (node) (increase(kubepulse_probe_failures_total{probe="<probe>"{n}}[{w}])) / sum by (node) (increase(kubepulse_probe_attempts_total{probe="<probe>"{n}}[{w}]))`, for each of the four probes: the share of the probes started in `{w}` that failed (agent-protocol.md, "Probe failures") | canary via agent; agent for `cross_node_host` |
+| `probe_failure_rate:<probe>:<reason>` | ratio | the same with `reason="<reason>"` in the failures selector only, for each probe and each reason (`timeout`, `dns`, `refused`, `http_status`, `other`), so the reasons of one probe add up to its rate | as above |
 | `probe_latency_p95` | seconds | `histogram_quantile(0.95, sum by (node, le) (rate(kubepulse_probe_latency_seconds_bucket{{n}}[{w}])))` (all probes) | agent |
 | `probe_latency_p95:<probe>` | seconds | the same with `probe="<probe>"`, for each of the four probes | agent |
 | `node_cpu` | cores | `max by (node) (k8s_node_cpu_usage{{n}})` | otelcol kubeletstats |
@@ -91,8 +94,8 @@ Core queries the metrics store (`collection.prometheusUrl`; the chart renders th
 | `pod_restarts` | restarts per `{w}` | `sum by (node) (increase(kube_pod_container_status_restarts_total[{w}]) * on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{{n}}))` | kube-state-metrics |
 | `upgrade_window` | bool (0 or 1) | `max by (node) (kubepulse_upgrade_window{{n}})` | agent |
 
-- `ts` is an RFC 3339 UTC timestamp. `value` is a number; samples that are NaN or infinite are dropped.
-- `step` takes seconds (`30`) or a duration (`30s`, `5m`, `1h`). Core raises it so a range returns at most 1,000 points (`ceil(range / 999)` seconds), lowers it to at most the window's span (one point), and answers the effective value in `step`. Without `step`, core picks `max(15 s, range / 300)`, also capped at the span. The rate window `{w}` follows the effective step, so it is never longer than the 7-day maximum window. A zero or malformed `step` (including one too large to be a number), a window longer than 7 d, or `from` after `to` answers 400.
+- `ts` is an RFC 3339 UTC timestamp. `value` is a number; samples that are NaN or infinite are dropped. So a `probe_failure_rate` step in which the node started no probe of that kind (0 / 0) has no point, and a counter reset (agent or canary restart) is absorbed by `increase()`.
+- `step` takes seconds (`30`) or a duration (`30s`, `5m`, `1h`). Core raises it so a range returns at most 1,000 points (`ceil(range / 999)` seconds), lowers it to at most the window's span (one point), and answers the effective value in `step`. Without `step`, core picks `max(15 s, range / 300)`, also capped at the span. The rate window `{w}` and the span `{s}` follow the effective step, so neither is longer than the 7-day maximum window. A zero or malformed `step` (including one too large to be a number), a window longer than 7 d, or `from` after `to` answers 400.
 - A feature with no data in the window returns `points: []` (or `series: []`), not an error.
 - Metrics store unreachable or timing out: 503 `metrics-store-unavailable`. The store answered with an error for the query: 502 `metrics-store-error`. No `collection.prometheusUrl`: 501 `metrics-store-not-configured`. An unknown node: 404.
 - `availability` in `/series/features` is `available`, `missing` (the series has no sample in the last 5 minutes) or `unknown` (not checked yet, or the store was unreachable). Core checks at start-up and hourly.
@@ -277,6 +280,100 @@ A job builds the grounding pack from core's current cluster cache and the KB, re
  "provider_calls": 1}
 ```
 
+## Readiness (`/readyz`)
+
+`/readyz` answers `{ready, checks}` with 200 when ready and 503 otherwise (see the endpoint table for what gates it). The OpenAPI document types `checks` as `ReadinessChecks`, one schema per check, matching what core returns (the JSON is the same as before the schemas were added):
+
+| Check | Shape | Documented in |
+|---|---|---|
+| `informers` | `{synced, resources, pending}`: all informers listed (and the agent-Lease informer when `agent.enabled`), the number of watched resources, and at most 20 not yet listed | endpoint table |
+| `store` | `{ok}`: the findings-store ping (bounded to 2 s) | "Series catalogue" |
+| `metrics_store` | `{ok, checked, configured, missing, checked_at, pinged_at}`; the last three are absent without a metrics store | "Series catalogue" |
+| `leader` | boolean: this replica holds the Lease (always true without leader election) | |
+| `loops` | `{ok, stopped, failing}` | endpoint table |
+| `detectors` | `{enabled, running, windows, last_window_at, last_result, consecutive_failures, errors, feature_errors, fit_step_seconds, costs: {detector: DetectorCost}, rollout: {tracking, watching}}`; `last_result` is `ok`, `skipped_metrics_store`, `error` or `idle` (null before the first window) | "Runtime detections" |
+| `incidents` | `{enabled, running, evaluations, last_evaluation_at, last_result, consecutive_failures, open, pending, agent_problems, errors}`; `last_result` is `ok`, `idle` or `error` | "Incidents" |
+| `events` | `{running, synced, failure, buffer, rows, last_write_at, consecutive_failures, errors}` | "Events" |
+
+`errors` maps a detector name or a stage to an exception class name; `feature_errors` maps `"<feature>/<entity kind>"` to a PromQL error kind. The schemas are documentation: `/readyz` never fails because a check gained a field, and a test checks the schemas against what each check returns.
+
+## About (`/about`)
+
+`GET /about` answers what this core is and how it is set up, so the dashboard's About section needs no guessing. Reads follow the auth mode like the other reads.
+
+```json
+{"version": "0.1.0", "commit": "f489f27", "auth_mode": "token", "writes_enabled": true,
+ "cluster_name": "", "store": "sqlite", "leader": true, "started_at": "…",
+ "remediation": {"mode": "advise", "provider": "openai-compatible", "model": "qwen2.5-1.5b-instruct",
+                 "endpoint": "http://kubepulse-llm.kubepulse-system.svc:8080", "cluster_local": true,
+                 "api_key_secret": "kubepulse-llm-key", "api_key_file": "/etc/kubepulse/llm/apiKey",
+                 "api_key_mounted": true,
+                 "redaction": {"enabled": true, "mask": ["ips", "hostnames", "tokens"]}},
+ "incidents": {"enabled": true, "explain": "on_demand"}}
+```
+
+- `version` is core's package version. `commit` is the git commit the image was built from (the image's `KUBEPULSE_COMMIT`, which `make images` sets), or null when it is not known (a source checkout).
+- `auth_mode` is `dashboard.auth.mode`; `writes_enabled` is false in mode `none`. `store` is `core.storage.type`. `leader` says whether this replica holds the Lease. `started_at` is when this process started.
+- `remediation` and `incidents` are the settings in effect, runtime overrides included (see "Settings"). `endpoint` is `remediation.provider.baseUrl` cut to scheme, host and port: never a path, query or user-info. `cluster_local` says whether prompts stay inside the cluster (config.md, `apiKeySecret`). The API key is never returned: `api_key_secret` is the Secret's name (`""` when none), `api_key_file` the path core reads it from (`--llm-api-key-file`, null when unset), and `api_key_mounted` whether that file exists now.
+
+## Settings (`/settings`)
+
+Core's configuration is the file the chart renders (config.md). A small set of keys can be overridden at run time (config.md, "Runtime overrides": the writable keys and when each applies). Overrides are stored in the findings store (`settings_overrides`), never in the ConfigMap, and every replica reads them. Reads follow the auth mode like the other reads.
+
+- **`GET /settings`** answers `SettingsView`:
+
+  ```json
+  {"settings": {"…": "the configuration in effect, as config.yaml writes it (camelCase keys)"},
+   "fields": [{"key": "remediation.mode", "applies": "live", "value": "advise", "origin": "config",
+               "config_value": "advise", "override": null, "pending_restart": false,
+               "description": "…", "value_schema": {"enum": ["none", "advise", "pull-request"], "type": "string"}}],
+   "rejected": [{"key": "intelligence.runtime.detectors", "reason": "…"}],
+   "writes_enabled": true}
+  ```
+
+  - `settings` is the configuration this replica runs with: the file plus the overrides it applied. Credentials never appear: `*Secret` keys hold Secret names only. URL values (`collection.prometheusUrl`, `collection.remoteWriteUrl`, `remediation.provider.baseUrl`, `remediation.gitops.repo`, `intelligence.preChange.kb.git.url`) are served with any user-info, and every query value, replaced by `<redacted>`.
+  - `fields` lists every writable key in the config.md table's order. `value` is the value in effect; `origin` is `override` when that value comes from an override and `config` when it comes from the file; `config_value` is the file's value; `override` is the stored override `{value, updated_at, updated_by}` or null; `applies` is `live` or `restart`; `pending_restart` is true for a `restart` key whose stored override (or its absence) differs from what this replica applied when it started. `value_schema` is the JSON Schema of the value (type, enum, bounds) for an editor; `description` says what the key does.
+  - `rejected` names stored overrides this replica could not apply, with the reason: a key that is no longer writable, or a value the current file makes invalid (a chart upgrade). They stay stored, and listed, until reset.
+  - `writes_enabled` is false in auth mode `none`.
+- **`PUT /settings`** takes `{set?: {key: value}, reset?: [key]}`. Unknown fields answer 422; there must be at least one key and at most 50, keys match `^[A-Za-z][A-Za-z0-9.]{0,127}$`, and a key in both lists answers 422. `set` stores an override per key; `reset` deletes a key's override, so the file's value applies again. Refusals, checked in this order:
+  - auth mode `none`: 403 `writes-disabled`; mode `token` without the bearer token: 401;
+  - a key that is not writable at run time: 400 `setting-not-writable`, with `keys` naming them;
+  - a change that makes the configuration invalid: 422 `invalid-settings` with `errors: [{key, message}]`. The file plus every stored override after the change must load like the file does (types, bounds, enums, unknown keys, cross-field rules), the detector list must pass the detector registry, a `remediation.redaction.mask` override must keep every mask the file sets (overrides can only add masks), and `remediation.mode` other than `none` is refused while `remediation.provider.apiKeySecret` is set and the key file is not mounted. Messages never echo a value.
+
+  On success the overrides and one audit action `settings.update` (target `settings`, detail `{set, reset, previous}`, where `previous` holds each key's earlier override value, or null when it had none) are written in one transaction. The replica applies `live` keys at once and answers 200 with the new `SettingsView`. Other replicas re-read the overrides every 10 seconds and apply `live` changes then. `restart` keys apply when each replica next starts (`kubectl -n kubepulse-system rollout restart deploy/kubepulse-core`) and show `pending_restart` until then. A PUT that changes no stored value still writes its audit action.
+- **What a `live` key changes:** remediation and incident-analysis jobs started after the change use the new value (mode, model, request parameters, grounding budget, masks, limits); a job already running keeps its provider. `incidents.explain` applies to the next request or incident event.
+- **SSE `settings.changed`:** sent by the replica that accepted the PUT when a stored override changed. Data: `{keys, pending_restart}`: the changed keys, and every key now pending a restart on this replica. Fetch the view from `GET /settings`.
+- No writable value is a secret: the table holds no credential, URL, host or Secret name.
+
+## Workloads (`/workloads`)
+
+Every replica serves workloads from its cluster cache: the Deployments, StatefulSets, DaemonSets and ReplicaSets (`apps`) and the Jobs and CronJobs (`batch`) it watches. Open findings and incidents are counted from the store. Reads follow the auth mode like the other reads; the list is built on a worker thread, never on the event loop. Before the cache has synced, the answer holds what it has listed so far (as `/nodes` does).
+
+- **Workload** (list item):
+
+  ```json
+  {"key": "apps/Deployment/shop/web", "api_version": "apps/v1", "kind": "Deployment",
+   "namespace": "shop", "name": "web", "created_at": "…", "owner": null, "status": "available",
+   "replicas": {"desired": 3, "ready": 3, "available": 3, "updated": 3}, "job": null,
+   "images": [{"container": "web", "image": "registry.example/web:1.2", "init": false}],
+   "pods": {"total": 3, "ready": 3, "restarts": 0}, "open_findings": 0, "open_incidents": 1}
+  ```
+
+  - `key` is the object key (data-formats §8), the same as an incident's workload entity key.
+  - `owner` is the controller ownerReference `{kind, name}` (a ReplicaSet's Deployment, a Job's CronJob), or null.
+  - `status`, from the object alone, first match wins: `suspended` (`spec.paused` on a Deployment, `spec.suspend` on a Job or CronJob); `failed` (a Deployment whose `Progressing` condition has reason `ProgressDeadlineExceeded`, or a Job whose `Failed` condition is True); `complete` (a Job whose `Complete` condition is True); `scheduled` (any other CronJob); `scaled_down` (zero desired replicas); `unknown` (no status reported yet); `progressing` (the controller has not observed the latest generation, fewer replicas updated than desired, or a Job with active pods); `degraded` (fewer available than desired); else `available`. A Job with nothing active and no condition is `unknown`.
+  - `replicas` is `{desired, ready, available, updated}` for the four `apps` kinds and null for Jobs and CronJobs. `desired` is `spec.replicas` (default 1), or `status.desiredNumberScheduled` for a DaemonSet (whose others are `numberReady`, `numberAvailable`, `updatedNumberScheduled`). `updated` is null for a ReplicaSet; a StatefulSet without `availableReplicas` reports its ready count there.
+  - `job` is null except for Jobs and CronJobs: `{active, succeeded, failed, completions, schedule, last_schedule_time, last_successful_time}`, each null where the kind has no such field (a Job has no schedule; a CronJob counts only `active`, its running Jobs).
+  - `images` lists the pod template's containers, then init containers, in spec order (a CronJob's job template).
+  - `pods` counts the current pods whose controller chain reaches this workload: a Deployment's pods through its ReplicaSets, a CronJob's through its Jobs, and a ReplicaSet's or Job's own pods. `ready` counts pods whose `Ready` condition is True. `restarts` sums the `restartCount` of their containers and init containers: restarts of the current pods only, since a replaced pod takes its count with it.
+  - `open_findings` counts open findings whose object is this workload; `open_incidents` open incidents whose entity is this workload.
+  - **Not served yet:** a per-workload `risk` (core scores nodes; no detection has entity kind `workload` yet) and log-template trends (core does not read the agents' log templates yet: the L items in "Incidents"). They are added, additively, once that data exists; until then they are absent rather than null.
+- **`GET /workloads`** takes `namespace` (exact), `kind` (comma-separated: `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `Job`, `CronJob`; default all), `limit` and `cursor`. It lists top-level workloads only: a ReplicaSet controlled by a Deployment and a Job controlled by a CronJob are left out (the detail route serves them). Ordered by (`namespace`, `kind`, `name`); the cursor is that triple. An unknown kind or a bad cursor answers 400.
+- **`GET /workloads/{ns}/{kind}/{name}`**: `kind` is one of the six (anything else answers 422). An object the cache does not hold, or a kind core does not watch, answers 404. It answers the Workload plus:
+  - `selector`: `spec.selector.matchLabels` (`{}` when absent);
+  - `conditions`: `[{type, status, reason, message, last_transition_time}]` from the object's status, with each message scrubbed of credentials like an Event note (data-formats §10) and cut to 1,024 characters;
+  - `pod_list`: up to 100 of the workload's current pods, by name: `{name, node, phase, ready, restarts, waiting_reason}` (`waiting_reason`: the first waiting container's reason, such as `CrashLoopBackOff`, else null).
+
 ## SSE events (`/api/v1/stream`)
 
 Format: `event: <type>` followed by `data: <json>`. Types:
@@ -290,10 +387,11 @@ Format: `event: <type>` followed by `data: <json>`. Types:
 - `change.recorded`: sent by the leader for each new record whose `actor` is `user` or `unknown`. Data: `{id, ts, object, op, actor, manager, category}`, never the diff. Fetch the record from `/api/v1/changes/{id}`
 - `incident.opened`: data `{id, entity_kind, entity, type, severity, opened_at, reopened}`. `incident.updated`: data `{id, entity_kind, entity, type, severity, fields}`. `incident.resolved`: data `{id, entity_kind, entity, type, severity, resolved_at}`. Sent by the leader once the incident is stored (see "Incidents")
 - `analysis.updated`: on every state change of an incident analysis job. Data: `{id, incident_id, state, outcome}`; `outcome` is null until the job completes. Fetch the job from `/api/v1/analyses/{id}` (see "Incident analyses")
+- `settings.changed`: sent by the replica that accepted a `PUT /settings` that changed a stored override. Data: `{keys, pending_restart}`. Fetch the view from `/api/v1/settings` (see "Settings")
 
 Core sends a heartbeat comment every 15 s. Clients reconnect with `Last-Event-ID`; core keeps a 10-minute replay buffer.
 
 ## Rate limits and safety
 
 - Remediation and incident-analysis POSTs: at most 1 queued or running job per finding or incident (409), and 4 in total across both (429), configurable (`remediation.limits`). An analysis POST whose evidence matches an analysis the incident already has is answered with that one (200) and counts toward nothing.
-- Settings PUT: validated against the config schema (`docs/specs/config.md`). Every change is written to the audit log.
+- Settings PUT: only the keys of config.md "Runtime overrides", validated against the config schema (`docs/specs/config.md`) with every stored override applied, at most 50 keys per request. Every PUT is written to the audit log (see "Settings").

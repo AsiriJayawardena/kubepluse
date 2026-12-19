@@ -115,15 +115,17 @@ kp_open_incidents() {
   kpcore metrics 2>/dev/null | kp_py "$KP_JSON_PY" get - "metrics.open.$1" "" | tr -d '\r'
 }
 
-# kpcore_watch_start MODE EXPECT_TYPES ENTITY MAX_S: start the incident watcher in the background
-# (its output goes to files, so it never holds the runner's log pipe) and wait for its baseline.
+# kpcore_watch_start MODE EXPECT_TYPES ENTITY MAX_S [WATCH-FLAGS...]: start the incident watcher in
+# the background (its output goes to files, so it never holds the runner's log pipe) and wait for
+# its baseline. Extra flags go to `kpcore.py watch` (for example --agent-cluster NAME).
 kpcore_watch_start() {
-  local run_dir dir i
+  local run_dir dir i mode="$1" types="$2" entity="$3" max_s="$4"
+  shift 4
   run_dir="$(kp_run_dir)"
   dir="$run_dir/artifacts/incident-watch"
   mkdir -p "$dir"
   rm -f "$dir/stop" "$dir/baseline.json" "$dir/watch.json"
-  kpcore watch --run-dir "$run_dir" --mode "$1" --expect-types "$2" --entity "$3" --max-s "$4" \
+  kpcore watch --run-dir "$run_dir" --mode "$mode" --expect-types "$types" --entity "$entity" --max-s "$max_s" "$@" \
     >"$dir/watch.out" 2>"$dir/watch.log" </dev/null &
   printf '%s\n' "$!" >"$dir/pid"
   i=0
@@ -135,7 +137,7 @@ kpcore_watch_start() {
     fi
     sleep 1
   done
-  log "incident watcher running (pid $(cat "$dir/pid"), mode $1, expect '${2:-none}', entity '${3:-any}')"
+  log "incident watcher running (pid $(cat "$dir/pid"), mode $mode, expect '${types:-none}', entity '${entity:-any}')"
 }
 
 # kpcore_watch_stop: ask a running watcher to stop and wait up to 30 s.

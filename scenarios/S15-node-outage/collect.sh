@@ -50,7 +50,8 @@ if [ -n "${KP_RUN_DIR:-}" ] && [ -n "${KP_MODE:-}" ]; then
     pre)
       kp_kubepulse_images "$OUT/kubepulse-images.tsv" || note "KubePulse images failed"
       max_s=$((IMPACT_TIMEOUT_S + POST_IMPACT_OBSERVE_S + INCIDENT_WINDOW_S + S15_MAINT_WAIT_S + S15_DRAIN_TIMEOUT_S + 300))
-      kpcore_watch_start "$KP_MODE" "$expect" "$entity" "$max_s" || {
+      kpcore_watch_start "$KP_MODE" "$expect" "$entity" "$max_s" \
+        --agent-cluster "$CLUSTER_NAME" --agent-port "$S15_AGENT_METRICS_PORT" || {
         note "incident watcher did not start"
         rc=1
       }

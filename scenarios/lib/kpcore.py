@@ -515,6 +515,10 @@ def cmd_watch(a: argparse.Namespace) -> int:
             rz = core.readyz() if ok else None
             api_status, incs = recent_incidents(core, since) if (ok and core.tok) else (0, [])
             sample: Dict[str, Any] = {"ts": iso(ts), "pf_ok": ok, "metrics": m, "readyz_incidents": readyz_incidents(rz)}
+            if a.agent_cluster:
+                # The agents' own probe ratios on every running node (S15: a peer that goes down
+                # can fail only until its canary loses Ready, so the drop may be brief).
+                sample["agent_probes"] = agent_probe_ratios(tools, a.agent_cluster, a.agent_port)
             if core.tok:
                 sample["api_status"] = api_status
                 listed = []
@@ -1212,15 +1216,37 @@ def cmd_check_s15(a: argparse.Namespace, tools: Tools) -> int:
                 doc["t_detect"] = det.get("ts")
                 doc["detect_latency_s"] = secs_between(t_inject, parse_ts(det.get("ts")))
                 doc["detect_source"] = det.get("source")
-            # The other nodes' cross-node probes fail.
+            # The other nodes' cross-node probes fail: any watcher sample after inject in which a
+            # running node's cross_node_pod or cross_node_host ratio is below 1. The agent drops a
+            # peer whose canary is not Ready (agent/internal/peers/watcher.go), so the drop can only
+            # last until the node controller marks that canary not ready (about 40 s).
             others = {c: r for c, r in ratios.items() if c != a.node}
-            dropped = {c: r for c, r in others.items() if min(r.get("cross_node_pod", 1.0), r.get("cross_node_host", 1.0)) < 1.0}
+            drops: Dict[str, List[float]] = {}
+            sampled: Dict[str, int] = {}
+            for s in samples:
+                st = parse_ts(s.get("ts"))
+                if t_inject is None or st is None or st < t_inject:
+                    continue
+                for c, r in (s.get("agent_probes") or {}).items():
+                    if c == a.node:
+                        continue
+                    sampled[c] = sampled.get(c, 0) + 1
+                    if min(r.get("cross_node_pod", 1.0), r.get("cross_node_host", 1.0)) < 1.0:
+                        drops.setdefault(c, []).append(secs_between(t_inject, st) or 0.0)
+            window = {c: {"samples": n, "below_1_at_s": drops.get(c, [])[:20]} for c, n in sorted(sampled.items())}
+            if sampled:
+                status = "pass" if all(drops.get(c) for c in sampled) else "fail"
+            else:
+                status = "skipped" if not others else ("pass" if all(min(r.get("cross_node_pod", 1.0), r.get("cross_node_host", 1.0)) < 1.0 for r in others.values()) else "fail")
+            doc["evidence"]["agent_probe_window"] = window
             doc["checks"].append(
                 check(
                     "peer_probes_fail",
                     "the other nodes' cross-node probes to the stopped node fail",
-                    "pass" if others and len(dropped) == len(others) else ("skipped" if not others else "fail"),
-                    "agent kubepulse_probe_success_ratio on the running nodes (read with docker exec curl 127.0.0.1:%d/metrics): %s" % (a.agent_port, others),
+                    status,
+                    "agent kubepulse_probe_success_ratio on the running nodes, sampled every few seconds after inject (docker exec curl 127.0.0.1:%d/metrics): %s; at the end of the window: %s. The agent drops peers whose canary is not Ready, so a drop can last only until the node controller marks it not ready"
+                    % (a.agent_port, window, others),
+                    value=window,
                 )
             )
             if has_tok:
@@ -1464,6 +1490,8 @@ def main(argv: List[str]) -> int:
     w.add_argument("--entity", default="")
     w.add_argument("--max-s", type=int, default=1200)
     w.add_argument("--interval-s", type=int, default=5)
+    w.add_argument("--agent-cluster", default="", help="kind cluster: also sample the agents' probe ratios (docker exec)")
+    w.add_argument("--agent-port", type=int, default=9469)
 
     c = sub.add_parser("check")
     common(c)

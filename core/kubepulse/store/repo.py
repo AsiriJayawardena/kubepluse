@@ -32,6 +32,9 @@ Incident analyses (revision 0007, api.md "Incident analyses") are jobs like reme
 under the same start lock and counted with them against `remediation.limits.concurrentJobs`. An
 analysis id joins its incident's `analyses` link in the transaction that creates the job; the
 controller's re-saves never remove analysis links (it does not know about jobs on other replicas).
+
+Runtime settings overrides (revision 0010, config.md "Runtime overrides") are one row per key; a
+change writes the rows and its `settings.update` audit action in one transaction.
 """
 
 from __future__ import annotations
@@ -89,6 +92,7 @@ from kubepulse.store.models import (
     Remediation,
     Rollout,
     RolloutStepRecord,
+    SettingsOverride,
     SnapshotRecord,
 )
 
@@ -417,6 +421,10 @@ def audit_document(row: AuditRecord) -> dict[str, Any]:
         "request_id": row.request_id,
         "detail": row.detail,
     }
+
+
+def _override_document(row: SettingsOverride) -> dict[str, Any]:
+    return {"value": (row.value or {}).get("v"), "updated_at": row.updated_at, "updated_by": row.updated_by}
 
 
 def remediation_document(row: Remediation) -> dict[str, Any]:
@@ -1131,6 +1139,19 @@ class Store:
             ).all()
             return {str(name): int(count) for name, count in rows}
 
+    def open_finding_counts_by_object(self, keys: Sequence[str]) -> dict[str, int]:
+        """Open findings per object key, for these keys only (`GET /workloads`); absent keys have none."""
+        counts: dict[str, int] = {}
+        with self._read("finding_counts_object") as session:
+            for chunk in _chunks(sorted(set(keys))):
+                rows = session.execute(
+                    select(Finding.object_key, func.count())
+                    .where(Finding.status == "open", Finding.object_key.in_(chunk))
+                    .group_by(Finding.object_key)
+                ).all()
+                counts.update({str(key): int(count) for key, count in rows})
+        return counts
+
     # ------------------------------------------------------------ snapshots
 
     def add_snapshot(self, meta: Mapping[str, Any], *, trigger: str, path: str, nodefacts_count: int) -> None:
@@ -1360,6 +1381,72 @@ class Store:
                     detail=dict(detail or {}),
                 )
             )
+
+    # ------------------------------------------------------------ settings overrides (revision 0010)
+
+    def settings_overrides(self) -> dict[str, dict[str, Any]]:
+        """Every stored override: key -> `{value, updated_at, updated_by}` (config.md "Runtime
+        overrides"). The value is unwrapped from its `{"v": value}` column form."""
+        with self._read("settings_overrides") as session:
+            rows = session.scalars(select(SettingsOverride).order_by(SettingsOverride.key)).all()
+            return {row.key: _override_document(row) for row in rows}
+
+    def save_settings_overrides(
+        self,
+        *,
+        set_values: Mapping[str, Any],
+        reset: Sequence[str],
+        actor: str,
+        request_id: str | None,
+    ) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """Store `set_values` and delete `reset` in one transaction, together with the audit action
+        `settings.update` (`{set, reset, previous}`). Returns every override after the change and the
+        keys whose stored value changed (a set to the same value, or a reset of an absent key, is
+        no change). The caller has validated the keys and values."""
+        now = self._clock()
+        changed: list[str] = []
+        with self._write("settings_save") as session:
+            existing = {
+                row.key: row
+                for row in session.scalars(
+                    select(SettingsOverride).where(SettingsOverride.key.in_([*set_values, *reset]))
+                )
+            }
+            previous = {
+                key: (existing[key].value or {}).get("v") if key in existing else None
+                for key in [*set_values, *reset]
+            }
+            for key, value in set_values.items():
+                row = existing.get(key)
+                if row is None:
+                    session.add(
+                        SettingsOverride(
+                            key=key, value={"v": value}, updated_at=now, updated_by=actor, request_id=request_id
+                        )
+                    )
+                    changed.append(key)
+                elif (row.value or {}).get("v") != value or "v" not in (row.value or {}):
+                    row.value = {"v": value}
+                    row.updated_at, row.updated_by, row.request_id = now, actor, request_id
+                    changed.append(key)
+            for key in reset:
+                row = existing.get(key)
+                if row is not None:
+                    session.delete(row)
+                    changed.append(key)
+            session.add(
+                AuditRecord(
+                    ts=now,
+                    actor=actor,
+                    action="settings.update",
+                    target="settings",
+                    request_id=request_id,
+                    detail={"set": dict(set_values), "reset": list(reset), "previous": previous},
+                )
+            )
+            session.flush()
+            rows = session.scalars(select(SettingsOverride).order_by(SettingsOverride.key)).all()
+            return {row.key: _override_document(row) for row in rows}, sorted(changed)
 
     def list_audit(self, *, limit: int = 100) -> list[dict[str, Any]]:
         with self._read("audit_list") as session:
@@ -2459,6 +2546,19 @@ class Store:
                 ).where(IncidentRecord.state == "open")
             ).one()
             return {"open": int(total), "critical": int(critical)}
+
+    def open_incident_counts_by_entity(self, keys: Sequence[str]) -> dict[str, int]:
+        """Open incidents per entity key, for these keys only (`GET /workloads`)."""
+        counts: dict[str, int] = {}
+        with self._read("incident_counts_entity") as session:
+            for chunk in _chunks(sorted(set(keys))):
+                rows = session.execute(
+                    select(IncidentRecord.entity_key, func.count())
+                    .where(IncidentRecord.state == "open", IncidentRecord.entity_key.in_(chunk))
+                    .group_by(IncidentRecord.entity_key)
+                ).all()
+                counts.update({str(key): int(count) for key, count in rows})
+        return counts
 
     def timeline_incidents(
         self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int

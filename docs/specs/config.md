@@ -236,7 +236,7 @@ Process options that are not part of the configuration file. The chart sets them
 | `--data-dir DIR` | `/var/lib/kubepulse-core` | The store and snapshots (the PVC) |
 | `--kb DIR` | `/opt/kubepulse/kb` | The bundled KB |
 | `--token-file FILE` | `/etc/kubepulse/auth/token` | Dashboard token for `dashboard.auth.mode: token`. Core refuses to start in that mode without it |
-| `--llm-api-key-file FILE` | `/etc/kubepulse/llm/apiKey` | The provider API key, from the Secret named by `remediation.provider.apiKeySecret`. When that key is set, core refuses to start without the file (unless `remediation.mode` is `none`). Without the file, requests carry no `Authorization` header, which suits local endpoints. Core re-reads the file when it changes, sends the key only to `remediation.provider.baseUrl` (no redirects are followed, and the pod's environment is not used: no `HTTP(S)_PROXY`, `.netrc` or `SSL_CERT_FILE`), and never logs or returns it; `/api/v1/settings` shows only `apiKeySecret`. The `httpx` and `httpcore` loggers are held at WARNING, so request URLs are not logged |
+| `--llm-api-key-file FILE` | `/etc/kubepulse/llm/apiKey` | The provider API key, from the Secret named by `remediation.provider.apiKeySecret`. When that key is set, core refuses to start without the file (unless `remediation.mode` is `none`). Without the file, requests carry no `Authorization` header, which suits local endpoints. Core re-reads the file when it changes, sends the key only to `remediation.provider.baseUrl` (no redirects are followed, and the pod's environment is not used: no `HTTP(S)_PROXY`, `.netrc` or `SSL_CERT_FILE`), and never logs or returns it; `/api/v1/settings` shows only `apiKeySecret`, and `/api/v1/about` adds the file's path and whether it is mounted. The `httpx` and `httpcore` loggers are held at WARNING, so request URLs are not logged |
 | `--metrics-auth-dir DIR` | unset | Directory with the files `username` and `password` for the metrics store (`collection.prometheusUrl`). When set, core sends `Authorization: Basic ...` on every PromQL request (series queries, the availability check and the `/readyz` ping) to that URL only, follows no redirects and no environment proxy, re-reads the files when either changes (a re-read that fails keeps the last pair and logs the failure once, by class), and never logs or returns them. Core refuses to start when the flag is set and a file is missing, unreadable or empty, or the username contains `:`; the message names neither the path nor a value. A 401 or 403 from the store is a `metrics-store-error` (502) for the series endpoints and `ok: false` in `/readyz`. Unset = no credentials (the default). It works with any store that takes basic auth; the chart passes it only with `platform.metricsAuth.enabled`, mounting the Secret `kubepulse-vm-auth` there |
 | `--namespace NS` | `$POD_NAMESPACE` | Core's namespace, for the leader Lease |
 
@@ -281,8 +281,42 @@ Process options that are not part of the configuration file. The chart sets them
 
 **The incident loop** (`service/incidents.py`; data-formats §9, "Core"; api.md "Incidents"): the leader runs it every 15 seconds when `incidents.enabled` is true, whether or not a metrics store or the runtime evaluation is configured (without detections, the pod and node rows still work). Reading its inputs, the evaluation and the store writes run on one dedicated worker thread, never on the event loop. With `enabled: false` the loop does not start, nothing is stored or announced, and the incident reads answer what an earlier run stored; agent-problem findings an earlier run left open are resolved at the start of each leader term. With `agent.enabled`, the loop waits for the first list of the agent Leases, and while that informer reports a failure every agent's state is `unknown` (data-formats §9, "Core"). `openAfterSeconds`, `resolveAfterMinutes` and `changeLookbackMinutes` are the §9 timers; `intelligence.runtime.thresholds.investigate` and `windowSeconds` set when a detection counts as a signal and for how long. `explain` gates incident analyses (api.md, "Incident analyses"): `off` refuses every request (403 `analysis-disabled`), `on_demand` (the default) sends nothing to the provider until someone asks, and `auto` also starts one analysis on the leader when an incident opens or re-opens at `high` or `critical`, or rises to one of them, unless it already has one. Analyses use the `remediation.provider`, `grounding.maxContextTokens`, `redaction`, `validation` and `limits` settings; with `remediation.mode: none` they are refused (403 `remediation-disabled`). With `enabled: false`, stored incidents can still be analysed.
 
+## Runtime overrides (`/api/v1/settings`)
+
+A few keys can be changed while core runs, without a new Helm release (api.md, "Settings"). An override is stored in the findings store (table `settings_overrides`, store revision 0010) and merged over this file; it never edits the ConfigMap, and the dashboard marks it. Every key not in this table is chart-only: change it in the Helm values.
+
+| Key | Applies | Notes |
+|---|---|---|
+| `incidents.explain` | live | |
+| `remediation.mode` | live | refused (422) while `provider.apiKeySecret` is set and the key file is not mounted, unless the value is `none` |
+| `remediation.provider.model` | live | the model name sent to the configured endpoint; the endpoint itself is chart-only |
+| `remediation.provider.temperature` | live | |
+| `remediation.provider.maxTokens` | live | |
+| `remediation.provider.seed` | live | null clears it |
+| `remediation.provider.timeoutSeconds` | live | |
+| `remediation.grounding.maxContextTokens` | live | |
+| `remediation.grounding.releaseNotes.enabled` | live | |
+| `remediation.redaction.mask` | live | can only add masks: an override must keep every mask this file sets |
+| `remediation.limits.concurrentJobs` | live | |
+| `remediation.limits.perFinding` | live | |
+| `intelligence.runtime.thresholds.investigate` | restart | |
+| `intelligence.runtime.thresholds.pause` | restart | |
+| `intelligence.runtime.hysteresis.raiseWindows` | restart | |
+| `intelligence.runtime.hysteresis.clearWindows` | restart | |
+| `intelligence.runtime.detectors` | restart | the whole list, checked by the detector registry as at start-up |
+| `incidents.openAfterSeconds` | restart | |
+| `incidents.resolveAfterMinutes` | restart | |
+| `incidents.changeLookbackMinutes` | restart | |
+
+- **`live`:** the replica that accepts the PUT applies the key at once; other replicas re-read the overrides every 10 s. New remediation and incident-analysis jobs use it; a running job keeps the provider it started with.
+- **`restart`:** stored at once, applied when each replica next starts, because the detectors, the risk thresholds and hysteresis of the evaluation loop and rollout recommender, and the incident engine are built at start-up (and the API's thresholds must match what the loop scores with). Until then the key shows `pending_restart`.
+- **Never writable:** credentials and where data goes (`remediation.provider.type`, `baseUrl`, `apiKeySecret`, `remediation.gitops.*`, `dashboard.*`, `canary.peersTokenSecret`), `remediation.redaction.enabled`, `remediation.validation.*`, the `collection.*` URLs, `core.*` (storage, watch exclusions, the change journal), `security.*`, the agent and canary (the chart renders them into their own pods), `global.*`, `audit.*`, retention days, and everything else not in the table.
+- **Validation:** the file with every stored override applied must load as the file itself does (types, bounds, enums, `extra="forbid"`, the cross-field rules above), and a detector list must pass the detector registry, or the PUT answers 422 and nothing is stored.
+- **Start-up:** core loads this file, reads the stored overrides, and applies those that are writable and valid against the current file one at a time in key order (each together with the ones accepted before it). An override that fails is skipped, logged with its key and the error class, and reported in `GET /settings` `rejected`, so an override a chart upgrade made invalid never stops core. The start-up checks that guard mounted files (the API key file, the dashboard token file) use this file's values, so an override can never make core refuse to start.
+- **Experiments:** overridden thresholds and detectors change what core scores. A run on a live cluster records the effective settings from `GET /settings` in its manifest (AGENTS.md rule 10).
+
 ## Rules
 
 - Every value has a default that works on kind with `helm install kubepulse charts/kubepulse`.
 - Core validates its config at start-up and refuses to start on unknown keys (pydantic `extra="forbid"`).
-- Changing values through `/api/v1/settings` writes an override object in the findings store. It never edits the ConfigMap, and the UI marks overrides.
+- Changing values through `/api/v1/settings` writes an override object in the findings store, only for the keys of "Runtime overrides". It never edits the ConfigMap, and the UI marks overrides.
