@@ -24,6 +24,7 @@ import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatPercent } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
+import { RecentEvents } from '../events/RecentEvents';
 import { FindingsTable } from '../findings/FindingsTable';
 import { NodeIncidents } from '../incidents/NodeIncidents';
 import { AgentCell, UpgradeWindowSummary } from './NodeCells';
@@ -156,6 +157,14 @@ function NodeBody({ node, fetchedAt, now }: { node: NodeDetail; fetchedAt: numbe
         description="Incidents KubePulse has open on this node (node down or under pressure). Workload incidents are listed on the Incidents page."
       >
         <NodeIncidents node={node.name} now={now} />
+      </Section>
+
+      <Section
+        id="events"
+        title="Recent events"
+        description="Kubernetes Events about this node, Warnings first. Core stores them for a limited time and refreshes this list every 30 seconds."
+      >
+        <RecentEvents target={{ object: `/Node//${node.name}` }} now={now} what="this node's events" />
       </Section>
 
       <Section

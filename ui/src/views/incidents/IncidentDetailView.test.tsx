@@ -95,7 +95,10 @@ describe('Incident detail: S14, a bad image tag', () => {
       'Deployment shop/web: image web: registry.example/web:v1 → registry.example/web:v2',
       'Pod shop/web-7d9f8c6b5-abcde, container web: ErrImagePull',
       'Pod shop/web-7d9f8c6b5-fghij, container web: ErrImagePull',
+      // The Event triggers, resolved through GET /events/{id}.
+      'Failed (4 times), Failed to pull image "registry.example/web:v2": rpc error: code = NotFound desc = failed to pull and unpack image "registry.example/web:v2": not found',
       'Pod shop/web-7d9f8c6b5-klmno, container web: ImagePullBackOff',
+      'BackOff (9 times), Back-off pulling image "registry.example/web:v2"',
       'Opened: image_pull incident on Deployment shop/web',
     ]);
     expect(within(timeline).getByRole('link', { name: /image web: registry\.example\/web:v1/ })).toHaveAttribute(

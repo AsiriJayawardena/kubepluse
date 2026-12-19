@@ -141,6 +141,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Events */
+        get: operations["list_events_api_v1_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Event */
+        get: operations["get_event_api_v1_events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/findings": {
         parameters: {
             query?: never;
@@ -1838,6 +1872,61 @@ export interface components {
             /** Url */
             url: string;
         };
+        /**
+         * KubeEvent
+         * @description A stored Kubernetes Event episode (data-formats §10, `kubepulse-event/v1`).
+         */
+        KubeEvent: {
+            /**
+             * Count
+             * @description Occurrences in the episode.
+             */
+            count: number;
+            /**
+             * First Seen
+             * @description The earliest occurrence of the episode.
+             */
+            first_seen: string;
+            /**
+             * Id
+             * @description e_ plus 16 hex digits.
+             */
+            id: string;
+            /**
+             * Note
+             * @description The newest message, scrubbed of credentials, at most 1,024 characters.
+             */
+            note: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Regarding
+             * @description Object key group/kind/namespace/name of the Event's object.
+             */
+            regarding: string;
+            /**
+             * Reporting Controller
+             * @description reportingController, else deprecatedSource.component, else "".
+             */
+            reporting_controller: string;
+            /**
+             * Ts
+             * @description The latest occurrence.
+             */
+            ts: string;
+            /**
+             * Type
+             * @description Normal or Warning.
+             */
+            type: string;
+        };
+        /** KubeEventList */
+        KubeEventList: {
+            /** Items */
+            items: components["schemas"]["KubeEvent"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** LastAssessment */
         LastAssessment: {
             /** Completed At */
@@ -3291,6 +3380,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Detection"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_events_api_v1_events_get: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; inclusive. */
+                from?: string | null;
+                /** @description RFC 3339; inclusive. */
+                to?: string | null;
+                /** @description Exact object key, e.g. /Pod/shop/web-7d9f8-abcde. */
+                object?: string | null;
+                /** @description "" selects cluster-scoped objects. */
+                namespace?: string | null;
+                kind?: string | null;
+                /** @description Comma-separated, exact; at most 20. */
+                reason?: string | null;
+                /** @description Normal, Warning or all; comma-separated. */
+                type?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubeEventList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_event_api_v1_events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubeEvent"];
                 };
             };
             /** @description Unauthorized */

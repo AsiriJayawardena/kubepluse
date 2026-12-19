@@ -26,6 +26,7 @@ import type {
 } from '../api/types';
 import type { Detection } from '../api/detections';
 // ./routes, not ./api: the dev mock server (src/mock/) loads these fixtures outside Vitest.
+import { eventRoutes } from './eventFixtures';
 import { buildIncidents, incidentRoutes } from './incidentFixtures';
 import { problem, type Routes } from './routes';
 
@@ -795,6 +796,7 @@ function seriesValues(feature: string): number[] {
 export function defaultRoutes(): Routes {
   return {
     ...incidentRoutes(() => INCIDENTS),
+    ...eventRoutes(() => INCIDENTS.events),
     'GET /api/v1/overview': { body: overviewFixture },
     'GET /api/v1/nodes': { body: { items: NODES, next_cursor: null } },
     'GET /api/v1/detections': ({ query }) => {

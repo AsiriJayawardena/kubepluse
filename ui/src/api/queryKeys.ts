@@ -76,6 +76,12 @@ export const queryKeys = {
     all: ['analyses'] as const,
     detail: (id: string) => ['analyses', 'detail', id] as const,
   },
+  /** Stored Kubernetes Events; no SSE type exists, so these poll. */
+  events: {
+    all: ['events'] as const,
+    list: (params: object) => ['events', 'list', params] as const,
+    detail: (id: string) => ['events', 'detail', id] as const,
+  },
   audit: {
     all: ['audit'] as const,
     list: (params: object) => ['audit', 'list', params] as const,

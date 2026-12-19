@@ -23,7 +23,8 @@
  * Text follows core (core/kubepulse/incidents/rollback.py, service/incidents.py,
  * remediation/incident.py, remediation/validate.py).
  */
-import type { AnalysisJob, Change, IncidentChange, IncidentDetail, IncidentSummary, TimelineItem } from '../api/types';
+import type { AnalysisJob, Change, IncidentChange, IncidentDetail, IncidentSummary, KubeEvent, TimelineItem } from '../api/types';
+import { buildEvents, eventTimelineItems, S14_BACKOFF_EVENT_ID, S14_FAILED_EVENT_ID } from './eventFixtures';
 import { problem, type Reply, type Routes } from './routes';
 
 export interface IncidentNodes {
@@ -59,8 +60,10 @@ export interface IncidentSet {
   analyses: ReadonlyMap<string, AnalysisJob>;
   /** The linked change records, for `/changes`. */
   changes: Change[];
-  /** The timeline's `incident` items (opened, re-opened, resolved). */
+  /** The timeline's `incident` items (opened, re-opened, resolved) and `event` items (one per Warning Event). */
   timeline: TimelineItem[];
+  /** Stored Kubernetes Events (`/events`); the S14 incident's `event` triggers name two of them. */
+  events: KubeEvent[];
   overview: { open: number; critical: number };
 }
 
@@ -209,6 +212,8 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
         { kind: 'reason', ref: `${s14Pods[0]}#web:ErrImagePull`, ts: iso(22 * MIN) },
         { kind: 'reason', ref: `${s14Pods[1]}#web:ErrImagePull`, ts: iso(22 * MIN) },
         { kind: 'reason', ref: `${s14Pods[2]}#web:ImagePullBackOff`, ts: iso(21 * MIN) },
+        { kind: 'event', ref: S14_FAILED_EVENT_ID, ts: iso(22 * MIN) },
+        { kind: 'event', ref: S14_BACKOFF_EVENT_ID, ts: iso(21 * MIN) },
       ],
       linked_changes: [imageChange.id, scaleChange.id],
       linked_findings: [],
@@ -583,12 +588,15 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
     },
   };
 
+  const events = buildEvents(now, { cp: nodes.cp, w2: nodes.w2 });
+
   return {
     summaries,
     details: new Map(details.map((d) => [d.id, d])),
     analyses: new Map([s14Analysis, s15Analysis, crashAnalysis, resolvedAnalysis].map((a) => [a.id, a])),
     changes: [imageChange, scaleChange, envChange],
-    timeline,
+    timeline: [...timeline, ...eventTimelineItems(events)],
+    events,
     overview: { open: open.length, critical: open.filter((d) => d.severity === 'critical').length },
   };
 }

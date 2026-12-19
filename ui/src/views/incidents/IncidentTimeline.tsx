@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 
 import type { IncidentTimelineItem, IncidentTrigger } from '../../api/types';
 import { Timestamp } from '../../components/data/Timestamp';
+import { EventTrigger } from './EventTrigger';
 import { changeAnchor, TRIGGER_KIND_LABEL, triggerText } from './incidentModel';
 
 /** Items shown before "Show all": an incident can carry up to 500 triggers. */
@@ -24,7 +25,11 @@ function ItemBody({ item, trigger, linkedChanges }: { item: IncidentTimelineItem
           <Activity size={16} aria-hidden="true" className="kp-timeline__icon" />
           {trigger ? TRIGGER_KIND_LABEL[trigger.kind] : 'Signal'}
         </span>
-        <span className="kp-timeline__title">{trigger ? triggerText(trigger) : item.title}</span>
+        {trigger?.kind === 'event' ? (
+          <EventTrigger id={trigger.ref} />
+        ) : (
+          <span className="kp-timeline__title">{trigger ? triggerText(trigger) : item.title}</span>
+        )}
       </>
     );
   }

@@ -18,7 +18,7 @@ describe('TimelineView', () => {
     await screen.findByText('Node cp-1: label node-role.kubernetes.io/master removed');
 
     const [call] = api.callsTo('GET', '/api/v1/timeline');
-    expect(call?.searchParams.get('types')).toBe('change,finding,incident,remediation,detection,step');
+    expect(call?.searchParams.get('types')).toBe('change,finding,incident,remediation,detection,step,event');
     expect(call?.searchParams.get('actor')).toBe('user,unknown');
     const from = Date.parse(call?.searchParams.get('from') ?? '');
     expect(Date.now() - from).toBeGreaterThan(23.9 * 3_600_000);
@@ -86,6 +86,7 @@ describe('TimelineView', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
     await user.click(screen.getByRole('checkbox', { name: 'Detections' }));
     await user.click(screen.getByRole('checkbox', { name: 'Rollout steps' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Events' }));
     await waitFor(() => expect(api.callsTo('GET', '/api/v1/timeline').at(-1)?.searchParams.get('types')).toBe('change'));
 
     await user.selectOptions(screen.getByLabelText('Time window'), '1');

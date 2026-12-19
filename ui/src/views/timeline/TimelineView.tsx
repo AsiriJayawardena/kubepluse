@@ -1,11 +1,12 @@
 import { Button, Checkbox, CheckboxGroup, Column, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
-import { Activity, ChevronDown, ChevronRight, Deploy, Edit, EventIncident, MagicWand, Report } from '@carbon/icons-react';
+import { Activity, ChevronDown, ChevronRight, Deploy, Edit, EventIncident, MagicWand, Notification, Report } from '@carbon/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import { describeError } from '../../api/client';
 import { LIVE_TIMELINE_TYPES, useChange, useChanges, useTimeline, type ActorFilter } from '../../api/hooks';
-import type { Change, TimelineItem, TimelineType } from '../../api/types';
+import { useEvents } from '../../api/hooks/events';
+import type { Change, KubeEvent, TimelineItem, TimelineType } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { Mono } from '../../components/data/text';
@@ -13,12 +14,14 @@ import { EmptyState, Loading } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
 import { RiskLabel } from '../../components/status/RiskLabel';
+import { StateLabel } from '../../components/status/StateLabel';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatTimestamp } from '../../lib/format';
 import { findingHref, incidentHref, nodeHref, rolloutHref } from '../../lib/links';
 import { nodeNameOf, objectKeyLabel } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
+import { eventObjectHref } from '../events/eventModel';
 import { ChangeDetails } from './ChangeDetails';
 
 const WINDOWS = [
@@ -42,6 +45,7 @@ const TYPE_LABEL: Readonly<Record<(typeof LIVE_TIMELINE_TYPES)[number], string>>
   remediation: 'Suggestions',
   detection: 'Detections',
   step: 'Rollout steps',
+  event: 'Events',
 };
 
 function ChangeRow({ item, change, now }: { item: TimelineItem; change: Change | undefined; now: number }) {
@@ -117,6 +121,54 @@ function FindingRow({ item, now }: { item: TimelineItem; now: number }) {
       </div>
       <p className="kp-timeline__meta">
         <Timestamp iso={item.ts} relativeTo={now} />
+      </p>
+    </>
+  );
+}
+
+/**
+ * A Warning Event at its first occurrence. Core's title already reads "<reason> on <object>: <note>
+ * (n times)"; the count and reporting controller come from the stored Event when the window's
+ * Events have loaded. The title links to the object when it has a page (a node or a workload).
+ */
+function EventRow({ item, event, now }: { item: TimelineItem; event: KubeEvent | undefined; now: number }) {
+  const href = item.object ? eventObjectHref(item.object) : null;
+  return (
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <Notification size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Event
+        </span>
+        <StateLabel state="investigate" label="Warning" />
+        {href ? (
+          <Link as={RouterLink} to={href} className="kp-timeline__title">
+            {item.title}
+          </Link>
+        ) : (
+          <span className="kp-timeline__title">{item.title}</span>
+        )}
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} />
+        {item.object ? (
+          <>
+            {' '}
+            · <Mono>{objectKeyLabel(item.object)}</Mono>
+          </>
+        ) : null}
+        {event ? (
+          <>
+            {' '}
+            · <span className="kp-event-count">{event.count === 1 ? 'once' : `${event.count} times`}</span>
+            {event.reporting_controller ? (
+              <>
+                {' '}
+                · reported by <code className="kp-code">{event.reporting_controller}</code>
+              </>
+            ) : null}
+          </>
+        ) : null}
       </p>
     </>
   );
@@ -252,9 +304,9 @@ function groupByDay(items: readonly TimelineItem[]): { day: string; items: Timel
 
 /**
  * Route `/timeline`: config changes from the change journal, findings, incidents, detections,
- * rollout steps and suggestions on one list, newest first, with type, actor and time-window filters.
- * Updates live from SSE `change.recorded`, `finding.*`, `incident.*`, `detection.created` and
- * `rollout.updated`. Events join when core serves them.
+ * rollout steps, suggestions and Warning Events on one list, newest first, with type, actor and
+ * time-window filters. Updates live from SSE `change.recorded`, `finding.*`, `incident.*`,
+ * `detection.created` and `rollout.updated`; core sends no SSE type for Events, so those poll.
  */
 export function TimelineView() {
   const [windowHours, setWindowHours] = useState<number>(24);
@@ -266,6 +318,9 @@ export function TimelineView() {
   const timeline = useTimeline(params);
   const changes = useChanges({ windowHours, actor }, types.includes('change') && types.length > 0);
   const changeById = useMemo(() => new Map((changes.data?.items ?? []).map((c) => [c.id, c])), [changes.data]);
+  // The window's Warning Events give each row its count and reporting controller; a failure leaves the title's own count.
+  const events = useEvents({ windowHours, type: 'Warning' }, { enabled: types.includes('event'), pageSize: 500 });
+  const eventById = useMemo(() => new Map((events.data?.pages ?? []).flatMap((p) => p.items).map((e) => [e.id, e])), [events.data]);
   const items = useMemo(() => timeline.data?.pages.flatMap((page) => page.items) ?? [], [timeline.data]);
   const groups = useMemo(() => groupByDay(items), [items]);
 
@@ -282,7 +337,7 @@ export function TimelineView() {
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title="Timeline"
-          description="Configuration changes, findings, incidents, detections, rollout steps and suggestions, newest first. Changes come from the change journal as they happen; updates live."
+          description="Configuration changes, Warning events, findings, incidents, detections, rollout steps and suggestions, newest first. Changes come from the change journal as they happen; updates live. Events refresh every 30 seconds."
         />
 
         <ResponsiveFilters
@@ -357,6 +412,8 @@ export function TimelineView() {
                               <RemediationRow item={item} now={now} />
                             ) : item.type === 'step' ? (
                               <StepRow item={item} now={now} />
+                            ) : item.type === 'event' ? (
+                              <EventRow item={item} event={eventById.get(item.ref)} now={now} />
                             ) : (
                               <p>{item.title}</p>
                             )}

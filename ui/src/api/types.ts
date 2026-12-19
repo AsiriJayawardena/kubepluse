@@ -105,3 +105,6 @@ export type DroppedAction = Schemas['DroppedAction'];
 export type ActionValidation = Schemas['ActionValidation'];
 export type IncidentPackSummary = Schemas['IncidentPackSummary'];
 export type IncidentPackItemRef = Schemas['IncidentPackItemRef'];
+
+export type KubeEvent = Schemas['KubeEvent'];
+export type KubeEventList = Schemas['KubeEventList'];

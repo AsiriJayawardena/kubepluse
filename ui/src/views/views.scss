@@ -286,6 +286,22 @@
   margin-block-start: $spacing-02;
 }
 
+// An Event in a timeline: the sentence, then type, object and times beneath it.
+.kp-event-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.kp-event-trigger__meta {
+  @include type.type-style('label-01');
+}
+
+// Count and reporting controller under a timeline Event's title.
+.kp-event-count {
+  white-space: nowrap;
+}
+
 .kp-change {
   margin-block-start: $spacing-04;
 }

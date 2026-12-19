@@ -32,6 +32,7 @@ import type {
   TimelineItem,
 } from '../api/types';
 import { defaultRoutes, ROLLOUT_SCORING, seriesFeaturesFixture } from '../test/fixtures';
+import { eventRoutes } from '../test/eventFixtures';
 import { buildIncidents, incidentRoutes, type IncidentSet } from '../test/incidentFixtures';
 import { problem, type Routes } from '../test/routes';
 
@@ -1019,6 +1020,7 @@ export function demoRoutes(): Routes {
       return { body: timeline };
     },
     ...incidentRoutes(() => demo().incidents),
+    ...eventRoutes(() => demo().incidents.events),
     'GET /api/v1/changes': () => ({ body: { items: demo().changes, next_cursor: null } }),
     'GET /api/v1/changes/:id': ({ params }) => {
       const found = demo().changes.find((c) => c.id === params.id);
