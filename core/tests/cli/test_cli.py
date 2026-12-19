@@ -114,7 +114,9 @@ def test_usage_errors_exit_2(argv: list[str]) -> None:
 # ---------------------------------------------------------------- --out files (`cli._emit`)
 
 
-def test_out_replaces_the_file_through_a_unique_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_out_replaces_the_file_through_a_unique_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from kubepulse import cli
 
     target = tmp_path / "report.md"

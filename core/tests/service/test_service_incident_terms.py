@@ -205,7 +205,9 @@ def test_a_restore_with_two_open_incidents_for_one_entity_keeps_the_newest(tmp_p
         cluster2 = s14(second)
         cluster2(315)
         assert second.round(315) == "ok"
-        open_ids = [i["id"] for i in second.store.list_incidents(IncidentFilter(states=("open",)), limit=10).items]
+        open_ids = [
+            i["id"] for i in second.store.list_incidents(IncidentFilter(states=("open",)), limit=10).items
+        ]
         assert open_ids == [kept["id"]]
         row = second.store.get_incident(duplicate.id)
         assert row is not None
@@ -418,7 +420,9 @@ def agent_silent_detection(n: int, at_s: float, node_name: str = "worker-1") -> 
         "entity_kind": "node",
         "entity": node_name,
         "risk": 0.95,
-        "contributing_signals": [{"feature": "agent_silent", "entity": node_name, "delta": 1.0, "weight": 1.0}],
+        "contributing_signals": [
+            {"feature": "agent_silent", "entity": node_name, "delta": 1.0, "weight": 1.0}
+        ],
         "explanation": f"The agent on {node_name} is silent.",
         "rollout_id": None,
         "step_id": None,

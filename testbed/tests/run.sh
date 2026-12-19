@@ -478,7 +478,7 @@ assert k.secs_between(k.parse_ts("2026-12-19T12:00:00Z"), k.parse_ts("2026-12-19
 ' "$(kp_native_path "$KPCORE")"
 mkdir -p "$TMP/gt"
 printf '{"checks":[{"id":"x","expect":"","status":"skipped","detail":"pending","required":true}],"status":"partial"}\n' >"$TMP/gt/ground-truth.json"
-check "kpcore amend: sets a check and recomputes the status" kp_py "$KPCORE" amend --run-dir "$(kp_native_path "$TMP/gt")" --id x --status pass --detail done
+check "kpcore amend: sets a check and recomputes the status" kp_py "$KPCORE" amend --run-dir "$(kp_native_path "$TMP/gt")" --id x --status pass --detail "amended"
 eq "kpcore amend: status after amend" pass "$(kp_py "$KP_JSON_PY" get "$(kp_native_path "$TMP/gt/ground-truth.json")" status | tr -d '\r')"
 check_fails "kpcore check: S14 fault needs --variant" kp_py "$KPCORE" check --context kind-kubepulse-x --run-dir "$(kp_native_path "$TMP/gt")" \
   --scenario S14 --mode fault --window-s 1 --namespace s14 --selector a=b

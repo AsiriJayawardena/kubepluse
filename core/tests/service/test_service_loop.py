@@ -78,6 +78,42 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 S1_FINDING_ID = "f_6022f649b35e7ade"
 
 
+class GcPauses:
+    """Seconds this test process spent in garbage collection (`gc.callbacks`).
+
+    A collection stops every thread (one GIL): the test client and the server's event loop alike. It
+    says nothing about whether a slow call blocked the loop, which is what these tests check, yet
+    a 1.2 s collection once pushed one `/healthz` sample past `STALL_BOUND`. The timings below take
+    out only the collection time measured during each sample; every other delay still counts, so a
+    blocked loop still fails by its full sleep."""
+
+    def __init__(self) -> None:
+        self.total = 0.0
+        self._started: float | None = None
+
+    def __call__(self, phase: str, info: dict[str, int]) -> None:
+        if phase == "start":
+            self._started = time.monotonic()
+        elif phase == "stop" and self._started is not None:
+            self.total += time.monotonic() - self._started
+            self._started = None
+
+
+GC = GcPauses()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _gc_pauses() -> Iterator[None]:
+    gc.callbacks.append(GC)
+    yield
+    gc.callbacks.remove(GC)
+
+
+def elapsed(started: float, paused: float) -> float:
+    """Seconds since `started` (monotonic) without the collections since `GC.total` was `paused`."""
+    return time.monotonic() - started - (GC.total - paused)
+
+
 def poll(predicate: Callable[[], bool], timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -169,9 +205,9 @@ def assert_healthz_fast(client: TestClient, while_: threading.Event | None = Non
         assert while_.wait(timeout=30), "the slow fake never ran"
     took = []
     for _ in range(samples):
-        started = time.monotonic()
+        started, paused = time.monotonic(), GC.total
         assert client.get("/healthz").status_code == 200
-        took.append(time.monotonic() - started)
+        took.append(elapsed(started, paused))  # a stop-the-world collection is not a blocked loop
         time.sleep(0.05)
     assert max(took) < STALL_BOUND, took
     assert sum(t >= BUDGET for t in took) <= 1, took
@@ -489,12 +525,12 @@ def test_a_hanging_store_ping_answers_readyz_before_the_probe_times_out(
         slow = Slow(env.store.ping, seconds=10.0)
         monkeypatch.setattr(env.store, "ping", slow)
         readyz: list[Any] = []
-        started = time.monotonic()
+        started, paused = time.monotonic(), GC.total
         probe = in_background(lambda: readyz.append(client.get("/readyz")))
         assert_healthz_fast(client, slow.started)
         probe.join(timeout=10)
-        took = time.monotonic() - started
-    assert took < 3.0  # the kubelet's probe timeout
+        took = elapsed(started, paused)
+    assert took < 3.0  # the kubelet's probe timeout (the ping hangs 10 s: a wait on it fails)
     assert readyz[0].status_code == 503
     assert readyz[0].json()["checks"]["store"]["ok"] is False
 

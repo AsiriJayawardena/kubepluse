@@ -184,7 +184,9 @@ def test_a_long_open_incident_under_heavy_change_traffic_reads_only_new_rows(tmp
         assert after is not None
         assert after["likely_cause"] == likely_cause
         assert after["linked_changes"] == [late["id"], change.id]
-        assert [i["id"] for i in replica.store.list_incidents(IncidentFilter(), limit=10).items] == [incident_id]
+        assert [i["id"] for i in replica.store.list_incidents(IncidentFilter(), limit=10).items] == [
+            incident_id
+        ]
     finally:
         replica.close()
 

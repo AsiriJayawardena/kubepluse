@@ -129,7 +129,9 @@ class Run:
         if not contexts:
             return
         spec = RolloutSpec(name="m", created_at=T0 + 30, to_version="1.24")
-        self.auto, self.auto_calls = measure(lambda: build_rollout_context(self.history.timeline(), now=self.now))
+        self.auto, self.auto_calls = measure(
+            lambda: build_rollout_context(self.history.timeline(), now=self.now)
+        )
         self.watched, self.spec_calls = measure(
             lambda: build_rollout_context(self.history.timeline(), spec=spec, now=self.now)
         )

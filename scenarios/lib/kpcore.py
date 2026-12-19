@@ -253,8 +253,18 @@ class Tools:
         if not context:
             raise SystemExit("kpcore: --context is required")
         self.context = context
-        self.kubectl = shutil.which("kubectl") or "kubectl"
-        self.docker = shutil.which("docker") or "docker"
+        self.kubectl = self._which("kubectl")
+        self.docker = self._which("docker")
+
+    @staticmethod
+    def _which(name: str) -> str:
+        # On Windows, Docker Desktop's bin directory also holds an extensionless `docker` shell
+        # script (for WSL) that CreateProcess cannot run, and shutil.which may return it first.
+        if os.name == "nt":
+            exe = shutil.which(name + ".exe")
+            if exe:
+                return exe
+        return shutil.which(name) or name
 
     def kget(self, *args: str, timeout: int = 40) -> Tuple[int, str]:
         cmd = [self.kubectl, "--context", self.context, "--request-timeout=30s", *args]
