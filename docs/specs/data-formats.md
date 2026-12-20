@@ -742,8 +742,13 @@ Core's change journal writes one record for each change to an object's desired s
 
 **Fields**
 - **`id`:** `c_` plus 16 hex digits of a sha256 over the object key, its uid, the op and (for updates) the new `resourceVersion`. Ids are deterministic, so a record built by two replicas, or written again after a leader change, is stored once.
-- **`ts`:** the `time` of the managedFields entry this change touched (an entry that is new, or whose `time` moved). When no entry was touched it is the time core observed the change, which is always the case for deletes.
-- **`manager`:** the touched managedFields entry, the newest if several were touched; otherwise the entry with the newest `time` (the reduced form keeps manager, operation and time). This names the **tool** (`kubectl-edit`, `helm`, `argocd-controller`), not the person. The person is only in the API server's audit log, which KubePulse doesn't read. `null` for deletes: an object's managedFields say who last wrote it, not who deleted it.
+- **`ts`:** the `time` of the managedFields entry this change touched (an entry that is new, or whose `time` moved). When no entry was touched it is the time core observed the change, which is always the case for deletes and for removals named by a vanished entry (below).
+- **`manager`:** the reduced form keeps manager, operation, apiVersion and time per entry; before and after are compared entry by entry, operation and time included. In this order:
+  1. the touched managedFields entry, the newest if several were touched;
+  2. otherwise, when exactly one manager's entry is gone from the new object, that manager. The API server drops a manager's entry when the last field it owned is removed, and a removal moves no entry's `time`: `kubectl uncordon` removes `spec.unschedulable`, and the entry `kubectl cordon` wrote for it disappears. `manager_operation` is the vanished entry's operation;
+  3. otherwise (several entries gone, or a removal by a manager that still owns other fields, which leaves no trace in the reduced form) the entry with the newest `time`. This fallback can name a controller for a user's removal; the format has no attribution-confidence field.
+
+  This names the **tool** (`kubectl-edit`, `helm`, `argocd-controller`), not the person. The person is only in the API server's audit log, which KubePulse doesn't read. `null` for deletes: an object's managedFields say who last wrote it, not who deleted it.
 - **`actor`:** `controller` when the manager is in `core.changes.controllerManagers`, `user` for other known managers, `unknown` otherwise. Deletes are always `unknown`. The API and timeline show `user` and `unknown` changes by default.
 - **`summary`:** one line per notable change, produced by rules for container images, replicas, resources, env names (never values), probes, node selectors, affinity and tolerations, labels, annotation keys (never values), ConfigMap keys, Service selectors and ports, webhook `failurePolicy`, PDB budgets, and node taints, labels and cordons. Fields no rule explains go on one `changed: <field>, …` line (at most five, then `(+N more)`).
 - **`fields`:** the changed field paths, in a stable order (map keys and names sorted at each level). List items with a unique `name` are addressed by name (`containers[web]`, `env[PLAIN]`). Map keys that are not identifiers use brackets (`annotations[example.com/team]`).
@@ -807,10 +812,16 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
 | Pod condition | `PodNotReady`: `Ready` is `False` in phase `Running` with no container signal (a pod on an unreachable node) | as named | `lastTransitionTime` |
 | Node condition | `NodeReadyFalse`, `NodeReadyUnknown`, `MemoryPressure`, `DiskPressure`, `PIDPressure` (`True`) | the condition shows it | `lastTransitionTime` |
 | Agent Lease | `AgentSilent` (3 × `agent.heartbeatSeconds`, as in §5) | the agent is silent | when it went silent |
-| Event (table below) | as mapped | until `openAfterSeconds` after its last occurrence | its first occurrence when that falls after the previous evaluation, else first seen |
+| Event (table below) | as mapped | while its latest occurrence (`ts`) is less than `openAfterSeconds` ago; about a pod, only while the pod's status has not ended it (Events about pods, below) | its first occurrence when the episode began less than `openAfterSeconds` ago, else its latest occurrence; never before the pod's `creationTimestamp` |
 | Detection (§5) | risk at or above `intelligence.runtime.thresholds.investigate` | until 2 × `windowSeconds` after its `ts` | its `ts` |
 
 - Pods that are being deleted, or have phase `Succeeded` or `Failed`, give no signals unless their node is not ready.
+- **Events about pods** (`signals.py` `event_observation`):
+  - An Event counts only for the pod it names. When the stored row carries the pod's uid (§10, `regarding_uid`) and the cached pod has one, the two must match: a StatefulSet pod re-created under the same name is a new pod, and its predecessor's Events say nothing about it. Without a uid on either side, only an Event whose latest occurrence is at or after the pod's `creationTimestamp` counts.
+  - `Unhealthy` holds its signal until `openAfterSeconds` after its latest occurrence, or until the pod is `Ready` again (`Ready=True` with a `lastTransitionTime` at or after that occurrence), whichever comes first. A probe that fails while the pod stays `Ready` (below the probe's `failureThreshold`, such as an intermittent liveness failure) keeps the full hold, so a probe that keeps failing still opens a `probe_failure` incident. A pod that is not scheduled runs no probes: an `Unhealthy` Event about it is about an earlier pod of that name and gives no signal.
+  - `FailedScheduling` ends as soon as the pod is scheduled (`spec.nodeName` is set).
+  - Every other Event holds its signal for the full `openAfterSeconds`.
+- **Occurrence times.** A stored row keeps an episode's count, first and latest occurrence, and nothing in between: from one evaluation to the next, its count rises by the occurrences in between, all at or before its new `ts`. For an episode that began more than `openAfterSeconds` ago, `ts` is the only occurrence known to fall in the window, so its signal starts there, never at `first_seen`: a row that has grown for days is no older, as a signal, than its latest occurrence. The hold is strict ("less than"), so one occurrence never holds a signal for a full `openAfterSeconds` and never opens an incident by itself.
 - **Continuity:** a signal that disappears and comes back within `openAfterSeconds` holds without a break. For timing, a container's failure signals (its waiting reasons, `OOMKilled` and `ContainerNotReady`) count as one signal, so these still hold:
   - a pull that alternates between `ErrImagePull` and `ImagePullBackOff`;
   - a crash loop that alternates between `CrashLoopBackOff` and a running container that is not ready.
@@ -876,18 +887,22 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
   - for `cluster`, the records of category `network` in that window;
   - findings on the entity;
   - an active RolloutMonitor whose upgraded cohort contains one of the incident's nodes, which sets `during_rollout` to its rollout id.
-- **Likely trigger change:** among the linked changes made at or before opening, the nearest one of the kind its row names:
 
-  | Rows | Kinds of change |
-  |---|---|
-  | `image_pull.*` | container images |
-  | `crash_loop`, `config_error` | images, `command`, `args`, `env`, `envFrom`, `volumes`, `volumeMounts`, `securityContext`, `workingDir`, or a referenced ConfigMap |
-  | `oom` | the same plus `resources` |
-  | `unschedulable` | `nodeSelector`, affinity, tolerations, topology spread, priority class, scheduler name, `resources`, `replicas`, or a Node record |
-  | `probe_failure` | probes, ports, plus the `crash_loop` kinds |
-  | `network` | category `network` |
+  Linked changes are evidence, and can include a change that ended or eased the problem (an uncordon, a fix). Only the likely trigger is filtered by time and direction.
+- **Likely trigger change:** the nearest linked change that could have caused the row's signals:
+  - **Time:** made at or before opening, and at or before the start of the row's first signal plus 10 s. The start is the earliest start (Signals table) of any of the row's own signals on the entity (rolled-up signals never choose a trigger). A change made after the signal it would explain had started did not cause it. The 10 s cover clock differences between the API server, the reporting component and core, whole-second times, and records stamped with the time core observed them (§8 `ts`). After a leader change, the restored `reason` triggers carry the starts of the signals they name; for signals without one the restore time is the start, and the time rule falls back to the open time.
+  - **Kind and direction**, per row:
 
-  A create of the workload itself counts for the workload rows. Containers added or removed count as image changes.
+  | Rows | Kinds of change | Direction |
+  |---|---|---|
+  | `image_pull.*` | container images | any |
+  | `crash_loop`, `config_error` | images, `command`, `args`, `env`, `envFrom`, `volumes`, `volumeMounts`, `securityContext`, `workingDir`, or a referenced ConfigMap | any |
+  | `oom` | the same plus `resources` | any |
+  | `unschedulable` | `nodeSelector`, affinity, tolerations, topology spread, priority class, scheduler name, `resources`, `replicas`, or a Node record | workload fields: any. A Node record only when it narrows where pods fit: a cordon (`spec.unschedulable` set), a taint added (or a taint's value or effect changed), a label removed or its value changed, or a delete. Never an uncordon, a taint removed, a label added or a create. The `node.kubernetes.io/unschedulable` taint the node lifecycle controller adds a moment after a cordon mirrors it and does not count: the cordon is the trigger |
+  | `probe_failure` | probes, ports, plus the `crash_loop` kinds | any |
+  | `network` | category `network` | any |
+
+  A create of the workload itself counts for the workload rows. Containers added or removed count as image changes. A Node record's direction is read from its `summary` lines (`cordoned`, `taint +…`, `label … removed`, `label …: a → b`), which the linking cache keeps ("Core"). For example, in a planned drain the cordon is the likely trigger of a pod left Pending; the uncordon that ends it is linked but is never the trigger, by time or by direction.
 - **Severity:**
   - workload rows:
     - Availability comes from the workload: `spec.replicas` and `status.availableReplicas` for Deployments, StatefulSets and ReplicaSets, and `status.desiredNumberScheduled` and `status.numberAvailable` for DaemonSets. A bare Pod is one replica, available when `Ready`.
@@ -1030,21 +1045,23 @@ Kubernetes keeps an Event for `--event-ttl` (1 hour by default) after its last u
 
 **Source.** The leader watches `events.k8s.io/v1` Events in every namespace (`service/eventstore.py`): list in pages, then watch with bookmarks; `410 Gone` relists, and other errors relist after a backoff with jitter. Core's ClusterRole already grants get, list and watch on `events` in both `""` and `events.k8s.io`; core requests only the latter. Only the leader watches. Because the API server keeps an Event for an hour after its last update, a new leader's first list picks up what happened during a hand-over shorter than that. An Event that expires (a watch `DELETED`) leaves its row as it is.
 
-**Fields.** Exactly the ones above; everything else on the Event (`action`, `related`, `reportingInstance`, `deprecatedSource.host`, labels, annotations, managedFields) is dropped.
+**Fields.** Exactly the ones above, plus the `regarding` object's uid kept with the per-object counts (Aggregation); everything else on the Event (`action`, `related`, `reportingInstance`, `deprecatedSource.host`, labels, annotations, managedFields) is dropped.
 - **`regarding`:** the object key (§1) of the Event's `regarding` object (`involvedObject` in `v1`).
+- **`regarding_uid`:** not part of the API's KubeEvent. The store's rows give it to core's incident controller (§9, "Events about pods"): the `regarding.uid` (`involvedObject.uid`) of the row's newest Event object that names one, else null.
 - **`first_seen`:** the earliest occurrence: `deprecatedFirstTimestamp`, else `eventTime`, else `metadata.creationTimestamp`. **`ts`:** the latest: `series.lastObservedTime`, else `deprecatedLastTimestamp`, else `first_seen`; never before `first_seen`. Both are stored at whole seconds (`YYYY-MM-DDTHH:MM:SSZ`).
 - **`reporting_controller`:** `reportingController`, else `deprecatedSource.component`, else "".
 - **`count`:** the occurrences in the row (below), at least 1.
 - An Event without a reason, a `regarding` object or any time is not stored, and is counted (`dropped{reason="unparsable"}`, api.md "Events").
 
-**Aggregation.** A row is one **episode** of one key (`regarding`, `reason`, `reporting_controller`):
+**Aggregation.** A row is one **episode** of one key (`regarding`, `reason`, `reporting_controller`) about one object:
 - An Event object already counted in a row stays in that row. Otherwise an occurrence at most 1 hour after the row's `ts` (or at most 1 hour before its `first_seen`) joins the row, and a longer gap starts a new row. One hour is the default Event TTL: an Event object not updated for longer has expired, and its repeats come back as a new object.
-- An Event object's own count grows as the API server folds repeats into it (`series.count`, `deprecatedCount`). The row adds only the increase since that object was last seen, so an object seen again (a relist, a new leader's list, a watch event that changed nothing) adds nothing. Per-object counts (the Event's uid, its count and last occurrence, at most 128 objects per row, the oldest dropped first) are kept beside the row for this only; they are never returned.
+- **A new object under the same name starts a new row.** An occurrence whose `regarding` uid differs from the row's (the uid of the row's newest Event object that names one) never joins it, whatever the gap: a StatefulSet pod re-created with its name starts its own episode. When either side has no uid (a row stored before this rule, or an Event that names none) only the gap decides.
+- An Event object's own count grows as the API server folds repeats into it (`series.count`, `deprecatedCount`). The row adds only the increase since that object was last seen, so an object seen again (a relist, a new leader's list, a watch event that changed nothing) adds nothing. Per-object counts (the Event's uid, its count, its last occurrence and its `regarding` uid, at most 128 objects per row, the oldest dropped first) are kept beside the row for this only; they are never returned.
 - `note` and `type` follow the newest occurrence. Events of one key with different messages share the row.
-- An occurrence that falls within the gap of two stored rows joins the newer one.
+- An occurrence that falls within the gap of two stored rows it may join joins the newer one.
 - Every reason is kept, Normal and Warning alike; nothing is dropped as noise.
 
-**`id`:** `e_` plus 16 hex digits of a sha256 over `regarding`, `reason`, `reporting_controller` and the `first_seen` the row was created with. It stays the same as the episode grows.
+**`id`:** `e_` plus 16 hex digits of a sha256 over `regarding`, `reason`, `reporting_controller`, the `first_seen` the row was created with and, when the Event names one, the `regarding` uid (so a re-created object's first row never collides with its predecessor's). It stays the same as the episode grows.
 
 **Redaction before storing.** Event messages are written by controllers and can quote command lines, URLs and configuration. Before a `note` is stored:
 - values of credential-named keys (`password=…`, `DB_PASSWORD: …`, `client-secret=…`, `?access_token=…`), `Bearer` and `Basic` credentials, URL user-info, JWTs, PEM blocks, well-known token prefixes, cloud credential ids, long random strings and e-mail addresses become `<redacted>`. These are the redaction layer's `tokens` and `emails` masks (security-privacy skill), with a fixed stand-in instead of numbered placeholders, plus key names that contain a credential word after a separator;

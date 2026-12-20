@@ -12,8 +12,9 @@ counting is idempotent per Event object, so seeing an object again adds nothing.
 
 **Path of one Event version**, on the informer thread:
 1. `observe` parses it (`incidents.event_from_object`, the parser the incident engine uses), keeps
-   only the §10 fields, normalises times to whole seconds and scrubs the message (`scrub_note`);
-   anything unparsable is dropped and counted;
+   only the §10 fields plus the `regarding` uid (a re-created object of the same name starts a new
+   row), normalises times to whole seconds and scrubs the message (`scrub_note`); anything
+   unparsable is dropped and counted;
 2. `EventIngest.offer` drops a version that adds nothing to what this term already wrote or
    buffered (`deduped{stage="buffer"}`), coalesces it with a buffered version of the same object,
    or appends it. The buffer holds at most `max_buffer` objects; when it is full the informer
@@ -238,6 +239,7 @@ def observe(raw: Mapping[str, Any]) -> EventObservation | None:
         count=max(1, record.count),
         first_seen=first,
         last_seen=last,
+        regarding_uid=(record.regarding_uid or "")[:UID_WIDTH],
     )
 
 
@@ -471,7 +473,8 @@ class EventStore:
 
     def signal_rows(self, since: str) -> list[dict[str, Any]]:
         """The incident controller's `events` hook: rows of the §9 Event reasons about Pods and
-        Nodes whose latest occurrence is at or after `since`, newest first."""
+        Nodes whose latest occurrence is at or after `since`, newest first. Each carries its
+        `regarding_uid`, so an Event about a pod's predecessor of the same name is not a signal."""
         return self.store.event_rows_since(
             since, reasons=SIGNAL_REASONS, kinds=SIGNAL_KINDS, limit=MAX_SIGNAL_ROWS
         )

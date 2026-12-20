@@ -8,8 +8,11 @@ rows); `ChangeView` reads both. Everything here is a pure function of its argume
   label, taint, cordon, create and delete records of any Node; for `cluster`, every `network`
   record.
 - `link`: the related changes within `changeLookbackMinutes` before each open (and re-open) time.
-- `trigger_change`: among linked changes made at or before opening, the nearest of the kind the
-  matched rule names (`rules.CHANGE_KINDS`).
+  Linked changes are evidence and can include a change that ended the problem (an uncordon).
+- `trigger_change`: the nearest linked change that could have caused the row's signals: made at or
+  before `trigger_cutoff` (opening, and the start of the row's first signal plus `TRIGGER_SKEW`), of
+  the kind and direction the matched rule names (`rules.CHANGE_KINDS`; a Node record counts for
+  `unschedulable` only when it narrows where pods fit, `narrows_scheduling`).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
 
+from kubepulse.changes.summary import ARROW
 from kubepulse.incidents.model import CLUSTER, key_kind, parse_time
 from kubepulse.incidents.rules import CHANGE_KINDS, CauseRule
 
@@ -29,6 +33,13 @@ _CONTAINER_FIELD: Final = re.compile(
 )
 _KUBELET_VERSION: Final = "status.nodeInfo.kubeletVersion"
 _NODE_SCHEDULING: Final = ("metadata.labels", "spec.taints", "spec.unschedulable")
+_CORDON_TAINT: Final = "taint +node.kubernetes.io/unschedulable:"  # the controller's mirror of a cordon
+
+# A change made after the signal it would explain had started did not cause it. The skew allows for
+# clock differences between the API server, the reporting component (kubelet, scheduler) and core,
+# whole-second times on both sides, and records stamped with the time core observed them (§8 `ts`
+# when no managedFields entry was touched). It is small next to the time anyone takes to react.
+TRIGGER_SKEW: Final = timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -103,6 +114,38 @@ def is_node_scheduling_change(change: ChangeView) -> bool:
     return any(f.startswith(_NODE_SCHEDULING) for f in change.fields)
 
 
+def narrows_scheduling(change: ChangeView) -> bool:
+    """A Node record that can leave a pod with nowhere to go (data-formats §9, the `unschedulable`
+    direction): a delete, a cordon, a taint added (a taint whose value or effect changed shows as
+    one added and one removed), or a label removed or given another value. An uncordon, a taint
+    removed, a label added and a create only widen where pods fit. The node lifecycle controller's
+    `node.kubernetes.io/unschedulable` taint mirrors a cordon a second later and is not counted:
+    the cordon is the cause.
+
+    Read from the record's `summary` lines (`changes/summary.py`: `cordoned`, `taint +…`,
+    `label … removed`, `label k: a → b`), which the incident controller's linking cache keeps.
+    """
+    if not is_node_scheduling_change(change) or change.op == "create":
+        return False
+    if change.op == "delete":
+        return True
+    for line in change.summary:
+        if line == "cordoned":
+            return True
+        if line.startswith("taint +") and not line.startswith(_CORDON_TAINT):
+            return True
+        if line.startswith("label ") and (line.endswith(" removed") or f" {ARROW} " in line):
+            return True
+    return False
+
+
+def trigger_cutoff(opened: datetime, signal_starts: Iterable[datetime]) -> datetime:
+    """The latest time a likely trigger can have (data-formats §9): the open (or re-open) time, and
+    the earliest start of the row's own signals plus `TRIGGER_SKEW`."""
+    starts = list(signal_starts)
+    return min(opened, min(starts) + TRIGGER_SKEW) if starts else opened
+
+
 def related(
     change: ChangeView,
     *,
@@ -164,7 +207,8 @@ def _container_fields(fields: Iterable[str]) -> set[str | None]:
 def matches_kind(
     kind_name: str | None, change: ChangeView, *, entity_key: str, configmaps: Iterable[str] = ()
 ) -> bool:
-    """Can `change` be the likely trigger for a row whose change kind is `kind_name`?"""
+    """Can `change` be the likely trigger for a row whose change kind is `kind_name`? Kind and
+    direction only; `trigger_change` applies the time rule."""
     kind = CHANGE_KINDS.get(kind_name or "")
     if kind is None:
         return False
@@ -172,7 +216,7 @@ def matches_kind(
         return change.category == kind.category
     if kind.configmaps and change.object in set(configmaps):
         return True
-    if kind.nodes and is_node_scheduling_change(change):
+    if kind.nodes and narrows_scheduling(change):
         return True
     if change.object != entity_key:
         return False
@@ -193,7 +237,8 @@ def trigger_change(
     before: datetime,
     configmaps: Iterable[str] = (),
 ) -> ChangeView | None:
-    """The nearest linked change made at or before `before` that the rule names as a trigger."""
+    """The nearest linked change made at or before `before` (`trigger_cutoff`) that the rule names
+    as a trigger (`matches_kind`)."""
     configmaps = set(configmaps)
     candidates = [
         c

@@ -91,6 +91,7 @@ def test_a_new_event_object_inserts_one_row_with_its_count(repo: Store) -> None:
         "note": CRASH,
         "reporting_controller": "kubelet",
         "count": 3,
+        "regarding_uid": None,  # for the incident controller; the API's KubeEvent drops it
     }
     assert re.fullmatch(r"e_[0-9a-f]{16}", row["id"])
     assert "uids" not in row  # per-object counts never leave the store

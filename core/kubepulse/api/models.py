@@ -7,9 +7,9 @@ own field names (`object.apiVersion` in a Finding, as data-formats §4 writes it
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Severity = Literal["critical", "high", "medium", "low", "info"]
 
@@ -25,9 +25,114 @@ class Health(_Out):
     status: Literal["ok"] = "ok"
 
 
+class InformersCheck(_Out):
+    synced: bool = Field(
+        description="Every informer listed (and the agent-Lease informer, with agent.enabled)."
+    )
+    resources: int = Field(description="Watched resources.")
+    pending: list[str] = Field(description="At most 20 resources not listed yet.")
+
+
+class StoreCheck(_Out):
+    ok: bool = Field(description="The findings-store ping answered within 2 s.")
+
+
+class MetricsStoreCheck(_Out):
+    """api.md "Series catalogue". `missing`, `checked_at` and `pinged_at` are absent without a store."""
+
+    ok: bool
+    checked: bool
+    configured: bool
+    missing: list[str] | None = Field(default=None, description="Catalogue features with no recent sample.")
+    checked_at: str | None = Field(default=None, description="The last availability check.")
+    pinged_at: str | None = Field(default=None, description="When the last ping finished.")
+
+
+class LoopsCheck(_Out):
+    ok: bool
+    stopped: list[str] = Field(description="Loops that ended on their own: the replica is not ready.")
+    failing: list[str] = Field(description="Loops failing five rounds in a row; reported only.")
+
+
+class DetectorCostReport(_Out):
+    """data-formats §5 DetectorCost: the latest score call and the latest fit."""
+
+    cpu_seconds: float
+    peak_rss_mb: float | None = None
+    latency_ms: float
+    windows: int
+    fit_cpu_seconds: float
+    fit_latency_ms: float
+    fits: int
+
+
+class RolloutTrackingCheck(_Out):
+    tracking: bool = Field(description="Whether the leader tracks rollouts.")
+    watching: str | None = Field(default=None, description="The rollout watched in the last window.")
+
+
+class DetectorsCheck(_Out):
+    """api.md "Runtime detections": the runtime evaluation loop as of its last window."""
+
+    enabled: bool
+    running: bool
+    windows: int
+    last_window_at: str | None = None
+    last_result: str | None = Field(
+        default=None, description="ok, skipped_metrics_store, error or idle; null before the first window."
+    )
+    consecutive_failures: int
+    errors: dict[str, str] = Field(description="Detector name -> exception class.")
+    feature_errors: dict[str, str] = Field(description='"<feature>/<entity kind>" -> PromQL error kind.')
+    fit_step_seconds: int | None = Field(default=None, description="The step of the latest refit.")
+    costs: dict[str, DetectorCostReport]
+    rollout: RolloutTrackingCheck
+
+
+class IncidentsCheck(_Out):
+    """api.md "Incidents": the incident controller as of its last evaluation."""
+
+    enabled: bool
+    running: bool
+    evaluations: int
+    last_evaluation_at: str | None = None
+    last_result: str | None = Field(default=None, description="ok, idle or error.")
+    consecutive_failures: int
+    open: int
+    pending: int
+    agent_problems: int
+    errors: dict[str, str] = Field(description="Stage -> exception class.")
+
+
+class EventsCheck(_Out):
+    """api.md "Events": the Events store's writer and informer."""
+
+    running: bool
+    synced: bool
+    failure: str | None = Field(default=None, description="The informer's short list failure reason.")
+    buffer: int
+    rows: int | None = Field(default=None, description="Rows in the store; null before the first count.")
+    last_write_at: str | None = None
+    consecutive_failures: int
+    errors: dict[str, str] = Field(description="Stage -> exception class.")
+
+
+class ReadinessChecks(_Out):
+    """`/readyz` checks (api.md "Readiness"). Documentation: the JSON is served as core builds it."""
+
+    informers: InformersCheck
+    store: StoreCheck
+    metrics_store: MetricsStoreCheck
+    leader: bool = Field(description="This replica holds the Lease (always true without leader election).")
+    loops: LoopsCheck
+    detectors: DetectorsCheck
+    incidents: IncidentsCheck
+    events: EventsCheck
+
+
 class Readiness(_Out):
     ready: bool
-    checks: dict[str, Any]
+    checks: ReadinessChecks
 
 
 # ---------------------------------------------------------------- findings
@@ -989,3 +1094,217 @@ class AuditItem(_Out):
 class AuditList(_Out):
     items: list[AuditItem]
     next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------- settings (api.md "Settings")
+
+SettingKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9.]{0,127}$")]
+
+
+class SettingOverride(_Out):
+    value: Any = Field(description="The stored override value.")
+    updated_at: str
+    updated_by: str = Field(description="The actor that set it (token, or the oidc user later).")
+
+
+class SettingField(_Out):
+    """One runtime-writable key (config.md "Runtime overrides")."""
+
+    key: str = Field(description="Dotted camelCase path as config.yaml writes it.")
+    applies: Literal["live", "restart"] = Field(
+        description="live: applied within 10 s on every replica; restart: at each replica's next start."
+    )
+    value: Any = Field(description="The value in effect on this replica.")
+    origin: Literal["config", "override"] = Field(
+        description="override when the value in effect comes from a runtime override, else config."
+    )
+    config_value: Any = Field(description="The configuration file's value.")
+    override: SettingOverride | None = Field(default=None, description="The stored override, if any.")
+    pending_restart: bool = Field(
+        description="A restart key whose stored override (or its absence) differs from what this replica "
+        "applied when it started."
+    )
+    description: str
+    value_schema: dict[str, Any] = Field(description="JSON Schema of the value (type, enum, bounds).")
+
+
+class RejectedOverride(_Out):
+    key: str
+    reason: str = Field(description="Why this replica does not apply it; never the value.")
+
+
+class SettingsView(_Out):
+    """`GET /settings` and the answer of `PUT /settings`."""
+
+    settings: dict[str, Any] = Field(
+        description="The configuration in effect, as config.yaml writes it. Secret names only; URL "
+        "user-info and query values are <redacted>."
+    )
+    fields: list[SettingField] = Field(description="Every runtime-writable key, in config.md order.")
+    rejected: list[RejectedOverride] = Field(description="Stored overrides this replica could not apply.")
+    writes_enabled: bool = Field(description="False in auth mode none.")
+
+
+class SettingsUpdate(BaseModel):
+    """`PUT /settings`: overrides to store (`set`) and to delete (`reset`)."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    set_values: dict[SettingKey, Any] = Field(
+        default_factory=dict, alias="set", description="key -> value to store as an override."
+    )
+    reset: list[SettingKey] = Field(
+        default_factory=list, description="Keys whose override is deleted, so the file's value applies."
+    )
+
+    @model_validator(mode="after")
+    def _keys(self) -> SettingsUpdate:
+        total = len(self.set_values) + len(self.reset)
+        if total == 0:
+            raise ValueError("name at least one key in set or reset")
+        if total > 50:
+            raise ValueError("at most 50 keys per request")
+        if len(set(self.reset)) != len(self.reset):
+            raise ValueError("a key is listed twice in reset")
+        if set(self.set_values) & set(self.reset):
+            raise ValueError("a key is in both set and reset")
+        return self
+
+
+# ---------------------------------------------------------------- workloads (api.md "Workloads")
+
+WorkloadKind = Literal["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"]
+WorkloadStatus = Literal[
+    "available",
+    "progressing",
+    "degraded",
+    "failed",
+    "complete",
+    "suspended",
+    "scaled_down",
+    "scheduled",
+    "unknown",
+]
+
+
+class WorkloadOwner(_Out):
+    kind: str
+    name: str
+
+
+class WorkloadReplicas(_Out):
+    desired: int
+    ready: int
+    available: int
+    updated: int | None = Field(default=None, description="null for a ReplicaSet.")
+
+
+class WorkloadJob(_Out):
+    """Job and CronJob counters; null where the kind has no such field."""
+
+    active: int = Field(description="Job: active pods; CronJob: running Jobs.")
+    succeeded: int | None = None
+    failed: int | None = None
+    completions: int | None = None
+    schedule: str | None = None
+    last_schedule_time: str | None = None
+    last_successful_time: str | None = None
+
+
+class WorkloadImage(_Out):
+    container: str
+    image: str
+    init: bool
+
+
+class WorkloadPods(_Out):
+    total: int = Field(description="Current pods whose controller chain reaches this workload.")
+    ready: int
+    restarts: int = Field(description="restartCount summed over the current pods' containers.")
+
+
+class Workload(_Out):
+    """A workload from the cluster cache (api.md "Workloads"). No risk or log-template data yet."""
+
+    key: str = Field(description="Object key group/kind/namespace/name (an incident's entity key).")
+    api_version: str
+    kind: WorkloadKind
+    namespace: str
+    name: str
+    created_at: str | None = None
+    owner: WorkloadOwner | None = Field(default=None, description="The controller ownerReference.")
+    status: WorkloadStatus
+    replicas: WorkloadReplicas | None = Field(default=None, description="null for Jobs and CronJobs.")
+    job: WorkloadJob | None = Field(default=None, description="Jobs and CronJobs only.")
+    images: list[WorkloadImage]
+    pods: WorkloadPods
+    open_findings: int
+    open_incidents: int
+
+
+class WorkloadCondition(_Out):
+    type: str
+    status: str
+    reason: str | None = None
+    message: str | None = Field(
+        default=None, description="Scrubbed of credentials, at most 1,024 characters."
+    )
+    last_transition_time: str | None = None
+
+
+class WorkloadPod(_Out):
+    name: str
+    node: str | None = None
+    phase: str | None = None
+    ready: bool
+    restarts: int
+    waiting_reason: str | None = Field(default=None, description="The first waiting container's reason.")
+
+
+class WorkloadDetail(Workload):
+    selector: dict[str, str] = Field(description="spec.selector.matchLabels ({} when absent).")
+    conditions: list[WorkloadCondition]
+    pod_list: list[WorkloadPod] = Field(description="Up to 100 of the workload's current pods, by name.")
+
+
+class WorkloadList(_Out):
+    items: list[Workload]
+    next_cursor: str | None = None
+
+
+# ---------------------------------------------------------------- about (api.md "About")
+
+
+class AboutRedaction(_Out):
+    enabled: bool
+    mask: list[str]
+
+
+class AboutRemediation(_Out):
+    mode: Literal["none", "advise", "pull-request"]
+    provider: str
+    model: str
+    endpoint: str = Field(description="The provider baseUrl cut to scheme, host and port.")
+    cluster_local: bool = Field(description="Whether prompts stay inside the cluster.")
+    api_key_secret: str = Field(description='The Secret\'s name, "" when none. The key is never returned.')
+    api_key_file: str | None = Field(default=None, description="The path core reads the key from.")
+    api_key_mounted: bool = Field(description="Whether that file exists now.")
+    redaction: AboutRedaction
+
+
+class AboutIncidents(_Out):
+    enabled: bool
+    explain: Literal["off", "on_demand", "auto"]
+
+
+class About(_Out):
+    version: str
+    commit: str | None = Field(default=None, description="The git commit of the image; null when unknown.")
+    auth_mode: Literal["none", "token", "oidc"]
+    writes_enabled: bool
+    cluster_name: str
+    store: Literal["sqlite", "postgres"]
+    leader: bool
+    started_at: str
+    remediation: AboutRemediation
+    incidents: AboutIncidents

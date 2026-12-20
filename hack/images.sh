@@ -60,7 +60,7 @@ build() { # name dockerfile [target]
   if [ -n "$target" ]; then
     docker build --quiet -f "$file" --target "$target" --build-arg "VERSION=$TAG" --build-arg "COMMIT=$COMMIT" -t "$ref" . >/dev/null
   else
-    docker build --quiet -f "$file" -t "$ref" . >/dev/null
+    docker build --quiet -f "$file" --build-arg "COMMIT=$COMMIT" -t "$ref" . >/dev/null
   fi
   printf '%s\t%s\n' "$ref" "$(docker image inspect "$ref" --format '{{.Id}}')"
 }

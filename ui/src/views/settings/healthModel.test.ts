@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Readiness } from '../../api/types';
 import { readyzFailingFixture, readyzFixture } from '../../test/fixtures';
 import { eventsFailureText, problems, readHealth } from './healthModel';
 
@@ -44,8 +45,11 @@ describe('readHealth', () => {
   });
 
   it('reads a missing or odd check as "Not reported" instead of throwing', () => {
-    const health = readHealth({ ready: true, checks: { informers: 'nope', store: null, brand_new: { x: 1 } } });
+    // An older or newer core may leave a check out or add one; the types say they are all there.
+    const odd = { ready: true, checks: { brand_new: { x: 1 } } } as unknown as Readiness;
+    const health = readHealth(odd);
     expect(byId(health, 'informers')).toMatchObject({ state: 'unknown', label: 'Not reported' });
+    expect(byId(health, 'store')).toMatchObject({ state: 'unknown', label: 'Not reported' });
     expect(byId(health, 'detectors')).toMatchObject({ state: 'unknown', label: 'Not reported' });
     expect(health.unknown).toEqual(['brand_new']);
   });
@@ -53,7 +57,12 @@ describe('readHealth', () => {
   it('says a standby replica and an unconfigured metrics store are not faults', () => {
     const health = readHealth({
       ready: true,
-      checks: { ...readyzFixture.checks, leader: false, metrics_store: { ok: true, checked: false, configured: false }, detectors: { enabled: false } },
+      checks: {
+        ...readyzFixture.checks,
+        leader: false,
+        metrics_store: { ok: true, checked: false, configured: false },
+        detectors: { ...readyzFixture.checks.detectors, enabled: false },
+      },
     });
     expect(byId(health, 'leader')).toMatchObject({ state: 'ok', label: 'Standby' });
     expect(byId(health, 'metrics_store')).toMatchObject({ state: 'unknown', label: 'Not configured' });

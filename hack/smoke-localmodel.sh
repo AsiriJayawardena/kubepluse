@@ -4,6 +4,7 @@
 #
 #   bash hack/smoke-localmodel.sh kind-kubepulse-default
 #   KUBEPULSE_DASHBOARD_TOKEN=... bash hack/smoke-localmodel.sh kind-kubepulse-default   # also steps 4 and 5
+#   KUBEPULSE_LLM_CONTEXT_SIZE=12288 KUBEPULSE_PROVIDER_TIMEOUT_SECONDS=300 bash hack/smoke-localmodel.sh <ctx>   # measuring
 #
 # Needs: the KubePulse images already loaded (`make images CONTEXT=<ctx>`), a cluster that can reach
 # ghcr.io (image) and huggingface.co (model), roughly 2 GB of free disk in the kind node and 3 GB of RAM.
@@ -104,11 +105,19 @@ http_code() { # curl args... -> the HTTP status code, 000 on a transport error
 
 # ------------------------------------------------------------------ 1. install with the model on
 log "1. install with remediation.localModel.enabled=true (context $CTX)"
-cat >"$TMP/localmodel-values.yaml" <<'EOF'
-remediation:
-  localModel:
-    enabled: true
-EOF
+# Optional, for measuring: KUBEPULSE_LLM_CONTEXT_SIZE sets remediation.localModel.contextSize and
+# KUBEPULSE_PROVIDER_TIMEOUT_SECONDS sets remediation.provider.timeoutSeconds. Digits only, so
+# nothing else can reach the values file.
+LLM_CONTEXT_SIZE="${KUBEPULSE_LLM_CONTEXT_SIZE:-}"
+PROVIDER_TIMEOUT="${KUBEPULSE_PROVIDER_TIMEOUT_SECONDS:-}"
+case "$LLM_CONTEXT_SIZE" in *[!0-9]*) die "KUBEPULSE_LLM_CONTEXT_SIZE must be digits" ;; esac
+case "$PROVIDER_TIMEOUT" in *[!0-9]*) die "KUBEPULSE_PROVIDER_TIMEOUT_SECONDS must be digits" ;; esac
+{
+  printf 'remediation:\n  localModel:\n    enabled: true\n'
+  if [ -n "$LLM_CONTEXT_SIZE" ]; then printf '    contextSize: %s\n' "$LLM_CONTEXT_SIZE"; fi
+  if [ -n "$PROVIDER_TIMEOUT" ]; then printf '  provider:\n    timeoutSeconds: %s\n' "$PROVIDER_TIMEOUT"; fi
+} >"$TMP/localmodel-values.yaml"
+log "values: context size ${LLM_CONTEXT_SIZE:-chart default}, provider timeout ${PROVIDER_TIMEOUT:-chart default}"
 KUBEPULSE_EXTRA_VALUES="$TMP/localmodel-values.yaml" bash "$ROOT/hack/install.sh" install "$CTX" --dashboard-token ||
   die "hack/install.sh failed"
 

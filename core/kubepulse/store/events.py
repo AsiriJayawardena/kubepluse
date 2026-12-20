@@ -5,17 +5,21 @@ wraps each function in its write lock or a read session, as it does for every ot
 module never imports store/repo.py, so repo.py can import it. The model is `models.KubeEventRecord`
 (revision 0008).
 
-**Rows.** One row per episode of (`regarding`, `reason`, `reporting_controller`): occurrences at most
-`EPISODE_GAP` apart. `uids` maps each Event object counted in the row to `[count, last occurrence]`,
-so that seeing an object again (a relist, a new leader's first list, a watch event that changed
-nothing) adds only the increase of its own count. It holds at most `MAX_UIDS` objects (the oldest
-dropped first) and never leaves the store.
+**Rows.** One row per episode of (`regarding`, `reason`, `reporting_controller`) about one object:
+occurrences at most `EPISODE_GAP` apart, and never two `regarding` uids (a StatefulSet pod re-created
+under its name starts a new row). `uids` maps each Event object counted in the row to
+`[count, last occurrence]`, plus the object's `regarding` uid when it names one, so that seeing an
+object again (a relist, a new leader's first list, a watch event that changed nothing) adds only the
+increase of its own count. It holds at most `MAX_UIDS` objects (the oldest dropped first) and never
+leaves the store; the row's `regarding_uid` (its newest object's that names one) goes to the
+incident controller through `event_document`, and the API's KubeEvent model drops it.
 
 **Merging** (`merge_events`) runs in one transaction per batch:
 1. one version per Event object: the newest (its count, first and last occurrence, newest message);
 2. per key, the stored rows that end at most `EPISODE_GAP` before the batch's earliest occurrence;
-3. per object: the row that already counts it, else the newest row whose episode is within the gap
-   of the occurrence, else a new row with a deterministic id (`event_id`).
+3. per object: the row that already counts it, else the newest row about the same object (`regarding`
+   uids equal, or either unknown) whose episode is within the gap of the occurrence, else a new row
+   with a deterministic id (`event_id`).
 """
 
 from __future__ import annotations
@@ -55,7 +59,8 @@ UID_WIDTH: Final = 128
 class EventObservation:
     """One version of one Kubernetes Event object, parsed and scrubbed (`service.eventstore.observe`).
 
-    `count` is the object's own occurrence count; times are `YYYY-MM-DDTHH:MM:SSZ`.
+    `count` is the object's own occurrence count; times are `YYYY-MM-DDTHH:MM:SSZ`. `regarding_uid`
+    is the uid of the object the Event is about ("" when it names none).
     """
 
     uid: str
@@ -67,6 +72,7 @@ class EventObservation:
     count: int
     first_seen: str
     last_seen: str
+    regarding_uid: str = ""
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -123,8 +129,11 @@ def split_key(key: str) -> tuple[str, str, str, str]:
     return group, kind, namespace, name
 
 
-def event_id(regarding: str, reason: str, controller: str, first_seen: str) -> str:
-    digest = hashlib.sha256("\x00".join((regarding, reason, controller, first_seen)).encode("utf-8"))
+def event_id(regarding: str, reason: str, controller: str, first_seen: str, regarding_uid: str = "") -> str:
+    """A row's id: the key and the `first_seen` it was created with, plus the `regarding` uid when
+    known (a re-created object's first row never collides with its predecessor's)."""
+    parts = (regarding, reason, controller, first_seen) + ((regarding_uid,) if regarding_uid else ())
+    digest = hashlib.sha256("\x00".join(parts).encode("utf-8"))
     return "e_" + digest.hexdigest()[:16]
 
 
@@ -133,7 +142,8 @@ def shift(ts: str, delta: timedelta) -> str:
 
 
 def event_document(row: KubeEventRecord) -> dict[str, Any]:
-    """The API's KubeEvent (data-formats §10); `uids` never leaves the store."""
+    """The API's KubeEvent (data-formats §10) plus `regarding_uid` for the incident controller (the
+    API's response model drops it); `uids` never leaves the store."""
     return {
         "id": row.id,
         "ts": row.ts,
@@ -144,14 +154,32 @@ def event_document(row: KubeEventRecord) -> dict[str, Any]:
         "note": row.note,
         "reporting_controller": row.reporting_controller,
         "count": row.count,
+        "regarding_uid": row_regarding_uid(row) or None,
     }
 
 
-def _uid_entry(raw: Any) -> tuple[int, str]:
-    if isinstance(raw, list | tuple) and len(raw) == 2:
-        count, last = raw
-        return (int(count) if isinstance(count, int) else 0, str(last) if isinstance(last, str) else "")
-    return (0, "")
+def _uid_entry(raw: Any) -> tuple[int, str, str]:
+    """(count, last occurrence, regarding uid) of one `uids` entry; rows stored before the regarding
+    uid was kept have `[count, last]` entries."""
+    if isinstance(raw, list | tuple) and len(raw) in (2, 3):
+        count, last = raw[0], raw[1]
+        regarding_uid = raw[2] if len(raw) == 3 and isinstance(raw[2], str) else ""
+        return (
+            int(count) if isinstance(count, int) else 0,
+            str(last) if isinstance(last, str) else "",
+            regarding_uid,
+        )
+    return (0, "", "")
+
+
+def row_regarding_uid(row: KubeEventRecord) -> str:
+    """The `regarding` uid of the row's newest Event object that names one, or ""."""
+    best_last, best_uid = "", ""
+    for raw in (row.uids or {}).values():
+        _, last, regarding_uid = _uid_entry(raw)
+        if regarding_uid and (not best_uid or last > best_last):
+            best_last, best_uid = last, regarding_uid
+    return best_uid
 
 
 def _bounded(uids: Mapping[str, Any]) -> dict[str, Any]:
@@ -169,18 +197,31 @@ def _within(row: KubeEventRecord, obs: EventObservation) -> bool:
     return after_end and before_start
 
 
+def _same_object(row: KubeEventRecord, obs: EventObservation) -> bool:
+    """False when the row is about another object of the same name (a different `regarding` uid);
+    True when the uids match or either is unknown."""
+    if not obs.regarding_uid:
+        return True
+    known = row_regarding_uid(row)
+    return not known or known == obs.regarding_uid
+
+
 def _episode(rows: Sequence[KubeEventRecord], obs: EventObservation) -> KubeEventRecord | None:
     for row in rows:
         if obs.uid in (row.uids or {}):
             return row
-    candidates = [row for row in rows if _within(row, obs)]
+    candidates = [row for row in rows if _within(row, obs) and _same_object(row, obs)]
     return max(candidates, key=lambda r: (r.ts, r.id), default=None)
+
+
+def _uid_value(count: int, last: str, regarding_uid: str) -> list[Any]:
+    return [count, last, regarding_uid] if regarding_uid else [count, last]
 
 
 def _new_row(obs: EventObservation, now: str) -> KubeEventRecord:
     group, kind, namespace, name = split_key(obs.regarding)
     return KubeEventRecord(
-        id=event_id(obs.regarding, obs.reason, obs.reporting_controller, obs.first_seen),
+        id=event_id(obs.regarding, obs.reason, obs.reporting_controller, obs.first_seen, obs.regarding_uid),
         ts=obs.last_seen,
         first_seen=obs.first_seen,
         regarding=obs.regarding,
@@ -193,7 +234,7 @@ def _new_row(obs: EventObservation, now: str) -> KubeEventRecord:
         reporting_controller=obs.reporting_controller,
         note=obs.note,
         count=max(1, obs.count),
-        uids={obs.uid: [obs.count, obs.last_seen]},
+        uids={obs.uid: _uid_value(obs.count, obs.last_seen, obs.regarding_uid)},
         created_at=now,
         updated_at=now,
     )
@@ -204,7 +245,7 @@ def _apply(row: KubeEventRecord, obs: EventObservation, now: str) -> int | None:
     version added nothing (the row is untouched)."""
     uids = dict(row.uids or {})
     previous = uids.get(obs.uid)
-    prev_count, prev_last = _uid_entry(previous)
+    prev_count, prev_last, prev_regarding = _uid_entry(previous)
     delta = max(0, obs.count - prev_count)
     changed = False
     if delta:
@@ -220,7 +261,9 @@ def _apply(row: KubeEventRecord, obs: EventObservation, now: str) -> int | None:
             row.note = obs.note
             row.type = obs.type
         changed = True
-    entry = [max(prev_count, obs.count), max(prev_last, obs.last_seen)]
+    entry = _uid_value(
+        max(prev_count, obs.count), max(prev_last, obs.last_seen), obs.regarding_uid or prev_regarding
+    )
     if previous != entry:
         uids[obs.uid] = entry
         row.uids = _bounded(uids)

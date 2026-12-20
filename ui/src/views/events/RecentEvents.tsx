@@ -58,8 +58,8 @@ export function RecentEvents({ target, now, what }: { target: EventsTarget; now:
     <>
       {workload ? (
         <p className="kp-muted">
-          Events about this workload, and about pods, ReplicaSets and Jobs whose names begin with <Mono>{`${workload.name}-`}</Mono>.
-          Core records no owner for an Event, so pods are matched by name.
+          Events about this workload, and about its pods, ReplicaSets and Jobs. Core records no owner for an Event, so the pods it
+          lists are matched exactly and replaced ones by their names, which begin with <Mono>{`${workload.name}-`}</Mono>.
         </p>
       ) : null}
       <DataNotices query={failed ?? (warnings.data ? warnings : normals)} what={what} />

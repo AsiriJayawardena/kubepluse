@@ -82,6 +82,7 @@ REPO_FILES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("agent/internal/facts/testdata/", ("testbed",), "the Go agent's NodeFacts golden and redaction cases"),
     ("charts/kubepulse/values.yaml", ("service",), "chart values loaded as core config"),
     ("docs/specs/api.md", ("api",), "the REST API contract"),
+    ("docs/specs/config.md", ("service",), "the runtime-overrides table (test_service_overrides)"),
     ("docs/specs/data-formats.md", ("kb",), "the KB schema of data-formats §3.3 (test_kb)"),
     ("core/dev/", ("service",), "the dev config (test_service_settings)"),
 )

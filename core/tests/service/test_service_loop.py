@@ -55,6 +55,8 @@ from kubepulse.remediation.provider import (
     ProviderResult,
 )
 from kubepulse.remediation.replay import ReplayProvider
+from kubepulse.service import core as core_module
+from kubepulse.service import workloads as workloads_module
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.loopwatch import install_gc_timing
@@ -514,6 +516,47 @@ def test_slow_store_calls_behind_routes_stay_off_the_loop(
         assert_healthz_fast(client, slow.started)
         findings.join(timeout=10)
     assert answers[0].status_code == 200
+
+
+def test_slow_workload_tallies_stay_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GET /workloads` walks every pod (service/workloads.py): on a worker thread."""
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        slow = Slow(workloads_module.tally_pods)
+        monkeypatch.setattr(workloads_module, "tally_pods", slow)
+        answers: list[Any] = []
+        listing = in_background(lambda: answers.append(client.get("/api/v1/workloads", headers=AUTH)))
+        assert_healthz_fast(client, slow.started)
+        listing.join(timeout=10)
+    assert answers[0].status_code == 200
+
+
+def test_slow_settings_views_and_validation_stay_off_the_loop(
+    tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GET /settings` builds its view and `PUT /settings` validates (a runtime-engine build for
+    detector lists) on worker threads (service/overrides.py)."""
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        view = Slow(env.core.overrides.view)
+        monkeypatch.setattr(env.core.overrides, "view", view)
+        answers: list[Any] = []
+        reading = in_background(lambda: answers.append(client.get("/api/v1/settings", headers=AUTH)))
+        assert_healthz_fast(client, view.started)
+        reading.join(timeout=10)
+        check = Slow(core_module.check_change)
+        monkeypatch.setattr(core_module, "check_change", check)
+        body = {"set": {"intelligence.runtime.thresholds.pause": 0.9}}
+        writing = in_background(
+            lambda: answers.append(client.put("/api/v1/settings", json=body, headers=AUTH))
+        )
+        assert_healthz_fast(client, check.started)
+        writing.join(timeout=10)
+    assert [a.status_code for a in answers] == [200, 200]
 
 
 def test_a_hanging_store_ping_answers_readyz_before_the_probe_times_out(

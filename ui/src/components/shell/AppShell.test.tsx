@@ -31,7 +31,7 @@ describe('navMode', () => {
 });
 
 describe('side nav on large screens', () => {
-  it('is expanded, with entries grouped under headings and unbuilt pages marked Soon', async () => {
+  it('is expanded, with entries grouped under headings and every page built', async () => {
     renderRoute('/');
     const sideNav = await nav();
 
@@ -41,8 +41,8 @@ describe('side nav on large screens', () => {
     }
     const monitor = within(sideNav).getByRole('list', { name: 'Monitor' });
     expect(within(monitor).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/', '/nodes', '/detections', '/timeline']);
-    // A page that isn't built keeps its entry; its name stays the label, "Soon" is the description.
-    expect(within(sideNav).getByRole('link', { name: 'Workloads' })).toHaveAccessibleDescription('Not built yet');
+    // Workloads is built, so its entry carries no "Soon" description.
+    expect(within(sideNav).getByRole('link', { name: 'Workloads' })).not.toHaveAccessibleDescription();
     expect(within(sideNav).getByRole('link', { name: 'Nodes' })).not.toHaveAccessibleDescription();
   });
 

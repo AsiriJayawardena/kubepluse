@@ -1421,7 +1421,11 @@ class Store:
                 if row is None:
                     session.add(
                         SettingsOverride(
-                            key=key, value={"v": value}, updated_at=now, updated_by=actor, request_id=request_id
+                            key=key,
+                            value={"v": value},
+                            updated_at=now,
+                            updated_by=actor,
+                            request_id=request_id,
                         )
                     )
                     changed.append(key)

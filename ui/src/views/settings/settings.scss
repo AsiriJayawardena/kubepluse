@@ -91,3 +91,117 @@
 .kp-settings__source.kp-settings__source {
   margin: 0;
 }
+
+// The settings editor: one $layer-01 card per setting (no borders), grouped under subheadings.
+.kp-setting-group {
+  margin-block: $spacing-06;
+}
+
+.kp-setting-group__description {
+  margin-block-end: $spacing-04;
+}
+
+.kp-setting-group__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $spacing-05;
+
+  @include breakpoint(lg) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.kp-setting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: $spacing-03;
+  min-inline-size: 0;
+  padding: $spacing-05;
+  background-color: $layer-01;
+
+  // Carbon inputs fill the card.
+  :is(.cds--form-item, .cds--number, .cds--select, .cds--text-input-wrapper, .cds--text-area__wrapper, .cds--checkbox-group) {
+    inline-size: 100%;
+  }
+}
+
+.kp-setting--wide {
+  @include breakpoint(lg) {
+    grid-column: 1 / -1;
+  }
+}
+
+.kp-setting__description {
+  @include type.type-style('body-compact-01');
+
+  color: $text-secondary;
+}
+
+.kp-setting__note {
+  @include type.type-style('helper-text-01');
+
+  overflow-wrap: anywhere;
+}
+
+.kp-setting__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  overflow-wrap: anywhere;
+}
+
+.kp-setting__json textarea {
+  font-family: var(--cds-code-02-font-family, monospace);
+}
+
+// The review step and its actions.
+.kp-review {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+  margin-block: $spacing-05;
+  padding: $spacing-05;
+  background-color: $layer-01;
+}
+
+.kp-review__list {
+  display: grid;
+  gap: $spacing-04;
+  padding: 0;
+  list-style: none;
+}
+
+.kp-review__item {
+  @include type.type-style('body-compact-01');
+
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  overflow-wrap: anywhere;
+}
+
+.kp-review__name {
+  color: $text-primary;
+}
+
+.kp-review__restart {
+  color: $text-secondary;
+}
+
+.kp-review__change {
+  color: $text-secondary;
+}
+
+.kp-review__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-04;
+  margin-block: $spacing-05;
+}
+
+.kp-review .kp-review__actions {
+  margin-block: 0;
+}

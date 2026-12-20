@@ -127,7 +127,7 @@ def test_unknown_core_paths_run_everything(path: str) -> None:
         ("docs/specs/data-formats.md", {"kb"}),
         ("core/dev/config.yaml", {"service"}),
         ("core/Dockerfile", set()),
-        ("docs/specs/config.md", set()),
+        ("docs/specs/config.md", {"service"}),
         ("testbed/up.sh", set()),
     ],
 )

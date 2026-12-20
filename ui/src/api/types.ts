@@ -51,6 +51,29 @@ export type SeriesFeatureList = Schemas['FeatureList'];
 
 export type Problem = Schemas['Problem'];
 export type Readiness = Schemas['Readiness'];
+export type ReadinessChecks = Schemas['ReadinessChecks'];
+export type DetectorsCheck = Schemas['DetectorsCheck'];
+export type EventsCheck = Schemas['EventsCheck'];
+export type IncidentsCheck = Schemas['IncidentsCheck'];
+export type InformersCheck = Schemas['InformersCheck'];
+export type LoopsCheck = Schemas['LoopsCheck'];
+export type MetricsStoreCheck = Schemas['MetricsStoreCheck'];
+export type StoreCheck = Schemas['StoreCheck'];
+export type DetectorCostReport = Schemas['DetectorCostReport'];
+
+export type SettingsView = Schemas['SettingsView'];
+export type SettingField = Schemas['SettingField'];
+export type SettingsUpdate = Schemas['SettingsUpdate'];
+export type About = Schemas['About'];
+
+export type Workload = Schemas['Workload'];
+export type WorkloadDetail = Schemas['WorkloadDetail'];
+export type WorkloadList = Schemas['WorkloadList'];
+export type WorkloadPod = Schemas['WorkloadPod'];
+export type WorkloadCondition = Schemas['WorkloadCondition'];
+export type WorkloadImage = Schemas['WorkloadImage'];
+export type WorkloadStatus = Workload['status'];
+export type WorkloadKind = Workload['kind'];
 
 export type Rollout = Schemas['Rollout'];
 export type RolloutDetail = Schemas['RolloutDetail'];

@@ -37,6 +37,7 @@ EVENT_TYPES: Final = frozenset(
         "incident.updated",
         "incident.resolved",
         "analysis.updated",
+        "settings.changed",
     }
 )
 RETENTION_SECONDS: Final = 600.0

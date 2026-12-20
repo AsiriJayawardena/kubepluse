@@ -201,10 +201,10 @@ def test_availability_is_unknown_when_the_store_is_down() -> None:
 
 def test_every_catalogue_query_is_built_for_cluster_and_node() -> None:
     for feature in CATALOGUE.values():
-        assert feature.build(None, "300s")
-        node_query = feature.build("cp-1", "300s")
+        assert feature.build(None, "300s", "30s")
+        node_query = feature.build("cp-1", "300s", "30s")
         assert 'node="cp-1"' in node_query
-        assert 'node=""' not in feature.build(None, "300s")
+        assert 'node=""' not in feature.build(None, "300s", "30s")
 
 
 def test_node_names_are_escaped_into_the_matcher() -> None:
@@ -223,16 +223,52 @@ def test_catalogue_has_the_named_features_and_exact_promql() -> None:
         "node_memory",
         "pod_restarts",
     } <= names
-    assert CATALOGUE["probe_success:dns"].build("n1", "300s") == (
-        'avg by (node) (kubepulse_probe_success_ratio{probe="dns",node="n1"})'
+    # The probe ratios average the step's rounds over {s}: never a bare selector, which reads the
+    # last 15 s round alone (api.md "Series catalogue"; data-formats §5 probe_*_success).
+    assert CATALOGUE["probe_success:dns"].build("n1", "300s", "60s") == (
+        'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",node="n1"}[60s]))'
     )
-    assert CATALOGUE["probe_latency_p95"].build(None, "300s") == (
+    for probe in ("cross_node_host", "cross_node_pod", "dns", "large_payload"):
+        query = CATALOGUE[f"probe_success:{probe}"].build(None, "300s", "30s")
+        assert (
+            query == f'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{{probe="{probe}"}}[30s]))'
+        )
+    assert CATALOGUE["probe_latency_p95"].build(None, "300s", "30s") == (
         "histogram_quantile(0.95, sum by (node, le) (rate(kubepulse_probe_latency_seconds_bucket[300s])))"
     )
-    assert CATALOGUE["pod_restarts"].build("n1", "600s") == (
+    assert CATALOGUE["pod_restarts"].build("n1", "600s", "600s") == (
         "sum by (node) (increase(kube_pod_container_status_restarts_total[600s]) "
         '* on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{node="n1"}))'
     )
+
+
+def test_probe_failure_rates_divide_failures_by_attempts_per_node() -> None:
+    """agent-protocol.md "Probe failures": increase(failures) / increase(attempts) over {w}, per
+    node, for each probe and optionally one reason (the denominator never takes the reason)."""
+    assert CATALOGUE["probe_failure_rate:dns"].build("n1", "300s", "30s") == (
+        'sum by (node) (increase(kubepulse_probe_failures_total{probe="dns",node="n1"}[300s])) '
+        '/ sum by (node) (increase(kubepulse_probe_attempts_total{probe="dns",node="n1"}[300s]))'
+    )
+    assert CATALOGUE["probe_failure_rate:cross_node_pod:timeout"].build(None, "600s", "600s") == (
+        "sum by (node) "
+        '(increase(kubepulse_probe_failures_total{probe="cross_node_pod",reason="timeout"}[600s])) '
+        '/ sum by (node) (increase(kubepulse_probe_attempts_total{probe="cross_node_pod"}[600s]))'
+    )
+    rates = {n for n in CATALOGUE if n.startswith("probe_failure_rate:")}
+    probes = ("cross_node_host", "cross_node_pod", "dns", "large_payload")
+    reasons = ("timeout", "dns", "refused", "http_status", "other")
+    assert rates == {f"probe_failure_rate:{p}" for p in probes} | {
+        f"probe_failure_rate:{p}:{r}" for p in probes for r in reasons
+    }
+    for name in rates:
+        assert CATALOGUE[name].unit == "ratio"
+        assert CATALOGUE[name].presence.startswith("kubepulse_probe_attempts_total{")
+
+
+def test_the_span_follows_the_step_with_a_30_second_floor() -> None:
+    assert plan_range(None, NOW, 15, NOW).span == "30s"
+    assert plan_range(None, NOW, 60, NOW).span == "60s"
+    assert plan_range(None, NOW, 100_000_000, NOW).span == "3600s"  # capped with the step
 
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)

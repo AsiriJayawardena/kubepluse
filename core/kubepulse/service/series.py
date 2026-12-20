@@ -30,6 +30,8 @@ MAX_POINTS: Final = 1000
 MIN_DEFAULT_STEP: Final = 15
 TARGET_DEFAULT_POINTS: Final = 300
 MIN_WINDOW_SECONDS: Final = 300
+# `{s}`, the span of avg_over_time() for a per-round gauge: the step, at least two otelcol scrapes.
+MIN_SPAN_SECONDS: Final = 30
 AVAILABILITY_INTERVAL: Final = 3600.0
 # The readiness ping (`/readyz` `checks.metrics_store`): sent by a background loop every
 # PING_INTERVAL, each bounded by PING_TIMEOUT; a result older than PING_STALE_AFTER reads as not ok.
@@ -38,6 +40,8 @@ PING_TIMEOUT: Final = 1.0
 PING_STALE_AFTER: Final = timedelta(seconds=3 * PING_INTERVAL + PING_TIMEOUT)
 
 PROBES: Final = ("cross_node_host", "cross_node_pod", "dns", "large_payload")
+# The `reason` label of kubepulse_probe_failures_total (agent-protocol.md, "Probe failures").
+FAILURE_REASONS: Final = ("timeout", "dns", "refused", "http_status", "other")
 
 Availability = Literal["available", "missing", "unknown"]
 _STEP = re.compile(r"^(\d+(?:\.\d+)?)(s|m|h)?$")
@@ -63,7 +67,8 @@ def selector(metric: str, node: str | None = None, **fixed: str) -> str:
     return metric + ("{" + ",".join(matchers) + "}" if matchers else "")
 
 
-Builder = Callable[[str | None, str], str]  # (node or None, rate window such as "300s") -> PromQL
+# (node or None, rate window `{w}` such as "300s", span `{s}` such as "30s") -> PromQL
+Builder = Callable[[str | None, str, str], str]
 
 
 @dataclass(frozen=True)
@@ -76,12 +81,40 @@ class Feature:
 
 
 def _success(probe: str) -> Feature:
+    # The mean of the step's probe rounds (avg_over_time over {s}), never the last round alone: a
+    # bare selector reads the latest 15 s round, and dns and large_payload are 0 or 1 per round
+    # (api.md "Series catalogue"; data-formats §5 probe_*_success).
     return Feature(
         f"probe_success:{probe}",
         "ratio",
-        f"Fraction of {probe} probes that succeeded, per node.",
-        lambda node, w: f"avg by (node) ({selector('kubepulse_probe_success_ratio', node, probe=probe)})",
+        f"Mean success ratio of the node's {probe} probe rounds in each step.",
+        lambda node, w, s: (
+            "avg by (node) "
+            f"(avg_over_time({selector('kubepulse_probe_success_ratio', node, probe=probe)}[{s}]))"
+        ),
         selector("kubepulse_probe_success_ratio", probe=probe),
+    )
+
+
+def _failure_rate(probe: str, reason: str | None) -> Feature:
+    """Failed probes / probes started in `{w}`, per node, optionally for one failure reason (the
+    counters of agent-protocol.md "Probe failures"). 0 / 0 (nothing started) is NaN: no point."""
+    reasons = {"reason": reason} if reason else {}
+    return Feature(
+        f"probe_failure_rate:{probe}:{reason}" if reason else f"probe_failure_rate:{probe}",
+        "ratio",
+        (
+            f"Share of the node's {probe} probes that failed with reason {reason}, per rate window."
+            if reason
+            else f"Share of the node's {probe} probes that failed, per rate window."
+        ),
+        lambda node, w, s: (
+            "sum by (node) "
+            f"(increase({selector('kubepulse_probe_failures_total', node, probe=probe, **reasons)}[{w}])) "
+            "/ sum by (node) "
+            f"(increase({selector('kubepulse_probe_attempts_total', node, probe=probe)}[{w}]))"
+        ),
+        selector("kubepulse_probe_attempts_total", probe=probe),
     )
 
 
@@ -91,7 +124,7 @@ def _latency(probe: str | None) -> Feature:
         f"probe_latency_p95:{probe}" if probe else "probe_latency_p95",
         "seconds",
         f"95th percentile {probe or 'probe'} latency, per node.",
-        lambda node, w: (
+        lambda node, w, s: (
             "histogram_quantile(0.95, sum by (node, le) "
             f"(rate({selector('kubepulse_probe_latency_seconds_bucket', node, **fixed)}[{w}])))"
         ),
@@ -99,7 +132,7 @@ def _latency(probe: str | None) -> Feature:
     )
 
 
-def _restarts(node: str | None, w: str) -> str:
+def _restarts(node: str | None, w: str, s: str) -> str:
     return (
         f"sum by (node) (increase(kube_pod_container_status_restarts_total[{w}]) "
         "* on (namespace, pod) group_left(node) "
@@ -113,18 +146,20 @@ CATALOGUE: Final[dict[str, Feature]] = {
         *(_success(p) for p in PROBES),
         _latency(None),
         *(_latency(p) for p in PROBES),
+        *(_failure_rate(p, None) for p in PROBES),
+        *(_failure_rate(p, r) for p in PROBES for r in FAILURE_REASONS),
         Feature(
             "node_cpu",
             "cores",
             "CPU used by the node (kubeletstats).",
-            lambda node, w: f"max by (node) ({selector('k8s_node_cpu_usage', node)})",
+            lambda node, w, s: f"max by (node) ({selector('k8s_node_cpu_usage', node)})",
             selector("k8s_node_cpu_usage"),
         ),
         Feature(
             "node_memory",
             "bytes",
             "Working-set memory of the node (kubeletstats).",
-            lambda node, w: f"max by (node) ({selector('k8s_node_memory_working_set', node)})",
+            lambda node, w, s: f"max by (node) ({selector('k8s_node_memory_working_set', node)})",
             selector("k8s_node_memory_working_set"),
         ),
         Feature(
@@ -138,7 +173,7 @@ CATALOGUE: Final[dict[str, Feature]] = {
             "upgrade_window",
             "bool",
             "1 while the agent sees an upgrade window open on the node.",
-            lambda node, w: f"max by (node) ({selector('kubepulse_upgrade_window', node)})",
+            lambda node, w, s: f"max by (node) ({selector('kubepulse_upgrade_window', node)})",
             selector("kubepulse_upgrade_window"),
         ),
     )
@@ -153,7 +188,8 @@ class RangePlan:
     start: datetime
     end: datetime
     step: int  # seconds, already bounded
-    window: str  # PromQL range for rate() and increase(), for example "300s"
+    window: str  # `{w}`: PromQL range for rate() and increase(), for example "300s"
+    span: str = "30s"  # `{s}`: the step's own range for avg_over_time(), max(step, 30s)
 
 
 def parse_step(raw: str | None) -> float | None:
@@ -175,8 +211,9 @@ def plan_range(
     start: datetime | None, end: datetime | None, step: float | None, now: datetime | None = None
 ) -> RangePlan:
     """Resolve the window and bound `step`: at least what keeps the range under `MAX_POINTS`
-    points, at most the window's span (one point). The rate window `max(step, 5m)` is therefore
-    never longer than the 7-day maximum window, whatever `step` a client sends."""
+    points, at most the window's span (one point). The rate window `max(step, 5m)` and the span
+    `max(step, 30s)` are therefore never longer than the 7-day maximum window, whatever `step` a
+    client sends."""
     end = end or now or datetime.now(UTC)
     start = start or end - DEFAULT_RANGE
     if start > end:
@@ -192,7 +229,9 @@ def plan_range(
         else max(MIN_DEFAULT_STEP, math.ceil(span / TARGET_DEFAULT_POINTS))
     )
     bounded = min(max(wanted, lowest), highest)
-    return RangePlan(start, end, bounded, f"{max(MIN_WINDOW_SECONDS, bounded)}s")
+    return RangePlan(
+        start, end, bounded, f"{max(MIN_WINDOW_SECONDS, bounded)}s", f"{max(MIN_SPAN_SECONDS, bounded)}s"
+    )
 
 
 # ---------------------------------------------------------------- feature availability
@@ -321,7 +360,10 @@ class SeriesService:
     def node(self, feature: Feature, node: str, plan: RangePlan) -> NodeSeries:
         assert self.client is not None  # noqa: S101 - callers check `configured`
         found = self.client.query_range(
-            feature.build(node, plan.window), plan.start.timestamp(), plan.end.timestamp(), plan.step
+            feature.build(node, plan.window, plan.span),
+            plan.start.timestamp(),
+            plan.end.timestamp(),
+            plan.step,
         )
         best = max(found, key=lambda s: len(s.points), default=None)
         points = [(_ts(ts), value) for ts, value in best.points] if best else []
@@ -330,7 +372,10 @@ class SeriesService:
     def cluster(self, feature: Feature, plan: RangePlan) -> ClusterSeries:
         assert self.client is not None  # noqa: S101 - callers check `configured`
         found = self.client.query_range(
-            feature.build(None, plan.window), plan.start.timestamp(), plan.end.timestamp(), plan.step
+            feature.build(None, plan.window, plan.span),
+            plan.start.timestamp(),
+            plan.end.timestamp(),
+            plan.step,
         )
         per_node: dict[str, list[Point]] = {}
         for element in found:

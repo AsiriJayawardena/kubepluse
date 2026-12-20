@@ -1,105 +1,19 @@
-import { Button, CodeSnippet, RadioButton, RadioButtonGroup, Tag } from '@carbon/react';
+import { Link, RadioButton, RadioButtonGroup, Tag } from '@carbon/react';
 import { Link as RouterLink } from 'react-router';
-import { Link } from '@carbon/react';
 
-import { useWriteAccess } from '../../api/access';
-import { openSignIn, useAuth } from '../../api/auth';
+import { useAbout, useCoreWriteGate } from '../../api/hooks/settings';
 import { useOverview } from '../../api/hooks';
-import { useLastProviderCall, useReadiness } from '../../api/hooks/health';
+import type { About } from '../../api/types';
+import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList, type KeyValue } from '../../components/data/KeyValueList';
 import { Section } from '../../components/data/Section';
-import { NotReported } from '../../components/data/states';
 import { Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
-import { Notice } from '../../components/feedback';
+import { StateLabel } from '../../components/status/StateLabel';
 import { THEME_CHOICES, type ThemeChoice } from '../../theme/theme';
 import { useTheme } from '../../theme/theme-context';
-import { INSTALL_HINT } from '../findings/remediationErrors';
-import { readHealth } from './healthModel';
 
 const THEME_LABELS: Readonly<Record<ThemeChoice, string>> = { dark: 'Dark', light: 'Light', system: 'System' };
-
-function onOff(value: boolean | null, on = 'On', off = 'Off') {
-  return value === null ? null : value ? on : off;
-}
-
-/** The "Chart or config file" source tag: core marks no value as a runtime override. */
-function SourceTag() {
-  return (
-    <Tag type="gray" size="sm" className="kp-settings__source">
-      Chart or config file
-    </Tag>
-  );
-}
-
-/**
- * "Settings" (docs/specs/ui-design.md, "Settings"). Core has no `/api/v1/settings` endpoint yet
- * (docs/specs/api.md lists GET and PUT, but the OpenAPI document does not), so this section shows
- * what core reports about its own configuration through `/readyz`, read-only, and says so. When
- * the endpoint lands, editing goes here, behind the write gate this section already explains.
- */
-export function ConfigurationSection() {
-  const readiness = useReadiness();
-  const config = readiness.data ? readHealth(readiness.data).config : null;
-  const { writes } = useWriteAccess();
-  const { signedIn } = useAuth();
-
-  const items: KeyValue[] = [
-    { label: 'Runtime detectors', value: config ? <ValueWithSource value={onOff(config.detectors)} /> : null },
-    { label: 'Incident detection', value: config ? <ValueWithSource value={onOff(config.incidents)} /> : null },
-    { label: 'Rollout tracking', value: config ? <ValueWithSource value={onOff(config.rolloutTracking)} /> : null },
-    { label: 'Metrics store', value: config ? <ValueWithSource value={onOff(config.metricsStore, 'Configured', 'Not configured')} /> : null },
-  ];
-
-  return (
-    <Section
-      id="configuration"
-      title="Settings"
-      description="What core reports about how it is configured. Thresholds, provider settings and redaction rules are not exposed by core yet."
-    >
-      <Notice
-        kind="info"
-        title="Settings are read-only here"
-        body="Core has no settings endpoint yet, so nothing on this page can be edited and no value is marked as a runtime override. Change a value in the Helm release and upgrade it; core re-reads its configuration when it restarts."
-      />
-      <KeyValueList label="Configuration reported by core" items={items} />
-      <h3 className="kp-subheading">Changing settings</h3>
-      {writes === 'disabled' ? (
-        <>
-          <p className="kp-prose">
-            This dashboard is read-only: core runs in auth mode <Mono>none</Mono>, so every write is refused. To allow writes
-            (settings, once they can be edited, and requests for suggestions or analyses), install with a dashboard token:
-          </p>
-          <CodeSnippet type="inline" feedback="Copied">
-            {INSTALL_HINT}
-          </CodeSnippet>
-        </>
-      ) : signedIn ? (
-        <p className="kp-prose">You are signed in with a dashboard token, so writes are allowed unless core refuses one.</p>
-      ) : (
-        <>
-          <p className="kp-prose">
-            Core reports its auth mode only when a write is refused, so it is not known yet whether this session may change settings.
-            In token mode, sign in with the dashboard token first.
-          </p>
-          <Button kind="ghost" size="sm" onClick={openSignIn}>
-            Sign in with the token
-          </Button>
-        </>
-      )}
-    </Section>
-  );
-}
-
-function ValueWithSource({ value }: { value: string | null }) {
-  if (value === null) return <NotReported />;
-  return (
-    <span className="kp-settings__value">
-      <span>{value}</span>
-      <SourceTag />
-    </span>
-  );
-}
 
 /** The theme choice, which is also in the header (docs/specs/ui-design.md, "Themes"). */
 export function AppearanceSection() {
@@ -126,56 +40,142 @@ export function AppearanceSection() {
   );
 }
 
-/**
- * "About": only what the API reports. Core exposes no version, commit, auth mode, provider or
- * remediation mode (an API gap), so those read "Not reported". The provider and model come from the
- * newest audited provider call, and are labelled as such.
- */
-export function AboutSection({ now }: { now: number }) {
-  const overview = useOverview();
-  const lastCall = useLastProviderCall();
-  const { writes } = useWriteAccess();
-  const { signedIn } = useAuth();
-  const call = lastCall.data?.items[0]?.provider_call ?? null;
+/** Core's mode names as the install uses them. */
+const AUTH_TEXT: Readonly<Record<About['auth_mode'], string>> = {
+  none: 'Read-only: every write is refused',
+  token: 'A dashboard token is needed to write',
+  oidc: 'Sign-in through the identity proxy',
+};
 
-  const authMode =
-    writes === 'disabled' ? (
-      <>
-        <Mono>none</Mono> <span className="kp-muted">(read-only: core refused a write)</span>
-      </>
-    ) : signedIn ? (
-      <>
-        <Mono>token</Mono> <span className="kp-muted">(you are signed in; core does not report its mode)</span>
-      </>
-    ) : (
-      <NotReported>Not reported: core tells the dashboard only when it refuses a write</NotReported>
-    );
+const REMEDIATION_TEXT: Readonly<Record<About['remediation']['mode'], string>> = {
+  none: 'Off: no model is called',
+  advise: 'Advise only: suggestions and explanations, nothing is applied',
+  'pull-request': 'Pull request: validated patches can be proposed to Git, never applied to the cluster',
+};
 
-  const items: KeyValue[] = [
-    { label: 'Core version and commit', value: <NotReported>Not reported: core exposes no version endpoint yet</NotReported> },
-    { label: 'Kubernetes version', value: overview.data?.cluster.version ? <Mono>{overview.data.cluster.version}</Mono> : null },
-    { label: 'Auth mode', value: authMode },
+const EXPLAIN_TEXT: Readonly<Record<About['incidents']['explain'], string>> = {
+  off: 'Off',
+  on_demand: 'On demand: only when someone asks',
+  auto: 'Automatic for high and critical incidents, and on demand',
+};
+
+function Yes({ value, yes, no }: { value: boolean; yes: string; no: string }) {
+  return <StateLabel state={value ? 'ok' : 'investigate'} label={value ? yes : no} />;
+}
+
+/** Everything `GET /about` reports as rows; null values read "Not reported yet" until it loads. */
+function aboutItems(about: About | undefined, kubernetesVersion: string | null, now: number): KeyValue[] {
+  const r = about?.remediation;
+  const commit = about?.commit;
+  return [
     {
-      label: 'AI provider and model',
-      value: call ? (
-        <span className="kp-cell-stack">
-          <span>
-            <Mono>{call.provider}</Mono> / <Mono>{call.model}</Mono>
-          </span>
-          <span className="kp-muted">
-            From the newest audited provider call, <Timestamp iso={lastCall.data?.items[0]?.ts} relativeTo={now} />. Secrets are never shown.
-          </span>
+      label: 'Core version',
+      value: about ? (
+        <span className="kp-settings__value">
+          <Mono>{about.version}</Mono>
+          {commit ? <Mono>{commit.slice(0, 12)}</Mono> : <span className="kp-muted">commit unknown (a source checkout)</span>}
         </span>
-      ) : lastCall.isSuccess ? (
-        <NotReported>Not reported: no provider call is recorded yet</NotReported>
       ) : null,
     },
-    { label: 'Remediation mode', value: <NotReported>Not reported: core exposes no remediation setting yet (advise only, in every mode)</NotReported> },
+    { label: 'Kubernetes version', value: kubernetesVersion ? <Mono>{kubernetesVersion}</Mono> : null },
+    { label: 'Cluster name', value: about ? (about.cluster_name ? <Mono>{about.cluster_name}</Mono> : <span className="kp-muted">Not set</span>) : null },
+    {
+      label: 'Auth mode',
+      value: about ? (
+        <span className="kp-settings__value">
+          <Mono>{about.auth_mode}</Mono>
+          <Yes value={about.writes_enabled} yes="Writes allowed" no="Read-only" />
+          <span className="kp-muted">{AUTH_TEXT[about.auth_mode]}</span>
+        </span>
+      ) : null,
+    },
+    { label: 'Findings store', value: about ? <Mono>{about.store}</Mono> : null },
+    {
+      label: 'This replica',
+      value: about ? (
+        <span className="kp-settings__value">
+          <span>{about.leader ? 'Leader' : 'Standby'}</span>
+          <span className="kp-muted">
+            started <Timestamp iso={about.started_at} relativeTo={now} />
+          </span>
+        </span>
+      ) : null,
+    },
+    { label: 'Remediation mode', value: r ? REMEDIATION_TEXT[r.mode] : null },
+    { label: 'Explain with AI', value: about ? EXPLAIN_TEXT[about.incidents.explain] : null },
+    {
+      label: 'AI provider and model',
+      value: r ? (
+        r.provider ? (
+          <span>
+            <Mono>{r.provider}</Mono> / <Mono>{r.model}</Mono>
+          </span>
+        ) : (
+          <span className="kp-muted">No provider configured</span>
+        )
+      ) : null,
+    },
+    {
+      label: 'AI endpoint',
+      value: r ? (
+        r.endpoint ? (
+          <span className="kp-cell-stack">
+            <span className="kp-settings__value">
+              <Mono>{r.endpoint}</Mono>
+              <Tag type={r.cluster_local ? 'blue' : 'gray'} size="sm" className="kp-settings__source">
+                {r.cluster_local ? 'Stays in the cluster' : 'Outside the cluster'}
+              </Tag>
+            </span>
+            <span className="kp-muted">Scheme, host and port only. Set by the chart, so it is never edited here.</span>
+          </span>
+        ) : (
+          <span className="kp-muted">Not configured</span>
+        )
+      ) : null,
+    },
+    {
+      label: 'AI API key',
+      value: r ? (
+        r.api_key_secret || r.api_key_file ? (
+          <span className="kp-cell-stack">
+            <span className="kp-settings__value">
+              {r.api_key_secret ? <Mono>{r.api_key_secret}</Mono> : null}
+              <Yes value={r.api_key_mounted} yes="Key file mounted" no="Key file not mounted" />
+            </span>
+            {r.api_key_file ? <Mono>{r.api_key_file}</Mono> : null}
+            <span className="kp-muted">The Secret&apos;s name and the file path only. The key itself is never returned or shown, and is not editable here.</span>
+          </span>
+        ) : (
+          <span className="kp-muted">No key configured</span>
+        )
+      ) : null,
+    },
+    {
+      label: 'Redaction',
+      value: r ? (
+        <span className="kp-settings__value">
+          <Yes value={r.redaction.enabled} yes="On" no="Off" />
+          {r.redaction.mask.length > 0 ? <Mono>{r.redaction.mask.join(', ')}</Mono> : <span className="kp-muted">No masks</span>}
+        </span>
+      ) : null,
+    },
+    { label: 'Incident detection', value: about ? <Yes value={about.incidents.enabled} yes="On" no="Off" /> : null },
   ];
+}
 
+/**
+ * "About": what `GET /about` reports (docs/specs/api.md, "About"): core's version and commit, auth
+ * mode, store, leader, the AI provider as configured, and redaction. No secret is ever shown: the
+ * endpoint is cut to scheme, host and port, and the key is a Secret name and a file path.
+ */
+export function AboutSection({ now }: { now: number }) {
+  const about = useAbout();
+  const overview = useOverview();
+  useCoreWriteGate(about.data?.writes_enabled);
   return (
     <Section id="about" title="About" description="KubePulse advises and never applies a change to a cluster.">
-      <KeyValueList label="About this KubePulse" items={items} />
+      <DataNotices query={about} what="what core reports about itself" />
+      <KeyValueList label="About this KubePulse" items={aboutItems(about.data, overview.data?.cluster.version ?? null, now)} />
     </Section>
   );
 }

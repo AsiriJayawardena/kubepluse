@@ -42,16 +42,19 @@ def k8s_event(
     series: bool = False,
     event_name: str | None = None,
     api_version: str = "v1",
+    object_uid: str | None = None,
 ) -> dict[str, Any]:
     """An events.k8s.io/v1 Event as the API server returns it in a list (no kind or apiVersion).
 
     `series=False` is the form of an Event written through core/v1 (the kubelet): `deprecated*`
     fields carry the count and times. `series=True` is the events.k8s.io form: `eventTime` and
-    `series {count, lastObservedTime}` (MicroTime).
+    `series {count, lastObservedTime}` (MicroTime). `object_uid` is `regarding.uid`.
     """
     regarding: dict[str, Any] = {"apiVersion": api_version, "kind": kind, "name": name}
     if kind != "Node":
         regarding["namespace"] = namespace
+    if object_uid is not None:
+        regarding["uid"] = object_uid
     metadata = {
         "name": event_name or f"{name}.{reason.lower()}",
         "namespace": namespace if kind != "Node" else "default",

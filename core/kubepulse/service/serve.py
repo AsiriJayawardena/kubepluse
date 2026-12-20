@@ -37,6 +37,7 @@ from kubepulse.service.defaults import (
 )
 from kubepulse.service.kube import KubeClient, RestKubeClient, in_cluster
 from kubepulse.service.metrics_auth import BasicAuthFiles, MetricsAuthError
+from kubepulse.service.overrides import OverrideState
 from kubepulse.service.settings import ConfigError, Settings, load_settings
 from kubepulse.store.db import DB_FILE, sqlite_engine, upgrade
 from kubepulse.store.repo import Store
@@ -149,6 +150,14 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
     engine = sqlite_engine(args.data_dir / DB_FILE)
     upgrade(engine)
     store = Store(engine)
+    # Runtime overrides (config.md "Runtime overrides"): applied over the file before core is built,
+    # so `restart` keys reach the detectors and the incident engine. One that fails is skipped and
+    # reported; it never stops start-up. The checks above used the file's values on purpose.
+    overrides = OverrideState(settings, store.settings_overrides())
+    for key in overrides.started.rejected:
+        log.warning("settings override %s is not applied (not writable, or invalid for this config)", key)
+    if overrides.started.applied:
+        log.info("settings: %d runtime overrides applied", len(overrides.started.applied))
     options = RuntimeOptions(
         data_dir=args.data_dir,
         namespace=namespace,
@@ -159,7 +168,7 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         metrics_auth_dir=args.metrics_auth_dir,
     )
     try:
-        core = CoreService(settings, options, kube, store, kb)
+        core = CoreService(overrides.settings, options, kube, store, kb, overrides=overrides)
     except DetectorConfigError as exc:
         raise ServeError(f"intelligence.runtime.detectors: {exc}") from None
     return core, Authenticator(auth_mode, token_file), pod

@@ -21,7 +21,9 @@ from incidentfixtures import (
     TAINT_MESSAGE,
     at,
     bump,
+    cordon_state,
     deployment,
+    drain_records,
     event,
     events,
     image_change,
@@ -45,6 +47,7 @@ from kubepulse.incidents import (
     WorkloadState,
     compute_rollback,
     detection_from_dict,
+    event_from_object,
 )
 from kubepulse.incidents.model import parse_time
 
@@ -347,6 +350,179 @@ def test_pending_after_a_taint_change_is_unschedulable_linked_to_the_node_change
     ]
 
 
+# ---------------------------------------------------------------- the likely trigger: time and direction
+
+API_KEY = "apps/Deployment/shop/api"
+VOLUME_MESSAGE = (
+    "0/3 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, "
+    "1 node(s) had volume node affinity conflict, 1 node(s) were unschedulable. preemption: 0/3 nodes "
+    "are available: 3 Preemption is not helpful for scheduling."
+)
+
+
+def pending_api_inputs(changes: list[Any], *, since: int = 8) -> Callable[[int], Inputs]:
+    """Two `api` pods Pending from `since` until the end (their volume is pinned to worker-2)."""
+
+    def inputs(t: int) -> Inputs:
+        pending = [
+            pod(
+                f"api-5b6c7d8e9-{s}",
+                namespace="shop",
+                owner="api",
+                template_hash="5b6c7d8e9",
+                node=None,
+                phase="Pending",
+                ready=False,
+                unschedulable=(VOLUME_MESSAGE, ts(since)),
+            )
+            for s in ("p1ppp", "p2ppp")
+        ]
+        return Inputs(
+            pods=pods(*pending),
+            nodes=[node_state(node("worker-1")), node_state(node("worker-2"))],
+            workloads=workloads(available=0, desired=2, key=API_KEY),
+            changes=changes,
+        )
+
+    return inputs
+
+
+def opened_incident(results: list[tuple[int, EvaluationResult]]) -> tuple[int, Incident]:
+    opened = [(t, u.incident) for t, u in updates(results) if u.kind == "opened"]
+    assert len(opened) == 1
+    return opened[0]
+
+
+def test_a_cordon_then_an_uncordon_around_an_unschedulable_signal_names_the_cordon() -> None:
+    """S15 control, b: the uncordon ended the Pending, the cordon caused it. Both are linked (evidence);
+    only the cordon can be the likely trigger, by time (the uncordon came after the signal started) and
+    by direction (an uncordon only widens where pods fit). The controller's mirror taint is no trigger."""
+    cordon, taint, uncordon, untaint = drain_records(cordon_s=0, uncordon_s=60)
+    assert (cordon.summary, cordon.manager, cordon.actor) == (("cordoned",), "kubectl.exe", "user")
+    assert (uncordon.summary, uncordon.manager, uncordon.actor) == (("uncordoned",), "kubectl.exe", "user")
+    assert taint.actor == untaint.actor == "controller"
+    changes = [cordon, taint, uncordon, untaint]
+    t_open, incident = opened_incident(run(IncidentEngine(), pending_api_inputs(changes), 15, 300))
+    assert t_open == 135  # Pending since 8 s, held 120 s
+    assert incident.type == "unschedulable"
+    assert incident.cause.change_id == cordon.id
+    assert incident.cause.confidence == 0.8
+    assert f"Likely trigger: change {cordon.id}" in incident.likely_cause
+    assert "by kubectl.exe (cordoned)" in incident.likely_cause
+    assert set(incident.linked_changes) == {c.id for c in changes}
+
+
+def test_an_uncordon_alone_is_never_the_likely_trigger() -> None:
+    """Even made before the signal started, an uncordon cannot leave a pod with nowhere to go."""
+    _, _, uncordon, untaint = drain_records(cordon_s=-600, uncordon_s=-30)
+    _, incident = opened_incident(run(IncidentEngine(), pending_api_inputs([uncordon, untaint]), 15, 300))
+    assert incident.type == "unschedulable"
+    assert incident.cause.change_id is None
+    assert incident.cause.confidence == 0.7
+    assert "Likely trigger" not in incident.likely_cause
+    assert set(incident.linked_changes) == {uncordon.id, untaint.id}  # evidence, never the cause
+
+
+def node_update(name: str, at_s: int, rv: str, *, labels: dict[str, str], new_labels: dict[str, str]) -> Any:
+    before = node(name, labels=labels, rv=rv)
+    after = node(
+        name,
+        labels=new_labels,
+        rv=str(int(rv) + 1),
+        managed=[
+            mf("kubelet", ts(-86400), api_version="v1"),
+            mf("kubectl-label", ts(at_s), api_version="v1"),
+        ],
+    )
+    return record("update", before, after)
+
+
+def test_a_label_removed_from_a_node_can_be_the_trigger_and_a_label_added_cannot() -> None:
+    removed = node_update(
+        "worker-2",
+        -60,
+        "70",
+        labels={"disk": "ssd", "kubernetes.io/hostname": "worker-2"},
+        new_labels={"kubernetes.io/hostname": "worker-2"},
+    )
+    added = node_update(
+        "worker-1",
+        -20,
+        "80",
+        labels={"kubernetes.io/hostname": "worker-1"},
+        new_labels={"zone": "b", "kubernetes.io/hostname": "worker-1"},
+    )
+    assert removed.summary == ("label disk removed",)
+    assert added.summary == ("label zone=b added",)
+    _, incident = opened_incident(run(IncidentEngine(), pending_api_inputs([removed, added]), 15, 300))
+    assert incident.cause.change_id == removed.id  # the nearer label addition widens; it is skipped
+
+
+def image_record(tag: str, at_s: int, rv: str) -> Any:
+    """`kubectl set image` to `tag` at T0 + at_s (each its own record: its own resourceVersion)."""
+    old = deployment()
+    new = bump(
+        deployment(image=f"{REGISTRY}/s14-web:{tag}"),
+        rv=rv,
+        generation=int(rv),
+        managed=[mf("kubectl-client-side-apply", ts(-3600)), mf("kubectl-set", ts(at_s))],
+    )
+    return record("update", old, new)
+
+
+def pulling_inputs(changes: list[Any]) -> Callable[[int], Inputs]:
+    """The new pod fails to pull from 15 s (first seen then; container reasons have no own start)."""
+
+    def inputs(t: int) -> Inputs:
+        waiting = ("ErrImagePull", NOT_FOUND) if (t // STEP) % 2 == 0 else ("ImagePullBackOff", BACKOFF_PULL)
+        failing = pod(
+            f"s14-web-{NEW_HASH}-xxxxx",
+            template_hash=NEW_HASH,
+            image=f"{REGISTRY}/s14-web:v2",
+            phase="Pending",
+            ready=False,
+            waiting=waiting,
+        )
+        return Inputs(
+            pods=pods(*old_pods(), failing), nodes=healthy_nodes(), workloads=workloads(), changes=changes
+        )
+
+    return inputs
+
+
+def test_a_change_made_after_the_signal_started_is_linked_but_never_the_trigger() -> None:
+    bad, retry = image_record("v2", 0, "2"), image_record("v4", 60, "3")
+    _, incident = opened_incident(run(IncidentEngine(), pulling_inputs([bad, retry]), 15, 300))
+    assert incident.type == "image_pull"
+    assert incident.cause.change_id == bad.id  # the retry at 60 s came after the pull failed at 15 s
+    assert incident.linked_changes == (retry.id, bad.id)  # nearest before opening first
+    # Within the 10 s skew of the signal's start a change still counts (clocks, whole seconds).
+    late = image_record("v3", 22, "4")
+    _, incident = opened_incident(run(IncidentEngine(), pulling_inputs([bad, late]), 15, 300))
+    assert incident.cause.change_id == late.id
+    _, incident = opened_incident(
+        run(IncidentEngine(), pulling_inputs([image_record("v5", 26, "5")]), 15, 300)
+    )
+    assert incident.cause.change_id is None
+
+
+def test_a_restored_incident_keeps_its_signal_start_for_the_trigger() -> None:
+    """After a leader change the container's waiting reason restarts at the restore, but its stored
+    `reason` trigger still says when it began: the retry made after it stays out."""
+    bad, retry = image_record("v2", 0, "2"), image_record("v4", 60, "3")
+    inputs = pulling_inputs([bad, retry])
+    first = IncidentEngine()
+    run(first, inputs, 15, 150)
+    (stored,) = [i.to_dict() for i in first.incidents()]
+    assert stored["cause"]["change_id"] == bad.id
+    second = IncidentEngine()
+    second.restore([stored])
+    run(second, inputs, 165, 300)
+    (incident,) = second.incidents()
+    assert incident.cause.change_id == bad.id
+    assert set(incident.linked_changes) == {bad.id, retry.id}
+
+
 # ---------------------------------------------------------------- S15: node outage
 
 
@@ -543,6 +719,233 @@ def test_s15_control_planned_cordon_and_drain_opens_nothing() -> None:
 
     results = run(engine, inputs, 15, 600)
     assert updates(results) == []
+
+
+# ---------------------------------------------------------------- S15 control on kind: a pinned StatefulSet
+
+VM_NS, VM_POD = "kubepulse-system", "kubepulse-vm-0"
+VM_KEY = f"apps/StatefulSet/{VM_NS}/kubepulse-vm"
+OLD_VM, NEW_VM = "uid-vm-old", "uid-vm-new"
+REFUSED = (
+    'Readiness probe failed: Get "http://10.244.2.9:8428/health": dial tcp 10.244.2.9:8428: '
+    "connect: connection refused"
+)
+
+
+def vm_pod(t: int, *, scheduled_at: int, ready_at: int) -> dict[str, Any]:
+    """`kubepulse-vm-0` through a drain of worker-2, where its local-path volume is pinned: evicted at
+    15 s, deleted at 35 s and re-created under its name (a new uid), Pending until worker-2 is
+    uncordoned at `scheduled_at`, then starting until Ready at `ready_at`."""
+    if t < 35:
+        return pod(
+            VM_POD,
+            namespace=VM_NS,
+            owner="kubepulse-vm",
+            owner_kind="StatefulSet",
+            node="worker-2",
+            deleting=t >= 15,
+            uid=OLD_VM,
+            created=ts(-86400),
+        )
+    if t < scheduled_at:
+        return pod(
+            VM_POD,
+            namespace=VM_NS,
+            owner="kubepulse-vm",
+            owner_kind="StatefulSet",
+            node=None,
+            phase="Pending",
+            ready=False,
+            unschedulable=(VOLUME_MESSAGE, ts(35)),
+            uid=NEW_VM,
+            created=ts(35),
+        )
+    ready = t >= ready_at
+    return pod(
+        VM_POD,
+        namespace=VM_NS,
+        owner="kubepulse-vm",
+        owner_kind="StatefulSet",
+        node="worker-2",
+        ready=ready,
+        ready_since=ts(ready_at if ready else scheduled_at),
+        uid=NEW_VM,
+        created=ts(35),
+    )
+
+
+def vm_events(t: int, *, scheduled_at: int, ready_at: int) -> list[Any]:
+    """The Events store's rows (data-formats §10) about `kubepulse-vm-0`. The old pod's readiness row
+    has grown for days (VictoriaMetrics restarting under load) and takes its last failures during the
+    shutdown, one of them stamped a second after the new pod was created. The new pod's rows are its
+    own (another uid): one FailedScheduling, then readiness failures while it starts."""
+    rows = [
+        {
+            "id": "e_old_unhealthy",
+            "ts": ts(min(t, 36) if t >= 20 else -900),
+            "first_seen": ts(-2 * 86400),
+            "type": "Warning",
+            "reason": "Unhealthy",
+            "regarding": f"/Pod/{VM_NS}/{VM_POD}",
+            "regarding_uid": OLD_VM,
+            "note": REFUSED,
+            "count": 4800 + (min(t, 36) - 18) // 2 if t >= 20 else 4800,
+        }
+    ]
+    if t >= 35:
+        rows.append(
+            {
+                "id": "e_new_failedscheduling",
+                "ts": ts(35),
+                "first_seen": ts(35),
+                "type": "Warning",
+                "reason": "FailedScheduling",
+                "regarding": f"/Pod/{VM_NS}/{VM_POD}",
+                "regarding_uid": NEW_VM,
+                "note": VOLUME_MESSAGE,
+                "reporting_controller": "default-scheduler",
+                "count": 1,
+            }
+        )
+    if t >= scheduled_at + 10:
+        last = min(t, ready_at - 5)
+        rows.append(
+            {
+                "id": "e_new_unhealthy",
+                "ts": ts(last),
+                "first_seen": ts(scheduled_at + 10),
+                "type": "Warning",
+                "reason": "Unhealthy",
+                "regarding": f"/Pod/{VM_NS}/{VM_POD}",
+                "regarding_uid": NEW_VM,
+                "note": REFUSED,
+                "count": 1 + (last - scheduled_at - 10) // 10,
+            }
+        )
+    return events_from_rows(rows)
+
+
+def events_from_rows(rows: list[dict[str, Any]]) -> list[Any]:
+    out = []
+    for row in rows:
+        parsed = event_from_object(row)
+        assert parsed is not None
+        out.append(parsed)
+    return out
+
+
+def s15_vm_inputs(*, scheduled_at: int, ready_at: int, uncordon_s: int) -> Callable[[int], Inputs]:
+    changes = list(drain_records(cordon_s=0, uncordon_s=uncordon_s))
+
+    def inputs(t: int) -> Inputs:
+        worker2 = cordon_state(
+            "worker-2", rv="65", unschedulable=0 <= t < uncordon_s, taint=1 <= t < uncordon_s + 1, managed=[]
+        )
+        return Inputs(
+            pods=pods(vm_pod(t, scheduled_at=scheduled_at, ready_at=ready_at)),
+            nodes=[
+                node_state(node("cp-1", control_plane=True)),
+                node_state(node("worker-1")),
+                node_state(worker2),
+            ],
+            events=vm_events(t, scheduled_at=scheduled_at, ready_at=ready_at),
+            changes=changes,
+        )
+
+    return inputs
+
+
+def test_s15_control_the_pinned_statefulset_pending_61_s_opens_nothing() -> None:
+    """S15 control, b: Pending 61 s, then 55 s starting, is no incident. The old pod's readiness Events
+    are about the old pod (another uid), FailedScheduling ends when the pod is scheduled, and the new
+    pod's readiness failures end when it is Ready."""
+    inputs = s15_vm_inputs(scheduled_at=96, ready_at=155, uncordon_s=96)
+    results = run(IncidentEngine(), inputs, 15, 900)
+    assert updates(results) == []
+    assert dict(results)[45].pending == (VM_KEY,)  # the Pending pod is a signal, not yet an incident
+    assert dict(results)[165].pending == ()  # Ready: nothing holds on
+
+
+def test_s15_control_a_long_pending_is_an_incident_triggered_by_the_cordon() -> None:
+    """The same drain with the uncordon 4 minutes later: now an incident, its trigger the user's
+    cordon (not the controller's mirror taint a second later)."""
+    cordon, taint, _, _ = drain_records(cordon_s=0, uncordon_s=240)
+    inputs = s15_vm_inputs(scheduled_at=240, ready_at=270, uncordon_s=240)
+    t_open, incident = opened_incident(run(IncidentEngine(), inputs, 15, 900))
+    assert t_open == 165  # Pending since 35 s, held 120 s; the old pod's Events never counted
+    assert (incident.entity_key, incident.type) == (VM_KEY, "unschedulable")
+    assert incident.cause.change_id == cordon.id
+    assert incident.linked_changes == (taint.id, cordon.id)
+    assert "volume node affinity conflict" in incident.likely_cause
+    assert not any(t.ref == "e_old_unhealthy" for t in incident.triggers)
+
+
+def test_an_unhealthy_event_ends_when_the_pod_is_ready_again() -> None:
+    """Readiness fails for 50 s while the app starts, then the pod is Ready at 70 s: the Event no longer
+    holds the signal for openAfterSeconds after its last failure (it did, and this opened an incident)."""
+
+    def inputs(t: int) -> Inputs:
+        ready = t >= 75
+        starting = pod(
+            f"s14-web-{NEW_HASH}-sssss",
+            template_hash=NEW_HASH,
+            ready=ready,
+            ready_since=ts(70 if ready else 10),
+        )
+        evs = events(
+            event(
+                "Unhealthy",
+                REFUSED,
+                name=starting["metadata"]["name"],
+                first=ts(12),
+                last=ts(min(t, 60)),
+                count=1 + (min(t, 60) - 12) // 10,
+            )
+        )
+        return Inputs(
+            pods=pods(*old_pods(), starting), nodes=healthy_nodes(), events=evs, workloads=workloads()
+        )
+
+    results = run(IncidentEngine(), inputs, 15, 400)
+    assert updates(results) == []
+    assert dict(results)[60].pending == (DEPLOY,)
+    assert dict(results)[90].pending == ()
+
+
+def test_an_old_long_running_row_is_no_older_than_its_latest_occurrence() -> None:
+    """A readiness row that has grown for three days takes one more failure while the pod stays Ready:
+    a signal from that occurrence on, never from the row's first_seen, so nothing opens. The same row
+    about the pod's predecessor (another uid) is no signal at all."""
+    name = f"s14-web-{NEW_HASH}-lllll"
+    steady = pod(name, template_hash=NEW_HASH, ready_since=ts(-86400))
+
+    def row(t: int, regarding_uid: str) -> dict[str, Any]:
+        return {
+            "id": "e_long",
+            "ts": ts(30 if t >= 30 else -1800),
+            "first_seen": ts(-3 * 86400),
+            "type": "Warning",
+            "reason": "Unhealthy",
+            "regarding": f"/Pod/s14/{name}",
+            "regarding_uid": regarding_uid,
+            "note": REFUSED,
+            "count": 4801 if t >= 30 else 4800,
+        }
+
+    for regarding_uid, pending_at_45 in ((f"uid-pod-{name}", (DEPLOY,)), ("uid-pod-predecessor", ())):
+
+        def inputs(t: int, regarding_uid: str = regarding_uid) -> Inputs:
+            return Inputs(
+                pods=pods(steady),
+                nodes=healthy_nodes(),
+                events=events_from_rows([row(t, regarding_uid)]),
+                workloads=workloads(),
+            )
+
+        results = run(IncidentEngine(), inputs, 15, 600)
+        assert updates(results) == []
+        assert dict(results)[45].pending == pending_at_45
+        assert dict(results)[150].pending == ()  # strict hold: 120 s after 30 s, the signal is gone
 
 
 # ---------------------------------------------------------------- debounce, resolve, re-open

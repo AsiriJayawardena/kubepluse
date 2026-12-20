@@ -17,14 +17,10 @@ const VIEWS: readonly [string, string, string][] = [
   [`/rollouts/${ROLLOUT_ID}`, 'Rollout 1.23 to 1.24', 'Rollout 1.23 to 1.24'],
   [`/findings/${criticalFinding.id}`, kbEntry.title, `Finding ${criticalFinding.kb_id}`],
   ['/settings', 'Settings', 'Settings'],
+  ['/workloads', 'Workloads', 'Workloads'],
   ['/workloads/shop/Deployment/web', 'web', 'Workload shop/web'],
   ['/incidents', 'Incidents', 'Incidents'],
   [`/incidents/${S14_INCIDENT_ID}`, 'Image pull failure on Deployment shop/web', 'Image pull failure on Deployment shop/web'],
-];
-
-// Views not built yet: [path, page heading, route parameter shown on the page].
-const PLACEHOLDERS: readonly [string, string, string | null][] = [
-  ['/workloads', 'Workloads', null],
 ];
 
 describe('routes', () => {
@@ -34,15 +30,6 @@ describe('routes', () => {
 
     expect(await within(main).findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
     expect(document.title).toBe(`${title} · KubePulse`);
-  });
-
-  it.each(PLACEHOLDERS)('%s renders the %s placeholder', async (path, heading, param) => {
-    renderRoute(path);
-    const main = await screen.findByRole('main');
-
-    expect(within(main).getByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
-    if (param) expect(within(main).getByText(param)).toBeInTheDocument();
-    expect(document.title).toBe(`${heading} · KubePulse`);
   });
 
   // /__design is a lazy route. On a cold cache, transforming its chunk under a parallel test run

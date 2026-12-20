@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** About */
+        get: operations["about_api_v1_about_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analyses/{analysis_id}": {
         parameters: {
             query?: never;
@@ -498,6 +515,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_v1_settings_get"];
+        /** Put Settings */
+        put: operations["put_settings_api_v1_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/snapshots": {
         parameters: {
             query?: never;
@@ -583,6 +618,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workloads */
+        get: operations["list_workloads_api_v1_workloads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workloads/{namespace}/{kind}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workload */
+        get: operations["get_workload_api_v1_workloads__namespace___kind___name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -621,6 +690,91 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** About */
+        About: {
+            /**
+             * Auth Mode
+             * @enum {string}
+             */
+            auth_mode: "none" | "token" | "oidc";
+            /** Cluster Name */
+            cluster_name: string;
+            /**
+             * Commit
+             * @description The git commit of the image; null when unknown.
+             */
+            commit?: string | null;
+            incidents: components["schemas"]["AboutIncidents"];
+            /** Leader */
+            leader: boolean;
+            remediation: components["schemas"]["AboutRemediation"];
+            /** Started At */
+            started_at: string;
+            /**
+             * Store
+             * @enum {string}
+             */
+            store: "sqlite" | "postgres";
+            /** Version */
+            version: string;
+            /** Writes Enabled */
+            writes_enabled: boolean;
+        };
+        /** AboutIncidents */
+        AboutIncidents: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Explain
+             * @enum {string}
+             */
+            explain: "off" | "on_demand" | "auto";
+        };
+        /** AboutRedaction */
+        AboutRedaction: {
+            /** Enabled */
+            enabled: boolean;
+            /** Mask */
+            mask: string[];
+        };
+        /** AboutRemediation */
+        AboutRemediation: {
+            /**
+             * Api Key File
+             * @description The path core reads the key from.
+             */
+            api_key_file?: string | null;
+            /**
+             * Api Key Mounted
+             * @description Whether that file exists now.
+             */
+            api_key_mounted: boolean;
+            /**
+             * Api Key Secret
+             * @description The Secret's name, "" when none. The key is never returned.
+             */
+            api_key_secret: string;
+            /**
+             * Cluster Local
+             * @description Whether prompts stay inside the cluster.
+             */
+            cluster_local: boolean;
+            /**
+             * Endpoint
+             * @description The provider baseUrl cut to scheme, host and port.
+             */
+            endpoint: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "none" | "advise" | "pull-request";
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            redaction: components["schemas"]["AboutRedaction"];
+        };
         /**
          * ActionValidation
          * @description The data-formats §6 ValidationReport of one action's patch, without `suggestion_id`.
@@ -1257,6 +1411,71 @@ export interface components {
             weight: number;
         };
         /**
+         * DetectorCostReport
+         * @description data-formats §5 DetectorCost: the latest score call and the latest fit.
+         */
+        DetectorCostReport: {
+            /** Cpu Seconds */
+            cpu_seconds: number;
+            /** Fit Cpu Seconds */
+            fit_cpu_seconds: number;
+            /** Fit Latency Ms */
+            fit_latency_ms: number;
+            /** Fits */
+            fits: number;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Peak Rss Mb */
+            peak_rss_mb?: number | null;
+            /** Windows */
+            windows: number;
+        };
+        /**
+         * DetectorsCheck
+         * @description api.md "Runtime detections": the runtime evaluation loop as of its last window.
+         */
+        DetectorsCheck: {
+            /** Consecutive Failures */
+            consecutive_failures: number;
+            /** Costs */
+            costs: {
+                [key: string]: components["schemas"]["DetectorCostReport"];
+            };
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Errors
+             * @description Detector name -> exception class.
+             */
+            errors: {
+                [key: string]: string;
+            };
+            /**
+             * Feature Errors
+             * @description "<feature>/<entity kind>" -> PromQL error kind.
+             */
+            feature_errors: {
+                [key: string]: string;
+            };
+            /**
+             * Fit Step Seconds
+             * @description The step of the latest refit.
+             */
+            fit_step_seconds?: number | null;
+            /**
+             * Last Result
+             * @description ok, skipped_metrics_store, error or idle; null before the first window.
+             */
+            last_result?: string | null;
+            /** Last Window At */
+            last_window_at?: string | null;
+            rollout: components["schemas"]["RolloutTrackingCheck"];
+            /** Running */
+            running: boolean;
+            /** Windows */
+            windows: number;
+        };
+        /**
          * DroppedAction
          * @description An action of the answer that broke a rule (data-formats §9): not offered, with the reason.
          */
@@ -1275,6 +1494,39 @@ export interface components {
             kind: "rollback" | "patch" | "scale" | "manual";
             /** Reason */
             reason: string;
+        };
+        /**
+         * EventsCheck
+         * @description api.md "Events": the Events store's writer and informer.
+         */
+        EventsCheck: {
+            /** Buffer */
+            buffer: number;
+            /** Consecutive Failures */
+            consecutive_failures: number;
+            /**
+             * Errors
+             * @description Stage -> exception class.
+             */
+            errors: {
+                [key: string]: string;
+            };
+            /**
+             * Failure
+             * @description The informer's short list failure reason.
+             */
+            failure?: string | null;
+            /** Last Write At */
+            last_write_at?: string | null;
+            /**
+             * Rows
+             * @description Rows in the store; null before the first count.
+             */
+            rows?: number | null;
+            /** Running */
+            running: boolean;
+            /** Synced */
+            synced: boolean;
         };
         /** FeatureList */
         FeatureList: {
@@ -1784,6 +2036,58 @@ export interface components {
              */
             ts: string;
         };
+        /**
+         * IncidentsCheck
+         * @description api.md "Incidents": the incident controller as of its last evaluation.
+         */
+        IncidentsCheck: {
+            /** Agent Problems */
+            agent_problems: number;
+            /** Consecutive Failures */
+            consecutive_failures: number;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Errors
+             * @description Stage -> exception class.
+             */
+            errors: {
+                [key: string]: string;
+            };
+            /** Evaluations */
+            evaluations: number;
+            /** Last Evaluation At */
+            last_evaluation_at?: string | null;
+            /**
+             * Last Result
+             * @description ok, idle or error.
+             */
+            last_result?: string | null;
+            /** Open */
+            open: number;
+            /** Pending */
+            pending: number;
+            /** Running */
+            running: boolean;
+        };
+        /** InformersCheck */
+        InformersCheck: {
+            /**
+             * Pending
+             * @description At most 20 resources not listed yet.
+             */
+            pending: string[];
+            /**
+             * Resources
+             * @description Watched resources.
+             */
+            resources: number;
+            /**
+             * Synced
+             * @description Every informer listed (and the agent-Lease informer, with agent.enabled).
+             */
+            synced: boolean;
+        };
         /** KbEntry */
         KbEntry: {
             /** Change Type */
@@ -1938,6 +2242,48 @@ export interface components {
             summary?: components["schemas"]["SeverityCounts"] | null;
             /** Target Version */
             target_version: string;
+        };
+        /** LoopsCheck */
+        LoopsCheck: {
+            /**
+             * Failing
+             * @description Loops failing five rounds in a row; reported only.
+             */
+            failing: string[];
+            /** Ok */
+            ok: boolean;
+            /**
+             * Stopped
+             * @description Loops that ended on their own: the replica is not ready.
+             */
+            stopped: string[];
+        };
+        /**
+         * MetricsStoreCheck
+         * @description api.md "Series catalogue". `missing`, `checked_at` and `pinged_at` are absent without a store.
+         */
+        MetricsStoreCheck: {
+            /** Checked */
+            checked: boolean;
+            /**
+             * Checked At
+             * @description The last availability check.
+             */
+            checked_at?: string | null;
+            /** Configured */
+            configured: boolean;
+            /**
+             * Missing
+             * @description Catalogue features with no recent sample.
+             */
+            missing?: string[] | null;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Pinged At
+             * @description When the last ping finished.
+             */
+            pinged_at?: string | null;
         };
         /** Node */
         Node: {
@@ -2205,12 +2551,27 @@ export interface components {
         };
         /** Readiness */
         Readiness: {
-            /** Checks */
-            checks: {
-                [key: string]: unknown;
-            };
+            checks: components["schemas"]["ReadinessChecks"];
             /** Ready */
             ready: boolean;
+        };
+        /**
+         * ReadinessChecks
+         * @description `/readyz` checks (api.md "Readiness"). Documentation: the JSON is served as core builds it.
+         */
+        ReadinessChecks: {
+            detectors: components["schemas"]["DetectorsCheck"];
+            events: components["schemas"]["EventsCheck"];
+            incidents: components["schemas"]["IncidentsCheck"];
+            informers: components["schemas"]["InformersCheck"];
+            /**
+             * Leader
+             * @description This replica holds the Lease (always true without leader election).
+             */
+            leader: boolean;
+            loops: components["schemas"]["LoopsCheck"];
+            metrics_store: components["schemas"]["MetricsStoreCheck"];
+            store: components["schemas"]["StoreCheck"];
         };
         /** RecommendationHysteresis */
         RecommendationHysteresis: {
@@ -2225,6 +2586,16 @@ export interface components {
              * @enum {string}
              */
             state: "continue" | "investigate" | "pause";
+        };
+        /** RejectedOverride */
+        RejectedOverride: {
+            /** Key */
+            key: string;
+            /**
+             * Reason
+             * @description Why this replica does not apply it; never the value.
+             */
+            reason: string;
         };
         /**
          * Remediation
@@ -2535,6 +2906,129 @@ export interface components {
             /** Ts Start */
             ts_start: string;
         };
+        /** RolloutTrackingCheck */
+        RolloutTrackingCheck: {
+            /**
+             * Tracking
+             * @description Whether the leader tracks rollouts.
+             */
+            tracking: boolean;
+            /**
+             * Watching
+             * @description The rollout watched in the last window.
+             */
+            watching?: string | null;
+        };
+        /**
+         * SettingField
+         * @description One runtime-writable key (config.md "Runtime overrides").
+         */
+        SettingField: {
+            /**
+             * Applies
+             * @description live: applied within 10 s on every replica; restart: at each replica's next start.
+             * @enum {string}
+             */
+            applies: "live" | "restart";
+            /**
+             * Config Value
+             * @description The configuration file's value.
+             */
+            config_value: unknown;
+            /** Description */
+            description: string;
+            /**
+             * Key
+             * @description Dotted camelCase path as config.yaml writes it.
+             */
+            key: string;
+            /**
+             * Origin
+             * @description override when the value in effect comes from a runtime override, else config.
+             * @enum {string}
+             */
+            origin: "config" | "override";
+            /** @description The stored override, if any. */
+            override?: components["schemas"]["SettingOverride"] | null;
+            /**
+             * Pending Restart
+             * @description A restart key whose stored override (or its absence) differs from what this replica applied when it started.
+             */
+            pending_restart: boolean;
+            /**
+             * Value
+             * @description The value in effect on this replica.
+             */
+            value: unknown;
+            /**
+             * Value Schema
+             * @description JSON Schema of the value (type, enum, bounds).
+             */
+            value_schema: {
+                [key: string]: unknown;
+            };
+        };
+        /** SettingOverride */
+        SettingOverride: {
+            /** Updated At */
+            updated_at: string;
+            /**
+             * Updated By
+             * @description The actor that set it (token, or the oidc user later).
+             */
+            updated_by: string;
+            /**
+             * Value
+             * @description The stored override value.
+             */
+            value: unknown;
+        };
+        /**
+         * SettingsUpdate
+         * @description `PUT /settings`: overrides to store (`set`) and to delete (`reset`).
+         */
+        SettingsUpdate: {
+            /**
+             * Reset
+             * @description Keys whose override is deleted, so the file's value applies.
+             */
+            reset?: string[];
+            /**
+             * Set
+             * @description key -> value to store as an override.
+             */
+            set?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * SettingsView
+         * @description `GET /settings` and the answer of `PUT /settings`.
+         */
+        SettingsView: {
+            /**
+             * Fields
+             * @description Every runtime-writable key, in config.md order.
+             */
+            fields: components["schemas"]["SettingField"][];
+            /**
+             * Rejected
+             * @description Stored overrides this replica could not apply.
+             */
+            rejected: components["schemas"]["RejectedOverride"][];
+            /**
+             * Settings
+             * @description The configuration in effect, as config.yaml writes it. Secret names only; URL user-info and query values are <redacted>.
+             */
+            settings: {
+                [key: string]: unknown;
+            };
+            /**
+             * Writes Enabled
+             * @description False in auth mode none.
+             */
+            writes_enabled: boolean;
+        };
         /** SeverityCounts */
         SeverityCounts: {
             /**
@@ -2621,6 +3115,14 @@ export interface components {
             items: components["schemas"]["SnapshotInfo"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** StoreCheck */
+        StoreCheck: {
+            /**
+             * Ok
+             * @description The findings-store ping answered within 2 s.
+             */
+            ok: boolean;
         };
         /**
          * Suggestion
@@ -2794,6 +3296,210 @@ export interface components {
              */
             status: "pass" | "fail" | "skipped";
         };
+        /**
+         * Workload
+         * @description A workload from the cluster cache (api.md "Workloads"). No risk or log-template data yet.
+         */
+        Workload: {
+            /** Api Version */
+            api_version: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Images */
+            images: components["schemas"]["WorkloadImage"][];
+            /** @description Jobs and CronJobs only. */
+            job?: components["schemas"]["WorkloadJob"] | null;
+            /**
+             * Key
+             * @description Object key group/kind/namespace/name (an incident's entity key).
+             */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet" | "Job" | "CronJob";
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Open Findings */
+            open_findings: number;
+            /** Open Incidents */
+            open_incidents: number;
+            /** @description The controller ownerReference. */
+            owner?: components["schemas"]["WorkloadOwner"] | null;
+            pods: components["schemas"]["WorkloadPods"];
+            /** @description null for Jobs and CronJobs. */
+            replicas?: components["schemas"]["WorkloadReplicas"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "progressing" | "degraded" | "failed" | "complete" | "suspended" | "scaled_down" | "scheduled" | "unknown";
+        };
+        /** WorkloadCondition */
+        WorkloadCondition: {
+            /** Last Transition Time */
+            last_transition_time?: string | null;
+            /**
+             * Message
+             * @description Scrubbed of credentials, at most 1,024 characters.
+             */
+            message?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status: string;
+            /** Type */
+            type: string;
+        };
+        /** WorkloadDetail */
+        WorkloadDetail: {
+            /** Api Version */
+            api_version: string;
+            /** Conditions */
+            conditions: components["schemas"]["WorkloadCondition"][];
+            /** Created At */
+            created_at?: string | null;
+            /** Images */
+            images: components["schemas"]["WorkloadImage"][];
+            /** @description Jobs and CronJobs only. */
+            job?: components["schemas"]["WorkloadJob"] | null;
+            /**
+             * Key
+             * @description Object key group/kind/namespace/name (an incident's entity key).
+             */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet" | "Job" | "CronJob";
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Open Findings */
+            open_findings: number;
+            /** Open Incidents */
+            open_incidents: number;
+            /** @description The controller ownerReference. */
+            owner?: components["schemas"]["WorkloadOwner"] | null;
+            /**
+             * Pod List
+             * @description Up to 100 of the workload's current pods, by name.
+             */
+            pod_list: components["schemas"]["WorkloadPod"][];
+            pods: components["schemas"]["WorkloadPods"];
+            /** @description null for Jobs and CronJobs. */
+            replicas?: components["schemas"]["WorkloadReplicas"] | null;
+            /**
+             * Selector
+             * @description spec.selector.matchLabels ({} when absent).
+             */
+            selector: {
+                [key: string]: string;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "progressing" | "degraded" | "failed" | "complete" | "suspended" | "scaled_down" | "scheduled" | "unknown";
+        };
+        /** WorkloadImage */
+        WorkloadImage: {
+            /** Container */
+            container: string;
+            /** Image */
+            image: string;
+            /** Init */
+            init: boolean;
+        };
+        /**
+         * WorkloadJob
+         * @description Job and CronJob counters; null where the kind has no such field.
+         */
+        WorkloadJob: {
+            /**
+             * Active
+             * @description Job: active pods; CronJob: running Jobs.
+             */
+            active: number;
+            /** Completions */
+            completions?: number | null;
+            /** Failed */
+            failed?: number | null;
+            /** Last Schedule Time */
+            last_schedule_time?: string | null;
+            /** Last Successful Time */
+            last_successful_time?: string | null;
+            /** Schedule */
+            schedule?: string | null;
+            /** Succeeded */
+            succeeded?: number | null;
+        };
+        /** WorkloadList */
+        WorkloadList: {
+            /** Items */
+            items: components["schemas"]["Workload"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** WorkloadOwner */
+        WorkloadOwner: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /** WorkloadPod */
+        WorkloadPod: {
+            /** Name */
+            name: string;
+            /** Node */
+            node?: string | null;
+            /** Phase */
+            phase?: string | null;
+            /** Ready */
+            ready: boolean;
+            /** Restarts */
+            restarts: number;
+            /**
+             * Waiting Reason
+             * @description The first waiting container's reason.
+             */
+            waiting_reason?: string | null;
+        };
+        /** WorkloadPods */
+        WorkloadPods: {
+            /** Ready */
+            ready: number;
+            /**
+             * Restarts
+             * @description restartCount summed over the current pods' containers.
+             */
+            restarts: number;
+            /**
+             * Total
+             * @description Current pods whose controller chain reaches this workload.
+             */
+            total: number;
+        };
+        /** WorkloadReplicas */
+        WorkloadReplicas: {
+            /** Available */
+            available: number;
+            /** Desired */
+            desired: number;
+            /** Ready */
+            ready: number;
+            /**
+             * Updated
+             * @description null for a ReplicaSet.
+             */
+            updated?: number | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -2803,6 +3509,46 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    about_api_v1_about_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["About"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
     get_analysis_api_v1_analyses__analysis_id__get: {
         parameters: {
             query?: never;
@@ -4984,6 +5730,120 @@ export interface operations {
             };
         };
     };
+    get_settings_api_v1_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    put_settings_api_v1_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsView"];
+                };
+            };
+            /** @description Bad Request: setting-not-writable (keys names them) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity: invalid-settings (errors: [{key, message}]), or a body that does not match the schema */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
     list_snapshots_api_v1_snapshots_get: {
         parameters: {
             query?: {
@@ -5267,6 +6127,138 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_workloads_api_v1_workloads_get: {
+        parameters: {
+            query?: {
+                /** @description Exact namespace. */
+                namespace?: string | null;
+                /** @description Comma-separated workload kinds. */
+                kind?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_workload_api_v1_workloads__namespace___kind___name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                kind: "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet" | "Job" | "CronJob";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

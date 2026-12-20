@@ -26,6 +26,12 @@
  * | `failed`    |                                  | warning | toast with "View analysis" (none on that incident's page) + panel |
  * | `queued`, `running` |                          | none    | the incident page updates in place                          |
  *
+ * The `settings.changed` row, with the editable settings:
+ *
+ * | event              | kind | surface                                                        |
+ * |--------------------|------|----------------------------------------------------------------|
+ * | `settings.changed` | info | toast with "View settings" (none on /settings, none for this tab's own write) + panel |
+ *
  * The other rows (findings, assessments, detections, remediations, agents) join with the
  * notification panel in Phase 4. Event data is untrusted input, read defensively.
  */
@@ -33,6 +39,7 @@ import type { NotifyInput } from '../components/feedback';
 import { formatRisk } from '../lib/risk';
 import { incidentHref, rolloutHref } from '../lib/links';
 import { formatTimestamp } from '../lib/format';
+import { isOwnSettingsWrite } from './ownWrites';
 import { entityPhrase, EXPLAIN_ANCHOR, INCIDENT_TYPE_LABEL, isIncidentSeverity, isIncidentType } from '../views/incidents/incidentModel';
 import type { StreamEvent } from './stream';
 
@@ -185,6 +192,24 @@ function analysisUpdated(data: unknown): NotifyInput | null {
   };
 }
 
+/** Someone else changed runtime settings: a toast that links to Settings, quiet there (the page refreshes in place). */
+function settingsChanged(data: unknown): NotifyInput | null {
+  // The event also follows this tab's own PUT; that one has its own success toast.
+  if (isOwnSettingsWrite()) return null;
+  const d = record(data);
+  const keys = Array.isArray(d.keys) ? d.keys.filter((k): k is string => typeof k === 'string') : [];
+  const pending = Array.isArray(d.pending_restart) ? d.pending_restart.length : 0;
+  const what = keys.length === 0 ? 'A setting' : keys.length === 1 ? keys[0] : `${keys.length} settings`;
+  return {
+    kind: 'info',
+    surface: 'toast',
+    title: 'Settings changed',
+    body: `${what} was changed by someone else.${pending > 0 ? ` ${pending} ${pending === 1 ? 'setting is' : 'settings are'} waiting for a core restart.` : ''}`,
+    link: { to: '/settings#configuration', label: 'View settings' },
+    quietOn: '/settings',
+  };
+}
+
 /** The notification an event raises, or null when it raises none. */
 export function notificationFor(event: StreamEvent): NotifyInput | null {
   switch (event.type) {
@@ -196,6 +221,8 @@ export function notificationFor(event: StreamEvent): NotifyInput | null {
       return incidentResolved(event.data);
     case 'analysis.updated':
       return analysisUpdated(event.data);
+    case 'settings.changed':
+      return settingsChanged(event.data);
     default:
       return null;
   }

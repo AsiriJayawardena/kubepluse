@@ -17,7 +17,9 @@ A row whose `type` is None is not an incident: `agent_problem` (KubePulse's own 
 Event and a container status that say the same thing are matched by the same row.
 
 `CHANGE_KINDS` names, per row family, which change records (data-formats §8) can be the likely
-trigger: field-path patterns over a record's `fields`, plus whole-object kinds.
+trigger: field-path patterns over a record's `fields`, plus whole-object kinds, and for Node records
+the direction (`unschedulable`: only changes that narrow where pods fit). `links.trigger_change`
+adds the time rule: never a change made after the row's first signal started.
 """
 
 from __future__ import annotations
@@ -506,7 +508,9 @@ class ChangeKind:
       container or container list;
     - `pod_fields`: pod-spec or workload field patterns (regular expressions over §8 `fields`);
     - `configmaps`: a change to a ConfigMap the pods reference counts;
-    - `nodes`: a Node record other than a kubelet version change counts;
+    - `nodes`: a Node record that narrows where pods fit counts (`links.narrows_scheduling`: a
+      cordon, a taint added, a label removed or changed, a delete; never an uncordon, a taint
+      removed, a label added or a create);
     - `category`: any record of this §8 category counts;
     - `workload_create`: the create of the entity itself counts.
     """

@@ -458,6 +458,141 @@ def test_node_cordon_taint_label_and_kubelet_version() -> None:
     assert must(record("update", cordoned, uncordoned)).summary == ("uncordoned",)
 
 
+# S15 control on kind: `kubectl cordon`, the node lifecycle controller's taint, `kubectl uncordon`,
+# then the controller removing its taint. kubectl writes without --field-manager, so its manager is
+# the binary's name; the cordon's entry owns only `spec.unschedulable`.
+KUBECTL = "kubectl.exe"
+UNSCHEDULABLE_TAINT = [{"key": "node.kubernetes.io/unschedulable", "effect": "NoSchedule"}]
+T_TAINT = "2026-12-13T10:42:09Z"
+T_KCM_OLD = "2026-12-13T09:00:00Z"
+
+
+def test_kubectl_cordon_then_uncordon_are_both_the_users() -> None:
+    base = node(
+        managed=[
+            mf("kubelet", T0, api_version="v1"),
+            mf("kube-controller-manager", T_KCM_OLD, api_version="v1"),
+        ]
+    )
+    cordoned = node(
+        rv="301",
+        unschedulable=True,
+        managed=[
+            mf("kubelet", T0, api_version="v1"),
+            mf("kube-controller-manager", T_KCM_OLD, api_version="v1"),
+            mf(KUBECTL, T1, api_version="v1"),
+        ],
+    )
+    cordon = must(record("update", base, cordoned))
+    assert (cordon.summary, cordon.manager, cordon.manager_operation, cordon.actor, cordon.ts) == (
+        ("cordoned",),
+        KUBECTL,
+        "Update",
+        "user",
+        T1,
+    )
+
+    # The controller's own taint: its entry's time moves, so it is the writer.
+    tainted = node(
+        rv="302",
+        unschedulable=True,
+        taints=UNSCHEDULABLE_TAINT,
+        managed=[
+            mf("kubelet", T0, api_version="v1"),
+            mf("kube-controller-manager", T_TAINT, api_version="v1"),
+            mf(KUBECTL, T1, api_version="v1"),
+        ],
+    )
+    taint = must(record("update", cordoned, tainted))
+    assert (taint.manager, taint.actor, taint.ts) == ("kube-controller-manager", "controller", T_TAINT)
+
+    # `kubectl uncordon` removes spec.unschedulable: kubectl's only field, so its entry is dropped and
+    # no entry's time moves. The controller's entry is the newest left; it did not do this.
+    uncordoned = node(
+        rv="303",
+        taints=UNSCHEDULABLE_TAINT,
+        managed=[
+            mf("kubelet", T0, api_version="v1"),
+            mf("kube-controller-manager", T_TAINT, api_version="v1"),
+        ],
+    )
+    uncordon = must(record("update", tainted, uncordoned))
+    assert (uncordon.summary, uncordon.manager, uncordon.manager_operation, uncordon.actor) == (
+        ("uncordoned",),
+        KUBECTL,
+        "Update",
+        "user",
+    )
+    assert uncordon.ts == OBSERVED  # the vanished entry's time is the cordon's, not this change's
+
+    # The controller then removes its taint. It still owns other fields, so its entry stays with its
+    # old time and nothing vanishes: the newest entry, which is the controller's.
+    untainted = node(
+        rv="304",
+        managed=[
+            mf("kubelet", T0, api_version="v1"),
+            mf("kube-controller-manager", T_TAINT, api_version="v1"),
+        ],
+    )
+    untaint = must(record("update", uncordoned, untainted))
+    assert (untaint.summary, untaint.manager, untaint.actor) == (
+        ("taint -node.kubernetes.io/unschedulable:NoSchedule",),
+        "kube-controller-manager",
+        "controller",
+    )
+
+
+def test_a_controller_removing_its_own_last_field_stays_the_controller() -> None:
+    old = node(
+        rv="310",
+        taints=[{"key": "node.kubernetes.io/not-ready", "effect": "NoExecute"}],
+        managed=[mf("kubelet", T1, api_version="v1"), mf("node-controller", T0, api_version="v1")],
+    )
+    new = node(rv="311", managed=[mf("kubelet", T1, api_version="v1")])
+    rec = must(
+        record("update", old, new, policy=ChangePolicy.from_config((), ("kubelet", "node-controller")))
+    )
+    assert (rec.manager, rec.actor) == ("node-controller", "controller")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        # A removal: the only vanished manager made it, whatever is newer.
+        (
+            [mf("helm", T0), mf("kubectl", T1), mf("kube-controller-manager", "2026-12-13T11:00:00Z")],
+            [mf("helm", T0), mf("kube-controller-manager", "2026-12-13T11:00:00Z")],
+            ("kubectl", None, "removed"),
+        ),
+        # A writer took the field over from a manager that owned only it: the touched entry wins.
+        (
+            [mf("helm", T0), mf("kubectl-edit", T0)],
+            [mf("kubectl-edit", T1)],
+            ("kubectl-edit", T1, "touched"),
+        ),
+        # Two managers vanished: ambiguous, so the newest entry left.
+        (
+            [mf("a", T0), mf("b", T0), mf("helm", T1)],
+            [mf("helm", T1)],
+            ("helm", None, "newest"),
+        ),
+        # One manager's two entries (Update and Apply) vanished: still one manager.
+        (
+            [mf("kubectl", T0), mf("kubectl", T1, operation="Apply"), mf("helm", T0)],
+            [mf("helm", T0)],
+            ("kubectl", None, "removed"),
+        ),
+    ],
+)
+def test_attribution_of_a_removal_names_the_vanished_entry(
+    old: list[dict[str, Any]], new: list[dict[str, Any]], expected: tuple[str, str | None, str]
+) -> None:
+    a = attribute(
+        {"metadata": {"managedFields": old}}, {"metadata": {"managedFields": new}}, controller_managers=()
+    )
+    assert (a.manager, a.time, a.basis) == expected
+
+
 # ---------------------------------------------------------------- what is never recorded
 
 

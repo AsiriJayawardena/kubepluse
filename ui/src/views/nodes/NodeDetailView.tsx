@@ -13,6 +13,7 @@ import { EmptyState, Loading, NotReported } from '../../components/data/states';
 import { EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { isBlank } from '../../lib/blank';
+import { failureRateFeature, PROBES } from '../../components/charts/featureGroups';
 import { NodeSeriesChart, type SeriesSpec } from '../../components/charts/SeriesCharts';
 import { useUpgradeMarkers } from '../../components/charts/seriesHooks';
 import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
@@ -28,6 +29,7 @@ import { RecentEvents } from '../events/RecentEvents';
 import { FindingsTable } from '../findings/FindingsTable';
 import { NodeIncidents } from '../incidents/NodeIncidents';
 import { AgentCell, UpgradeWindowSummary } from './NodeCells';
+import { ProbeFailureReasons } from './ProbeFailures';
 import { canaryPeers, readFacts, readReport, readyState, taintLabel, type ConditionView } from './nodeModel';
 
 const CRUMBS = [{ label: 'Nodes', to: '/nodes' }] as const;
@@ -51,12 +53,9 @@ function ratio(value: number | null | undefined) {
   return value === null || value === undefined ? null : <span className="kp-num">{formatPercent(value)}</span>;
 }
 
-const PROBE_SUCCESS: readonly SeriesSpec[] = [
-  { feature: 'probe_success:cross_node_host', name: 'Host cross-node' },
-  { feature: 'probe_success:cross_node_pod', name: 'Pod cross-node' },
-  { feature: 'probe_success:dns', name: 'DNS' },
-  { feature: 'probe_success:large_payload', name: 'Large payload' },
-];
+const PROBE_SUCCESS: readonly SeriesSpec[] = PROBES.map((p) => ({ feature: `probe_success:${p.id}`, name: p.name }));
+/** Every probe's failure rate on one chart: the share of started probes that failed. */
+const PROBE_FAILURE_RATE: readonly SeriesSpec[] = PROBES.map((p) => ({ feature: failureRateFeature(p.id), name: p.name }));
 const PROBE_LATENCY: readonly SeriesSpec[] = [{ feature: 'probe_latency_p95', name: 'All probes, p95' }];
 const NODE_CPU: readonly SeriesSpec[] = [{ feature: 'node_cpu', name: 'CPU' }];
 const NODE_MEMORY: readonly SeriesSpec[] = [{ feature: 'node_memory', name: 'Memory (working set)' }];
@@ -72,7 +71,7 @@ const NodeMetrics = memo(function NodeMetrics({ node, detections }: { node: stri
     <Section
       id="metrics"
       title="Metrics"
-      description="Probe results, CPU and memory over time. Charts refresh on their own; the upgrade window is marked when the agent reports one."
+      description="Probe results and failure reasons, CPU and memory over time. Charts refresh on their own; the upgrade window is marked when the agent reports one."
     >
       <div className="kp-chart-toolbar">
         <TimeWindowPicker value={window} onChange={setWindow} />
@@ -84,6 +83,16 @@ const NodeMetrics = memo(function NodeMetrics({ node, detections }: { node: stri
           title="Probe success"
           description="Share of successful probes, by probe."
           specs={PROBE_SUCCESS}
+          domain={RATIO_DOMAIN}
+          markers={markers}
+          detections={detections}
+        />
+        <NodeSeriesChart
+          node={node}
+          window={window}
+          title="Probe failure rate"
+          description="Share of started probes that failed, by probe."
+          specs={PROBE_FAILURE_RATE}
           domain={RATIO_DOMAIN}
           markers={markers}
           detections={detections}
@@ -116,6 +125,7 @@ const NodeMetrics = memo(function NodeMetrics({ node, detections }: { node: stri
           detections={detections}
         />
       </div>
+      <ProbeFailureReasons node={node} window={window} markers={markers} detections={detections} />
     </Section>
   );
 });

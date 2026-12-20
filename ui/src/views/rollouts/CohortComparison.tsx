@@ -1,10 +1,11 @@
-import { Select, SelectItem } from '@carbon/react';
+import { Select, SelectItem, SelectItemGroup } from '@carbon/react';
 import { memo, useMemo, useState } from 'react';
 
 import type { Detection } from '../../api/detections';
 import { useRolloutCohorts } from '../../api/hooks/rollouts';
 import { useSeriesFeatures } from '../../api/hooks/series';
 import type { RolloutDetail } from '../../api/types';
+import { failureRateFeature, groupFeatures, PROBES } from '../../components/charts/featureGroups';
 import { SeriesPanel, type PanelStatus } from '../../components/charts/SeriesPanel';
 import { useDetectionMarkers, useFeatureInfo, useStableList } from '../../components/charts/seriesHooks';
 import { cohortColorScale } from '../../theme/palette';
@@ -14,16 +15,17 @@ const RATIO_DOMAIN = [0, 1] as const;
 const WINDOW = { description: 'Rollout window' } as const;
 
 /** Catalogue features to offer when the catalogue can't be read (the metrics store is down, say). */
-const FALLBACK_FEATURES = [
+const FALLBACK_FEATURES: readonly string[] = [
   'probe_success:cross_node_pod',
   'probe_success:cross_node_host',
   'probe_success:dns',
   'probe_success:large_payload',
+  ...PROBES.map((p) => failureRateFeature(p.id)),
   'probe_latency_p95',
   'node_cpu',
   'node_memory',
   'pod_restarts',
-] as const;
+];
 
 function nodesText(nodes: readonly string[]): string {
   if (nodes.length === 0) return 'no nodes';
@@ -94,8 +96,12 @@ export const CohortComparison = memo(function CohortComparison({ rollout, reason
             chosen === null && suggested ? 'Chosen from the recommendation’s top reason.' : 'A series from the metrics catalogue.'
           }
         >
-          {options.map((f) => (
-            <SelectItem key={f} value={f} text={f} />
+          {groupFeatures(options).map((group) => (
+            <SelectItemGroup key={group.label} label={group.label}>
+              {group.features.map((f) => (
+                <SelectItem key={f} value={f} text={f} />
+              ))}
+            </SelectItemGroup>
           ))}
         </Select>
       </div>

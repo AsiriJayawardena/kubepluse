@@ -74,6 +74,8 @@ class PodState:
     unschedulable_since: str | None = None
     containers: tuple[ContainerStatus, ...] = ()
     configmaps: tuple[str, ...] = ()  # ConfigMap keys the pod spec references
+    uid: str | None = None  # metadata.uid: a pod re-created under its name is a new pod
+    created: str | None = None  # metadata.creationTimestamp
 
 
 @dataclass(frozen=True)
@@ -108,7 +110,8 @@ class NodeState:
 
 @dataclass(frozen=True)
 class EventRecord:
-    """A Kubernetes Event: `regarding` is the object key, `last_seen` its latest occurrence."""
+    """A Kubernetes Event: `regarding` is the object key, `last_seen` its latest occurrence, and
+    `regarding_uid` the uid of the object it is about (None when unknown)."""
 
     reason: str
     regarding: str
@@ -119,6 +122,7 @@ class EventRecord:
     first_seen: str | None = None
     id: str | None = None
     reporting_controller: str | None = None
+    regarding_uid: str | None = None
 
     @property
     def ref(self) -> str:
@@ -392,6 +396,8 @@ def pod_from_object(obj: Mapping[str, Any], *, lookup: ObjectLookup | None = Non
         unschedulable_since=_str(scheduled.get("lastTransitionTime")) if unschedulable else None,
         containers=tuple(sorted(containers, key=lambda c: (c.init, c.name))),
         configmaps=referenced_configmaps(obj),
+        uid=_str(metadata.get("uid")),
+        created=_str(metadata.get("creationTimestamp")),
     )
 
 
@@ -439,7 +445,7 @@ def _object_ref_key(ref: Mapping[str, Any]) -> str:
 def event_from_object(obj: Mapping[str, Any]) -> EventRecord | None:
     """An `EventRecord` from an `events.k8s.io/v1` Event, a `v1` Event, or an Events-store row
     (`{id, ts, type, reason, regarding (object key), note, reporting_controller, count}`, plus an
-    optional `first_seen`). None when it has no reason, object or time."""
+    optional `first_seen` and `regarding_uid`). None when it has no reason, object or time."""
     reason = _str(obj.get("reason"))
     regarding_raw = obj.get("regarding", obj.get("involvedObject"))
     if isinstance(regarding_raw, str):  # a store row
@@ -456,6 +462,7 @@ def event_from_object(obj: Mapping[str, Any]) -> EventRecord | None:
             first_seen=_str(obj.get("first_seen")),
             id=_str(obj.get("id")),
             reporting_controller=_str(obj.get("reporting_controller")),
+            regarding_uid=_str(obj.get("regarding_uid")),
         )
     regarding = _map(regarding_raw)
     metadata = _map(obj.get("metadata"))
@@ -487,6 +494,7 @@ def event_from_object(obj: Mapping[str, Any]) -> EventRecord | None:
         reporting_controller=_str(obj.get("reportingController"))
         or _str(obj.get("reportingComponent"))
         or _str(source.get("component")),
+        regarding_uid=_str(regarding.get("uid")),
     )
 
 
@@ -682,23 +690,63 @@ def node_observations(node: NodeState) -> list[Observation]:
     return out
 
 
+def event_about_pod(event: EventRecord, pod: PodState) -> bool:
+    """False when the Event is about an earlier pod of the same name (data-formats §9, "Events about
+    pods"): the uids differ, or, without a uid on either side, every occurrence predates the pod."""
+    if event.regarding_uid and pod.uid:
+        return event.regarding_uid == pod.uid
+    created, last = parse_time(pod.created), parse_time(event.last_seen)
+    return created is None or last is None or last >= created
+
+
+def event_ended(signal: str, pod: PodState, last: datetime) -> bool:
+    """True when the pod's status shows that the condition an Event describes is over:
+
+    - `Unhealthy`: the pod is `Ready` again since the latest occurrence (`Ready=True` with a
+      `lastTransitionTime` at or after it). A pod that stayed `Ready` through the failure (below the
+      probe's failureThreshold) keeps the signal; a pod that is not scheduled runs no probes, so the
+      Event is about an earlier pod of the same name;
+    - `Unschedulable` (`FailedScheduling`): the pod is scheduled.
+    """
+    if signal == "Unschedulable":
+        return pod.node is not None
+    if signal == "Unhealthy":
+        if pod.node is None:
+            return True
+        ready_since = parse_time(pod.ready_since)
+        return pod.ready is True and ready_since is not None and ready_since >= last
+    return False
+
+
 def event_observation(
     event: EventRecord,
     signal: str,
     now: datetime,
     *,
-    previous: datetime | None,
     hold: timedelta,
     pod: PodState | None = None,
 ) -> Observation | None:
-    """The signal of one Event, or None when it is no longer active (its last occurrence is more
-    than `hold` before `now`). It starts at its first occurrence when that falls after the
-    previous evaluation, else at the time the engine first sees it."""
+    """The signal of one Event (data-formats §9, "Signals"), or None when it is not active.
+
+    - Active while its latest occurrence is less than `hold` before `now` (strict: one occurrence
+      never holds a signal for a whole `hold`).
+    - About a pod (`pod`): only an Event about this pod, not an earlier one of the same name
+      (`event_about_pod`), and only until the pod's status shows the condition ended (`event_ended`).
+    - It starts at the episode's first occurrence when the episode began less than `hold` ago (every
+      occurrence is in the window), else at its latest occurrence: a stored row keeps no occurrence
+      times between its first and its latest, so for a long-running episode only `ts` is known to be
+      in the window. Never before the pod was created.
+    """
     last = parse_time(event.last_seen)
-    if last is None or now - last > hold:
+    if last is None or now - last >= hold:
+        return None
+    if pod is not None and (not event_about_pod(event, pod) or event_ended(signal, pod, last)):
         return None
     first = parse_time(event.first_seen) or last
-    since = first if previous is not None and first > previous else None
+    since = first if first <= last and now - first < hold else last
+    created = parse_time(pod.created) if pod is not None else None
+    if created is not None and since < created <= last:
+        since = created
     return Observation(
         kind="event",
         signal=signal,

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
+from kubepulse import __version__
 from kubepulse.kb.model import KBEntry
 from kubepulse.service.cache import ClusterCache
 from kubepulse.service.crds import GROUP, NODE_FACTS, NODE_REPORTS, nodefacts_from_cr
 from kubepulse.service.heartbeats import HeartbeatTracker
+from kubepulse.service.overrides import endpoint_of
+from kubepulse.service.settings import Settings, is_cluster_local
 from kubepulse.snapshot.formats import SnapshotError
 
 ROLE_PREFIX = "node-role.kubernetes.io/"
+COMMIT_ENV: Final = "KUBEPULSE_COMMIT"  # set by the image build (core/Dockerfile, ARG COMMIT)
 
 
 def kb_summary(entry: KBEntry) -> dict[str, Any]:
@@ -41,6 +46,44 @@ def kb_detail(entry: KBEntry) -> dict[str, Any]:
         "notes": entry.notes,
         "when_detected": dict(entry.when_detected) if entry.when_detected is not None else None,
         "unless_detected": dict(entry.unless_detected) if entry.unless_detected is not None else None,
+    }
+
+
+def about_view(
+    settings: Settings,
+    *,
+    auth_mode: str,
+    leader: bool,
+    started_at: str,
+    api_key_file: str | None,
+    api_key_mounted: bool,
+) -> dict[str, Any]:
+    """`GET /about` (api.md "About") from the settings in effect. Never a credential: the key is
+    named by its Secret and path only, and the endpoint is cut to scheme, host and port."""
+    remediation = settings.remediation
+    provider = remediation.provider
+    commit = os.environ.get(COMMIT_ENV, "").strip()
+    return {
+        "version": __version__,
+        "commit": commit if commit and commit != "unknown" else None,
+        "auth_mode": auth_mode,
+        "writes_enabled": auth_mode != "none",
+        "cluster_name": settings.global_.cluster_name,
+        "store": settings.core.storage.type,
+        "leader": leader,
+        "started_at": started_at,
+        "remediation": {
+            "mode": remediation.mode,
+            "provider": provider.type,
+            "model": provider.model,
+            "endpoint": endpoint_of(provider.base_url),
+            "cluster_local": is_cluster_local(provider.base_url),
+            "api_key_secret": provider.api_key_secret,
+            "api_key_file": api_key_file,
+            "api_key_mounted": api_key_mounted,
+            "redaction": {"enabled": remediation.redaction.enabled, "mask": list(remediation.redaction.mask)},
+        },
+        "incidents": {"enabled": settings.incidents.enabled, "explain": settings.incidents.explain},
     }
 
 

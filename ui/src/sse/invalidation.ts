@@ -14,6 +14,8 @@
  * - `detection.created`: detections, that rollout's detections (only when `rollout_id` is set), the overview,
  *   the timeline, the nodes list and that node (never series)
  * - `remediation.updated`: remediations and findings
+ * - `settings.changed`: the settings view and About (another operator changed a runtime override)
+ * - `finding.*`, `incident.*` and `change.recorded` also refresh the workloads (open counts, status)
  *
  * Event data is untrusted input; fields are read defensively.
  */
@@ -42,6 +44,7 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
         queryKeys.findings.all,
         queryKeys.assessments.all,
         queryKeys.nodes.all,
+        queryKeys.workloads.all,
         queryKeys.timeline.all,
       ];
     case 'assessment.updated':
@@ -49,7 +52,7 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     case 'change.recorded': {
       const object = field(event.data, 'object');
       const node = object ? nodeNameOf(object) : null;
-      return [queryKeys.timeline.all, queryKeys.changes.all, ...(node ? nodeKeys(node) : [])];
+      return [queryKeys.timeline.all, queryKeys.changes.all, queryKeys.workloads.all, ...(node ? nodeKeys(node) : [])];
     }
     case 'agent.silent':
     case 'agent.recovered':
@@ -61,7 +64,7 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     case 'incident.opened':
     case 'incident.updated':
     case 'incident.resolved':
-      return [queryKeys.overview, queryKeys.incidents.all, queryKeys.timeline.all];
+      return [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all];
     case 'analysis.updated': {
       // The job itself (all jobs when the event names none), its incident's `analyses` list, the overview.
       const id = field(event.data, 'id');
@@ -84,6 +87,8 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     }
     case 'remediation.updated':
       return [queryKeys.remediations.all, queryKeys.findings.all];
+    case 'settings.changed':
+      return [queryKeys.settings, queryKeys.about];
     default:
       return [];
   }

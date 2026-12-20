@@ -29,6 +29,9 @@ import type { Detection } from '../api/detections';
 // ./routes, not ./api: the dev mock server (src/mock/) loads these fixtures outside Vitest.
 import { eventRoutes } from './eventFixtures';
 import { buildIncidents, incidentRoutes } from './incidentFixtures';
+import { FAILURE_REASONS, failureRateFeature, PROBES } from '../components/charts/featureGroups';
+import { settingsRoutes } from './settingsFixtures';
+import { workloadRoutes } from './workloadFixtures';
 import { problem, type Routes } from './routes';
 
 /**
@@ -744,7 +747,7 @@ export const readyzFailingFixture: Readiness = {
     metrics_store: { ok: false, checked: true, configured: true, missing: [], checked_at: '2026-12-15T12:00:00Z', pinged_at: null },
     loops: { ok: false, stopped: ['incident-controller'], failing: ['detections'] },
     detectors: {
-      ...(readyzFixture.checks.detectors as Record<string, unknown>),
+      ...readyzFixture.checks.detectors,
       last_result: 'skipped_metrics_store',
       consecutive_failures: 6,
       feature_errors: { 'node_cpu/node': 'timeout' },
@@ -838,6 +841,11 @@ function nodeDetail(node: Node): NodeDetail {
 
 // ------------------------------------------------------------------ metric series
 
+/** `probe_failure_rate:<probe>` and `probe_failure_rate:<probe>:<reason>`: 24 catalogue entries (api.md, "Series catalogue"). */
+export const FAILURE_RATE_UNITS: Readonly<Record<string, string>> = Object.fromEntries(
+  PROBES.flatMap((p) => [failureRateFeature(p.id), ...FAILURE_REASONS.map((r) => failureRateFeature(p.id, r))]).map((feature) => [feature, 'ratio']),
+);
+
 const FEATURE_UNITS: Readonly<Record<string, string>> = {
   'probe_success:cross_node_host': 'ratio',
   'probe_success:cross_node_pod': 'ratio',
@@ -848,6 +856,7 @@ const FEATURE_UNITS: Readonly<Record<string, string>> = {
   node_memory: 'bytes',
   pod_restarts: 'restarts',
   upgrade_window: 'bool',
+  ...FAILURE_RATE_UNITS,
 };
 
 /** The catalogue as core answers it; `missing` lists features with no recent samples. */
@@ -886,6 +895,7 @@ function seriesValues(feature: string): number[] {
     case 'probe_latency_p95':
       return [0.004, 0.006, 0.12];
     default:
+      if (feature.startsWith('probe_failure_rate:')) return [0, 0, 0, 0.1, 0.5, 0.8, 0.8, 0.6, 0.2, 0, 0];
       return [1];
   }
 }
@@ -895,6 +905,8 @@ export function defaultRoutes(): Routes {
   return {
     ...incidentRoutes(() => INCIDENTS),
     ...eventRoutes(() => INCIDENTS.events),
+    ...settingsRoutes(),
+    ...workloadRoutes(),
     'GET /api/v1/overview': { body: overviewFixture },
     'GET /readyz': { body: readyzFixture },
     'GET /api/v1/nodes': { body: { items: NODES, next_cursor: null } },

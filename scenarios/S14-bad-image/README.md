@@ -57,7 +57,16 @@ No containerd config is changed and no node is restarted. Sources retrieved 2026
 
 ## Runs
 
-See the table at the end (filled in from the run directories).
+All on `kubepulse-default` with `--reuse-cluster` (not reportable), `git_dirty: true`, 2026-12-19: `dev-*` at git_sha 353349e, `token-*` at f489f27. `token-*` runs had `KUBEPULSE_DASHBOARD_TOKEN` exported from a file the user wrote; each run directory was grepped for the token's first 8 characters afterwards and is clean.
+
+| Run directory | Mode | Token | `pass` (impact) | `ground_truth` | T_detect − T_inject | Notes |
+|---|---|---|---|---|---|---|
+| `results/scenarios/S14-bad-image/dev-control-1` | control | no | true | pass | none | no incident of any type in 52 samples; healthy rollout completed |
+| `results/scenarios/S14-bad-image/dev-fault-a-1` | fault A | no | true (128 s) | partial | 134 s (metrics) | `image_pull` count rose at 17:22:13; API items skipped. A runtime detection also opened an `unknown` incident (17:22:58) and a `network` incident (17:23:58) whose entity the metrics don't show; the metrics-store ping failed once at 17:22:17 (host load). Not attributed to S14 |
+| `results/scenarios/S14-bad-image/token-control-1` | control | yes | true | pass | none | API: 0 incidents opened after the control; `GET /rollouts?phase=Watching` empty |
+| `results/scenarios/S14-bad-image/token-fault-a-1` | fault A | yes | true (124 s) | **pass** | 123.5 s (API `opened_at`) | `i_2f59300a68dcb504`: `image_pull` on `apps/Deployment/s14/s14-web`, rule `image_pull.not_found` (confidence 0.9), cause change `c_51011904908ea36c` (`kubectl-set`, actor `user`, "image web: ...:v1 → ...:v2"), rollback possible and restores v1, 2 Event triggers (Failed, BackOff). Analysis `a_90592f12ba4f0191` (stand-in): completed, outcome ok, cites C1, rollback `patch_source: computed`, `valid: true`. recover.sh applied the computed rollback; verify.sh healthy 3 s later |
+
+Variant B (`crash_loop`) has not been run.
 
 ## Known gaps and deviations from reality
 

@@ -34,6 +34,7 @@ from kubepulse.incidents.links import (
     link,
     linked_findings,
     trigger_change,
+    trigger_cutoff,
     view,
     views,
 )
@@ -64,6 +65,7 @@ from kubepulse.incidents.model import (
 )
 from kubepulse.incidents.rules import (
     AGENT_PROBLEM_SIGNALS,
+    PRESSURE_CONDITIONS,
     RULES_BY_ID,
     CauseRule,
     DetectionFacts,
@@ -297,8 +299,37 @@ class _Entity:
     tracks: dict[tuple[str, str, str], _Track] = field(default_factory=dict)
     seen: dict[str, SignalFacts] = field(default_factory=dict)  # own signals since the first one
     refs: dict[tuple[str, str], datetime] = field(default_factory=dict)  # trigger (kind, ref) -> start
+    starts: dict[str, datetime] = field(default_factory=dict)  # own signal name -> its earliest start
     agent_silent_seen: bool = False
     incident: _Live | None = None
+
+    def note_start(self, signal: str, start: datetime) -> None:
+        known = self.starts.get(signal)
+        if known is None or start < known:
+            self.starts[signal] = start
+
+
+def _reason_signal(ref: str) -> str | None:
+    """The signal a `reason` trigger ref names (data-formats §9 `triggers`), or None:
+    `<pod>#<container>:<Reason>`, `<pod>#PodScheduled=Unschedulable`, `<pod>#Ready=False` or
+    `<node>#<Condition>=<Status>`."""
+    subject, _, detail = ref.rpartition("#")
+    if not subject or not detail:
+        return None
+    kind = key_kind(subject)
+    if detail == "PodScheduled=Unschedulable":
+        return "Unschedulable"
+    if kind == ("", "Pod") and detail == "Ready=False":
+        return "PodNotReady"
+    if kind == ("", "Node"):
+        condition, _, status = detail.partition("=")
+        if condition == "Ready" and status in _NOT_READY:
+            return f"NodeReady{status}"
+        return condition if condition in PRESSURE_CONDITIONS and status == "True" else None
+    container, _, reason = detail.rpartition(":")
+    if not container or not reason:
+        return None
+    return "ContainerNotReady" if reason == "NotReady" else reason
 
 
 @dataclass
@@ -345,6 +376,13 @@ class IncidentEngine:
             if incident.state == "open":
                 entity = self._entities.setdefault(ref, _Entity(incident.entity_kind, incident.entity_key))
                 entity.incident = live
+                # The signal starts behind the likely trigger's time rule (§9): a container's waiting
+                # reason has no start of its own, so without these the restore time would be its start.
+                for trigger in incident.triggers:
+                    signal = _reason_signal(trigger.ref) if trigger.kind == "reason" else None
+                    started = parse_time(trigger.ts)
+                    if signal is not None and started is not None:
+                        entity.note_start(signal, started)
             else:
                 prior = self._resolved.get(ref)
                 if prior is None or (prior.resolved_at or prior.opened_at) < (
@@ -462,7 +500,7 @@ class IncidentEngine:
                 if target is None:
                     continue
                 event_obs = event_observation(
-                    event, signal, now, previous=self._previous, hold=config.open_after, pod=regarding_pod
+                    event, signal, now, hold=config.open_after, pod=regarding_pod
                 )
                 if event_obs is not None:
                     intake.add(target[0], dataclasses.replace(event_obs, rolled_up=target[1]))
@@ -470,9 +508,7 @@ class IncidentEngine:
                 name = node_name(event.regarding)
                 if name not in intake.nodes:
                     continue
-                event_obs = event_observation(
-                    event, signal, now, previous=self._previous, hold=config.open_after
-                )
+                event_obs = event_observation(event, signal, now, hold=config.open_after)
                 if event_obs is not None:
                     intake.add(("node", event.regarding), dataclasses.replace(event_obs, node=name))
 
@@ -547,6 +583,8 @@ class IncidentEngine:
                 self._remember(entity, observation)
         for observation in sorted(observations, key=lambda o: (o.ident, o.signal, o.ref)):
             start = observation.since if observation.since is not None and observation.since <= now else now
+            if not observation.rolled_up:
+                entity.note_start(observation.signal, start)
             track = entity.tracks.get(observation.ident)
             new_track = track is None or now - track.last_seen > gap
             if observation is current[observation.ident]:
@@ -730,7 +768,9 @@ class IncidentEngine:
             rule,
             list(live.linked.values()),
             entity_key=live.entity_key,
-            before=max(live.open_times),
+            before=trigger_cutoff(
+                max(live.open_times), [entity.starts[s] for s in rule.signals if s in entity.starts]
+            ),
             configmaps=live.configmaps,
         )
         if trigger is not None:

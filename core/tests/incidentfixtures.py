@@ -162,15 +162,18 @@ def pod(
     ready_since: str | None = None,
     deleting: bool = False,
     configmap_name: str | None = None,
+    uid: str | None = None,
+    created: str | None = None,
 ) -> dict[str, Any]:
     """A Pod as the API server returns it. `waiting` = (reason, message); `last` = (reason, exit
-    code, finishedAt) of the last termination; `unschedulable` = (message, lastTransitionTime)."""
+    code, finishedAt) of the last termination; `unschedulable` = (message, lastTransitionTime);
+    `uid` and `created` (creationTimestamp) tell a pod re-created under its name from the old one."""
     owner_name = f"{owner}-{template_hash}" if owner_kind == "ReplicaSet" else owner
     api_version = "batch/v1" if owner_kind == "Job" else "apps/v1"
     metadata: dict[str, Any] = {
         "name": name,
         "namespace": namespace,
-        "uid": f"uid-pod-{name}",
+        "uid": uid or f"uid-pod-{name}",
         "labels": {"app": owner, "pod-template-hash": template_hash},
         "ownerReferences": [
             {
@@ -184,6 +187,8 @@ def pod(
     }
     if deleting:
         metadata["deletionTimestamp"] = ts(0)
+    if created:
+        metadata["creationTimestamp"] = created
     spec: dict[str, Any] = {"containers": [{"name": "web", "image": image}]}
     if node:
         spec["nodeName"] = node
@@ -325,11 +330,14 @@ def event(
     uid: str | None = None,
     type_: str = "Warning",
     controller: str = "kubelet",
+    object_uid: str | None = None,
 ) -> dict[str, Any]:
-    """An events.k8s.io/v1 Event as the API server returns it."""
+    """An events.k8s.io/v1 Event as the API server returns it. `object_uid` is `regarding.uid`."""
     regarding: dict[str, Any] = {"apiVersion": "v1", "kind": kind, "name": name}
     if kind != "Node":
         regarding["namespace"] = namespace
+    if object_uid is not None:
+        regarding["uid"] = object_uid
     return {
         "apiVersion": "events.k8s.io/v1",
         "kind": "Event",
@@ -388,6 +396,45 @@ def record(
     )
     assert built is not None
     return built
+
+
+KUBECTL = "kubectl.exe"  # kubectl without --field-manager writes as its binary's name (S15 on Windows)
+CORDON_TAINT = {"key": "node.kubernetes.io/unschedulable", "effect": "NoSchedule"}
+
+
+def cordon_state(
+    name: str, *, rv: str, unschedulable: bool, taint: bool, managed: list[dict[str, Any]]
+) -> dict[str, Any]:
+    raw = node(name, rv=rv, taints=[dict(CORDON_TAINT)] if taint else None, managed=managed)
+    if unschedulable:
+        raw["spec"]["unschedulable"] = True
+    return raw
+
+
+def drain_records(
+    name: str = "worker-2", *, cordon_s: float, uncordon_s: float
+) -> tuple[ChangeRecord, ChangeRecord, ChangeRecord, ChangeRecord]:
+    """The S15 control's Node records: `kubectl cordon` at `cordon_s`, the node lifecycle controller's
+    `node.kubernetes.io/unschedulable` taint 1 s later, `kubectl uncordon` at `uncordon_s` (kubectl's
+    entry owned only `spec.unschedulable`, so it vanishes and core stamps the record when it sees it),
+    and the controller removing its taint 1 s later (its entry stays, with its old time)."""
+    kubelet = mf("kubelet", ts(-86400), api_version="v1")
+    kcm_old = mf("kube-controller-manager", ts(-86400), api_version="v1")
+    kcm = mf("kube-controller-manager", ts(cordon_s + 1), api_version="v1")
+    kubectl = mf(KUBECTL, ts(cordon_s), api_version="v1")
+    base = cordon_state(name, rv="60", unschedulable=False, taint=False, managed=[kubelet, kcm_old])
+    cordoned = cordon_state(
+        name, rv="61", unschedulable=True, taint=False, managed=[kubelet, kcm_old, kubectl]
+    )
+    tainted = cordon_state(name, rv="62", unschedulable=True, taint=True, managed=[kubelet, kcm, kubectl])
+    uncordoned = cordon_state(name, rv="63", unschedulable=False, taint=True, managed=[kubelet, kcm])
+    untainted = cordon_state(name, rv="64", unschedulable=False, taint=False, managed=[kubelet, kcm])
+    return (
+        record("update", base, cordoned, observed=ts(cordon_s)),
+        record("update", cordoned, tainted, observed=ts(cordon_s + 1)),
+        record("update", tainted, uncordoned, observed=ts(uncordon_s)),
+        record("update", uncordoned, untainted, observed=ts(uncordon_s + 1)),
+    )
 
 
 def image_change(new_tag: str = "v2", *, at_s: float = 0) -> tuple[ChangeRecord, dict[str, Any]]:

@@ -104,6 +104,29 @@ def default_providers(settings: Settings, api_key: ApiKeyFile | None) -> dict[st
     }
 
 
+def refresh_providers(providers: dict[str, LLMProvider], settings: Settings, api_key: ApiKeyFile) -> None:
+    """Rebuild the default provider in place when a runtime override changed its model or timeout
+    (config.md "Runtime overrides"). The endpoint and key are chart-only, so they never change here.
+    A job already running keeps the provider object it started with."""
+    config = settings.remediation.provider
+    old = providers.get(config.type)
+    if (
+        isinstance(old, OpenAICompatibleProvider)
+        and old.model == config.model
+        and old.timeout_seconds == float(config.timeout_seconds)
+    ):
+        return
+    fresh = default_providers(settings, api_key)[config.type]
+    same_model = isinstance(old, OpenAICompatibleProvider) and old.model == config.model
+    if (
+        same_model
+        and isinstance(old, OpenAICompatibleProvider)
+        and isinstance(fresh, OpenAICompatibleProvider)
+    ):
+        fresh.structured_output = old.structured_output  # what the server was found to support
+    providers[config.type] = fresh
+
+
 class RemediationJobs:
     def __init__(
         self,
@@ -126,12 +149,22 @@ class RemediationJobs:
         self._publish = publish
         self._ready = ready
         self.identity = identity
+        self._api_key = api_key or ApiKeyFile(None)
+        self._own_providers = providers is None  # injected providers (tests) are never rebuilt
         self.providers: dict[str, LLMProvider] = (
-            providers if providers is not None else default_providers(settings, api_key)
+            providers if providers is not None else default_providers(settings, self._api_key)
         )
         self.default_provider = default_provider or settings.remediation.provider.type
         self.config = engine_config(settings)
         self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    def reconfigure(self, settings: Settings) -> None:
+        """Take settings with new runtime overrides (`live` keys): mode, limits, request params,
+        grounding, masks, and the provider's model and timeout. Jobs started later use them."""
+        self.settings = settings
+        self.config = engine_config(settings)
+        if self._own_providers:
+            refresh_providers(self.providers, settings, self._api_key)
 
     # ------------------------------------------------------------ helpers
 

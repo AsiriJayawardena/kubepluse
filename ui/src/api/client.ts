@@ -10,7 +10,7 @@ import { authHeaders, handleUnauthorized, signIn, signOut } from './auth';
 import type { paths } from './schema';
 import type { Problem, Readiness } from './types';
 
-type HttpMethod = 'get' | 'post';
+type HttpMethod = 'get' | 'post' | 'put';
 
 /** Paths that define `method`. */
 export type PathsWith<M extends HttpMethod> = {
@@ -149,7 +149,7 @@ function buildUrl(path: string, params?: Record<string, unknown>, query?: Record
   return qs ? `${resolved}?${qs}` : resolved;
 }
 
-async function request<T>(method: 'GET' | 'POST', url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: 'GET' | 'POST' | 'PUT', url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', ...authHeaders() };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
@@ -205,6 +205,16 @@ export function apiPost<P extends PathsWith<'post'>>(
 ): Promise<SuccessBody<Operation<P, 'post'>>> {
   const opts = (options ?? {}) as { params?: Record<string, unknown>; query?: Record<string, unknown>; signal?: AbortSignal };
   return request('POST', buildUrl(path, opts.params, opts.query), body, opts.signal);
+}
+
+/** PUT a typed `/api/v1` path with its JSON body (settings). */
+export function apiPut<P extends PathsWith<'put'>>(
+  path: P,
+  body: RequestBody<Operation<P, 'put'>>,
+  ...[options]: OptionsArg<Operation<P, 'put'>>
+): Promise<SuccessBody<Operation<P, 'put'>>> {
+  const opts = (options ?? {}) as { params?: Record<string, unknown>; query?: Record<string, unknown>; signal?: AbortSignal };
+  return request('PUT', buildUrl(path, opts.params, opts.query), body, opts.signal);
 }
 
 /**

@@ -4,6 +4,15 @@
  */
 export const queryKeys = {
   overview: ['overview'] as const,
+  /** GET /settings (editable runtime overrides); SSE `settings.changed` invalidates it. */
+  settings: ['settings'] as const,
+  /** GET /about. */
+  about: ['about'] as const,
+  workloads: {
+    all: ['workloads'] as const,
+    list: (filters: object) => ['workloads', 'list', filters] as const,
+    detail: (namespace: string, kind: string, name: string) => ['workloads', 'detail', namespace, kind, name] as const,
+  },
   nodes: {
     all: ['nodes'] as const,
     list: () => ['nodes', 'list'] as const,

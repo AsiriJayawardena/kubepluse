@@ -31,7 +31,7 @@ import type {
   Timeline,
   TimelineItem,
 } from '../api/types';
-import { defaultRoutes, filterChanges, readyzFixture, ROLLOUT_SCORING, seriesFeaturesFixture } from '../test/fixtures';
+import { defaultRoutes, FAILURE_RATE_UNITS, filterChanges, readyzFixture, ROLLOUT_SCORING, seriesFeaturesFixture } from '../test/fixtures';
 import { eventRoutes } from '../test/eventFixtures';
 import { buildIncidents, incidentRoutes, type IncidentSet } from '../test/incidentFixtures';
 import { problem, type Routes } from '../test/routes';
@@ -889,7 +889,23 @@ const UNITS: Readonly<Record<string, string>> = {
   node_memory: 'bytes',
   pod_restarts: 'restarts',
   upgrade_window: 'bool',
+  ...FAILURE_RATE_UNITS,
 };
+
+/**
+ * Failure rates that match the success series: the worker's pod-to-pod probes time out since just
+ * after its upgrade, so that probe's rate (and its `timeout` reason) rise there; the rest stay near 0.
+ */
+function failureRate(feature: string, nodeIndex: number, t: number, now: number, wave: number): number {
+  const [, probe = '', reason] = feature.split(':');
+  const noise = Math.abs(wave) * 0.004;
+  if (probe === 'cross_node_pod' && nodeIndex === 1 && now - t < 24 * MIN) {
+    if (reason === undefined) return 0.45 + noise;
+    return reason === 'timeout' ? 0.38 : reason === 'refused' ? 0.07 + noise : 0;
+  }
+  if (reason === undefined) return probe === 'dns' ? 0.01 + noise : noise / 2;
+  return reason === 'timeout' ? noise / 2 : 0;
+}
 
 /** A deterministic, gently varying value per node and feature (no Math.random: stable screenshots). */
 function sample(feature: string, nodeIndex: number, t: number, now: number): number {
@@ -915,6 +931,7 @@ function sample(feature: string, nodeIndex: number, t: number, now: number): num
     case 'pod_restarts':
       return 0;
     default:
+      if (feature.startsWith('probe_failure_rate:')) return failureRate(feature, nodeIndex, t, now, wave);
       return 0;
   }
 }

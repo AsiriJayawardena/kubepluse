@@ -26,7 +26,7 @@ import functools
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Final, Literal, cast
+from typing import Annotated, Any, Final, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -66,7 +66,9 @@ WRITABLE_KEYS: Final[tuple[WritableKey, ...]] = (
     WritableKey(
         "remediation.provider.seed", "live", "A sampling seed sent with every request, or null for none."
     ),
-    WritableKey("remediation.provider.timeoutSeconds", "live", "Timeout of one provider request, in seconds."),
+    WritableKey(
+        "remediation.provider.timeoutSeconds", "live", "Timeout of one provider request, in seconds."
+    ),
     WritableKey(
         "remediation.grounding.maxContextTokens",
         "live",
@@ -175,7 +177,7 @@ class OverrideError(Exception):
 
 def config_tree(settings: Settings) -> dict[str, Any]:
     """The settings as config.yaml writes them (camelCase keys, JSON values)."""
-    return cast(dict[str, Any], settings.model_dump(by_alias=True, mode="json"))
+    return settings.model_dump(by_alias=True, mode="json")
 
 
 def get_path(tree: Mapping[str, Any], key: str) -> Any:
@@ -251,7 +253,9 @@ def _check_runtime(merged: Settings) -> None:
     except DetectorConfigError as exc:
         raise OverrideError([("intelligence.runtime.detectors", str(exc)[:MAX_REASON])]) from None
     except (ValueError, TypeError) as exc:
-        raise OverrideError([("intelligence.runtime", f"rejected by the runtime engine ({exc.__class__.__name__})")]) from None
+        raise OverrideError(
+            [("intelligence.runtime", f"rejected by the runtime engine ({exc.__class__.__name__})")]
+        ) from None
 
 
 def validate(config: Settings, overrides: Mapping[str, Any], *, runtime: bool) -> Settings:
@@ -412,7 +416,7 @@ def value_schema(key: str) -> dict[str, Any]:
             if info.metadata:
                 annotation = Annotated[(annotation, *info.metadata)]
             schema = TypeAdapter(annotation).json_schema(by_alias=True)
-            return cast(dict[str, Any], schema)
+            return schema
         child = info.annotation
         if not (isinstance(child, type) and issubclass(child, BaseModel)):
             raise KeyError(key)
@@ -426,12 +430,12 @@ class OverrideState:
     may take milliseconds of CPU, so core calls them on a worker thread."""
 
     def __init__(self, config: Settings, stored: Mapping[str, Mapping[str, Any]] | None = None) -> None:
-        stored = {k: dict(v) for k, v in (stored or {}).items()}
+        copied: dict[str, dict[str, Any]] = {k: dict(v) for k, v in (stored or {}).items()}
         self.config = config
         self._lock = threading.Lock()
-        self.started_values: dict[str, Any] = {k: d.get("value") for k, d in stored.items()}
+        self.started_values: dict[str, Any] = {k: d.get("value") for k, d in copied.items()}
         self.started = resolve(config, self.started_values)
-        self.stored: dict[str, dict[str, Any]] = stored
+        self.stored: dict[str, dict[str, Any]] = copied
         self.current = self.started
 
     @property

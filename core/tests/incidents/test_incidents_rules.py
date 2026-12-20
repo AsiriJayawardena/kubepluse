@@ -25,9 +25,19 @@ from incidentfixtures import (
     ts,
 )
 from kubepulse.incidents import RULES, classify, event_from_object, pod_from_object, resolve_workload
+from kubepulse.incidents.links import (
+    TRIGGER_SKEW,
+    ChangeView,
+    matches_kind,
+    narrows_scheduling,
+    trigger_cutoff,
+    view,
+)
 from kubepulse.incidents.rules import EVENT_RULES, FAMILIES, RULES_BY_ID, event_signal
 from kubepulse.incidents.signals import (
+    EventRecord,
     Observation,
+    PodState,
     detection_from_dict,
     detection_observation,
     event_observation,
@@ -56,7 +66,7 @@ def from_event(reason: str, note: str) -> list[Observation]:
     (record,) = events(event(reason, note, name="web-6c8d9f7b5-aaaaa", first=ts(200), last=ts(290)))
     signal = event_signal(record.reason, record.message)
     assert signal is not None
-    observation = event_observation(record, signal, NOW, previous=at(285), hold=OPEN_AFTER)
+    observation = event_observation(record, signal, NOW, hold=OPEN_AFTER)
     assert observation is not None
     return [observation]
 
@@ -453,3 +463,157 @@ def test_oom_without_a_restart_since_is_not_a_signal() -> None:
     assert [o.signal for o in old_oom] == []
     recent = from_pod(last=("OOMKilled", 137, ts(250)))  # ready, OOM 50 s ago
     assert [o.signal for o in recent] == ["OOMKilled"]
+
+
+# ---------------------------------------------------------------- Events about pods (§9)
+
+READINESS = "Readiness probe failed: HTTP probe failed with statuscode: 503"
+POD_NAME = "web-6c8d9f7b5-aaaaa"
+
+
+def unhealthy(*, first: float = 200, last: float = 290, object_uid: str | None = None) -> EventRecord:
+    (record,) = events(event("Unhealthy", READINESS, name=POD_NAME, first=ts(first), last=ts(last), object_uid=object_uid))
+    return record
+
+
+def pod_state(**kwargs: object) -> PodState:
+    return pod_from_object(pod(POD_NAME, **kwargs))  # type: ignore[arg-type]
+
+
+def test_the_parsers_read_the_uids_that_tell_a_recreated_pod_apart() -> None:
+    state = pod_state(uid="uid-new", created=ts(100))
+    assert (state.uid, state.created) == ("uid-new", ts(100))
+    assert unhealthy(object_uid="uid-old").regarding_uid == "uid-old"
+    row = event_from_object(
+        {"id": "e_1", "ts": ts(7), "reason": "Unhealthy", "regarding": "/Pod/s14/p", "regarding_uid": "u"}
+    )
+    assert row is not None
+    assert row.regarding_uid == "u"
+    assert unhealthy().regarding_uid is None
+
+
+@pytest.mark.parametrize(
+    ("record", "state", "active"),
+    [
+        # The same pod (uids match), or no uid on either side and an occurrence since its creation.
+        (unhealthy(object_uid="uid-1"), {"uid": "uid-1", "ready": False}, True),
+        (unhealthy(), {"created": ts(250), "ready": False}, True),
+        # A StatefulSet pod re-created under its name: its predecessor's Events are not about it.
+        (unhealthy(object_uid="uid-old"), {"uid": "uid-new", "ready": False}, False),
+        (unhealthy(last=240), {"created": ts(250), "ready": False}, False),
+        # Ready again since the latest failure: the condition the Event describes is over.
+        (unhealthy(), {"ready": True, "ready_since": ts(295)}, False),
+        (unhealthy(), {"ready": True, "ready_since": ts(290)}, False),
+        # Ready all along: a failure below the probe's failureThreshold keeps its full hold.
+        (unhealthy(), {"ready": True, "ready_since": ts(-600)}, True),
+        # A pod that is not scheduled runs no probes: the Event is about an earlier pod of its name.
+        (unhealthy(), {"node": None, "phase": "Pending", "ready": False}, False),
+    ],
+    ids=[
+        "same-uid",
+        "no-uid-since-creation",
+        "recreated-uid",
+        "no-uid-before-creation",
+        "ready-again",
+        "ready-again-same-second",
+        "ready-throughout",
+        "unscheduled",
+    ],
+)
+def test_an_unhealthy_event_counts_for_its_own_pod_until_it_is_ready_again(
+    record: EventRecord, state: dict[str, object], active: bool
+) -> None:
+    observation = event_observation(record, "Unhealthy", NOW, hold=OPEN_AFTER, pod=pod_state(**state))
+    assert (observation is not None) == active
+
+
+def test_failed_scheduling_ends_when_the_pod_is_scheduled() -> None:
+    (record,) = events(
+        event("FailedScheduling", TAINT_MESSAGE, name=POD_NAME, first=ts(200), last=ts(290), controller="default-scheduler")
+    )
+    pending = pod_state(node=None, phase="Pending", ready=False, unschedulable=(TAINT_MESSAGE, ts(200)))
+    scheduled = pod_state(ready=False)
+    assert event_observation(record, "Unschedulable", NOW, hold=OPEN_AFTER, pod=pending) is not None
+    assert event_observation(record, "Unschedulable", NOW, hold=OPEN_AFTER, pod=scheduled) is None
+    # Other Events keep the full hold whatever the pod shows.
+    (backoff,) = events(event("BackOff", BACKOFF_PULL, name=POD_NAME, first=ts(200), last=ts(290)))
+    assert event_observation(backoff, "ImagePullBackOff", NOW, hold=OPEN_AFTER, pod=pod_state()) is not None
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "created", "since"),
+    [
+        (250, 290, None, 250),  # the episode began within the window: every occurrence is in it
+        (-3 * 86400, 290, None, 290),  # a row grown for days: only its latest occurrence is known here
+        (150, 290, None, 290),  # began just before the window
+        (250, 290, 270, 270),  # never before the pod existed
+    ],
+)
+def test_an_event_signal_starts_at_an_occurrence_inside_the_window(
+    first: float, last: float, created: float | None, since: float
+) -> None:
+    record = unhealthy(first=first, last=last)
+    state = pod_state(ready=False, created=ts(created) if created is not None else None)
+    observation = event_observation(record, "Unhealthy", NOW, hold=OPEN_AFTER, pod=state)
+    assert observation is not None
+    assert observation.since == at(since)
+
+
+def test_the_event_hold_is_strict() -> None:
+    """One occurrence never holds a signal for a whole openAfterSeconds, so it can never open alone."""
+    record = unhealthy(first=180, last=180)
+    assert event_observation(record, "Unhealthy", at(299), hold=OPEN_AFTER) is not None
+    assert event_observation(record, "Unhealthy", at(300), hold=OPEN_AFTER) is None
+
+
+# ---------------------------------------------------------------- likely trigger direction (§9)
+
+
+def node_change(summary: tuple[str, ...], *, op: str = "update", fields: tuple[str, ...] = ("spec.taints",)) -> ChangeView:
+    found = view(
+        {
+            "id": "c_1",
+            "ts": ts(0),
+            "object": "/Node//worker-2",
+            "op": op,
+            "category": "node",
+            "fields": list(fields) if op == "update" else [],
+            "summary": list(summary),
+            "manager": "kubectl",
+        }
+    )
+    assert found is not None
+    return found
+
+
+@pytest.mark.parametrize(
+    ("summary", "op", "fields", "narrows"),
+    [
+        (("cordoned",), "update", ("spec.unschedulable",), True),
+        (("uncordoned",), "update", ("spec.unschedulable",), False),
+        (("taint +dedicated=gpu:NoSchedule",), "update", ("spec.taints",), True),
+        (("taint -dedicated=gpu:NoSchedule",), "update", ("spec.taints",), False),
+        (("taint +dedicated=gpu:NoExecute", "taint -dedicated=gpu:PreferNoSchedule"), "update", ("spec.taints",), True),
+        (("taint +node.kubernetes.io/unschedulable:NoSchedule",), "update", ("spec.taints",), False),
+        (("taint -node.kubernetes.io/unschedulable:NoSchedule",), "update", ("spec.taints",), False),
+        (("label disk removed",), "update", ("metadata.labels[disk]",), True),
+        (("label zone: a → b",), "update", ("metadata.labels[zone]",), True),
+        (("label zone=b added",), "update", ("metadata.labels[zone]",), False),
+        (("deleted",), "delete", (), True),
+        (("created",), "create", (), False),
+        (("kubelet v1.30.4 → v1.31.0",), "update", ("status.nodeInfo.kubeletVersion",), False),
+    ],
+)
+def test_a_node_record_is_an_unschedulable_trigger_only_when_it_narrows_where_pods_fit(
+    summary: tuple[str, ...], op: str, fields: tuple[str, ...], narrows: bool
+) -> None:
+    change = node_change(summary, op=op, fields=fields)
+    assert narrows_scheduling(change) is narrows
+    assert matches_kind("scheduling", change, entity_key="apps/Deployment/shop/api") is narrows
+
+
+def test_the_trigger_cutoff_is_the_first_signal_start_plus_the_skew_and_never_after_opening() -> None:
+    assert trigger_cutoff(at(300), []) == at(300)
+    assert trigger_cutoff(at(300), [at(40), at(20)]) == at(20) + TRIGGER_SKEW
+    assert trigger_cutoff(at(300), [at(295)]) == at(300)
+    assert TRIGGER_SKEW.total_seconds() == 10

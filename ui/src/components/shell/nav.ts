@@ -57,7 +57,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: 'Investigate',
     items: [
       { label: 'Incidents', to: '/incidents', icon: EventIncident, built: true, badge: 'open-incidents' },
-      { label: 'Workloads', to: '/workloads', icon: Application, built: false },
+      { label: 'Workloads', to: '/workloads', icon: Application, built: true },
     ],
   },
   {

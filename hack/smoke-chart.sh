@@ -165,8 +165,10 @@ print(r[0]["value"][1] if r else 0)' 2>/dev/null | tr -d '\r'
     wait_until 300 10 every_node_has kubepulse_probe_success_ratio
   check "PromQL: kube-state-metrics series (kube_node_info for every node)" wait_until 120 10 every_node_has kube_node_info
   # Core's catalogue. Names grouped by node need the node label on every node; the restarts
-  # counter carries no node label (kube-state-metrics puts node on kube_pod_info only).
+  # counter carries no node label (kube-state-metrics puts node on kube_pod_info only). The probe
+  # counters feed probe_failure_rate:* (every reason is exposed at 0 per enabled probe).
   for m in kubepulse_probe_success_ratio kubepulse_probe_latency_seconds_bucket kubepulse_upgrade_window \
+    kubepulse_probe_attempts_total kubepulse_probe_failures_total \
     k8s_node_cpu_usage k8s_node_memory_working_set kube_pod_info; do
     check "catalogue: $m exists with a node label for every node" wait_until 120 10 every_node_has "$m"
   done

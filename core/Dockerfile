@@ -58,7 +58,10 @@ COPY --from=build /opt/kubepulse/venv /opt/kubepulse/venv
 COPY kb /opt/kubepulse/kb
 # The dashboard bundle, served at / (kubepulse serve --ui-dir, default /opt/kubepulse/ui).
 COPY --from=ui /src/ui/dist /opt/kubepulse/ui
-ENV PATH=/opt/kubepulse/venv/bin:$PATH \
+# The git commit `make images` builds from (GET /api/v1/about `commit`); late, so it busts no cache.
+ARG COMMIT=""
+ENV KUBEPULSE_COMMIT=${COMMIT} \
+    PATH=/opt/kubepulse/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TMPDIR=/tmp

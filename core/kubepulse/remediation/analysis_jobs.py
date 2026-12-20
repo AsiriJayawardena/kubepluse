@@ -53,6 +53,7 @@ from kubepulse.remediation.jobs import (
     STOP_TIMEOUT,
     JobRefused,
     default_providers,
+    refresh_providers,
 )
 from kubepulse.remediation.metrics import (
     ANALYSIS_COST,
@@ -124,12 +125,23 @@ class AnalysisJobs:
         self._publish = publish
         self._ready = ready
         self.identity = identity
+        self._api_key = api_key or ApiKeyFile(None)
+        # Shared with the remediation jobs in core (which rebuild them); own ones are rebuilt here.
+        self._own_providers = providers is None
         self.providers: dict[str, LLMProvider] = (
-            providers if providers is not None else default_providers(settings, api_key)
+            providers if providers is not None else default_providers(settings, self._api_key)
         )
         self.default_provider = default_provider or settings.remediation.provider.type
         self.config = analysis_config(settings)
         self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    def reconfigure(self, settings: Settings) -> None:
+        """Take settings with new runtime overrides (`live` keys: explain, mode, limits, request
+        params, grounding budget, masks). Analyses started later use them."""
+        self.settings = settings
+        self.config = analysis_config(settings)
+        if self._own_providers:
+            refresh_providers(self.providers, settings, self._api_key)
 
     # ------------------------------------------------------------ helpers
 

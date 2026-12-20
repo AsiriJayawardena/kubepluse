@@ -8,6 +8,9 @@ Every replica:
   store, interrupted jobs failed on stop, jobs a crashed process left behind swept at start-up),
   and the incident analysis jobs it accepts (`remediation.analysis_jobs`, the same rules);
 - pings the metrics store in the background; `/readyz` only reads the last result;
+- re-reads the runtime settings overrides every 10 s (`service/overrides.py`, config.md "Runtime
+  overrides") and applies the `live` keys to the remediation and analysis jobs; `restart` keys were
+  applied when serve.py built this object;
 - watches its own event loop (`service.loopwatch`: lag metric, stall watchdog, GC pauses);
 - serves the API (`kubepulse.api.app`).
 
@@ -86,6 +89,7 @@ from kubepulse.service.leader import PERSISTENT_ERRORS, LeaderElector, LeaseClie
 from kubepulse.service.loopwatch import LoopWatch, install_gc_timing
 from kubepulse.service.metrics import AGENTS
 from kubepulse.service.metrics_auth import BasicAuthFiles
+from kubepulse.service.overrides import OverrideState, check_change
 from kubepulse.service.promql import PromqlClient
 from kubepulse.service.rollouts import NodeHistory, RolloutTracker
 from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
@@ -105,6 +109,7 @@ PREVIOUS_TERM_TIMEOUT: Final = 10.0
 PERSISTENT_DISCOVERY_FAILURES: Final = 5
 HEARTBEAT_EVAL_INTERVAL: Final = 5.0
 RETENTION_INTERVAL: Final = 86400.0
+SETTINGS_REFRESH_INTERVAL: Final = 10.0  # every replica re-reads the runtime overrides (api.md "Settings")
 AGENT_LEASES: Final = ApiResource(
     "coordination.k8s.io", "v1", "leases", "Lease", True, frozenset({"list", "watch"})
 )
@@ -169,8 +174,16 @@ class CoreService:
         store: Store,
         kb: KnowledgeBase,
         promql: PromqlClient | None = None,
+        *,
+        overrides: OverrideState | None = None,
     ) -> None:
+        """`settings` is the configuration in effect at start-up: the file plus the runtime
+        overrides `overrides` applied (serve.py resolves them before building core, so `restart` keys
+        reach the detectors and the incident engine). Without `overrides`, `settings` is the file."""
         self.settings = settings
+        self.overrides = overrides or OverrideState(settings)
+        self.started_at = utc_now()
+        self._settings_lock = asyncio.Lock()
         self.options = options
         self.kube = kube
         self.store = store
@@ -363,6 +376,7 @@ class CoreService:
         except Exception as exc:  # noqa: BLE001 - the retention job and the next POST sweep again
             log.warning("analysis start-up sweep failed (%s)", exc.__class__.__name__)
         self._spawn(self._discovery_loop(), "discovery")
+        self._spawn(self._settings_loop(), "settings-overrides")
         if self.series.configured:
             self._spawn(self._availability_loop(), "feature-availability")
             self._spawn(self._metrics_ping_loop(), "metrics-store-ping")
@@ -562,6 +576,85 @@ class CoreService:
                 log.warning("metrics-store ping failed (%s)", exc.__class__.__name__)
             if await self._sleep(PING_INTERVAL):
                 return
+
+    # ------------------------------------------------------------ runtime settings overrides
+
+    def _apply_settings(self, settings: Settings) -> None:
+        """Take settings whose `live` keys changed (config.md "Runtime overrides"). Only the parts
+        that read them per request or per job follow; `restart` keys never change here."""
+        self.settings = settings
+        self.remediations.reconfigure(settings)
+        self.analyses.reconfigure(settings)
+
+    async def reload_settings(self) -> bool:
+        """Re-read the stored overrides and apply `live` changes; True when the settings changed."""
+        stored = await asyncio.to_thread(self.store.settings_overrides)
+        fresh = await asyncio.to_thread(self.overrides.refresh, stored)
+        if fresh is None:
+            return False
+        self._apply_settings(fresh)
+        log.info("runtime settings overrides applied")
+        return True
+
+    async def _settings_loop(self) -> None:
+        """Every replica re-reads the overrides, so a PUT on another replica applies here too."""
+        while not self._stop.is_set():
+            try:
+                async with self._settings_lock:
+                    await self.reload_settings()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
+                log.warning("settings overrides could not be read (%s)", exc.__class__.__name__)
+            if await self._sleep(SETTINGS_REFRESH_INTERVAL):
+                return
+
+    def api_key_file_present(self) -> bool:
+        """Whether the provider API key file is mounted now (blocking: a stat)."""
+        path = self.options.llm_api_key_file
+        return path is not None and path.is_file()
+
+    async def settings_view(self, *, writes_enabled: bool) -> dict[str, Any]:
+        """`GET /settings` (api.md "Settings"): fresh from the store when it answers, else the
+        last overrides this replica read."""
+        try:
+            async with self._settings_lock:
+                await self.reload_settings()
+        except Exception as exc:  # noqa: BLE001 - serve what this replica runs with
+            log.warning("settings overrides could not be read (%s)", exc.__class__.__name__)
+        return await asyncio.to_thread(self.overrides.view, writes_enabled=writes_enabled)
+
+    async def update_settings(
+        self,
+        *,
+        set_values: Mapping[str, Any],
+        reset: list[str],
+        actor: str,
+        request_id: str | None,
+        writes_enabled: bool = True,
+    ) -> dict[str, Any]:
+        """`PUT /settings`: validate, store with the audit action, apply `live` keys, announce.
+
+        Raises `overrides.NotWritableError` or `overrides.OverrideError`; nothing is stored then."""
+        async with self._settings_lock:
+            stored = await asyncio.to_thread(self.store.settings_overrides)
+            present = await asyncio.to_thread(self.api_key_file_present)
+            values = {k: d.get("value") for k, d in stored.items()}
+            await asyncio.to_thread(
+                check_change, self.overrides.config, values, set_values, reset, key_file_present=present
+            )
+            after, changed = await asyncio.to_thread(
+                lambda: self.store.save_settings_overrides(
+                    set_values=set_values, reset=reset, actor=actor, request_id=request_id
+                )
+            )
+            fresh = await asyncio.to_thread(self.overrides.refresh, after)
+            if fresh is not None:
+                self._apply_settings(fresh)
+            if changed:
+                pending = await asyncio.to_thread(self.overrides.pending_restart)
+                self.publish("settings.changed", {"keys": changed, "pending_restart": pending})
+        return await asyncio.to_thread(self.overrides.view, writes_enabled=writes_enabled)
 
     async def _snapshot_loop(self) -> None:
         interval = self.settings.core.snapshots.interval_minutes * 60.0
