@@ -116,10 +116,22 @@ def test_the_fingerprint_changes_with_the_query_and_the_unit_and_nothing_else() 
 def test_the_fingerprint_follows_the_window_semantics_of_the_variables_a_query_uses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    probes = {"probe_cross_node_success", "probe_dns_success", "probe_large_payload_success"}
+    # Every queried feature reads a `$span` window since 2026-12-20 ("No bare selectors"), so every
+    # one of them is refitted at once by that change; the heartbeat feature has no query.
+    spanned = {
+        "node_ready",
+        "pod_restart_rate",  # its kube_pod_info join
+        "pending_pods",
+        "probe_cross_node_success",
+        "probe_dns_success",
+        "probe_large_payload_success",
+        "cpu_saturation",
+        "memory_pressure",
+        "upgrade_window",
+    }
     monkeypatch.setattr(features, "span_seconds", lambda window: max(window, 15))
     span_changed = variant("node_ready").fingerprints()
-    assert {n for n, fp in CURRENT.fingerprints().items() if span_changed[n] != fp} == probes
+    assert {n for n, fp in CURRENT.fingerprints().items() if span_changed[n] != fp} == spanned
     monkeypatch.undo()
     monkeypatch.setattr(features, "rate_window_seconds", lambda window: max(3 * window, 120))
     rate_changed = variant("node_ready").fingerprints()

@@ -43,6 +43,7 @@ status:
 - Changing `spec` re-runs the analysis (observedGeneration).
 - A `kubepulse.example.io/rerun: "<timestamp>"` annotation forces a re-run.
 - Short names: `ua`, `upgradeassessments`. Printer columns: Target, Phase, Critical, High, Age.
+- **Catch-up settle.** An assessment is often applied in one `kubectl apply` together with the objects it should assess. The informers deliver those objects over separate watches, so a snapshot taken the moment the assessment arrives can miss some of them (observed on kind: a PDB created with the assessment gave 0 findings). Before it snapshots, the leader waits until a fixed 2 seconds (not configurable) have passed since it first saw the assessment's current run (uid, generation and rerun annotation), measured on the monotonic clock and counted from when the object reached the cache. The wait is bounded, runs on the event loop without blocking it, and happens after `phase: Running` is written, so the status shows the run as started. It also applies to a rerun or a spec change, which costs a rerun the same two seconds. The cache's `synced` check stays as it was (a run waits while informers are still listing).
 
 ## RolloutMonitor
 

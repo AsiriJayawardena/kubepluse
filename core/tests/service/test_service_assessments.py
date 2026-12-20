@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,7 +27,7 @@ from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import FindingFilter, Store
 
 from conftest import S1_ID, S1_POSITIVE, SCHEMA_PATH, TEST_KB
-from kubefake import KUBEPULSE_CRDS, FakeKubeClient, Running
+from kubefake import KUBEPULSE_CRDS, FakeKubeClient, Running, resource_for
 
 UA_PATH = "/apis/kubepulse.example.io/v1alpha1/upgradeassessments"
 
@@ -55,7 +57,7 @@ class Harness:
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.tmp = tmp_path
 
-    def controller(self) -> AssessmentController:
+    def controller(self, settle_seconds: float = 0.0) -> AssessmentController:
         cache = self.running.cache
         return AssessmentController(
             cache=cache,
@@ -65,6 +67,7 @@ class Harness:
             snapshotter=Snapshotter(cache, self.store, self.tmp / "data", keep=3, context=None),
             publish=lambda t, d: self.events.append((t, dict(d))),
             not_synced_delay=0.01,
+            settle_seconds=settle_seconds,
         )
 
     def status(self, name: str) -> dict[str, Any]:
@@ -83,9 +86,11 @@ async def until(predicate: Callable[[], bool], timeout: float = 20.0) -> None:
     raise AssertionError("condition not reached in time")
 
 
-def run_with_controller(h: Harness, scenario: Callable[[AssessmentController], Any]) -> None:
+def run_with_controller(
+    h: Harness, scenario: Callable[[AssessmentController], Any], *, settle_seconds: float = 0.0
+) -> None:
     async def main() -> None:
-        controller = h.controller()
+        controller = h.controller(settle_seconds)
         task = asyncio.create_task(controller.run())
         try:
             await scenario(controller)
@@ -398,3 +403,46 @@ def test_a_failed_run_drops_the_data_of_the_earlier_completed_run(tmp_path: Path
         assert (row["snapshot_id"], row["current_version"], row["summary"]) == (None, None, None)
 
     run_with_controller(h, scenario)
+
+
+def bgp_findings_when_the_peer_arrives_late(tmp_path: Path, settle_seconds: float) -> list[str]:
+    """An assessment and a BGPPeer both exist at the API server; the informer hears of the peer
+    0.3 s after the assessment. Returns the BGPPeer findings' KB ids of the completed run."""
+    objects = s1_objects()
+    peer = next(o for o in objects if o.get("kind") == "BGPPeer")
+    h = Harness(tmp_path, [o for o in objects if o is not peer])
+    h.fake.add_resource(resource_for(peer))  # served (and watched) already, but empty
+    found: list[str] = []
+
+    async def scenario(controller: AssessmentController) -> None:
+        def apply_together() -> None:
+            stored = h.fake.add(peer)
+            h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
+            time.sleep(0.3)
+            h.fake.update(stored, event_type="ADDED")
+
+        thread = threading.Thread(target=apply_together)
+        thread.start()
+        try:
+            await until(lambda: published(h, "to-1-24", "Completed"))
+        finally:
+            thread.join()
+        findings = h.store.list_findings(FindingFilter(assessment_id="to-1-24"), limit=50).items
+        found.extend(f["kb_id"] for f in findings if f["object"]["kind"] == "BGPPeer")
+
+    run_with_controller(h, scenario, settle_seconds=settle_seconds)
+    return found
+
+
+def test_an_assessment_applied_with_its_objects_sees_the_one_the_informer_delivers_late(
+    tmp_path: Path,
+) -> None:
+    """Observed on kind: a PDB and an UpgradeAssessment applied together; the run snapshotted before
+    the PDB's watch event arrived and completed with 0 findings. The catch-up settle (crds.md) holds
+    the snapshot back until the sibling object has reached the cache."""
+    assert bgp_findings_when_the_peer_arrives_late(tmp_path, 1.0) == [S1_ID]
+
+
+def test_without_the_settle_the_same_arrival_is_missed(tmp_path: Path) -> None:
+    """The control: settle 0 reproduces the observed 0 findings, so the test above has teeth."""
+    assert bgp_findings_when_the_peer_arrives_late(tmp_path, 0.0) == []

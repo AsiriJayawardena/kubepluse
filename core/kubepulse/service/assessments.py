@@ -51,6 +51,9 @@ CONTROLLER: Final = "upgradeassessment"
 TOP_FINDINGS: Final = 20
 TARGET_RE: Final = re.compile(r"^1\.[0-9]{1,2}$")
 REQUEUE_NOT_SYNCED: Final = 2.0
+# Catch-up settle (crds.md, UpgradeAssessment): informers deliver objects applied together with the
+# assessment over separate watches, so a run waits this long after first seeing its assessment.
+SETTLE_SECONDS: Final = 2.0
 REQUEUE_ERROR_MAX: Final = 60.0
 
 Publish = Callable[[str, Mapping[str, Any]], None]
@@ -245,7 +248,11 @@ class AssessmentController:
         publish: Publish,
         clock: Callable[[], str] = utc_now,
         not_synced_delay: float = REQUEUE_NOT_SYNCED,
+        settle_seconds: float = SETTLE_SECONDS,
     ) -> None:
+        self.settle_seconds = settle_seconds
+        # name -> (run token, monotonic time the cache first delivered it); loop-thread only.
+        self._seen: dict[str, tuple[tuple[Any, Any, Any], float]] = {}
         self.cache = cache
         self.store = store
         self.kube = kube
@@ -270,7 +277,36 @@ class AssessmentController:
             return
         name = (event.obj.get("metadata") or {}).get("name")
         if isinstance(name, str):
-            self._loop.call_soon_threadsafe(self.enqueue, name)
+            self._loop.call_soon_threadsafe(self._notice, name, event.obj, event.type == "DELETED")
+
+    def _notice(self, name: str, obj: Mapping[str, Any], deleted: bool) -> None:
+        """Loop thread: remember when this run's object first reached the cache, then enqueue."""
+        if deleted:
+            self._seen.pop(name, None)
+        else:
+            token = self._token(obj)
+            if name not in self._seen or self._seen[name][0] != token:
+                self._seen[name] = (token, time.monotonic())
+        self.enqueue(name)
+
+    @staticmethod
+    def _token(obj: Mapping[str, Any]) -> tuple[Any, Any, Any]:
+        metadata = obj.get("metadata") or {}
+        return (
+            metadata.get("uid"),
+            metadata.get("generation"),
+            (metadata.get("annotations") or {}).get(RERUN_ANNOTATION),
+        )
+
+    async def _settle(self, name: str, obj: Mapping[str, Any]) -> None:
+        """Wait out the catch-up settle (bounded, on the loop) so informers deliver sibling objects."""
+        seen = self._seen.get(name)
+        if seen is None or seen[0] != self._token(obj):
+            seen = (self._token(obj), time.monotonic())
+            self._seen[name] = seen
+        remaining = seen[1] + self.settle_seconds - time.monotonic()
+        if remaining > 0:
+            await asyncio.sleep(min(remaining, self.settle_seconds))
 
     def enqueue(self, name: str) -> None:
         if self._queue is None or name in self._pending:
@@ -465,6 +501,7 @@ class AssessmentController:
         )
         self.publish("assessment.updated", {"id": name, "phase": "Running"})
 
+        await self._settle(name, obj)
         snapshot = await asyncio.to_thread(self.snapshotter.take, "assessment")
         kb = self.kb()
         try:

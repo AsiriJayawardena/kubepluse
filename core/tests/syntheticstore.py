@@ -35,8 +35,8 @@ DAY: Final = 86_400
 MARKERS: Final = (
     ("kube_node_status_condition", "node_ready", "node"),
     ("kube_pod_container_status_restarts_total", "pod_restart_rate", "node"),
-    ("sum by (node) (kube_pod_status_phase", "pending_pods", "node"),
-    ("sum(kube_pod_status_phase", "pending_pods", "cluster"),
+    ("sum by (node) (last_over_time(kube_pod_status_phase", "pending_pods", "node"),
+    ("sum(last_over_time(kube_pod_status_phase", "pending_pods", "cluster"),
     ('probe="cross_node_pod"', "probe_cross_node_success", "node"),
     ('probe="dns"', "probe_dns_success", "node"),
     ('probe="large_payload"', "probe_large_payload_success", "node"),

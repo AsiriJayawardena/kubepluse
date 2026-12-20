@@ -88,16 +88,21 @@ def test_promql_text_for_every_query() -> None:
         (
             "node_ready",
             "node",
-        ): 'max by (node) (kube_node_status_condition{condition="Ready",status="true",node!=""})',
+        ): (
+            "max by (node) (last_over_time("
+            'kube_node_status_condition{condition="Ready",status="true",node!=""}[60s]))'
+        ),
         ("pod_restart_rate", "node"): (
             "60 * sum by (node) (rate(kube_pod_container_status_restarts_total[120s]) "
-            '* on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{node!=""}))'
+            "* on (namespace, pod) group_left(node) max by (namespace, pod, node) "
+            '(last_over_time(kube_pod_info{node!=""}[60s])))'
         ),
         ("pending_pods", "node"): (
-            'sum by (node) (kube_pod_status_phase{phase="Pending"} '
-            '* on (namespace, pod) group_left(node) max by (namespace, pod, node) (kube_pod_info{node!=""}))'
+            'sum by (node) (last_over_time(kube_pod_status_phase{phase="Pending"}[60s]) '
+            "* on (namespace, pod) group_left(node) max by (namespace, pod, node) "
+            '(last_over_time(kube_pod_info{node!=""}[60s])))'
         ),
-        ("pending_pods", "cluster"): 'sum(kube_pod_status_phase{phase="Pending"})',
+        ("pending_pods", "cluster"): 'sum(last_over_time(kube_pod_status_phase{phase="Pending"}[60s]))',
         ("probe_cross_node_success", "node"): (
             "avg by (node) (avg_over_time("
             'kubepulse_probe_success_ratio{probe="cross_node_pod",node!=""}[60s]))'
@@ -110,14 +115,18 @@ def test_promql_text_for_every_query() -> None:
             'kubepulse_probe_success_ratio{probe="large_payload",node!=""}[60s]))'
         ),
         ("cpu_saturation", "node"): (
-            'max by (node) (k8s_node_cpu_usage{node!=""}) '
-            '/ on (node) max by (node) (kube_node_status_allocatable{resource="cpu",node!=""})'
+            'max by (node) (avg_over_time(k8s_node_cpu_usage{node!=""}[60s])) '
+            "/ on (node) max by (node) "
+            '(last_over_time(kube_node_status_allocatable{resource="cpu",node!=""}[60s]))'
         ),
         ("memory_pressure", "node"): (
-            'max by (node) (k8s_node_memory_working_set{node!=""}) '
-            '/ on (node) max by (node) (kube_node_status_allocatable{resource="memory",node!=""})'
+            'max by (node) (last_over_time(k8s_node_memory_working_set{node!=""}[60s])) '
+            "/ on (node) max by (node) "
+            '(last_over_time(kube_node_status_allocatable{resource="memory",node!=""}[60s]))'
         ),
-        ("upgrade_window", "node"): 'max by (node) (kubepulse_upgrade_window{node!=""})',
+        ("upgrade_window", "node"): (
+            'max by (node) (last_over_time(kubepulse_upgrade_window{node!=""}[60s]))'
+        ),
     }
 
 
@@ -218,7 +227,7 @@ def test_extract_runs_one_range_query_per_feature_and_kind() -> None:
                 ({"node": "w2"}, [(T0, "1"), (T0 + 60, "NaN")]),
                 ({}, [(T0, "1")]),  # no node label: dropped
             )
-        if query.startswith("sum(kube_pod_status_phase"):
+        if query.startswith("sum(last_over_time(kube_pod_status_phase"):
             return matrix(({}, [(T0, "3"), (T0 + 60, "4")]))
         return EMPTY
 
