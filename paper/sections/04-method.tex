@@ -1,0 +1,35 @@
+% IV. METHOD (about 0.7 page)
+% - A. Testbed tiers (kind with fault-equivalent injection; kubeadm VMs; managed cloud) and a
+%   compact scenario table (S1 to S15 that were run, with their ground truth).
+% - B. Baselines with their exact versions and flags (Pluto, kubent, kubepug; static alert rules;
+%   ungrounded LLM).
+% - C. Metrics per research question.
+% - D. Pre-registration and freezes: the KB tag before E1, detectors fitted on control runs only,
+%   prompts frozen before E3 and E4 (AGENTS.md rule 8).
+\section{Method}
+\label{sec:method}
+
+\subsection{Testbed and Scenarios}
+\label{sec:method-testbed}
+\authorwrites{Testbed tiers and the scenario table}
+
+% Scenario table: generated into tables/ from results/summary when the runs exist.
+\begin{table}[htbp]
+\caption{\authorwrites{Scenarios and their ground truth}}
+\label{tab:scenarios}
+\centering
+\IfFileExists{tables/scenarios.tex}{\input{tables/scenarios.tex}}%
+  {\authorwrites{tables/scenarios.tex from results/summary}}
+\end{table}
+
+\subsection{Baselines}
+\label{sec:method-baselines}
+\authorwrites{Baselines, versions and flags}
+
+\subsection{Metrics}
+\label{sec:method-metrics}
+\authorwrites{Metrics for RQ1 to RQ4}
+
+\subsection{Pre-Registration and Freezes}
+\label{sec:method-freezes}
+\authorwrites{KB tag, control-run fitting, frozen prompts}

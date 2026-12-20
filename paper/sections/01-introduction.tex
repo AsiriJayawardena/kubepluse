@@ -1,0 +1,22 @@
+% I. INTRODUCTION (about 0.6 page)
+% - Upgrade-induced outages, opening with the motivating incident (cite it; see refs.bib).
+% - The gap: API-deprecation scanners miss semantic breakage; runtime alerting is not
+%   rollout-aware; LLM fixes are unvalidated.
+% - The research questions, in the exact wording of docs/design.md section 5:
+%   RQ1: Can configuration-graph analysis predict upgrade breakage before the upgrade, compared
+%        with API-deprecation scanners?
+%   RQ2: Can rollout-aware anomaly detection catch a failing upgrade before it spreads, and at
+%        what false-positive cost?
+%   RQ3: Does grounding LLM remediation in release notes and cluster state improve fix
+%        correctness?
+%   RQ4: Do results hold across model choices, from small local models to large hosted ones?
+% - Contributions C1 to C5 (analyzer, rollout-aware detection, grounded and validated
+%   remediation, model sweep, open benchmark), each scoped to what was actually measured.
+\section{Introduction}
+\label{sec:intro}
+
+\authorwrites{Motivation: upgrade-induced outages and the motivating incident~\cite{reddit-piday}}
+
+\authorwrites{Gap: what existing scanners, alerting and LLM assistants miss}
+
+\authorwrites{Research questions RQ1 to RQ4 and contributions C1 to C5}

@@ -53,6 +53,9 @@ paper/**/*.bbl
 paper/**/*.blg
 paper/**/*.pdf
 !paper/figures/**/*.pdf
+paper/build/
+paper/build-mode.tex
+paper/build-latexmk.out
 
 # Claude Code: personal settings stay local
 .claude/settings.local.json

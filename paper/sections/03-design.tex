@@ -1,0 +1,36 @@
+% III. DESIGN (about 1.2 pages)
+% - Architecture figure (Fig. 1): agent and canary on every node, core, metrics store, findings
+%   store, dashboard. Export it at the column width with 8 pt text, light theme, anonymized.
+% - A. Counterfactual pre-change analysis with the KB check kinds (RQ1).
+% - B. Agent, canary and collection data path.
+% - C. Rollout context and detection modes: baseline, step, cohort (RQ2).
+% - D. Grounding pack and validation chain; advise-only remediation (RQ3, RQ4).
+% Terms follow the AGENTS.md glossary: one name per concept.
+\section{Design}
+\label{sec:design}
+
+\begin{figure}[htbp]
+\centering
+\IfFileExists{figures/architecture.pdf}%
+  {\includegraphics[width=\columnwidth]{figures/architecture.pdf}}%
+  {\fbox{\parbox{0.9\columnwidth}{\centering\authorwrites{Architecture figure:
+   figures/architecture.pdf}}}}
+\caption{\authorwrites{Architecture of \sysname}}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Pre-Change Analysis}
+\label{sec:design-prechange}
+\authorwrites{Snapshot, context graph, KB entries with typed checks, counterfactual evaluation}
+
+\subsection{Node Agent and Data Path}
+\label{sec:design-agent}
+\authorwrites{Agent, canary mesh, collector sidecar, metrics store}
+
+\subsection{Rollout-Aware Detection}
+\label{sec:design-detection}
+\authorwrites{Rollout context, baseline, step and cohort modes, detectors, recommendations}
+
+\subsection{Grounded and Validated Remediation}
+\label{sec:design-remediation}
+\authorwrites{Grounding pack, redaction, validation chain, advise-only output, audit log}

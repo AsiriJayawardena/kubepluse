@@ -1,0 +1,31 @@
+% V. RESULTS (about 1.8 pages)
+% One subsection per research question. Every number comes from generated/macros.tex or a table
+% in tables/ (both generated from results/summary). An RQ whose runs are still in progress is
+% stated as such, with no projected numbers; planned work is never presented as a result.
+% At most three figures and four tables in the whole paper.
+\section{Results}
+\label{sec:results}
+
+\subsection{RQ1: Pre-Change Prediction}
+\label{sec:results-rq1}
+\authorwrites{RQ1 result per breakage category against the scanners, and the incident study}
+
+\begin{table}[htbp]
+\caption{\authorwrites{RQ1: detection per category}}
+\label{tab:rq1}
+\centering
+\IfFileExists{tables/rq1.tex}{\input{tables/rq1.tex}}%
+  {\authorwrites{tables/rq1.tex from results/summary (E1)}}
+\end{table}
+
+\subsection{RQ2: Runtime Detection During Rollouts}
+\label{sec:results-rq2}
+\authorwrites{RQ2 recall, time to detect and false positives per hour, by mode and detector}
+
+\subsection{RQ3 and RQ4: Remediation and Model Choice}
+\label{sec:results-rq34}
+\authorwrites{RQ3 grounded vs ungrounded; RQ4 small local vs large hosted models}
+
+\subsection{Overhead}
+\label{sec:results-overhead}
+\authorwrites{Agent, collector and core overhead in one sentence or a small table}

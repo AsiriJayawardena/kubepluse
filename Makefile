@@ -111,3 +111,11 @@ kb-validate: ## Validate KB entries: schema, consistency, and positive/negative 
 
 e1 e2 e3 e4 overhead: ## Experiments (Phases 1-3)
 	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2
+
+# ---------------------------------------------------------------- paper (scse-paper skill)
+.PHONY: paper paper-submit
+paper: ## Build the anonymous paper draft (paper/build/main.pdf); latexmk, or TeX Live through Docker
+	bash hack/paper.sh draft
+
+paper-submit: ## Submission build: fails on placeholders, >6 pages, undefined refs, overfull boxes, UNVERIFIED refs
+	bash hack/paper.sh submit

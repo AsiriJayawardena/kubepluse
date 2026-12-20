@@ -1,0 +1,93 @@
+% KubePulse paper for the 10th IEEE SCSE 2027 (University of Kelaniya), double-blind review.
+% Built from the IEEE conference template (docs/IEEE-conference-template-062824, version 6/27/2024).
+% Venue rules (scse-paper skill): 4-6 pages, A4, Times New Roman 10 pt body, 8 pt in figures and
+% tables, IEEE referencing, abstract <= 300 words, <= 5 keywords, similarity <= 30 % excluding
+% references, no review papers.
+%
+% The author writes the prose (AGENTS.md rule 11). This file and sections/ hold the structure,
+% the formatting and the placeholders only. Every number comes from results/summary through
+% generated/macros.tex or tables/, never typed by hand.
+%
+% Build: make paper (draft) or make paper-submit (fails on any placeholder, more than 6 pages,
+% undefined references, overfull boxes above 1 pt, a long abstract or too many keywords).
+
+\documentclass[conference,a4paper]{IEEEtran}
+
+% ---------------------------------------------------------------- modes
+% anonymous: author block and acknowledgments become placeholders (double-blind, rule 12).
+% submission: every \authorwrites placeholder becomes an error, so nothing unfinished is submitted.
+% hack/paper.sh sets both for `make paper-submit`; the defaults below are for drafting.
+\newif\ifanonymous
+\anonymoustrue
+\newif\ifsubmission
+\submissionfalse
+\InputIfFileExists{build-mode.tex}{}{}
+
+% ---------------------------------------------------------------- packages
+% The IEEE template's packages, plus booktabs (tables), xspace (\sysname), etoolbox (8 pt tables)
+% and hyperref with empty metadata.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{xspace}
+\usepackage{etoolbox}
+\usepackage[hidelinks]{hyperref}
+% Clean PDF metadata: no author, no subject, no keywords that could identify anyone.
+\hypersetup{pdfauthor={}, pdftitle={Anonymous submission}, pdfsubject={}, pdfkeywords={},
+  pdfcreator={LaTeX}, pdfproducer={}}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+% Table text at 8 pt (IEEEtran captions are already 8 pt: TABLE I and Fig. 1 numbering is the
+% class default). Figure text must be exported at 8 pt in the figure files themselves.
+\AtBeginEnvironment{table}{\footnotesize}
+\AtBeginEnvironment{table*}{\footnotesize}
+
+% ---------------------------------------------------------------- macros
+% The system's name in one place. Decide before submission whether the name could identify the
+% authors (for example through a public repository); if so, switch it to a neutral name here.
+\newcommand{\sysname}{KubePulse\xspace}
+
+% Placeholder for text the author writes. Grey in drafts; an error in submission mode.
+\newcommand{\authorwrites}[1]{%
+  \ifsubmission\errmessage{Placeholder left in the paper: #1}%
+  \else{\color{gray}[#1]}\fi}
+
+% Numbers generated from results/summary (make summary). Never type results by hand.
+\InputIfFileExists{generated/macros.tex}{}{}
+
+\begin{document}
+
+\title{\authorwrites{Title: problem, approach and the main result in one line; no sub-title}}
+
+\ifanonymous
+\author{\IEEEauthorblockN{Anonymous Author(s)}
+\IEEEauthorblockA{\textit{Affiliation withheld for double-blind review}}}
+\else
+% Camera-ready only: restore the author block from the IEEE template (names, departments,
+% organizations, city and country, e-mail or ORCID). Complete author details are kept in CMT.
+\author{\IEEEauthorblockN{\authorwrites{Author names}}
+\IEEEauthorblockA{\authorwrites{Department, organization, city, country, e-mail}}}
+\fi
+
+\maketitle
+
+\input{sections/00-abstract}
+\input{sections/01-introduction}
+\input{sections/02-related-work}
+\input{sections/03-design}
+\input{sections/04-method}
+\input{sections/05-results}
+\input{sections/06-discussion}
+\input{sections/07-conclusion}
+\input{sections/99-acknowledgments}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
