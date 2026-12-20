@@ -432,6 +432,15 @@ expect_render_failure "in-cluster model with a different provider model" \
 expect_render_failure "in-cluster model with a provider apiKeySecret" \
   'kubepulse: remediation.localModel.enabled=true uses a key the chart generates' \
   "${LM_ON[@]}" --set remediation.provider.apiKeySecret=kubepulse-llm
+expect_render_failure "in-cluster model with a provider timeoutSeconds (set localModel.timeoutSeconds)" \
+  'kubepulse: remediation.localModel.enabled=true renders remediation.provider.timeoutSeconds itself' \
+  "${LM_ON[@]}" --set remediation.provider.timeoutSeconds=200
+if render "$TMP/lm-timeout.yaml" "${LM_ON[@]}" --set remediation.localModel.timeoutSeconds=600 --set remediation.localModel.contextSize=8192 \
+  && grep -Eq '^ +timeoutSeconds: 600$' "$TMP/lm-timeout.yaml" && grep -Eq -- '^ +- "?8192"?$' "$TMP/lm-timeout.yaml"; then
+  pass "in-cluster model: localModel.timeoutSeconds and contextSize render (provider timeout 600, --ctx-size 8192)"
+else
+  fail "in-cluster model: localModel.timeoutSeconds and contextSize render (provider timeout 600, --ctx-size 8192)"
+fi
 expect_render_failure "in-cluster model with remediation.mode none" \
   'kubepulse: remediation.localModel.enabled=true needs remediation.mode advise or pull-request' \
   "${LM_ON[@]}" --set remediation.mode=none

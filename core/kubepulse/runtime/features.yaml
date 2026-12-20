@@ -28,12 +28,21 @@
 #   rollout      true: step and cohort modes score it, and a baseline detection on it can be tied to
 #                a node's upgrade step (data-formats §5, "Rollout evaluation"). cpu_saturation and
 #                memory_pressure are left out: drains move pods between nodes by design
-#   worse        low | high: the direction in which a rollout feature gets worse. Step and cohort
-#                modes are one-sided; an improvement is never a rollout risk
+#   bad_direction  low | high | both: the direction in which a change of the feature is bad
+#                (data-formats §5, "Bad direction"). Required on every signal feature, never on a
+#                mask. A deviation in the good direction never counts toward risk in any detector
+#                or mode; a probe that stops failing is not an anomaly. A rollout feature is low or
+#                high: step and cohort modes are one-sided tests
 #   noise_floor  the smallest deviation that matters, in the feature's unit. holt-winters, step and
 #                cohort modes never standardise by a spread below it, so a flat series (all probes
 #                succeed) does not turn a single failed probe into an alarm. Chosen by unit, not
 #                fitted; E2 freezes them
+#
+# Definition fingerprints (data-formats §5): each feature's fingerprint hashes its name, unit,
+# queries (or provider) and the window semantics of the template variables they use. A model fitted
+# under another fingerprint never scores and is refitted at once. Refits re-query the raw series, so
+# the history follows a query change by itself; when a raw series changes meaning (an agent or
+# canary change), give it a new name instead of keeping the query.
 #
 # Unavailable features are listed with the reason; features.py never queries them.
 
@@ -45,7 +54,7 @@ features:
     unit: bool
     source: kube-state-metrics
     rollout: true
-    worse: low
+    bad_direction: low  # 1 is Ready
     noise_floor: 0.1
     queries:
       node: 'max by (node) (kube_node_status_condition{condition="Ready",status="true",$node})'
@@ -57,7 +66,7 @@ features:
     baseline: true
     churn: true
     rollout: true
-    worse: high
+    bad_direction: high
     noise_floor: 0.5
     queries:
       node: >-
@@ -71,7 +80,7 @@ features:
     baseline: true
     churn: true
     rollout: true
-    worse: high
+    bad_direction: high
     noise_floor: 1.0
     queries:
       node: >-
@@ -89,7 +98,7 @@ features:
     source: canary via agent
     baseline: true
     rollout: true
-    worse: low
+    bad_direction: low  # 1 is every round succeeding
     noise_floor: 0.05
     queries:
       node: 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="cross_node_pod",$node}[$span]))'
@@ -100,7 +109,7 @@ features:
     source: canary via agent
     baseline: true
     rollout: true
-    worse: low
+    bad_direction: low
     noise_floor: 0.05
     queries:
       node: 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="dns",$node}[$span]))'
@@ -111,7 +120,7 @@ features:
     source: canary via agent (MTU)
     baseline: true
     rollout: true
-    worse: low
+    bad_direction: low
     noise_floor: 0.05
     queries:
       node: 'avg by (node) (avg_over_time(kubepulse_probe_success_ratio{probe="large_payload",$node}[$span]))'
@@ -121,6 +130,7 @@ features:
     unit: ratio
     source: kubeletstats, kube-state-metrics
     baseline: true
+    bad_direction: high
     noise_floor: 0.05
     queries:
       node: >-
@@ -132,6 +142,7 @@ features:
     unit: ratio
     source: kubeletstats, kube-state-metrics
     baseline: true
+    bad_direction: high
     noise_floor: 0.05
     queries:
       node: >-
@@ -144,7 +155,7 @@ features:
     source: heartbeat Lease age (core's heartbeat tracker)
     provider: heartbeat
     rollout: true
-    worse: high
+    bad_direction: high  # 1 is silent
     noise_floor: 0.1
 
   # Drain-masking inputs (never scored).

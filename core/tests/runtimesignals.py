@@ -8,10 +8,11 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 import numpy as np
 import numpy.typing as npt
 
+from kubepulse.runtime.detectors.forecaster import QUANTILES, Z_80
 from kubepulse.runtime.detectors.holt_winters import HoltWintersDetector, HoltWintersParams
 from kubepulse.runtime.detectors.rules import RulesDetector
 from kubepulse.runtime.engine import RuntimeEngine
-from kubepulse.runtime.frame import epoch_seconds, from_rows
+from kubepulse.runtime.frame import FloatArray, SeriesKey, epoch_seconds, from_rows
 from kubepulse.runtime.types import Detection, FeatureFrame
 
 STEP = 60
@@ -95,6 +96,38 @@ def hw(**params: int | bool) -> HoltWintersDetector:
 
 def engine(*, seed: int = 0, **params: int | bool) -> RuntimeEngine:
     return RuntimeEngine([RulesDetector(), hw(**params)], window_seconds=STEP, seed=seed)
+
+
+class FakeForecaster:
+    """A `Forecaster` backend for the `chronos`/`toto` tests, without a model: median = the median
+    of the last 16 observed context values; 80% interval = +- Z_80/2 robust sigmas of the context
+    (at least `min_sigma`). Records every call."""
+
+    model_id = "fake@0"
+
+    def __init__(self, *, min_sigma: float = 0.0) -> None:
+        self.min_sigma = min_sigma
+        self.calls: list[tuple[list[SeriesKey], FloatArray, FloatArray, int, int]] = []
+
+    def forecast(
+        self,
+        keys: Sequence[SeriesKey],
+        contexts: FloatArray,
+        timestamps: FloatArray,
+        *,
+        horizon: int,
+        seed: int,
+    ) -> FloatArray:
+        self.calls.append((list(keys), contexts.copy(), timestamps.copy(), horizon, seed))
+        out = np.empty((len(keys), len(QUANTILES), horizon))
+        for i, row in enumerate(contexts):
+            seen = row[~np.isnan(row)]
+            level = float(np.median(seen[-16:]))
+            sigma = max(1.4826 * float(np.median(np.abs(seen - np.median(seen)))), self.min_sigma)
+            out[i, 0, :] = level - sigma * Z_80 / 2
+            out[i, 1, :] = level
+            out[i, 2, :] = level + sigma * Z_80 / 2
+        return out
 
 
 def replay(eng: RuntimeEngine, full: FeatureFrame, indices: Iterable[int]) -> dict[int, list[Detection]]:

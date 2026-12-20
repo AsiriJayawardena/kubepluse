@@ -18,7 +18,14 @@ fit end with its parameters fixed (the same recursion statsmodels uses; a test c
 point is standardised, `z = (observed - forecast) / max(sigma, noise_floor)`, and the state is
 updated with the observation clipped to forecast +- 3 scale, so one deviation cannot drag the
 model along at once (robust Holt-Winters). The window's score is the sustained deviation
-`s = min(|z_t|, |z_t-1|)` when both have the same sign, else 0, mapped by `risk.sigma_risk`.
+`s = min(|z_t|, |z_t-1|)` when both are on the feature's bad side (`bad_direction` in
+features.yaml: below the forecast for `low`, above it for `high`, the same side for `both`), else 0,
+mapped by `risk.sigma_risk`. A move in the good direction is never risk: a probe ratio climbing
+back to 1 above a lagging forecast scores 0 (data-formats §5, "Bad direction").
+
+**Definition fingerprints** (data-formats §5): each model keeps the fingerprint of its feature's
+definition at fit time. A model whose fingerprint differs from the catalogue's never scores, and
+`discard_stale` (called by the engine's `refit_due`) drops it so the engine refits at once.
 
 The engine passes a frame that reaches back to the last fit (`RuntimeEngine.lookback_seconds`);
 with less, the model forecasts across the gap without updates.
@@ -35,7 +42,8 @@ A fit checks its stop flag between series and raises `Interrupted`; the previous
 
 statsmodels' optimiser is deterministic, so the same history gives the same models. The seed is
 recorded in the metadata; nothing here draws random numbers. Metadata (fit window, fit step,
-points, parameters at the fit step, seed, library versions) is written to
+points, parameters at the fit step, definition fingerprint per series, seed, library versions) is
+written to
 `<data_dir>/models/holt-winters/<cluster>/`.
 """
 
@@ -57,7 +65,7 @@ from kubepulse.runtime.cost import CostMeter
 from kubepulse.runtime.detectors.params import ParamError
 from kubepulse.runtime.features import Catalogue, load_catalogue
 from kubepulse.runtime.frame import FloatArray, SeriesKey, ensure_normalized, iso, latest_ts, series
-from kubepulse.runtime.risk import Evidence, build_detection, fmt, sigma_risk
+from kubepulse.runtime.risk import Evidence, build_detection, fmt, movement, sigma_risk, sustained_bad
 from kubepulse.runtime.types import (
     Detection,
     DetectorCost,
@@ -182,6 +190,7 @@ class SeriesModel:
     tail: list[tuple[float, float, float]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     fitted: tuple[float, float, float, int] | None = None
+    fingerprint: str = ""  # the feature's definition fingerprint at fit time (data-formats §5)
 
     @property
     def scale(self) -> float:
@@ -213,6 +222,7 @@ class SeriesModel:
             "noise_floor": self.noise_floor,
             "level": _round(self.state.level),
             "optimizer_warnings": sorted(set(self.warnings)),
+            "fingerprint": self.fingerprint,
         }
 
 
@@ -325,6 +335,24 @@ class HoltWintersDetector:
         ]
         return tuple(steps) or (self.step,)
 
+    # ------------------------------------------------------------ definition fingerprints
+
+    def stale_features(self) -> frozenset[str]:
+        """Features with a model fitted under a definition the catalogue no longer has."""
+        current = self.catalogue.fingerprints()
+        return frozenset(m.key[2] for m in self.models.values() if m.fingerprint != current.get(m.key[2]))
+
+    def discard_stale(self) -> frozenset[str]:
+        """Drop every model whose feature definition changed since its fit (skipped reason
+        `definition_changed`) and return those features; the engine then refits at once."""
+        stale = self.stale_features()
+        if stale:
+            models = {k: m for k, m in self.models.items() if k[2] not in stale}
+            skipped = dict(self.skipped)
+            skipped.update({k: "definition_changed" for k in self.models if k[2] in stale})
+            self.models, self.skipped = models, skipped  # one assignment each, as in fit
+        return stale
+
     # ------------------------------------------------------------ fit
 
     def fit(
@@ -378,6 +406,7 @@ class HoltWintersDetector:
         if n_observed < min_points:
             return None, "insufficient_history"
         floor = self.catalogue.noise_floor(key[2])
+        fingerprint = self.catalogue.fingerprint(key[2]) or ""
         t0, fit_end = float(ts[0]), float(ts[0] + (n - 1) * step)
         points = y[observed]
         if float(points.max() - points.min()) <= 1e-12 * max(1.0, float(abs(points).max())):
@@ -385,7 +414,21 @@ class HoltWintersDetector:
             state = _State(level, 0.0, np.empty(0))
             tail = [(t0 + i * step, float(y[i]), level) for i in range(max(0, n - 2), n)]
             return SeriesModel(
-                key, "constant", t0, fit_end, n, n_observed, False, 0.0, 0.0, 0.0, 0.0, floor, state, tail
+                key,
+                "constant",
+                t0,
+                fit_end,
+                n,
+                n_observed,
+                False,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                floor,
+                state,
+                tail,
+                fingerprint=fingerprint,
             ), ""
 
         filled = np.interp(np.arange(n), np.flatnonzero(observed), points)
@@ -433,6 +476,7 @@ class HoltWintersDetector:
             state,
             tail,
             caught,
+            fingerprint=fingerprint,
         )
         return model, ""
 
@@ -470,24 +514,26 @@ class HoltWintersDetector:
         models = self.models
         if end is None or not models:
             return []
+        current = self.catalogue.fingerprints(self.catalogue.baseline_features)
         by_entity: dict[tuple[EntityKind, str], list[Evidence]] = {}
         for key, (ts, values) in series(window, self.catalogue.baseline_features).items():
             model = models.get(key)
             if model is None or ts[-1] != end:
                 continue
+            feature = key[2]
+            if model.fingerprint != current.get(feature):
+                continue  # fitted under another definition of the feature: never scores
             scored = self._standardise(model, ts, values, end)
             if scored is None:
                 continue
             z_prev, z_last, observed, expected = scored
-            same_side = (z_prev > 0) == (z_last > 0)
-            sustained = min(abs(z_prev), abs(z_last)) if same_side else 0.0
+            sustained = sustained_bad(z_prev, z_last, self.catalogue.bad_direction(feature))
             risk = sigma_risk(sustained)
             if risk <= 0:
                 continue
-            feature = key[2]
-            verb = "fell to" if observed < expected else "rose to"
             phrase = (  # the Greek sigma is deliberate: explanations are read by people (data-formats §5)
-                f"{feature} {verb} {fmt(observed)} (expected {fmt(expected)}; "
+                f"{feature} {movement(observed, expected)} {fmt(observed)} (expected {fmt(expected)}; "
+                f"{self.catalogue.bad_note(feature)}; "
                 f"{z_prev:+.1f}σ and {z_last:+.1f}σ in the last two windows)"  # noqa: RUF001
             )
             entity_key: tuple[EntityKind, str] = (key[0], key[1])  # type: ignore[assignment]

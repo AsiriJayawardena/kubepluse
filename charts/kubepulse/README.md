@@ -349,23 +349,39 @@ not examined and it does not fit a laptop.
 **Disk and memory.** The model file (above) lives on the PVC, and the image adds about 316 MB in each
 node that runs it (about 1.5 GB for the default preset in a kind node). The server needs at least the
 model's size in memory plus the context cache: the defaults request 2Gi and limit 3Gi, and ask for 1 CPU
-with no CPU limit. These are starting values to be measured on kind (UNVERIFIED until
-`hack/smoke-localmodel.sh` has run); `kubectl top pod -l app.kubernetes.io/component=llm` shows them.
-On an 8 GB laptop running kind, use `tiny` if the node comes under memory pressure.
+with no CPU limit. `kubectl top pod -l app.kubernetes.io/component=llm` shows the use. On an 8 GB
+laptop running kind, use `tiny` if the node comes under memory pressure.
 
-**Speed and quality: UNVERIFIED.** No tokens-per-second figure for these models on CPU comes from a
-primary source. Expect a suggestion to take minutes, not seconds, on a few CPU cores, and a 1.5B model
-to follow the grounded evidence loosely. Core asks for schema-constrained JSON (`response_format`
-`json_schema`), which guarantees valid JSON, not a correct fix: the validation chain still judges the
-answer. Core's `remediation.provider.timeoutSeconds` (120) may be too short on a slow CPU: raise it.
-The prompt plus the answer must fit `contextSize` (4096): `remediation.grounding.maxContextTokens`
-defaults to 6000, so lower it (for example 2500) or raise `contextSize` (more memory); `NOTES.txt`
-warns when they do not fit.
+**Measured (one sample).** First live run of `hack/smoke-localmodel.sh` on 2026-12-20, build `f489f27`,
+with `contextSize` 12288: kind on a Windows laptop (Docker Desktop, 8 CPUs, 7.7 GiB), CPU only, preset
+`default`. These are single measurements, not benchmarks; your hardware and network will differ.
 
-**Not verified yet.** That the upstream image starts as UID 65532 with a read-only root filesystem (it
-runs as root by default); that its `sh`, `curl` and `sha256sum` exist as the init container assumes;
-the probe timings; and core's behaviour against a real llama.cpp answer. Run
-`bash hack/smoke-localmodel.sh kind-kubepulse-default` (sandbox only; it downloads about 1.4 GB).
+| What | Measured |
+|---|---|
+| Model download and SHA-256 check (1.04 GB) | 8.5 min (about 2 MB/s) |
+| llama.cpp image pull | 4 min 49 s |
+| Server | Runs as UID 65532, ready with 0 restarts; a request without the key gets 401 |
+| Memory (llama-server working set, idle after load, `contextSize` 12288) | 1,612 MiB |
+| One "Suggest a fix", request to completion (includes first-request warm-up) | 175 s |
+
+**Context size and timeout.** Core sends up to `remediation.grounding.maxContextTokens` (6000) tokens
+of evidence plus instructions and asks for `remediation.provider.maxTokens` (1500) in the answer, so
+the default `contextSize` is 12288 (4096 was too small). `NOTES.txt` warns when `contextSize` is below
+that sum. A 175 s answer is longer than core's default provider timeout (120 s), so the chart renders
+`remediation.localModel.timeoutSeconds` (default 300) as core's `remediation.provider.timeoutSeconds`.
+Setting `remediation.provider.timeoutSeconds` to anything but 120 while the local model is on is a
+render error: set `remediation.localModel.timeoutSeconds` instead.
+
+**Quality.** In that run the model's answer was rejected at the schema step of the validation chain
+("the manifest's apiVersion and kind differ from patch.target"). The chain worked as designed and
+nothing was shown as a fix. Expect this: a 1.5B model's patches may often fail validation, because
+schema-constrained JSON (`response_format` `json_schema`) guarantees valid JSON, not a correct fix. A
+larger model (`custom`) or a hosted provider is the alternative when you need more usable suggestions.
+No tokens-per-second figure from a primary source exists for these models; the 175 s above is the only
+timing here.
+
+Not yet checked: the `better` and `tiny` presets, other hardware, and the speed of a second request.
+Run `bash hack/smoke-localmodel.sh kind-kubepulse-default` (sandbox only; it downloads about 1.4 GB).
 
 **Switching to a hosted provider** (for example `gpt-4o-mini`): turn the option off and use the
 [AI provider](#ai-provider) values; the PVC and the model are deleted with it.

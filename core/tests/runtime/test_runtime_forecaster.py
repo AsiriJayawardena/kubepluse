@@ -1,8 +1,9 @@
 """The forecaster detectors (`chronos`, `toto`) on synthetic signals, without downloading a model.
 
-A fake backend stands behind the same `Forecaster` protocol: it forecasts each series' last observed
-value with an interval from the context's robust spread. That checks the residual scoring, the
-interval-to-scale mapping, the explanation, the context rule and the unavailable paths. The opt-in
+A fake backend (`runtimesignals.FakeForecaster`) stands behind the same `Forecaster` protocol: it
+forecasts each series' recent median with an interval from the context's robust spread. That
+checks the residual scoring, the interval-to-scale mapping, the explanation, the context rule and
+the unavailable paths. The opt-in
 tests at the end run the real models: set `KUBEPULSE_TEST_CHRONOS_MODEL` (or `..._TOTO_MODEL`) to a
 directory from `kubepulse models fetch`, in an environment with the foundation extra.
 """
@@ -14,58 +15,23 @@ import json
 import logging
 import math
 import os
-from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from kubepulse.runtime.detectors.forecaster import (
-    QUANTILES,
-    Z_80,
     ForecasterDetector,
     ForecasterParams,
     ForecasterUnavailable,
     backend_loader,
 )
 from kubepulse.runtime.engine import RuntimeEngine
-from kubepulse.runtime.frame import FloatArray, SeriesKey
 from kubepulse.runtime.types import Detection
-from runtimesignals import STEP, Array, Key, between, frame_of, node, noise, probe, ts
+from runtimesignals import STEP, Array, FakeForecaster, Key, between, frame_of, node, noise, probe, ts
 
 PARAMS = ForecasterParams(context_windows=64, min_history_minutes=30)
 DROP: Key = node("w1", "probe_cross_node_success")
-
-
-class FakeForecaster:
-    """Median = the median of the last 16 observed context values; 80% interval = +- Z_80/2 robust
-    sigmas of the context (at least `min_sigma`). Records every call."""
-
-    model_id = "fake@0"
-
-    def __init__(self, *, min_sigma: float = 0.0) -> None:
-        self.min_sigma = min_sigma
-        self.calls: list[tuple[list[SeriesKey], FloatArray, FloatArray, int, int]] = []
-
-    def forecast(
-        self,
-        keys: Sequence[SeriesKey],
-        contexts: FloatArray,
-        timestamps: FloatArray,
-        *,
-        horizon: int,
-        seed: int,
-    ) -> FloatArray:
-        self.calls.append((list(keys), contexts.copy(), timestamps.copy(), horizon, seed))
-        out = np.empty((len(keys), len(QUANTILES), horizon))
-        for i, row in enumerate(contexts):
-            seen = row[~np.isnan(row)]
-            level = float(np.median(seen[-16:]))
-            sigma = max(1.4826 * float(np.median(np.abs(seen - np.median(seen)))), self.min_sigma)
-            out[i, 0, :] = level - sigma * Z_80 / 2
-            out[i, 1, :] = level
-            out[i, 2, :] = level + sigma * Z_80 / 2
-        return out
 
 
 def detector(

@@ -476,6 +476,48 @@ assert k.overall([c("a", "", "fail", ""), c("b", "", "skipped", "")]) == "fail"
 assert k.parse_ts("2026-12-19T12:00:00Z") is not None and k.parse_ts("2026-12-19T12:00:00.5+00:00").microsecond == 500000
 assert k.secs_between(k.parse_ts("2026-12-19T12:00:00Z"), k.parse_ts("2026-12-19T12:02:30.500Z")) == 150.5
 ' "$(kp_native_path "$KPCORE")"
+check "kpcore S15: incident pick (opened, escalated, unrelated) and T_detect" kp_py -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("kpcore", sys.argv[1])
+k = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(k)
+P = k.parse_ts
+NK = "/Node//n2"
+TI = P("2026-12-20T10:57:33Z")
+def inc(i, typ, opened, ent=NK, trig=()):
+    return {"id": i, "type": typ, "opened_at": opened, "reopened_at": None, "entity": {"kind": "node", "key": ent}, "triggers": list(trig)}
+silent = {"kind": "rule", "ref": "agent_silent:" + NK, "ts": "2026-12-20T10:57:57Z"}
+ready = {"kind": "reason", "ref": NK + "#Ready=Unknown", "ts": "2026-12-20T10:58:08Z"}
+old_det = {"kind": "detection", "ref": "d_1", "ts": "2026-12-20T10:51:00Z"}
+def pick(items, details):
+    return k.s15_pick_incident(items, lambda i: details.get(i), TI, NK)
+# opened after inject
+a = inc("i_a", "node_down", "2026-12-20T10:59:30Z", trig=[silent, ready])
+got, case, tr = pick([a], {"i_a": a})
+assert got is a and case == "opened" and len(tr) == 2, (case, tr)
+c, ts, basis = k.s15_opened_check(case, "i_a", tr, None, TI, 180, NK, NK, a["opened_at"])
+assert c["status"] == "pass" and ts == a["opened_at"] and c["value"]["case"] == "opened" and c["value"]["first_fault_trigger_ts"] == silent["ts"], c
+# escalated: open before inject, node_down at the end, fault triggers after inject
+b = inc("i_b", "node_down", "2026-12-20T10:51:30Z", trig=[old_det, silent, ready])
+got, case, tr = pick([b], {"i_b": b})
+assert got is b and case == "escalated" and [t["ref"] for t in tr] == [silent["ref"], ready["ref"]], (case, tr)
+c, ts, basis = k.s15_opened_check(case, "i_b", tr, None, TI, 180, NK, NK, b["opened_at"])
+assert c["status"] == "pass" and ts == ready["ts"] and "lower bound" in basis and "approximation" in c["detail"], c
+wd = {"incident_id": "i_b", "escalated": True, "ts": "2026-12-20T10:58:14Z", "ts_basis": "poll"}
+c, ts, basis = k.s15_opened_check(case, "i_b", tr, wd, TI, 180, NK, NK, b["opened_at"])
+assert ts == "2026-12-20T10:58:14Z" and c["value"]["case"] == "escalated", c
+c, ts, basis = k.s15_opened_check(case, "i_b", tr, wd, TI, 20, NK, NK, b["opened_at"])
+assert c["status"] == "fail", c
+# unrelated incidents pick nothing: no fault trigger, other type, other entity, triggers before inject
+e1 = inc("i_c", "node_down", "2026-12-20T10:51:30Z", trig=[old_det])
+e2 = inc("i_d", "node_pressure", "2026-12-20T10:51:30Z", trig=[silent, ready])
+e3 = inc("i_e", "node_down", "2026-12-20T10:51:30Z", ent="/Node//n3", trig=[silent, ready])
+early = {"kind": "rule", "ref": "agent_silent:" + NK, "ts": "2026-12-20T10:50:00Z"}
+e4 = inc("i_f", "node_down", "2026-12-20T10:51:30Z", trig=[early])
+for e in (e1, e2, e3, e4):
+    got, case, tr = pick([e], {e["id"]: e})
+    assert got is None and case == "none" and tr == [], (e["id"], case)
+' "$(kp_native_path "$KPCORE")"
 mkdir -p "$TMP/gt"
 printf '{"checks":[{"id":"x","expect":"","status":"skipped","detail":"pending","required":true}],"status":"partial"}\n' >"$TMP/gt/ground-truth.json"
 check "kpcore amend: sets a check and recomputes the status" kp_py "$KPCORE" amend --run-dir "$(kp_native_path "$TMP/gt")" --id x --status pass --detail "amended"

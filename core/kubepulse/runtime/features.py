@@ -1,6 +1,9 @@
 """The feature catalogue (features.yaml) and the extractor that turns it into FeatureFrames.
 
-`load_catalogue` validates `features.yaml`. `build_query` fills a feature's PromQL template.
+`load_catalogue` validates `features.yaml`: every signal feature has a `bad_direction` (data-formats
+§5, "Bad direction") and a definition `fingerprint` ("Definition fingerprints"), which the detectors
+use to score only bad-direction moves and to drop models fitted under another definition.
+`build_query` fills a feature's PromQL template.
 `FeatureExtractor.extract(start, end)` runs one range query per (feature, entity kind), with step =
 `windowSeconds` (or a coarser fit step for refits), and adds the provider-backed features that core
 supplies itself (`agent_silent` from the heartbeat tracker, `drain_state` from the cache). It never
@@ -19,6 +22,8 @@ thread. Parquet export for E2 is not built yet.
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 import logging
 import string
 import time
@@ -49,8 +54,18 @@ BYTES_PER_POINT: Final = 48
 BYTES_PER_SERIES: Final = 256  # labels and brackets
 MAX_NODES_PER_BATCH: Final = 64  # keeps the query URL short (node names are up to 253 bytes)
 _REGEX_SPECIAL: Final = frozenset("\\.^$*+?()[]{}|")
+# The windowSeconds values at which a fingerprint samples each template variable's range, so a
+# change to rate_window_seconds or span_seconds changes the fingerprint of every feature using it.
+FINGERPRINT_WINDOWS: Final = (1, 15, 30, 60, 120, 300, 600, 3600)
+FINGERPRINT_FORMAT: Final = 1
 
 ProviderName = Literal["heartbeat", "drain_state"]
+BadDirection = Literal["low", "high", "both"]
+BAD_NOTES: Final[dict[str, str]] = {
+    "low": "falling is bad",
+    "high": "rising is bad",
+    "both": "a change either way is bad",
+}
 
 
 class CatalogueError(ValueError):
@@ -72,7 +87,7 @@ class FeatureDef(_Strict):
     baseline: bool = False
     churn: bool = False
     rollout: bool = False
-    worse: Literal["low", "high"] | None = None
+    bad_direction: BadDirection | None = None
     noise_floor: float = Field(default=0.0, ge=0)
 
     @model_validator(mode="after")
@@ -81,10 +96,14 @@ class FeatureDef(_Strict):
             raise ValueError(f"{self.name}: give either queries or a provider")
         if (self.baseline or self.rollout) and self.noise_floor <= 0:
             raise ValueError(f"{self.name}: a baseline or rollout feature needs a noise_floor above 0")
-        if self.rollout and self.worse is None:
-            raise ValueError(f"{self.name}: a rollout feature needs worse: low or high")
         if self.role == "mask" and (self.baseline or self.churn or self.rollout):
             raise ValueError(f"{self.name}: a mask feature is never scored")
+        if self.role == "mask" and self.bad_direction is not None:
+            raise ValueError(f"{self.name}: a mask feature is never scored, so it has no bad_direction")
+        if self.role == "signal" and self.bad_direction is None:
+            raise ValueError(f"{self.name}: a signal feature needs bad_direction: low, high or both")
+        if self.rollout and self.bad_direction == "both":
+            raise ValueError(f"{self.name}: a rollout feature needs bad_direction low or high (one-sided)")
         for kind, template in self.queries.items():
             try:
                 string.Template(template).substitute(node='node!=""', window="120s", span="60s")
@@ -97,6 +116,30 @@ class FeatureDef(_Strict):
         if self.provider is not None:
             return ("node",)
         return tuple(sorted(self.queries))
+
+    @functools.cached_property
+    def fingerprint(self) -> str:
+        """`f_` + 16 hex digits of a sha256 over what determines the feature's values: name, unit,
+        queries (or provider), and the window semantics of the template variables the queries use
+        (data-formats §5, "Definition fingerprints")."""
+        used: set[str] = set()
+        for template in self.queries.values():
+            used.update(string.Template(template).get_identifiers())
+        ranges: dict[str, list[int]] = {}
+        if "window" in used:
+            ranges["window"] = [rate_window_seconds(w) for w in FINGERPRINT_WINDOWS]
+        if "span" in used:
+            ranges["span"] = [span_seconds(w) for w in FINGERPRINT_WINDOWS]
+        document = {
+            "format": FINGERPRINT_FORMAT,
+            "name": self.name,
+            "unit": self.unit,
+            "queries": dict(sorted(self.queries.items())),
+            "provider": self.provider,
+            "ranges": ranges,
+        }
+        canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+        return "f_" + hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 class UnavailableDef(_Strict):
@@ -147,10 +190,43 @@ class Catalogue(_Strict):
     def noise_floor(self, name: str) -> float:
         return self.get(name).noise_floor
 
-    def worse_sign(self, name: str) -> float:
-        """-1 when lower is worse, +1 when higher is worse, 0 when the feature has no direction."""
-        worse = self.get(name).worse
-        return -1.0 if worse == "low" else 1.0 if worse == "high" else 0.0
+    def bad_direction(self, name: str) -> BadDirection:
+        """The direction in which a change of the feature is bad (data-formats §5). Masks have none."""
+        direction = self.get(name).bad_direction
+        if direction is None:
+            raise ValueError(f"{name} is a mask feature: it has no bad_direction and is never scored")
+        return direction
+
+    def bad_sign(self, name: str) -> float:
+        """-1 when a fall is bad, +1 when a rise is bad, 0 when either is (`both`). For one-sided
+        tests (step and cohort modes), whose features are `low` or `high` by validation."""
+        direction = self.bad_direction(name)
+        return -1.0 if direction == "low" else 1.0 if direction == "high" else 0.0
+
+    def is_bad(self, name: str, delta: float) -> bool:
+        """Whether a move of `delta` (observed minus expected) is in the feature's bad direction."""
+        direction = self.bad_direction(name)
+        if direction == "low":
+            return delta < 0
+        if direction == "high":
+            return delta > 0
+        return delta != 0
+
+    def bad_note(self, name: str) -> str:
+        """The explanation's words for the feature's bad direction: `falling is bad` and so on."""
+        return BAD_NOTES[self.bad_direction(name)]
+
+    def fingerprint(self, name: str) -> str | None:
+        """The feature's definition fingerprint, or None when the catalogue has no such feature."""
+        for feature in self.features:
+            if feature.name == name:
+                return feature.fingerprint
+        return None
+
+    def fingerprints(self, names: Iterable[str] | None = None) -> dict[str, str]:
+        """Fingerprint by feature name: every feature, or those of `names` that exist."""
+        wanted = None if names is None else set(names)
+        return {f.name: f.fingerprint for f in self.features if wanted is None or f.name in wanted}
 
 
 def parse_catalogue(data: Any) -> Catalogue:

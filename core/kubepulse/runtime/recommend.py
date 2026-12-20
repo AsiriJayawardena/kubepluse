@@ -5,7 +5,7 @@
 - a baseline-mode detection on a node, when the node has an upgrade step (`cp_upgrade`,
   `node_upgrade`, `node_replace`) that started at or before the detection and ended at most
   `stepHorizonWindows` before it (or is still open), and one of its signals is a rollout feature
-  moving in its worse direction. It gets that step's id.
+  moving in its bad direction (`bad_direction` in features.yaml). It gets that step's id.
 Every other detection keeps `rollout_id` and `step_id` null. It is still reported (incidents use
 it), but it never changes a RolloutMonitor's recommendation.
 
@@ -35,10 +35,8 @@ LEVELS: Final[tuple[Action, ...]] = ("continue", "investigate", "pause")
 _RANK: Final = {level: i for i, level in enumerate(LEVELS)}
 
 
-def _worse(catalogue: Catalogue, feature: str, delta: float) -> bool:
-    if feature not in catalogue.rollout_features:
-        return False
-    return catalogue.worse_sign(feature) * delta > 0
+def _bad_rollout_move(catalogue: Catalogue, feature: str, delta: float) -> bool:
+    return feature in catalogue.rollout_features and catalogue.is_bad(feature, delta)
 
 
 def attribute(
@@ -64,7 +62,7 @@ def attribute(
             continue
         tied = None
         if detection.entity_kind == "node" and any(
-            _worse(catalogue, s.feature, s.delta) for s in detection.contributing_signals
+            _bad_rollout_move(catalogue, s.feature, s.delta) for s in detection.contributing_signals
         ):
             at = epoch(detection.ts)
             for start, stop, step_id in sorted(upgrades.get(detection.entity, ())):

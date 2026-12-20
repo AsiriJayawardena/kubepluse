@@ -8,6 +8,8 @@ for every detector.
   value is, as a fraction of the distance from the threshold to the end of the feature's range.
 - `sigma_risk`: piecewise linear through (2, 0), (4, 0.6), (6, 0.8), (10, 1.0) in the sustained
   deviation s (in sigmas): `investigate` (0.6) = 4 sigma for two windows, `pause` (0.8) = 6 sigma.
+- `sustained_bad`: the sustained deviation counts only in the feature's `bad_direction`
+  (data-formats §5, "Bad direction"): a move in the good direction is never risk.
 """
 
 from __future__ import annotations
@@ -37,6 +39,23 @@ def sigma_risk(sustained_sigmas: float) -> float:
     xs = [x for x, _ in SIGMA_ANCHORS]
     ys = [y for _, y in SIGMA_ANCHORS]
     return round(float(np.interp(abs(sustained_sigmas), xs, ys)), 4)
+
+
+def sustained_bad(z_previous: float, z_last: float, bad_direction: str) -> float:
+    """`min(|z_previous|, |z_last|)` when both windows deviate the same way and that way is bad for
+    the feature (`low`: both below, `high`: both above, `both`: either), else 0."""
+    if bad_direction == "low":
+        same_bad_side = z_previous < 0 and z_last < 0
+    elif bad_direction == "high":
+        same_bad_side = z_previous > 0 and z_last > 0
+    else:
+        same_bad_side = (z_previous > 0 and z_last > 0) or (z_previous < 0 and z_last < 0)
+    return min(abs(z_previous), abs(z_last)) if same_bad_side else 0.0
+
+
+def movement(value: float, reference: float) -> str:
+    """`fell to`, `rose to` or `stayed at`: which way `value` moved from `reference`."""
+    return "fell to" if value < reference else "rose to" if value > reference else "stayed at"
 
 
 def detection_id(detector: str, mode: str, entity_kind: str, entity: str, ts: str) -> str:

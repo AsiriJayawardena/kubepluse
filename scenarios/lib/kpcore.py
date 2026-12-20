@@ -505,6 +505,7 @@ def cmd_watch(a: argparse.Namespace) -> int:
         summary["errors"].append("port-forward to core did not become healthy")
     max_seen: Dict[str, float] = {}
     seen_ids: Dict[str, bool] = {}
+    entity_types: Dict[str, Any] = {}
     first_agent_silent: Optional[str] = None
     deadline = time.time() + a.max_s
     try:
@@ -561,6 +562,38 @@ def cmd_watch(a: argparse.Namespace) -> int:
                 }
                 summary["detections"].append(det)
                 emit_event(a.run_dir, "detect", str(det["ts"] or iso(ts)), **{k: v for k, v in det.items() if k != "ts"})
+            # Escalations: an incident on the entity that was already open when the watcher
+            # started and whose type changed to an expected one (S15: an unrelated incident on the
+            # node that the outage turns into node_down). The API has no type-change time, so the
+            # detection is stamped with the poll that first saw the new type (up to one poll interval
+            # plus the 15 s evaluation late; the ts_basis says so).
+            if core.tok and a.entity and ok:
+                est, edoc = core.api("GET", "/api/v1/incidents?" + q({"entity": a.entity, "state": "all", "limit": 20}))
+                for it in items_of(edoc) if est == 200 else []:
+                    iid = str(it.get("id") or "")
+                    if not iid or iid in seen_ids:
+                        continue
+                    typ = it.get("type")
+                    prev = entity_types.get(iid)
+                    entity_types[iid] = typ
+                    if prev is not None and prev != typ and typ in expect and it.get("state") == "open":
+                        seen_ids[iid] = True
+                        det = {
+                            "ts": iso(ts),
+                            "ts_observed": iso(ts),
+                            "ts_basis": "first poll that saw the incident (open before the watcher started) with type %s, previously %s; the API has no type-change time" % (typ, prev),
+                            "source": "api",
+                            "incident_id": iid,
+                            "type": typ,
+                            "previous_type": prev,
+                            "escalated": True,
+                            "entity": entity_key(it),
+                            "cause_rule": (it.get("cause") or {}).get("rule"),
+                            "severity": it.get("severity"),
+                            "expected": entity_key(it) == a.entity,
+                        }
+                        summary["detections"].append(det)
+                        emit_event(a.run_dir, "detect", str(det["ts"]), **{k: v for k, v in det.items() if k != "ts"})
             # Metrics detections: the open count of a type rose. Used for T_detect only without
             # the token; with it they are recorded in samples.jsonl as corroboration.
             if m is not None:
@@ -1250,7 +1283,7 @@ def cmd_check_s15(a: argparse.Namespace, tools: Tools) -> int:
                 )
             )
             if has_tok:
-                s15_api_checks(core, a, t_inject, doc)
+                s15_api_checks(core, a, t_inject, doc, watch)
             else:
                 for cid, exp in (
                     ("cause_rule", "cause.rule node_down.unreachable (Ready Unknown and the agent silent)"),
@@ -1327,16 +1360,133 @@ def cmd_check_s15(a: argparse.Namespace, tools: Tools) -> int:
     return 0
 
 
-def s15_api_checks(core: Core, a: argparse.Namespace, t_inject: Optional[datetime.datetime], doc: Dict[str, Any]) -> None:
+SLACK_S = 5
+
+
+def s15_fault_triggers(det: Dict[str, Any], node_key: str, t_inject: Optional[datetime.datetime]) -> List[Dict[str, Any]]:
+    """The incident's triggers that the outage causes, stamped at or after inject: the node's
+    `agent_silent` rule trigger and its `Ready` condition triggers (`<node key>#Ready=Unknown|False`).
+    Pressure conditions, pod reasons, events and detections are not fault triggers."""
+    res = []
+    for t in det.get("triggers") or []:
+        ref = str(t.get("ref") or "")
+        kind = t.get("kind")
+        mine = (kind == "rule" and ref == "agent_silent:%s" % node_key) or (kind == "reason" and ref.startswith(node_key + "#Ready="))
+        ts = parse_ts(t.get("ts"))
+        if mine and t_inject is not None and ts is not None and ts >= t_inject - datetime.timedelta(seconds=SLACK_S):
+            res.append(t)
+    res.sort(key=lambda t: str(t.get("ts") or ""))
+    return res
+
+
+def s15_pick_incident(
+    items: List[Dict[str, Any]], fetch: Any, t_inject: Optional[datetime.datetime], node_key: str
+) -> Tuple[Optional[Dict[str, Any]], str, List[Dict[str, Any]]]:
+    """The incident the S15 checks judge: (incident, case, fault triggers).
+
+    `opened`: an incident on the node that opened or re-opened at or after inject (the original
+    rule). `escalated`: an incident on the node that was already open before inject (for example
+    from an unrelated detection) and that ends as `node_down` with at least one fault trigger
+    stamped after inject. `fetch(id)` returns the incident's detail (the list may omit triggers).
+    An unrelated open incident, on another entity or without fault triggers, picks nothing."""
+    if t_inject is None:
+        return None, "none", []
+    mine = [it for it in items if entity_key(it) == node_key]
+    for it in mine:
+        opened = parse_ts(it.get("reopened_at")) or parse_ts(it.get("opened_at"))
+        if opened is not None and opened >= t_inject - datetime.timedelta(seconds=SLACK_S):
+            return it, "opened", s15_fault_triggers(fetch(str(it.get("id"))) or {}, node_key, t_inject)
+    for it in mine:
+        if it.get("type") != "node_down":
+            continue
+        det = fetch(str(it.get("id"))) or {}
+        trigs = s15_fault_triggers(det, node_key, t_inject)
+        if det.get("type") == "node_down" and trigs:
+            return it, "escalated", trigs
+    return None, "none", []
+
+
+def s15_opened_check(
+    case: str,
+    iid: str,
+    trigs: List[Dict[str, Any]],
+    watch_det: Optional[Dict[str, Any]],
+    t_inject: Optional[datetime.datetime],
+    window_s: int,
+    entity: str,
+    node_key: str,
+    api_opened: Optional[str],
+) -> Tuple[Dict[str, Any], Optional[str], str]:
+    """The `incident_opened` check for the picked incident, plus T_detect and its basis.
+    `opened`: T_detect is the incident's `opened_at` (or `reopened_at`). `escalated`: it is the first
+    poll that saw the type become node_down (watcher), else the later of the first agent_silent
+    trigger and the first node Ready trigger, a lower bound (the type needs both)."""
+    first = trigs[0].get("ts") if trigs else None
+    if case == "opened":
+        ts, basis = api_opened, "incident opened_at"
+    elif watch_det is not None and watch_det.get("incident_id") == iid and watch_det.get("escalated"):
+        ts, basis = watch_det.get("ts"), str(watch_det.get("ts_basis"))
+    else:
+        firsts = []
+        for pred in (lambda r: r.startswith("agent_silent:"), lambda r: "#Ready=" in r):
+            ts_list = [str(t.get("ts")) for t in trigs if pred(str(t.get("ref") or ""))]
+            if ts_list:
+                firsts.append(min(ts_list))
+        ts = max(firsts) if firsts else first
+        basis = "lower bound: the later of the first agent_silent and node Ready trigger stamps (the watcher did not see the type change)"
+    lat = secs_between(t_inject, parse_ts(ts))
+    ok = lat is not None and lat <= window_s
+    detail = "case %s: API incident %s on %s, first fault trigger at %s (%s s after inject); T_detect %s (%s s after inject), basis: %s" % (
+        case, iid, entity, first, secs_between(t_inject, parse_ts(first)), ts, lat, basis,
+    )
+    if case == "escalated":
+        detail += ". The incident was open before inject; it counts because it ends as node_down with fault triggers after inject. T_detect is an approximation, the API exposes no type-change time"
+    c = check(
+        "incident_opened",
+        "a node_down incident on %s opens, or an open one escalates to node_down, within %d s of inject" % (entity, window_s),
+        "pass" if ok else "fail",
+        detail,
+        value={"latency_s": lat, "source": "api", "ts": ts, "case": case, "first_fault_trigger_ts": first, "ts_basis": basis},
+    )
+    return c, ts, basis
+
+
+def s15_api_checks(
+    core: Core, a: argparse.Namespace, t_inject: Optional[datetime.datetime], doc: Dict[str, Any], watch: Optional[Dict[str, Any]] = None
+) -> None:
     node_key = "/Node//%s" % a.node
     st, lst = core.api("GET", "/api/v1/incidents?" + q({"entity": node_key, "state": "all", "limit": 50}))
     save(a, "incidents.json", {"status": st, "body": lst})
-    inc = None
-    for it in items_of(lst):
-        opened = parse_ts(it.get("reopened_at")) or parse_ts(it.get("opened_at"))
-        if t_inject is not None and opened is not None and opened >= t_inject - datetime.timedelta(seconds=5):
-            inc = it
-            break
+
+    def fetch(i: str) -> Dict[str, Any]:
+        _s, d = core.api("GET", "/api/v1/incidents/%s" % urllib.parse.quote(i))
+        return d if isinstance(d, dict) else {}
+
+    inc, case, trigs = s15_pick_incident(items_of(lst), fetch, t_inject, node_key)
+    doc["evidence"]["incident_case"] = case
+    doc["evidence"]["first_fault_trigger_ts"] = trigs[0].get("ts") if trigs else None
+    if inc is not None:
+        watch_det = None
+        for d in (watch or {}).get("detections") or []:
+            if d.get("incident_id") == str(inc.get("id")) and d.get("source") == "api":
+                watch_det = d
+                break
+        oc, ts, basis = s15_opened_check(
+            case, str(inc.get("id")), trigs, watch_det, t_inject, a.window_s, node_key, node_key,
+            str(inc.get("reopened_at") or inc.get("opened_at") or ""),
+        )
+        if inc.get("type") != "node_down":
+            oc["status"] = "fail"
+            oc["detail"] += "; the incident's type is %s, not node_down" % inc.get("type")
+        idx = [i for i, c in enumerate(doc["checks"]) if c["id"] == "incident_opened"]
+        if idx:
+            doc["checks"][idx[0]] = oc
+        else:
+            doc["checks"].append(oc)
+        doc["t_detect"] = ts
+        doc["detect_latency_s"] = oc["value"]["latency_s"]
+        doc["detect_source"] = "api"
+        doc["detect_basis"] = basis
     if inc is None:
         doc["checks"].append(check("cause_rule", "cause.rule node_down.unreachable", "fail", "HTTP %s: no incident on %s after inject" % (st, node_key)))
         doc["checks"].append(check("affected_pods", "affected.pod_keys lists the workload pods on the node", "fail", "no incident"))

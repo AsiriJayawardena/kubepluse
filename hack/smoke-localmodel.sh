@@ -106,7 +106,8 @@ http_code() { # curl args... -> the HTTP status code, 000 on a transport error
 # ------------------------------------------------------------------ 1. install with the model on
 log "1. install with remediation.localModel.enabled=true (context $CTX)"
 # Optional, for measuring: KUBEPULSE_LLM_CONTEXT_SIZE sets remediation.localModel.contextSize and
-# KUBEPULSE_PROVIDER_TIMEOUT_SECONDS sets remediation.provider.timeoutSeconds. Digits only, so
+# KUBEPULSE_PROVIDER_TIMEOUT_SECONDS sets remediation.localModel.timeoutSeconds (the chart renders it
+# as core's provider timeout; setting remediation.provider.timeoutSeconds is a render error). Digits only, so
 # nothing else can reach the values file.
 LLM_CONTEXT_SIZE="${KUBEPULSE_LLM_CONTEXT_SIZE:-}"
 PROVIDER_TIMEOUT="${KUBEPULSE_PROVIDER_TIMEOUT_SECONDS:-}"
@@ -115,7 +116,7 @@ case "$PROVIDER_TIMEOUT" in *[!0-9]*) die "KUBEPULSE_PROVIDER_TIMEOUT_SECONDS mu
 {
   printf 'remediation:\n  localModel:\n    enabled: true\n'
   if [ -n "$LLM_CONTEXT_SIZE" ]; then printf '    contextSize: %s\n' "$LLM_CONTEXT_SIZE"; fi
-  if [ -n "$PROVIDER_TIMEOUT" ]; then printf '  provider:\n    timeoutSeconds: %s\n' "$PROVIDER_TIMEOUT"; fi
+  if [ -n "$PROVIDER_TIMEOUT" ]; then printf '    timeoutSeconds: %s\n' "$PROVIDER_TIMEOUT"; fi
 } >"$TMP/localmodel-values.yaml"
 log "values: context size ${LLM_CONTEXT_SIZE:-chart default}, provider timeout ${PROVIDER_TIMEOUT:-chart default}"
 KUBEPULSE_EXTRA_VALUES="$TMP/localmodel-values.yaml" bash "$ROOT/hack/install.sh" install "$CTX" --dashboard-token ||

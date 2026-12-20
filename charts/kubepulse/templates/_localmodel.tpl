@@ -77,6 +77,9 @@ them, and a different value would silently be overridden. Messages are matched b
 {{- if and (ne $v.remediation.provider.model "local-model-name") (ne $v.remediation.provider.model $lm.alias) -}}
 {{- fail (printf "kubepulse: remediation.localModel.enabled=true renders remediation.provider.model itself (%s), but remediation.provider.model is %q. Leave model at its default." $lm.alias $v.remediation.provider.model) -}}
 {{- end -}}
+{{- if ne (int $v.remediation.provider.timeoutSeconds) 120 -}}
+{{- fail (printf "kubepulse: remediation.localModel.enabled=true renders remediation.provider.timeoutSeconds itself (from remediation.localModel.timeoutSeconds, %d), but remediation.provider.timeoutSeconds is %d. Leave it at 120 and set remediation.localModel.timeoutSeconds instead." (int $v.remediation.localModel.timeoutSeconds) (int $v.remediation.provider.timeoutSeconds)) -}}
+{{- end -}}
 {{- if $v.remediation.provider.apiKeySecret -}}
 {{- fail "kubepulse: remediation.localModel.enabled=true uses a key the chart generates (Secret kubepulse-llm-key), but remediation.provider.apiKeySecret is set. Leave it empty, or set remediation.localModel.enabled=false to use that provider." -}}
 {{- end -}}

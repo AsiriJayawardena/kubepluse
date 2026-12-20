@@ -363,7 +363,12 @@ remediation:
       sha256: ""
       alias: ""
     # Tokens, one slot. The prompt plus provider.maxTokens must fit (NOTES.txt warns otherwise).
-    contextSize: 4096
+    # Default 12288: core sends up to grounding.maxContextTokens (6000) of evidence plus instructions
+    # and asks for provider.maxTokens (1500).
+    contextSize: 12288
+    # Rendered as core's remediation.provider.timeoutSeconds while the local model is on (a CPU-only
+    # answer took 175 s on a laptop). Leave remediation.provider.timeoutSeconds at 120.
+    timeoutSeconds: 300
     # 0 = llama-server decides.
     threads: 0
     # Starting values, to be measured on kind. No CPU limit by default (a quota throttles inference);

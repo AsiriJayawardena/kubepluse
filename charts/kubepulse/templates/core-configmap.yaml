@@ -19,6 +19,7 @@ provider (templates/_localmodel.tpl; the validate guard keeps the user's provide
 {{- $_ := set $config.remediation.provider "baseUrl" (include "kubepulse.llmBaseUrl" .) -}}
 {{- $_ := set $config.remediation.provider "model" $lm.alias -}}
 {{- $_ := set $config.remediation.provider "apiKeySecret" (include "kubepulse.llmKeySecret" .) -}}
+{{- $_ := set $config.remediation.provider "timeoutSeconds" (int .Values.remediation.localModel.timeoutSeconds) -}}
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap

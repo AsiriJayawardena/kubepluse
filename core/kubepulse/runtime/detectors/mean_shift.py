@@ -11,7 +11,8 @@ data-formats §5, "Step mode". For every rollout feature (`rollout: true` in fea
   `node_drain`, `node_cordon`, `node_uncordon`).
 - **Score** at window end `e` for a change point `s`: reference = the points in
   `(s - preWindows, s]`, at least 5; `m` = their median, `scale = max(1.4826 x MAD, noise_floor)`.
-  Signed in the feature's worse direction:
+  Signed in the feature's `bad_direction` (`low` or `high` for every rollout feature), so a move in
+  the good direction never scores (data-formats §5, "Bad direction"):
   - `z_mean` = the mean of the post-step points within `stepHorizonWindows` of `s`, minus `m`,
     over `scale`: the change began within the horizon;
   - `z_now` = the smaller of the last two post-step points' deviations: it still holds;
@@ -38,7 +39,7 @@ from kubepulse.runtime.cost import CostMeter
 from kubepulse.runtime.features import Catalogue, load_catalogue
 from kubepulse.runtime.frame import FloatArray, ensure_normalized, epoch_seconds, iso, latest_ts
 from kubepulse.runtime.masking import in_spans, spans_for
-from kubepulse.runtime.risk import Evidence, build_detection, fmt, sigma_risk
+from kubepulse.runtime.risk import Evidence, build_detection, fmt, movement, sigma_risk
 from kubepulse.runtime.rollout import RolloutParams, Spans, epoch
 from kubepulse.runtime.types import Detection, DetectorCost, FeatureFrame, Mode, RolloutContext, RolloutStep
 
@@ -57,7 +58,7 @@ CHANGE_POINT_PRIORITY: Final = (
 
 @dataclass(frozen=True)
 class Shift:
-    score: float  # in sigmas, worse direction; 0 = nothing
+    score: float  # in sigmas, bad direction; 0 = nothing
     expected: float  # the reference median
     latest: float
     z_mean: float  # signed in the feature's unit direction
@@ -136,10 +137,10 @@ class MeanShiftDetector:
             risk = sigma_risk(shift.score)
             if risk <= 0:
                 continue
-            verb = "fell to" if shift.latest < shift.expected else "rose to"
             phrase = (  # the Greek sigma is deliberate: explanations are read by people
-                f"{feature} {verb} {fmt(shift.latest)} after step {step.id} ({step.kind} on {step.node}) "
-                f"(expected {fmt(shift.expected)}; {shift.z_mean:+.1f}σ on average since the step, "  # noqa: RUF001
+                f"{feature} {movement(shift.latest, shift.expected)} {fmt(shift.latest)} after step "
+                f"{step.id} ({step.kind} on {step.node}) (expected {fmt(shift.expected)}; "
+                f"{self.catalogue.bad_note(feature)}; {shift.z_mean:+.1f}σ on average since the step, "  # noqa: RUF001
                 f"{shift.z_latest:+.1f}σ now)"  # noqa: RUF001
             )
             found.append(
@@ -197,9 +198,9 @@ class MeanShiftDetector:
         post_ts, post = ts[after], values[after]
         if reference.size < MIN_REFERENCE_POINTS or post.size < 2:
             return None
-        sign = self.catalogue.worse_sign(feature)
+        sign = self.catalogue.bad_sign(feature)
         if sign == 0:
-            return None
+            return None  # `both` is refused on rollout features (one-sided test)
         expected, scale = robust_scale(reference, self.catalogue.noise_floor(feature))
         if sign * (reference[-1] - expected) / scale >= ONSET_SIGMAS:
             return None  # the change began before this step

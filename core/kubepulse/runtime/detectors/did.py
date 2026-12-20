@@ -13,11 +13,13 @@ data-formats §5, "Cohort mode". Difference-in-differences per rollout feature (
 - **Shared-shift guard:** when the pending cohort's median delta is itself at least
   `SHARED_SIGMAS x s` (either direction), the change is cluster-wide (the S1 lesson): cohort mode
   says nothing about this feature and leaves it to step and baseline modes.
-- **Cohort statistic:** `T = mean(upgraded deltas) - mean(pending deltas)`, signed so that worse is
-  positive, `z_T = T / (s x sqrt(1/n_u + 1/n_p))`, with a one-sided permutation p-value over node
+- **Cohort statistic:** `T = mean(upgraded deltas) - mean(pending deltas)`, signed in the feature's
+  `bad_direction` (`low` or `high` for every rollout feature), so an upgraded cohort that improves
+  relative to the pending one never scores (data-formats §5, "Bad direction").
+  `z_T = T / (s x sqrt(1/n_u + 1/n_p))`, with a one-sided permutation p-value over node
   labels: every arrangement when there are at most `permutations` of them, else `permutations`
   seeded random arrangements and `p = (1 + count) / (1 + permutations)`.
-- **Per upgraded node:** `z_u = (delta_u - median pending delta) / (s x sqrt(1 + 1/n_p))` in the worse
+- **Per upgraded node:** `z_u = (delta_u - median pending delta) / (s x sqrt(1 + 1/n_p))` in the bad
   direction, with the exact rank p-value among itself and the pending nodes. A node is named only
   when `z_u >= MIN_NODE_SIGMAS`.
 - **Gates:** a p-value gates its z only when the cluster has enough nodes for it to reach `alpha`
@@ -71,7 +73,8 @@ class Permutation:
 def permutation_p(values: FloatArray, treated: int, *, limit: int, rng: np.random.Generator) -> Permutation:
     """One-sided p of `mean(values[:treated]) - mean(values[treated:])` over label arrangements.
 
-    `values` are signed so that larger is worse; the first `treated` are the upgraded nodes.
+    `values` are signed so that larger is a move in the bad direction; the first `treated` are the
+    upgraded nodes.
     """
     n = values.size
     total = math.comb(n, treated)
@@ -193,9 +196,9 @@ class DidDetector:
         upgraded: Sequence[str],
         pending: Sequence[str],
     ) -> dict[str, Evidence]:
-        sign = self.catalogue.worse_sign(feature)
+        sign = self.catalogue.bad_sign(feature)
         if sign == 0:
-            return {}
+            return {}  # `both` is refused on rollout features (one-sided test)
         delta = self.deltas(frame, ctx, feature, end)
         treated = [n for n in upgraded if n in delta]
         control = [n for n in pending if n in delta]
@@ -229,9 +232,11 @@ class DidDetector:
             if risk <= 0:
                 continue
             did = delta[node] - median_control
+            verb = "fell" if did < 0 else "rose"
             phrase = (  # the Greek sigma is deliberate: explanations are read by people
-                f"{feature} moved {fmt(delta[node])} since the rollout began, against "
-                f"{fmt(median_control)} on pending nodes (difference {sign * z_node:+.1f}σ; "  # noqa: RUF001
+                f"{feature} {verb} by {fmt(abs(did))} relative to the pending nodes since the rollout "
+                f"began ({self.catalogue.bad_note(feature)}; it moved {fmt(delta[node])} against "
+                f"{fmt(median_control)} on pending nodes; difference {sign * z_node:+.1f}σ, "  # noqa: RUF001
                 f"upgraded cohort {sign * z_cohort:+.1f}σ, "  # noqa: RUF001
                 f"permutation p={test.p:.2g} over {n_u + n_p} nodes)"
             )

@@ -489,6 +489,9 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
     if not mode.startswith("on:"):
         return [f"unknown mode {mode!r}"]
     which = mode[3:]
+    provider_timeout = config["remediation"]["provider"].get("timeoutSeconds")
+    if provider_timeout != 300:
+        problems.append(f"core's provider timeoutSeconds is {provider_timeout!r}, want localModel.timeoutSeconds 300")
     if which == "custom":
         url, sha, file, alias = LLM_CUSTOM
     elif which in LLM_PRESETS:
@@ -535,7 +538,7 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
 
     for name, want in (
         ("--model", f"/models/{file}"), ("--alias", alias), ("--host", "0.0.0.0"), ("--port", "8080"),
-        ("--parallel", "1"), ("--ctx-size", "4096"), ("--api-key-file", "/etc/kubepulse/llm-key/apiKey"),
+        ("--parallel", "1"), ("--ctx-size", "12288"), ("--api-key-file", "/etc/kubepulse/llm-key/apiKey"),
     ):
         if flag(name) != want:
             problems.append(f"llama-server {name} is {flag(name)!r}, expected {want!r}")

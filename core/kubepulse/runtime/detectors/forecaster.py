@@ -18,10 +18,15 @@ cluster; drain-masked by the engine like every detector):
 - One batched forecast of 2 steps gives the 0.1, 0.5 and 0.9 quantiles for the two scored windows.
 - The predictive interval becomes a scale: `sigma = (q0.9 - q0.1) / (2 x 1.2816)` (the width of a
   normal's 80% interval), floored by the feature's `noise_floor`. `z = (observed - q0.5) / scale`.
-- The sustained score is `min(|z_t-1|, |z_t|)` when both deviate the same way, else 0; risk is
-  `risk.sigma_risk` (2 -> 0, 4 -> 0.6, 6 -> 0.8, 10 -> 1), the same mapping as `holt-winters`, so
-  `investigate` means a 4-scale miss of the forecast for two windows. A one-window spike scores 0.
-- `delta` = observed - forecast median; the explanation gives the forecast and its 80% interval.
+- The sustained score is `min(|z_t-1|, |z_t|)` when both deviate the same way and that way is the
+  feature's `bad_direction` (data-formats §5, "Bad direction"), else 0: a series that beats its
+  forecast in the good direction is never risk. Risk is `risk.sigma_risk` (2 -> 0, 4 -> 0.6,
+  6 -> 0.8, 10 -> 1), the same mapping as `holt-winters`, so `investigate` means a 4-scale miss of
+  the forecast in the bad direction for two windows. A one-window spike scores 0.
+- `delta` = observed - forecast median; the explanation gives the direction, that it is bad for the
+  feature, the forecast and its 80% interval.
+- Nothing is fitted, so there is no model to invalidate when a feature's definition changes: the
+  context is the scored frame itself (data-formats §5, "Definition fingerprints").
 
 **Unavailable.** When the libraries or the weight files are missing, or loading fails, the detector
 logs once (by reason class, never a path) and scores nothing; core never fails because of it.
@@ -53,7 +58,7 @@ from kubepulse.runtime.detectors.params import ParamError
 from kubepulse.runtime.features import Catalogue, load_catalogue
 from kubepulse.runtime.frame import FloatArray, SeriesKey, ensure_normalized, iso, latest_ts, series
 from kubepulse.runtime.models import missing_files, read_pin
-from kubepulse.runtime.risk import Evidence, build_detection, fmt, sigma_risk
+from kubepulse.runtime.risk import Evidence, build_detection, fmt, movement, sigma_risk, sustained_bad
 from kubepulse.runtime.types import Detection, DetectorCost, EntityKind, FeatureFrame, Mode, RolloutContext
 
 log = logging.getLogger(__name__)
@@ -423,20 +428,19 @@ class ForecasterDetector:
             low, median, high = quantiles[i]
             if not (np.isfinite(low).all() and np.isfinite(median).all() and np.isfinite(high).all()):
                 continue
-            scale = np.maximum((high - low) / Z_80, self.catalogue.noise_floor(key[2]))
+            feature = key[2]
+            scale = np.maximum((high - low) / Z_80, self.catalogue.noise_floor(feature))
             z = (np.asarray(observed) - median) / scale
             z_prev, z_last = float(z[0]), float(z[1])
-            sustained = min(abs(z_prev), abs(z_last)) if (z_prev > 0) == (z_last > 0) else 0.0
-            risk = sigma_risk(sustained)
+            risk = sigma_risk(sustained_bad(z_prev, z_last, self.catalogue.bad_direction(feature)))
             if risk <= 0:
                 continue
-            feature = key[2]
             value, expected = observed[1], float(median[1])
-            verb = "fell to" if value < expected else "rose to"
+            interval = f"{fmt(float(low[1]))} to {fmt(float(high[1]))}"
             phrase = (  # the Greek sigma is deliberate: explanations are read by people
-                f"{feature} {verb} {fmt(value)} (forecast {fmt(expected)}, 80% interval "
-                f"{fmt(float(low[1]))} to {fmt(float(high[1]))}; {z_prev:+.1f}σ and {z_last:+.1f}σ "  # noqa: RUF001
-                f"in the last two windows)"
+                f"{feature} {movement(value, expected)} {fmt(value)} (forecast {fmt(expected)}, 80% "
+                f"interval {interval}; {self.catalogue.bad_note(feature)}; "
+                f"{z_prev:+.1f}σ and {z_last:+.1f}σ in the last two windows)"  # noqa: RUF001
             )
             entity: tuple[EntityKind, str] = (key[0], key[1])  # type: ignore[assignment]
             by_entity.setdefault(entity, []).append(

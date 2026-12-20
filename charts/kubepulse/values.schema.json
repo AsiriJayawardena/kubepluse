@@ -427,7 +427,8 @@
               "if": {"required": ["url"], "properties": {"url": {"minLength": 1}}},
               "then": {"required": ["sha256"], "properties": {"sha256": {"minLength": 64}}}
             },
-            "contextSize": {"type": "integer", "minimum": 512, "maximum": 131072},
+            "contextSize": {"type": "integer", "minimum": 512, "maximum": 131072, "default": 12288},
+            "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 3600, "default": 300, "description": "Rendered as core's remediation.provider.timeoutSeconds while the local model is on."},
             "threads": {"type": "integer", "minimum": 0, "maximum": 256},
             "resources": {
               "type": "object",

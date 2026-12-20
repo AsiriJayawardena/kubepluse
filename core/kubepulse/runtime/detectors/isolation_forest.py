@@ -37,6 +37,16 @@ scores):
 **Score.** The isolation score `s` is scikit-learn's `-score_samples` (in (0, 1], about 0.5 for an
 ordinary point). The excess `e = (s - t) / (m - t)`: 0 at the contamination quantile of clean
 history, 1 at the most unusual clean vector.
+- **Only bad-direction deviations count** (data-formats §5, "Bad direction"). An isolation forest
+  has no notion of direction, so before a vector is scored each standardised deviation in its
+  feature's good direction is set to 0 (as if the feature sat at the node's clean median; `both`
+  keeps either side), then the dead zone applies. The forests are trained on the two-sided clean
+  vectors, unchanged, so a bad-direction anomaly scores exactly as before, while an improvement
+  (a probe that stops failing, CPU that falls) can neither raise the score nor be named. Zeroing
+  at the input rather than only dropping good features from the explanation matters: otherwise a
+  large improvement would raise the score and a bystander feature just past its dead zone would
+  take the blame. A node with no feature beyond the dead zone in its bad direction gets no
+  detection.
 - Baseline: the sustained excess `min(e_t-1, e_t)` of the node's last two windows, each scored with
   the `full` forest when every full feature is present in both, else `steady`. Risk is piecewise
   linear through (0, 0), (1, 0.6), (1.5, 0.8), (2, 1.0) (`EXCESS_ANCHORS`): `investigate` means
@@ -45,12 +55,18 @@ history, 1 at the most unusual clean vector.
   windows after its steps settled (a majority present). When the pending cohort's median excess
   is itself at least `SHARED_EXCESS` (1), the change is cluster-wide (the S1 lesson): no cohort
   detection. Else each upgraded node's risk is the anchors at `e_u - max(e_pending, 0)`, and it is
-  reported only when its strongest attributed feature is a rollout feature moving in its worse
-  direction (drains move CPU and memory between nodes by design). `step_id` is its upgrade step.
+  reported only when its strongest attributed feature is a rollout feature (drains move CPU and
+  memory between nodes by design). `step_id` is its upgrade step.
 
 **Explanation** (per-feature deviation, not path attribution): the features of the scoring forest
-ranked by `|z|` at the latest window. The signals are those beyond the dead zone (all features when
-none is), `weight = |z| / sum |z|` over them, `delta = observed - the node's clean median`.
+ranked by `|z|` at the latest window. The signals are those beyond the dead zone in their bad
+direction, `weight = |z| / sum |z|` over them, `delta = observed - the node's clean median`; with
+none, there is no detection. Each phrase says which way the feature moved and that it is bad.
+
+**Definition fingerprints** (data-formats §5): the fit keeps the fingerprint of every feature it
+has a baseline for. When any of them differs from the catalogue's, the whole fit stops scoring (a
+forest mixes every feature), and `discard_stale` (called by the engine's `refit_due`) drops it so
+the engine refits at once.
 
 **Known limits.** A feature that never left its dead zone in clean history gives the forest nothing
 to split on, so a deviation on it alone is invisible to this detector; `rules` and `holt-winters`
@@ -79,7 +95,7 @@ from kubepulse.runtime.detectors import params as checks
 from kubepulse.runtime.detectors.params import ParamError
 from kubepulse.runtime.features import Catalogue, load_catalogue
 from kubepulse.runtime.frame import FloatArray, ensure_normalized, iso, latest_ts, series
-from kubepulse.runtime.risk import Attribution, entity_detection, fmt, piecewise_risk
+from kubepulse.runtime.risk import Attribution, entity_detection, fmt, movement, piecewise_risk
 from kubepulse.runtime.rollout import RolloutParams, upgrade_step_of
 from kubepulse.runtime.types import (
     Detection,
@@ -212,6 +228,7 @@ class _Fit:
     skipped: dict[str, str] = field(default_factory=dict)
     fit_end: float | None = None
     fit_step: int = 60
+    fingerprints: dict[str, str] = field(default_factory=dict)  # feature -> definition at fit time
 
 
 def _round(value: float) -> float:
@@ -330,6 +347,7 @@ class IsolationForestDetector:
             fitted.baselines[(node, feature)] = Baseline(median, scale, int(values.size))
             grids.setdefault(node, {})[feature] = (ts, values)
         nodes = sorted(grids)
+        fitted.fingerprints = self.catalogue.fingerprints({feature for _, feature in fitted.baselines})
         for node in sorted(seen - set(grids)):
             fitted.skipped[node] = "insufficient_history"
         if not nodes:
@@ -411,6 +429,30 @@ class IsolationForestDetector:
         dead = self.params.deadzone_sigmas
         return np.asarray(np.sign(z) * np.maximum(np.abs(z) - dead, 0.0), dtype=np.float64)
 
+    def _bad_only(self, z: FloatArray, features: Sequence[str]) -> FloatArray:
+        """`z` (rows x features) with each deviation in its feature's good direction set to 0."""
+        directions = [self.catalogue.bad_direction(f) for f in features]
+        low = np.array([-np.inf if d in ("low", "both") else 0.0 for d in directions])
+        high = np.array([np.inf if d in ("high", "both") else 0.0 for d in directions])
+        return np.asarray(np.clip(z, low, high), dtype=np.float64)
+
+    # ------------------------------------------------------------ definition fingerprints
+
+    def stale_features(self) -> frozenset[str]:
+        """Features the current fit has a baseline for whose definition the catalogue changed."""
+        current = self.catalogue.fingerprints()
+        return frozenset(f for f, fp in self._fit.fingerprints.items() if current.get(f) != fp)
+
+    def discard_stale(self) -> frozenset[str]:
+        """Drop the whole fit when any of its features' definitions changed (its forests mix every
+        feature) and return those features; the engine then refits at once."""
+        stale = self.stale_features()
+        if stale:
+            old = self._fit
+            members = sorted({n for f in old.forests.values() for n in f.nodes} | set(old.skipped))
+            self._fit = _Fit(fit_step=old.fit_step, skipped=dict.fromkeys(members, "definition_changed"))
+        return stale
+
     # ------------------------------------------------------------ score
 
     def score(self, window: FeatureFrame, ctx: RolloutContext | None, mode: str) -> list[Detection]:
@@ -428,6 +470,9 @@ class IsolationForestDetector:
             return None
         if end - fit.fit_end > self.history_seconds:
             return None  # stale; the next refit replaces it
+        current = self.catalogue.fingerprints()
+        if any(current.get(f) != fp for f, fp in fit.fingerprints.items()):
+            return None  # fitted under another definition of a feature: never scores
         return fit
 
     def _values(self, frame: FeatureFrame, times: Sequence[float]) -> dict[str, dict[str, FloatArray]]:
@@ -475,7 +520,7 @@ class IsolationForestDetector:
         for name, items in batches.items():
             forest = fit.forests[name]
             assert forest.model is not None  # noqa: S101 - only fitted forests are picked
-            z = np.vstack([item[2] for item in items])
+            z = self._bad_only(np.vstack([item[2] for item in items]), forest.features)
             scores = -np.asarray(forest.model.score_samples(self._transform(z)), dtype=np.float64)
             excess = forest.excess(scores)
             for (node, i, _), score, e in zip(items, scores.tolist(), excess.tolist(), strict=True):
@@ -511,6 +556,9 @@ class IsolationForestDetector:
             risk = piecewise_risk(sustained, EXCESS_ANCHORS)
             if risk <= 0:
                 continue
+            attributions = self._attribute(fit, node, last)
+            if not attributions:
+                continue  # nothing moved past its dead zone in its bad direction
             detections.append(
                 entity_detection(
                     detector=self.name,
@@ -519,7 +567,7 @@ class IsolationForestDetector:
                     entity=node,
                     ts=iso(end),
                     risk=risk,
-                    attributions=self._attribute(fit, node, last),
+                    attributions=attributions,
                     lead=f"is unlike its own history, {self._phrase(last.forest, sustained)}",
                 )
             )
@@ -565,9 +613,11 @@ class IsolationForestDetector:
             if risk <= 0:
                 continue
             attributions = self._attribute(fit, node, latest[node])
+            if not attributions:
+                continue  # nothing moved past its dead zone in its bad direction
             strongest = max(attributions, key=lambda a: (a.weight, a.feature))
-            if not self._worse(strongest.feature, strongest.delta):
-                continue  # not a rollout risk: CPU or memory moved most, or a feature improved
+            if not self._rollout_risk(strongest.feature, strongest.delta):
+                continue  # not a rollout risk: CPU or memory moved most
             step = upgrade_step_of(ctx, node, end)
             detections.append(
                 entity_detection(
@@ -589,10 +639,9 @@ class IsolationForestDetector:
             )
         return detections
 
-    def _worse(self, feature: str, delta: float) -> bool:
-        if feature not in self.catalogue.rollout_features:
-            return False
-        return self.catalogue.worse_sign(feature) * delta > 0
+    def _rollout_risk(self, feature: str, delta: float) -> bool:
+        """A rollout feature moving in its bad direction (attributions only list bad moves)."""
+        return feature in self.catalogue.rollout_features and self.catalogue.is_bad(feature, delta)
 
     def _phrase(self, forest: Forest, sustained: float) -> str:
         if sustained >= 1.0:
@@ -602,27 +651,28 @@ class IsolationForestDetector:
         return f"{where} for two windows (isolation forest on its {forest.name} vector)"
 
     def _attribute(self, fit: _Fit, node: str, scored: _Scored) -> list[Attribution]:
-        """Per-feature deviation from the node's clean median (module docstring, Explanation)."""
+        """Per-feature deviation from the node's clean median, for the features beyond the dead
+        zone in their bad direction (module docstring, Explanation); [] when there is none."""
         dead = self.params.deadzone_sigmas
-        items = []
+        bad = []
         for feature, value in zip(scored.forest.features, scored.values, strict=True):
             base = fit.baselines[(node, feature)]
             z = (value - base.median) / base.scale
-            items.append((feature, value, base.median, z))
-        outside = [item for item in items if abs(item[3]) > dead] or items
-        total = sum(abs(item[3]) for item in outside)
-        out = []
-        for feature, value, median, z in outside:
-            verb = "fell to" if value < median else "rose to" if value > median else "stayed at"
-            out.append(
-                Attribution(
-                    feature=feature,
-                    delta=value - median,
-                    weight=abs(z) / total if total > 0 else 1.0 / len(outside),
-                    phrase=f"{feature} {verb} {fmt(value)} (typical {fmt(median)}; {z:+.1f} scales)",
-                )
+            if abs(z) > dead and self.catalogue.is_bad(feature, z):
+                bad.append((feature, value, base.median, z))
+        total = sum(abs(item[3]) for item in bad)
+        return [
+            Attribution(
+                feature=feature,
+                delta=value - median,
+                weight=abs(z) / total,
+                phrase=(
+                    f"{feature} {movement(value, median)} {fmt(value)} (typical {fmt(median)}; "
+                    f"{self.catalogue.bad_note(feature)}; {z:+.1f} scales)"
+                ),
             )
-        return out
+            for feature, value, median, z in bad
+        ]
 
     # ------------------------------------------------------------ cost and metadata
 
@@ -645,6 +695,7 @@ class IsolationForestDetector:
             "fit_runs": run_ids,
             "versions": {"scikit-learn": sklearn.__version__, "numpy": np.__version__},
             "forests": [fit.forests[k].metadata() for k in sorted(fit.forests)],
+            "fingerprints": dict(sorted(fit.fingerprints.items())),
             "skipped": dict(sorted(fit.skipped.items())),
             "baselines": [
                 {

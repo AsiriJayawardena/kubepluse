@@ -166,20 +166,39 @@ def test_probe_features_average_their_window_and_keep_it_at_a_coarse_fit_step() 
 
 
 @pytest.mark.parametrize(
-    "entry",
+    ("entry", "reason"),
     [
-        {"queries": {"node": "up{$nodes}"}},  # unknown template variable
-        {"queries": {"node": "up"}, "provider": "heartbeat"},  # both
-        {},  # neither
-        {"queries": {"node": "up"}, "baseline": True},  # no noise floor
-        {"queries": {"node": "up"}, "role": "mask", "churn": True},
-        {"queries": {"pod": "up"}},  # not an entity kind
+        ({"queries": {"node": "up{$nodes}"}}, "bad template variable"),
+        ({"queries": {"node": "up"}, "provider": "heartbeat"}, "either queries or a provider"),
+        ({}, "either queries or a provider"),
+        ({"queries": {"node": "up"}, "baseline": True}, "noise_floor above 0"),
+        ({"queries": {"node": "up"}, "role": "mask", "churn": True}, "never scored"),
+        ({"queries": {"pod": "up"}}, "node"),  # not an entity kind
+        ({"queries": {"node": "up"}, "bad_direction": None}, "needs bad_direction"),
+        ({"queries": {"node": "up"}, "bad_direction": "down"}, "bad_direction"),
+        ({"queries": {"node": "up"}, "role": "mask"}, "has no bad_direction"),
+        (
+            {"queries": {"node": "up"}, "rollout": True, "noise_floor": 0.1, "bad_direction": "both"},
+            "one-sided",
+        ),
     ],
 )
-def test_bad_catalogue_entries_are_refused(entry: dict[str, Any]) -> None:
-    feature = {"name": "x", "description": "d", "unit": "u", "source": "s", **entry}
-    with pytest.raises(CatalogueError):
+def test_bad_catalogue_entries_are_refused(entry: dict[str, Any], reason: str) -> None:
+    feature = {"name": "x", "description": "d", "unit": "u", "source": "s", "bad_direction": "low", **entry}
+    with pytest.raises(CatalogueError, match=reason):
         parse_catalogue({"version": 1, "features": [feature]})
+
+
+def test_a_signal_feature_without_a_bad_direction_fails_the_bundled_catalogue() -> None:
+    """data-formats §5, "Bad direction": validated at load, so a feature added without one fails."""
+    data = load_catalogue().model_dump()
+    next(f for f in data["features"] if f["name"] == "memory_pressure").pop("bad_direction")
+    with pytest.raises(CatalogueError, match="memory_pressure: a signal feature needs bad_direction"):
+        parse_catalogue(data)
+    for direction in ("low", "high", "both"):
+        feature = {"name": "x", "description": "d", "unit": "u", "source": "s", "bad_direction": direction}
+        parsed = parse_catalogue({"version": 1, "features": [{**feature, "queries": {"node": "up"}}]})
+        assert parsed.bad_direction("x") == direction
 
 
 def test_chunks_cover_the_range_without_overlap() -> None:

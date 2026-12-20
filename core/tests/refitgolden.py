@@ -6,6 +6,11 @@ returns what came out: each refit's Holt-Winters metadata and each window's dete
 file was recorded with this module against the code before the refit memory change (HEAD 8d03f8e,
 2026-12-17), so `test_runtime_refit_scale.py` checks that the change leaves small clusters exactly
 as they were. Regenerate it only for a deliberate behaviour change, and say so in the commit.
+
+Regenerated on 2026-12-20 for two deliberate changes (data-formats §5, "Bad direction" and
+"Definition fingerprints"): every Holt-Winters series gained `fingerprint`, and every explanation
+gained its direction note (`falling is bad`). A diff of the old and new documents showed nothing
+else moved: the same 28 detections with the same ids, risks and signals, and the same refits.
 """
 
 from __future__ import annotations

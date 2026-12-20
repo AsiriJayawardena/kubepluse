@@ -34,6 +34,11 @@ step and the features a fit uses, extracts only those at that step, and passes t
     history = extractor.extract(now - engine.history_seconds(), now, step=plan.step,
                                 features=plan.features, stop=stop)
     engine.fit(history, now=now, step=plan.step, stop=stop)
+
+**Definition fingerprints** (data-formats §5): `refit_due` asks every detector with a model to
+`discard_stale` the models fitted under a feature definition the catalogue no longer has; a
+detector that discarded any is due at once. Flagged points keep the fingerprint they were flagged
+under and are forgotten when it changes. `use_catalogue` swaps the catalogue everywhere.
 """
 
 from __future__ import annotations
@@ -43,7 +48,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol, runtime_checkable
 
 import numpy as np
 import numpy.typing as npt
@@ -97,6 +102,13 @@ MAX_ROLLOUT_LOOKBACK_SECONDS: Final = 24 * 3600
 # frame, plus transient copies while it is masked and split into series.
 FIT_POINT_BUDGET: Final = 1_000_000
 _TS_BITS: Final = 41  # milliseconds since the frame's first timestamp: about 70 years
+
+
+@runtime_checkable
+class _UsesCatalogue(Protocol):
+    """A detector that reads the feature catalogue (`use_catalogue` replaces it)."""
+
+    catalogue: Catalogue
 
 
 @dataclass(frozen=True)
@@ -209,6 +221,9 @@ class RuntimeEngine:
         # detector does not learn an anomaly it flagged as normal (fit on clean history only).
         # `restore_flags` rebuilds them from stored detections when a leader term starts.
         self._flagged: dict[SeriesKey, set[float]] = {}
+        # The definition fingerprint each series' flags were set under (data-formats §5); flags of
+        # a series whose feature definition changed since are forgotten.
+        self._flag_defs: dict[SeriesKey, str | None] = {}
 
     @classmethod
     def from_settings(
@@ -243,13 +258,35 @@ class RuntimeEngine:
         return [d for d in self.detectors if isinstance(d, Scheduled)]
 
     def refit_due(self, now: float) -> bool:
-        """True when a detector with a model was never fitted or its refit interval has passed."""
+        """True when a detector with a model was never fitted, its refit interval has passed, or
+        it just discarded models fitted under a feature definition that changed (it is then due at
+        once, not at its next interval)."""
+        due = False
         for detector in self._scheduled():
             assert isinstance(detector, Scheduled)  # noqa: S101 - narrowed by _scheduled
+            discard = getattr(detector, "discard_stale", None)
+            stale = discard() if callable(discard) else frozenset()
+            if stale:
+                log.warning(
+                    "detector %s: the definition of %s changed since its fit; models discarded, refitting",
+                    detector.name,
+                    ", ".join(sorted(stale)),
+                )
+                self._fitted_at.pop(detector.name, None)
             last = self._fitted_at.get(detector.name)
             if last is None or now - last >= detector.refit_seconds:
-                return True
-        return False
+                due = True
+        return due
+
+    def use_catalogue(self, catalogue: Catalogue) -> None:
+        """Use `catalogue` from now on: the engine, the modes' methods and every configured detector
+        that holds one. Models and flags fitted under a feature definition that changed are dropped
+        at the next `refit_due` and fit, and never score meanwhile (data-formats §5, "Definition
+        fingerprints")."""
+        self.catalogue = catalogue
+        for detector in [*self.detectors, *self.mode_detectors]:
+            if isinstance(detector, _UsesCatalogue):
+                detector.catalogue = catalogue
 
     def history_seconds(self) -> int:
         """How much trailing history `fit` wants (the longest detector history)."""
@@ -423,7 +460,9 @@ class RuntimeEngine:
 
         Called when a leader term starts, with the stored detections of the last history, so a
         restart or a new leader never fits on anomalies flagged before. Returns how many detections
-        were used; malformed ones are skipped.
+        were used; malformed ones are skipped. A stored detection carries no definition fingerprint,
+        so its flags are taken to be under the current definition (a stale flag only leaves a point
+        out of a fit; data-formats §5, "Definition fingerprints").
         """
         used = 0
         for doc in detections:
@@ -440,15 +479,23 @@ class RuntimeEngine:
         return used
 
     def flagged_points(self) -> dict[SeriesKey, tuple[float, ...]]:
-        """The flagged points by series (POSIX seconds, sorted): what the next fit leaves out."""
-        return {key: tuple(sorted(times)) for key, times in sorted(self._flagged.items())}
+        """The flagged points by series (POSIX seconds, sorted): what the next fit leaves out.
+        Flags set under a feature definition that has changed since are not listed."""
+        return {
+            key: tuple(sorted(times))
+            for key, times in sorted(self._flagged.items())
+            if self._flag_defs.get(key) == self.catalogue.fingerprint(key[2])
+        }
 
     def _flag(self, entity_kind: str, ts: str, pairs: Iterable[tuple[str, str]]) -> None:
         at = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
         for entity, feature in pairs:
-            self._flagged.setdefault((entity_kind, entity, feature), set()).update(
-                (at, at - self.window_seconds)
-            )
+            key = (entity_kind, entity, feature)
+            definition = self.catalogue.fingerprint(feature)
+            if key in self._flag_defs and self._flag_defs[key] != definition:
+                self._flagged.pop(key, None)  # flagged under the old definition: forgotten
+            self._flag_defs[key] = definition
+            self._flagged.setdefault(key, set()).update((at, at - self.window_seconds))
 
     def recommend(
         self, ctx: RolloutContext, detections: Iterable[Detection], ts: str | None = None
@@ -483,14 +530,17 @@ class RuntimeEngine:
         return costs
 
     def _prune_flags(self, now: float) -> None:
-        """Forget flags older than the longest history (a fault outlasting it becomes the norm)."""
+        """Forget flags older than the longest history (a fault outlasting it becomes the norm),
+        and every flag of a series whose feature definition changed since it was flagged."""
         horizon = now - self.history_seconds() - self.window_seconds
+        current = self.catalogue.fingerprints()
         for key in list(self._flagged):
             kept = {t for t in self._flagged[key] if t >= horizon}
-            if kept:
+            if kept and self._flag_defs.get(key) == current.get(key[2]):
                 self._flagged[key] = kept
             else:
                 del self._flagged[key]
+                self._flag_defs.pop(key, None)
 
     def _flag_drop(self, frame: FeatureFrame, now: float, step: int) -> npt.NDArray[np.bool_]:
         """Rows of `frame` (normalised) at flagged points. A flagged time t marks the first point at
