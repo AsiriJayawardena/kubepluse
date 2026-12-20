@@ -472,7 +472,9 @@ POD_NAME = "web-6c8d9f7b5-aaaaa"
 
 
 def unhealthy(*, first: float = 200, last: float = 290, object_uid: str | None = None) -> EventRecord:
-    (record,) = events(event("Unhealthy", READINESS, name=POD_NAME, first=ts(first), last=ts(last), object_uid=object_uid))
+    (record,) = events(
+        event("Unhealthy", READINESS, name=POD_NAME, first=ts(first), last=ts(last), object_uid=object_uid)
+    )
     return record
 
 
@@ -529,7 +531,14 @@ def test_an_unhealthy_event_counts_for_its_own_pod_until_it_is_ready_again(
 
 def test_failed_scheduling_ends_when_the_pod_is_scheduled() -> None:
     (record,) = events(
-        event("FailedScheduling", TAINT_MESSAGE, name=POD_NAME, first=ts(200), last=ts(290), controller="default-scheduler")
+        event(
+            "FailedScheduling",
+            TAINT_MESSAGE,
+            name=POD_NAME,
+            first=ts(200),
+            last=ts(290),
+            controller="default-scheduler",
+        )
     )
     pending = pod_state(node=None, phase="Pending", ready=False, unschedulable=(TAINT_MESSAGE, ts(200)))
     scheduled = pod_state(ready=False)
@@ -569,7 +578,9 @@ def test_the_event_hold_is_strict() -> None:
 # ---------------------------------------------------------------- likely trigger direction (§9)
 
 
-def node_change(summary: tuple[str, ...], *, op: str = "update", fields: tuple[str, ...] = ("spec.taints",)) -> ChangeView:
+def node_change(
+    summary: tuple[str, ...], *, op: str = "update", fields: tuple[str, ...] = ("spec.taints",)
+) -> ChangeView:
     found = view(
         {
             "id": "c_1",
@@ -593,7 +604,12 @@ def node_change(summary: tuple[str, ...], *, op: str = "update", fields: tuple[s
         (("uncordoned",), "update", ("spec.unschedulable",), False),
         (("taint +dedicated=gpu:NoSchedule",), "update", ("spec.taints",), True),
         (("taint -dedicated=gpu:NoSchedule",), "update", ("spec.taints",), False),
-        (("taint +dedicated=gpu:NoExecute", "taint -dedicated=gpu:PreferNoSchedule"), "update", ("spec.taints",), True),
+        (
+            ("taint +dedicated=gpu:NoExecute", "taint -dedicated=gpu:PreferNoSchedule"),
+            "update",
+            ("spec.taints",),
+            True,
+        ),
         (("taint +node.kubernetes.io/unschedulable:NoSchedule",), "update", ("spec.taints",), False),
         (("taint -node.kubernetes.io/unschedulable:NoSchedule",), "update", ("spec.taints",), False),
         (("label disk removed",), "update", ("metadata.labels[disk]",), True),

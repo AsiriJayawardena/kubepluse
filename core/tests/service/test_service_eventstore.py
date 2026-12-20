@@ -13,7 +13,10 @@ A fake API server (recorded-style `events.k8s.io/v1` objects) and a SQLite store
 - the incident controller fed by core's Events store: an `Unhealthy` Event alone (every container
   ready) opens a `probe_failure` incident with an `event` trigger, and the analysis pack's inputs
   carry the Event; without Events it opens nothing. S14 with the kubelet's Events gives the same one
-  `image_pull` incident linked to the image change, with `event` triggers too.
+  `image_pull` incident linked to the image change, with `event` triggers too. The S15 control (a
+  StatefulSet pod re-created under its name, Pending 61 s, then starting) opens nothing: the new pod's
+  Events start their own rows (`regarding` uid), and FailedScheduling and readiness end with the
+  condition.
 """
 
 from __future__ import annotations
@@ -35,14 +38,23 @@ from eventfixtures import backend, core_v1_event, k8s_event
 from incidentcore import Replica, sample
 from incidentfixtures import (
     BACKOFF_PULL,
+    NEW_VM,
     NOT_FOUND,
+    OLD_VM,
+    REFUSED,
     REGISTRY,
     TAINT_MESSAGE,
+    VM_NS,
+    VM_POD,
+    VOLUME_MESSAGE,
     at,
+    cordon_state,
     deployment,
+    drain_records,
     image_change,
     node,
     pod,
+    s15_vm_pod,
     ts,
 )
 from kubepulse.incidents.rules import event_signal
@@ -664,6 +676,91 @@ def test_an_unhealthy_event_alone_opens_a_probe_failure_incident(tmp_path: Path,
     finally:
         ingest.close()
         replica.close()
+
+
+def test_s15_control_through_the_events_store_opens_nothing(tmp_path: Path) -> None:
+    """S15 control on kind, finding b, end to end: the drain re-creates `kubepulse-vm-0` (its volume is
+    pinned to the cordoned worker-2), Pending for 61 s, then 59 s starting. The kubelet's Events go
+    through `observe` and the store into the incident controller. The new pod's readiness failures
+    start their own row (another `regarding` uid) instead of extending the old pod's, so the old pod's
+    failures are no signal, FailedScheduling ends at scheduling and readiness at Ready: no incident."""
+    replica = Replica(tmp_path / "core")
+    replica.changes(list(drain_records(cordon_s=0, uncordon_s=96)))
+    ingest = replica.core.events_store.ingest
+    ingest.open()
+    try:
+        for t in range(0, 601, 15):
+            worker2 = cordon_state("worker-2", rv="65", unschedulable=t < 96, taint=1 <= t < 97, managed=[])
+            vm = s15_vm_pod(t, scheduled_at=96, ready_at=155)
+            replica.objects(node("cp-1", control_plane=True), node("worker-1"), worker2, vm)
+            offers = []
+            if t >= 15:  # the old pod's row has grown for days; it takes its shutdown failures
+                last = min(t, 36)
+                offers.append(
+                    k8s_event(
+                        "Unhealthy",
+                        REFUSED,
+                        name=VM_POD,
+                        namespace=VM_NS,
+                        first=ts(-2 * 86400),
+                        last=ts(last),
+                        count=4800 + last // 2,
+                        uid="ev-vm-old",
+                        object_uid=OLD_VM,
+                    )
+                )
+            if t >= 35:
+                offers.append(
+                    k8s_event(
+                        "FailedScheduling",
+                        VOLUME_MESSAGE,
+                        name=VM_POD,
+                        namespace=VM_NS,
+                        first=ts(35),
+                        controller="default-scheduler",
+                        uid="ev-vm-fs",
+                        object_uid=NEW_VM,
+                    )
+                )
+            if t >= 106:
+                last = min(t, 150)
+                offers.append(
+                    k8s_event(
+                        "Unhealthy",
+                        REFUSED,
+                        name=VM_POD,
+                        namespace=VM_NS,
+                        first=ts(106),
+                        last=ts(last),
+                        count=1 + (last - 106) // 10,
+                        uid="ev-vm-new",
+                        object_uid=NEW_VM,
+                    )
+                )
+            for raw in offers:
+                ingest.offer(raw, via="watch")
+            if offers:
+                replica.store.merge_events(ingest.take(100))
+            assert replica.round(t) == "ok"
+        assert replica.store.list_incidents(IncidentFilter(), limit=10).items == []
+        rows = stored(replica.store, object_key=f"/Pod/{VM_NS}/{VM_POD}")
+        assert sorted((r["reason"], r["regarding_uid"], r["first_seen"]) for r in rows) == [
+            ("FailedScheduling", NEW_VM, ts(35)),
+            ("Unhealthy", NEW_VM, ts(106)),
+            ("Unhealthy", OLD_VM, ts(-2 * 86400)),
+        ]
+    finally:
+        ingest.close()
+        replica.close()
+
+
+def test_observe_keeps_the_regarding_uid() -> None:
+    parsed = observe(k8s_event("Unhealthy", LIVENESS, name="web-1", first=ts(0), object_uid="uid-pod-web-1"))
+    assert parsed is not None
+    assert parsed.regarding_uid == "uid-pod-web-1"
+    unnamed = observe(k8s_event("Unhealthy", LIVENESS, name="web-1", first=ts(0)))
+    assert unnamed is not None
+    assert unnamed.regarding_uid == ""
 
 
 def test_s14_with_events_links_the_image_change_and_records_event_triggers(tmp_path: Path) -> None:

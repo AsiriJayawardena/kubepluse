@@ -121,7 +121,7 @@ export function SettingField(props: SettingFieldProps) {
   const label = labelOf(field.key);
   const locked = lockedOptions(field);
   return (
-    <div className={['kp-setting', control.kind === 'json' ? 'kp-setting--wide' : null].filter(Boolean).join(' ')} role="group" aria-label={label}>
+    <div className={['kp-setting', control.kind === 'json' ? 'kp-setting--wide' : null].filter(Boolean).join(' ')} role="group" aria-label={`${label} setting`}>
       <Input {...props} />
       <p className="kp-setting__description">{field.description}</p>
       {locked.length > 0 ? (

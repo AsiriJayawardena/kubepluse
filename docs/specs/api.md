@@ -238,7 +238,7 @@ An analysis job explains one incident with the LLM (ADR-0009; data-formats §9, 
 
 ## Events (`/events`)
 
-The leader keeps Kubernetes Events in the store (data-formats §10; config.md "Events store"): one row per episode of (`regarding`, `reason`, `reporting_controller`), with its count, first and latest occurrence and the newest message, scrubbed of credentials. Every replica serves the reads from the store.
+The leader keeps Kubernetes Events in the store (data-formats §10; config.md "Events store"): one row per episode of (`regarding`, `reason`, `reporting_controller`) about one object (a pod re-created under its name starts a new row), with its count, first and latest occurrence and the newest message, scrubbed of credentials. Every replica serves the reads from the store.
 
 - **KubeEvent:** `{id, ts, first_seen, type, reason, regarding, note, reporting_controller, count}` (data-formats §10). `ts` is the latest occurrence.
 - **`GET /events`** takes:

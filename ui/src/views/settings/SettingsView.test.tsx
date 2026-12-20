@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resetAuth, signIn } from '../../api/auth';
 import { HEALTH_POLL_MS } from '../../api/hooks/health';
-import type { AuditList } from '../../api/types';
 import { never, problem } from '../../test/api';
 import { readyzFailingFixture } from '../../test/fixtures';
 import { setViewportWidth } from '../../test/matchMedia';
 import { renderRoute } from '../../test/render';
+import { tokenModeSettingsRoutes } from '../../test/settingsFixtures';
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -116,38 +116,28 @@ describe('Settings: system health', () => {
   });
 });
 
-describe('Settings: configuration and write access', () => {
-  it('is read-only: no editing control, and it says why', async () => {
+describe('Settings: write access', () => {
+  it('is read-only in auth mode none: every control is disabled, and it says why', async () => {
     renderRoute('/settings');
     const config = await region('Settings');
     expect(await within(config).findByText('Settings are read-only here')).toBeInTheDocument();
-    expect(within(config).getByText('Runtime detectors')).toBeInTheDocument();
-    await waitFor(() => expect(within(config).getAllByText('Chart or config file').length).toBe(4));
-    expect(within(config).queryByRole('textbox')).toBeNull();
-    expect(within(config).queryByRole('spinbutton')).toBeNull();
-    expect(within(config).queryByRole('button', { name: /save|apply|edit/i })).toBeNull();
-  });
-
-  it('after a refused write (auth mode none) says writes are off and how to turn them on', async () => {
-    renderRoute('/settings', { initialWrites: 'disabled' });
-    const config = await region('Settings');
+    expect(await within(config).findByLabelText('Temperature')).toBeDisabled();
+    expect(within(config).getByLabelText('Remediation mode')).toBeDisabled();
+    expect(within(config).queryByRole('button', { name: /review/i })).toBeNull();
     expect(within(config).getByText(/This dashboard is read-only/)).toBeInTheDocument();
     expect(within(config).getByText(/dashboard-token/)).toBeInTheDocument();
-    expect(within(config).queryByRole('button', { name: 'Sign in with the token' })).toBeNull();
-    const about = await region('About');
-    expect(within(about).getByText('none')).toBeInTheDocument();
   });
 
-  it('offers sign-in while the mode is not known, and a signed-in note afterwards', async () => {
-    const first = renderRoute('/settings');
+  it('offers sign-in while writes are allowed but nobody is signed in, and a note once signed in', async () => {
+    const first = renderRoute('/settings', { api: tokenModeSettingsRoutes().routes });
     const config = await region('Settings');
-    expect(within(config).getByRole('button', { name: 'Sign in with the token' })).toBeInTheDocument();
+    expect(await within(config).findByRole('button', { name: 'Sign in with the token' })).toBeInTheDocument();
     first.unmount();
 
     signIn('t-123', { remember: false });
-    renderRoute('/settings');
+    renderRoute('/settings', { api: tokenModeSettingsRoutes().routes });
     const signedIn = await region('Settings');
-    expect(within(signedIn).getByText(/You are signed in with a dashboard token/)).toBeInTheDocument();
+    expect(await within(signedIn).findByText(/You are signed in with a dashboard token/)).toBeInTheDocument();
     expect(within(signedIn).queryByRole('button', { name: 'Sign in with the token' })).toBeNull();
   });
 });
@@ -163,48 +153,36 @@ describe('Settings: appearance and about', () => {
     expect(within(appearance).getByRole('link', { name: /Audit log/ })).toHaveAttribute('href', '/audit');
   });
 
-  it('reports only what core exposes, and says what it does not', async () => {
+  it('shows what GET /about reports: version, commit, auth mode, store, leader, provider, endpoint, key and redaction', async () => {
     renderRoute('/settings');
     const about = await region('About');
-    expect(await within(about).findByText('v1.23.17')).toBeInTheDocument();
-    expect(within(about).getByText(/core exposes no version endpoint yet/)).toBeInTheDocument();
-    expect(within(about).getByText(/core exposes no remediation setting yet/)).toBeInTheDocument();
-    expect(within(about).getByText(/no provider call is recorded yet/)).toBeInTheDocument();
+    expect(await within(about).findByText('0.1.0')).toBeInTheDocument();
+    expect(within(about).getByText('f489f27a1b2c')).toBeInTheDocument();
+    expect(within(about).getByText('Read-only')).toBeInTheDocument();
+    expect(within(about).getByText('sqlite')).toBeInTheDocument();
+    expect(within(about).getByText('Leader')).toBeInTheDocument();
+    expect(within(about).getByText(/Advise only/)).toBeInTheDocument();
+    expect(within(about).getByText('gpt-4o-mini')).toBeInTheDocument();
+    expect(within(about).getByText('https://api.openai.com')).toBeInTheDocument();
+    expect(within(about).getByText('Outside the cluster')).toBeInTheDocument();
+    expect(within(about).getByText('kubepulse-llm-key')).toBeInTheDocument();
+    expect(within(about).getByText('Key file mounted')).toBeInTheDocument();
+    expect(within(about).getByText(/never returned or shown/)).toBeInTheDocument();
+    expect(within(about).getByText('ips, hostnames, tokens')).toBeInTheDocument();
   });
 
-  it('names the provider and model of the newest audited call, never a secret', async () => {
-    const audit: AuditList = {
-      next_cursor: null,
-      items: [
-        {
-          type: 'provider_call',
-          ref: 'c_1',
-          ts: '2026-12-15T11:00:10Z',
-          provider_call: {
-            id: 'c_1',
-            ts: '2026-12-15T11:00:10Z',
-            kind: 'remediation',
-            provider: 'openai-compatible',
-            model: 'gpt-4o-mini',
-            params: {},
-            prompt_sha256: 'abc',
-            prompt_redacted: 'x',
-            response: null,
-            outcome: 'ok',
-            error: null,
-            latency_ms: 10,
-            tokens_in: 1,
-            tokens_out: 1,
-            cost_usd: null,
-            suggestion_id: 's_1',
-          },
-        },
-      ],
-    };
-    const { api } = renderRoute('/settings', { api: { 'GET /api/v1/audit': { body: audit } } });
+  it('says an in-cluster endpoint stays in the cluster, and shows a token-mode core as writable', async () => {
+    renderRoute('/settings', { api: tokenModeSettingsRoutes().routes });
     const about = await region('About');
-    expect(await within(about).findByText('gpt-4o-mini')).toBeInTheDocument();
-    expect(within(about).getByText('openai-compatible')).toBeInTheDocument();
-    expect(api.callsTo('GET', '/api/v1/audit')[0]?.searchParams.get('limit')).toBe('1');
+    expect(await within(about).findByText('Stays in the cluster')).toBeInTheDocument();
+    expect(within(about).getByText('Writes allowed')).toBeInTheDocument();
+    expect(within(about).getByText('token')).toBeInTheDocument();
+  });
+
+  it('shows an error notice when /about fails, and keeps the rest of the page', async () => {
+    renderRoute('/settings', { api: { 'GET /api/v1/about': problem(500, null, 'boom', 'Server Error') } });
+    const about = await region('About');
+    expect(await within(about).findByText('Could not load what core reports about itself')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Appearance' })).toBeInTheDocument();
   });
 });

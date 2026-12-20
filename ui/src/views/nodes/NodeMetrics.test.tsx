@@ -16,6 +16,38 @@ function chart(section: HTMLElement, name: string): HTMLElement {
   return within(section).getByRole('region', { name });
 }
 
+describe('Node detail probe failures', () => {
+  it('draws the failure rate of the four probes next to probe success', async () => {
+    renderRoute('/nodes/cp-1');
+    const section = await metrics();
+    const rate = chart(section, 'Probe failure rate');
+    const canvas = await within(rate).findByTestId('chart-canvas');
+    expect(canvas).toHaveAttribute('data-series', 'Host cross-node|Pod cross-node|DNS|Large payload');
+    expect(canvas).toHaveAttribute('data-unit', 'ratio');
+    expect(canvas).toHaveAttribute('data-domain', '0,1');
+  });
+
+  it('splits one probe\'s failures by reason, in at most four series per chart, and follows the probe menu', async () => {
+    const { user, api } = renderRoute('/nodes/cp-1');
+    const section = await metrics();
+    const reasons = await within(section).findByRole('region', { name: 'Failure reasons: Pod cross-node' });
+    expect(await within(reasons).findByTestId('chart-canvas')).toHaveAttribute('data-series', 'Timeout|DNS error|Connection refused|HTTP status');
+    expect(await within(within(section).getByRole('region', { name: 'Other failures: Pod cross-node' })).findByTestId('chart-canvas')).toHaveAttribute('data-series', 'Other');
+    await user.selectOptions(within(section).getByLabelText('Failure reasons for'), 'dns');
+    expect(await within(section).findByRole('region', { name: 'Failure reasons: DNS' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(api.callsTo('GET', '/api/v1/nodes/cp-1/series').some((u) => u.searchParams.get('feature') === 'probe_failure_rate:dns:timeout')).toBe(true),
+    );
+  });
+
+  it('groups the failure series in the rollout feature picker', async () => {
+    // The picker lives on the rollout monitor; its groups come from the catalogue.
+    const { groupFeatures } = await import('../../components/charts/featureGroups');
+    const groups = groupFeatures(['node_cpu', 'probe_failure_rate:dns', 'probe_failure_rate:dns:timeout', 'probe_success:dns', 'probe_latency_p95']);
+    expect(groups.map((g) => g.label)).toEqual(['Probe success', 'Probe failure rate', 'Probe failure reasons', 'Probe latency', 'Node resources']);
+  });
+});
+
 describe('Node detail metrics', () => {
   it('draws probe success, latency, CPU and memory charts', async () => {
     renderRoute('/nodes/cp-1');

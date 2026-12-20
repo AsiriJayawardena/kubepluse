@@ -204,7 +204,7 @@ function settingsChanged(data: unknown): NotifyInput | null {
     kind: 'info',
     surface: 'toast',
     title: 'Settings changed',
-    body: `${what} was changed by someone else.${pending > 0 ? ` ${pending} ${pending === 1 ? 'setting is' : 'settings are'} waiting for a core restart.` : ''}`,
+    body: `${what} ${keys.length > 1 ? 'were' : 'was'} changed by someone else.${pending > 0 ? ` ${pending} ${pending === 1 ? 'setting is' : 'settings are'} waiting for a core restart.` : ''}`,
     link: { to: '/settings#configuration', label: 'View settings' },
     quietOn: '/settings',
   };

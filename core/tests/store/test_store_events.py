@@ -7,6 +7,8 @@ Covered:
 - an older version never moves a row back; versions of one object in one batch count once;
 - the 1-hour episode gap (exactly one hour joins, more starts a new row); an object already
   counted stays in its row; an occurrence within the gap of two rows joins the newer;
+- a pod re-created under its name (another `regarding` uid) starts a new row, ids included; rows
+  without a uid take the first one; the incident controller's rows carry `regarding_uid`;
 - relist replays in any order and batching are idempotent; per-object counts are bounded;
 - reads: the API list (filters, order, cursor), the incident controller's rows, an analysis pack's
   rows, timeline items (Warning only, keyset);
@@ -49,6 +51,7 @@ def obs(
     first: float = 0,
     last: float | None = None,
     type_: str = "Warning",
+    regarding_uid: str = "",
 ) -> EventObservation:
     return EventObservation(
         uid=uid,
@@ -60,6 +63,7 @@ def obs(
         count=count,
         first_seen=ts(first),
         last_seen=ts(first if last is None else last),
+        regarding_uid=regarding_uid,
     )
 
 
@@ -189,6 +193,82 @@ def test_an_occurrence_within_the_gap_of_two_rows_joins_the_newer(repo: Store) -
     newer, older = rows(repo)
     assert (newer["count"], newer["first_seen"]) == (2, ts(2500))
     assert older["count"] == 1
+
+
+VM = "/Pod/kubepulse-system/kubepulse-vm-0"
+REFUSED = "Readiness probe failed: dial tcp 10.244.2.9:8428: connect: connection refused"
+
+
+def vm(uid: str, regarding_uid: str, **kw: Any) -> EventObservation:
+    return obs(uid, regarding=VM, reason="Unhealthy", note=REFUSED, regarding_uid=regarding_uid, **kw)
+
+
+def test_a_pod_recreated_under_its_name_starts_a_new_row(repo: Store) -> None:
+    """S15 control: the drain re-creates the StatefulSet pod `kubepulse-vm-0` 21 s after its last
+    readiness failure. Its own failures start a row of their own (another uid), not one more update
+    of the old pod's row."""
+    repo.merge_events([vm("ev-old", "uid-old", count=40, first=-2 * 86400, last=36)])
+    stats = repo.merge_events([vm("ev-new", "uid-new", count=3, first=106, last=150)])
+    assert stats.inserted == 1
+    newer, older = rows(repo)
+    assert (older["first_seen"], older["ts"], older["count"], older["regarding_uid"]) == (
+        ts(-2 * 86400),
+        ts(36),
+        40,
+        "uid-old",
+    )
+    assert (newer["first_seen"], newer["ts"], newer["count"], newer["regarding_uid"]) == (
+        ts(106),
+        ts(150),
+        3,
+        "uid-new",
+    )
+    assert newer["id"] == event_id(VM, "Unhealthy", "kubelet", ts(106), "uid-new")
+    assert newer["id"] != event_id(VM, "Unhealthy", "kubelet", ts(106))
+    # The old pod's Event object, seen again, stays in its row; another object about the new pod joins
+    # the new pod's row; an occurrence of the old pod within the gap never joins the new pod's row.
+    repo.merge_events([vm("ev-old", "uid-old", count=41, first=-2 * 86400, last=37)])
+    repo.merge_events([vm("ev-new-2", "uid-new", count=2, first=160, last=170)])
+    repo.merge_events([vm("ev-old-2", "uid-old", count=1, first=40, last=40)])
+    newer, older = rows(repo)
+    assert (older["count"], older["ts"], older["regarding_uid"]) == (42, ts(40), "uid-old")
+    assert (newer["count"], newer["ts"], newer["regarding_uid"]) == (5, ts(170), "uid-new")
+    # A relist of the same versions changes nothing.
+    stats = repo.merge_events(
+        [
+            vm("ev-old", "uid-old", count=41, first=-2 * 86400, last=37),
+            vm("ev-new", "uid-new", count=3, first=106, last=150),
+            vm("ev-new-2", "uid-new", count=2, first=160, last=170),
+            vm("ev-old-2", "uid-old", count=1, first=40, last=40),
+        ]
+    )
+    assert (stats.inserted, stats.updated, stats.unchanged) == (0, 0, 4)
+
+
+def test_a_row_without_a_regarding_uid_takes_the_first_one_then_splits(repo: Store) -> None:
+    """Rows stored before the regarding uid was kept (and Events that name none) are joined by the
+    gap alone; once a row knows a uid, another uid starts a new row."""
+    repo.merge_events([vm("ev-1", "", count=5, first=0, last=50)])
+    (row,) = rows(repo)
+    assert row["regarding_uid"] is None
+    repo.merge_events([vm("ev-2", "uid-a", count=2, first=60, last=70)])
+    (row,) = rows(repo)
+    assert (row["count"], row["regarding_uid"]) == (7, "uid-a")
+    repo.merge_events([vm("ev-3", "uid-b", first=80, last=80)])
+    newer, older = rows(repo)
+    assert (older["count"], older["regarding_uid"]) == (7, "uid-a")
+    assert (newer["count"], newer["regarding_uid"]) == (1, "uid-b")
+    # An Event that names no object uid joins the newest row within the gap, as before.
+    repo.merge_events([vm("ev-4", "", first=90, last=90)])
+    assert [r["count"] for r in rows(repo)] == [2, 7]
+
+
+def test_the_incident_controllers_rows_carry_the_regarding_uid(repo: Store) -> None:
+    repo.merge_events([vm("ev-new", "uid-new", count=3, first=106, last=150)])
+    (found,) = repo.event_rows_since(ts(100), reasons=("Unhealthy",), kinds=(("", "Pod"),), limit=10)
+    record = event_from_object(found)
+    assert record is not None
+    assert (record.regarding_uid, record.ref) == ("uid-new", found["id"])
 
 
 def episodes(items: list[dict[str, Any]]) -> list[tuple[Any, ...]]:

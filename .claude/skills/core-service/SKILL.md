@@ -50,9 +50,10 @@ Watch `events.k8s.io/v1` Events and persist `{ts, first_seen, type, reason, rega
   - `DELETED` (TTL expiry) is ignored: the row stays.
 - **Writer:** batches of 500 after a 0.5 s linger, `merge_events` on a worker thread. A failed batch goes back to the front and is retried with backoff. Losing the Lease stops the informer and empties the buffer.
 - **Rows (`store/events.py`):**
-  - one row per episode of (regarding, reason, reporting_controller): a gap over 1 h starts a new row, and an object already counted stays in its row;
-  - `uids` keeps `[count, last]` per Event object (at most 128), so relists and new leaders count nothing twice;
-  - ids are `e_` plus a sha256 of the key and the creation `first_seen`;
+  - one row per episode of (regarding, reason, reporting_controller) about one object: a gap over 1 h starts a new row, an occurrence with another `regarding` uid (a StatefulSet pod re-created under its name) never joins the row, and an object already counted stays in its row;
+  - `uids` keeps `[count, last]` per Event object, plus its `regarding` uid when it names one (at most 128), so relists and new leaders count nothing twice; rows from before the uid was kept take the first uid that joins them;
+  - ids are `e_` plus a sha256 of the key, the creation `first_seen` and the `regarding` uid when known;
+  - `event_document` adds `regarding_uid` (the row's newest object's) for the incident controller; the API's KubeEvent model drops it;
   - `note` and `type` follow the newest occurrence.
 - **Redaction before storing (`scrub_note`):** the redaction layer's `tokens` and `emails` masks with a fixed `<redacted>` stand-in, plus credential-named keys after a separator (`DB_PASSWORD=`, `?access_token=`). Image digests are protected; IPs and host names stay (packs redact again on the way out). Cut to 1,024 characters.
 - **Readers:**
@@ -78,7 +79,7 @@ The contract is data-formats §8 and the configuration is `core.changes`.
   - Any difference in the comparable form produces a record: the reduced object without `status` and without metadata other than labels and annotations.
   - Nodes: labels, taints, cordon and kubelet version.
   - Skipped: objects with a controller ownerReference, the runtime-state kinds in `changes/record.py` `SKIPPED_KINDS`, and ignored annotations (config plus `control-plane.alpha.kubernetes.io/leader`).
-- **Manager and actor:** use the managedFields entry this change *touched* (new, or its `time` moved; the newest if several). Otherwise use the newest entry. Deletes name no manager and get the actor `unknown`. The actor comes from `controllerManagers`.
+- **Manager and actor:** use the managedFields entry this change *touched* (new, or its `time` moved; the newest if several). Otherwise, when exactly one manager's entry vanished, that manager (a removal: `kubectl uncordon` drops the entry `kubectl cordon` wrote for `spec.unschedulable`; the record's `ts` is then the observed time). Otherwise the newest entry. `Attribution.basis` (`touched`, `removed`, `newest`) says which; §8 has no confidence field, so it stays internal. Deletes name no manager and get the actor `unknown`. The actor comes from `controllerManagers`.
 - **Summaries:** one rule per field family (`changes/summary.py`), each with table tests. Unknown fields fall back to one `changed: …` line.
 - **Diff:** JSON Patch with a `before` value on each op. Hidden ops are `{op, path, key, value_changed: true}`. Set `redacted: true` when reduction hid a value other than an annotation value.
 - **Ids:** deterministic (`c_` plus a sha256 of key, uid, op and resourceVersion). The store inserts or ignores, so replicas and leader changes never duplicate records.
@@ -109,6 +110,8 @@ The contract is data-formats §9 and the configuration is `incidents`.
   - `detection_from_dict` (no pandas import);
   - `workload_from_object`.
 - `rules.py`: `RULES` (the table as data, one test per row in `tests/incidents/test_incidents_rules.py`), `EVENT_RULES`, `classify`, `describe` (likely-cause text), `CHANGE_KINDS` (which changes can be a row's likely trigger).
+- `links.py`: the likely trigger is the nearest linked change at or before `trigger_cutoff` (opening, and the earliest start of the row's own signals plus `TRIGGER_SKEW` = 10 s; `_Entity.starts`, seeded on restore from `reason` trigger refs) of the row's kind and direction: for `unschedulable` a Node record counts only when `narrows_scheduling` (cordon, taint added except the controller's `node.kubernetes.io/unschedulable` mirror, label removed or changed, delete), read from `summary` lines. Linked changes stay evidence (an uncordon is linked, never the trigger).
+- `signals.py` `event_observation`: strict hold (`now - ts < openAfterSeconds`); an Event about a pod counts only for that pod (`regarding_uid` vs `PodState.uid`, else `creationTimestamp`); `Unhealthy` ends when the pod is Ready again since the latest failure (or the pod is unscheduled), `FailedScheduling` when the pod is scheduled; the start is `first_seen` only when the episode began inside the window, else `ts`.
 - `engine.py`: `IncidentEngine(IncidentConfig.from_settings(cfg.incidents, investigate=..., window_seconds=...))`.
   - `restore(stored)` once per leader term, then `evaluate(now, Inputs(...))` every 15 s in a worker thread.
   - The result holds `updates`: `opened`, `updated` (with `fields`), `resolved`, and `reopened`, which is published as `incident.opened`.
@@ -254,5 +257,5 @@ Every probe, API request and SSE stream shares one asyncio loop; `/healthz` on k
   - kubectl and controller managers map to the right actor
   - a 500-object burst loses nothing
   - an end-to-end leak test (`tests/api/test_api_changes.py`): canaries in env values, ConfigMap data, annotations and container flags never reach the API, SSE, logs or the store files
-- **Incidents:** recorded objects from S14 (A and B) and S15 produce the expected type, roll-up, linked change and resolve time. A planned cordon and drain produces change records but no incident.
+- **Incidents:** recorded objects from S14 (A and B) and S15 produce the expected type, roll-up, linked change and resolve time. A planned cordon and drain produces change records but no incident, also with a StatefulSet pod pinned to the drained node and re-created under its name (`test_s15_control_*`, engine and Events-store end to end); a longer Pending names the cordon, never the uncordon.
 - **Load:** a synthetic 5,000-object cluster cache keeps a snapshot under 10 s and core RSS under 1 GiB.

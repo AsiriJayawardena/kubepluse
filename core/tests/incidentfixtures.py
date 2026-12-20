@@ -437,6 +437,63 @@ def drain_records(
     )
 
 
+# S15 control on kind: the bundled VictoriaMetrics StatefulSet's local-path volume is pinned to worker-2.
+VM_NS, VM_POD = "kubepulse-system", "kubepulse-vm-0"
+VM_KEY = f"apps/StatefulSet/{VM_NS}/kubepulse-vm"
+OLD_VM, NEW_VM = "uid-vm-old", "uid-vm-new"
+VOLUME_MESSAGE = (
+    "0/3 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, "
+    "1 node(s) had volume node affinity conflict, 1 node(s) were unschedulable. preemption: 0/3 nodes "
+    "are available: 3 Preemption is not helpful for scheduling."
+)
+REFUSED = (
+    'Readiness probe failed: Get "http://10.244.2.9:8428/health": dial tcp 10.244.2.9:8428: '
+    "connect: connection refused"
+)
+
+
+def s15_vm_pod(t: float, *, scheduled_at: float, ready_at: float) -> dict[str, Any]:
+    """`kubepulse-vm-0` through a drain of worker-2: evicted at 15 s, deleted at 35 s and re-created
+    under its name (a new uid), Pending until worker-2 is uncordoned at `scheduled_at`, then
+    starting until Ready at `ready_at`."""
+    if t < 35:
+        return pod(
+            VM_POD,
+            namespace=VM_NS,
+            owner="kubepulse-vm",
+            owner_kind="StatefulSet",
+            node="worker-2",
+            deleting=t >= 15,
+            uid=OLD_VM,
+            created=ts(-86400),
+        )
+    if t < scheduled_at:
+        return pod(
+            VM_POD,
+            namespace=VM_NS,
+            owner="kubepulse-vm",
+            owner_kind="StatefulSet",
+            node=None,
+            phase="Pending",
+            ready=False,
+            unschedulable=(VOLUME_MESSAGE, ts(35)),
+            uid=NEW_VM,
+            created=ts(35),
+        )
+    ready = t >= ready_at
+    return pod(
+        VM_POD,
+        namespace=VM_NS,
+        owner="kubepulse-vm",
+        owner_kind="StatefulSet",
+        node="worker-2",
+        ready=ready,
+        ready_since=ts(ready_at if ready else scheduled_at),
+        uid=NEW_VM,
+        created=ts(35),
+    )
+
+
 def image_change(new_tag: str = "v2", *, at_s: float = 0) -> tuple[ChangeRecord, dict[str, Any]]:
     """`kubectl set image deploy/s14-web web=<registry>/s14-web:<tag>` at T0 + at_s."""
     old = deployment()

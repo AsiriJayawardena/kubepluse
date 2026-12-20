@@ -74,15 +74,16 @@ function ReviewChanges({
         ))}
       </ul>
       {restart > 0 ? (
-        <Notice
-          kind="info"
-          title={`${restart} of these ${restart === 1 ? 'applies' : 'apply'} only after core restarts`}
-          body="They are stored now and show as restart pending until each core replica restarts. Live settings apply within 10 seconds."
-        >
+        <>
+          <Notice
+            kind="info"
+            title={`${restart} of these ${restart === 1 ? 'applies' : 'apply'} only after core restarts`}
+            body="They are stored now and show as restart pending until each core replica restarts. Live settings apply within 10 seconds."
+          />
           <CodeSnippet type="inline" feedback="Copied">
             {RESTART_COMMAND}
           </CodeSnippet>
-        </Notice>
+        </>
       ) : null}
       <div className="kp-review__actions">
         <Button kind="primary" size="md" onClick={onSave} disabled={saving}>
@@ -268,44 +269,47 @@ export function SettingsSection({ now }: { now: number }) {
             />
           ) : null}
           {pendingRestart.length > 0 ? (
-            <Notice
-              kind="warning"
-              title={`${pendingRestart.length} ${pendingRestart.length === 1 ? 'setting is' : 'settings are'} waiting for a core restart`}
-              body={`${pendingRestart.map(labelOf).join(', ')}. The stored value is not in effect until each core replica restarts:`}
-            >
+            <>
+              <Notice
+                kind="warning"
+                title={`${pendingRestart.length} ${pendingRestart.length === 1 ? 'setting is' : 'settings are'} waiting for a core restart`}
+                body={`${pendingRestart.map(labelOf).join(', ')}. The stored value is not in effect until each core replica restarts:`}
+              />
               <CodeSnippet type="inline" feedback="Copied">
                 {RESTART_COMMAND}
               </CodeSnippet>
-            </Notice>
+            </>
           ) : null}
           {rejected.length > 0 ? (
-            <Notice
-              kind="warning"
-              title="Core could not apply some stored overrides"
-              body={rejected.map((r) => `${r.key}: ${r.reason}`).join(' ')}
-            >
+            <>
+              <Notice
+                kind="warning"
+                title="Core could not apply some stored overrides"
+                body={rejected.map((r) => `${r.key}: ${r.reason}`).join(' ')}
+              />
               {rejected.map((r) => (
                 <Button key={r.key} kind="ghost" size="sm" disabled={frozen || resets.has(r.key)} onClick={() => reset(r.key)}>
                   {`Remove the stored override of ${r.key}`}
                 </Button>
               ))}
-            </Notice>
+            </>
           ) : null}
           {failure && (failure.general || unmapped.length > 0 || failure.byKey.size > 0) && failure.session !== 'writes-disabled' ? (
-            <Notice
-              kind="error"
-              title={failure.title}
-              body={
-                failure.general ??
-                (failure.byKey.size > 0 ? 'Nothing was saved. Each refused setting says why below; fix it and review again.' : undefined)
-              }
-            >
+            <>
+              <Notice
+                kind="error"
+                title={failure.title}
+                body={
+                  failure.general ??
+                  (failure.byKey.size > 0 ? 'Nothing was saved. Each refused setting says why below; fix it and review again.' : undefined)
+                }
+                          />
               {unmapped.map(([key, message]) => (
                 <p key={key} className="kp-prose">
                   <Mono>{key}</Mono>: {message}
                 </p>
               ))}
-            </Notice>
+            </>
           ) : null}
 
           {groupFields(view.fields).map(({ group, fields }) => (
@@ -346,7 +350,7 @@ export function SettingsSection({ now }: { now: number }) {
                 <Button kind="primary" size="md" disabled={total === 0 || invalidCount > 0 || update.isPending} onClick={() => setReviewing(true)}>
                   {total === 0 ? 'Review changes' : `Review ${total} ${total === 1 ? 'change' : 'changes'}`}
                 </Button>
-                {total > 0 || failure ? (
+                {total > 0 || Object.keys(draft).length > 0 || failure ? (
                   <Button kind="ghost" size="md" onClick={discard}>
                     Discard changes
                   </Button>

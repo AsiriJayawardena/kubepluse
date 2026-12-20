@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { markOwnSettingsWrite, resetOwnWrites } from './ownWrites';
 import { notificationFor } from './rules';
 import type { StreamEvent } from './stream';
 
@@ -165,5 +166,28 @@ describe('notificationFor: analysis.updated', () => {
 describe('notificationFor: other events', () => {
   it.each(['rollout.updated', 'finding.created', 'detection.created', 'incident.updated', 'remediation.updated', 'something.else'])('%s raises nothing yet', (type) => {
     expect(notificationFor(event(type, { action: 'pause', severity: 'critical' }))).toBeNull();
+  });
+});
+
+describe('notificationFor: settings.changed', () => {
+  afterEach(() => resetOwnWrites());
+
+  it('toasts that someone else changed a setting, links to Settings, and is quiet there', () => {
+    expect(notificationFor(event('settings.changed', { keys: ['remediation.mode'], pending_restart: ['incidents.openAfterSeconds'] }))).toEqual({
+      kind: 'info',
+      surface: 'toast',
+      title: 'Settings changed',
+      body: 'remediation.mode was changed by someone else. 1 setting is waiting for a core restart.',
+      link: { to: '/settings#configuration', label: 'View settings' },
+      quietOn: '/settings',
+    });
+    expect(notificationFor(event('settings.changed', { keys: ['a', 'b'], pending_restart: [] }))?.body).toBe('2 settings were changed by someone else.');
+  });
+
+  it('raises nothing for this tab\'s own write, and reads junk defensively', () => {
+    markOwnSettingsWrite();
+    expect(notificationFor(event('settings.changed', { keys: ['remediation.mode'], pending_restart: [] }))).toBeNull();
+    resetOwnWrites();
+    expect(notificationFor(event('settings.changed', 'junk'))).toMatchObject({ title: 'Settings changed', body: 'A setting was changed by someone else.' });
   });
 });

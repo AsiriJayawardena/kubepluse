@@ -555,9 +555,9 @@ class Observation:
     """One active signal at one evaluation.
 
     `since` is the start time the source reports (a condition's `lastTransitionTime`, when the
-    agent went silent, an Event's first occurrence, a detection's `ts`), or None when the engine
-    should use the time it first saw the signal. `rolled_up` signals belong to a node incident
-    without choosing its type (data-formats §9, Grouping).
+    agent went silent, an Event's first occurrence inside the window, a detection's `ts`), or None
+    when the engine should use the time it first saw the signal. `rolled_up` signals belong to a
+    node incident without choosing its type (data-formats §9, Grouping).
     """
 
     kind: TriggerKind

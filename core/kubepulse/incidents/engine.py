@@ -499,9 +499,7 @@ class IncidentEngine:
                 target = pod_target(regarding_pod) if regarding_pod is not None else None
                 if target is None:
                     continue
-                event_obs = event_observation(
-                    event, signal, now, hold=config.open_after, pod=regarding_pod
-                )
+                event_obs = event_observation(event, signal, now, hold=config.open_after, pod=regarding_pod)
                 if event_obs is not None:
                     intake.add(target[0], dataclasses.replace(event_obs, rolled_up=target[1]))
             elif key_kind(event.regarding) == ("", "Node"):

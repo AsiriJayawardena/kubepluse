@@ -15,10 +15,17 @@ from incidentfixtures import (
     BACKOFF_PULL,
     ENV_CANARY,
     ENV_CANARY_2,
+    NEW_VM,
     NOT_FOUND,
     NOT_READY_UNKNOWN,
+    OLD_VM,
+    REFUSED,
     REGISTRY,
     TAINT_MESSAGE,
+    VM_KEY,
+    VM_NS,
+    VM_POD,
+    VOLUME_MESSAGE,
     at,
     bump,
     cordon_state,
@@ -33,6 +40,7 @@ from incidentfixtures import (
     pod,
     pods,
     record,
+    s15_vm_pod,
     ts,
 )
 from kubepulse.incidents import (
@@ -353,11 +361,6 @@ def test_pending_after_a_taint_change_is_unschedulable_linked_to_the_node_change
 # ---------------------------------------------------------------- the likely trigger: time and direction
 
 API_KEY = "apps/Deployment/shop/api"
-VOLUME_MESSAGE = (
-    "0/3 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, "
-    "1 node(s) had volume node affinity conflict, 1 node(s) were unschedulable. preemption: 0/3 nodes "
-    "are available: 3 Preemption is not helpful for scheduling."
-)
 
 
 def pending_api_inputs(changes: list[Any], *, since: int = 8) -> Callable[[int], Inputs]:
@@ -723,56 +726,6 @@ def test_s15_control_planned_cordon_and_drain_opens_nothing() -> None:
 
 # ---------------------------------------------------------------- S15 control on kind: a pinned StatefulSet
 
-VM_NS, VM_POD = "kubepulse-system", "kubepulse-vm-0"
-VM_KEY = f"apps/StatefulSet/{VM_NS}/kubepulse-vm"
-OLD_VM, NEW_VM = "uid-vm-old", "uid-vm-new"
-REFUSED = (
-    'Readiness probe failed: Get "http://10.244.2.9:8428/health": dial tcp 10.244.2.9:8428: '
-    "connect: connection refused"
-)
-
-
-def vm_pod(t: int, *, scheduled_at: int, ready_at: int) -> dict[str, Any]:
-    """`kubepulse-vm-0` through a drain of worker-2, where its local-path volume is pinned: evicted at
-    15 s, deleted at 35 s and re-created under its name (a new uid), Pending until worker-2 is
-    uncordoned at `scheduled_at`, then starting until Ready at `ready_at`."""
-    if t < 35:
-        return pod(
-            VM_POD,
-            namespace=VM_NS,
-            owner="kubepulse-vm",
-            owner_kind="StatefulSet",
-            node="worker-2",
-            deleting=t >= 15,
-            uid=OLD_VM,
-            created=ts(-86400),
-        )
-    if t < scheduled_at:
-        return pod(
-            VM_POD,
-            namespace=VM_NS,
-            owner="kubepulse-vm",
-            owner_kind="StatefulSet",
-            node=None,
-            phase="Pending",
-            ready=False,
-            unschedulable=(VOLUME_MESSAGE, ts(35)),
-            uid=NEW_VM,
-            created=ts(35),
-        )
-    ready = t >= ready_at
-    return pod(
-        VM_POD,
-        namespace=VM_NS,
-        owner="kubepulse-vm",
-        owner_kind="StatefulSet",
-        node="worker-2",
-        ready=ready,
-        ready_since=ts(ready_at if ready else scheduled_at),
-        uid=NEW_VM,
-        created=ts(35),
-    )
-
 
 def vm_events(t: int, *, scheduled_at: int, ready_at: int) -> list[Any]:
     """The Events store's rows (data-formats §10) about `kubepulse-vm-0`. The old pod's readiness row
@@ -842,7 +795,7 @@ def s15_vm_inputs(*, scheduled_at: int, ready_at: int, uncordon_s: int) -> Calla
             "worker-2", rv="65", unschedulable=0 <= t < uncordon_s, taint=1 <= t < uncordon_s + 1, managed=[]
         )
         return Inputs(
-            pods=pods(vm_pod(t, scheduled_at=scheduled_at, ready_at=ready_at)),
+            pods=pods(s15_vm_pod(t, scheduled_at=scheduled_at, ready_at=ready_at)),
             nodes=[
                 node_state(node("cp-1", control_plane=True)),
                 node_state(node("worker-1")),
