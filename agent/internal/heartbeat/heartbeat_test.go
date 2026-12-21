@@ -249,12 +249,71 @@ func TestRunBacksOffAndCountsFailures(t *testing.T) {
 	}
 }
 
+// TestEffectiveIntervalIsAnnouncedBeforeItApplies follows a large-cluster interval change: each
+// renewal writes the interval it then waits (annotation and leaseDurationSeconds), so the Lease
+// never promises a shorter silence threshold than the agent keeps.
+func TestEffectiveIntervalIsAnnouncedBeforeItApplies(t *testing.T) {
+	f := newFixture(t, nil)
+	var effective atomic.Int64
+	effective.Store(int64(10 * time.Second))
+	f.hb.cfg.Effective = func() time.Duration { return time.Duration(effective.Load()) }
+	var renewals atomic.Int32
+	f.cs.PrependReactor("*", "leases", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if a.GetVerb() == "create" || a.GetVerb() == "update" {
+			renewals.Add(1)
+		}
+		return false, nil, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.hb.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	check := func(step string, wantRenewals int32, wantSeconds string, wantDuration int32) {
+		t.Helper()
+		waitFor(t, func() bool { return renewals.Load() == wantRenewals && f.clock.HasWaiters() })
+		l := f.lease(t)
+		if got := l.Annotations[IntervalAnnotation]; got != wantSeconds {
+			t.Errorf("%s: annotation %s = %q, want %q", step, IntervalAnnotation, got, wantSeconds)
+		}
+		if got := *l.Spec.LeaseDurationSeconds; got != wantDuration {
+			t.Errorf("%s: leaseDurationSeconds = %d, want %d", step, got, wantDuration)
+		}
+	}
+	stepExactly := func(step string, d time.Duration) {
+		t.Helper()
+		before := renewals.Load()
+		f.clock.Step(d - time.Millisecond)
+		if renewals.Load() != before {
+			t.Fatalf("%s: renewal before %v", step, d)
+		}
+		f.clock.Step(time.Millisecond)
+	}
+
+	check("first renewal", 1, "10", 30)
+	// The cluster grows: the wait already running keeps the announced 10 s; the next renewal
+	// announces 50 s before waiting it.
+	effective.Store(int64(50 * time.Second))
+	stepExactly("old interval", 10*time.Second)
+	check("grown", 2, "50", 150)
+	// The cluster shrinks: the 50 s wait runs out, then 20 s applies.
+	effective.Store(int64(20 * time.Second))
+	stepExactly("announced 50 s", 50*time.Second)
+	check("shrunk", 3, "20", 60)
+	stepExactly("announced 20 s", 20*time.Second)
+	check("steady", 4, "20", 60)
+	// A non-positive effective interval falls back to the configured one.
+	effective.Store(0)
+	stepExactly("announced 20 s again", 20*time.Second)
+	check("fallback", 5, "10", 30)
+}
+
 func TestTimings(t *testing.T) {
 	h := New(Config{Leases: fake.NewClientset().CoordinationV1(), Interval: 10 * time.Second, Rand: func() float64 { return 1 }})
 	if got, want := h.jitter(10*time.Second), 9*time.Second; got != want {
 		t.Errorf("jitter at the top of the range = %v, want %v", got, want)
 	}
-	if got, want := h.backoff(20), 9*time.Second; got != want {
+	if got, want := h.backoff(20, 10*time.Second), 9*time.Second; got != want {
 		t.Errorf("backoff after many failures = %v, want the jittered interval %v", got, want)
 	}
 	for _, tc := range []struct {

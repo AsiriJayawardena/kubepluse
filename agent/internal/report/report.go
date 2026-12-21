@@ -7,7 +7,8 @@
 // or reasons), a probe ratio appearing, disappearing or moving more than 0.2, and a condition's
 // status or reason. A significant change is written at once, but never sooner than one heartbeat
 // interval after the previous write. The API-server latency, log-template and data-channel
-// counters ride along with the next write.
+// counters ride along with the next write. In large-cluster mode the rule stays the same; the
+// heartbeat interval and the max age grow with the node count (Config.Intervals).
 //
 // The probes and upgrade-window sub-systems feed probes and upgradeWindow, and trigger an
 // evaluation when they change. The log-template section is capped at 50 templates here as well
@@ -138,7 +139,11 @@ type Config struct {
 	// CheckInterval is how often inputs are compared with the last report, and the minimum gap
 	// between two writes. The agent uses the heartbeat interval.
 	CheckInterval time.Duration
-	Inputs        Inputs
+	// Intervals, when set, returns the effective check interval and max age, which large-cluster
+	// mode scales with the node count (package largecluster). A value that is not positive
+	// falls back to CheckInterval or MaxAge.
+	Intervals func() (check, maxAge time.Duration)
+	Inputs    Inputs
 	// Clock defaults to the real clock.
 	Clock clock.WithTicker
 	// Logger defaults to slog.Default().
@@ -187,7 +192,8 @@ func (r *Reporter) Run(ctx context.Context) {
 			}
 			r.failing = true
 		}
-		t := r.cfg.Clock.NewTimer(r.cfg.CheckInterval)
+		check, _ := r.intervals()
+		t := r.cfg.Clock.NewTimer(check)
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -204,9 +210,10 @@ func (r *Reporter) step(ctx context.Context) (bool, error) {
 	now := r.cfg.Clock.Now()
 	cur := r.build(now)
 	if r.last != nil {
+		check, maxAge := r.intervals()
 		age := now.Sub(r.lastWrite)
 		_, changed := significant(r.last, cur)
-		if age < r.cfg.MaxAge && (!changed || age < r.cfg.CheckInterval) {
+		if age < maxAge && (!changed || age < check) {
 			return false, nil
 		}
 	}
@@ -227,6 +234,21 @@ func (r *Reporter) step(ctx context.Context) (bool, error) {
 	r.last = cur
 	r.lastWrite = now
 	return true, nil
+}
+
+// intervals returns the effective check interval and max age.
+func (r *Reporter) intervals() (check, maxAge time.Duration) {
+	check, maxAge = r.cfg.CheckInterval, r.cfg.MaxAge
+	if r.cfg.Intervals != nil {
+		c, m := r.cfg.Intervals()
+		if c > 0 {
+			check = c
+		}
+		if m > 0 {
+			maxAge = m
+		}
+	}
+	return check, maxAge
 }
 
 // build assembles the report from the inputs. Transition times carry over from the last report

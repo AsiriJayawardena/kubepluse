@@ -6,6 +6,9 @@
 // pod IPs to the local canary with PUT /peers every 30 s and whenever the set changes, so the
 // canary needs no API access and no DNS for discovery. The probes sub-system reads the same
 // snapshot for its host-network targets.
+//
+// In large-cluster mode (package largecluster) the remote list is a zone-aware sample instead of
+// every canary (sample.go), and Zones keeps this node's zone membership for it (zones.go).
 package peers
 
 import (
@@ -28,6 +31,7 @@ import (
 	"k8s.io/utils/clock"
 
 	"kubepulse.example.io/agent/internal/canary"
+	"kubepulse.example.io/agent/internal/metrics"
 )
 
 // MaxPeers is the most remote canaries sent in one PUT /peers (the canary's limit).
@@ -42,15 +46,42 @@ type Snapshot struct {
 	Synced bool
 	// Local is the pod IP of this node's canary; invalid when there is none.
 	Local netip.Addr
-	// Remote are the pod IPs of the Ready canaries on other nodes: deduplicated, sorted, at most
-	// MaxPeers.
+	// Remote are the pod IPs of the Ready canaries on other nodes that this node probes and
+	// sends to its canary: deduplicated, sorted, at most MaxPeers. In large-cluster mode, the
+	// zone-aware sample.
 	Remote []netip.Addr
-	// RemoteTotal is the number of usable remote canaries before the cap.
+	// RemoteTotal is the number of usable remote canaries before the cap or the sample.
 	RemoteTotal int
+	// Nodes is the number of nodes running a canary pod that is not being deleted (any phase),
+	// this node included: the node count of large-cluster mode.
+	Nodes int
+	// Sampled is true when Remote is the large-cluster sample; SameZone and CrossZone then count
+	// its peers in this node's zone and outside it.
+	Sampled             bool
+	SameZone, CrossZone int
+	// Coverage is the fewest other nodes that probe each node under this selection, by
+	// construction: every remote canary in the full mesh, min(sameZone, crossZone) (or every
+	// remote node, if fewer) for the sample, and 0 for the hash-capped list, which promises none.
+	Coverage int
 }
 
 func (s Snapshot) equal(o Snapshot) bool {
-	return s.Synced == o.Synced && s.Local == o.Local && s.RemoteTotal == o.RemoteTotal && slices.Equal(s.Remote, o.Remote)
+	return s.Synced == o.Synced && s.Local == o.Local && s.RemoteTotal == o.RemoteTotal && slices.Equal(s.Remote, o.Remote) &&
+		s.Nodes == o.Nodes && s.Sampled == o.Sampled && s.SameZone == o.SameZone && s.CrossZone == o.CrossZone &&
+		s.Coverage == o.Coverage
+}
+
+// Selection says how Compute chooses the remote canaries.
+type Selection struct {
+	// MaxPeers caps the full list (the canary's limit); 0 or less means MaxPeers.
+	MaxPeers int
+	// Sample turns on the zone-aware sample of large-cluster mode, with SameZone peers of this
+	// node's zone and CrossZone peers of other zones.
+	Sample              bool
+	SameZone, CrossZone int
+	// SameZoneNode reports whether a node is in this node's zone. Nil means this node's zone is
+	// unknown, and the sample then ignores zones.
+	SameZoneNode func(node string) bool
 }
 
 // WatcherConfig configures a Watcher.
@@ -65,6 +96,13 @@ type WatcherConfig struct {
 	NodeName string
 	// OnChange, when set, is called after the snapshot changes. It must not block.
 	OnChange func()
+	// Select, when set, is called with the node count (Snapshot.Nodes) at every recomputation
+	// and says how to choose the peers: the large-cluster mode decides there. Nil keeps the full
+	// list, capped at MaxPeers.
+	Select func(nodes int) Selection
+	// Zones, when set, supplies this node's zone membership to the sample. The watcher asks it
+	// to load only while the sample is on.
+	Zones *Zones
 	// Debounce defaults to DefaultDebounce; a negative value recomputes on every event.
 	Debounce time.Duration
 	// Clock defaults to the real clock; Logger to slog.Default().
@@ -166,6 +204,10 @@ func (w *Watcher) signal() {
 	}
 }
 
+// Refresh asks for a recomputation (after the debounce), for example when the zone membership
+// changed. It never blocks.
+func (w *Watcher) Refresh() { w.signal() }
+
 // update recomputes the snapshot from the informer's store and reports a change.
 func (w *Watcher) update(store cache.Store) {
 	var pods []*corev1.Pod
@@ -174,13 +216,31 @@ func (w *Watcher) update(store cache.Store) {
 			pods = append(pods, p)
 		}
 	}
-	next := Compute(pods, w.cfg.NodeName, w.cfg.Selector, MaxPeers)
+	selection := Selection{MaxPeers: MaxPeers}
+	if w.cfg.Select != nil {
+		selection = w.cfg.Select(CountNodes(pods, w.cfg.NodeName, w.cfg.Selector))
+	}
+	if w.cfg.Zones != nil {
+		w.cfg.Zones.Want(selection.Sample)
+		if selection.Sample {
+			selection.SameZoneNode = w.cfg.Zones.SameZone()
+		}
+	}
+	next := ComputeSelection(pods, w.cfg.NodeName, w.cfg.Selector, selection)
 	prev := w.snap.Load()
 	if next.equal(*prev) {
 		return
 	}
 	w.snap.Store(&next)
-	if next.RemoteTotal > len(next.Remote) && prev.RemoteTotal <= len(prev.Remote) {
+	switch {
+	case next.Sampled && !prev.Sampled:
+		w.cfg.Logger.Info("probing a zone-aware sample of the remote canaries (large-cluster mode)",
+			"remote", next.RemoteTotal, "sampled", len(next.Remote), "sameZone", next.SameZone,
+			"crossZone", next.CrossZone, "coverage", next.Coverage)
+	case !next.Sampled && prev.Sampled:
+		w.cfg.Logger.Info("probing every remote canary again (large-cluster mode off)", "remote", next.RemoteTotal)
+	}
+	if !next.Sampled && next.RemoteTotal > len(next.Remote) && prev.RemoteTotal <= len(prev.Remote) {
 		w.cfg.Logger.Warn("more remote canaries than one peer list holds; sending a deterministic subset",
 			"remote", next.RemoteTotal, "sent", len(next.Remote))
 	}
@@ -223,7 +283,33 @@ func trimPod(obj any) (any, error) {
 	return out, nil
 }
 
-// Compute splits the canary pods into the local canary and the remote peers.
+// CountNodes returns the number of nodes running a canary pod that matches sel and is not being
+// deleted, in any phase, with nodeName counted whether or not its own canary is there: the node
+// count of large-cluster mode.
+func CountNodes(pods []*corev1.Pod, nodeName string, sel labels.Selector) int {
+	nodes := map[string]struct{}{nodeName: {}}
+	for _, p := range pods {
+		if p.DeletionTimestamp != nil || p.Spec.NodeName == "" || (sel != nil && !sel.Matches(labels.Set(p.Labels))) {
+			continue
+		}
+		nodes[p.Spec.NodeName] = struct{}{}
+	}
+	return len(nodes)
+}
+
+// Compute splits the canary pods into the local canary and the full list of remote peers,
+// capped at maxPeers (ComputeSelection without the large-cluster sample).
+func Compute(pods []*corev1.Pod, nodeName string, sel labels.Selector, maxPeers int) Snapshot {
+	return ComputeSelection(pods, nodeName, sel, Selection{MaxPeers: maxPeers})
+}
+
+// remoteCanary is a usable remote canary.
+type remoteCanary struct {
+	pod *corev1.Pod
+	ip  netip.Addr
+}
+
+// ComputeSelection splits the canary pods into the local canary and the remote peers.
 //
 //   - Usable: matches the selector, not being deleted, phase Running, with a primary pod IP that
 //     is a unicast literal (the canary rejects the whole list otherwise).
@@ -231,15 +317,21 @@ func trimPod(obj any) (any, error) {
 //   - Remote: usable pods on other nodes whose Ready condition is True. A canary on a node that
 //     went NotReady loses Ready, so a node reboot during an upgrade does not read as a network
 //     failure on every other node.
-//   - More than maxPeers remote IPs: each node keeps the maxPeers that rank lowest by a hash of
-//     (node name, IP), a stable subset that differs per node so that together the nodes still
-//     cover every peer. Large-cluster mode will replace this with zone-aware sampling here.
-func Compute(pods []*corev1.Pod, nodeName string, sel labels.Selector, maxPeers int) Snapshot {
-	snap := Snapshot{Synced: true}
+//   - With s.Sample (large-cluster mode): one canary per node (the newest), sampled on the hash
+//     ring by zone (sample.go). The full mesh and the cap below do not apply.
+//   - Otherwise, more than s.MaxPeers remote IPs: each node keeps the MaxPeers that rank lowest
+//     by a hash of (node name, IP), a stable subset that differs per node so that together the
+//     nodes still cover every peer.
+func ComputeSelection(pods []*corev1.Pod, nodeName string, sel labels.Selector, s Selection) Snapshot {
+	maxPeers := s.MaxPeers
+	if maxPeers <= 0 {
+		maxPeers = MaxPeers
+	}
+	snap := Snapshot{Synced: true, Nodes: CountNodes(pods, nodeName, sel)}
 	var local *corev1.Pod
 	var localIP netip.Addr
 	seen := map[netip.Addr]bool{}
-	var remote []netip.Addr
+	var canaries []remoteCanary
 	for _, p := range pods {
 		if sel != nil && !sel.Matches(labels.Set(p.Labels)) {
 			continue
@@ -258,14 +350,23 @@ func Compute(pods []*corev1.Pod, nodeName string, sel labels.Selector, maxPeers 
 			continue
 		}
 		seen[ip] = true
-		remote = append(remote, ip)
+		canaries = append(canaries, remoteCanary{pod: p, ip: ip})
 	}
 	snap.Local = localIP
 	if localIP.IsValid() && seen[localIP] {
-		remote = slices.DeleteFunc(remote, func(a netip.Addr) bool { return a == localIP })
+		canaries = slices.DeleteFunc(canaries, func(c remoteCanary) bool { return c.ip == localIP })
 	}
-	snap.RemoteTotal = len(remote)
+	snap.RemoteTotal = len(canaries)
+	if s.Sample {
+		return sampleSnapshot(snap, canaries, nodeName, s)
+	}
+	remote := make([]netip.Addr, len(canaries))
+	for i, c := range canaries {
+		remote[i] = c.ip
+	}
+	snap.Coverage = len(remote)
 	if len(remote) > maxPeers {
+		snap.Coverage = 0
 		type ranked struct {
 			ip   netip.Addr
 			rank uint64
@@ -286,6 +387,58 @@ func Compute(pods []*corev1.Pod, nodeName string, sel labels.Selector, maxPeers 
 	slices.SortFunc(remote, func(a, b netip.Addr) int { return a.Compare(b) })
 	snap.Remote = remote
 	return snap
+}
+
+// sampleSnapshot fills snap with the large-cluster sample of canaries: one canary per node (the
+// newest pod), placed on the ring by node name and walked from nodeName (sample.go).
+func sampleSnapshot(snap Snapshot, canaries []remoteCanary, nodeName string, s Selection) Snapshot {
+	perNode := map[string]remoteCanary{}
+	for _, c := range canaries {
+		if prev, ok := perNode[c.pod.Spec.NodeName]; !ok || newer(c.pod, prev.pod) {
+			perNode[c.pod.Spec.NodeName] = c
+		}
+	}
+	entries := make([]ringEntry, 0, len(perNode))
+	for node, c := range perNode {
+		entries = append(entries, ringEntry{pos: ringPos(node), node: node, ip: c.ip})
+	}
+	r := newRing(entries)
+	res := r.sample(nodeName, s.SameZoneNode, s.SameZone, s.CrossZone)
+	remote := make([]netip.Addr, len(res.peers))
+	for i, e := range res.peers {
+		remote[i] = e.ip
+	}
+	slices.SortFunc(remote, func(a, b netip.Addr) int { return a.Compare(b) })
+	snap.Remote = remote
+	snap.Sampled = true
+	snap.SameZone, snap.CrossZone = res.same, res.cross
+	snap.Coverage = min(s.SameZone, s.CrossZone, len(r))
+	return snap
+}
+
+// Families returns kubepulse_agent_peers and kubepulse_agent_peer_coverage once the informer has
+// synced: counts only, never a peer address.
+func (w *Watcher) Families() []metrics.Family {
+	snap := w.Snapshot()
+	if !snap.Synced {
+		return nil
+	}
+	node := w.cfg.NodeName
+	pd := metrics.AgentPeers
+	peersFam := pd.Family()
+	peersFam.Samples = []metrics.Sample{
+		pd.Sample(float64(snap.RemoteTotal), node, "remote"),
+		pd.Sample(float64(len(snap.Remote)), node, "selected"),
+	}
+	if snap.Sampled {
+		peersFam.Samples = append(peersFam.Samples,
+			pd.Sample(float64(snap.SameZone), node, "same_zone"),
+			pd.Sample(float64(snap.CrossZone), node, "cross_zone"))
+	}
+	cd := metrics.AgentPeerCoverage
+	cov := cd.Family()
+	cov.Samples = []metrics.Sample{cd.Sample(float64(snap.Coverage), node)}
+	return []metrics.Family{peersFam, cov}
 }
 
 func usable(p *corev1.Pod) (netip.Addr, bool) {

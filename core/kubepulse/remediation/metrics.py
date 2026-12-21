@@ -52,3 +52,13 @@ ANALYSIS_COST: Final = Counter(
     "kubepulse_core_analysis_cost_usd_total",
     "Cost of incident analysis provider calls in US dollars; stays 0 until a price table exists.",
 )
+PULL_REQUESTS: Final = Counter(
+    "kubepulse_core_pull_requests_total",
+    "Pull-request requests by result: created, adopted (found on its branch), refused, failed.",
+    ["result"],
+)
+GIT_REQUESTS: Final = Counter(
+    "kubepulse_core_git_requests_total",
+    "HTTP requests to the Git host by call (get_file, open_pull_request, ...) and outcome.",
+    ["provider", "call", "outcome"],
+)

@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -407,26 +406,42 @@ def test_a_failed_run_drops_the_data_of_the_earlier_completed_run(tmp_path: Path
 
 def bgp_findings_when_the_peer_arrives_late(tmp_path: Path, settle_seconds: float) -> list[str]:
     """An assessment and a BGPPeer both exist at the API server; the informer hears of the peer
-    0.3 s after the assessment. Returns the BGPPeer findings' KB ids of the completed run."""
+    only after the run has started. Returns the BGPPeer findings' KB ids of the completed run.
+
+    With a settle, the peer arrives 0.5 s after the run starts, inside the settle. Without one the
+    snapshot would be built within milliseconds, so the arrival is tied to the snapshot instead of
+    to a clock: it lands right after the cache was read, which is the race of the kind report.
+    """
     objects = s1_objects()
-    peer = next(o for o in objects if o.get("kind") == "BGPPeer")
-    h = Harness(tmp_path, [o for o in objects if o is not peer])
-    h.fake.add_resource(resource_for(peer))  # served (and watched) already, but empty
+    peers = [o for o in objects if o.get("kind") == "BGPPeer"]  # one per Calico API group
+    assert len(peers) == 2
+    h = Harness(tmp_path, [o for o in objects if o.get("kind") != "BGPPeer"])
+    for peer in peers:
+        h.fake.add_resource(resource_for(peer))  # served (and watched) already, but empty
     found: list[str] = []
 
     async def scenario(controller: AssessmentController) -> None:
-        def apply_together() -> None:
-            stored = h.fake.add(peer)
-            h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
-            time.sleep(0.3)
-            h.fake.update(stored, event_type="ADDED")
+        def arrive() -> None:
+            for peer in peers:
+                h.fake.add(peer, event=True)
 
-        thread = threading.Thread(target=apply_together)
-        thread.start()
-        try:
-            await until(lambda: published(h, "to-1-24", "Completed"))
-        finally:
-            thread.join()
+        if settle_seconds:
+            timer = threading.Timer(0.5, arrive)
+        else:
+            read = h.running.cache.build_snapshot
+
+            def read_then_arrive(*args: Any, **kwargs: Any) -> Any:
+                snapshot = read(*args, **kwargs)
+                arrive()
+                return snapshot
+
+            h.running.cache.build_snapshot = read_then_arrive  # type: ignore[method-assign]
+            timer = threading.Timer(0.0, lambda: None)
+        h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
+        await until(lambda: published(h, "to-1-24", "Running"))
+        timer.start()
+        await until(lambda: published(h, "to-1-24", "Completed"))
+        timer.join()
         findings = h.store.list_findings(FindingFilter(assessment_id="to-1-24"), limit=50).items
         found.extend(f["kb_id"] for f in findings if f["object"]["kind"] == "BGPPeer")
 
@@ -440,7 +455,7 @@ def test_an_assessment_applied_with_its_objects_sees_the_one_the_informer_delive
     """Observed on kind: a PDB and an UpgradeAssessment applied together; the run snapshotted before
     the PDB's watch event arrived and completed with 0 findings. The catch-up settle (crds.md) holds
     the snapshot back until the sibling object has reached the cache."""
-    assert bgp_findings_when_the_peer_arrives_late(tmp_path, 1.0) == [S1_ID]
+    assert bgp_findings_when_the_peer_arrives_late(tmp_path, 1.5) == [S1_ID]
 
 
 def test_without_the_settle_the_same_arrival_is_missed(tmp_path: Path) -> None:

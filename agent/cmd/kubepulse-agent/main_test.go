@@ -156,7 +156,7 @@ func TestServeLifecycle(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve did not stop after cancellation")
 	}
-	if !strings.Contains(logs.String(), `"running":["heartbeat","facts","window","report","peers","peers-push","probes"]`) ||
+	if !strings.Contains(logs.String(), `"running":["heartbeat","facts","window","report","peers","peers-zones","peers-push","probes"]`) ||
 		!strings.Contains(logs.String(), `"log_templates_enabled":false`) {
 		t.Errorf("logs do not list the running and pending sub-systems:\n%s", logs.String())
 	}
@@ -183,6 +183,56 @@ func TestCanaryDisabledSkipsCanarySubsystems(t *testing.T) {
 	for _, f := range a.gather() {
 		if strings.Contains(f.Name, "probe") || strings.Contains(f.Name, "peer") {
 			t.Errorf("family %s exported without the canary", f.Name)
+		}
+	}
+}
+
+// TestLargeClusterWiring: the mode setting reaches the heartbeat, the reporter, the peers watcher
+// and /metrics, and mode off leaves the zone reader out.
+func TestLargeClusterWiring(t *testing.T) {
+	cfg := testConfig()
+	cfg.HeartbeatSeconds, cfg.ReportSeconds = 10, 60
+	cfg.LargeCluster = config.LargeCluster{Mode: "auto", AutoThresholdNodes: 500, MaxLeaseWritesPerSecond: 100, SameZonePeers: 16, CrossZonePeers: 16}
+	clients, _ := fakeClients()
+	a := newAgent(cfg, clients, discard())
+	if a.zones == nil {
+		t.Fatal("no zone reader in auto mode")
+	}
+	if sel := a.selectPeers(10); sel.Sample {
+		t.Error("sampling at 10 nodes")
+	}
+	sel := a.selectPeers(5000)
+	if !sel.Sample || sel.SameZone != 16 || sel.CrossZone != 16 {
+		t.Errorf("selection at 5,000 nodes = %+v, want the 16/16 sample", sel)
+	}
+	if got := a.large.Heartbeat(); got != 56*time.Second {
+		t.Errorf("heartbeat at 5,000 nodes = %v, want 56s", got)
+	}
+	var b strings.Builder
+	if err := metrics.WriteText(&b, a.gather()); err != nil {
+		t.Fatalf("WriteText: %v", err)
+	}
+	for _, want := range []string{
+		`kubepulse_agent_large_cluster{node="worker-1"} 1`,
+		`kubepulse_agent_cluster_nodes{node="worker-1"} 5000`,
+		`kubepulse_agent_heartbeat_interval_seconds{node="worker-1"} 56`,
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("exposition lacks %q", want)
+		}
+	}
+
+	cfg.LargeCluster.Mode = "off"
+	off := newAgent(cfg, clients, discard())
+	if off.zones != nil {
+		t.Error("zone reader built with large-cluster mode off")
+	}
+	if sel := off.selectPeers(5000); sel.Sample || off.large.Heartbeat() != 10*time.Second {
+		t.Errorf("mode off at 5,000 nodes: sample %v, heartbeat %v", sel.Sample, off.large.Heartbeat())
+	}
+	for _, s := range off.subsystems() {
+		if s.name == "peers-zones" {
+			t.Error("peers-zones runs with large-cluster mode off")
 		}
 	}
 }

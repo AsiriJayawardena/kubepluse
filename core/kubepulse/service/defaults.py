@@ -15,5 +15,6 @@ DEFAULT_KB_DIR: Final = Path("/opt/kubepulse/kb")
 DEFAULT_UI_DIR: Final = Path("/opt/kubepulse/ui")
 DEFAULT_TOKEN_FILE: Final = Path("/etc/kubepulse/auth/token")
 DEFAULT_LLM_API_KEY_FILE: Final = Path("/etc/kubepulse/llm/apiKey")
+DEFAULT_GITOPS_TOKEN_FILE: Final = Path("/etc/kubepulse/gitops/token")
 API_PORT: Final = 8080
 METRICS_PORT: Final = 8081

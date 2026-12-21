@@ -8,7 +8,8 @@ Cluster access:
 
 Process options that are not Helm values come from flags and the downward API (see
 docs/specs/config.md, "Runtime options"): `--data-dir` (the PVC), `--kb`, `--token-file`,
-`--llm-api-key-file`, `--metrics-auth-dir`, `--namespace`/`POD_NAMESPACE`, `POD_NAME`.
+`--llm-api-key-file`, `--gitops-token-file`, `--metrics-auth-dir`, `--namespace`/`POD_NAMESPACE`,
+`POD_NAME`.
 """
 
 from __future__ import annotations
@@ -23,12 +24,14 @@ from typing import Final
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import KBError, load_kb
+from kubepulse.remediation.gitops.repo import GitopsConfigError, parse_repo
 from kubepulse.runtime.registry import DetectorConfigError
 from kubepulse.service import logs
 from kubepulse.service.core import CoreService, RuntimeOptions, default_identity
 from kubepulse.service.defaults import (
     API_PORT,
     DEFAULT_DATA_DIR,
+    DEFAULT_GITOPS_TOKEN_FILE,
     DEFAULT_KB_DIR,
     DEFAULT_LLM_API_KEY_FILE,
     DEFAULT_TOKEN_FILE,
@@ -62,6 +65,7 @@ class ServeArgs:
     kb_schema: Path | None = None
     token_file: Path | None = None
     llm_api_key_file: Path = DEFAULT_LLM_API_KEY_FILE
+    gitops_token_file: Path = DEFAULT_GITOPS_TOKEN_FILE
     metrics_auth_dir: Path | None = None
     ui_dir: Path | None = DEFAULT_UI_DIR
     host: str | None = None
@@ -107,6 +111,24 @@ def check_llm_api_key(settings: Settings, key_file: Path) -> None:
         )
 
 
+def check_gitops(settings: Settings, token_file: Path) -> None:
+    """Pull-request mode in the file needs a usable repository and a mounted token (config.md,
+    "Runtime options", `--gitops-token-file`). Neither the path nor a value is echoed."""
+    remediation = settings.remediation
+    if remediation.mode != "pull-request":
+        return
+    try:
+        parse_repo(remediation.gitops.provider, remediation.gitops.repo)
+    except GitopsConfigError as exc:
+        raise ServeError(f"remediation.mode is pull-request but {exc}") from None
+    if not remediation.gitops.token_secret:
+        raise ServeError("remediation.mode is pull-request but remediation.gitops.tokenSecret is empty")
+    if not token_file.is_file():
+        raise ServeError(
+            "remediation.mode is pull-request but the Git token file is not mounted (see --gitops-token-file)"
+        )
+
+
 def check_metrics_auth(directory: Path | None) -> None:
     """`--metrics-auth-dir`, when set, must hold non-empty `username` and `password` files
     (config.md, "Runtime options"). Neither the path nor a value is echoed."""
@@ -125,6 +147,7 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         raise ServeError(str(exc)) from None
     check_settings(settings)
     check_llm_api_key(settings, args.llm_api_key_file)
+    check_gitops(settings, args.gitops_token_file)
     check_metrics_auth(args.metrics_auth_dir)
 
     namespace = args.namespace or os.environ.get("POD_NAMESPACE") or None
@@ -165,6 +188,7 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         context=args.context,
         leader_elect=args.leader_elect,
         llm_api_key_file=args.llm_api_key_file,
+        gitops_token_file=args.gitops_token_file,
         metrics_auth_dir=args.metrics_auth_dir,
     )
     try:

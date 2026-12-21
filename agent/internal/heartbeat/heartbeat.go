@@ -9,6 +9,13 @@
 //
 // Steady state costs one request per renewal: the last Lease returned by the API server is
 // kept and updated in place; a conflict or a missing Lease falls back to get and create.
+//
+// In large-cluster mode the interval grows with the node count (package largecluster). Each
+// renewal reads the effective interval once and uses it both for what it writes
+// (spec.leaseDurationSeconds = 3 × the interval, and the annotation
+// kubepulse.example.io/heartbeat-seconds) and for the wait that follows, so the Lease always
+// states the silence threshold that applies until the next renewal: a longer interval takes
+// effect only after a renewal has announced it.
 package heartbeat
 
 import (
@@ -17,6 +24,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +44,10 @@ var leaseLabels = map[string]string{
 	"app.kubernetes.io/name":      "kubepulse-agent",
 	"app.kubernetes.io/component": "heartbeat",
 }
+
+// IntervalAnnotation carries the effective heartbeat interval in whole seconds on the Lease
+// (agent-protocol.md, "Large-cluster mode"), so readers need not divide leaseDurationSeconds.
+const IntervalAnnotation = "kubepulse.example.io/heartbeat-seconds"
 
 const (
 	// leaseDurationFactor sets spec.leaseDurationSeconds to the silence threshold core uses.
@@ -57,8 +69,11 @@ type Config struct {
 	Namespace, Name string
 	// NodeName is the Lease's holderIdentity.
 	NodeName string
-	// Interval is the renewal interval.
+	// Interval is the renewal interval (agent.heartbeatSeconds).
 	Interval time.Duration
+	// Effective, when set, returns the interval to use from the next renewal on (large-cluster
+	// mode). A result that is not positive falls back to Interval.
+	Effective func() time.Duration
 	// Clock defaults to the real clock.
 	Clock clock.WithTicker
 	// Rand returns a number in [0, 1) for jitter; defaults to math/rand/v2.
@@ -73,6 +88,9 @@ type Heartbeat struct {
 
 	// lease is the last Lease returned by the API server. Only Run's goroutine touches it.
 	lease *coordinationv1.Lease
+	// cur is the interval of the renewal in progress, read once per renewal (zero outside Run:
+	// the current interval then).
+	cur time.Duration
 
 	failures    atomic.Uint64
 	latencyNs   atomic.Int64
@@ -105,7 +123,10 @@ func New(cfg Config) *Heartbeat {
 func (h *Heartbeat) Run(ctx context.Context) {
 	attempt := 0
 	for {
-		rctx, cancel := context.WithTimeout(ctx, requestTimeout(h.cfg.Interval))
+		// One interval per renewal: what the Lease announces is what the next wait uses.
+		iv := h.interval()
+		h.cur = iv
+		rctx, cancel := context.WithTimeout(ctx, requestTimeout(iv))
 		err := h.renew(rctx)
 		cancel()
 		h.firstOnce.Do(func() { close(h.first) })
@@ -121,7 +142,7 @@ func (h *Heartbeat) Run(ctx context.Context) {
 				h.cfg.Logger.Debug("heartbeat renewal failed", "lease", h.cfg.Name, "err", err)
 			}
 			h.failing = true
-			wait = h.backoff(attempt)
+			wait = h.backoff(attempt, iv)
 			attempt++
 		} else {
 			if h.failing {
@@ -129,7 +150,7 @@ func (h *Heartbeat) Run(ctx context.Context) {
 			}
 			h.failing = false
 			attempt = 0
-			wait = h.jitter(h.cfg.Interval)
+			wait = h.jitter(iv)
 		}
 		t := h.cfg.Clock.NewTimer(wait)
 		select {
@@ -243,7 +264,11 @@ func (h *Heartbeat) newLease(ctx context.Context) *coordinationv1.Lease {
 
 func (h *Heartbeat) setSpec(l *coordinationv1.Lease) {
 	holder := h.cfg.NodeName
-	duration := leaseDurationSeconds(h.cfg.Interval)
+	iv := h.cur
+	if iv <= 0 {
+		iv = h.interval()
+	}
+	duration := leaseDurationSeconds(iv)
 	now := metav1.NewMicroTime(h.cfg.Clock.Now())
 	l.Spec.HolderIdentity = &holder
 	l.Spec.LeaseDurationSeconds = &duration
@@ -251,6 +276,20 @@ func (h *Heartbeat) setSpec(l *coordinationv1.Lease) {
 	if l.Spec.AcquireTime == nil {
 		l.Spec.AcquireTime = &now
 	}
+	if l.Annotations == nil {
+		l.Annotations = map[string]string{}
+	}
+	l.Annotations[IntervalAnnotation] = strconv.FormatInt(int64(math.Ceil(iv.Seconds())), 10)
+}
+
+// interval returns the effective interval: Effective's when set and positive, else Interval.
+func (h *Heartbeat) interval() time.Duration {
+	if h.cfg.Effective != nil {
+		if d := h.cfg.Effective(); d > 0 {
+			return d
+		}
+	}
+	return h.cfg.Interval
 }
 
 // jitter returns d scaled into [1-jitterFraction, 1].
@@ -260,8 +299,8 @@ func (h *Heartbeat) jitter(d time.Duration) time.Duration {
 
 // backoff returns the wait after the attempt-th consecutive failure (0-based): 1 s doubling,
 // capped at the interval, then jittered.
-func (h *Heartbeat) backoff(attempt int) time.Duration {
-	d := h.cfg.Interval
+func (h *Heartbeat) backoff(attempt int, interval time.Duration) time.Duration {
+	d := interval
 	if attempt < 16 {
 		if b := minBackoff << attempt; b < d {
 			d = b

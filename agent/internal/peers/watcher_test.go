@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"kubepulse.example.io/agent/internal/largecluster"
+	"kubepulse.example.io/agent/internal/metrics"
 )
 
 const ns = "kubepulse-agent"
@@ -137,6 +141,156 @@ func TestComputeCapsAtMaxPeers(t *testing.T) {
 	}
 	if len(union) <= MaxPeers {
 		t.Errorf("two nodes cover %d peers, want more than %d", len(union), MaxPeers)
+	}
+}
+
+// TestComputeFullMeshUnchanged: without the sample (below the large-cluster threshold, or mode
+// off) the selection is exactly the previous full list.
+func TestComputeFullMeshUnchanged(t *testing.T) {
+	sel := selector(t)
+	pods := []*corev1.Pod{pod("c-self", "worker-1", "10.0.0.1")}
+	for i := range 300 {
+		pods = append(pods, pod(fmt.Sprintf("c-%d", i), fmt.Sprintf("node-%d", i), fmt.Sprintf("10.1.%d.%d", i/200, i%200+1)))
+	}
+	full := ComputeSelection(pods, "worker-1", sel, Selection{})
+	if full.Sampled || len(full.Remote) != 300 || full.RemoteTotal != 300 || full.Coverage != 300 || full.Nodes != 301 {
+		t.Fatalf("full mesh = sampled %v, %d of %d, coverage %d, nodes %d", full.Sampled, len(full.Remote), full.RemoteTotal, full.Coverage, full.Nodes)
+	}
+	if old := Compute(pods, "worker-1", sel, MaxPeers); !old.equal(full) {
+		t.Error("Compute and an empty Selection differ")
+	}
+	if capped := Compute(pods, "worker-1", sel, 100); len(capped.Remote) != 100 || capped.Coverage != 0 {
+		t.Errorf("capped list: %d peers, coverage %d; want 100 and 0 (no guarantee)", len(capped.Remote), capped.Coverage)
+	}
+}
+
+func TestComputeSample(t *testing.T) {
+	sel := selector(t)
+	zones := map[string]string{"worker-1": "a"}
+	pods := []*corev1.Pod{pod("c-self", "worker-1", "10.0.0.1")}
+	for i := range 999 {
+		node := fmt.Sprintf("node-%03d", i)
+		zones[node] = []string{"a", "b", "c"}[i%3]
+		pods = append(pods, pod("c-"+node, node, fmt.Sprintf("10.1.%d.%d", i/200, i%200+1)))
+	}
+	// During a canary rollout one node briefly runs two Ready canaries: one place on the ring.
+	pods = append(pods, pod("c-node-000-new", "node-000", "10.9.0.1", createdAt(5)))
+	// A pending canary counts as a node but is no peer.
+	pods = append(pods, pod("c-pending", "node-pending", "", pending))
+	same := func(n string) bool { return zones[n] == "a" }
+	s := Selection{Sample: true, SameZone: 16, CrossZone: 16, SameZoneNode: same}
+	got := ComputeSelection(pods, "worker-1", sel, s)
+	if !got.Sampled || len(got.Remote) != 32 || got.SameZone != 16 || got.CrossZone != 16 || got.Coverage != 16 {
+		t.Fatalf("sample = sampled %v, %d peers (%d same, %d cross), coverage %d", got.Sampled, len(got.Remote), got.SameZone, got.CrossZone, got.Coverage)
+	}
+	if got.Nodes != 1001 || got.RemoteTotal != 1000 {
+		t.Errorf("nodes %d, remote %d; want 1001 nodes (self and the pending one included) and 1000 usable canaries", got.Nodes, got.RemoteTotal)
+	}
+	if !slices.IsSortedFunc(got.Remote, func(x, y netip.Addr) int { return x.Compare(y) }) {
+		t.Error("sampled list is not sorted")
+	}
+	if slices.Contains(got.Remote, netip.MustParseAddr("10.1.0.1")) && slices.Contains(got.Remote, netip.MustParseAddr("10.9.0.1")) {
+		t.Error("both canaries of one node were sampled")
+	}
+	rev := slices.Clone(pods)
+	slices.Reverse(rev)
+	if again := ComputeSelection(rev, "worker-1", sel, s); !again.equal(got) {
+		t.Error("the sample depends on the listing order")
+	}
+	// Without a known zone the sample is one class of 32 ring neighbours.
+	s.SameZoneNode = nil
+	if noZone := ComputeSelection(pods, "worker-1", sel, s); len(noZone.Remote) != 32 || noZone.SameZone != 32 || noZone.CrossZone != 0 {
+		t.Errorf("zone unknown: %d peers (%d same, %d cross), want 32 in one class", len(noZone.Remote), noZone.SameZone, noZone.CrossZone)
+	}
+}
+
+// TestWatcherLargeClusterMode runs the watcher with the large-cluster state and zones: the full
+// mesh below the threshold, the sample at it (zones read only then), and back below 90%.
+func TestWatcherLargeClusterMode(t *testing.T) {
+	cs := fake.NewClientset(pod("c-self", "worker-1", "10.244.1.5"))
+	large := largecluster.New(largecluster.Config{AutoThresholdNodes: 10, SameZonePeers: 2, CrossZonePeers: 2, Logger: discard()})
+	l := &fakeLister{zone: "a", members: []string{"worker-1", "worker-3", "worker-5", "worker-7", "worker-9"}}
+	var w *Watcher
+	zones := NewZones(ZonesConfig{Lister: l, Rand: func() float64 { return 0 }, Logger: discard(), OnChange: func() { w.Refresh() }})
+	w = NewWatcher(WatcherConfig{
+		Pods: cs.CoreV1(), Namespace: ns, Selector: selector(t), NodeName: "worker-1", Debounce: -1, Logger: discard(),
+		Zones: zones,
+		Select: func(nodes int) Selection {
+			large.Observe(nodes)
+			if !large.Active() {
+				return Selection{}
+			}
+			sq, cq := large.SamplePeers()
+			return Selection{Sample: true, SameZone: sq, CrossZone: cq}
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{}, 2)
+	go func() { w.Run(ctx); done <- struct{}{} }()
+	go func() { zones.Run(ctx); done <- struct{}{} }()
+	defer func() { cancel(); <-done; <-done }()
+
+	pods := cs.CoreV1().Pods(ns)
+	add := func(from, to int) {
+		for i := from; i <= to; i++ {
+			if _, err := pods.Create(ctx, pod(fmt.Sprintf("c-%d", i), fmt.Sprintf("worker-%d", i), fmt.Sprintf("10.244.%d.5", i)), metav1.CreateOptions{}); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+		}
+	}
+	add(2, 9) // 9 nodes: below the threshold
+	waitFor(t, "full mesh of 8", func() bool { return len(w.Snapshot().Remote) == 8 })
+	if snap := w.Snapshot(); snap.Sampled || snap.Nodes != 9 {
+		t.Fatalf("below the threshold: sampled %v, nodes %d", snap.Sampled, snap.Nodes)
+	}
+	if own, _ := l.calls(); own != 0 {
+		t.Fatalf("zones read %d times below the threshold", own)
+	}
+	add(10, 12) // 12 nodes: large-cluster mode
+	waitFor(t, "zone-aware sample", func() bool {
+		s := w.Snapshot()
+		return s.Sampled && len(s.Remote) == 4 && s.SameZone == 2 && s.CrossZone == 2
+	})
+	if own, _ := l.calls(); own == 0 {
+		t.Error("zones were not read in large-cluster mode")
+	}
+	same := map[netip.Addr]bool{}
+	for _, n := range []int{3, 5, 7, 9} {
+		same[netip.MustParseAddr(fmt.Sprintf("10.244.%d.5", n))] = true
+	}
+	nSame := 0
+	for _, ip := range w.Snapshot().Remote {
+		if same[ip] {
+			nSame++
+		}
+	}
+	if nSame != 2 {
+		t.Errorf("%d sampled peers are in zone a, want 2", nSame)
+	}
+	var b strings.Builder
+	if err := metrics.WriteText(&b, w.Families()); err != nil {
+		t.Fatalf("WriteText: %v", err)
+	}
+	for _, want := range []string{
+		`kubepulse_agent_peers{node="worker-1",set="remote"} 11`,
+		`kubepulse_agent_peers{node="worker-1",set="selected"} 4`,
+		`kubepulse_agent_peers{node="worker-1",set="same_zone"} 2`,
+		`kubepulse_agent_peers{node="worker-1",set="cross_zone"} 2`,
+		`kubepulse_agent_peer_coverage{node="worker-1"} 2`,
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("exposition lacks %q:\n%s", want, b.String())
+		}
+	}
+	// Down to 8 nodes, below 90% of the threshold: the full mesh again, and no more zone reads.
+	for _, i := range []int{9, 10, 11, 12} {
+		if err := pods.Delete(ctx, fmt.Sprintf("c-%d", i), metav1.DeleteOptions{}); err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+	}
+	waitFor(t, "full mesh again", func() bool { s := w.Snapshot(); return !s.Sampled && len(s.Remote) == 7 })
+	if zones.wanted.Load() {
+		t.Error("zones still wanted after large-cluster mode turned off")
 	}
 }
 

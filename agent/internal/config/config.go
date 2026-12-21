@@ -32,6 +32,11 @@
 //	--logtpl-redact      KUBEPULSE_LOGTPL_REDACT      all six classes  agent.logTemplates.redact
 //	--logtpl-max-lines-per-second  KUBEPULSE_LOGTPL_MAX_LINES_PER_SECOND  1000  agent.logTemplates.maxLinesPerSecond
 //	--logtpl-max-open-files  KUBEPULSE_LOGTPL_MAX_OPEN_FILES  256      agent.logTemplates.maxOpenFiles
+//	--large-cluster      KUBEPULSE_LARGE_CLUSTER      auto             agent.largeCluster.mode (auto, on, off)
+//	--large-cluster-auto-threshold-nodes  KUBEPULSE_LARGE_CLUSTER_AUTO_THRESHOLD_NODES  500  agent.largeCluster.autoThresholdNodes
+//	--large-cluster-max-lease-writes-per-second  KUBEPULSE_LARGE_CLUSTER_MAX_LEASE_WRITES_PER_SECOND  100  agent.largeCluster.maxLeaseWritesPerSecond
+//	--large-cluster-same-zone-peers  KUBEPULSE_LARGE_CLUSTER_SAME_ZONE_PEERS  16  agent.largeCluster.sameZonePeers
+//	--large-cluster-cross-zone-peers  KUBEPULSE_LARGE_CLUSTER_CROSS_ZONE_PEERS  16  agent.largeCluster.crossZonePeers
 //	--log-level          KUBEPULSE_LOG_LEVEL          info
 //
 // # Canary (kubepulse-canary)

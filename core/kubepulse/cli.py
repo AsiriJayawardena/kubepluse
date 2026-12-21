@@ -500,6 +500,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         kb_schema=Path(args.kb_schema) if args.kb_schema else None,
         token_file=Path(args.token_file) if args.token_file else None,
         llm_api_key_file=Path(args.llm_api_key_file),
+        gitops_token_file=Path(args.gitops_token_file),
         metrics_auth_dir=Path(args.metrics_auth_dir) if args.metrics_auth_dir else None,
         ui_dir=Path(args.ui_dir),
         host=args.host,
@@ -520,6 +521,7 @@ def _add_serve_parser(commands: Any) -> None:
         API_PORT,
         DEFAULT_CONFIG,
         DEFAULT_DATA_DIR,
+        DEFAULT_GITOPS_TOKEN_FILE,
         DEFAULT_KB_DIR,
         DEFAULT_LLM_API_KEY_FILE,
         DEFAULT_TOKEN_FILE,
@@ -563,6 +565,13 @@ def _add_serve_parser(commands: Any) -> None:
         metavar="FILE",
         help="LLM provider API key file, mounted from remediation.provider.apiKeySecret "
         "(missing: requests carry no key)",
+    )
+    serve.add_argument(
+        "--gitops-token-file",
+        default=str(DEFAULT_GITOPS_TOKEN_FILE),
+        metavar="FILE",
+        help="Git host token file for pull-request mode, mounted from remediation.gitops.tokenSecret "
+        "(required when remediation.mode is pull-request)",
     )
     serve.add_argument(
         "--metrics-auth-dir",

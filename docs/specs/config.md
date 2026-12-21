@@ -30,6 +30,12 @@ agent:
     redact: [ips, hostnames, uuids, numbers, emails, tokens]   # a class left out is not masked
     maxLinesPerSecond: 1000       # per-node cap; lines over it are dropped and counted (agent-protocol.md, "Log templates (Drain)")
     maxOpenFiles: 256             # container log files tailed at once
+  largeCluster:                   # agent-protocol.md, "Large-cluster mode" (sized against the upstream 5,000-node guidance)
+    mode: auto                    # auto | on | off. auto: on from autoThresholdNodes nodes running a canary, off again below 90% of it; needs canary.enabled (the canary informer counts the nodes)
+    autoThresholdNodes: 500       # 10-100000
+    maxLeaseWritesPerSecond: 100  # 1-10000; cluster-wide heartbeat renewal budget: the heartbeat interval grows as max(heartbeatSeconds, ceil(nodes / (0.9 x this))) seconds, at most 300
+    sameZonePeers: 16             # 1-256; sampled canary peers in the node's topology.kubernetes.io/zone
+    crossZonePeers: 16            # 1-256; sampled canary peers outside it. Every node is probed by at least min(sameZonePeers, crossZonePeers) others
   otelcol:
     enabled: true                 # the otelcol sidecar (the data channel; agent-protocol.md); grants nodes/stats. false = the agents send no metrics. With bundled VictoriaMetrics it needs platform.metricsAuth.enabled or platform.nodeCidrs
     image: otel/opentelemetry-collector-contrib:<pinned>
@@ -136,12 +142,12 @@ remediation:
     dryRun: false                 # opt-in in-cluster server-side dry-run; adds create/patch RBAC on enumerated kinds plus a dry-run-only admission guard (security-privacy skill). Reported as skipped until the chart ships that RBAC and guard
     # sandbox apply-then-inject runs only in the E3/E4 harness (scenarios/remediate.sh), never in-cluster
     policy: {engine: none, policies: []}             # none | kyverno | conftest (in-cluster: reported as skipped until core runs the engine)
-  gitops:
+  gitops:                         # pull-request mode (api.md "Pull requests"); "Pull-request mode" below
     provider: github              # github | gitlab
-    repo: ""
-    baseBranch: main
-    tokenSecret: ""
-    pathMapping: []               # [{match: {kind, namespace, name_regex}, path: "clusters/prod/{namespace}/{name}.yaml"}]
+    repo: ""                      # https://github.com/<owner>/<repo>, https://<GitLab host>/<group>/<project>, or <owner>/<repo> on github.com or gitlab.com. https only, no credentials in it
+    baseBranch: main              # requests target this branch; core never pushes to it
+    tokenSecret: ""               # Secret with the key `token`, mounted at /etc/kubepulse/gitops/token ("Runtime options"); a token scoped to this one repository
+    pathMapping: []               # [{match: {kind, namespace, name_regex}, path: "clusters/prod/{namespace}/{name}.yaml"}]; tried after Argo CD and Flux tracking metadata
   redaction:
     enabled: true                 # false is refused unless provider.baseUrl is cluster-local (as for apiKeySecret above): unmasked prompts never leave the cluster. Credentials by position (flag values, credential-named headers; data-formats §6) are removed either way
     mask: [ips, hostnames, tokens]                   # + uuids, emails, namespaces, labels (optional); hostnames also masks e-mail addresses
@@ -238,8 +244,19 @@ Process options that are not part of the configuration file. The chart sets them
 | `--kb DIR` | `/opt/kubepulse/kb` | The bundled KB |
 | `--token-file FILE` | `/etc/kubepulse/auth/token` | Dashboard token for `dashboard.auth.mode: token`. Core refuses to start in that mode without it |
 | `--llm-api-key-file FILE` | `/etc/kubepulse/llm/apiKey` | The provider API key, from the Secret named by `remediation.provider.apiKeySecret`. When that key is set, core refuses to start without the file (unless `remediation.mode` is `none`). Without the file, requests carry no `Authorization` header, which suits local endpoints. Core re-reads the file when it changes, sends the key only to `remediation.provider.baseUrl` (no redirects are followed, and the pod's environment is not used: no `HTTP(S)_PROXY`, `.netrc` or `SSL_CERT_FILE`), and never logs or returns it; `/api/v1/settings` shows only `apiKeySecret`, and `/api/v1/about` adds the file's path and whether it is mounted. The `httpx` and `httpcore` loggers are held at WARNING, so request URLs are not logged |
+| `--gitops-token-file FILE` | `/etc/kubepulse/gitops/token` | The Git host token for pull-request mode, from the Secret named by `remediation.gitops.tokenSecret` (key `token`). With `remediation.mode: pull-request` in this file, core refuses to start when `repo` or `tokenSecret` is empty, `repo` is not a URL "Pull-request mode" accepts, or the file is missing (the message names neither the path nor a value). Core re-reads the file when it changes, sends the token only to the configured Git host's API over https in a header (`Authorization: Bearer` for GitHub, `PRIVATE-TOKEN` for GitLab), follows no redirects, ignores the environment's proxy and `.netrc`, and never logs, stores or returns it |
 | `--metrics-auth-dir DIR` | unset | Directory with the files `username` and `password` for the metrics store (`collection.prometheusUrl`). When set, core sends `Authorization: Basic ...` on every PromQL request (series queries, the availability check and the `/readyz` ping) to that URL only, follows no redirects and no environment proxy, re-reads the files when either changes (a re-read that fails keeps the last pair and logs the failure once, by class), and never logs or returns them. Core refuses to start when the flag is set and a file is missing, unreadable or empty, or the username contains `:`; the message names neither the path nor a value. A 401 or 403 from the store is a `metrics-store-error` (502) for the series endpoints and `ok: false` in `/readyz`. Unset = no credentials (the default). It works with any store that takes basic auth; the chart passes it only with `platform.metricsAuth.enabled`, mounting the Secret `kubepulse-vm-auth` there |
 | `--namespace NS` | `$POD_NAMESPACE` | Core's namespace, for the leader Lease |
+
+## Pull-request mode (`remediation.gitops`)
+
+`remediation.mode: pull-request` lets people turn an eligible suggestion into a pull request (GitHub) or merge request (GitLab) in one repository (api.md, "Pull requests"). It never applies anything to the cluster and never merges.
+
+- **`repo`:** `https://github.com/<owner>/<repo>` (GitHub; another host is GitHub Enterprise Server, whose API is `https://<host>/api/v3`), `https://<host>/<group>[/<subgroup>...]/<project>` (GitLab; API `https://<host>/api/v4`), or the short form `<owner>/<repo>` for github.com (API `https://api.github.com`) or gitlab.com, by `provider`. A trailing `.git` is ignored. Anything else (http, user-info, a query or fragment, too few path segments; GitHub takes exactly two) is refused at start-up in pull-request mode, and at request time (422 `gitops-not-configured`) when the mode came from a runtime override.
+- **The token** (`tokenSecret`, key `token`): give it the least the job needs, on this repository only. GitHub: a fine-grained token with Contents and Pull requests read and write (UNVERIFIED in this change: permission names from GitHub's documentation, not re-checked against a live host). GitLab: a project access token with the `api` scope (creating a merge request through the API needs it) and the Developer role. Rotation: update the Secret; core re-reads the mounted file.
+- **`pathMapping`:** a list of `{match: {kind, namespace, name_regex}, path}` rules, tried in order after Argo CD and Flux tracking metadata; the first rule that matches is used. `kind` matches exactly; `namespace` matches exactly, and `""` matches cluster-scoped objects only; `name_regex` is a Python regular expression searched in the name (anchor it with `^...$` for a whole-name match). An absent or null `match` field matches anything. `path` is relative to the repository root and may use `{kind}`, `{namespace}`, `{name}` and `{group}`; a path ending in `/` is a directory that is searched (api.md, "Mapping"). A path that is absolute, contains `..` or a backslash, or a `name_regex` that does not compile, is skipped with a note.
+- **Cluster access:** to follow Argo CD and Flux tracking metadata, core's cache must hold Argo CD `applications` (`argoproj.io`), Flux `kustomizations` (`kustomize.toolkit.fluxcd.io`) and `gitrepositories` (`source.toolkit.fluxcd.io`). The chart grants get, list and watch on them only when it renders `remediation.mode: pull-request`. An Application may carry inline Helm values; core keeps them in its cache and snapshots like any other object field (data-formats §1 reduction rules apply), and they leave the cluster only if they reach a prompt or PR body, which redaction covers. Without that access, only `pathMapping` maps objects.
+- **Network:** core's NetworkPolicy opens TCP 443 to any address except the link-local ranges in pull-request mode (NetworkPolicy cannot name a host). Narrow it to the Git host with an egress proxy or a CNI-specific policy (chart README).
 
 ## Runtime detectors (`intelligence.runtime.detectors`)
 

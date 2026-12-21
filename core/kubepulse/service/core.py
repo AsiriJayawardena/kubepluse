@@ -62,9 +62,10 @@ from typing import Any, Final
 
 from kubepulse.kb.loader import KnowledgeBase
 from kubepulse.remediation.analysis_jobs import AnalysisJobs, auto_worthy
-from kubepulse.remediation.credentials import ApiKeyFile
+from kubepulse.remediation.credentials import ApiKeyFile, git_token_file
 from kubepulse.remediation.incident import IncidentPackInputs
 from kubepulse.remediation.jobs import RemediationJobs
+from kubepulse.remediation.pullrequests import PullRequests
 from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
 from kubepulse.service.cache import ClusterCache
 from kubepulse.service.crds import (
@@ -137,6 +138,8 @@ class RuntimeOptions:
     )
     # The provider API key file (`--llm-api-key-file`); None: requests carry no key.
     llm_api_key_file: Path | None = None
+    # The Git host token file of pull-request mode (`--gitops-token-file`); None: no token.
+    gitops_token_file: Path | None = None
     # The metrics-store credentials directory (`--metrics-auth-dir`); None: no Authorization header.
     metrics_auth_dir: Path | None = None
 
@@ -257,6 +260,15 @@ class CoreService:
             ready=lambda: self.discovered.is_set() and self.cache.synced(),
             identity=options.identity,
             api_key=ApiKeyFile(options.llm_api_key_file),
+        )
+        # Pull-request mode (api.md "Pull requests"): reads the cache and the store, talks to the
+        # configured Git host only, and never writes to a cluster.
+        self.pull_requests = PullRequests(
+            settings=settings,
+            store=store,
+            snapshot=self._remediation_snapshot,
+            publish=self.publish,
+            token=git_token_file(options.gitops_token_file),
         )
         # Always-on runtime evaluation (service/detections.py). Raises DetectorConfigError on a bad
         # `intelligence.runtime.detectors` list, so core refuses to start.
@@ -585,6 +597,7 @@ class CoreService:
         self.settings = settings
         self.remediations.reconfigure(settings)
         self.analyses.reconfigure(settings)
+        self.pull_requests.reconfigure(settings)
 
     async def reload_settings(self) -> bool:
         """Re-read the stored overrides and apply `live` changes; True when the settings changed."""

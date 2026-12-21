@@ -179,6 +179,61 @@ func TestReportWritesOnChangeAndMaxAge(t *testing.T) {
 	}
 }
 
+// TestReportFollowsScaledIntervals runs the same rule with large-cluster intervals (a 50 s
+// heartbeat and a 300 s max age, as at 5,000 nodes): a quiet node writes once per max age, and a
+// significant change waits out the scaled minimum gap.
+func TestReportFollowsScaledIntervals(t *testing.T) {
+	fc := testingclock.NewFakeClock(t0)
+	w := &recorder{}
+	in := &inputs{cross: f64(1), factsOK: true, factsWhy: "Published"}
+	var mu sync.Mutex
+	check, maxAge := 50*time.Second, 300*time.Second
+	r := New(Config{
+		Writer: w, AgentVersion: "0.3.0", MaxAge: 60 * time.Second, CheckInterval: 10 * time.Second,
+		Intervals: func() (time.Duration, time.Duration) {
+			mu.Lock()
+			defer mu.Unlock()
+			return check, maxAge
+		},
+		Inputs: in.toInputs(), Clock: fc, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	ctx := context.Background()
+	steps := []struct {
+		name      string
+		advance   time.Duration
+		change    func(*inputs)
+		wantWrite bool
+	}{
+		{name: "first report", wantWrite: true},
+		{name: "past the configured max age, not the scaled one", advance: 250 * time.Second},
+		{name: "scaled max age", advance: 50 * time.Second, wantWrite: true},
+		{name: "significant change inside the scaled gap", advance: 40 * time.Second, change: func(i *inputs) { i.cross = f64(0.3) }},
+		{name: "after the scaled gap", advance: 10 * time.Second, wantWrite: true},
+		{name: "quiet again", advance: 299 * time.Second},
+		{name: "max age", advance: time.Second, wantWrite: true},
+	}
+	for _, s := range steps {
+		fc.Step(s.advance)
+		if s.change != nil {
+			in.set(s.change)
+		}
+		wrote, err := r.step(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		if wrote != s.wantWrite {
+			t.Fatalf("%s: wrote = %v, want %v", s.name, wrote, s.wantWrite)
+		}
+	}
+	// Non-positive effective values fall back to the configured ones.
+	mu.Lock()
+	check, maxAge = 0, 0
+	mu.Unlock()
+	if c, m := r.intervals(); c != 10*time.Second || m != 60*time.Second {
+		t.Errorf("fallback intervals = %v, %v; want 10s, 1m0s", c, m)
+	}
+}
+
 func TestReportRetriesFailedWrite(t *testing.T) {
 	fc := testingclock.NewFakeClock(t0)
 	w := &recorder{err: errors.New("apiserver unavailable")}

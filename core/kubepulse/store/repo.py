@@ -35,6 +35,9 @@ controller's re-saves never remove analysis links (it does not know about jobs o
 
 Runtime settings overrides (revision 0010, config.md "Runtime overrides") are one row per key; a
 change writes the rows and its `settings.update` audit action in one transaction.
+
+A remediation's PullRequest (revision 0011, api.md "Pull requests") is a JSON column on its row,
+claimed in one transaction (`claim_pull_request`) so two requests never open two pull requests.
 """
 
 from __future__ import annotations
@@ -446,6 +449,7 @@ def remediation_document(row: Remediation) -> dict[str, Any]:
         "validation": row.validation,
         "pack": row.pack,
         "provider_calls": row.provider_calls,
+        "pull_request": row.pull_request,
     }
 
 
@@ -1670,6 +1674,47 @@ class Store:
                 .limit(limit)
             ).all()
             return [remediation_document(r) for r in rows]
+
+    # ------------------------------------------------------------ pull requests (revision 0011)
+
+    def claim_pull_request(
+        self, remediation_id: str, record: Mapping[str, Any], *, stale_before: str
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Store `record` (a `creating` PullRequest) on a completed remediation unless it already has
+        one, in one transaction: (outcome, the PullRequest now stored).
+
+        Outcomes: `claimed`; `exists` (open, merged or closed); `in_progress` (another attempt is
+        `creating` and was updated at or after `stale_before`); `missing` (no such remediation). A
+        `failed` attempt, or a `creating` one older than `stale_before` (its replica stopped), is
+        replaced. The write lock serialises claims in this process; on Postgres the row lock does
+        across replicas.
+        """
+        with self._write("pull_request_claim") as session:
+            query = select(Remediation).where(Remediation.id == remediation_id)
+            if session.get_bind().dialect.name == "postgresql":
+                query = query.with_for_update()
+            row = session.scalars(query).first()
+            if row is None:
+                return "missing", None
+            current = dict(row.pull_request) if row.pull_request else None
+            if current is not None:
+                state = current.get("state")
+                if state in ("open", "merged", "closed"):
+                    return "exists", current
+                if state == "creating" and str(current.get("updated_at") or "") >= stale_before:
+                    return "in_progress", current
+            row.pull_request = dict(record)
+            return "claimed", dict(record)
+
+    def set_pull_request(self, remediation_id: str, record: Mapping[str, Any]) -> dict[str, Any] | None:
+        """Replace a remediation's PullRequest; the remediation document, or None when it is gone."""
+        with self._write("pull_request_set") as session:
+            row = session.get(Remediation, remediation_id)
+            if row is None:
+                return None
+            row.pull_request = dict(record)
+            session.flush()
+            return remediation_document(row)
 
     def add_provider_calls(self, records: Sequence[Mapping[str, Any]]) -> None:
         """Store ProviderCall documents and count them on their remediation or incident analysis

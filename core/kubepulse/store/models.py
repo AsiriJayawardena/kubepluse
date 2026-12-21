@@ -9,8 +9,9 @@ and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remedi
 `rollouts`, `rollout_steps` and `recommendations` (revision 0005), track I2 `incidents`,
 `incident_triggers` and `incident_links` (revision 0006), track I4 `analyses` plus
 `provider_calls.analysis_id` (revision 0007), track E1 `events`, the Kubernetes Events store
-(revision 0008), `rollouts.settled_at` (revision 0009) and the Phase 4 API track
-`settings_overrides` (revision 0010). Later tracks add their own tables in new Alembic revisions;
+(revision 0008), `rollouts.settled_at` (revision 0009), the Phase 4 API track
+`settings_overrides` (revision 0010) and pull-request mode's `remediations.pull_request` (revision
+0011). Later tracks add their own tables in new Alembic revisions;
 nothing here assumes they are absent.
 """
 
@@ -181,6 +182,8 @@ class Remediation(Base):
     updated_at: Mapped[str] = mapped_column(TS)
     started_at: Mapped[str | None] = mapped_column(TS)
     completed_at: Mapped[str | None] = mapped_column(TS)
+    # The PullRequest of pull-request mode (data-formats §6; revision 0011); null until asked for.
+    pull_request: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     __table_args__ = (
         Index("ix_remediations_finding", "finding_id", "created_at"),

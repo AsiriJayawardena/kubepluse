@@ -1,0 +1,115 @@
+# S5: CoreDNS misconfiguration. Spec: docs/specs/scenarios.md (S5). Ground truth is written before
+# the scripts and is never changed to make a detector pass (report misses instead).
+# scenarios/lib/kpruntime.py writes the run's ground-truth.json, which result.json embeds as
+# `ground_truth`.
+id: S5
+slug: S5-coredns-misconfig
+name: "CoreDNS misconfiguration: the kubernetes plugin serves the wrong zone"
+summary: >-
+  The Corefile is edited so that CoreDNS's kubernetes plugin serves cluster.local.invalid instead
+  of cluster.local, and CoreDNS is restarted. Every in-cluster Service name stops resolving: the
+  canary's DNS probe and every pod's lookups of kubernetes.default.svc.cluster.local fail on every
+  node. KubePulse should show a baseline deviation of probe_dns_success, and the spec asks for a
+  step-mode detection aligned with the ConfigMap change, which the timeline records.
+category: runtime
+detection_modes:
+  pre_change: false
+  runtime: [step, baseline]
+
+testbed:
+  tier: 1
+  profile: default
+  kind_version: v0.25.0
+  node_image: kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e
+  nodes: {control_plane: 1, workers: 2}
+  cni: {name: kindnet}
+  kubepulse: installed from the working tree (agent with otelcol sidecar, canary, core, bundled VictoriaMetrics), token auth
+  probe_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+versions:
+  current: "1.31"
+  target: "1.32"                      # unused: no pre-change part
+
+precondition:
+  - KubePulse core ready, the detector loop running with a metrics store
+  - the CoreDNS Corefile in kube-system/coredns has `kubernetes cluster.local ...` and no S5 change; setup.sh saves it, so recover.sh and cleanup.sh can put it back
+  - namespace s5, DaemonSet s5-probe (busybox) on every node
+  - verify.sh healthy
+
+fault:
+  method: none                        # a direct misconfiguration, not a stand-in for an upgrade step
+  action: >-
+    kubectl -n kube-system patch configmap coredns (the Corefile with `kubernetes cluster.local`
+    replaced by `kubernetes cluster.local.invalid`), then kubectl -n kube-system rollout restart
+    deployment/coredns
+  script: inject.sh
+  equivalence:
+    claim: >-
+      n/a (a direct fault). With the wrong zone the kubernetes plugin is no longer authoritative for
+      cluster.local, so those names go down the plugin chain to `forward . /etc/resolv.conf` and the
+      upstream resolver answers NXDOMAIN. The `reload` plugin would also pick the edit up without a
+      restart; the restart follows the spec and makes the change take effect at once.
+    sources:
+      - url: https://coredns.io/plugins/kubernetes/
+        quote: "If ZONES is used it specifies all the zones the plugin should be authoritative for."
+        retrieved: 2026-12-21
+      - url: https://coredns.io/plugins/reload/
+        quote: "This plugin periodically checks if the Corefile has changed by reading it and calculating its SHA512 checksum. If the file has changed, it reloads CoreDNS with the new Corefile."
+        retrieved: 2026-12-21
+    not_reproduced:
+      - a Corefile rewritten by an upgrade tool (kubeadm migrates the CoreDNS ConfigMap during `kubeadm upgrade apply`; not checked here, and no rollout runs)
+      - partial DNS failures (one CoreDNS replica bad, a slow upstream): every lookup of a cluster name fails at once
+  real_upgrade_validation:
+    status: not-needed
+    tier: 1
+
+ground_truth:
+  pre_change:
+    expected_findings: []
+  runtime:
+    impact:
+      metric: dns_success_ratio       # verify.sh: lookups of kubernetes.default.svc.cluster.local from every s5-probe pod
+      healthy_min: 0.9
+      impacted_below: 0.5
+      within_s: 240
+      expected: true
+    expected_detections:
+      - mode: baseline
+        detectors: [rules, holt-winters, isolation-forest]   # any of them; rules fires at probe_dns_success < 0.5
+        features: [probe_dns_success]
+        within_s: 600                 # DETECT_WINDOW_S
+      - mode: step
+        aligned_with: the change record of ConfigMap kube-system/coredns
+        features: [probe_dns_success]
+        within_s: 600
+        expected_outcome: >-
+          miss. Step mode runs only while a rollout is watched, and its change points are rollout
+          steps (data-formats section 5, "Step mode"); a ConfigMap change is not a step, and S5 has
+          no rollout. Kept because the spec asks for it; reported as a miss.
+    change_record: the Corefile edit is a change record (ConfigMap kube-system/coredns) and a timeline item
+    informational:
+      - every node's canary loses DNS, so a probe_dns_success detection is expected on every node
+      - "an incident linking the Corefile change: probe detections from two or more nodes move to a cluster `network` incident, which links changes of category network only, and a ConfigMap change is category config (core/kubepulse/changes/record.py), so no link is expected"
+      - "KubePulse's own data path uses cluster DNS: core reaches VictoriaMetrics, and the agents' otelcol remote-writes to it, by Service name. During the fault the detector loop may skip windows (skipped_metrics_store) and metrics arrive late from the otelcol queue; the check records the loop's results during the window (evidence.metrics_path)"
+
+control:
+  action: >-
+    the same patch and restart with a harmless Corefile change: a comment line
+    (`# kubepulse S5 control <ts>`) above the server block
+  script: control.sh
+  expected:
+    impact: false
+    detections: none with probe_dns_success in the window
+    change_record: the comment edit is recorded like the fault's
+  expected_findings: []
+
+references:
+  - docs/specs/scenarios.md (S5)
+  - docs/specs/data-formats.md sections 5 (step mode), 8 (change records) and 9 (incidents, grouping)
+  - https://coredns.io/plugins/kubernetes/
+  - https://coredns.io/plugins/reload/
+
+notes:
+  - Not run yet. The kind testbed was removed by the user on 2026-12-21 before any S5 run started; README.md lists what each run must check.
+  - The fault breaks cluster DNS for the whole shared cluster until recover.sh (fault runs) or cleanup.sh puts the saved Corefile back and restarts CoreDNS. Both are idempotent and compare against the copy setup.sh saved.
+  - "`kubectl rollout restart` leaves its kubectl.kubernetes.io/restartedAt annotation on the CoreDNS pod template; nothing else stays changed."

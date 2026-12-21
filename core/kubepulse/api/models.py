@@ -294,6 +294,53 @@ class PackSummary(_Out):
     )
 
 
+PullRequestState = Literal["creating", "open", "merged", "closed", "failed"]
+
+
+class PullRequestMapping(_Out):
+    method: Literal["argocd", "flux", "pathMapping"]
+    detail: str = Field(description="Which Application, Kustomization or pathMapping rule mapped the object.")
+
+
+class PullRequest(_Out):
+    """data-formats §6 PullRequest (api.md, "Pull requests"). Nothing is applied to any cluster."""
+
+    state: PullRequestState
+    provider: Literal["github", "gitlab"]
+    repo: str = Field(description="The repository's web URL (never with credentials).")
+    base_branch: str
+    branch: str = Field(description="kubepulse/fix-<remediation id>.")
+    path: str | None = Field(default=None, description="The edited file, relative to the repository root.")
+    document: int | None = Field(default=None, description="The 0-based YAML document in the file.")
+    mapping: PullRequestMapping | None = None
+    formatting: Literal["kept", "rewritten"] | None = Field(
+        default=None,
+        description="kept: only the changed nodes were edited; rewritten: the document lost its comments.",
+    )
+    number: int | None = Field(
+        default=None, description="The pull request (GitHub) or merge request iid (GitLab)."
+    )
+    url: str | None = None
+    title: str | None = Field(default=None, description="The redacted title as sent.")
+    requested_by: str
+    created_at: str
+    updated_at: str
+    checked_at: str | None = Field(
+        default=None, description="When core last read the state from the Git host."
+    )
+    error: str | None = Field(default=None, description="Why a failed attempt failed.")
+    check_error: str | None = Field(default=None, description="Why the last state check failed.")
+    notes: list[str] = Field(default_factory=list, description="Locations tried and skipped, and why.")
+    adopted: bool = Field(
+        default=False,
+        description="Found on its branch after an earlier attempt opened it without storing it.",
+    )
+
+
+class PullRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 class Remediation(_Out):
     """A remediation job (api.md, "Remediation jobs"). The id is also the suggestion id."""
 
@@ -315,6 +362,11 @@ class Remediation(_Out):
     validation: ValidationReport | None = Field(default=None, description="null until completed.")
     pack: PackSummary | None = Field(default=None, description="Item ids and sources sent; never texts.")
     provider_calls: int = Field(description="Audit records of this job (one per provider request).")
+    pull_request: PullRequest | None = Field(
+        default=None,
+        description="The stored pull request (api.md, Pull requests); "
+        "reading it here never calls the Git host.",
+    )
 
 
 class RemediationCreate(BaseModel):

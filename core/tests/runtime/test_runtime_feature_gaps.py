@@ -173,7 +173,9 @@ def _agg(fn: str, by: list[str]) -> Callable[[Vec], Vec]:
     return run
 
 
-def raw(metric: str, labels: dict[str, str], value: Callable[[float], float], gap: Callable[[float], bool]) -> Raw:
+def raw(
+    metric: str, labels: dict[str, str], value: Callable[[float], float], gap: Callable[[float], bool]
+) -> Raw:
     samples = [(t, value(t - T0)) for t in TIMES if not gap(t - T0)]
     return {"__name__": metric, **labels}, samples
 

@@ -36,6 +36,7 @@ import (
 	"kubepulse.example.io/agent/internal/heartbeat"
 	"kubepulse.example.io/agent/internal/httpserv"
 	"kubepulse.example.io/agent/internal/kube"
+	"kubepulse.example.io/agent/internal/largecluster"
 	"kubepulse.example.io/agent/internal/logtpl"
 	"kubepulse.example.io/agent/internal/metrics"
 	"kubepulse.example.io/agent/internal/peers"
@@ -122,10 +123,15 @@ type agent struct {
 	facts     *facts.Publisher
 	window    *window.Window
 	report    *report.Reporter
+	// large is large-cluster mode: the node count, whether the mode is on, and the scaled
+	// intervals (agent-protocol.md, "Large-cluster mode").
+	large *largecluster.State
 	// The canary sub-systems are nil when canary.enabled is false.
 	peers  *peers.Watcher
 	pusher *peers.Pusher
 	probes *probes.Prober
+	// zones is nil when the canary is off or agent.largeCluster.mode is off.
+	zones *peers.Zones
 	// logtpl is nil unless agent.logTemplates.enabled.
 	logtpl *logtpl.Miner
 }
@@ -135,6 +141,7 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 	objLabels := map[string]string{"app.kubernetes.io/name": "kubepulse-agent"}
 	nodes := kube.NewNodeGetter(c.Core, cfg.NodeName)
 	a := &agent{cfg: cfg, logger: logger}
+	a.large = newLargeCluster(cfg, logger)
 	a.window = window.New(window.Config{
 		NodeName: cfg.NodeName,
 		StateDir: cfg.StateDir,
@@ -149,6 +156,7 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 		Name:      cfg.LeaseName(),
 		NodeName:  cfg.NodeName,
 		Interval:  cfg.HeartbeatInterval(),
+		Effective: a.large.Heartbeat,
 		Logger:    logger.With("subsystem", "heartbeat"),
 	})
 	a.facts = facts.NewPublisher(facts.PublisherConfig{
@@ -169,6 +177,7 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 		AgentVersion:  version.Version,
 		MaxAge:        cfg.ReportInterval(),
 		CheckInterval: cfg.HeartbeatInterval(),
+		Intervals:     func() (time.Duration, time.Duration) { return a.large.Heartbeat(), a.large.ReportMaxAge() },
 		Inputs: report.Inputs{
 			APIServerLatency: a.heartbeat.LastLatency,
 			Probes:           a.reportProbes,
@@ -185,6 +194,38 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 		a.newLogMiner()
 	}
 	return a
+}
+
+// newLargeCluster builds the large-cluster state from agent.largeCluster. config.Validate
+// rejects an unknown mode; an unvalidated one (tests) falls back to auto.
+func newLargeCluster(cfg config.Agent, logger *slog.Logger) *largecluster.State {
+	lc := cfg.LargeCluster
+	mode, err := largecluster.ParseMode(lc.Mode)
+	if err != nil {
+		mode = largecluster.ModeAuto
+	}
+	return largecluster.New(largecluster.Config{
+		Mode:                    mode,
+		AutoThresholdNodes:      lc.AutoThresholdNodes,
+		MaxLeaseWritesPerSecond: lc.MaxLeaseWritesPerSecond,
+		SameZonePeers:           lc.SameZonePeers,
+		CrossZonePeers:          lc.CrossZonePeers,
+		Heartbeat:               cfg.HeartbeatInterval(),
+		Report:                  cfg.ReportInterval(),
+		LogTemplates:            cfg.LogTemplates.Enabled,
+		Logger:                  logger.With("subsystem", "large-cluster"),
+	})
+}
+
+// selectPeers is the peers watcher's Select: it records the node count and returns the full
+// list, or the zone-aware sample while large-cluster mode is on.
+func (a *agent) selectPeers(nodes int) peers.Selection {
+	a.large.Observe(nodes)
+	if !a.large.Active() {
+		return peers.Selection{MaxPeers: peers.MaxPeers}
+	}
+	same, cross := a.large.SamplePeers()
+	return peers.Selection{MaxPeers: peers.MaxPeers, Sample: true, SameZone: same, CrossZone: cross}
 }
 
 // newLogMiner builds the log-template miner. A configuration it rejects leaves it off and the
@@ -243,12 +284,22 @@ func (a *agent) newCanarySubsystems(c *kube.Clients) {
 		a.logger.Error("invalid canary selector; canary peers and probes are off", "err", err)
 		return
 	}
+	if a.large.Mode() != largecluster.ModeOff {
+		// The zone membership of the sample: read only while large-cluster mode is on.
+		a.zones = peers.NewZones(peers.ZonesConfig{
+			Lister:   peers.APIZoneLister{Node: kube.NewNodeGetter(c.Core, cfg.NodeName), Client: c.Core.RESTClient()},
+			OnChange: func() { a.peers.Refresh() },
+			Logger:   a.logger.With("subsystem", "peers-zones"),
+		})
+	}
 	a.peers = peers.NewWatcher(peers.WatcherConfig{
 		Pods:      c.Core,
 		Namespace: cfg.PodNamespace,
 		Selector:  sel,
 		NodeName:  cfg.NodeName,
 		OnChange:  func() { a.pusher.Trigger() },
+		Select:    a.selectPeers,
+		Zones:     a.zones,
 		Logger:    a.logger.With("subsystem", "peers"),
 	})
 	a.pusher = peers.NewPusher(peers.PusherConfig{
@@ -370,8 +421,11 @@ func (a *agent) subsystems() []subsystem {
 		{"report", a.report.Run},
 	}
 	if a.peers != nil {
+		list = append(list, subsystem{"peers", a.peers.Run})
+		if a.zones != nil {
+			list = append(list, subsystem{"peers-zones", a.zones.Run})
+		}
 		list = append(list,
-			subsystem{"peers", a.peers.Run},
 			subsystem{"peers-push", a.pusher.Run},
 			subsystem{"probes", a.probes.Run},
 		)
@@ -401,8 +455,10 @@ func (a *agent) gather() []metrics.Family {
 		a.heartbeat.Family(a.cfg.NodeName),
 		a.window.Family(),
 	}
+	families = append(families, a.large.Families(a.cfg.NodeName)...)
 	if a.probes != nil {
 		families = append(families, a.pusher.Family(), a.pusher.FallbackFamily())
+		families = append(families, a.peers.Families()...)
 		families = append(families, a.probes.Families()...)
 	}
 	if a.logtpl != nil {

@@ -41,6 +41,7 @@ func TestLoadAgent(t *testing.T) {
 			Redact:            []string{"ips", "hostnames", "uuids", "numbers", "emails", "tokens"},
 			MaxLinesPerSecond: 1000, MaxOpenFiles: 256,
 		},
+		LargeCluster: LargeCluster{Mode: "auto", AutoThresholdNodes: 500, MaxLeaseWritesPerSecond: 100, SameZonePeers: 16, CrossZonePeers: 16},
 	}
 	with := func(f func(*Agent)) Agent {
 		a := defaults
@@ -90,7 +91,39 @@ func TestLoadAgent(t *testing.T) {
 				PeersTokenFile: "/etc/kubepulse/peers/token",
 				Probes:         Probes{IntervalSeconds: 30, TimeoutMs: 500},
 				LogTemplates:   defaults.LogTemplates,
+				LargeCluster:   defaults.LargeCluster,
 			},
+		},
+		{
+			name: "large-cluster mode from the environment",
+			env: map[string]string{
+				"NODE_NAME":                         "worker-1",
+				"KUBEPULSE_LARGE_CLUSTER":           "on",
+				"KUBEPULSE_LARGE_CLUSTER_AUTO_THRESHOLD_NODES":        "2000",
+				"KUBEPULSE_LARGE_CLUSTER_MAX_LEASE_WRITES_PER_SECOND": "50",
+				"KUBEPULSE_LARGE_CLUSTER_SAME_ZONE_PEERS":             "8",
+				"KUBEPULSE_LARGE_CLUSTER_CROSS_ZONE_PEERS":            "24",
+			},
+			want: with(func(a *Agent) {
+				a.LargeCluster = LargeCluster{Mode: "on", AutoThresholdNodes: 2000, MaxLeaseWritesPerSecond: 50, SameZonePeers: 8, CrossZonePeers: 24}
+			}),
+		},
+		{
+			name: "large-cluster bounds equal the chart schema's",
+			env:  node,
+			args: []string{"--large-cluster=off", "--large-cluster-auto-threshold-nodes=100000", "--large-cluster-max-lease-writes-per-second=10000",
+				"--large-cluster-same-zone-peers=256", "--large-cluster-cross-zone-peers=1"},
+			want: with(func(a *Agent) {
+				a.LargeCluster = LargeCluster{Mode: "off", AutoThresholdNodes: 100000, MaxLeaseWritesPerSecond: 10000, SameZonePeers: 256, CrossZonePeers: 1}
+			}),
+		},
+		{name: "large-cluster mode unknown", env: node, args: []string{"--large-cluster=yes"}, wantErr: []string{`large-cluster mode "yes"`}},
+		{
+			name: "large-cluster settings out of bounds",
+			env:  node,
+			args: []string{"--large-cluster-auto-threshold-nodes=9", "--large-cluster-max-lease-writes-per-second=0",
+				"--large-cluster-same-zone-peers=0", "--large-cluster-cross-zone-peers=257"},
+			wantErr: []string{"auto threshold 9 nodes", "max lease writes 0/s", "same-zone peers 0", "cross-zone peers 257"},
 		},
 		{
 			name: "log templates from the environment",

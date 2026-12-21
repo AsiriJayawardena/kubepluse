@@ -95,6 +95,31 @@ var (
 		Labels: []string{"node"},
 		Help:   "PUT /peers connections that could not bind the node IP as source and used the default address.",
 	}
+	AgentLargeCluster = Desc{
+		Name: "kubepulse_agent_large_cluster", Type: TypeGauge,
+		Labels: []string{"node"},
+		Help:   "1 while large-cluster mode is active (sampled canary peers, scaled heartbeat), else 0.",
+	}
+	AgentClusterNodes = Desc{
+		Name: "kubepulse_agent_cluster_nodes", Type: TypeGauge,
+		Labels: []string{"node"},
+		Help:   "Nodes running a canary pod, this one included, as the agent's canary informer sees them.",
+	}
+	AgentHeartbeatIntervalSeconds = Desc{
+		Name: "kubepulse_agent_heartbeat_interval_seconds", Type: TypeGauge,
+		Labels: []string{"node"},
+		Help:   "Effective heartbeat Lease renewal interval in seconds.",
+	}
+	AgentPeers = Desc{
+		Name: "kubepulse_agent_peers", Type: TypeGauge,
+		Labels: []string{"node", "set"},
+		Help:   "Remote canaries: usable (remote), in the probed list (selected), and the selected ones in this node's zone or not (same_zone, cross_zone; large-cluster mode only).",
+	}
+	AgentPeerCoverage = Desc{
+		Name: "kubepulse_agent_peer_coverage", Type: TypeGauge,
+		Labels: []string{"node"},
+		Help:   "Fewest other nodes that probe each node under the current peer selection, by construction.",
+	}
 	AgentBuildInfo = Desc{
 		Name: "kubepulse_agent_build_info", Type: TypeGauge,
 		Labels: []string{"version", "commit"},
@@ -118,6 +143,11 @@ func Spec() []Desc {
 		AgentDroppedLogLinesTotal,
 		AgentPeerUpdatesTotal,
 		AgentPeerSourceFallbackTotal,
+		AgentLargeCluster,
+		AgentClusterNodes,
+		AgentHeartbeatIntervalSeconds,
+		AgentPeers,
+		AgentPeerCoverage,
 		AgentBuildInfo,
 		CanaryBuildInfo,
 		CanaryPeers,

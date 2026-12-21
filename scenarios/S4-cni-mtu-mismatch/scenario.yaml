@@ -1,0 +1,146 @@
+# S4: CNI MTU mismatch on the upgraded node, cohort mode. Spec: docs/specs/scenarios.md (S4).
+# Ground truth is written before the scripts and is never changed to make a detector pass (report
+# misses instead). scenarios/lib/kpruntime.py writes the run's ground-truth.json, which result.json
+# embeds as `ground_truth`.
+id: S4
+slug: S4-cni-mtu-mismatch
+name: "CNI MTU mismatch on the upgraded node (cohort mode)"
+summary: >-
+  During a node-by-node upgrade, the node that has been upgraded comes with a pod network whose
+  MTU does not fit the path: packets above 1200 bytes that enter its pods from other nodes are
+  dropped without an ICMP "fragmentation needed", the PMTUD black hole. Small requests still work;
+  large transfers into that node's pods hang. This models a new node image with a different MTU
+  during a node-pool upgrade. KubePulse should find it in cohort mode: the upgraded node's
+  probe_large_payload_success falls while the not-yet-upgraded nodes' stays, so cohort mode names
+  that node and the rollout's recommendation rises on cohort-mode evidence alone.
+category: runtime
+detection_modes:
+  pre_change: false
+  runtime: [cohort]
+
+testbed:
+  tier: 1
+  profile: default                    # the spec asks for calico-rr; KubePulse runs on default (README, deviations). S4_PROFILE=calico-rr is supported but not run
+  kind_version: v0.25.0
+  node_image: kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e
+  nodes: {control_plane: 1, workers: 2}
+  cni: {name: kindnet}
+  kubepulse: installed from the working tree (agent with otelcol sidecar, canary, core, bundled VictoriaMetrics), token auth
+  probe_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+  upgrade_binary:
+    kubelet: v1.31.4                  # https://dl.k8s.io/release/v1.31.4/bin/linux/<arch>/kubelet, sha256 pinned in scenario.env
+    sha256_amd64: 9062fbb2b6054ecab07b9e841b0a49ab4acc224860b01c218d01ba95017c5e49
+    sha256_arm64: fb6f02f3324a72307acc11998eb5b1c3778167ae165c98f9d49bd011498e72f8
+
+versions:
+  current: "1.31.2"
+  target: "1.31.4"                    # the patch upgrade of one worker's kubelet that makes the cohorts; no pre-change part
+
+precondition:
+  - KubePulse core ready, the detector loop running with a metrics store, no rollout in phase Watching
+  - namespace s4, DaemonSet s4-probe (busybox httpd serving /small (3 bytes) and /large (64 KiB) on :8080) on every node
+  - RolloutMonitor s4-<run id> created by the scenario (no versions: core derives them from the kubelet change)
+  - "rollout steps on <cluster>-worker2, emitted as step_start/step_end events: node_cordon (kubectl cordon), node_upgrade (the v1.31.4 kubelet binary swapped in, kubelet restarted, node Ready on v1.31.4), node_uncordon"
+  - "the rollout's cohorts: upgraded [<cluster>-worker2], pending [<cluster>-control-plane, <cluster>-worker]"
+  - "a settle wait after the uncordon: (stepHorizonWindows + 1) x windowSeconds (16 min at the defaults), so baseline-mode detections on the node are no longer tied to its upgrade step and only cohort mode can raise the recommendation"
+  - verify.sh healthy
+
+fault:
+  method: fault-equivalent
+  action: >-
+    on <cluster>-worker2 (docker exec, after checking the container belongs to the sandbox cluster):
+    iptables -t raw -I PREROUTING -i eth0 -d <pod IP>/32 -m length --length 1201:65535
+    -m comment --comment kubepulse-s4 -j DROP, for the KubePulse canary pod and the s4-probe pod on
+    that node (eth0 on kindnet, tunl0 on Calico IPIP)
+  script: inject.sh
+  equivalence:
+    claim: >-
+      The upgrade itself is real: a kubelet patch upgrade of one worker (v1.31.2 to v1.31.4, binary
+      swap with cordon and uncordon), so core builds the rollout context and cohorts from the
+      kubelet versions it watches. The MTU mismatch is fault-equivalent. A pod MTU larger than the
+      path MTU, with the ICMP "fragmentation needed" message not reaching the sender, makes every
+      packet above the path MTU disappear: small exchanges work and bulk transfers hang (RFC 2923,
+      the PMTUD black hole). The injection reproduces that effect at the IP layer: packets longer
+      than 1200 bytes that enter the upgraded node's probe pods from the other nodes are dropped
+      without an ICMP error. Traffic leaving the node is untouched, which is the case of a node
+      whose own interface has the smaller MTU (its kernel learns the path MTU locally). So the
+      upgraded node's canary fails its large-payload fetches, while the other nodes' fetches
+      from it succeed, and the per-node feature names the upgraded node.
+    sources:
+      - url: https://www.rfc-editor.org/rfc/rfc2923.txt
+        quote: "PMTUD, as documented in [RFC1191], fails when the appropriate ICMP messages are not received by the originating host. The upper-layer protocol continues to try to send large packets and, without the ICMP messages, never discovers that it needs to reduce the size of those packets."
+        retrieved: 2026-12-21
+      - url: https://www.rfc-editor.org/rfc/rfc2923.txt
+        quote: "This failure is especially difficult to debug, as pings and some interactive TCP connections to the destination host work. Bulk transfers fail with the first large packet and the connection eventually times out."
+        retrieved: 2026-12-21
+      - url: https://docs.tigera.io/calico/latest/networking/configuring/mtu
+        quote: "In general, maximum performance is achieved by using the highest MTU value that does not cause fragmentation or dropped packets on the path."
+        retrieved: 2026-12-21
+      - url: https://man7.org/linux/man-pages/man8/iptables-extensions.8.html
+        quote: "This module matches the length of the layer-3 payload (e.g. layer-4 packet) of a packet against a specific value or range of values."
+        retrieved: 2026-12-21
+      - url: https://kubernetes.io/releases/version-skew-policy/
+        quote: "kubelet must not be newer than kube-apiserver"
+        retrieved: 2026-12-21
+    not_reproduced:
+      - "an interface MTU change: the drop is a length match at the IP layer, not a smaller veth or tunl0 MTU (on kind, veth MTU checks skip GSO packets, so a real veth MTU change loses packets less predictably)"
+      - "every pod on the node: only the probe pods (the KubePulse canary and s4-probe) are affected, so KubePulse's own data path (VictoriaMetrics can run on that worker) keeps working. In a real mismatch every pod started with the new MTU is affected, the observer included"
+      - "a node-pool replacement: one existing worker gets a newer kubelet in place (no new node, no drain); the kubelet is 2 patch releases newer than the API server (same minor version; the skew policy states its rule per minor version)"
+      - "the spec's calico-rr testbed (Calico IPIP, tunl0): runs use kindnet on the default profile"
+      - "the iptables-extensions man page describes the length match as the layer-3 payload; the threshold (1201) may be off by the 20-byte IP header, which does not matter here: probe packets are either far below 1200 bytes or full-size segments"
+  real_upgrade_validation:
+    status: pending
+    tier: 3                           # upgrade-replay skill: node-pool image change, validated on a Tier 3 node pool
+    recipe: .claude/skills/upgrade-replay/SKILL.md (Tier 3 node-pool upgrades)
+
+ground_truth:
+  pre_change:
+    expected_findings: []
+  runtime:
+    impact:
+      metric: large_payload_success_into_upgraded_node   # verify.sh: 64 KiB fetches by the upgraded node's s4-probe pod from the other nodes
+      healthy_min: 0.9
+      impacted_below: 0.5             # while small fetches over every pair stay >= 0.9
+      within_s: 180
+      expected: true
+    expected_detections:
+      - mode: cohort
+        detector: did                 # isolation-forest in cohort mode may also name the node
+        entity: <cluster>-worker2
+        features: [probe_large_payload_success]
+        tied_to: the rollout of RolloutMonitor s4-<run id>
+        within_s: 900                 # DETECT_WINDOW_S; cohort post-windows (5, majority present) and hysteresis need several windows
+    singles_out_node: no cohort-mode detection names another node
+    recommendation:
+      rises_to: [investigate, pause]
+      carried_by: cohort              # every reason behind every raised window is a cohort-mode detection
+    informational:
+      - baseline-mode detections on the node (rules probe_large_payload_success < 0.5, holt-winters) are expected and reported with rollout_id null
+      - step mode is expected to stay silent (the median over nodes does not move)
+
+control:
+  action: >-
+    the same rollout, then the same iptables rule on every node's probe pods without a target
+    (it counts matching packets and drops nothing): the uniform state, as if every node had the
+    same MTU
+  script: control.sh
+  expected:
+    impact: false
+    detections: no cohort-mode detection on any node
+    recommendation: continue throughout the window
+  expected_findings: []
+
+references:
+  - docs/specs/scenarios.md (S4)
+  - docs/specs/data-formats.md section 5 (Rollout evaluation, cohort mode, attribution, recommendation)
+  - docs/specs/crds.md (RolloutMonitor)
+  - .claude/skills/upgrade-replay/SKILL.md (fault-equivalence table, node-pool image change)
+  - https://www.rfc-editor.org/rfc/rfc2923.txt
+
+notes:
+  - Not run yet. The kind testbed was removed by the user on 2026-12-21 before any S4 run started; README.md lists what each run must check.
+  - The spec's testbed is calico-rr with the full mesh. KubePulse is installed on the default profile (kindnet), and the laptop runs one cluster, so the runs use default. On calico-rr the rule matches packets after IPIP decapsulation (tunl0); that path is untested.
+  - Rollout steps run in setup.sh, not steps.sh, because the fault must come after the upgraded node has settled; the runner starts steps.sh concurrently with the action.
+  - The drain is skipped. VictoriaMetrics (a StatefulSet on a local-path volume) may run on the upgraded worker, and a drain would take the metrics store down for the step. A kubelet restart keeps pods running.
+  - The settle wait (16 min at the defaults) is a design choice so the test isolates cohort mode. With the fault arriving together with the upgrade, baseline-mode detections on the node would be tied too (stepHorizonWindows) and would raise the recommendation first; that variant is not built.
+  - cleanup.sh restores the original kubelet, removes the rules, uncordons the node and deletes the RolloutMonitor. Its stored rollout ends Aborted (MonitorDeleted), and core's autoDetect then ignores a later auto-detected 1.31.2 -> 1.31.4 rollout on this cluster (data-formats section 5, "A stored rollout is never detected again"). S4 runs use their own monitor each time, so they are not affected.

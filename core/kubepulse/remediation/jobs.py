@@ -189,6 +189,7 @@ class RemediationJobs:
                 "finding_id": doc["finding_id"],
                 "state": doc["state"],
                 "valid": validation.get("valid") if doc["state"] == "completed" else None,
+                "pull_request_state": (doc.get("pull_request") or {}).get("state"),
             },
         )
 

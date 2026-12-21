@@ -85,6 +85,8 @@ type Agent struct {
 	Probes Probes
 	// LogTemplates is the log-template mining configuration (agent.logTemplates).
 	LogTemplates LogTemplates
+	// LargeCluster is the large-cluster mode configuration (agent.largeCluster).
+	LargeCluster LargeCluster
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
 }
@@ -128,6 +130,7 @@ func LoadAgent(src Source) (Agent, error) {
 	l.probeVars(&a.Probes)
 	var ltRaw logTemplateRaw
 	l.logTemplateVars(&a.LogTemplates, &ltRaw)
+	l.largeClusterVars(&a.LargeCluster)
 	l.stringVar(&level, "log-level", "KUBEPULSE_LOG_LEVEL", "info", "debug, info, warn or error")
 	if err := l.parse(src.Args); err != nil {
 		return Agent{}, err
@@ -204,6 +207,7 @@ func (a Agent) Validate() error {
 	}
 	errs = append(errs, a.Probes.validate()...)
 	errs = append(errs, a.LogTemplates.validate())
+	errs = append(errs, a.LargeCluster.validate()...)
 	return errors.Join(errs...)
 }
 
@@ -260,6 +264,11 @@ func (a Agent) LogValue() slog.Value {
 		slog.Any("logTemplatesRedact", a.LogTemplates.Redact),
 		slog.Int("logTemplatesMaxLinesPerSecond", a.LogTemplates.MaxLinesPerSecond),
 		slog.Int("logTemplatesMaxOpenFiles", a.LogTemplates.MaxOpenFiles),
+		slog.String("largeCluster", a.LargeCluster.Mode),
+		slog.Int("largeClusterAutoThresholdNodes", a.LargeCluster.AutoThresholdNodes),
+		slog.Int("largeClusterMaxLeaseWritesPerSecond", a.LargeCluster.MaxLeaseWritesPerSecond),
+		slog.Int("largeClusterSameZonePeers", a.LargeCluster.SameZonePeers),
+		slog.Int("largeClusterCrossZonePeers", a.LargeCluster.CrossZonePeers),
 		slog.String("logLevel", a.LogLevel.String()),
 	)
 }
