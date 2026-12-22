@@ -116,7 +116,8 @@ WORKLOAD_KINDS: Final = (
     ("apps", "ReplicaSet"),
     ("apps", "DaemonSet"),
 )
-STAGES: Final = ("restore", "inputs", "evaluate", "store", "latest_change", "findings")
+STAGES: Final = ("restore", "inputs", "evaluate", "store", "latest_change", "node_changes", "findings")
+NODE_CHANGE_ROWS: Final = 100  # a Node's newest change records read for planned maintenance (§9)
 ANALYSIS_DETECTIONS: Final = 20  # detection refs read for an analysis pack (the pack keeps 5)
 ANALYSIS_FINDINGS: Final = 10  # linked findings read for an analysis pack (K items: 3)
 ANALYSIS_EVENT_LOOKBACK: Final = timedelta(hours=1)  # Events before opening an analysis may show
@@ -146,8 +147,9 @@ INCIDENT_UPDATES: Final = Counter(
 INCIDENT_ERRORS: Final = Counter(
     "kubepulse_core_incident_errors_total",
     "Incident controller failures by stage: restore, inputs, evaluate, store, latest_change "
-    "(the entity's latest change could not be read; nothing is linked) and findings (agent "
-    "problems could not be written as findings).",
+    "(the entity's latest change could not be read; nothing is linked), node_changes (a node's "
+    "change records could not be read for planned maintenance; nothing is tagged) and findings "
+    "(agent problems could not be written as findings).",
     ["stage"],
 )
 
@@ -198,7 +200,8 @@ def incident_summary(doc: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def event_data(update: IncidentUpdate) -> tuple[str, dict[str, Any]]:
-    """SSE event type and data of one stored update (api.md "Incidents"): ids, names, kinds only."""
+    """SSE event type and data of one stored update (api.md "Incidents"): ids, names, kinds only.
+    `during_maintenance` lets a client label planned maintenance without fetching the incident."""
     incident = update.incident
     base: dict[str, Any] = {
         "id": incident.id,
@@ -206,6 +209,7 @@ def event_data(update: IncidentUpdate) -> tuple[str, dict[str, Any]]:
         "entity": incident.entity_key,
         "type": incident.type,
         "severity": incident.severity,
+        "during_maintenance": incident.during_maintenance,
     }
     if update.kind in ("opened", "reopened"):
         return "incident.opened", {
@@ -921,6 +925,18 @@ class IncidentController:
                 return None
             return page.items[0] if page.items else None
 
+        def node_changes(key: str) -> list[dict[str, Any]]:
+            # Called by the engine when an incident opens on a node that may be under planned
+            # maintenance (data-formats §9); an unreadable history tags nothing.
+            try:
+                page = self.store.list_changes(ChangeFilter(object_key=key), limit=NODE_CHANGE_ROWS)
+            except Exception as exc:  # noqa: BLE001 - an unreadable node history tags nothing
+                INCIDENT_ERRORS.labels(stage="node_changes").inc()
+                errors["node_changes"] = exc.__class__.__name__
+                log.warning("node change records could not be read (%s)", exc.__class__.__name__)
+                return []
+            return list(page.items)
+
         return Inputs(
             pods=pods,
             nodes=nodes,
@@ -931,6 +947,7 @@ class IncidentController:
             latest_change=latest_change,
             findings=self.store.open_finding_refs(),
             rollout=self._rollout(),
+            node_changes=node_changes,
         )
 
     def _persist(self, term: _Term, result: EvaluationResult) -> None:

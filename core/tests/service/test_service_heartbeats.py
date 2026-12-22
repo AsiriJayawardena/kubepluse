@@ -10,14 +10,23 @@ from kubepulse.service.heartbeats import HeartbeatTracker, parse_time
 T0 = datetime(2026, 12, 13, 10, 0, 0, tzinfo=UTC).timestamp()
 
 
-def lease(node: str, renew: str | None, *, name: str | None = None) -> dict[str, Any]:
-    spec: dict[str, Any] = {"holderIdentity": node, "leaseDurationSeconds": 40}
+def lease(
+    node: str,
+    renew: str | None,
+    *,
+    name: str | None = None,
+    duration: Any = 30,  # 3 x the 10 s interval the tests' tracker is configured with
+    annotation: Any = None,
+) -> dict[str, Any]:
+    spec: dict[str, Any] = {"holderIdentity": node, "leaseDurationSeconds": duration}
+    if duration is None:
+        del spec["leaseDurationSeconds"]
     if renew is not None:
         spec["renewTime"] = renew
-    return {
-        "metadata": {"name": name or f"kubepulse-agent-{node}", "namespace": "kubepulse-agent"},
-        "spec": spec,
-    }
+    metadata: dict[str, Any] = {"name": name or f"kubepulse-agent-{node}", "namespace": "kubepulse-agent"}
+    if annotation is not None:
+        metadata["annotations"] = {"kubepulse.example.io/heartbeat-seconds": annotation}
+    return {"metadata": metadata, "spec": spec}
 
 
 def test_parse_time_handles_micro_time() -> None:
@@ -59,3 +68,68 @@ def test_transitions_after_first_evaluation() -> None:
     assert [(t.node, t.state, t.previous) for t in back] == [("w-1", "reporting", "silent")]
     tracker.apply("leases", "DELETED", lease("w-1", "2026-12-13T10:00:31Z"))
     assert tracker.evaluate(["w-1"]) == []  # reporting -> missing is not a silent transition
+
+
+def _status_at(tracker_lease: dict[str, Any], age: float, configured: int = 10) -> str:
+    tracker = HeartbeatTracker(configured, clock=lambda: T0 + age)
+    tracker.replace("leases", [tracker_lease])
+    return tracker.status("w-1").state
+
+
+def test_lease_duration_of_a_scaled_interval_sets_the_threshold() -> None:
+    scaled = lease("w-1", "2026-12-13T10:00:00Z", duration=168)  # a 56 s interval
+    assert _status_at(scaled, 60) == "reporting"  # a fixed 3 x 10 s would call this silent
+    assert _status_at(scaled, 168) == "reporting"
+    assert _status_at(scaled, 170) == "silent"
+    tracker = HeartbeatTracker(10, clock=lambda: T0 + 60)
+    tracker.replace("leases", [scaled])
+    assert tracker.status("w-1").threshold_seconds == 168
+    assert tracker.status("nope").threshold_seconds is None
+
+
+def test_threshold_follows_each_renewal() -> None:
+    now = [T0 + 40]
+    tracker = HeartbeatTracker(10, clock=lambda: now[0])
+    tracker.replace("leases", [lease("w-1", "2026-12-13T10:00:00Z")])
+    assert tracker.status("w-1").state == "silent"
+    tracker.apply("leases", "MODIFIED", lease("w-1", "2026-12-13T10:00:35Z", duration=168))
+    now[0] = T0 + 150
+    assert tracker.status("w-1").state == "reporting"
+
+
+def test_annotation_is_used_without_a_lease_duration() -> None:
+    scaled = lease("w-1", "2026-12-13T10:00:00Z", duration=None, annotation="56")
+    assert _status_at(scaled, 60) == "reporting"
+    assert _status_at(scaled, 170) == "silent"
+
+
+def test_config_is_the_last_fallback() -> None:
+    bare = lease("w-1", "2026-12-13T10:00:00Z", duration=None)
+    assert _status_at(bare, 25) == "reporting"
+    assert _status_at(bare, 35) == "silent"
+    assert _status_at(bare, 55, configured=20) == "reporting"
+
+
+def test_garbage_values_are_ignored() -> None:
+    for duration in (0, 2, 901, -5, 1.5, True, "abc", "", None, [], {}):
+        bad = lease("w-1", "2026-12-13T10:00:00Z", duration=duration)
+        assert _status_at(bad, 25) == "reporting", duration
+        assert _status_at(bad, 35) == "silent", duration  # the configured 30 s applies
+    for annotation in ("0", "301", "abc", "-1", 5.5, True, [], {}):
+        bad = lease("w-1", "2026-12-13T10:00:00Z", duration=None, annotation=annotation)
+        assert _status_at(bad, 35) == "silent", annotation
+    # A bad duration still lets a good annotation through.
+    mixed = lease("w-1", "2026-12-13T10:00:00Z", duration=2, annotation="56")
+    assert _status_at(mixed, 60) == "reporting"
+
+
+def test_summary_exposes_the_largest_threshold() -> None:
+    from kubepulse.service.heartbeats import SILENCE_THRESHOLD
+
+    tracker = HeartbeatTracker(10, clock=lambda: T0 + 5)
+    tracker.replace(
+        "leases",
+        [lease("a", "2026-12-13T10:00:00Z"), lease("b", "2026-12-13T10:00:00Z", duration=336)],
+    )
+    tracker.summary(["a", "b"])
+    assert SILENCE_THRESHOLD._value.get() == 336

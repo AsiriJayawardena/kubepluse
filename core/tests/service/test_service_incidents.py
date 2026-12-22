@@ -128,6 +128,7 @@ def test_s14_image_change_then_image_pull_backoff_opens_one_linked_incident(tmp_
                 "entity": DEPLOY,
                 "type": "image_pull",
                 "severity": "medium",
+                "during_maintenance": False,
                 "opened_at": ts(135),
                 "reopened": False,
             }
@@ -192,6 +193,7 @@ def test_s14_recovery_resolves_after_the_quiet_period(replica: Replica) -> None:
         "entity": DEPLOY,
         "type": "image_pull",
         "severity": "medium",
+        "during_maintenance": False,
         "resolved_at": ts(900),
     }
     assert sample("kubepulse_core_incidents_open", type="image_pull") == 0

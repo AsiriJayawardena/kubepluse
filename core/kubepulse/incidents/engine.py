@@ -17,6 +17,10 @@ Per evaluation:
    An open incident merges new signals, links changes and findings, keeps its peak severity, and
    resolves after `resolveAfterMinutes` without an active signal. It re-opens (same id) when the
    entity would open again within `resolveAfterMinutes` of resolving.
+4. **Planned maintenance.** An incident whose signals started while its nodes were cordoned by a
+   user (or cordoned by anyone while in the watched rollout) opens as usual, tagged with
+   `maintenance`, its severity one level lower until `openAfterSeconds` after the maintenance
+   ended, and its likely cause marked. Never suppressed (§9 Lifecycle, "Planned maintenance").
 
 `restore` takes stored incidents back after a leader change.
 """
@@ -31,6 +35,8 @@ from typing import Any, Final, cast
 
 from kubepulse.incidents.links import (
     ChangeView,
+    ends_cordon,
+    is_cordon,
     link,
     linked_findings,
     trigger_change,
@@ -51,6 +57,7 @@ from kubepulse.incidents.model import (
     Incident,
     IncidentType,
     IncidentUpdate,
+    Maintenance,
     Severity,
     Trigger,
     TriggerKind,
@@ -93,6 +100,7 @@ from kubepulse.incidents.signals import (
 
 EntityRef = tuple[EntityKind, str]
 DETECTION_ACTIVE_WINDOWS: Final = 2
+MAINTENANCE_NOTE: Final = " (during planned maintenance on {node})"  # ends a tagged likely cause
 _NOT_READY: Final = ("False", "Unknown")
 _DONE_PHASES: Final = ("Succeeded", "Failed")
 
@@ -149,6 +157,9 @@ class Inputs:
       (`open_times`), or since `changeLookbackMinutes` before `now`; extra records are filtered out.
     - `latest_change(object_key)`: the newest change record of an object of any age, or None. Called
       only when an incident opens or re-opens.
+    - `node_changes(node_key)`: the newest change records of one Node of any age (newest first; core
+      reads at most 100), for planned maintenance. Called only when an incident opens or re-opens,
+      for a node of it that is cordoned now or has a cordon or uncordon record in `changes`.
     - `findings`: open findings (§4 documents or store rows with `id` and `object`).
     - `rollout`: the RolloutMonitor core is watching, while it runs.
     """
@@ -162,6 +173,7 @@ class Inputs:
     latest_change: Callable[[str], Any] | None = None
     findings: Sequence[Mapping[str, Any]] = ()
     rollout: ActiveRollout | None = None
+    node_changes: Callable[[str], Sequence[Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -213,6 +225,7 @@ class _Live:
     workloads: set[str] = field(default_factory=set)
     configmaps: set[str] = field(default_factory=set)
     during_rollout: str | None = None
+    maintenance: Maintenance | None = None
     frozen: Incident | None = None
 
     @property
@@ -256,6 +269,7 @@ class _Live:
             linked_changes=tuple(self.linked_ids()),
             linked_findings=tuple(sorted(self.findings)),
             analyses=tuple(self.analyses),
+            maintenance=self.maintenance,
         )
 
     @classmethod
@@ -287,6 +301,7 @@ class _Live:
             nodes=set(incident.affected.nodes),
             workloads=set(incident.affected.workloads),
             during_rollout=incident.during_rollout,
+            maintenance=incident.maintenance,
         )
         live.frozen = incident
         return live
@@ -350,6 +365,15 @@ def _severity_index(severity: str) -> int:
 
 def _peak(a: Severity, b: Severity) -> Severity:
     return a if _severity_index(a) >= _severity_index(b) else b
+
+
+def _lower(severity: Severity) -> Severity:
+    """One level lower (§9 "Planned maintenance"): critical -> high -> medium -> low; low stays."""
+    return cast(Severity, SEVERITIES[max(0, _severity_index(severity) - 1)])
+
+
+def _newest_first(records: Iterable[ChangeView]) -> list[ChangeView]:
+    return sorted(records, key=lambda v: (-v.ts.timestamp(), v.id))
 
 
 # ---------------------------------------------------------------- the engine
@@ -696,6 +720,12 @@ class IncidentEngine:
             self._resolved[ref] = live
             del self._entities[ref]
             return IncidentUpdate("resolved", live.frozen)
+        # Quiet: still follow the maintenance's end, so the severity cap is right if signals return.
+        if live.maintenance is not None and live.maintenance.until is None:
+            ended = self._maintenance_end(live.maintenance, now, intake, changes())
+            if ended is not live.maintenance:
+                live.maintenance = ended
+                return self._changed(live)
         return None
 
     @staticmethod
@@ -752,7 +782,6 @@ class IncidentEngine:
         rule_changed = rule.id != live.rule.id
         live.rule = rule
 
-        live.severity = _peak(live.severity, self._severity(live, intake, inputs))
         if (
             live.during_rollout is None
             and inputs.rollout is not None
@@ -762,23 +791,30 @@ class IncidentEngine:
         live.findings.update(linked_findings(inputs.findings, live.entity_key))
         self._link(live, now, inputs, changes, opening=opening)
 
+        starts = [entity.starts[s] for s in rule.signals if s in entity.starts]
         trigger = trigger_change(
             rule,
             list(live.linked.values()),
             entity_key=live.entity_key,
-            before=trigger_cutoff(
-                max(live.open_times), [entity.starts[s] for s in rule.signals if s in entity.starts]
-            ),
+            before=trigger_cutoff(max(live.open_times), starts),
             configmaps=live.configmaps,
         )
         if trigger is not None:
             live.change_id = trigger.id
         elif rule_changed or live.change_id not in live.restored_links:
             live.change_id = None
+
+        # Planned maintenance (decided at opening), then the severity it caps.
+        self._follow_maintenance(live, now, intake, inputs, changes, trigger, starts, opening=opening)
+        severity = self._severity(live, intake, inputs)
+        if live.maintenance is not None and self._capped(live.maintenance, now):
+            severity = _lower(severity)
+        live.severity = _peak(live.severity, severity)
+
         facts_known = bool(rule.signals & set(entity.seen))
         if facts_known or rule_changed or opening:
             linked = live.linked.get(live.change_id or "")
-            live.likely_cause = describe(
+            text = describe(
                 rule,
                 entity.seen,
                 change_id=live.change_id,
@@ -786,6 +822,9 @@ class IncidentEngine:
                 change_manager=linked.manager if linked is not None else None,
                 change_summary=linked.summary if linked is not None else (),
             )
+            if live.maintenance is not None:
+                text += MAINTENANCE_NOTE.format(node=live.maintenance.node)
+            live.likely_cause = text
 
     def _link(
         self, live: _Live, now: datetime, inputs: Inputs, changes: list[ChangeView], *, opening: bool
@@ -808,9 +847,143 @@ class IncidentEngine:
                 found.append(latest_view)
         for change in found:
             live.linked.setdefault(change.id, change)
+        self._cap_links(live)
+
+    @staticmethod
+    def _cap_links(live: _Live) -> None:
         if len(live.linked) > MAX_LINKED_CHANGES:
-            keep = sorted(live.linked.values(), key=lambda v: (-v.ts.timestamp(), v.id))[:MAX_LINKED_CHANGES]
-            live.linked = {v.id: v for v in keep}
+            live.linked = {v.id: v for v in _newest_first(live.linked.values())[:MAX_LINKED_CHANGES]}
+
+    # ------------------------------------------------------------ planned maintenance (§9 Lifecycle)
+
+    def _capped(self, maintenance: Maintenance, now: datetime) -> bool:
+        """Is the severity still lowered? While the maintenance goes on, and until `openAfterSeconds`
+        after it ended."""
+        until = parse_time(maintenance.until)
+        return until is None or now < until + self.config.open_after
+
+    def _follow_maintenance(
+        self,
+        live: _Live,
+        now: datetime,
+        intake: _Intake,
+        inputs: Inputs,
+        changes: list[ChangeView],
+        trigger: ChangeView | None,
+        starts: list[datetime],
+        *,
+        opening: bool,
+    ) -> None:
+        """Decide the tag at opening (or a re-open, when none is set or the one set has ended), then
+        follow the maintenance's end. Once set, `maintenance` is never cleared."""
+        current = live.maintenance
+        if opening and (current is None or not self._capped(current, now)):
+            found = self._find_maintenance(live, intake, inputs, changes, trigger, starts)
+            if found is not None:
+                live.maintenance, cordon = found
+                live.linked.setdefault(cordon.id, cordon)  # context; the trigger rules decide the cause
+                self._cap_links(live)
+        if live.maintenance is not None:
+            live.maintenance = self._maintenance_end(live.maintenance, now, intake, changes)
+
+    def _find_maintenance(
+        self,
+        live: _Live,
+        intake: _Intake,
+        inputs: Inputs,
+        changes: list[ChangeView],
+        trigger: ChangeView | None,
+        starts: list[datetime],
+    ) -> tuple[Maintenance, ChangeView] | None:
+        """The maintenance the incident's signals started in: every node of it under maintenance at
+        the start of the row's own signals (the open time without one). The first node by name."""
+        if live.entity_kind == "cluster":
+            return None
+        if live.entity_kind == "node":
+            names = [node_name(live.entity_key) or ""]
+        elif live.nodes:
+            names = sorted(live.nodes)
+        elif trigger is not None and is_cordon(trigger):  # pods that never got a node: the cordon's
+            names = [node_name(trigger.object) or ""]
+        else:
+            return None
+        start = min(starts) if starts else max(live.open_times)
+        # The cheap test first: a node neither cordoned now nor in a cordon record is not maintained.
+        nearby: dict[str, list[ChangeView]] = {}
+        for name in names:
+            key = node_key(name)
+            records = [c for c in changes if c.object == key and (is_cordon(c) or ends_cordon(c))]
+            state = intake.nodes.get(name)
+            if not records and not (state is not None and state.unschedulable):
+                return None
+            nearby[name] = records
+        found = []
+        for name in names:
+            span = self._cordon_span(name, start, nearby[name], intake, inputs)
+            if span is None:
+                return None
+            found.append(span)
+        return found[0]
+
+    def _cordon_span(
+        self, name: str, start: datetime, records: list[ChangeView], intake: _Intake, inputs: Inputs
+    ) -> tuple[Maintenance, ChangeView] | None:
+        """The node's maintenance holding at `start`, or None: its newest cordon at or before `start`
+        (no skew: a cordon made after the signal started is a reaction, not a plan), by a user or by
+        anyone while the node is in the watched rollout, not ended more than `openAfterSeconds`
+        before `start`. A node that is not cordoned now and has no record of the end is not counted."""
+        key = node_key(name)
+        if inputs.node_changes is not None:  # a cordon made long before the incident
+            known = {c.id for c in records}
+            for extra in views(inputs.node_changes(key)):
+                if extra.id not in known and extra.object == key and (is_cordon(extra) or ends_cordon(extra)):
+                    records.append(extra)
+                    known.add(extra.id)
+        cordons = [c for c in records if is_cordon(c) and c.ts <= start]
+        if not cordons:
+            return None
+        cordon = max(cordons, key=lambda c: (c.ts, c.id))
+        rollout = inputs.rollout if inputs.rollout is not None and name in inputs.rollout.nodes else None
+        if cordon.actor != "user" and rollout is None:
+            return None
+        ends = [c for c in records if ends_cordon(c) and c.ts >= cordon.ts]
+        state = intake.nodes.get(name)
+        until: str | None = None
+        if ends:
+            end = min(ends, key=lambda c: (c.ts, c.id))
+            if start > end.ts + self.config.open_after:
+                return None
+            until = format_time(end.ts)
+        elif state is None or not state.unschedulable:
+            return None
+        maintenance = Maintenance(
+            node=name,
+            change_id=cordon.id,
+            since=format_time(cordon.ts),
+            manager=cordon.manager,
+            until=until,
+            rollout_id=rollout.rollout_id if rollout is not None else None,
+        )
+        return maintenance, cordon
+
+    @staticmethod
+    def _maintenance_end(
+        maintenance: Maintenance, now: datetime, intake: _Intake, changes: Sequence[ChangeView]
+    ) -> Maintenance:
+        """Set `until` once the maintenance ended: the end record's time, or else this evaluation when
+        the node is no longer cordoned or no longer listed. The same object while it goes on."""
+        if maintenance.until is not None:
+            return maintenance
+        key = node_key(maintenance.node)
+        since = parse_time(maintenance.since)
+        ends = [c for c in changes if c.object == key and ends_cordon(c) and (since is None or c.ts >= since)]
+        if ends:
+            end = min(ends, key=lambda c: (c.ts, c.id))
+            return dataclasses.replace(maintenance, until=format_time(end.ts))
+        state = intake.nodes.get(maintenance.node)
+        if state is not None and state.unschedulable:
+            return maintenance
+        return dataclasses.replace(maintenance, until=format_time(now))
 
     def _severity(self, live: _Live, intake: _Intake, inputs: Inputs) -> Severity:
         """Severity now (data-formats §9, Severity); the caller keeps the peak."""

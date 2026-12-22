@@ -208,10 +208,12 @@ class WorkloadState:
 
 @dataclass(frozen=True)
 class ActiveRollout:
-    """The RolloutMonitor core watches, while it runs: its id and upgraded cohort."""
+    """The RolloutMonitor core watches, while it runs: its id, its upgraded cohort (`during_rollout`)
+    and every node of either cohort (`nodes`: a cordon of one of them is planned maintenance, §9)."""
 
     rollout_id: str
     upgraded: frozenset[str]
+    nodes: frozenset[str] = frozenset()
 
     @classmethod
     def from_context(cls, context: Any) -> ActiveRollout | None:
@@ -223,8 +225,10 @@ class ActiveRollout:
         if get("ended_at"):
             return None
         cohorts = get("cohorts") or {}
-        upgraded = cohorts.get("upgraded", ()) if isinstance(cohorts, Mapping) else ()
-        return cls(str(get("rollout_id") or ""), frozenset(str(n) for n in upgraded))
+        upgraded = (cohorts.get("upgraded") or ()) if isinstance(cohorts, Mapping) else ()
+        pending = (cohorts.get("pending") or ()) if isinstance(cohorts, Mapping) else ()
+        members = frozenset(str(n) for n in upgraded)
+        return cls(str(get("rollout_id") or ""), members, members | frozenset(str(n) for n in pending))
 
 
 @dataclass(frozen=True)

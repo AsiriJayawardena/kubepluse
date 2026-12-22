@@ -32,6 +32,7 @@ from kubepulse.store.repo import IncidentFilter
 
 router = APIRouter(prefix="/api/v1", tags=["incidents"])
 INCIDENT_ID: Final = r"^i_[0-9a-f]{16}$"
+MAINTENANCE: Final = {"true": True, "false": False}  # `maintenance=`: during_maintenance or not
 IncidentId = Annotated[str, Path(pattern=INCIDENT_ID, description="The incident id (i_ plus 16 hex digits).")]
 
 
@@ -57,11 +58,21 @@ async def list_incidents(
     entity: Annotated[
         str | None, Query(max_length=1024, description="An exact entity key, such as /Node//worker-2.")
     ] = None,
+    maintenance: Annotated[
+        str | None,
+        Query(
+            max_length=8,
+            description="true: only incidents during planned maintenance (during_maintenance); false: "
+            "only those without. Default both.",
+        ),
+    ] = None,
     limit: Limit = DEFAULT_LIMIT,
     cursor: Cursor = None,
 ) -> Any:
     if entity_kind and entity_kind not in ENTITY_KINDS:
         raise invalid(f"unknown entity_kind; use {', '.join(ENTITY_KINDS)}")
+    if maintenance and maintenance not in MAINTENANCE:
+        raise invalid("maintenance must be true or false")
     flt = IncidentFilter(
         states=parse_choices(state, STATES, "state"),
         types=parse_choices(type_, TYPES, "type"),
@@ -69,6 +80,7 @@ async def list_incidents(
         namespace=namespace,
         entity_kind=entity_kind or None,
         entity=entity or None,
+        maintenance=MAINTENANCE[maintenance] if maintenance else None,
     )
     page = await store_call(lambda: core.store.list_incidents(flt, limit=limit, cursor=cursor))
     return {"items": page.items, "next_cursor": page.next_cursor}

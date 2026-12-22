@@ -381,7 +381,12 @@ def reduced(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def record(
-    op: Op, old_raw: Mapping[str, Any] | None, new_raw: Mapping[str, Any] | None, *, observed: str = ""
+    op: Op,
+    old_raw: Mapping[str, Any] | None,
+    new_raw: Mapping[str, Any] | None,
+    *,
+    observed: str = "",
+    policy: ChangePolicy | None = None,
 ) -> ChangeRecord:
     old, old_digests = _reduced(old_raw) if old_raw is not None else (None, {})
     new, new_digests = _reduced(new_raw) if new_raw is not None else (None, {})
@@ -389,7 +394,7 @@ def record(
         op,
         old,
         new,
-        policy=ChangePolicy(),
+        policy=policy or ChangePolicy(),
         observed_at=observed or ts(0),
         old_digests=old_digests,
         new_digests=new_digests,
@@ -434,6 +439,21 @@ def drain_records(
         record("update", cordoned, tainted, observed=ts(cordon_s + 1)),
         record("update", tainted, uncordoned, observed=ts(uncordon_s)),
         record("update", uncordoned, untainted, observed=ts(uncordon_s + 1)),
+    )
+
+
+def cordon_by(manager: str, name: str = "worker-2", *, at_s: float, controller: bool) -> ChangeRecord:
+    """A cordon of `name` written by `manager` at T0 + at_s. `controller` lists the manager in
+    `core.changes.controllerManagers` (an autoscaler's scale-down, say), so the record's actor is
+    `controller`; otherwise it is `user`."""
+    kubelet = mf("kubelet", ts(-86400), api_version="v1")
+    base = cordon_state(name, rv="60", unschedulable=False, taint=False, managed=[kubelet])
+    cordoned = cordon_state(
+        name, rv="61", unschedulable=True, taint=False, managed=[kubelet, mf(manager, ts(at_s), api_version="v1")]
+    )
+    managers = ChangePolicy().controller_managers | ({manager} if controller else set())
+    return record(
+        "update", base, cordoned, observed=ts(at_s), policy=ChangePolicy(controller_managers=managers)
     )
 
 

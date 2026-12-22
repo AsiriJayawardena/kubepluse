@@ -160,7 +160,7 @@ features:
         (last_over_time(kube_node_status_allocatable{resource="memory",$node}[$span]))
 
   - name: agent_silent
-    description: 1 while the node's agent Lease is older than 3 x agent.heartbeatSeconds, 0 while it reports.
+    description: 1 while the node's agent Lease is older than that Lease's own silence threshold (its leaseDurationSeconds, 3 x the agent's effective interval), 0 while it reports.
     unit: bool
     source: heartbeat Lease age (core's heartbeat tracker)
     provider: heartbeat

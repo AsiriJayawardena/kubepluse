@@ -500,7 +500,7 @@ v1 definitions:
   - **Gaps are no rows, never 0.** A window without a sample has no row: a collector or canary restart, a scrape gap, or a probe with nothing to start (which exports no ratio). A window with some samples is the mean of those, and nothing is carried over from an earlier window. A real failure, every round in the window failing, reads 0.
   - Why not the bare gauge: a bare selector reads only the last round (VictoriaMetrics' `default_rollup` takes the last raw sample within `max(step, scrape_interval)`, Prometheus the newest within its 5-minute lookback). `dns` (one name by default) and `large_payload` (one random peer) are 0 or 1 per round, so one timed-out lookup or fetch read as a window of 0 and broke the `probe_* < 0.5` rule at risk 1.0. On Prometheus that round was also held through a collector gap. Seen on a quiet kind cluster, a control observation, on 2026-12-19; `tests/runtime/test_runtime_probe_features.py` replays it over raw samples.
 - `cpu_saturation`, `memory_pressure`: CPU cores used ÷ allocatable cores, and working-set bytes ÷ allocatable memory.
-- `agent_silent`: 1 while the node's agent Lease is older than 3 × `agent.heartbeatSeconds`, 0 while it reports; no row for a node without a Lease.
+- `agent_silent`: 1 while the node's agent Lease is older than its own silence threshold (`spec.leaseDurationSeconds`, 3 × the agent's effective interval; crds.md "Heartbeat"), 0 while it reports; no row for a node without a Lease.
 
 **Bad direction** (`bad_direction` in `features.yaml`). Every scored feature (`role: signal`) has one, and the catalogue fails validation without it; the drain-masking inputs have none. It is the direction in which a change of the feature is bad: `low` (a fall is bad, a rise is good), `high` (a rise is bad), or `both` (any change is bad). **A deviation in the good direction never counts toward risk** in any detector or mode that scores deviations ("Risk mapping", "Rollout evaluation"): a recovery, or a probe that stops failing, is not an anomaly. Explanations say which way the feature moved and that the move is bad for it ("Detection", `explanation`).
 
@@ -828,8 +828,17 @@ An incident groups everything about one failing node or workload: detections, Ku
  "cause": {"rule": "image_pull.not_found", "change_id": "c_…", "confidence": 0.9},
  "affected": {"pods": 3, "nodes": ["worker-2"], "pod_keys": ["/Pod/shop/web-7d9f8-abcde"], "workloads": ["apps/Deployment/shop/web"]},
  "during_rollout": null,
+ "during_maintenance": false,
+ "maintenance": null,
  "triggers": [{"kind": "reason | event | detection | rule", "ref": "…", "ts": "…"}],
  "linked_changes": ["c_…"], "linked_findings": [], "analyses": ["a_…"]}
+```
+
+A tagged incident's `maintenance` (Lifecycle, "Planned maintenance"):
+
+```json
+{"node": "worker-2", "change_id": "c_…", "manager": "kubectl-cordon", "since": "2026-12-22T10:00:00Z",
+ "until": null, "rollout_id": null}
 ```
 
 The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `links.py`, `engine.py`, `rollback.py`, `pack.py`); core's incident controller feeds it and stores what it returns.
@@ -850,6 +859,8 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
   - `detection`: the first detection id of each episode (detector, entity, top signal)
   - `rule`: `agent_silent:<node key>` or `network:cluster`
 - **`linked_changes`:** nearest before opening first, at most 50. **`linked_findings`:** sorted ids.
+- **`during_maintenance`:** true when the incident's signals started during planned maintenance on its nodes (Lifecycle, "Planned maintenance"). Decided when the incident opens (or re-opens) and never unset afterwards, also across a leader change.
+- **`maintenance`:** null, or the maintenance it started in: `node`; its cordon record (`change_id`, the record's `manager`, and `since`, the record's `ts`); `until`, when the maintenance ended (the end record's `ts`, or the first evaluation that saw the node uncordoned or gone), null while it goes on; `rollout_id`, the watched rollout the node belongs to, else null. `during_maintenance` is true exactly when `maintenance` is set.
 
 **Signals** (`signals.py`). Core evaluates every 15 s with the current pods, nodes and agent states, the recent Events and the recent detections. A signal is one condition on one object.
 
@@ -959,7 +970,17 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
     - `critical` if none is available, `high` if more than half are unavailable, `low` for `probe_failure` with all available, otherwise `medium`. Unknown availability gives `medium`.
   - nodes: `node_down` is `critical` on a control-plane node and `high` on others; other types are `medium`.
   - `cluster`: `critical` when every node's probes dropped, `high` when more than half did, otherwise `medium`.
-  - While an incident is open, its severity keeps its peak.
+  - While an incident is open, its severity keeps its peak. During planned maintenance each evaluation's severity is first lowered one level (below).
+- **Planned maintenance** (decided 2026-12-22, option A: tag the incident and lower its severity, never suppress it). An incident whose signals started while its nodes were under planned maintenance opens as usual, with `during_maintenance: true` and `maintenance` set, a lower severity, and a likely cause that ends in `(during planned maintenance on <node>)`. Without this, a pod left Pending by a planned drain (the S15 control's StatefulSet whose local volume is pinned to the drained node) reads like an outage.
+  - **Its nodes:** for a node incident, the node; for a workload incident, every node in `affected.nodes`, and all of them must be under maintenance; for a workload incident whose pods never got a node (a pod left Pending), the node whose cordon is the likely trigger. `cluster` incidents are never tagged.
+  - **Under maintenance:** from a cordon record (§8, summary `cordoned`) of the node until the record that ends it (summary `uncordoned`, or the Node's delete), plus `openAfterSeconds`. The cordon counts when its `actor` is `user`, or, for any actor, when the node belongs to the rollout core is watching (either cohort; `maintenance.rollout_id`): an upgrade is planned work, and managed upgrades cordon through a controller. A cordon by a manager in `core.changes.controllerManagers` outside a watched rollout (an autoscaler's scale-down, once its manager is listed there) is not planned maintenance.
+  - **When:** the start of the row's own signals (the start the likely trigger's time rule uses, or the open time without one) is at or after the cordon's `ts`, and no later than `openAfterSeconds` after the end. The cordon is the node's newest at or before that start. There is no clock skew allowance here: a cordon made after the signal started, a reaction to a failure, never marks it as planned, even within the trigger rule's 10 s. A node that is not cordoned now and has no record of the end is not under maintenance, because the end is unknown. An outage on a node nobody cordoned is never tagged.
+  - **Records:** the linked-change inputs ("Core") and, at opening, for each of its nodes that is cordoned now or has a cordon or uncordon record among them, the Node's newest change records of any age (core reads at most 100), so a cordon made long before the incident still counts.
+  - **Decided at opening**, and again at a re-open when none is set or the one set has ended. Once set, `during_maintenance` stays true for the incident's life. A cordon made after the incident opened never tags it.
+  - **The cordon record** is linked, as context: it is the likely trigger only when the trigger rules pick it anyway (a pod left Pending).
+  - **`until`** is followed at every evaluation while the incident is open, quiet ones included: the end record (among the linked-change inputs), or else the first evaluation that sees the node uncordoned or no longer listed.
+  - **Severity:** while the maintenance goes on and until `openAfterSeconds` after `until`, each evaluation's severity is one level lower than the rule gives (`critical` → `high`, `high` → `medium`, `medium` → `low`, `low` stays `low`), and the incident keeps the peak of those. After that, evaluations with an active signal use the rule's severity again: a problem that outlives the maintenance rises to its full severity (`incident.updated` naming `severity`), while one that ended with the maintenance keeps its lowered peak until it resolves. The type rules are unchanged.
+  - **Not a source:** the agent's upgrade window (agent-protocol.md). Its `cordoned` reason is the cordon itself without who made it, `kubelet-version-changed` starts a rollout (covered above), and `boot-id-changed` follows a crash as well as a planned reboot.
 - **Resolve:** no active signal for `incidents.resolveAfterMinutes`. `resolved_at` is the evaluation that found the quiet period complete.
 - **Re-open:** an entity that would open again within `incidents.resolveAfterMinutes` after `resolved_at` re-opens the same incident: the same id, `reopened_at` set, `resolved_at` null. Core announces it as `incident.opened`. Later than that, a new incident opens.
 - **Restore:** after a leader change, core passes the stored open incidents (and those resolved within the re-open window) back in. Debounce timers start again from the inputs' own start times.
@@ -971,10 +992,11 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
   - stored Events (§10) whose reason is in the Event reasons table above, about Pods and Nodes, with a last occurrence (`ts`) at most `openAfterSeconds` + 15 s ago: the newest 10,000. A store error in that read fails the evaluation (stage `inputs`), like any other input;
   - stored detections of the last three windows at or above `investigate`;
   - change records, read incrementally (below), plus an entity's latest change when it opens. A store error in the latest-change lookup links nothing and is counted, never raised; a store error in the incremental read fails the evaluation (stage `inputs`);
+  - at opening, the newest change records (at most 100) of a node that may be under planned maintenance (Lifecycle). A store error there tags nothing and is counted (stage `node_changes`), never raised;
   - the open findings (ids and objects);
-  - the rollout the leader is watching: the newest stored rollout in phase `Watching`, with its upgraded cohort.
+  - the rollout the leader is watching: the newest stored rollout in phase `Watching`, with its cohorts (`upgraded` for `during_rollout`, both for planned maintenance).
 - **Change records for linking.** Linking reads only the records within `changeLookbackMinutes` before an open time, so the leader keeps those windows in memory instead of reading them again every 15 s:
-  - The term's cache holds the records whose `ts` falls in the window `[t − changeLookbackMinutes, t]` of an open (or re-open) time `t` of any incident the engine holds (open, or resolved within `resolveAfterMinutes`), or at or after `now − changeLookbackMinutes` (for incidents that open later; `ts` in the future is kept), and never older than 24 hours. Only the fields linking reads are kept (id, `ts`, object, op, category, fields, summary, manager): never the diff.
+  - The term's cache holds the records whose `ts` falls in the window `[t − changeLookbackMinutes, t]` of an open (or re-open) time `t` of any incident the engine holds (open, or resolved within `resolveAfterMinutes`), or at or after `now − changeLookbackMinutes` (for incidents that open later; `ts` in the future is kept), and never older than 24 hours. Only the fields linking and planned maintenance read are kept (id, `ts`, object, op, category, fields, summary, manager, actor): never the diff.
   - Each evaluation reads only the records inserted since the previous read, by the store's insert order (`seq`), never by `ts`: a record's `ts` comes from managedFields and can be older than its insert. Before each evaluation, records outside every window are dropped from the cache.
   - The windows are read in full (by `ts`) at the term's first evaluation, every 5 minutes after that (a record committed out of insert order, by a previous leader that had not yet stopped, is found then), and when the store's highest `seq` went back.
   - At most 20,000 records are held; above that the oldest by `ts` are dropped first. Links once made are kept (in the engine, and through `linked_changes` across a restore).

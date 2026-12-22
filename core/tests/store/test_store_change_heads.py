@@ -19,7 +19,7 @@ from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import Store
 
 T0 = datetime(2026, 12, 18, 10, 0, 0, tzinfo=UTC)
-HEAD_KEYS = {"id", "ts", "object", "op", "category", "fields", "summary", "manager"}
+HEAD_KEYS = {"id", "ts", "object", "op", "category", "fields", "summary", "manager", "actor"}
 
 
 def at(seconds: float) -> str:
@@ -90,6 +90,7 @@ def test_incremental_reads_page_and_return_only_linking_fields(store: Store) -> 
         "fields": ["spec.template.spec.containers[app].image"],
         "summary": ["image changed 1"],
         "manager": "kubectl-set",
+        "actor": "user",  # planned maintenance counts a user's cordon (data-formats §9)
     }
     assert "canary-secret" not in repr(first)  # the diff is never read
 

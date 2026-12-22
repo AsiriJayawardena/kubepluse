@@ -19,9 +19,10 @@ steps and one recommendation row per (rollout, window); finished ones are pruned
 
 Incidents (revision 0006, data-formats §9) are upserted by the leader's incident controller: the row,
 its triggers (only the differences are written) and its links (replaced when they changed);
-`touch_incidents` refreshes `last_signal_at` alone. Resolved ones are pruned by
-`incidents.retentionDays`. Agent problems are runtime findings with no assessment
-(`sync_runtime_findings`), so an assessment run never resolves them.
+`touch_incidents` refreshes `last_signal_at` alone. Revision 0012 adds the planned-maintenance
+`maintenance` object and its `during_maintenance` flag (the API's filter), both written from the §9
+document. Resolved ones are pruned by `incidents.retentionDays`. Agent problems are runtime
+findings with no assessment (`sync_runtime_findings`), so an assessment run never resolves them.
 
 Kubernetes Events (revision 0008, data-formats §10) are merged by the leader's Events store in
 batches: one row per episode of (regarding, reason, reporting controller), counted idempotently per
@@ -275,6 +276,7 @@ class IncidentFilter:
     namespace: str | None = None  # "" = entities without a namespace (nodes, the cluster)
     entity_kind: str | None = None
     entity: str | None = None  # exact entity key
+    maintenance: bool | None = None  # during_maintenance; None = both
 
 
 @dataclass
@@ -294,7 +296,8 @@ class ChangeHeads:
     top: int  # the highest sequence number stored when read
 
 
-# The §8 fields linking reads (data-formats §9, "Link"), with the insert sequence number first.
+# The §8 fields linking and planned maintenance read (data-formats §9, "Link", "Planned
+# maintenance"), with the insert sequence number first.
 _CHANGE_HEAD: Final = (
     Change.seq,
     Change.id,
@@ -305,11 +308,12 @@ _CHANGE_HEAD: Final = (
     Change.fields,
     Change.summary,
     Change.manager,
+    Change.actor,
 )
 
 
 def _change_head(row: Sequence[Any]) -> dict[str, Any]:
-    _, change_id, ts, object_key, op, category, fields, summary, manager = row
+    _, change_id, ts, object_key, op, category, fields, summary, manager, actor = row
     return {
         "id": change_id,
         "ts": ts,
@@ -319,6 +323,7 @@ def _change_head(row: Sequence[Any]) -> dict[str, Any]:
         "fields": list(fields or ()),
         "summary": list(summary or ()),
         "manager": manager,
+        "actor": actor,
     }
 
 
@@ -574,6 +579,8 @@ def incident_document(
         "cause": dict(row.cause),
         "affected": dict(row.affected),
         "during_rollout": row.during_rollout,
+        "during_maintenance": row.maintenance is not None,
+        "maintenance": dict(row.maintenance) if row.maintenance is not None else None,
     }
     if triggers is None:
         doc["trigger_count"] = row.trigger_count
@@ -587,6 +594,8 @@ def incident_document(
 def _incident_values(doc: Mapping[str, Any], trigger_count: int) -> dict[str, Any]:
     entity = doc.get("entity") or {}
     kind, key = str(entity.get("kind") or ""), str(entity.get("key") or "")
+    raw_maintenance = doc.get("maintenance")
+    maintenance = dict(raw_maintenance) if isinstance(raw_maintenance, Mapping) else None
     return {
         "entity_kind": kind,
         "entity_key": key,
@@ -602,6 +611,8 @@ def _incident_values(doc: Mapping[str, Any], trigger_count: int) -> dict[str, An
         "cause": dict(doc.get("cause") or {}),
         "affected": dict(doc.get("affected") or {}),
         "during_rollout": doc.get("during_rollout"),
+        "during_maintenance": maintenance is not None,
+        "maintenance": maintenance,
         "trigger_count": trigger_count,
     }
 
@@ -2566,6 +2577,8 @@ class Store:
                 query = query.where(IncidentRecord.entity_kind == flt.entity_kind)
             if flt.entity is not None:
                 query = query.where(IncidentRecord.entity_key == flt.entity)
+            if flt.maintenance is not None:
+                query = query.where(IncidentRecord.during_maintenance == flt.maintenance)
             if cursor:
                 opened, incident_id = decode_cursor(cursor, 2)
                 query = query.where(

@@ -13,6 +13,8 @@ rows); `ChangeView` reads both. Everything here is a pure function of its argume
   before `trigger_cutoff` (opening, and the start of the row's first signal plus `TRIGGER_SKEW`), of
   the kind and direction the matched rule names (`rules.CHANGE_KINDS`; a Node record counts for
   `unschedulable` only when it narrows where pods fit, `narrows_scheduling`).
+- `is_cordon` and `ends_cordon`: the Node records planned maintenance reads (§9 Lifecycle, "Planned
+  maintenance"): a cordon, and an uncordon or the Node's delete.
 """
 
 from __future__ import annotations
@@ -55,6 +57,7 @@ class ChangeView:
     summary: tuple[str, ...]
     manager: str | None
     document: Mapping[str, Any]
+    actor: str | None = None  # §8 `actor`: user, controller or unknown (planned maintenance reads it)
 
     @property
     def ts_text(self) -> str:
@@ -89,6 +92,7 @@ def view(change: Any) -> ChangeView | None:
         summary=tuple(str(s) for s in doc.get("summary") or ()),
         manager=str(doc["manager"]) if doc.get("manager") else None,
         document=doc,
+        actor=str(doc["actor"]) if doc.get("actor") else None,
     )
 
 
@@ -137,6 +141,18 @@ def narrows_scheduling(change: ChangeView) -> bool:
         if line.startswith("label ") and (line.endswith(" removed") or f" {ARROW} " in line):
             return True
     return False
+
+
+def is_cordon(change: ChangeView) -> bool:
+    """A Node record that cordoned the node (`spec.unschedulable` set; summary `cordoned`)."""
+    return key_kind(change.object) == ("", "Node") and change.op == "update" and "cordoned" in change.summary
+
+
+def ends_cordon(change: ChangeView) -> bool:
+    """A Node record that ended a cordon: an uncordon (summary `uncordoned`) or the Node's delete."""
+    if key_kind(change.object) != ("", "Node"):
+        return False
+    return change.op == "delete" or (change.op == "update" and "uncordoned" in change.summary)
 
 
 def trigger_cutoff(opened: datetime, signal_starts: Iterable[datetime]) -> datetime:

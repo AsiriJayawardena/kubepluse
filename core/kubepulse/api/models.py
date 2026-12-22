@@ -667,6 +667,21 @@ class IncidentTrigger(_Out):
     ts: str = Field(description="When the signal started.")
 
 
+class IncidentMaintenance(_Out):
+    """The planned maintenance an incident's signals started in (data-formats §9, "Planned maintenance")."""
+
+    node: str = Field(description="The node under maintenance (the first by name when there are several).")
+    change_id: str = Field(description="Its cordon record (GET /api/v1/changes/{id}).")
+    manager: str | None = Field(default=None, description="The cordon record's manager (the tool).")
+    since: str = Field(description="The cordon record's ts.")
+    until: str | None = Field(
+        default=None, description="When the maintenance ended (the uncordon); null while it goes on."
+    )
+    rollout_id: str | None = Field(
+        default=None, description="The watched rollout the node belongs to, else null."
+    )
+
+
 class _IncidentBase(_Out):
     id: str
     entity: IncidentEntity
@@ -682,6 +697,14 @@ class _IncidentBase(_Out):
     affected: IncidentAffected
     during_rollout: str | None = Field(
         default=None, description="The rollout id when one of the incident's nodes is in its upgraded cohort."
+    )
+    during_maintenance: bool = Field(
+        default=False,
+        description="The incident's signals started during planned maintenance on its nodes: reported, "
+        "never suppressed, with a severity one level lower while it goes on. Never goes back to false.",
+    )
+    maintenance: IncidentMaintenance | None = Field(
+        default=None, description="The planned maintenance it started in; set exactly when during_maintenance."
     )
     linked_changes: list[str] = Field(description="Change ids, nearest before opening first (at most 50).")
     linked_findings: list[str]

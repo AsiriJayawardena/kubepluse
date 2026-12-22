@@ -45,6 +45,7 @@ def incident(
     changes: tuple[str, ...] = (),
     findings: tuple[str, ...] = (),
     analyses: tuple[str, ...] = (),
+    maintenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "id": f"i_{n:016x}",
@@ -64,6 +65,8 @@ def incident(
         },
         "affected": {"pods": 1, "nodes": ["worker-1"], "pod_keys": ["/Pod/shop/web-abc"], "workloads": [key]},
         "during_rollout": None,
+        "during_maintenance": maintenance is not None,
+        "maintenance": maintenance,
         "triggers": triggers
         if triggers is not None
         else [{"kind": "reason", "ref": "/Pod/shop/web-abc#web:ImagePullBackOff", "ts": at(opened - 2)}],
@@ -140,6 +143,7 @@ def test_the_incidents_revision_upgrades_a_populated_store_and_downgrades_cleanl
         "ix_incident_triggers_incident"
     }
     assert {i["name"] for i in inspect(engine).get_indexes("incident_links")} == {"ix_incident_links_ref"}
+    upgrade(engine)  # today's models write the columns later revisions add (0012: maintenance)
     store = Store(engine, clock=lambda: at(0))
     store.save_incidents([incident(1, changes=("c_0000000000000001",))])
     assert store.get_change("c_0000000000000001") is not None  # data from earlier revisions survives
@@ -149,9 +153,9 @@ def test_the_incidents_revision_upgrades_a_populated_store_and_downgrades_cleanl
     assert current_revision(engine) == PREVIOUS
     assert not NEW_TABLES & set(inspect(engine).get_table_names())
     assert store.get_change("c_0000000000000001") is not None
-    upgrade(engine, REVISION)
+    upgrade(engine)
     assert store.get_incident("i_0000000000000001") is None  # recreated empty
-    upgrade(engine, REVISION)  # idempotent
+    upgrade(engine)  # idempotent
 
 
 # ---------------------------------------------------------------- documents

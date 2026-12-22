@@ -42,10 +42,21 @@ Run the control first: a control right after a fault waits out the re-open gap (
 
 ## Runs
 
-Filled in from the run directories below.
+Both runs on `kubepulse-default` (recreated 2026-12-22, KubePulse from the working tree at HEAD `0066e3a` plus the uncommitted S4–S8 files), with `--reuse-cluster`, so they are **not reportable**. Both had `KUBEPULSE_DASHBOARD_TOKEN` set from the user's token file, and each run directory was grepped for the token's first 8 characters afterwards: clean.
 
 | Run directory | Mode | `pass` (impact) | `ground_truth` | T_detect − T_inject | Lead time | Notes |
 |---|---|---|---|---|---|---|
+| `results/scenarios/S8-bad-app-rollout/token-control-1` | control | true (no impact) | **pass** | none | none | Rollout completed (3/3). No incident on the entity. 0 rollouts Watching, `rollouts_active` 0 in 37 samples, no tied detection. Unrelated in the window: a `network` incident on `cluster` and an `unknown` one on worker2, left over from the cluster's restart a few minutes earlier. Metrics-store ping ok in 32/37 samples |
+| `results/scenarios/S8-bad-app-rollout/token-fault-1` | fault | true (125 s) | **pass** | 125.8 s (incident `opened_at`) | −0.8 s | See below |
+
+**token-fault-1.** T_inject 2026-12-22T04:58:52.240Z, T_impact 05:00:57.233Z, T_detect 05:00:58Z.
+
+- **Incident:** `i_875ce2c9f4609fd5`, type `probe_failure` on `apps/Deployment/s8/s8-web`, severity `medium` (2 of 3 available), 2 affected pods.
+- **Cause:** rule `probe_failure` at confidence 0.6, the higher value used when a trigger change is linked. `cause.change_id` is `c_b639119a4054a54f`, the v2 apply (`kubectl-client-side-apply`, actor `user`). Its fields are the version label, `env[APP_VERSION]` and `readinessProbe.httpGet.port`.
+- **Likely cause text:** "Probe failing: Readiness probe failed: Get "http://10.244.1.12:8081/index.html": dial tcp ...: connection refused. Likely trigger: change c_b639119a4054a54f ... (env web: ~APP_VERSION; readinessProbe web changed)".
+- **Timeline:** the incident's own timeline holds the change, and `GET /timeline` shows the incident and the change, with no rollout step.
+- **Attribution:** no runtime detection at all in the 420 s window. No rollout Watching, `rollouts_active` 0 in 40 samples, `during_rollout` null.
+- **Recovery:** `rollout undo` made verify healthy 12 s later (`recover` event).
 
 A fault run must check:
 

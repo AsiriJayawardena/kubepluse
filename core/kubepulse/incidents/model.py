@@ -155,6 +155,49 @@ class Affected:
 
 
 @dataclass(frozen=True)
+class Maintenance:
+    """The planned maintenance an incident's signals started in (§9, Lifecycle "Planned maintenance"):
+    the node, its cordon record (`change_id`, `manager`, `since` = the record's `ts`), when the
+    maintenance ended (`until`; None while it goes on) and the watched rollout the node belongs to."""
+
+    node: str
+    change_id: str
+    since: str
+    manager: str | None = None
+    until: str | None = None
+    rollout_id: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "node": self.node,
+            "change_id": self.change_id,
+            "manager": self.manager,
+            "since": self.since,
+            "until": self.until,
+            "rollout_id": self.rollout_id,
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> Maintenance | None:
+        """A stored `maintenance` object, or None for null or one without a node, change or time."""
+        if not isinstance(data, Mapping):
+            return None
+        node, change_id, since = data.get("node"), data.get("change_id"), data.get("since")
+        if not (isinstance(node, str) and node and isinstance(change_id, str) and change_id):
+            return None
+        if parse_time(since) is None:
+            return None
+        return cls(
+            node=node,
+            change_id=change_id,
+            since=str(since),
+            manager=_opt_str(data.get("manager")),
+            until=_opt_str(data.get("until")),
+            rollout_id=_opt_str(data.get("rollout_id")),
+        )
+
+
+@dataclass(frozen=True)
 class Incident:
     """One incident (§9). Built by `IncidentEngine`; never mutated."""
 
@@ -176,6 +219,12 @@ class Incident:
     linked_changes: tuple[str, ...] = ()
     linked_findings: tuple[str, ...] = ()
     analyses: tuple[str, ...] = ()
+    maintenance: Maintenance | None = None
+
+    @property
+    def during_maintenance(self) -> bool:
+        """§9 `during_maintenance`: true exactly when `maintenance` is set."""
+        return self.maintenance is not None
 
     def to_dict(self) -> dict[str, Any]:
         """The §9 JSON shape, keys in spec order."""
@@ -193,6 +242,8 @@ class Incident:
             "cause": self.cause.to_dict(),
             "affected": self.affected.to_dict(),
             "during_rollout": self.during_rollout,
+            "during_maintenance": self.during_maintenance,
+            "maintenance": self.maintenance.to_dict() if self.maintenance is not None else None,
             "triggers": [t.to_dict() for t in self.triggers],
             "linked_changes": list(self.linked_changes),
             "linked_findings": list(self.linked_findings),
@@ -248,6 +299,7 @@ class Incident:
             linked_changes=tuple(str(c) for c in data.get("linked_changes") or ()),
             linked_findings=tuple(str(f) for f in data.get("linked_findings") or ()),
             analyses=tuple(str(a) for a in data.get("analyses") or ()),
+            maintenance=Maintenance.from_dict(data.get("maintenance")),
         )
 
 

@@ -24,6 +24,7 @@ from kubepulse.incidents.model import (
     Cause,
     Incident,
     IncidentUpdate,
+    Maintenance,
     Trigger,
 )
 from kubepulse.incidents.pack import IncidentPack, build_incident_pack
@@ -67,6 +68,7 @@ __all__ = [
     "IncidentUpdate",
     "Inputs",
     "LogTemplate",
+    "Maintenance",
     "NodeState",
     "PodState",
     "Rollback",

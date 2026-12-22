@@ -122,10 +122,31 @@ def test_the_analyses_revision_upgrades_a_populated_store_and_downgrades_cleanly
     upgrade(engine, PREVIOUS)
     assert "analyses" not in inspect(engine).get_table_names()
     old = Store(engine, clock=lambda: at(0))
-    old.save_incidents([incident(1, analyses=("a_00000000000000aa",))])
-    with old._write("seed") as session:  # a provider call written by revision 0006 code
+    with old._write("seed") as session:  # an incident and a provider call written by revision 0006 code
         from sqlalchemy import text
 
+        session.execute(
+            text(
+                "INSERT INTO incidents (id, entity_kind, entity_key, namespace, state, type, severity, "
+                "opened_at, last_signal_at, likely_cause, cause, affected, trigger_count, created_at, "
+                "updated_at) VALUES (:id, 'workload', 'apps/Deployment/s14/s14-web', 's14', 'open', "
+                "'image_pull', 'high', :ts, :ts, 'The image or tag doesn''t exist', :cause, :affected, 0, "
+                ":ts, :ts)"
+            ),
+            {
+                "id": INCIDENT,
+                "ts": at(0),
+                "cause": '{"rule": "image_pull.not_found", "change_id": null, "confidence": 0.8}',
+                "affected": '{"pods": 1, "nodes": [], "pod_keys": [], "workloads": []}',
+            },
+        )
+        session.execute(
+            text(
+                "INSERT INTO incident_links (incident_id, kind, ref, position) VALUES "
+                "(:id, 'change', 'c_0000000000000001', 0), (:id, 'analysis', 'a_00000000000000aa', 0)"
+            ),
+            {"id": INCIDENT},
+        )
         session.execute(
             text(
                 "INSERT INTO provider_calls (id, ts, kind, provider, model, params, prompt_sha256, "
@@ -146,6 +167,7 @@ def test_the_analyses_revision_upgrades_a_populated_store_and_downgrades_cleanly
     }
     assert "analysis_id" in {c["name"] for c in inspect(engine).get_columns("provider_calls")}
     assert "ix_provider_calls_analysis" in {i["name"] for i in inspect(engine).get_indexes("provider_calls")}
+    upgrade(engine)  # today's models read the columns later revisions add (0012: incidents.maintenance)
     store = Store(engine, clock=lambda: at(0))
     [kept] = store.list_provider_calls()
     assert (kept["id"], kept["analysis_id"]) == ("c_1", None)  # earlier rows survive

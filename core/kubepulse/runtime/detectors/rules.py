@@ -2,7 +2,8 @@
 
 The thresholds are fixed here and documented in the detector-plugin skill. Where they come from:
 the design's rule list (detector-plugin skill: `probe_* < 0.5`, `node_ready == 0`) plus
-`agent_silent`, which crds.md defines as a Lease older than 3 x `agent.heartbeatSeconds`. The skill's
+`agent_silent`, which crds.md defines as a Lease older than its own `leaseDurationSeconds` (3 x the
+effective interval, which large-cluster mode scales). The skill's
 `oom_kills_rate > 0` and `eviction_failures > 3/5m` join once those features exist
 (data-formats §5, v1 availability).
 

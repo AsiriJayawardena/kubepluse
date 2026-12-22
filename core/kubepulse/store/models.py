@@ -10,8 +10,9 @@ and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remedi
 `incident_triggers` and `incident_links` (revision 0006), track I4 `analyses` plus
 `provider_calls.analysis_id` (revision 0007), track E1 `events`, the Kubernetes Events store
 (revision 0008), `rollouts.settled_at` (revision 0009), the Phase 4 API track
-`settings_overrides` (revision 0010) and pull-request mode's `remediations.pull_request` (revision
-0011). Later tracks add their own tables in new Alembic revisions;
+`settings_overrides` (revision 0010), pull-request mode's `remediations.pull_request` (revision
+0011) and planned maintenance's `incidents.during_maintenance` and `incidents.maintenance`
+(revision 0012). Later tracks add their own tables in new Alembic revisions;
 nothing here assumes they are absent.
 """
 
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from sqlalchemy import JSON, Boolean, Float, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Float, Index, Integer, String, Text, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -440,6 +441,10 @@ class IncidentRecord(Base):
     cause: Mapped[dict[str, Any]] = mapped_column(default=dict)
     affected: Mapped[dict[str, Any]] = mapped_column(default=dict)
     during_rollout: Mapped[str | None] = mapped_column(String(64))
+    # Planned maintenance (data-formats §9; revision 0012): the flag for the API's filter, and the
+    # §9 `maintenance` object; the flag is true exactly when the object is set.
+    during_maintenance: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    maintenance: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     trigger_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[str] = mapped_column(TS)
     updated_at: Mapped[str] = mapped_column(TS)
