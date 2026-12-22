@@ -32,7 +32,9 @@ sources:
   retrieved: "2026-12-12"
   quote: 'Kubeadm: only taint control plane nodes when the legacy "master" taint is present.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.24-kubeadm-control-plane-taint-added/positive
   negative: fixtures/k8s-1.24-kubeadm-control-plane-taint-added/negative

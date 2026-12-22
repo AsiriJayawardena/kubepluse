@@ -36,7 +36,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Linux kernel >= 5.10 or equivalent (e.g., 4.18 on RHEL 8.10)
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-cilium-kernel-minimum/positive
   negative: fixtures/addon-cilium-kernel-minimum/negative

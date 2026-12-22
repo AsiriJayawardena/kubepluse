@@ -44,7 +44,9 @@ sources:
   retrieved: "2026-12-12"
   quote: updating nodes by failure domain (such as zones or racks) is preferred to minimize downtime
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/readiness-pdb-blocks-drain/positive
   negative: fixtures/readiness-pdb-blocks-drain/negative

@@ -36,7 +36,9 @@ sources:
   retrieved: '2026-12-13'
   quote: To do this you will need to enable the --cloud-provider=external command line flag for the kube-apiserver, kube-controller-manager, and kubelet components.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.31-kubelet-cloud-provider-gce-removed/positive
   negative: fixtures/k8s-1.31-kubelet-cloud-provider-gce-removed/negative

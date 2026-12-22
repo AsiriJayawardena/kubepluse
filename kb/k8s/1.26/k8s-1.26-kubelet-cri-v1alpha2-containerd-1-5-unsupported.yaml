@@ -36,7 +36,9 @@ sources:
   retrieved: '2026-12-12'
   quote: Dropped support for the Container Runtime Interface (CRI) version `v1alpha2`, which means that container runtimes just have to implement `v1`.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.26-kubelet-cri-v1alpha2-containerd-1-5-unsupported/positive
   negative: fixtures/k8s-1.26-kubelet-cri-v1alpha2-containerd-1-5-unsupported/negative

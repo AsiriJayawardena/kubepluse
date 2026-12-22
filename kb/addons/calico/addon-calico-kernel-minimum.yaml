@@ -32,7 +32,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Linux kernel 5.10 or later with required dependencies
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-calico-kernel-minimum/positive
   negative: fixtures/addon-calico-kernel-minimum/negative

@@ -20,7 +20,9 @@ sources:
   retrieved: '2026-12-13'
   quote: You can now either set the `--cloud-provider` command line argument to "external", or to the empty string. All other values are invalid.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.32-kube-controller-manager-cloud-provider-in-tree-value-removed/positive
   negative: fixtures/k8s-1.32-kube-controller-manager-cloud-provider-in-tree-value-removed/negative

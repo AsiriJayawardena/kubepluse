@@ -21,5 +21,7 @@ sources:
   retrieved: '2026-12-17'
   quote: Such a range contains an ID the kernel can't map, and the `kubelet` refuses to start with it.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: 'Urgent Upgrade Notes ("ACTION REQUIRED"), PR #141345. Manual: the at-risk state is the content of /etc/subuid and /etc/subgid on each node and the per-Pod directories under the kubelet root, none of which NodeFacts or the snapshot hold. The same note also fixes two things that are not risks: the kubelet no longer fails to start when the kubelet user exists but getsubids is missing, and Pods no longer get the range ending at 2^32-1. Severity high is a curator choice: the kubelet does not start, which the rubric would call critical, but it needs an unusual subuid range or Pods already stuck in ContainerCreating; author to confirm. Related 1.38 note (kubeadm preflight warning when getent is not in PATH, PR #141968) is an inventory row only.'

@@ -41,7 +41,9 @@ sources:
   retrieved: "2026-12-19"
   quote: Containerd 1.6 - 2.1
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-nvidia-gpu-operator-containerd-1-7-minimum/positive
   negative: fixtures/addon-nvidia-gpu-operator-containerd-1-7-minimum/negative

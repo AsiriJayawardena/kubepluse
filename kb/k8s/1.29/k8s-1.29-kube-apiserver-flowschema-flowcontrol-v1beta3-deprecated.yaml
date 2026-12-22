@@ -21,7 +21,9 @@ sources:
   retrieved: '2026-12-12'
   quote: The `flowcontrol.apiserver.k8s.io/v1beta3` APIs are deprecated and will no longer be served in v1.32.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.29-kube-apiserver-flowschema-flowcontrol-v1beta3-deprecated/positive
   negative: fixtures/k8s-1.29-kube-apiserver-flowschema-flowcontrol-v1beta3-deprecated/negative

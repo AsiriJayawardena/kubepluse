@@ -25,7 +25,9 @@ sources:
   retrieved: '2026-12-13'
   quote: The `flowcontrol.apiserver.k8s.io/v1beta3` API version of `FlowSchema` and `PriorityLevelConfiguration` is no longer served in v1.32.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.32-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta3-removed/positive
   negative: fixtures/k8s-1.32-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta3-removed/negative

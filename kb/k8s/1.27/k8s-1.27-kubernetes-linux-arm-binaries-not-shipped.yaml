@@ -23,7 +23,9 @@ sources:
   retrieved: '2026-12-12'
   quote: Linux/arm will not ship in Kubernetes 1.27 as we are running into issues with building artifacts using golang 1.20.2
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kubernetes-linux-arm-binaries-not-shipped/positive
   negative: fixtures/k8s-1.27-kubernetes-linux-arm-binaries-not-shipped/negative

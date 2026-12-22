@@ -28,7 +28,9 @@ sources:
   retrieved: "2026-12-12"
   quote: In Kubernetes v1.25, we will be removing PodSecurityPolicy after its deprecation in v1.21.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed/positive
   negative: fixtures/k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed/negative

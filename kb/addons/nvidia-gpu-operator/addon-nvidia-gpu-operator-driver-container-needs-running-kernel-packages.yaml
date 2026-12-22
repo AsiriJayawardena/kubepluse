@@ -21,7 +21,9 @@ sources:
   retrieved: "2026-12-19"
   quote: In general, upgrading your system to the latest kernel should fix this issue.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: |-
   manual: the at-risk state is the match between a node's running kernel and the packages in a repository reachable from the driver container, which no snapshot object records (status.nodeInfo.kernelVersion gives the kernel, not the repository content), and the GPU Operator's own driver pods are not in the snapshot in a form any check reads. No check kind fits, so the entry never fires and carries no fixtures (data-formats 3.1).
   The page ("Outdated Kernels in Cluster", latest docs, retrieved 2026-12-19) ties the failure to the driver container logging "Could not resolve Linux kernel version" and uses CentOS 7 as its worked example; it does not say which Kubernetes upgrade step triggers it. The link to a Kubernetes upgrade (node replacement or reboot onto a different kernel) is the curator's reading and is UNVERIFIED. Clusters that preinstall drivers on the host do not run the driver container; the platform-support page links a "preinstalled drivers and toolkit" section of the getting-started page, which was not read, so whether such clusters are unaffected is UNVERIFIED.

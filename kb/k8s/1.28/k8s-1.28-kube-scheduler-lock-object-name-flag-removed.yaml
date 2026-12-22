@@ -19,7 +19,9 @@ sources:
   retrieved: '2026-12-12'
   quote: The deprecated flag `--lock-object-namespace` and `--lock-object-name` have been removed from kube-scheduler.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.28-kube-scheduler-lock-object-name-flag-removed/positive
   negative: fixtures/k8s-1.28-kube-scheduler-lock-object-name-flag-removed/negative

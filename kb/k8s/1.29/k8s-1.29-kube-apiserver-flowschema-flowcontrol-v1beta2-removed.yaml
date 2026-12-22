@@ -25,7 +25,9 @@ sources:
   retrieved: '2026-12-12'
   quote: The flowcontrol.apiserver.k8s.io/v1beta2 API version of FlowSchema and PriorityLevelConfiguration will no longer be served in Kubernetes v1.29.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.29-kube-apiserver-flowschema-flowcontrol-v1beta2-removed/positive
   negative: fixtures/k8s-1.29-kube-apiserver-flowschema-flowcontrol-v1beta2-removed/negative

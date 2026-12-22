@@ -25,7 +25,9 @@ sources:
   retrieved: '2026-12-13'
   quote: type ResourceSlice struct {
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.34-kube-apiserver-resourceslice-resource-v1alpha3-removed/positive
   negative: fixtures/k8s-1.34-kube-apiserver-resourceslice-resource-v1alpha3-removed/negative

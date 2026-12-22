@@ -32,7 +32,9 @@ sources:
   retrieved: '2026-12-17'
   quote: 'logger.Info("CRI implementation should be updated to support RuntimeConfig. Falling back to using cgroupDriver from kubelet config.")'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.38-containerd-v1-cgroup-driver-fallback-warning/positive
   negative: fixtures/k8s-1.38-containerd-v1-cgroup-driver-fallback-warning/negative

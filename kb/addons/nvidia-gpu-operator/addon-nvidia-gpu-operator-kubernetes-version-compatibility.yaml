@@ -74,7 +74,9 @@ sources:
   retrieved: "2026-12-19"
   quote: The GPU Operator has been validated with the following operating systems and Kubernetes platforms
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-nvidia-gpu-operator-kubernetes-version-compatibility/positive
   negative: fixtures/addon-nvidia-gpu-operator-kubernetes-version-compatibility/negative

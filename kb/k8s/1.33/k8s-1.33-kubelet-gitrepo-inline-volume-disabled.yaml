@@ -32,7 +32,9 @@ sources:
   retrieved: '2026-12-13'
   quote: pods with gitRepo volumes will be admitted by kube-apiserver, but kubelets with the feature-gate GitRepoVolumeDriver set to false will not run them and return an appropriate error to the user.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.33-kubelet-gitrepo-inline-volume-disabled/positive
   negative: fixtures/k8s-1.33-kubelet-gitrepo-inline-volume-disabled/negative

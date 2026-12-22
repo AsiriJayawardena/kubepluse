@@ -19,7 +19,9 @@ sources:
   retrieved: '2026-12-12'
   quote: 'Kube-controller-manager: the `horizontal-pod-autoscaler-upscale-delay` and `horizontal-pod-autoscaler-downscale-delay` flags have been removed (deprecated and non-functional since v1.12).'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.31-kube-controller-manager-horizontal-pod-autoscaler-upscale-delay-flag-removed/positive
   negative: fixtures/k8s-1.31-kube-controller-manager-horizontal-pod-autoscaler-upscale-delay-flag-removed/negative

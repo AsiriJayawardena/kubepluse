@@ -47,7 +47,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Exempting kube-system namespace is a good starting place, but what about cluster-scoped resources, like nodes?
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/readiness-webhook-fail-closed/positive
   negative: fixtures/readiness-webhook-fail-closed/negative

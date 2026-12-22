@@ -32,7 +32,9 @@ sources:
   retrieved: '2026-12-13'
   quote: If you choose to enable the `SecurityContextDeny` admission controller plugin, you must enable the `SecurityContextDeny` feature gate as well.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed/positive
   negative: fixtures/k8s-1.30-kube-apiserver-security-context-deny-admission-plugin-removed/negative

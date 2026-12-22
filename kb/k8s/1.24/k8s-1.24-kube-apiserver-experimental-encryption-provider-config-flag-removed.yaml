@@ -19,7 +19,9 @@ sources:
   retrieved: "2026-12-12"
   quote: API server's deprecated `--experimental-encryption-provider-config` flag is now removed. Adapt your machinery to use the `--encryption-provider-config` flag that is available since v1.13.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.24-kube-apiserver-experimental-encryption-provider-config-flag-removed/positive
   negative: fixtures/k8s-1.24-kube-apiserver-experimental-encryption-provider-config-flag-removed/negative

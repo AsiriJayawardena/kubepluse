@@ -25,7 +25,9 @@ sources:
   retrieved: '2026-12-13'
   quote: Users are encouraged to use the `spec.trafficDistribution` field in the Service API for topology-aware routing configuration.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.33-kubernetes-service-topology-mode-annotation-deprecated/positive
   negative: fixtures/k8s-1.33-kubernetes-service-topology-mode-annotation-deprecated/negative

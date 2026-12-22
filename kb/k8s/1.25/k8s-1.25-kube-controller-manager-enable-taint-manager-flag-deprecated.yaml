@@ -19,7 +19,9 @@ sources:
   retrieved: "2026-12-12"
   quote: The command line flag `enable-taint-manager` for kube-controller-manager is deprecated and will be removed in 1.26.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.25-kube-controller-manager-enable-taint-manager-flag-deprecated/positive
   negative: fixtures/k8s-1.25-kube-controller-manager-enable-taint-manager-flag-deprecated/negative

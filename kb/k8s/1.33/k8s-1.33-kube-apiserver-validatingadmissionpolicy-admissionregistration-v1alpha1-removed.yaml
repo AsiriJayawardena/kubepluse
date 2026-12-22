@@ -29,7 +29,9 @@ sources:
   retrieved: '2026-12-13'
   quote: type ValidatingAdmissionPolicy struct {
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.33-kube-apiserver-validatingadmissionpolicy-admissionregistration-v1alpha1-removed/positive
   negative: fixtures/k8s-1.33-kube-apiserver-validatingadmissionpolicy-admissionregistration-v1alpha1-removed/negative

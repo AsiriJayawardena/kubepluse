@@ -19,7 +19,9 @@ sources:
   retrieved: '2026-12-13'
   quote: Removed support for the kubelet `--runonce` mode. If you specify the kubelet command line flag `--runonce`, this is an error.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.32-kubelet-runonce-flag-removed/positive
   negative: fixtures/k8s-1.32-kubelet-runonce-flag-removed/negative

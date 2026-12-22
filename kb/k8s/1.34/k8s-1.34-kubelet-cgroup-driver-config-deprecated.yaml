@@ -34,7 +34,9 @@ sources:
   retrieved: '2026-12-15'
   quote: 'CgroupDriver string `json:"cgroupDriver,omitempty"`'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.34-kubelet-cgroup-driver-config-deprecated/positive
   negative: fixtures/k8s-1.34-kubelet-cgroup-driver-config-deprecated/negative

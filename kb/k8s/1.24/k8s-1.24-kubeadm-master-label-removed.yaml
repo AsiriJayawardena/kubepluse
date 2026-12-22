@@ -28,7 +28,9 @@ sources:
   retrieved: "2026-12-12"
   quote: For new clusters, the label 'node-role.kubernetes.io/master' will no longer be added to control plane nodes, only the label 'node-role.kubernetes.io/control-plane' will be added.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.24-kubeadm-master-label-removed/positive
   negative: fixtures/k8s-1.24-kubeadm-master-label-removed/negative

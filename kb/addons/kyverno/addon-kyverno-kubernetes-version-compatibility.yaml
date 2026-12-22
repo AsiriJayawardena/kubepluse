@@ -38,7 +38,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Kyverno follows the same support policy as the Kubernetes project (N-2 policy) in which the current release and the previous two minor versions are maintained.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-kyverno-kubernetes-version-compatibility/positive
   negative: fixtures/addon-kyverno-kubernetes-version-compatibility/negative

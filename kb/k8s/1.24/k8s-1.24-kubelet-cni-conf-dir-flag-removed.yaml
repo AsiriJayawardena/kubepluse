@@ -19,7 +19,9 @@ sources:
   retrieved: "2026-12-12"
   quote: 'Kubelet: the following dockershim related flags are also removed along with dockershim `--experimental-dockershim-root-directory`, `--docker-endpoint`, `--image-pull-progress-deadline`, `--network-plugin`, `--cni-conf-dir`, `--cni-bin-dir`, `--cni-cache-dir`, `--network-plugin-mtu`.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.24-kubelet-cni-conf-dir-flag-removed/positive
   negative: fixtures/k8s-1.24-kubelet-cni-conf-dir-flag-removed/negative

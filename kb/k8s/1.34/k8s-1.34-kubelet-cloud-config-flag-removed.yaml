@@ -19,7 +19,9 @@ sources:
   retrieved: '2026-12-13'
   quote: 'Kubelet: removed the deprecated flag `--cloud-config` from the command line.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.34-kubelet-cloud-config-flag-removed/positive
   negative: fixtures/k8s-1.34-kubelet-cloud-config-flag-removed/negative

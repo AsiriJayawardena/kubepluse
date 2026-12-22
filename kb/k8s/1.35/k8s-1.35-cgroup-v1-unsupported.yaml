@@ -44,7 +44,9 @@ sources:
   retrieved: '2026-12-13'
   quote: 'Since v1.35, the kubelet fails to start on nodes that use cgroup v1 unless you set failCgroupV1: false in the kubelet configuration.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.35-cgroup-v1-unsupported/positive
   negative: fixtures/k8s-1.35-cgroup-v1-unsupported/negative

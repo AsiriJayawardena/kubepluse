@@ -74,7 +74,9 @@ sources:
   retrieved: "2026-12-12"
   quote: All Kubernetes versions listed are e2e tested and guaranteed to be compatible with Cilium.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-cilium-kubernetes-version-compatibility/positive
   negative: fixtures/addon-cilium-kubernetes-version-compatibility/negative

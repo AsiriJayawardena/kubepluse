@@ -25,7 +25,9 @@ sources:
   retrieved: "2026-12-19"
   quote: 'Kubeadm: the `bridge-nf-call-iptables=1` and `bridge-nf-call-ip6tables=1` preflight checks are removed since not all the network implementations require this setting'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: |-
   manual: the at-risk state is a kernel module and two sysctls on each node. NodeFacts has `kernel_modules` (data-formats section 2), but `node_requirement` has no operator for "a list lacks an item" (at_risk_when over `kernel_modules[]` tests items that are present), the sysctls are not in NodeFacts, and the bridge delegate and kube-proxy mode are not read together by any check kind. No check kind fits, so the entry never fires and carries no fixtures (data-formats 3.1).
   The Flannel README (master, retrieved 2026-12-19) applies the requirement when "pods are attached to a bridge (the default CNI delegate) and kube-proxy runs in `iptables` or `ipvs` mode"; it says Flannel logs a warning at startup if the module is missing or the sysctl is off, and calls br_netfilter deprecated in the Linux kernel. The README does not say which Flannel release added the statement: UNVERIFIED.

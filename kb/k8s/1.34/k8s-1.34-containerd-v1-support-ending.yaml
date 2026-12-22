@@ -28,7 +28,9 @@ sources:
   retrieved: '2026-12-13'
   quote: You are able to monitor the kubelet_cri_losing_support metric to determine if any nodes in your cluster are using a containerd version that will soon be outdated.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.34-containerd-v1-support-ending/positive
   negative: fixtures/k8s-1.34-containerd-v1-support-ending/negative

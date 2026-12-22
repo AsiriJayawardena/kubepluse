@@ -25,7 +25,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Deprecated beta APIs scheduled for removal in 1.25 are no longer served.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed/positive
   negative: fixtures/k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed/negative

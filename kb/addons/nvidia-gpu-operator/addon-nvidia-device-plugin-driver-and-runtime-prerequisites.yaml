@@ -25,7 +25,9 @@ sources:
   retrieved: "2026-12-19"
   quote: Kubernetes version >= 1.10
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: |-
   manual: the driver version and the default-runtime setting live on the node (nvidia-smi, the runtime configuration file), not in Node status or in NodeFacts, so no check kind can read them. No fixtures (data-formats 3.1).
   Scope: the README prerequisites list was read on the main branch on 2026-12-19, which describes the newest device plugin. Which plugin release introduced the 570.86.15 driver floor, and what older releases required, was not opened: UNVERIFIED. For older plugin releases the floor is lower, so a node with an older driver is only at risk with a recent plugin.

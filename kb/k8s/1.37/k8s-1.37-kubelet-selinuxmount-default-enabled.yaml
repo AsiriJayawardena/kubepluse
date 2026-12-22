@@ -25,5 +25,7 @@ sources:
   retrieved: '2026-12-13'
   quote: Because a single mount can only hold one SELinux context, pods with different SELinux labels sharing a volume on the same node (which previously coexisted under recursive relabeling) may now fail to start.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: 'Urgent Upgrade Notes, PR #139956 ("ACTION REQUIRED"); also the 1.36 sneak-peek and the 2026-04-22 blog on SELinux volume labeling (opened). Manual: the at-risk state needs three facts at once that no snapshot holds together: SELinux enforcing on the node (not in NodeFacts), a CSI driver that opts in through CSIDriver spec.seLinuxMount, and Pods with different SELinux labels sharing a volume. The 2026-04-22 blog says the SELinuxMount gate is Beta and disabled by default in 1.36 and that the change is expected in 1.37, which matches the 1.37 note; the earlier 1.36 sneak peek had said the feature would reach stable in 1.36, so only the 1.37 sources are relied on. Severity medium is a curator choice: the note says "may break". The remediation sentence follows the changelog (read the blog, fix or opt out) and the sneak-peek (seLinuxChangePolicy: Recursive per workload).'

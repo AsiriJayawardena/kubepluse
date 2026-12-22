@@ -25,7 +25,9 @@ sources:
   retrieved: '2026-12-12'
   quote: '`resource.k8s.io/v1alpha1` was replaced with `resource.k8s.io/v1alpha2`.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kube-apiserver-resourceclaimtemplate-resource-v1alpha1-removed/positive
   negative: fixtures/k8s-1.27-kube-apiserver-resourceclaimtemplate-resource-v1alpha1-removed/negative

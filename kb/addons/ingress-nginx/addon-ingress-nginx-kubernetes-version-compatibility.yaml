@@ -41,7 +41,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Ingress-Nginx versions **may** work on older versions, but the project does not make that guarantee.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-ingress-nginx-kubernetes-version-compatibility/positive
   negative: fixtures/addon-ingress-nginx-kubernetes-version-compatibility/negative

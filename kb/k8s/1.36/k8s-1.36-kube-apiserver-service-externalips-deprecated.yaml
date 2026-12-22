@@ -29,7 +29,9 @@ sources:
   retrieved: '2026-12-13'
   quote: field for Service is now formally deprecated in Kubernetes 1.36.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.36-kube-apiserver-service-externalips-deprecated/positive
   negative: fixtures/k8s-1.36-kube-apiserver-service-externalips-deprecated/negative

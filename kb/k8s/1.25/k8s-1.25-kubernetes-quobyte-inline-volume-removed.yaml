@@ -36,7 +36,9 @@ sources:
   retrieved: '2026-12-12'
   quote: Quobyte *QuobyteVolumeSource `json:"quobyte,omitempty" protobuf:"bytes,21,opt,name=quobyte"`
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.25-kubernetes-quobyte-inline-volume-removed/positive
   negative: fixtures/k8s-1.25-kubernetes-quobyte-inline-volume-removed/negative
