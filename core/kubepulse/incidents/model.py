@@ -157,8 +157,10 @@ class Affected:
 @dataclass(frozen=True)
 class Maintenance:
     """The planned maintenance an incident's signals started in (§9, Lifecycle "Planned maintenance"):
-    the node, its cordon record (`change_id`, `manager`, `since` = the record's `ts`), when the
-    maintenance ended (`until`; None while it goes on) and the watched rollout the node belongs to."""
+    the node (the first of `nodes`), every node of the incident under maintenance when it was decided
+    (`nodes`; empty reads as `(node,)`), the node's cordon record (`change_id`, `manager`, `since` =
+    the record's `ts`), when the maintenance ended (`until`, the earliest end among `nodes`; None
+    while it goes on) and the watched rollout the node belongs to."""
 
     node: str
     change_id: str
@@ -166,10 +168,16 @@ class Maintenance:
     manager: str | None = None
     until: str | None = None
     rollout_id: str | None = None
+    nodes: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        # Always sorted and holding `node`, so `Maintenance(node="w", ...)` equals the stored form.
+        object.__setattr__(self, "nodes", tuple(sorted(set(self.nodes) | {self.node})))
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "node": self.node,
+            "nodes": list(self.nodes),
             "change_id": self.change_id,
             "manager": self.manager,
             "since": self.since,
@@ -179,7 +187,8 @@ class Maintenance:
 
     @classmethod
     def from_dict(cls, data: object) -> Maintenance | None:
-        """A stored `maintenance` object, or None for null or one without a node, change or time."""
+        """A stored `maintenance` object, or None for null or one without a node, change or time.
+        One stored before `nodes` existed reads as `[node]`."""
         if not isinstance(data, Mapping):
             return None
         node, change_id, since = data.get("node"), data.get("change_id"), data.get("since")
@@ -187,6 +196,8 @@ class Maintenance:
             return None
         if parse_time(since) is None:
             return None
+        raw_nodes = data.get("nodes")
+        nodes = tuple(n for n in raw_nodes if isinstance(n, str) and n) if isinstance(raw_nodes, list) else ()
         return cls(
             node=node,
             change_id=change_id,
@@ -194,6 +205,7 @@ class Maintenance:
             manager=_opt_str(data.get("manager")),
             until=_opt_str(data.get("until")),
             rollout_id=_opt_str(data.get("rollout_id")),
+            nodes=nodes,
         )
 
 

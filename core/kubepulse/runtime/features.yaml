@@ -14,8 +14,12 @@
 #            holds at least 8 samples
 #            No query reads a bare selector: it would carry the last sample through a collector gap
 #            (VictoriaMetrics default_rollup; Prometheus' 5-minute lookback, which a killed collector's
-#            missing staleness markers do not cut). State gauges use last_over_time, level gauges
-#            avg_over_time, so a window without a sample has no row (data-formats §5, "Gaps are no rows")
+#            missing staleness markers do not cut). Every gauge goes through a *_over_time() over
+#            $span, so a window without a sample has no row (data-formats §5, "Gaps are no rows"):
+#            last_over_time (the newest sample in the span) for the state gauges (conditions, pod
+#            phase and info, allocatable, the upgrade window) and for memory_pressure's working
+#            set; avg_over_time (the span's mean) for the probe success ratios and cpu_saturation's
+#            CPU usage
 #   $span    the window's own range, for *_over_time() of a gauge: max(windowSeconds, 30) seconds,
 #            for example 60s. otelcol scrapes the agent every 15 s (agent-otelcol-config.yaml), so a
 #            span holds at least 2 samples, and consecutive windows share none at windowSeconds 30

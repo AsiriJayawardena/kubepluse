@@ -208,16 +208,19 @@ class WorkloadState:
 
 @dataclass(frozen=True)
 class ActiveRollout:
-    """The RolloutMonitor core watches, while it runs: its id, its upgraded cohort (`during_rollout`)
-    and every node of either cohort (`nodes`: a cordon of one of them is planned maintenance, §9)."""
+    """The RolloutMonitor core watches, while it runs: its id, its upgraded cohort (`during_rollout`),
+    every node of either cohort (`nodes`: a cordon of one of them is planned maintenance, §9) and its
+    latest recommendation's action (`pause` or `investigate` lifts planned maintenance's cap)."""
 
     rollout_id: str
     upgraded: frozenset[str]
     nodes: frozenset[str] = frozenset()
+    recommendation: str | None = None  # continue | pause | investigate; None before the first one
 
     @classmethod
     def from_context(cls, context: Any) -> ActiveRollout | None:
-        """From a §5 RolloutContext (object or dict); None once it has ended."""
+        """From a §5 RolloutContext (object or dict, with an optional `recommendation`: a §5
+        Recommendation or its action); None once it has ended."""
 
         def get(key: str) -> Any:
             return context.get(key) if isinstance(context, Mapping) else getattr(context, key, None)
@@ -228,7 +231,14 @@ class ActiveRollout:
         upgraded = (cohorts.get("upgraded") or ()) if isinstance(cohorts, Mapping) else ()
         pending = (cohorts.get("pending") or ()) if isinstance(cohorts, Mapping) else ()
         members = frozenset(str(n) for n in upgraded)
-        return cls(str(get("rollout_id") or ""), members, members | frozenset(str(n) for n in pending))
+        raw = get("recommendation")
+        action = raw.get("action") if isinstance(raw, Mapping) else raw
+        return cls(
+            str(get("rollout_id") or ""),
+            members,
+            members | frozenset(str(n) for n in pending),
+            action if isinstance(action, str) and action else None,
+        )
 
 
 @dataclass(frozen=True)

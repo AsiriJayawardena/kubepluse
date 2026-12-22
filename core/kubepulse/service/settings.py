@@ -249,6 +249,18 @@ class CoreConfig(_Model):
     changes: ChangesConfig = Field(default_factory=ChangesConfig)
 
 
+DEFAULT_HUMAN_MANAGERS: tuple[str, ...] = ("kubectl*", "k9s", "Lens", "OpenLens", "kubernetes-dashboard")
+
+
+class MaintenanceConfig(_Model):
+    """`incidents.maintenance` (data-formats §9, "Planned maintenance"): a positive list of the field
+    managers of human-operated tools (globs, case-insensitive), so an unlisted automation's cordon
+    fails safe to a full-severity incident, and the oldest cordon that still counts."""
+
+    human_managers: list[str] = Field(default_factory=lambda: list(DEFAULT_HUMAN_MANAGERS))
+    max_age_hours: int = Field(default=24, ge=1, le=8760)
+
+
 class IncidentsConfig(_Model):
     enabled: bool = True
     open_after_seconds: int = Field(default=120, ge=0)
@@ -256,6 +268,7 @@ class IncidentsConfig(_Model):
     change_lookback_minutes: int = Field(default=30, ge=0)
     explain: Literal["off", "on_demand", "auto"] = "on_demand"
     retention_days: int = Field(default=30, ge=1)  # resolved incidents, after resolved_at
+    maintenance: MaintenanceConfig = Field(default_factory=MaintenanceConfig)
 
 
 # ---------------------------------------------------------------- intelligence

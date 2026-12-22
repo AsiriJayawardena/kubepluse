@@ -14,6 +14,8 @@ written to disk, and the writer runs it again (it is idempotent), so a producer 
 - Argo CD Applications and ApplicationSets and Flux Kustomizations and GitRepositories are cut to an
   allowlist (`_GITOPS_ALLOW`): inline Helm values, parameters, plugin env, patches and Flux
   `postBuild.substitute` values never reach the cache; `kubepulseReduced` lists what was removed.
+  Repository URLs (`repoURL`, Flux `spec.url`) lose their user info for any scheme, up to the last
+  `@` before the path (`strip_url_credentials`).
 - `metadata.managedFields` keeps only `{manager, operation, apiVersion, time}` per entry.
 - `kubectl.kubernetes.io/last-applied-configuration` becomes the JSON string `{"apiVersion","kind"}`.
 
@@ -256,13 +258,41 @@ def _prune(value: Any, allow: Any, path: str, dropped: set[str]) -> Any:
     return out
 
 
-def _strip_userinfo(url: Any) -> Any:
-    """`https://user:token@host/x` -> `https://host/x` (http and https only)."""
-    if isinstance(url, str):
-        match = re.match(r"^(https?://)[^/@]*@(.*)$", url, re.IGNORECASE)
-        if match:
-            return match.group(1) + match.group(2)
-    return url
+_URL_SCHEME = re.compile(r"^([a-z][a-z0-9+.-]*://)(.*)$", re.IGNORECASE | re.DOTALL)
+_HOST_PORT = re.compile(r"^(?:\[[^\]]*\]|[^:\[\]@]*)(?::\d*)?$")
+_PLAIN_USER = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def strip_url_credentials(url: Any) -> Any:
+    """A Git or chart repository URL without credentials (data-formats §1, GitOps objects).
+
+    - `scheme://user:pass@host/x` (any scheme: https, http, ssh, oci, git, ...) -> `scheme://host/x`.
+      The user info runs to the **last** `@` before the first `/`, as Go's `net/url` (Argo CD, Flux)
+      splits it, so `https://bot:pa@ss@host/x` keeps nothing of the password.
+    - A malformed authority (a password holding an unescaped `/`: `https://u:pa/ss@host/x`) is cut
+      through the last `@` as well: the tools cannot use it, but it is still a secret.
+    - scp-like `user@host:path` keeps a plain user name (`git@github.com:org/repo`) and drops any
+      other user info (`bot:pass@host:path` -> `host:path`); the same holds for any other value
+      without a scheme that has an `@` before its first `/`.
+    Anything else is returned unchanged. Idempotent."""
+    if not isinstance(url, str) or "@" not in url:
+        return url
+    scheme = _URL_SCHEME.match(url)
+    if scheme is not None:
+        prefix, rest = scheme.groups()
+        authority, slash, tail = rest.partition("/")
+        if "@" in authority:
+            return prefix + authority.rsplit("@", 1)[1] + slash + tail
+        if not _HOST_PORT.match(authority) and "@" in tail:
+            return prefix + rest.rsplit("@", 1)[1]
+        return url
+    head, slash, tail = url.partition("/")
+    if "@" not in head:
+        return url
+    user, host = head.rsplit("@", 1)
+    if _PLAIN_USER.match(user):
+        return url
+    return host + slash + tail
 
 
 def _reduce_gitops(reduced: dict[str, Any], group: str, kind: str) -> None:
@@ -288,9 +318,9 @@ def _reduce_gitops(reduced: dict[str, Any], group: str, kind: str) -> None:
             sources += [s for s in spec["sources"] if isinstance(s, dict)]
         for source in sources:
             if "repoURL" in source:
-                source["repoURL"] = _strip_userinfo(source["repoURL"])
+                source["repoURL"] = strip_url_credentials(source["repoURL"])
         if group == "source.toolkit.fluxcd.io" and "url" in spec:
-            spec["url"] = _strip_userinfo(spec["url"])
+            spec["url"] = strip_url_credentials(spec["url"])
         substitute = (spec.get("postBuild") or {}).get("substitute")
         if isinstance(substitute, dict):
             if any(v != REDACTED for v in substitute.values()):

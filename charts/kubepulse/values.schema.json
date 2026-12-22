@@ -305,7 +305,19 @@
         "resolveAfterMinutes": {"type": "integer", "minimum": 0},
         "changeLookbackMinutes": {"type": "integer", "minimum": 0},
         "explain": {"enum": ["off", "on_demand", "auto"]},
-        "retentionDays": {"type": "integer", "minimum": 1, "maximum": 3650}
+        "retentionDays": {"type": "integer", "minimum": 1, "maximum": 3650},
+        "maintenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "humanManagers": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1, "maxLength": 128},
+              "description": "Field-manager globs of human-operated tools whose cordons are planned maintenance (data-formats §9)."
+            },
+            "maxAgeHours": {"type": "integer", "minimum": 1, "maximum": 8760}
+          }
+        }
       }
     },
     "intelligence": {
@@ -501,7 +513,7 @@
           "properties": {
             "provider": {"enum": ["github", "gitlab"]},
             "repo": {"type": "string", "maxLength": 512, "pattern": "^$|^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9_.][A-Za-z0-9_./-]*$|^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+$", "description": "https://<host>/<owner>/<repo> (GitHub, GitHub Enterprise Server), https://<host>/<group>/<project> (GitLab), or <owner>/<repo> on github.com or gitlab.com. https only, no credentials."},
-            "baseBranch": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[^\\s~^:?*\\[\\\\]+$"},
+            "baseBranch": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "^(\\.?[^\\s~^:?*\\[\\\\.])+\\.?$", "description": "A Git branch name: no whitespace, ~ ^ : ? * [ or backslash, and no '..'."},
             "tokenSecret": {"$ref": "#/definitions/optionalName", "description": "Secret with the key token, mounted read-only at /etc/kubepulse/gitops/token in core."},
             "pathMapping": {"type": "array", "items": {"$ref": "#/definitions/pathMapping"}}
           }

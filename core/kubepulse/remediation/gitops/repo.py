@@ -2,8 +2,9 @@
 
 `parse_repo` accepts `https://github.com/<owner>/<repo>` (another host is GitHub Enterprise Server),
 `https://<host>/<group>[/<subgroup>...]/<project>` for GitLab, or `<owner>/<repo>` on github.com or
-gitlab.com. https only: no user-info, query or fragment. Error messages never echo the value
-(configuration errors reach logs).
+gitlab.com. https only: no user-info, query or fragment, and no `.` or `..` path segment.
+`check_branch` checks `baseBranch`. Error messages never echo the value (configuration errors
+reach logs).
 
 `same_repository` compares remote URLs the way GitOps tools write them (`https://`, `ssh://`,
 `git@host:path`), by host and path, ignoring scheme, user, port, a `.git` suffix and case.
@@ -75,7 +76,11 @@ def parse_repo(provider: str, repo: str) -> RepoRef:
         host = DEFAULT_HOSTS[provider]
         path = _clean_path(value)
     segments = path.split("/") if path else []
-    if len(segments) < 2 or not all(_SEGMENT.match(s) for s in segments):
+    if (
+        len(segments) < 2
+        or not all(_SEGMENT.match(s) for s in segments)
+        or any(s in (".", "..") for s in segments)
+    ):
         raise GitopsConfigError("remediation.gitops.repo must name a repository (owner/repo)")
     if provider == "github" and len(segments) != 2:
         raise GitopsConfigError("remediation.gitops.repo must be owner/repo for GitHub")
@@ -90,6 +95,24 @@ def parse_repo(provider: str, repo: str) -> RepoRef:
         web_url=f"https://{host}/{path}",
         api_base=api,
     )
+
+
+_BRANCH_BAD: Final = re.compile(r"[\s~^:?*\[\\]|\.\.|//|@\{")
+
+
+def check_branch(name: str) -> None:
+    """`remediation.gitops.baseBranch` is a usable branch name (the chart's schema checks the same):
+    no whitespace, `~ ^ : ? * [` or backslash, no `..`, `//` or `@{`, and no `.` or `..` component,
+    since it goes into Git host API paths. The message never echoes the value."""
+    if (
+        not name
+        or len(name) > 255
+        or _BRANCH_BAD.search(name)
+        or name.startswith("/")
+        or name.endswith("/")
+        or any(part in (".", "..") for part in name.split("/"))
+    ):
+        raise GitopsConfigError("remediation.gitops.baseBranch is not a usable branch name")
 
 
 def remote_key(url: str) -> tuple[str, str] | None:

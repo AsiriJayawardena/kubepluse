@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from kubepulse.incidents.engine import HUMAN_MANAGERS, MAINTENANCE_MAX_AGE_HOURS, IncidentConfig
 from kubepulse.service.settings import ConfigError, Settings, load_settings, parse_settings
 
 from conftest import CORE_DIR, REPO_ROOT
@@ -45,6 +46,16 @@ def test_defaults_mirror_config_md() -> None:
     assert s.global_.cluster_name == ""
     assert s.incidents.explain == "on_demand"
     assert s.core.changes.controller_managers == ["kube-controller-manager", "kube-scheduler", "kubelet"]
+    # incidents.maintenance: the engine's own defaults are the same (it never imports settings).
+    assert s.incidents.maintenance.human_managers == list(HUMAN_MANAGERS)
+    assert s.incidents.maintenance.max_age_hours == MAINTENANCE_MAX_AGE_HOURS == 24
+    engine_config = IncidentConfig.from_settings(s.incidents)
+    assert engine_config == IncidentConfig()
+    assert parse_settings(
+        {"incidents": {"maintenance": {"humanManagers": ["oc"], "maxAgeHours": 6}}}
+    ).incidents.maintenance.human_managers == ["oc"]
+    with pytest.raises(ConfigError):
+        parse_settings({"incidents": {"maintenance": {"maxAgeHours": 0}}})
 
 
 def test_secrets_are_excluded_even_when_config_omits_them() -> None:

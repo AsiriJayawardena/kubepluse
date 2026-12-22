@@ -223,13 +223,15 @@ MAINTENANCE = {
     "until": None,
     "rollout_id": None,
 }
+# Written before `nodes` existed (review 2026-12-22 m1): it reads back as [node].
+READ = {**MAINTENANCE, "nodes": ["worker-2"]}
 
 
 def test_planned_maintenance_round_trips_and_filters(store: Store) -> None:
     store.save_incidents([incident(1), incident(2, opened=1, maintenance=MAINTENANCE)])
     stored = store.get_incident("i_0000000000000002")
     assert stored is not None
-    assert (stored["during_maintenance"], stored["maintenance"]) == (True, MAINTENANCE)
+    assert (stored["during_maintenance"], stored["maintenance"]) == (True, READ)
     assert list(stored)[12:15] == ["during_rollout", "during_maintenance", "maintenance"]  # §9 order
     assert Incident.from_dict(stored).to_dict() == stored
     plain = store.get_incident("i_0000000000000001")
@@ -243,7 +245,12 @@ def test_planned_maintenance_round_trips_and_filters(store: Store) -> None:
     assert ids(IncidentFilter(maintenance=False)) == ["1"]
     assert ids(IncidentFilter()) == ["2", "1"]
     summary = store.list_incidents(IncidentFilter(maintenance=True), limit=10).items[0]
-    assert summary["maintenance"] == MAINTENANCE
+    assert summary["maintenance"] == READ
+    several = {**MAINTENANCE, "nodes": ["worker-1", "worker-2"]}
+    store.save_incidents([incident(3, opened=2, maintenance=several)])
+    third = store.get_incident("i_0000000000000003")
+    assert third is not None
+    assert third["maintenance"] == several
     # The maintenance ended: a re-save writes `until`; the flag stays.
     store.save_incidents([incident(2, opened=1, maintenance={**MAINTENANCE, "until": at(3)})])
     again = store.get_incident("i_0000000000000002")

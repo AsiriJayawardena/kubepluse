@@ -205,13 +205,14 @@ def test_planned_maintenance_is_served_and_filtered(replica: Replica, client: Te
     assert ids(client.get("/api/v1/incidents", params={"maintenance": "true"})) == [6]
     assert ids(client.get("/api/v1/incidents", params={"maintenance": "false"})) == [4, 5, 3, 2, 1]
     assert ids(client.get("/api/v1/incidents", params={"maintenance": "true", "state": "resolved"})) == []
+    served = {**maintenance, "nodes": ["worker-2"]}  # stored without `nodes`: reads as [node]
     items = client.get("/api/v1/incidents").json()["items"]
     assert [(i["during_maintenance"], i["maintenance"]) for i in items if i["id"].endswith("6")] == [
-        (True, maintenance)
+        (True, served)
     ]
     assert all(i["during_maintenance"] is False and i["maintenance"] is None for i in items[1:])
     detail = client.get("/api/v1/incidents/i_0000000000000006").json()
-    assert (detail["during_maintenance"], detail["maintenance"]) == (True, maintenance)
+    assert (detail["during_maintenance"], detail["maintenance"]) == (True, served)
     bad = client.get("/api/v1/incidents", params={"maintenance": "planned"})
     assert bad.status_code == 400
     assert "planned" not in bad.text

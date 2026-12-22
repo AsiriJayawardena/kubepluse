@@ -98,6 +98,15 @@ def _is_target(doc: Any, target: Mapping[str, Any]) -> bool:
     return namespace in (None, "") or namespace == (target.get("namespace") or None)
 
 
+def _identity(doc: Any) -> tuple[Any, Any, Any]:
+    """(kind, metadata.name, metadata.namespace) of a document; `apiVersion` may change in a patch."""
+    if not isinstance(doc, Mapping):
+        return (None, None, None)
+    metadata = doc.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    return (doc.get("kind"), metadata.get("name"), metadata.get("namespace") or None)
+
+
 def find_documents(docs: Sequence[Any], target: Mapping[str, Any]) -> list[Match]:
     """Documents (and items of `kind: List` documents) that declare the patch target."""
     found: list[Match] = []
@@ -538,8 +547,9 @@ def apply_patch(text: str, match: Match, ops: Sequence[Mapping[str, Any]]) -> Ed
     """The file with `ops` (RFC 6902, relative to the matched object) applied to the matched object.
 
     Raises `PatchError` when an operation does not apply to the file's document (a missing path, a
-    failed `test`), and `YamlEditError` when the file does not parse, the patch changes nothing, or
-    no edit parses back to the patched document.
+    failed `test`), and `YamlEditError` when the file does not parse, the patch changes nothing,
+    the patched object's kind, `metadata.name` or `metadata.namespace` differs from the matched
+    object's (an `apiVersion` change is allowed), or no edit parses back to the patched document.
     """
     bom, body, crlf = _normalize(text)
     try:
@@ -553,6 +563,10 @@ def apply_patch(text: str, match: Match, ops: Sequence[Mapping[str, Any]]) -> Ed
     patched = apply(target, ops)  # PatchError: the operation and why
     if json_equal(patched, target):
         raise YamlEditError("the file already has this change")
+    if _identity(patched) != _identity(target):
+        raise YamlEditError(
+            "the patch changes the object's kind, name or namespace; PR mode edits the target object only"
+        )
     full = [
         {**p, "path": format_pointer([*match.prefix, *parse_pointer(str(p["path"]))])}
         for p in primitives(target, ops)

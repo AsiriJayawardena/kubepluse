@@ -6,11 +6,16 @@ import copy
 import json
 from typing import Any
 
+import pytest
+
+from kubepulse.redaction import Redactor
 from kubepulse.remediation.gitops.mapping import locate
-from kubepulse.remediation.gitops.repo import parse_repo
+from kubepulse.remediation.gitops.repo import parse_repo, same_repository
+from kubepulse.remediation.pack import build_pack
 from kubepulse.service.settings import parse_settings
 from kubepulse.snapshot.formats import LAST_APPLIED_ANNOTATION, REDACTED
-from kubepulse.snapshot.reduce import REDUCED_FIELD, reduce_object
+from kubepulse.snapshot.reduce import REDUCED_FIELD, reduce_object, strip_url_credentials
+from kubepulse.snapshot.writer import build_payload
 
 from conftest import snapshot_of
 
@@ -199,3 +204,119 @@ def test_mapping_gives_the_same_location_on_reduced_objects() -> None:
     got = locate(target, snapshot_of([deployment, raw_app]), config, repo).locations
     assert [(loc.method, loc.path) for loc in got] == [("argocd", "apps/shop")]
     assert [(loc.method, loc.path) for loc in expected] == [(loc.method, loc.path) for loc in got]
+
+
+# Review 2026-12-22 M2: user info of any scheme, up to the last `@` (Go's net/url), and scp forms.
+LEAKY_URLS: list[tuple[str, str]] = [
+    (f"https://bot:pa@ss-{CANARY}@github.com/acme/gitops", "https://github.com/acme/gitops"),
+    (f"https://ghp_{CANARY}@github.com/acme/gitops", "https://github.com/acme/gitops"),
+    (f"HTTP://bot:{CANARY}@github.com:8443/acme/gitops", "HTTP://github.com:8443/acme/gitops"),
+    (f"oci://bot:{CANARY}@registry.example.com/charts/shop", "oci://registry.example.com/charts/shop"),
+    (f"ssh://user:{CANARY}@github.com/acme/gitops.git", "ssh://github.com/acme/gitops.git"),
+    (f"ssh://user:{CANARY}@github.com:2222/acme/gitops.git", "ssh://github.com:2222/acme/gitops.git"),
+    (f"git+ssh://u:{CANARY}@github.com/acme/gitops", "git+ssh://github.com/acme/gitops"),
+    (f"https://u:{CANARY}@[2001:db8::1]:8443/acme/gitops", "https://[2001:db8::1]:8443/acme/gitops"),
+    (f"https://u:{CANARY}@github.com?x=1", "https://github.com?x=1"),
+    # A password with an unescaped '/' (no tool can use it; it is still a secret).
+    (f"https://u:pa/ss-{CANARY}@github.com/acme/gitops", "https://github.com/acme/gitops"),
+    # scp-like: a plain user stays, anything else goes.
+    (f"bot:{CANARY}@github.com:acme/gitops.git", "github.com:acme/gitops.git"),
+    (f"a@b:{CANARY}@github.com:acme/gitops.git", "github.com:acme/gitops.git"),
+    (f"user:{CANARY}@github.com/acme/gitops", "github.com/acme/gitops"),
+]
+CLEAN_URLS = [
+    "https://github.com/acme/gitops",
+    "ssh://github.com/acme/gitops.git",
+    "git@github.com:acme/gitops.git",
+    "github.com:acme/gitops.git",
+    "https://github.com/acme/gitops@v1",  # an `@` in the path is not user info
+    "oci://registry.example.com/charts/shop",
+    "",
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), LEAKY_URLS)
+def test_user_info_is_stripped_for_every_scheme_and_scp_form(raw: str, expected: str) -> None:
+    got = strip_url_credentials(raw)
+    assert got == expected
+    assert CANARY not in got
+    assert strip_url_credentials(got) == got
+
+
+@pytest.mark.parametrize("url", CLEAN_URLS)
+def test_urls_without_credentials_are_unchanged(url: str) -> None:
+    assert strip_url_credentials(url) == url
+
+
+def test_ssh_git_user_is_stripped_but_the_repository_still_matches() -> None:
+    repo = parse_repo("github", REPO_URL)
+    for raw in ("ssh://git@github.com/acme/gitops.git", "git@github.com:acme/gitops.git"):
+        assert same_repository(strip_url_credentials(raw), repo)
+    assert strip_url_credentials("ssh://git@github.com/acme/gitops.git") == "ssh://github.com/acme/gitops.git"
+    assert strip_url_credentials(None) is None
+    assert strip_url_credentials(42) == 42
+
+
+def leaky_objects() -> list[dict[str, Any]]:
+    apps = []
+    for i, (raw, _) in enumerate(LEAKY_URLS):
+        app = application(
+            source={"repoURL": raw, "path": "apps/shop"}, sources=[{"repoURL": raw, "path": "b"}]
+        )
+        app["metadata"] = {"name": f"shop-{i}", "namespace": "argocd"}
+        apps.append(app)
+    repos = [
+        {
+            "apiVersion": "source.toolkit.fluxcd.io/v1",
+            "kind": "GitRepository",
+            "metadata": {"name": f"fleet-{i}", "namespace": "flux-system"},
+            "spec": {"url": raw, "ref": {"branch": "main"}},
+        }
+        for i, (raw, _) in enumerate(LEAKY_URLS)
+    ]
+    return apps + repos
+
+
+def test_no_url_credential_reaches_a_reduced_object_a_snapshot_or_a_pack() -> None:
+    objects = leaky_objects()
+    for obj in objects:
+        reduced = reduce_object(obj)
+        assert reduced is not None
+        assert CANARY not in json.dumps(reduced), obj["metadata"]["name"]
+    expected = dict(LEAKY_URLS)
+    for i, (raw, _) in enumerate(LEAKY_URLS):
+        app = reduce_object(objects[i])
+        assert app is not None
+        assert app["spec"]["source"]["repoURL"] == expected[raw]
+        assert app["spec"]["sources"][0]["repoURL"] == expected[raw]
+        flux = reduce_object(objects[len(LEAKY_URLS) + i])
+        assert flux is not None
+        assert flux["spec"]["url"] == expected[raw]
+
+    payload = build_payload(objects)
+    assert CANARY.encode() not in payload.objects_bytes
+
+    snapshot = snapshot_of(objects)
+    for kind, name, namespace, api in (
+        ("Application", "shop-0", "argocd", "argoproj.io/v1alpha1"),
+        ("GitRepository", "fleet-3", "flux-system", "source.toolkit.fluxcd.io/v1"),
+    ):
+        finding = {
+            "id": "f1",
+            "kb_id": "x",
+            "severity": "high",
+            "message": "m",
+            "object": {"apiVersion": api, "kind": kind, "namespace": namespace, "name": name},
+        }
+        pack = build_pack(
+            finding,
+            None,
+            snapshot,
+            grounded=True,
+            max_context_tokens=6000,
+            redactor=Redactor(enabled=False),  # the reduction alone must keep it out
+            prompt_version="remediate-v1",
+        )
+        assert any(item.id == "G1" for item in pack.sent)
+        texts = [item.text for item in pack.sent] + [item.text for item in pack.items]
+        assert all(CANARY not in text for text in texts)

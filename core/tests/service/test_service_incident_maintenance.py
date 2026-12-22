@@ -137,6 +137,7 @@ def test_a_drain_incident_is_tagged_served_and_keeps_its_tag_across_a_leader_cha
         assert stored["during_maintenance"] is True
         assert stored["maintenance"] == {
             "node": "worker-2",
+            "nodes": ["worker-2"],
             "change_id": cordon.id,
             "manager": "kubectl.exe",
             "since": ts(0),
@@ -155,6 +156,7 @@ def test_a_drain_incident_is_tagged_served_and_keeps_its_tag_across_a_leader_cha
             detail = client.get(f"/api/v1/incidents/{opened['id']}").json()
         assert detail["during_maintenance"] is True
         assert detail["maintenance"]["node"] == "worker-2"
+        assert detail["maintenance"]["nodes"] == ["worker-2"]
         (linked_cordon,) = [c for c in detail["changes"] if c["id"] == cordon.id]
         assert linked_cordon["likely_trigger"] is True  # the trigger rules pick it for a Pending pod
     finally:
@@ -211,6 +213,50 @@ def test_a_cordon_made_hours_before_is_read_from_the_nodes_history(tmp_path: Pat
         stored = replica.store.get_incident(opened["id"])
         assert stored is not None
         assert (stored["maintenance"]["change_id"], stored["maintenance"]["since"]) == (cordon.id, ts(-7200))
+    finally:
+        replica.close()
+
+
+def watching_rollout(action: str | None) -> dict[str, Any]:
+    recommendation = (
+        {"rollout_id": "r_000000000001", "ts": ts(0), "action": action, "risk": 0.9} if action else None
+    )
+    return {
+        "id": "r_000000000001",
+        "cr_name": None,
+        "cr_uid": None,
+        "origin": "core",
+        "phase": "Watching",
+        "reason": None,
+        "kind": "manual",
+        "from_version": "1.30",
+        "to_version": "1.31",
+        "started_at": ts(-60),
+        "ended_at": None,
+        "cohorts": {"upgraded": ["cp-1"], "pending": ["worker-1", "worker-2"]},
+        "current_step": None,
+        "action": action,
+        "risk": 0.9 if action else None,
+        "recommendation": recommendation,
+        "hysteresis": None,
+        "status": None,
+    }
+
+
+def test_the_watched_rollouts_pause_lifts_the_cap_through_the_store(tmp_path: Path) -> None:
+    """Review 2026-12-22 m1: the rollout row's latest recommendation reaches the engine; once it is
+    `pause`, the incident on a node of that rollout gets its full severity (the tag stays)."""
+    replica = Replica(tmp_path)
+    try:
+        replica.changes([drain_records(cordon_s=-7200, uncordon_s=10**6)[0]])
+        replica.store.save_rollout(watching_rollout("continue"))
+        drive(replica, outage_cluster(replica), 15, 300)
+        (opened,) = replica.of("incident.opened")
+        assert (opened["during_maintenance"], opened["severity"]) == (True, "medium")
+        replica.store.save_rollout(watching_rollout("pause"))
+        drive(replica, outage_cluster(replica), 315, 345)
+        raised = [u for u in replica.of("incident.updated") if "severity" in u["fields"]]
+        assert [(u["severity"], u["during_maintenance"]) for u in raised] == [("high", True)]
     finally:
         replica.close()
 

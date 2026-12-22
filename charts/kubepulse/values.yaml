@@ -262,6 +262,13 @@ incidents:
   explain: on_demand
   # Resolved incidents are deleted this long after they resolved (the daily retention job).
   retentionDays: 30
+  # Planned maintenance (docs/specs/data-formats.md §9): outside a watched rollout only cordons made
+  # with these human-operated tools (field-manager globs, case-insensitive) lower an incident's
+  # severity; any other manager (autoscalers, Karpenter, draino, kured, ...) gets full severity.
+  maintenance:
+    humanManagers: ["kubectl*", "k9s", "Lens", "OpenLens", "kubernetes-dashboard"]
+    # A cordon older than this is not planned maintenance; the lower severity lifts after it.
+    maxAgeHours: 24
 
 intelligence:
   preChange:

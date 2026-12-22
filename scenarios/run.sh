@@ -187,11 +187,10 @@ write_result() {
   [ -z "$T_IMPACT" ] || t_impact="t_impact=$T_IMPACT"
   [ -z "$FINAL_STATE" ] || final_state="final_state=$FINAL_STATE"
   # Scenario-specific ground truth (for example the incident checks of S14 and S15), when the
-  # scenario wrote one. It is reported next to `pass`, which stays the impact check.
+  # scenario wrote one. It is reported next to `pass`, which stays the impact check. It is merged in
+  # from the file below, not passed as an argument: the runtime scenarios' ground truth can exceed
+  # the Windows command-line limit (32,767 characters; S4 token-fault-2 wrote 38.5 KB, 2026-12-22).
   local ground_truth="ground_truth:=null"
-  if [ -f "$RUN_DIR/ground-truth.json" ] && kp_py "$KP_JSON_PY" check-json "$RUN_DIR/ground-truth.json" 2>/dev/null; then
-    ground_truth="ground_truth:=$(tr -d '\r' <"$RUN_DIR/ground-truth.json")"
-  fi
   json="$(kp_py "$KP_JSON_PY" object --pretty \
     "scenario=$SCENARIO_ID" "slug=$SLUG" "mode=$MODE" "run_id=$RUN_ID" \
     "impact_observed:=$IMPACT_OBSERVED" "impact_expected:=$IMPACT_EXPECTED" "pass:=$pass" \
@@ -200,6 +199,15 @@ write_result() {
     "prechange:=$PRECHANGE" "errors:=[$ERRORS]" "fresh_cluster:=$FRESH" \
     "reportable:=$reportable" "$nr_reason" "$ground_truth" \
     "cluster_kept:=$KEEP" "written_at=$(utc_now)")" || json=""
+  if [ -n "$json" ] && [ -f "$RUN_DIR/ground-truth.json" ] && kp_py "$KP_JSON_PY" check-json "$RUN_DIR/ground-truth.json" 2>/dev/null; then
+    json="$(printf '%s\n' "$json" | kp_py -c '
+import json, sys
+result = json.load(sys.stdin)
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    result["ground_truth"] = json.load(fh)
+sys.stdout.write(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+' "$(kp_native_path "$RUN_DIR/ground-truth.json")")" || json=""
+  fi
   if [ -n "$json" ]; then
     printf '%s\n' "$json" >"$RUN_DIR/result.json"
   else

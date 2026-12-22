@@ -15,8 +15,8 @@ kubepulse-core: default deny of ingress, plus egress limited to what core talks 
   bundled VictoriaMetrics pod on 8428, or the port of collection.prometheusUrl; the LLM provider's
   port (remediation.provider.baseUrl; 443 for a hosted https provider; with remediation.localModel a
   pod-selector rule to the kubepulse-llm pods on 8080 instead, and kubepulse-llm has its own policy in
-  localmodel.yaml); the Git host (443, PR
-  mode); the KB git URL's port; Postgres 5432. NetworkPolicy matches addresses and ports, never
+  localmodel.yaml); the Git host (PR mode: the port of remediation.gitops.repo, 443 for an https URL
+  without one or the short form owner/repo); the KB git URL's port; Postgres 5432. NetworkPolicy matches addresses and ports, never
   host names: egress to a hosted provider or Git host opens that port to every address except the
   link-local ranges (cloud metadata services). Filter by
   host name with an egress proxy or a CNI-specific policy (chart README).
@@ -52,7 +52,17 @@ does not apply either, which is why the chart refuses that with auth mode none.
 {{- if and (not $llm) (or (ne $v.remediation.mode "none") (ne $v.incidents.explain "off")) -}}
 {{- $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.remediation.provider.baseUrl) -}}
 {{- end -}}
-{{- if eq $v.remediation.mode "pull-request" }}{{ $anyPorts = append $anyPorts "443" }}{{ end -}}
+{{- /* The Git host's API is on the repository URL's host and port (GitHub Enterprise Server
+/api/v3, GitLab /api/v4; api.github.com is 443); the short form owner/repo means github.com or
+gitlab.com over https. */ -}}
+{{- if eq $v.remediation.mode "pull-request" -}}
+{{- $repo := $v.remediation.gitops.repo | default "" | toString -}}
+{{- if contains "://" $repo -}}
+{{- $anyPorts = append $anyPorts (include "kubepulse.urlPort" $repo) -}}
+{{- else -}}
+{{- $anyPorts = append $anyPorts "443" -}}
+{{- end -}}
+{{- end -}}
 {{- if and (eq $v.intelligence.preChange.kb.source "git") $v.intelligence.preChange.kb.git.url -}}
 {{- $anyPorts = append $anyPorts (include "kubepulse.urlPort" $v.intelligence.preChange.kb.git.url) -}}
 {{- end -}}

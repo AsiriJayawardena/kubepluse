@@ -24,7 +24,7 @@ from typing import Final
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import KBError, load_kb
-from kubepulse.remediation.gitops.repo import GitopsConfigError, parse_repo
+from kubepulse.remediation.gitops.repo import GitopsConfigError, check_branch, parse_repo
 from kubepulse.runtime.registry import DetectorConfigError
 from kubepulse.service import logs
 from kubepulse.service.core import CoreService, RuntimeOptions, default_identity
@@ -119,6 +119,7 @@ def check_gitops(settings: Settings, token_file: Path) -> None:
         return
     try:
         parse_repo(remediation.gitops.provider, remediation.gitops.repo)
+        check_branch(remediation.gitops.base_branch)
     except GitopsConfigError as exc:
         raise ServeError(f"remediation.mode is pull-request but {exc}") from None
     if not remediation.gitops.token_secret:

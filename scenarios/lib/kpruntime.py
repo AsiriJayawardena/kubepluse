@@ -1171,6 +1171,31 @@ def cmd_rollout(a: argparse.Namespace) -> int:
     return 0 if res["found"] else 1
 
 
+def cmd_history(a: argparse.Namespace) -> int:
+    """Per-node point counts of a series-catalogue feature over the last `windows` windows (GET
+    /api/v1/series, with the token): {"min", "nodes": {node: count}}; min is null without data."""
+    tools = K.Tools(a.context)
+    core = K.Core(tools, a.namespace_kp, a.svc, None)
+    res: Dict[str, Any] = {"feature": a.feature, "windows": a.windows, "min": None, "nodes": {}, "status": None}
+    if not core.tok or not core.start():
+        res["status"] = "no token" if not core.tok else "port-forward failed"
+        K.out(res)
+        return 1
+    try:
+        to = K.now_dt()
+        frm = to - datetime.timedelta(seconds=a.windows * a.window_s)
+        st, doc = core.api("GET", "/api/v1/series?" + K.q({"feature": a.feature, "from": K.iso(frm), "to": K.iso(to), "step": a.window_s}))
+        res["status"] = st
+        for s in (doc or {}).get("series") or [] if isinstance(doc, dict) else []:
+            res["nodes"][str(s.get("node"))] = len(s.get("points") or [])
+        if res["nodes"]:
+            res["min"] = min(res["nodes"].values())
+    finally:
+        core.close()
+    K.out(res)
+    return 0 if res["min"] is not None else 1
+
+
 def cmd_open_incidents(a: argparse.Namespace) -> int:
     """Open incidents on one entity (API, with the token), else core's open count of the type
     (metrics: the type only, any entity)."""
@@ -1332,6 +1357,12 @@ def main(argv: List[str]) -> int:
     rc = sub.add_parser("runtime-config")
     common(rc, run_dir=False)
 
+    hi = sub.add_parser("history")
+    common(hi, run_dir=False)
+    hi.add_argument("--feature", required=True, help="a series-catalogue feature, for example probe_success:large_payload")
+    hi.add_argument("--windows", type=int, required=True)
+    hi.add_argument("--window-s", type=int, default=60)
+
     oi = sub.add_parser("open-incidents")
     common(oi, run_dir=False)
     oi.add_argument("--entity", default="")
@@ -1354,6 +1385,8 @@ def main(argv: List[str]) -> int:
         return cmd_runtime_config(a)
     if a.cmd == "open-incidents":
         return cmd_open_incidents(a)
+    if a.cmd == "history":
+        return cmd_history(a)
     return cmd_selftest(a)
 
 

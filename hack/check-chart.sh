@@ -209,6 +209,10 @@ render_and_validate "pull-request mode with a GitLab repository URL" "$TMP/pr-gi
   --set remediation.mode=pull-request --set remediation.gitops.provider=gitlab \
   --set remediation.gitops.repo=https://gitlab.example.com/platform/clusters/gitops \
   --set remediation.gitops.tokenSecret=kubepulse-gitlab
+render_and_validate "pull-request mode with a Git host on port 8443" "$TMP/pr-port.yaml" \
+  --set remediation.mode=pull-request --set remediation.gitops.provider=gitlab \
+  --set remediation.gitops.repo=https://git.example.com:8443/platform/gitops \
+  --set remediation.gitops.tokenSecret=kubepulse-gitlab
 render_and_validate "canary.peersTokenSecret (token for PUT /peers in agent and canary)" "$TMP/peers-token.yaml" \
   --set canary.peersTokenSecret=kubepulse-peers
 render_and_validate "existing-prometheus without remoteWriteUrl (otelcol scrape fallback)" "$TMP/scrape-fallback.yaml" \
@@ -321,6 +325,26 @@ if agent_role_reads_pods "$TMP/defaults.yaml"; then
 else
   fail "agent with canary reads pods in its namespace"
 fi
+core_egress_port() { # rendered-file port: exit 0 when a kubepulse-core egress rule with a `to` opens the port
+  "${PY[@]}" -c 'import sys, yaml
+for d in yaml.safe_load_all(open(sys.argv[1], encoding="utf-8")):
+    if d and d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == "kubepulse-core":
+        for rule in d["spec"].get("egress") or []:
+            if rule.get("to") and any(p.get("port") == int(sys.argv[2]) for p in rule.get("ports") or []):
+                sys.exit(0)
+sys.exit(1)' "$(native "$1")" "$2"
+}
+if core_egress_port "$TMP/pr-port.yaml" 8443; then
+  pass "pull-request mode: core egress opens the Git host URL's port (8443)"
+else
+  fail "pull-request mode: core egress opens the Git host URL's port (8443)"
+fi
+if core_egress_port "$TMP/pr-gitlab.yaml" 8443; then
+  fail "pull-request mode with an https URL without a port opens no extra port"
+else
+  pass "pull-request mode with an https URL without a port opens no extra port"
+fi
+py_check "NetworkPolicies (pull-request mode, Git host on 8443)" hack/chart_checks.py netpols "$(native "$TMP/pr-port.yaml")"
 expect_present "core.hostNetwork=true sets kubepulse-system enforce to privileged" "$TMP/core-hostnet.yaml" \
   'pod-security.kubernetes.io/enforce: privileged'
 expect_present "defaults: kubepulse-system enforces restricted" "$TMP/defaults.yaml" \
@@ -489,6 +513,12 @@ expect_render_failure "remediation.gitops.repo over http" "$SCHEMA_MSG" \
   --set remediation.gitops.repo=http://github.com/acme/gitops
 expect_render_failure "remediation.gitops.repo with credentials in the URL" "$SCHEMA_MSG" \
   --set remediation.gitops.repo=https://user:pass@github.com/acme/gitops
+expect_render_failure "remediation.gitops.baseBranch with '..'" "$SCHEMA_MSG" \
+  --set remediation.gitops.baseBranch=release/../main
+expect_render_failure "remediation.gitops.baseBranch '..' alone" "$SCHEMA_MSG" \
+  --set remediation.gitops.baseBranch=..
+expect_render_failure "incidents.maintenance.maxAgeHours 0" "$SCHEMA_MSG" \
+  --set incidents.maintenance.maxAgeHours=0
 expect_render_failure "remediation.gitops.repo as an ssh remote" "$SCHEMA_MSG" \
   --set remediation.gitops.repo=git@github.com:acme/gitops.git
 expect_render_failure "remediation.provider.seed that is not an integer" "$SCHEMA_MSG" --set-string remediation.provider.seed=abc

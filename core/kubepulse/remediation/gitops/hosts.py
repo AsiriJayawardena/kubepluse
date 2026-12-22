@@ -8,9 +8,15 @@ branch: the orchestrator only ever commits to its own `kubepulse/` branch.
   `follow_redirects=False` and `trust_env=False` (no environment proxy, `.netrc` or
   `SSL_CERT_FILE`), so the token can reach no other host. TLS uses certifi's bundle, loaded off the
   event loop. Each request is bounded by its own timeout; bodies over 8 MiB are refused.
-- **Token:** read from the mounted file for every request (rotation), sent in a header only
+- **Token:** read from the mounted file once per host context (one pull request or one state check;
+  rotation applies from the next), on a worker thread, and sent in a header only
   (`Authorization: Bearer` for GitHub, `PRIVATE-TOKEN` for GitLab), never in a URL, a log, an error
   or the audit.
+- **Listing:** GitHub lists a directory through its own tree (its tree sha from the contents
+  listing of its parent, then that tree recursively), never the whole repository; GitLab lists the
+  path recursively, 100 entries a page.
+- **Files:** GitHub's contents API follows a symbolic link to a file and answers with the target's
+  path; such an answer is refused (`FileProblem`), so core never edits a file it did not map.
 - **Audit:** every request becomes a `HostCall` handed to `on_call` as soon as it finishes, and
   awaited before anything else is sent; a request cancelled in flight is recorded as `cancelled`.
   A sink that raises stops the host: no unaudited request follows.
@@ -145,9 +151,22 @@ class _Answer:
     headers: httpx.Headers
 
 
+MAX_RETRY_AFTER_SECONDS: Final = 3600
+
+
 def _retry_after(headers: httpx.Headers) -> int | None:
     value = headers.get("retry-after", "").strip()
-    return int(value) if value.isdigit() else None
+    return min(int(value), MAX_RETRY_AFTER_SECONDS) if value.isdigit() else None
+
+
+def _reset_after(headers: httpx.Headers) -> int | None:
+    """Seconds until a primary rate limit resets: GitHub's `x-ratelimit-reset` or GitLab's
+    `ratelimit-reset` (epoch seconds), at most an hour; None without one."""
+    for name in ("x-ratelimit-reset", "ratelimit-reset"):
+        value = headers.get(name, "").strip()
+        if value.isdigit():
+            return min(max(0, int(value) - int(time.time())), MAX_RETRY_AFTER_SECONDS)
+    return None
 
 
 def _decode(content: Any, path: str) -> str:
@@ -194,6 +213,7 @@ class _HttpHost:
     ) -> None:
         self.repo = repo
         self._token = token
+        self._token_value: str | None = None
         self._on_call = on_call
         self._transport = transport
         self.timeout_seconds = timeout_seconds
@@ -204,6 +224,10 @@ class _HttpHost:
 
     async def __aenter__(self) -> Self:
         verify: Any = True if self._transport is not None else await asyncio.to_thread(_tls_context)
+        # The mounted file is read once per context (one pull request, or one state check), on a
+        # worker thread: a stat and a read must not block the event loop. Rotation applies from the
+        # next context.
+        self._token_value = await asyncio.to_thread(self._token)
         self._client = httpx.AsyncClient(
             base_url=self.repo.api_base,
             follow_redirects=False,
@@ -217,6 +241,7 @@ class _HttpHost:
     async def __aexit__(
         self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
+        self._token_value = None
         if self._client is not None:
             await self._client.aclose()
             self._client = None
@@ -243,7 +268,7 @@ class _HttpHost:
         client = self._client
         if client is None:
             raise RuntimeError("use the host as an async context manager")
-        token = self._token()
+        token = self._token_value
         if not token:
             raise GitHostError("no_token", "no Git token is mounted (see --gitops-token-file)")
         headers = {"User-Agent": f"kubepulse-core/{__version__}", **self._auth(token)}
@@ -315,7 +340,7 @@ class _HttpHost:
                 "rate_limited",
                 f"{call}: the Git host is rate limiting (HTTP {status})",
                 status=status,
-                retry_after=retry,
+                retry_after=retry if retry is not None else _reset_after(headers),
             )
         if status in (401, 403):
             return GitHostError(
@@ -391,11 +416,43 @@ class GitHubHost(_HttpHost):
         except ValueError as exc:
             raise self._malformed("get_branch", exc) from None
 
+    async def _tree_sha(self, ref: str, folder: str) -> str | None:
+        """The tree sha of `folder` at `ref`, from the contents listing of its parent; None when the
+        folder does not exist there (or is not a directory)."""
+        parent, _, name = folder.rpartition("/")
+        url = f"{self._prefix}/contents/{quote(parent, safe='/')}" if parent else f"{self._prefix}/contents"
+        answer = await self._request(
+            "list_tree", "GET", url, params={"ref": ref}, quiet=(404,), path=parent or None
+        )
+        if answer.data is None:
+            return None
+        if not isinstance(answer.data, list):  # the parent is a file
+            return None
+        for entry in answer.data:
+            if (
+                isinstance(entry, Mapping)
+                and entry.get("name") == name
+                and entry.get("type") == "dir"
+                and isinstance(entry.get("sha"), str)
+                and entry["sha"]
+            ):
+                return str(entry["sha"])
+        return None
+
     async def list_files(self, ref: str, under: str) -> FileList:
+        """The files under `under` at `ref`: that directory's own tree, recursively (the whole
+        repository only for the root)."""
+        folder = under.strip("/")
+        tree_ref = ref
+        if folder:
+            sha = await self._tree_sha(ref, folder)
+            if sha is None:
+                return FileList(())
+            tree_ref = sha
         answer = await self._request(
             "list_tree",
             "GET",
-            f"{self._prefix}/git/trees/{quote(ref, safe='')}",
+            f"{self._prefix}/git/trees/{quote(tree_ref, safe='')}",
             params={"recursive": "1"},
             path=under or None,
         )
@@ -403,7 +460,7 @@ class GitHubHost(_HttpHost):
         tree = data.get("tree")
         if not isinstance(tree, list):
             raise self._malformed("list_tree", ValueError("tree is missing"))
-        prefix = under.strip("/") + "/" if under.strip("/") else ""
+        prefix = folder + "/" if folder else ""
         paths: list[str] = []
         sizes: dict[str, int] = {}
         for entry in tree:
@@ -412,11 +469,10 @@ class GitHubHost(_HttpHost):
                 and entry.get("type") == "blob"
                 and isinstance(entry.get("path"), str)
             ):
-                item = str(entry["path"])
-                if item.startswith(prefix):
-                    paths.append(item)
-                    if isinstance(entry.get("size"), int):
-                        sizes[item] = int(entry["size"])
+                item = prefix + str(entry["path"])
+                paths.append(item)
+                if isinstance(entry.get("size"), int):
+                    sizes[item] = int(entry["size"])
         return FileList(tuple(paths), sizes, bool(data.get("truncated")))
 
     async def get_file(self, ref: str, path: str) -> RepoFile | None:
@@ -433,6 +489,9 @@ class GitHubHost(_HttpHost):
         data = answer.data
         if not isinstance(data, Mapping) or data.get("type") != "file":
             raise FileProblem(f"{path} is not a file")
+        if data.get("path") != path:
+            # The contents API follows a symbolic link to a file and answers with the target.
+            raise FileProblem(f"{path} is a symbolic link; map its target instead")
         if data.get("encoding") not in ("base64", None):
             raise FileProblem(f"{path} is too large for the contents API")
         try:

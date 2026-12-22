@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -240,10 +242,11 @@ def test_s1_opens_a_pull_request_with_the_file_edited_in_place(tmp_path: Path) -
     body = pull["body"]
     assert body.rstrip().endswith(FOOTER)
     assert VALID_SENTENCE in body
-    assert "| kubeconform | skipped |" in body
-    assert "| sandbox | skipped |" in body
-    assert f"- `F1` (finding): finding {S1_FINDING_ID}" in body
-    assert "- `G1` (yaml): crd.projectcalico.org/BGPPeer//peer-with-route-reflectors" in body
+    assert "| `kubeconform` | `skipped` |" in body
+    assert "| `sandbox` | `skipped` |" in body
+    assert f"- `F1` (`finding`): `finding {S1_FINDING_ID}`" in body
+    assert "- `G1` (`yaml`): `crd.projectcalico.org/BGPPeer//peer-with-route-reflectors`" in body
+    assert "mapped by `pathMapping[0]`" in body
     assert "Unsafe flags (ADR-0005): none." in body
     assert "Reverting this pull request undoes the change in Git" in body
     assert "cp-1" not in body
@@ -567,6 +570,77 @@ def test_status_refreshes_an_open_pull_request_at_most_once_a_minute(tmp_path: P
     assert len(env.fake.calls) == final  # merged is final
 
 
+def stale_open(env: Env, record: Mapping[str, Any]) -> None:
+    env.store.set_pull_request(RID, {**record, "checked_at": "2000-01-01T00:00:00Z"})
+
+
+def status_now(env: Env) -> dict[str, Any]:
+    return asyncio.run(env.prs.status(RID, actor="anonymous", request_id=None))
+
+
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [
+        (429, {"Retry-After": "120"}),
+        (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "{reset}"}),
+        (429, {}),
+    ],
+    ids=["retry-after", "github-reset", "no-hint"],
+)
+def test_a_rate_limited_state_check_holds_the_next_ones(
+    tmp_path: Path, status: int, headers: dict[str, str]
+) -> None:
+    """Review 2026-12-22 nit 5: the host's Retry-After (or rate-limit reset) holds every later check
+    on this replica; the stored record is answered without a host call."""
+    env = Env(tmp_path)
+    env.add_job()
+    record, _ = env.create()
+    reset = str(int(time.time()) + 600)
+    env.fake.fail["get_pull_request"] = status
+    env.fake.fail_headers["get_pull_request"] = {k: v.replace("{reset}", reset) for k, v in headers.items()}
+    stale_open(env, record)
+    checked = status_now(env)
+    assert "rate limiting" in checked["check_error"]
+    calls = len(env.fake.calls)
+    del env.fake.fail["get_pull_request"]
+    stale_open(env, record)
+    assert status_now(env)["state"] == "open"
+    assert len(env.fake.calls) == calls  # held: no request
+    env.prs._hold_until = 0.0  # the hold has run out
+    status_now(env)
+    assert env.fake.calls[-1] == "get_pull_request"
+
+
+def test_state_checks_have_a_replica_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kubepulse.remediation import pullrequests
+
+    monkeypatch.setattr(pullrequests, "CHECK_BUDGET", 2)
+    env = Env(tmp_path)
+    env.add_job()
+    record, _ = env.create()
+    calls = len(env.fake.calls)
+    for _ in range(4):
+        stale_open(env, record)
+        status_now(env)
+    assert env.fake.calls[calls:] == ["get_pull_request", "get_pull_request"]
+
+
+def test_the_check_lock_is_dropped_when_a_check_fails(tmp_path: Path) -> None:
+    """Review 2026-12-22 nit 4: the per-remediation lock entry goes in `finally`."""
+    env = Env(tmp_path)
+    env.add_job()
+    record, _ = env.create()
+    stale_open(env, record)
+
+    async def broken(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("store down")
+
+    env.prs._check = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        status_now(env)
+    assert env.prs._checks == {}
+
+
 def test_a_failed_state_check_keeps_the_record(tmp_path: Path) -> None:
     env = Env(tmp_path)
     env.add_job()
@@ -579,3 +653,234 @@ def test_a_failed_state_check_keeps_the_record(tmp_path: Path) -> None:
     with pytest.raises(JobRefused) as info:
         asyncio.run(env.prs.status("s_00000000000000ff", actor="anonymous", request_id=None))
     assert info.value.status == 404
+
+
+# ---------------------------------------------------------------- review: mapping and listing
+
+
+def argocd_objects(path: str) -> list[dict[str, Any]]:
+    """S1 with the BGPPeer tracked by the Argo CD Application `network` (source path `path`)."""
+    objects = s1_objects()
+    for obj in objects:
+        if obj["kind"] == "BGPPeer" and obj["apiVersion"].startswith("crd."):
+            tracking = "network:crd.projectcalico.org/BGPPeer:/peer-with-route-reflectors"
+            obj["metadata"]["annotations"] = {"argocd.argoproj.io/tracking-id": tracking}
+    objects.append(
+        {
+            "apiVersion": "argoproj.io/v1alpha1",
+            "kind": "Application",
+            "metadata": {"name": "network", "namespace": "argocd"},
+            "spec": {"source": {"repoURL": GITHUB_REPO, "path": path}},
+        }
+    )
+    return objects
+
+
+def test_github_lists_the_mapped_directorys_own_tree(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add_job()
+    env.create()
+    head = env.fake.branches["main"]
+    trees = [r.url.path for r in env.fake.requests if "/git/trees/" in r.url.path]
+    assert trees == [f"/repos/acme/gitops/git/trees/{env.fake.tree_sha(head, 'network/calico')}"]
+    assert f"/repos/acme/gitops/git/trees/{head}" not in trees  # never the whole repository
+    listing = [r for r in env.fake.requests if r.url.path == "/repos/acme/gitops/contents/network"]
+    assert len(listing) == 1
+    assert listing[0].url.params["ref"] == head
+
+
+@pytest.mark.parametrize("failure", [404, 422])
+def test_a_location_the_host_refuses_is_skipped_for_the_next_one(tmp_path: Path, failure: int) -> None:
+    """Review 2026-12-22 m2: the Argo CD location's tree answers 404 (or 422); the pathMapping rule
+    after it is still tried, and the request opens."""
+    files = {**REPO_FILES, "apps/other.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n"}
+    env = Env(tmp_path, files=files, objects=argocd_objects("apps"))
+    head = env.fake.branches["main"]
+    env.fake.fail_paths[f"/repos/acme/gitops/git/trees/{env.fake.tree_sha(head, 'apps')}"] = failure
+    env.add_job()
+    record, status = env.create()
+    assert status == 201
+    assert record["mapping"]["method"] == "pathMapping"
+    failed = [
+        a for a in env.actions() if a["action"] == "gitops.list_tree" and a["detail"]["status"] == failure
+    ]
+    assert len(failed) == 1
+
+
+@pytest.mark.parametrize(("failure", "status"), [(500, 502), (401, 502), (429, 503)])
+def test_a_host_failure_while_mapping_still_ends_the_attempt(
+    tmp_path: Path, failure: int, status: int
+) -> None:
+    files = {**REPO_FILES, "apps/other.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n"}
+    env = Env(tmp_path, files=files, objects=argocd_objects("apps"))
+    head = env.fake.branches["main"]
+    env.fake.fail_paths[f"/repos/acme/gitops/git/trees/{env.fake.tree_sha(head, 'apps')}"] = failure
+    env.add_job()
+    refusal = env.refused()
+    assert refusal.status == status
+    assert "create_branch" not in env.fake.calls
+
+
+def test_a_symbolic_link_is_not_followed_to_another_file(tmp_path: Path) -> None:
+    """Review 2026-12-22 nit 2: GitHub's contents API answers a link with its target's file."""
+    env = Env(
+        tmp_path, gitops={"pathMapping": [{"match": {"kind": "BGPPeer"}, "path": "network/peer-link.yaml"}]}
+    )
+    env.fake.symlinks["network/peer-link.yaml"] = "network/calico/bgppeers.yaml"
+    env.add_job()
+    refusal = env.refused()
+    assert refusal.problem_type == "no-file-mapping"
+    assert any("symbolic link" in note for note in refusal.extra["notes"])
+    assert "commit_file" not in env.fake.calls
+
+
+# ---------------------------------------------------------------- review m4: the target stays the target
+
+TARGET = dict(s1_answer()["patch"]["target"])
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"format": "json-patch", "body": [{"op": "replace", "path": "/metadata/name", "value": "other"}]},
+        {
+            "format": "json-patch",
+            "body": [{"op": "add", "path": "/metadata/namespace", "value": "kube-system"}],
+        },
+        {"format": "json-patch", "body": [{"op": "remove", "path": "/kind"}]},
+        {"format": "json-patch", "body": [{"op": "replace", "path": "/kind", "value": "IPPool"}]},
+        {"format": "json-patch", "body": [{"op": "move", "from": "/metadata/name", "path": "/spec/x"}]},
+        {"format": "json-patch", "body": [{"op": "copy", "from": "/spec/x", "path": "/metadata/name"}]},
+        {
+            "format": "json-patch",
+            "body": [{"op": "replace", "path": "/metadata", "value": {"name": "other"}}],
+        },
+        {"format": "json-patch", "body": [{"op": "replace", "path": "", "value": {"kind": "IPPool"}}]},
+        {"format": "strategic-merge", "body": {"metadata": {"name": "other"}}},
+        {"format": "strategic-merge", "body": {"kind": "IPPool"}},
+        {"format": "strategic-merge", "body": {"metadata": {"namespace": "kube-system"}}},
+        {"format": "strategic-merge", "body": {"metadata": None}},
+    ],
+)
+def test_a_patch_that_renames_or_moves_the_object_is_not_eligible(patch: dict[str, Any]) -> None:
+    from kubepulse.remediation.pullrequests import identity_problem
+
+    assert identity_problem({**patch, "target": TARGET}) is not None
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {
+            "format": "json-patch",
+            "body": [{"op": "replace", "path": "/apiVersion", "value": "projectcalico.org/v3"}],
+        },
+        {"format": "json-patch", "body": [{"op": "test", "path": "/metadata/name", "value": "x"}]},
+        {
+            "format": "json-patch",
+            "body": [{"op": "replace", "path": "/metadata/name", "value": TARGET["name"]}],
+        },
+        {"format": "json-patch", "body": [{"op": "add", "path": "/metadata/labels", "value": {"a": "b"}}]},
+        {"format": "strategic-merge", "body": {"metadata": {"name": TARGET["name"], "labels": {"a": "b"}}}},
+        {"format": "strategic-merge", "body": {"spec": {"peerSelector": "all()"}}},
+    ],
+)
+def test_a_patch_that_keeps_the_identity_is_eligible(patch: dict[str, Any]) -> None:
+    from kubepulse.remediation.pullrequests import identity_problem
+
+    assert identity_problem({**patch, "target": TARGET}) is None
+
+
+def test_a_rename_is_refused_before_anything_is_sent(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    rename = {**s1_answer()["patch"], "body": [{"op": "replace", "path": "/metadata/name", "value": "evil"}]}
+    env.add_job(answer=hydrated_answer(patch=rename))
+    refusal = env.refused()
+    assert (refusal.status, refusal.problem_type) == (422, "suggestion-not-eligible")
+    assert "kind, name or namespace" in refusal.detail
+    assert env.fake.requests == []
+
+
+def test_apply_patch_refuses_a_patched_document_with_another_identity() -> None:
+    from kubepulse.remediation.gitops.yamledit import (
+        YamlEditError,
+        apply_patch,
+        find_documents,
+        load_documents,
+    )
+
+    (match,) = find_documents(load_documents(S1_FILE), TARGET)
+    with pytest.raises(YamlEditError, match="kind, name or namespace"):
+        apply_patch(S1_FILE, match, [{"op": "replace", "path": "/metadata/name", "value": "other"}])
+    with pytest.raises(YamlEditError, match="kind, name or namespace"):
+        apply_patch(S1_FILE, match, [{"op": "add", "path": "/metadata/namespace", "value": "x"}])
+    kept = apply_patch(
+        S1_FILE, match, [{"op": "replace", "path": "/apiVersion", "value": "crd.projectcalico.org/v2"}]
+    )
+    assert "crd.projectcalico.org/v2" in kept.text
+
+
+# ---------------------------------------------------------------- review m3: no markup from the cluster
+
+INJECTIONS = (
+    "```\n</details>",
+    "@platform-team",
+    "<img src=x onerror=alert(1)>",
+    "[click](https://evil.example)",
+    "<b>raw</b>",
+)
+
+
+def outside_code(markdown: str) -> str:
+    """The body with fenced blocks and inline code spans removed: what the host would render."""
+    out: list[str] = []
+    fence: str | None = None
+    for line in markdown.split("\n"):
+        stripped = line.strip()
+        if fence is None and re.match(r"^`{3,}", stripped):
+            fence = re.match(r"^`+", stripped).group(0)  # type: ignore[union-attr]
+            continue
+        if fence is not None:
+            if stripped == fence:
+                fence = None
+            continue
+        out.append(re.sub(r"`[^`\n]*`", "", line))
+    return "\n".join(out)
+
+
+def test_cluster_controlled_text_cannot_add_markup_to_the_pr_body() -> None:
+    from kubepulse.remediation.gitops.text import pr_redactor, render
+
+    evil = " ".join(INJECTIONS)
+    job = {
+        "id": RID,
+        "finding_id": f"f_{evil}",
+        "model": f"m {evil}",
+        "prompt_version": evil,
+        "grounded": True,
+        "suggestion": {
+            "summary": evil,
+            "probable_cause": evil,
+            "risk_of_applying": evil,
+            "rollback": evil,
+            "assumptions": [evil],
+            "citations": ["G1", evil],
+            "patch": {"format": "json-patch", "target": TARGET, "body": []},
+        },
+        "validation": {"steps": [{"name": evil, "status": evil, "detail": f"note: {evil}"}], "unsafe": []},
+        "pack": {"items": [{"id": "G1", "kind": evil, "source": f"crd/BGPPeer//{evil}"}]},
+    }
+    texts = render(
+        remediation=job,
+        finding={"kb_id": evil, "severity": evil},
+        target={**TARGET, "name": f"peer {evil}"},
+        path=f"network/{evil}.yaml",
+        mapping_detail=f"Argo CD Application argocd/network, path {evil}",
+        formatting_kept=True,
+        redactor=pr_redactor([], []),
+    )
+    rendered = outside_code(texts.body)
+    for marker in ("@platform-team", "<img", "](https://", "<b>", "</details>"):
+        assert marker not in rendered, marker
+    assert "mapped by `Argo CD Application argocd/network, path" in texts.body
+    assert "network/" in texts.body

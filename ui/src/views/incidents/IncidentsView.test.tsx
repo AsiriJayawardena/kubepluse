@@ -225,7 +225,8 @@ describe('IncidentsView: planned maintenance', () => {
     await waitFor(() => expect(incidentLinks(open)).not.toContain(MAINT_LINK));
 
     await user.selectOptions(screen.getByLabelText('Maintenance'), 'all');
-    await waitFor(() => expect(last().has('maintenance')).toBe(false));
+    // The unfiltered list is cached, so it may not be fetched again: the URL and the rows show it.
+    await waitFor(() => expect(incidentLinks(open)).toContain(MAINT_LINK));
     expect(router.state.location.search).not.toContain('maintenance');
   });
 

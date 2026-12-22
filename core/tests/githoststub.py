@@ -42,6 +42,10 @@ class FakeGitHost:
         self.requests: list[httpx.Request] = []
         self.calls: list[str] = []
         self.fail: dict[str, Any] = {}  # call -> HTTP status, "timeout" or "transport"
+        self.fail_headers: dict[str, dict[str, str]] = {}  # call -> headers of its injected failure
+        self.fail_paths: dict[str, int] = {}  # a requested path (no query) -> HTTP status
+        # GitHub: a symbolic link -> its target; the contents API follows it to the target file.
+        self.symlinks: dict[str, str] = {}
         self.transport = httpx.MockTransport(self.handle)
 
     # ------------------------------------------------------------ state helpers
@@ -84,7 +88,13 @@ class FakeGitHost:
             raise httpx.ConnectError("refused", request=request)
         if isinstance(failure, int):
             # The body echoes the token, as a careless proxy might: it must never reach an error.
-            return httpx.Response(failure, json={"message": f"injected failure; token was {self.token}"})
+            return httpx.Response(
+                failure,
+                json={"message": f"injected failure; token was {self.token}"},
+                headers=self.fail_headers.get(call, {}),
+            )
+        if path_part in self.fail_paths:
+            return httpx.Response(self.fail_paths[path_part], json={"message": "injected failure"})
         if not self._authorised(request):
             return httpx.Response(401, json={"message": "Bad credentials"})
         body = json.loads(request.content) if request.content else {}
@@ -110,7 +120,10 @@ class FakeGitHost:
         if method == "GET" and rest[:2] == ["git", "trees"]:
             return "list_tree", lambda p, b: self._gh_tree(rest[2])
         if method == "GET" and rest[:1] == ["contents"]:
-            return "get_file", lambda p, b: self._gh_contents("/".join(rest[1:]), p.get("ref", self.base))
+            path = "/".join(rest[1:])
+            if self._is_dir(path):  # a directory listing: part of listing a tree
+                return "list_tree", lambda p, b: self._gh_listing(path, p.get("ref", self.base))
+            return "get_file", lambda p, b: self._gh_contents(path, p.get("ref", self.base))
         if method == "POST" and rest == ["git", "refs"]:
             return "create_branch", lambda p, b: self._gh_create_ref(b)
         if method == "PUT" and rest[:1] == ["contents"]:
@@ -160,8 +173,61 @@ class FakeGitHost:
             },
         )
 
+    def _files_at(self, ref: str) -> tuple[str, dict[str, str]] | None:
+        sha = ref if ref in self.commits else self.branches.get(ref, "")
+        files = self.commits.get(sha)
+        return (sha, files) if files is not None else None
+
+    def _is_dir(self, path: str) -> bool:
+        return path == "" or any(p.startswith(path + "/") for files in self.commits.values() for p in files)
+
+    @staticmethod
+    def tree_sha(commit: str, folder: str) -> str:
+        return _sha("tree", commit, folder)
+
+    def _gh_listing(self, path: str, ref: str) -> httpx.Response:
+        """GET /contents/{dir}: the directory's entries (files and directories, not recursive)."""
+        found = self._files_at(ref)
+        if found is None:
+            return self._json(404, {"message": "Not Found"})
+        commit, files = found
+        prefix = path + "/" if path else ""
+        children: dict[str, dict[str, Any]] = {}
+        for p, text in files.items():
+            if not p.startswith(prefix):
+                continue
+            name, _, below = p[len(prefix) :].partition("/")
+            full = prefix + name
+            if below:
+                children[name] = {
+                    "type": "dir",
+                    "name": name,
+                    "path": full,
+                    "sha": self.tree_sha(commit, full),
+                }
+            else:
+                children[name] = {
+                    "type": "file",
+                    "name": name,
+                    "path": full,
+                    "sha": self.blob_sha(text),
+                    "size": len(text.encode()),
+                }
+        if not children:
+            return self._json(404, {"message": "Not Found"})
+        return self._json(200, [children[n] for n in sorted(children)])
+
     def _gh_tree(self, sha: str) -> httpx.Response:
         files = self.commits.get(sha)
+        if files is None:  # a directory's own tree: its entries relative to it
+            for commit, all_files in self.commits.items():
+                folders = {"/".join(p.split("/")[:i]) for p in all_files for i in range(1, p.count("/") + 1)}
+                folder = next((f for f in folders if self.tree_sha(commit, f) == sha), None)
+                if folder is not None:
+                    files = {
+                        p[len(folder) + 1 :]: t for p, t in all_files.items() if p.startswith(folder + "/")
+                    }
+                    break
         if files is None:
             return self._json(404, {"message": "Not Found"})
         tree: list[dict[str, Any]] = []
@@ -177,6 +243,7 @@ class FakeGitHost:
 
     def _gh_contents(self, path: str, ref: str) -> httpx.Response:
         files = self.commits.get(ref) or self.commits.get(self.branches.get(ref, ""), None)
+        path = self.symlinks.get(path, path)  # followed to a file: the answer names the target
         if files is None or path not in files:
             return self._json(404, {"message": "Not Found"})
         text = files[path]

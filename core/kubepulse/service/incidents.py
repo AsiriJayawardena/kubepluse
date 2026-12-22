@@ -887,7 +887,12 @@ class IncidentController:
             return None
         row = max(watching, key=lambda r: (str(r.get("started_at") or ""), str(r.get("id") or "")))
         return ActiveRollout.from_context(
-            {"rollout_id": row["id"], "cohorts": row.get("cohorts") or {}, "ended_at": None}
+            {
+                "rollout_id": row["id"],
+                "cohorts": row.get("cohorts") or {},
+                "ended_at": None,
+                "recommendation": row.get("recommendation") or row.get("action"),
+            }
         )
 
     def _inputs(self, term: _Term, now: datetime, errors: dict[str, str], *, agents_known: bool) -> Inputs:

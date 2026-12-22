@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -262,3 +263,91 @@ def test_a_cancelled_request_is_recorded(caplog: pytest.LogCaptureFixture) -> No
         asyncio.run(run())
     assert [c.outcome for c in recorder.calls] == ["cancelled"]
     assert TOKEN not in caplog.text
+
+
+# ---------------------------------------------------------------- review 2026-12-22 (m2, nits 2, 3, 5)
+
+
+@pytest.mark.parametrize("under", ["apps/shop", "apps", "", "nowhere", "README.md"])
+def test_github_lists_only_the_directorys_own_tree(under: str) -> None:
+    files = {**FILES, "other/deep/x.yaml": "a: 1\n"}
+    fake, recorder = FakeGitHost("github", files), Recorder()
+    head = fake.branches["main"]
+
+    async def run() -> Any:
+        async with host_for(fake, recorder) as host:
+            return await host.list_files(head, under)
+
+    listing = asyncio.run(run())
+    assert sorted(listing.paths) == sorted(p for p in files if not under or p.startswith(under + "/"))
+    trees = [r.url.path for r in fake.requests if "/git/trees/" in r.url.path]
+    if under in ("apps/shop", "apps"):
+        assert trees == [f"/repos/acme/gitops/git/trees/{fake.tree_sha(head, under)}"]
+    elif under == "":
+        assert trees == [f"/repos/acme/gitops/git/trees/{head}"]  # the root is the whole repository
+    else:
+        assert trees == []  # no such directory: nothing listed
+    assert all(c.call == "list_tree" for c in recorder.calls)
+
+
+def test_github_refuses_a_symbolic_link_followed_to_its_target() -> None:
+    from kubepulse.remediation.gitops.hosts import FileProblem
+
+    fake, recorder = FakeGitHost("github", FILES), Recorder()
+    fake.symlinks["apps/link.yaml"] = "apps/shop/web.yaml"
+
+    async def run() -> Any:
+        async with host_for(fake, recorder) as host:
+            return await host.get_file("main", "apps/link.yaml")
+
+    with pytest.raises(FileProblem, match="symbolic link"):
+        asyncio.run(run())
+
+
+def test_a_rate_limit_reset_becomes_retry_after() -> None:
+    fake, recorder = FakeGitHost("github", FILES), Recorder()
+    fake.fail["get_pull_request"] = 403
+    fake.fail_headers["get_pull_request"] = {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": str(int(time.time()) + 300),
+    }
+
+    async def run() -> None:
+        async with host_for(fake, recorder) as host:
+            await host.get_pull_request(1)
+
+    with pytest.raises(GitHostError) as info:
+        asyncio.run(run())
+    assert info.value.kind == "rate_limited"
+    assert info.value.retry_after is not None
+    assert 290 <= info.value.retry_after <= 300
+    fake.fail_headers["get_pull_request"] = {"Retry-After": "999999"}
+    fake.fail["get_pull_request"] = 429
+    with pytest.raises(GitHostError) as info:
+        asyncio.run(run())
+    assert info.value.retry_after == 3600  # bounded
+
+
+def test_the_token_file_is_read_once_per_context_off_the_event_loop() -> None:
+    fake, recorder = FakeGitHost("github", FILES), Recorder()
+    reads: list[bool] = []
+
+    def token() -> str:
+        try:
+            asyncio.get_running_loop()
+            reads.append(True)  # on the event loop thread
+        except RuntimeError:
+            reads.append(False)
+        return TOKEN
+
+    repo = parse_repo("github", GITHUB_REPO)
+
+    async def run() -> None:
+        async with make_host(repo, token, recorder, transport=fake.transport) as host:
+            await host.branch_head("main")
+            await host.branch_head("main")
+            await host.get_file("main", "README.md")
+
+    asyncio.run(run())
+    assert reads == [False]
+    assert len(fake.requests) == 3

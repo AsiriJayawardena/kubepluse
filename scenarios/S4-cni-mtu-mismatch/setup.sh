@@ -94,13 +94,32 @@ if [ ! -f "$BIN" ] || [ "$(kp_sha256 "$BIN")" != "$want_sha" ]; then
 fi
 log "kubelet $S4_KUBELET_VERSION linux/$arch verified (sha256 $want_sha)"
 
-# A fresh install needs some probe history before the rollout starts: cohort mode takes each node's
-# reference from the windows before it (at least 5).
+# Cohort mode takes each node's reference from the preWindows windows before the rollout starts
+# (data-formats section 5: at least 5 points, else the node has no reference). A fresh install, or
+# a testbed that was suspended (the store then has a gap), lacks that history: wait until every
+# node has a full reference period of the large-payload probe (2 missing windows tolerated).
+# Observed 2026-12-22 (token-fault-1): the testbed resumed at 09:38, the rollout started at 09:42
+# with 4 reference points per node, and cohort mode stayed silent.
 WINDOW_S="$(kp_runtime_setting windowSeconds)"
-case "$WINDOW_S" in '' | *[!0-9]*) WINDOW_S=60 ;; esac
-if [ "$created" = true ]; then
-  log "fresh install: waiting $((6 * WINDOW_S))s for probe history before the rollout starts"
-  sleep $((6 * WINDOW_S))
+PRE_WINDOWS="$(kp_runtime_setting rollout.preWindows)"
+case "$WINDOW_S$PRE_WINDOWS" in '' | *[!0-9]*) WINDOW_S=60 PRE_WINDOWS=30 ;; esac
+need=$((PRE_WINDOWS - 2))
+history_ok() {
+  local m
+  m="$(kpruntime history --feature probe_success:large_payload --windows "$PRE_WINDOWS" --window-s "$WINDOW_S" 2>/dev/null |
+    kp_py "$KP_JSON_PY" get - min "" | tr -d '\r')"
+  case "$m" in '' | null | *[!0-9]*) return 1 ;; esac
+  log "reference history: at least $m of $PRE_WINDOWS windows on every node (need $need)"
+  [ "$m" -ge "$need" ]
+}
+if [ -n "${KUBEPULSE_DASHBOARD_TOKEN:-}" ]; then
+  wait_until $(((PRE_WINDOWS + 5) * WINDOW_S)) "$WINDOW_S" history_ok ||
+    die "fewer than $need windows of large-payload probe history on some node after waiting; cohort mode would have no reference"
+elif [ "$created" = true ]; then
+  log "fresh install, no token to check the history: waiting $((PRE_WINDOWS * WINDOW_S))s for a reference period"
+  sleep $((PRE_WINDOWS * WINDOW_S))
+else
+  warn "no token: the reference history before the rollout cannot be checked (cohort mode needs $PRE_WINDOWS windows)"
 fi
 
 # ------------------------------------------------------------------ the rollout

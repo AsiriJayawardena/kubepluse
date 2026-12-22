@@ -21,6 +21,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
+from collections import deque
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -41,7 +43,7 @@ from kubepulse.remediation.gitops.hosts import (
 )
 from kubepulse.remediation.gitops.jsonpatch import PatchError, resolve, strategic_ops
 from kubepulse.remediation.gitops.mapping import Located, Location, describe, locate, target_key
-from kubepulse.remediation.gitops.repo import GitopsConfigError, RepoRef, parse_repo
+from kubepulse.remediation.gitops.repo import GitopsConfigError, RepoRef, check_branch, parse_repo
 from kubepulse.remediation.gitops.text import pr_redactor, render
 from kubepulse.remediation.gitops.yamledit import (
     Match,
@@ -65,6 +67,10 @@ CHECK_INTERVAL_SECONDS: Final = 60
 MAX_SEARCH_FILES: Final = 100
 BRANCH_PREFIX: Final = "kubepulse/fix-"
 YAML_SUFFIXES: Final = (".yaml", ".yml")
+# Git host errors that end a pull-request attempt even while mapping (the rest skip one location).
+_STOPPING_KINDS: Final = ("no_token", "auth", "server")
+CHECK_BUDGET: Final = 30  # Git host state checks per CHECK_INTERVAL_SECONDS on one replica, in all
+RATE_LIMIT_HOLD_SECONDS: Final = 60  # a rate limit without Retry-After or a reset time holds checks this long
 FORMATS: Final = ("json-patch", "strategic-merge")
 _DIGEST = re.compile(r"\bsha(?:256|512):[0-9a-f]{64,128}\b")
 
@@ -89,6 +95,66 @@ def carries_credential(body: Any) -> bool:
     hide (data-formats §6): PR mode never commits one."""
     probe = _undigest(body)
     return bool(Redactor(["tokens"], enabled=True).value(probe) != probe)
+
+
+_IDENTITY = "the patch changes the object's kind, name or namespace; PR mode edits the target object only"
+
+
+def _same_identity(value: Any, target: Mapping[str, Any], pointer: str) -> bool:
+    """Does writing `value` at `pointer` ("", /kind, /metadata, /metadata/name or
+    /metadata/namespace) keep the target's kind, name and namespace?"""
+    namespace = target.get("namespace") or None
+    if pointer == "/kind":
+        return bool(value == target.get("kind"))
+    if pointer == "/metadata/name":
+        return bool(value == target.get("name"))
+    if pointer == "/metadata/namespace":
+        return bool((value or None) == namespace)
+    if not isinstance(value, Mapping):
+        return False
+    metadata = value if pointer == "/metadata" else value.get("metadata")
+    if pointer == "" and value.get("kind") != target.get("kind"):
+        return False
+    if not isinstance(metadata, Mapping) or metadata.get("name") != target.get("name"):
+        return False
+    return (metadata.get("namespace") or None) in (None, namespace)
+
+
+def identity_problem(patch: Mapping[str, Any]) -> str | None:
+    """Why a patch would turn the target into another object, or None (review 2026-12-22 m4): an
+    operation that removes, moves, copies onto or writes a different `kind`, `metadata.name` or
+    `metadata.namespace` (or a whole `metadata` or document that does). `apiVersion` may change.
+    `yamledit.apply_patch` checks the patched document again."""
+    raw_target = patch.get("target")
+    target: Mapping[str, Any] = raw_target if isinstance(raw_target, Mapping) else {}
+    body = patch.get("body")
+    guarded = ("", "/kind", "/metadata", "/metadata/name", "/metadata/namespace")
+    if patch.get("format") == "json-patch" and isinstance(body, list):
+        for op in body:
+            if not isinstance(op, Mapping) or op.get("op") == "test":
+                continue
+            path = op.get("path")
+            if op.get("op") == "move" and op.get("from") in guarded:
+                return _IDENTITY
+            if path not in guarded:
+                continue
+            if op.get("op") in ("add", "replace") and _same_identity(op.get("value"), target, str(path)):
+                continue
+            return _IDENTITY
+    elif patch.get("format") == "strategic-merge" and isinstance(body, Mapping):
+        if "kind" in body and body["kind"] != target.get("kind"):
+            return _IDENTITY
+        metadata = body.get("metadata")
+        if metadata is None and "metadata" in body:
+            return _IDENTITY
+        if isinstance(metadata, Mapping):
+            if "name" in metadata and metadata["name"] != target.get("name"):
+                return _IDENTITY
+            if "namespace" in metadata and (metadata["namespace"] or None) != (
+                target.get("namespace") or None
+            ):
+                return _IDENTITY
+    return None
 
 
 def eligibility_problem(job: Mapping[str, Any]) -> str | None:
@@ -119,7 +185,7 @@ def eligibility_problem(job: Mapping[str, Any]) -> str | None:
         )
     if carries_credential(patch.get("body")):
         return "the patch writes a value that looks like a credential; PR mode never commits one"
-    return None
+    return identity_problem(patch)
 
 
 class _Refusal(Exception):
@@ -150,6 +216,8 @@ class PullRequests:
         self._transport = transport  # tests: recorded Git host responses
         self._clock = clock
         self._checks: dict[str, asyncio.Lock] = {}
+        self._check_times: deque[float] = deque()  # monotonic starts of recent state checks
+        self._hold_until = 0.0  # monotonic; the Git host asked us to wait until then
 
     def reconfigure(self, settings: Settings) -> None:
         """Runtime overrides (`remediation.mode`); `remediation.gitops.*` is never writable at run time."""
@@ -174,6 +242,7 @@ class PullRequests:
         gitops = self.settings.remediation.gitops
         try:
             repo = parse_repo(gitops.provider, gitops.repo)
+            check_branch(gitops.base_branch)
         except GitopsConfigError as exc:
             raise JobRefused(422, "gitops-not-configured", str(exc)) from None
         if not gitops.token_secret:
@@ -481,47 +550,64 @@ class PullRequests:
             raise _Refusal(422, "patch-not-applicable", "the file already has this change")
         return ops
 
+    async def _search(
+        self, host: GitHost, ref: str, location: Location, located: Located, target: Mapping[str, Any]
+    ) -> list[tuple[RepoFile, Match, list[Any]]]:
+        """Every document under one location that declares the target (notes say why files did not)."""
+        if location.directory:
+            listing = await host.list_files(ref, location.path)
+            if listing.truncated:
+                located.note(f"{location.detail}: the Git host listed only part of the tree")
+            candidates = [
+                p
+                for p in listing.paths
+                if p.lower().endswith(YAML_SUFFIXES) and listing.sizes.get(p, 0) <= MAX_FILE_BYTES
+            ]
+            if not candidates:
+                located.note(f"{location.detail}: no YAML files there")
+                return []
+            if len(candidates) > MAX_SEARCH_FILES:
+                located.note(
+                    f"{location.detail}: {len(candidates)} YAML files, more than "
+                    f"{MAX_SEARCH_FILES}; add a pathMapping rule"
+                )
+                return []
+        else:
+            candidates = [location.path]
+        hits: list[tuple[RepoFile, Match, list[Any]]] = []
+        for path in candidates:
+            try:
+                file = await host.get_file(ref, path)
+            except FileProblem as exc:
+                located.note(str(exc))
+                continue
+            if file is None:
+                located.note(f"{location.detail}: {path} does not exist on the base branch")
+                continue
+            try:
+                docs = await asyncio.to_thread(load_documents, file.text)
+            except YamlEditError:
+                located.note(f"{path} is not valid YAML")
+                continue
+            hits.extend((file, match, docs) for match in find_documents(docs, target))
+        return hits
+
     async def _find(
         self, host: GitHost, ref: str, located: Located, target: Mapping[str, Any]
     ) -> tuple[Location, RepoFile, Match, list[Any]]:
-        """The one document that declares the target, trying each location in order."""
+        """The one document that declares the target, trying each location in order. A location
+        whose Git host request is refused (a missing path, a listing the host will not give, a
+        malformed answer) is skipped with a note; a timeout, connection failure, rate limit,
+        refused token or server error stops the attempt, since every later location would meet it
+        too (review 2026-12-22 m2)."""
         for location in located.locations:
-            if location.directory:
-                listing = await host.list_files(ref, location.path)
-                if listing.truncated:
-                    located.note(f"{location.detail}: the Git host listed only part of the tree")
-                candidates = [
-                    p
-                    for p in listing.paths
-                    if p.lower().endswith(YAML_SUFFIXES) and listing.sizes.get(p, 0) <= MAX_FILE_BYTES
-                ]
-                if not candidates:
-                    located.note(f"{location.detail}: no YAML files there")
-                    continue
-                if len(candidates) > MAX_SEARCH_FILES:
-                    located.note(
-                        f"{location.detail}: {len(candidates)} YAML files, more than "
-                        f"{MAX_SEARCH_FILES}; add a pathMapping rule"
-                    )
-                    continue
-            else:
-                candidates = [location.path]
-            hits: list[tuple[RepoFile, Match, list[Any]]] = []
-            for path in candidates:
-                try:
-                    file = await host.get_file(ref, path)
-                except FileProblem as exc:
-                    located.note(str(exc))
-                    continue
-                if file is None:
-                    located.note(f"{location.detail}: {path} does not exist on the base branch")
-                    continue
-                try:
-                    docs = await asyncio.to_thread(load_documents, file.text)
-                except YamlEditError:
-                    located.note(f"{path} is not valid YAML")
-                    continue
-                hits.extend((file, match, docs) for match in find_documents(docs, target))
+            try:
+                hits = await self._search(host, ref, location, located, target)
+            except GitHostError as exc:
+                if exc.unavailable or exc.kind in _STOPPING_KINDS:
+                    raise
+                located.note(f"{location.detail}: {exc.message}")
+                continue
             if len(hits) == 1:
                 file, match, docs = hits[0]
                 return location, file, match, docs
@@ -553,14 +639,37 @@ class PullRequests:
         if not self._due(record):
             return dict(record)
         lock = self._checks.setdefault(remediation_id, asyncio.Lock())
-        async with lock:
-            job = await asyncio.to_thread(self.store.get_remediation, remediation_id)
-            record = dict((job or {}).get("pull_request") or record)
-            if job is None or not self._due(record):
-                return record
-            record = await self._check(job, record, actor, request_id)
-        self._checks.pop(remediation_id, None)
-        return record
+        try:
+            async with lock:
+                job = await asyncio.to_thread(self.store.get_remediation, remediation_id)
+                record = dict((job or {}).get("pull_request") or record)
+                if job is None or not self._due(record) or not self._may_check():
+                    return record
+                return await self._check(job, record, actor, request_id)
+        finally:
+            if not lock.locked() and self._checks.get(remediation_id) is lock:
+                self._checks.pop(remediation_id, None)
+
+    def _may_check(self) -> bool:
+        """The replica's budget for state checks (review 2026-12-22 nit 5): none while the host's
+        Retry-After or rate-limit reset holds, and at most `CHECK_BUDGET` per
+        `CHECK_INTERVAL_SECONDS` over all remediations. Without one, the stored record is answered."""
+        now = time.monotonic()
+        if now < self._hold_until:
+            return False
+        while self._check_times and self._check_times[0] <= now - CHECK_INTERVAL_SECONDS:
+            self._check_times.popleft()
+        if len(self._check_times) >= CHECK_BUDGET:
+            return False
+        self._check_times.append(now)
+        return True
+
+    def _hold(self, exc: GitHostError) -> None:
+        """Hold every state check back for the host's Retry-After or rate-limit reset."""
+        if exc.retry_after is None and exc.kind != "rate_limited":
+            return
+        seconds = exc.retry_after if exc.retry_after is not None else RATE_LIMIT_HOLD_SECONDS
+        self._hold_until = max(self._hold_until, time.monotonic() + seconds)
 
     @staticmethod
     def _due(record: Mapping[str, Any]) -> bool:
@@ -580,6 +689,8 @@ class PullRequests:
             async with self._host(repo, self._sink(str(job["id"]), repo, actor, request_id)) as host:
                 info = await host.get_pull_request(int(record["number"]))
         except (JobRefused, GitHostError) as exc:
+            if isinstance(exc, GitHostError):
+                self._hold(exc)
             record.update(
                 check_error=getattr(exc, "message", None) or getattr(exc, "detail", "check failed"),
                 checked_at=now,

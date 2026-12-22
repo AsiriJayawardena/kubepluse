@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 
 from kubepulse.remediation.gitops.mapping import clean_path, locate
-from kubepulse.remediation.gitops.repo import GitopsConfigError, parse_repo, remote_key, same_repository
+from kubepulse.remediation.gitops.repo import (
+    GitopsConfigError,
+    check_branch,
+    parse_repo,
+    remote_key,
+    same_repository,
+)
 from kubepulse.service.settings import GitopsConfig, parse_settings
 
 from conftest import snapshot_of
@@ -296,6 +302,10 @@ def test_repository_forms(provider: str, repo: str, web: str, api: str) -> None:
         ("github", "acme"),
         ("gitlab", "ssh://git@gitlab.com/group/project"),
         ("bitbucket", "acme/gitops"),
+        ("github", "acme/.."),  # review 2026-12-22 nit 1: dot segments
+        ("github", "https://github.com/../gitops"),
+        ("gitlab", "https://gitlab.example.com/group/./project"),
+        ("gitlab", "group/../project"),
     ],
 )
 def test_refused_repositories_never_echo_the_value(provider: str, repo: str) -> None:
@@ -304,6 +314,21 @@ def test_refused_repositories_never_echo_the_value(provider: str, repo: str) -> 
     assert "s3cretpw" not in str(info.value)
     if repo:
         assert repo not in str(info.value)
+
+
+@pytest.mark.parametrize("branch", ["main", "release/1.31", "env.prod", "feature/a-b_c", "v1.2.3"])
+def test_usable_base_branches(branch: str) -> None:
+    check_branch(branch)
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["", "a..b", "..", ".", "a/./b", "a/../b", "/main", "main/", "a//b", "a b", "a~1", "a^", "a:b", "x@{1}"],
+)
+def test_unusable_base_branches_are_refused_without_the_value(branch: str) -> None:
+    with pytest.raises(GitopsConfigError) as info:
+        check_branch(branch)
+    assert str(info.value) == "remediation.gitops.baseBranch is not a usable branch name"  # no value
 
 
 def test_remote_urls_compare_by_host_and_path() -> None:

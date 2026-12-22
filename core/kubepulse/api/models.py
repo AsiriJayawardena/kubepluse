@@ -671,6 +671,11 @@ class IncidentMaintenance(_Out):
     """The planned maintenance an incident's signals started in (data-formats §9, "Planned maintenance")."""
 
     node: str = Field(description="The node under maintenance (the first by name when there are several).")
+    nodes: list[str] = Field(
+        default_factory=list,
+        description="Every node of the incident under maintenance when it was decided, sorted. The "
+        "lower severity lifts when the incident spreads to a node outside this list.",
+    )
     change_id: str = Field(description="Its cordon record (GET /api/v1/changes/{id}).")
     manager: str | None = Field(default=None, description="The cordon record's manager (the tool).")
     since: str = Field(description="The cordon record's ts.")

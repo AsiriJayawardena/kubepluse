@@ -116,6 +116,7 @@ def test_a_pull_request_mode_config_needs_its_repository_and_token(tmp_path: Pat
         {**ok, "repo": ""},
         {**ok, "repo": "http://github.com/acme/gitops"},
         {**ok, "tokenSecret": ""},
+        {**ok, "baseBranch": "../../pulls"},  # review 2026-12-22 nit 1
     ):
         with pytest.raises(ServeError, match="pull-request") as info:
             check_gitops(settings(mode="pull-request", gitops=bad), token)

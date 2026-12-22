@@ -62,7 +62,25 @@ Both runs on `kubepulse-default` (recreated 2026-12-22), with `--reuse-cluster`,
 - **The agents buffered, so the data arrived late.** The agents' otelcol also remote-writes by Service name and queued on disk. After recovery the store holds the whole outage: `probe_dns_success` 0.00 on all three nodes for 05:25 to 05:34 (read through `GET /api/v1/series` at 05:35:46).
 - **The skipped windows were never scored.** The first detections came only after DNS was back: `rules` (`probe_dns_success`, risk 1.0) on all three nodes at window 05:34:00, and again at 05:35:00 (risk 0.8).
 
-So a cluster-wide DNS failure is detected only after it is fixed. Possible directions, for the core and platform owners: reach the store by ClusterIP or a resolved address, re-score skipped windows once their data arrives, or use the agents' NodeReport probe ratios, which travel through the API server, as a fallback signal. **Not fixed here (core is out of scope).**
+**Root-cause questions, answered with evidence** (investigated 2026-12-22 after the run, read-only: the run directory, the API, core's SQLite opened with `mode=ro`, and core's log):
+
+| Question | Answer |
+|---|---|
+| Did `probe_dns_success` drop? | Yes, fully: 0.00 on all three nodes for 05:25 to 05:34 (`GET /series`). The canary's `kubepulse_probe_failures_total{probe="dns",reason="dns"}` (NXDOMAIN) went from 0 before inject (`artifacts/pre/agent-probes-*.txt`) to 3 to 5 per node about a minute after it (`artifacts/post/`) |
+| Did the probe resolve through the broken CoreDNS, or use a cached answer or a name that still resolves? | Through it. The name, `kubernetes.default.svc.cluster.local`, is in the zone the fault moved, and the canary uses the cluster resolver. The `dns` failure reason is a resolver answer, not a timeout, and the ratio is 0, so nothing was cached |
+| Did rules, Holt-Winters, step or cohort see it? | Not during the outage. From 05:23:45, 8 s after inject, core logs `feature <name>/node: query failed (unavailable)` for every feature. `/readyz` `checks.metrics_store.ok` turned false at 05:23:55, the windows of 05:23:42 and 05:24:42 ran with every feature `unavailable`, and every window from 05:25 was `skipped_metrics_store` (`artifacts/runtime-watch/samples.jsonl`). The `detections` table holds 6 rows between 05:15 and 05:45, all `rules` with `probe_dns_success`: risk 1.0 at window 05:34:00 (created 05:34:56) and 0.8 at 05:35:00 (created 05:35:42), both after recovery. Holt-Winters and isolation-forest raised nothing, even in those two windows (not investigated further). Step and cohort modes need a rollout context, and there was none |
+| Was there enough history? | Yes. Core had scored about 60 windows since its restart at 04:24, the store held about 11 h, and `rules` needs none |
+| Did the `bad_direction` change or the window mean make the drop too shallow? | No. The feature was 0.0 (every round failed) against the rule's 0.5, and the 05:35 window read 0.25 only because DNS was back halfway through it |
+
+**Second finding: the late incident names an unrelated trigger.** The one incident (`i_c00a8103edc29599`, `network` on `cluster`, `critical`) opened at 05:34:57, after recovery, and resolved at 05:47:12. Its likely cause reads: "Pod network problem: cross-node probes dropped on ... Likely trigger: change c_55c5520891b04e1c at 2026-12-22T05:07:28Z by an unknown manager (deleted)".
+
+- **That change is unrelated.** It is the deletion of Service `s8/s8-web` by S8's cleanup, 16 minutes before the DNS fault.
+- **The real trigger is excluded by the spec.** The Corefile change (`c_512dad07539cd37a`, `/ConfigMap/kube-system/coredns`, category `config`) cannot be linked, because the `network` row accepts only category `network` changes within `changeLookbackMinutes` (data-formats §9, "Likely trigger change").
+- **The text is too generic.** It says "cross-node probes dropped", while the probe that dropped was DNS; every `probe_*` detection becomes a `NetworkProbeDrop`.
+
+Both behaviours follow the spec as written, so they are spec gaps (a DNS-config change, or a DNS-specific row, for probe-DNS drops), not code defects. Reported, not fixed.
+
+So a cluster-wide DNS failure is detected only after it is fixed, and the incident that follows blames an unrelated change. Possible directions, for the core and platform owners: reach the store by ClusterIP or a resolved address, re-score skipped windows once their data arrives, or use the agents' NodeReport probe ratios, which travel through the API server, as a fallback signal. **Not fixed here (core is out of scope).**
 
 A fault run must check:
 

@@ -39,6 +39,7 @@ versions:
 precondition:
   - KubePulse core ready, the detector loop running with a metrics store, no rollout in phase Watching
   - namespace s4, DaemonSet s4-probe (busybox httpd serving /small (3 bytes) and /large (64 KiB) on :8080) on every node
+  - "a full cohort reference period before the rollout starts: at least preWindows - 2 windows of probe_success:large_payload on every node (cohort mode needs at least 5 reference points per node, data-formats section 5; added 2026-12-22 after token-fault-1 started 4 windows after a testbed resume)"
   - RolloutMonitor s4-<run id> created by the scenario (no versions: core derives them from the kubelet change)
   - "rollout steps on <cluster>-worker2, emitted as step_start/step_end events: node_cordon (kubectl cordon), node_upgrade (the v1.31.4 kubelet binary swapped in, kubelet restarted, node Ready on v1.31.4), node_uncordon"
   - "the rollout's cohorts: upgraded [<cluster>-worker2], pending [<cluster>-control-plane, <cluster>-worker]"
@@ -138,7 +139,7 @@ references:
   - https://www.rfc-editor.org/rfc/rfc2923.txt
 
 notes:
-  - Not run yet. The kind testbed was removed by the user on 2026-12-21 before any S4 run started; README.md lists what each run must check.
+  - "Runs (2026-12-22, kubepulse-default reused, not reportable): token-control-1 pass; token-fault-1 fail (4 reference windows after a testbed resume, so cohort mode had no reference; setup now waits for a full reference period); token-fault-2 pass: a did cohort detection on worker2 240.6 s after inject, recommendation pause carried by cohort-mode detections only. README.md has the details."
   - The spec's testbed is calico-rr with the full mesh. KubePulse is installed on the default profile (kindnet), and the laptop runs one cluster, so the runs use default. On calico-rr the rule matches packets after IPIP decapsulation (tunl0); that path is untested.
   - Rollout steps run in setup.sh, not steps.sh, because the fault must come after the upgraded node has settled; the runner starts steps.sh concurrently with the action.
   - The drain is skipped. VictoriaMetrics (a StatefulSet on a local-path volume) may run on the upgraded worker, and a drain would take the metrics store down for the step. A kubelet restart keeps pods running.

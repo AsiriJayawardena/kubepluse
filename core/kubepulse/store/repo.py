@@ -580,7 +580,7 @@ def incident_document(
         "affected": dict(row.affected),
         "during_rollout": row.during_rollout,
         "during_maintenance": row.maintenance is not None,
-        "maintenance": dict(row.maintenance) if row.maintenance is not None else None,
+        "maintenance": _maintenance_document(row.maintenance),
     }
     if triggers is None:
         doc["trigger_count"] = row.trigger_count
@@ -588,6 +588,16 @@ def incident_document(
         doc["triggers"] = triggers
     for kind, name in INCIDENT_LINKS:
         doc[name] = list(links.get(kind, ()))
+    return doc
+
+
+def _maintenance_document(raw: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The stored §9 `maintenance` object; one stored before `nodes` existed reads as `[node]`."""
+    if raw is None:
+        return None
+    doc = dict(raw)
+    if not isinstance(doc.get("nodes"), list) and isinstance(doc.get("node"), str):
+        doc["nodes"] = [doc["node"]]
     return doc
 
 

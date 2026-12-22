@@ -17,10 +17,12 @@ Per evaluation:
    An open incident merges new signals, links changes and findings, keeps its peak severity, and
    resolves after `resolveAfterMinutes` without an active signal. It re-opens (same id) when the
    entity would open again within `resolveAfterMinutes` of resolving.
-4. **Planned maintenance.** An incident whose signals started while its nodes were cordoned by a
-   user (or cordoned by anyone while in the watched rollout) opens as usual, tagged with
-   `maintenance`, its severity one level lower until `openAfterSeconds` after the maintenance
-   ended, and its likely cause marked. Never suppressed (§9 Lifecycle, "Planned maintenance").
+4. **Planned maintenance.** An incident whose signals started while its nodes were cordoned with a
+   human-operated tool (`humanManagers`; or by anyone while in the watched rollout), on nodes that
+   showed no problem before the cordon, opens as usual, tagged with `maintenance`, its severity one
+   level lower until `openAfterSeconds` after the maintenance ended (or earlier: it spread beyond
+   the maintenance's nodes, `maxAgeHours`, the rollout recommends pause or investigate), and its
+   likely cause marked. Never suppressed (§9 Lifecycle, "Planned maintenance").
 
 `restore` takes stored incidents back after a leader change.
 """
@@ -28,6 +30,7 @@ Per evaluation:
 from __future__ import annotations
 
 import dataclasses
+import fnmatch
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -105,6 +108,12 @@ _NOT_READY: Final = ("False", "Unknown")
 _DONE_PHASES: Final = ("Succeeded", "Failed")
 
 
+# `incidents.maintenance` defaults (config.md; the same as service/settings.py, which a test holds).
+HUMAN_MANAGERS: Final = ("kubectl*", "k9s", "Lens", "OpenLens", "kubernetes-dashboard")
+MAINTENANCE_MAX_AGE_HOURS: Final = 24
+_LIFTING_ACTIONS: Final = ("pause", "investigate")
+
+
 @dataclass(frozen=True)
 class IncidentConfig:
     """`incidents` (config.md) plus the runtime settings the rules need."""
@@ -114,19 +123,36 @@ class IncidentConfig:
     change_lookback_minutes: int = 30
     investigate: float = 0.6  # intelligence.runtime.thresholds.investigate
     window_seconds: int = 60  # intelligence.runtime.windowSeconds
+    human_managers: tuple[str, ...] = HUMAN_MANAGERS  # incidents.maintenance.humanManagers
+    maintenance_max_age_hours: int = MAINTENANCE_MAX_AGE_HOURS  # incidents.maintenance.maxAgeHours
 
     @classmethod
     def from_settings(
         cls, incidents: Any, *, investigate: float = 0.6, window_seconds: int = 60
     ) -> IncidentConfig:
-        """From core's `IncidentsConfig` (or anything with the same attribute names)."""
+        """From core's `IncidentsConfig` (or anything with the same attribute names; `maintenance`
+        is optional)."""
+        maintenance = getattr(incidents, "maintenance", None)
         return cls(
             open_after_seconds=int(incidents.open_after_seconds),
             resolve_after_minutes=int(incidents.resolve_after_minutes),
             change_lookback_minutes=int(incidents.change_lookback_minutes),
             investigate=float(investigate),
             window_seconds=int(window_seconds),
+            human_managers=tuple(getattr(maintenance, "human_managers", HUMAN_MANAGERS)),
+            maintenance_max_age_hours=int(getattr(maintenance, "max_age_hours", MAINTENANCE_MAX_AGE_HOURS)),
         )
+
+    @property
+    def maintenance_max_age(self) -> timedelta:
+        return timedelta(hours=self.maintenance_max_age_hours)
+
+    def human_manager(self, manager: str | None) -> bool:
+        """Is `manager` a human-operated tool (`humanManagers`: globs, case-insensitive, whole name)?"""
+        if not manager:
+            return False
+        name = manager.casefold()
+        return any(fnmatch.fnmatchcase(name, pattern.casefold()) for pattern in self.human_managers)
 
     @property
     def open_after(self) -> timedelta:
@@ -374,6 +400,28 @@ def _lower(severity: Severity) -> Severity:
 
 def _newest_first(records: Iterable[ChangeView]) -> list[ChangeView]:
     return sorted(records, key=lambda v: (-v.ts.timestamp(), v.id))
+
+
+def _failing_before(state: NodeState | None, when: datetime) -> bool:
+    """Did the node already show a problem at `when` (§9 "Planned maintenance", Refused)? Its `Ready`
+    condition not `True`, or any other condition `True` (pressure, `NetworkUnavailable`,
+    node-problem-detector conditions), since a `lastTransitionTime` at or before `when` (a failing
+    condition without one counts); or its agent silent since then. Only the current conditions are
+    known: a problem that came and went before the cordon leaves no trace."""
+    if state is None:
+        return False
+    if state.agent == "silent":
+        silent_since = parse_time(state.agent_since)
+        if silent_since is None or silent_since <= when:
+            return True
+    for condition in state.conditions:
+        failing = condition.status != "True" if condition.type == "Ready" else condition.status == "True"
+        if not failing:
+            continue
+        since = parse_time(condition.since)
+        if since is None or since <= when:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- the engine
@@ -792,22 +840,31 @@ class IncidentEngine:
         self._link(live, now, inputs, changes, opening=opening)
 
         starts = [entity.starts[s] for s in rule.signals if s in entity.starts]
-        trigger = trigger_change(
-            rule,
-            list(live.linked.values()),
-            entity_key=live.entity_key,
-            before=trigger_cutoff(max(live.open_times), starts),
-            configmaps=live.configmaps,
-        )
+        cutoff = trigger_cutoff(max(live.open_times), starts)
+
+        def pick() -> ChangeView | None:
+            return trigger_change(
+                rule,
+                list(live.linked.values()),
+                entity_key=live.entity_key,
+                before=cutoff,
+                configmaps=live.configmaps,
+            )
+
+        # Planned maintenance (decided at opening) before the trigger is final: a cordon it links from
+        # the node's history is then a candidate now as at every later evaluation, so the likely cause
+        # does not flip between the opening and the next one. The provisional pick only names the node
+        # of a pod that never got one.
+        trigger = pick()
+        if self._follow_maintenance(live, now, intake, inputs, changes, trigger, starts, opening=opening):
+            trigger = pick()
         if trigger is not None:
             live.change_id = trigger.id
         elif rule_changed or live.change_id not in live.restored_links:
             live.change_id = None
 
-        # Planned maintenance (decided at opening), then the severity it caps.
-        self._follow_maintenance(live, now, intake, inputs, changes, trigger, starts, opening=opening)
         severity = self._severity(live, intake, inputs)
-        if live.maintenance is not None and self._capped(live.maintenance, now):
+        if live.maintenance is not None and self._capped(live, now, inputs):
             severity = _lower(severity)
         live.severity = _peak(live.severity, severity)
 
@@ -856,11 +913,30 @@ class IncidentEngine:
 
     # ------------------------------------------------------------ planned maintenance (§9 Lifecycle)
 
-    def _capped(self, maintenance: Maintenance, now: datetime) -> bool:
-        """Is the severity still lowered? While the maintenance goes on, and until `openAfterSeconds`
-        after it ended."""
+    def _ended(self, maintenance: Maintenance, now: datetime) -> bool:
+        """Has the maintenance ended more than `openAfterSeconds` ago?"""
         until = parse_time(maintenance.until)
-        return until is None or now < until + self.config.open_after
+        return until is not None and now >= until + self.config.open_after
+
+    def _capped(self, live: _Live, now: datetime, inputs: Inputs) -> bool:
+        """Is the severity still lowered? While the maintenance goes on and until `openAfterSeconds`
+        after it ended, unless the incident spread to a node outside the maintenance, the cordon is
+        older than `maxAgeHours`, or the watched rollout holding one of its nodes recommends `pause`
+        or `investigate` (§9 "Severity"). The peak keeps what a lifted evaluation raised."""
+        maintenance = live.maintenance
+        if maintenance is None or self._ended(maintenance, now):
+            return False
+        since = parse_time(maintenance.since)
+        if since is None or now >= since + self.config.maintenance_max_age:
+            return False
+        if live.entity_kind != "node" and not live.nodes <= set(maintenance.nodes):
+            return False
+        rollout = inputs.rollout
+        return not (
+            rollout is not None
+            and rollout.recommendation in _LIFTING_ACTIONS
+            and rollout.nodes & set(maintenance.nodes)
+        )
 
     def _follow_maintenance(
         self,
@@ -873,18 +949,23 @@ class IncidentEngine:
         starts: list[datetime],
         *,
         opening: bool,
-    ) -> None:
+    ) -> bool:
         """Decide the tag at opening (or a re-open, when none is set or the one set has ended), then
-        follow the maintenance's end. Once set, `maintenance` is never cleared."""
+        follow the maintenance's end. Once set, `maintenance` is never cleared. True when the decision
+        linked a change the incident did not hold (the caller picks the trigger again)."""
         current = live.maintenance
-        if opening and (current is None or not self._capped(current, now)):
+        added = False
+        if opening and (current is None or self._ended(current, now)):
             found = self._find_maintenance(live, intake, inputs, changes, trigger, starts)
             if found is not None:
                 live.maintenance, cordon = found
-                live.linked.setdefault(cordon.id, cordon)  # context; the trigger rules decide the cause
+                if cordon.id not in live.linked:
+                    live.linked[cordon.id] = cordon  # context; the trigger rules decide the cause
+                    added = True
                 self._cap_links(live)
         if live.maintenance is not None:
             live.maintenance = self._maintenance_end(live.maintenance, now, intake, changes)
+        return added
 
     def _find_maintenance(
         self,
@@ -896,7 +977,8 @@ class IncidentEngine:
         starts: list[datetime],
     ) -> tuple[Maintenance, ChangeView] | None:
         """The maintenance the incident's signals started in: every node of it under maintenance at
-        the start of the row's own signals (the open time without one). The first node by name."""
+        the start of the row's own signals (the open time without one). The first node by name, with
+        every node in `nodes`."""
         if live.entity_kind == "cluster":
             return None
         if live.entity_kind == "node":
@@ -923,15 +1005,18 @@ class IncidentEngine:
             if span is None:
                 return None
             found.append(span)
-        return found[0]
+        first, cordon = found[0]
+        return dataclasses.replace(first, nodes=tuple(names)), cordon
 
     def _cordon_span(
         self, name: str, start: datetime, records: list[ChangeView], intake: _Intake, inputs: Inputs
     ) -> tuple[Maintenance, ChangeView] | None:
         """The node's maintenance holding at `start`, or None: its newest cordon at or before `start`
-        (no skew: a cordon made after the signal started is a reaction, not a plan), by a user or by
-        anyone while the node is in the watched rollout, not ended more than `openAfterSeconds`
-        before `start`. A node that is not cordoned now and has no record of the end is not counted."""
+        (no skew: a cordon made after the signal started is a reaction, not a plan), at most
+        `maxAgeHours` old, made with a human-operated tool (`humanManagers`, actor `user`) or by anyone
+        while the node is in the watched rollout, on a node that showed no problem yet, and not ended
+        more than `openAfterSeconds` before `start`. A node that is not cordoned now and has no record
+        of the end is not counted."""
         key = node_key(name)
         if inputs.node_changes is not None:  # a cordon made long before the incident
             known = {c.id for c in records}
@@ -943,11 +1028,16 @@ class IncidentEngine:
         if not cordons:
             return None
         cordon = max(cordons, key=lambda c: (c.ts, c.id))
+        if start > cordon.ts + self.config.maintenance_max_age:
+            return None  # a forgotten cordon is no plan
         rollout = inputs.rollout if inputs.rollout is not None and name in inputs.rollout.nodes else None
-        if cordon.actor != "user" and rollout is None:
-            return None
-        ends = [c for c in records if ends_cordon(c) and c.ts >= cordon.ts]
+        human = cordon.actor == "user" and self.config.human_manager(cordon.manager)
+        if not human and rollout is None:
+            return None  # automation (an autoscaler, draino, a repair agent) or an unlisted tool: fail safe
         state = intake.nodes.get(name)
+        if _failing_before(state, cordon.ts):
+            return None  # the cordon followed a problem: a reaction, whoever made it
+        ends = [c for c in records if ends_cordon(c) and c.ts >= cordon.ts]
         until: str | None = None
         if ends:
             end = min(ends, key=lambda c: (c.ts, c.id))
@@ -970,20 +1060,29 @@ class IncidentEngine:
     def _maintenance_end(
         maintenance: Maintenance, now: datetime, intake: _Intake, changes: Sequence[ChangeView]
     ) -> Maintenance:
-        """Set `until` once the maintenance ended: the end record's time, or else this evaluation when
-        the node is no longer cordoned or no longer listed. The same object while it goes on."""
+        """Set `until` once the maintenance ended: for each of its nodes, the end record's time, or
+        else this evaluation when the node is no longer cordoned or no longer listed; the earliest
+        (the incident needs all of them under maintenance). The same object while it goes on."""
         if maintenance.until is not None:
             return maintenance
-        key = node_key(maintenance.node)
         since = parse_time(maintenance.since)
-        ends = [c for c in changes if c.object == key and ends_cordon(c) and (since is None or c.ts >= since)]
-        if ends:
-            end = min(ends, key=lambda c: (c.ts, c.id))
-            return dataclasses.replace(maintenance, until=format_time(end.ts))
-        state = intake.nodes.get(maintenance.node)
-        if state is not None and state.unschedulable:
+        ended: list[datetime] = []
+        for name in maintenance.nodes:
+            key = node_key(name)
+            ends = [
+                c.ts
+                for c in changes
+                if c.object == key and ends_cordon(c) and (since is None or c.ts >= since)
+            ]
+            if ends:
+                ended.append(min(ends))
+                continue
+            state = intake.nodes.get(name)
+            if state is None or not state.unschedulable:
+                ended.append(now)
+        if not ended:
             return maintenance
-        return dataclasses.replace(maintenance, until=format_time(now))
+        return dataclasses.replace(maintenance, until=format_time(min(ended)))
 
     def _severity(self, live: _Live, intake: _Intake, inputs: Inputs) -> Severity:
         """Severity now (data-formats §9, Severity); the caller keeps the peak."""

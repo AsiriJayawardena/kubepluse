@@ -51,7 +51,31 @@ Each run takes about 45 minutes: setup with the 16-minute settle, a 15-minute de
 
 ## Runs
 
-None yet. The testbed was removed by the user on 2026-12-21 before any S4 run started, and was recreated on 2026-12-22.
+Runs on `kubepulse-default` (recreated 2026-12-22), with `--reuse-cluster`, so they are **not reportable**. `KUBEPULSE_DASHBOARD_TOKEN` was set from the user's token file, and each run directory was grepped for the token's first 8 characters afterwards: clean.
+
+| Run directory | Mode | `pass` (impact) | `ground_truth` | T_detect − T_inject | Lead time | Notes |
+|---|---|---|---|---|---|---|
+| `results/scenarios/S4-cni-mtu-mismatch/token-control-1` | control | true (no impact) | **pass** | none | none | Rollout `r_4f87708e2087`: upgraded `[worker2]` (v1.31.4), pending `[control-plane, worker]`. Core derived `node_cordon`, `node_drain`, `node_upgrade` and `node_uncordon` on worker2 itself. No cohort detection in 900 s; recommendation `continue` in all 14 windows after the action. The counting rules matched 173 large inbound packets (2.1 MB) and dropped none. Cleanup: v1.31.2 back, no rule, no monitor |
+| `results/scenarios/S4-cni-mtu-mismatch/token-fault-1` | fault | true (23 s) | **fail** (scenario precondition, see below) | none | none | Rollout `r_7c501670ac88`. The drop rules dropped 231 packets. `rules` fired on worker2 every window from 10:04 to 10:17 (risk 1.0, `rollout_id` null), but no cohort detection appeared, and the recommendation stayed `continue` (risk 0.0) in all windows |
+| `results/scenarios/S4-cni-mtu-mismatch/token-fault-2` | fault | true (22 s) | **pass** | 240.6 s (`did`, cohort) | −218.6 s | The rerun with the reference-history precondition (31 of 30 windows). See below. `result.json` was rebuilt from the run's records, see below |
+
+**token-fault-2.** T_inject 2026-12-22T10:42:59.377Z, T_impact 10:43:21.376Z, T_detect 10:47:00Z.
+
+- **Rollout:** `r_c5705771eca2`, 1.31.2 → 1.31.4, upgraded `[worker2]`, pending `[control-plane, worker]`. The drop rules dropped 234 packets.
+- **Cohort mode singled out worker2:** 11 `did` detections on it with `probe_large_payload_success`, the first at window 10:47:00, each at risk 0.8062 and tied to the rollout (`step_id` `s_aae54380d7`, its upgrade step). None named another node.
+- **Recommendation:** `continue` at inject; **`pause`** from window 10:48:00 (risk 0.8062, after `raiseWindows` 2), still `pause` at the end. Every reason of all 10 raised windows is a cohort-mode detection: **cohort mode, not baseline, carried it.**
+- **Baseline mode stayed untied:** 27 baseline detections on worker2 (`rules` `probe_large_payload_success < 0.5` at risk 1.0, and others), all with `rollout_id` null, because the fault came after `stepHorizonWindows`. No step-mode detection.
+- **Incidents in the window** (all with `during_rollout` `r_c5705771eca2`): `network` on `cluster` (10:44:48), `unknown` on worker2 (10:45:03), and `probe_failure` on the agent DaemonSet (10:45:18).
+- **Recovery:** the drop rules were removed and verify was healthy again (`recover` event 10:58:52). Cleanup restored v1.31.2, and left no rule, monitor or node state.
+- **`result.json` was rebuilt.** The runner logged `could not encode result.json`: it passed the 38.5 KB `ground-truth.json` as a command-line argument, over the Windows limit (32,767 characters). `scenarios/run.sh` now merges the file through stdin (tested with a 45 KB document). This run's `result.json` was rebuilt from its `runner.log` (result line `pass=true impact_observed=true impact_expected=true`), `events.jsonl`, `verify.jsonl` and `ground-truth.json`, and carries a `rebuilt` field saying so.
+
+**Why token-fault-1 missed: too little reference history, a scenario precondition gap.**
+
+- **The store's history started late.** The testbed had been suspended until about 09:38 (kube-controller-manager, kube-scheduler and kube-state-metrics restarted at 09:38:44). The store's `probe_success:large_payload` series starts at 09:39:00 on every node.
+- **The rollout started too soon.** setup.sh created the RolloutMonitor at 09:42, and the rollout started at 09:42:10. Its reference period (09:12:10, 09:42:10] therefore held 4 points per node. Cohort mode needs at least 5 (data-formats §5), and no node had them, so it computed no deltas.
+- **The fault itself worked.** worker2's feature was 0.00 from 10:04 to 10:18, and `rules` saw it.
+- **The fix is in setup, not in the ground truth.** setup.sh had waited for history only on a cluster the run created. It now waits, on every cluster, until each node has at least preWindows − 2 windows of large-payload history (`kpruntime.py history`; `scenario.yaml` precondition). The fault was rerun once as `token-fault-2`.
+- **Noise in the window.** Two `probe_failure` incidents (the worker's canary liveness and the agents' readiness, both timeouts) first opened at 09:40:18, after the resume, and re-opened at 10:05:48. They are not caused by worker2's drop rule.
 
 A fault run must check:
 

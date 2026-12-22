@@ -3,7 +3,9 @@
 Everything here leaves the cluster, so the finished texts pass one `Redactor` (AGENTS.md rule 14):
 the configured masks plus ips, hostnames and tokens, whatever `remediation.redaction.enabled` says.
 The title is built from the finding and the patch target only. Text the model wrote is untrusted
-and goes into fenced `text` blocks, so it cannot add links, images, mentions or HTML. Evidence is
+and goes into fenced `text` blocks, so it cannot add links, images, mentions or HTML; every other
+value that comes from the cluster, the store or the model (path, mapping detail, ids, kinds,
+sources, step cells) is a single-line inline code span with no backticks (`_code`). Evidence is
 cited by pack item id, kind and stored source: never item texts.
 """
 
@@ -61,6 +63,14 @@ def _line(text: Any) -> str:
     return re.sub(r"[|\r\n`]+", " ", str(text or "")).strip()
 
 
+def _code(text: Any) -> str:
+    """Cluster- or model-controlled single-line text as an inline code span (review 2026-12-22 m3):
+    `_line` removes every backtick, so the span cannot close early, and inside it the host renders
+    no links, images, mentions or HTML. `(none)` when empty."""
+    value = _line(text)
+    return f"`{value}`" if value else "(none)"
+
+
 def _model_section(heading: str, text: Any) -> list[str]:
     value = text if isinstance(text, str) else ""
     return [f"### {heading} (written by the model)", "", fenced(value or "(empty)"), ""]
@@ -104,12 +114,12 @@ def render(
         "Values in this description are masked (`IP_n`, `HOST_n`, `TOKEN_n`, ...); "
         "the commit shows the real change.",
         "",
-        f"- **Finding:** `{_line(remediation.get('finding_id'))}`, KB entry `{_line(kb_id)}`, "
-        f"severity `{_line(severity)}`",
-        f"- **Object:** `{_line(object_label(target))}` (`{_line(target.get('apiVersion'))}`)",
-        f"- **File:** `{_line(path)}`, mapped by {_line(mapping_detail)}",
-        f"- **Remediation:** `{_line(remediation.get('id'))}`, model `{_line(remediation.get('model'))}`, "
-        f"prompt `{_line(remediation.get('prompt_version'))}`, grounded: {grounded}",
+        f"- **Finding:** {_code(remediation.get('finding_id'))}, KB entry {_code(kb_id)}, "
+        f"severity {_code(severity)}",
+        f"- **Object:** {_code(object_label(target))} ({_code(target.get('apiVersion'))})",
+        f"- **File:** {_code(path)}, mapped by {_code(mapping_detail)}",
+        f"- **Remediation:** {_code(remediation.get('id'))}, model {_code(remediation.get('model'))}, "
+        f"prompt {_code(remediation.get('prompt_version'))}, grounded: {grounded}",
         "",
         *_model_section("Summary", suggestion.get("summary")),
         *_model_section("Probable cause", suggestion.get("probable_cause")),
@@ -119,7 +129,7 @@ def render(
     for cited in suggestion.get("citations") or []:
         item = sources.get(str(cited)) or {}
         evidence.append(
-            f"- `{_line(cited)}` ({_line(item.get('kind') or 'unknown')}): {_line(item.get('source'))}"
+            f"- {_code(cited)} ({_code(item.get('kind') or 'unknown')}): {_code(item.get('source'))}"
         )
     if len(evidence) == 2:
         evidence.append("- none")
@@ -128,7 +138,7 @@ def render(
     for step in validation.get("steps") or []:
         if isinstance(step, Mapping):
             steps.append(
-                f"| {_line(step.get('name'))} | {_line(step.get('status'))} | {_line(step.get('detail'))} |"
+                f"| {_code(step.get('name'))} | {_code(step.get('status'))} | {_code(step.get('detail'))} |"
             )
     unsafe = validation.get("unsafe") or []
     steps += ["", f"Unsafe flags (ADR-0005): {'none' if not unsafe else len(unsafe)}.", ""]

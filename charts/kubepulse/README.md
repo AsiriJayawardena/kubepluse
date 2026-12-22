@@ -448,11 +448,15 @@ reason and the places it looked.
 
 - A read-only mount of the token Secret (key `token`) at `/etc/kubepulse/gitops/token`.
 - Read-only (`get`, `list`, `watch`) access for core to Argo CD `applications`, Flux `kustomizations`
-  and `gitrepositories`, so it can follow tracking metadata. An Application may carry inline Helm
-  values; core keeps them in its cache and snapshots like any other object field.
-- Egress on TCP 443 to any address except the link-local ranges (the Git host's address is not known
-  to the chart, and a NetworkPolicy cannot name a host). Narrow it to your Git host with an egress
-  proxy or a CNI-specific policy (for example Cilium `toFQDNs`).
+  and `gitrepositories`, so it can follow tracking metadata. Core reduces them on ingest: inline
+  Helm values, parameters, plugin env, patches and Flux substitute values are dropped and
+  credentials are stripped from repository URLs before anything reaches its cache or snapshots.
+- Egress to the Git host's port (the `remediation.gitops.repo` URL's port). On 443 (an https URL
+  without a port, or `owner/repo`) nothing is added: core may already reach TCP 443 on every address
+  for the API server. Another port (`https://git.example.com:8443/...`) is opened to every address
+  except the link-local ranges. The Git host's address is not known to the chart, and a
+  NetworkPolicy cannot name a host: narrow it with an egress proxy or a CNI-specific policy (for
+  example Cilium `toFQDNs`).
 
 Every Git host request is written to the audit log (`GET /api/v1/audit`, actions `gitops.*`) with
 the repository, branch, file and pull request URL, never the token. Titles and descriptions pass
@@ -590,7 +594,7 @@ unless your CNI loses the SNAT path to the API server.
 
 | Policy | Ingress | Egress |
 |---|---|---|
-| `kubepulse-core` | Default deny. Allowed: the kubelet's probes (node-originated traffic, which the common CNIs permit without a rule); TCP 8080 from any namespace only with `dashboard.ingress.enabled` (which needs token or oidc auth; the ingress controller's namespace is unknown to the chart, so narrow it with your own policy); TCP 8081 from VictoriaMetrics (bundled) | DNS (53/UDP and TCP, any address, so node-local DNS caches work); the API server (TCP 443 and 6443, any address); VictoriaMetrics pods on 8428 (bundled) or the port of `prometheusUrl`; the LLM provider's port from `remediation.provider.baseUrl` (when `remediation.mode` is not `none` or `incidents.explain` is not `off`; 443 for an https provider); 443 for the Git host in PR mode; the KB git URL's port; 5432 for Postgres. With the in-cluster model on, the provider rule is instead TCP 8080 to the `kubepulse-llm` pods only |
+| `kubepulse-core` | Default deny. Allowed: the kubelet's probes (node-originated traffic, which the common CNIs permit without a rule); TCP 8080 from any namespace only with `dashboard.ingress.enabled` (which needs token or oidc auth; the ingress controller's namespace is unknown to the chart, so narrow it with your own policy); TCP 8081 from VictoriaMetrics (bundled) | DNS (53/UDP and TCP, any address, so node-local DNS caches work); the API server (TCP 443 and 6443, any address); VictoriaMetrics pods on 8428 (bundled) or the port of `prometheusUrl`; the LLM provider's port from `remediation.provider.baseUrl` (when `remediation.mode` is not `none` or `incidents.explain` is not `off`; 443 for an https provider); the Git host's port in PR mode (from `remediation.gitops.repo`; 443, already open, for an https URL without a port or `owner/repo`); the KB git URL's port; 5432 for Postgres. With the in-cluster model on, the provider rule is instead TCP 8080 to the `kubepulse-llm` pods only |
 | `kubepulse-llm` (in-cluster model) | TCP 8080 only from core | DNS; TCP 443 to any address (the model download; NetworkPolicy cannot name Hugging Face) |
 | `kubepulse-vm` (bundled) | TCP 8428 only from core, the agent pods (when off the host network), and `platform.nodeCidrs` | DNS; kube-state-metrics 8080; core 8081 |
 | `kubepulse-kube-state-metrics` (bundled) | TCP 8080 only from VictoriaMetrics | The API server (443, 6443) |

@@ -1977,6 +1977,11 @@ export interface components {
              */
             node: string;
             /**
+             * Nodes
+             * @description Every node of the incident under maintenance when it was decided, sorted. The lower severity lifts when the incident spreads to a node outside this list.
+             */
+            nodes?: string[];
+            /**
              * Rollout Id
              * @description The watched rollout the node belongs to, else null.
              */

@@ -29,7 +29,7 @@ const METHOD: Readonly<Record<NonNullable<PullRequest['mapping']>['method'], str
 };
 
 /** The branch core names for a remediation (api.md "Pull requests"). */
-export function pullRequestBranch(remediationId: string): string {
+function pullRequestBranch(remediationId: string): string {
   return `kubepulse/fix-${remediationId}`;
 }
 
