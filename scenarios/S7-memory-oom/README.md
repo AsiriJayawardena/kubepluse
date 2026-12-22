@@ -46,10 +46,23 @@ grep -rqF -- "$(head -c 8 ~/.kubepulse/dashboard-token)" results/scenarios/S7-me
 
 ## Runs
 
-Filled in from the run directories below.
+Both runs on `kubepulse-default` (recreated 2026-12-22), with `--reuse-cluster`, so they are **not reportable**. `KUBEPULSE_DASHBOARD_TOKEN` was set from the user's token file, and each run directory was grepped for the token's first 8 characters afterwards: clean.
 
 | Run directory | Mode | `pass` (impact) | `ground_truth` | T_detect − T_inject | Lead time | Notes |
 |---|---|---|---|---|---|---|
+| `results/scenarios/S7-memory-oom/token-control-1` | control | true (no impact) | **pass** | none | none | The pod (on worker2) moved from 8 to 12 MiB ("s7: holding 12 MiB"). No OOM, no incident on the entity, 0 detections in the window, no rollout. Unrelated: a `probe_failure` incident on the canary DaemonSet |
+| `results/scenarios/S7-memory-oom/token-fault-1` | fault | true (66 s) | **fail** (baseline and rules detections missing) | 181.4 s (incident `opened_at`) | −116.3 s | The incident part passes; see below |
+
+**token-fault-1.** T_inject 2026-12-22T11:17:17.599Z, T_impact 11:18:22.731Z (OOMKilled, after the kubelet synced the ConfigMap volume), T_detect 11:20:19Z.
+
+- **Passed:** `fault_state` (exit 137, reason OOMKilled, 6 restarts by the end of the window, CrashLoopBackOff), `incident_opened`, `cause_rule`, `linked_change` and `not_attributed_to_upgrade`.
+- **The incident:** `i_a7665f853d166b53`, type `oom` on `apps/Deployment/s7/s7-mem`, severity `critical` (none available). Likely cause: "The container exceeded its memory limit: container alloc exited with code 137. Likely trigger: change c_1a8b6221fd15555c at 2026-12-22T11:17:18Z by kubectl-patch (configmap keys: ~target_mib)". That is the injected ConfigMap change, actor `user`, as `cause.change_id` at confidence 0.9.
+- **Not attributed to an upgrade:** no rollout, `rollouts_active` 0 in 58 samples, `during_rollout` null.
+- **Failed: `baseline_detection`.** No detection on worker2 in 600 s. The node's `pod_restarts` series (restarts per 5 minutes) went 2, 4, 4, 5, 5, 3, 2, 2, 1, from 11:19 to 11:27, so `pod_restart_rate` stayed around 1 to 2 restarts per minute. Against its 0.5 noise floor that is about 2 to 3σ, below Holt-Winters' `investigate` level (4σ for two windows), and short-lived because of the back-off. Node memory stayed flat at about 625 MB: a 64Mi container does not move `memory_pressure`.
+- **Failed: `rules_detection`**, as expected (no OOM or restart rule in v1).
+- **Recovery:** the target went back to 8 and verify was healthy (`recover` event 11:29:24).
+
+**Finding.** KubePulse's runtime detectors cannot see a single crash-looping, OOM-killed container. The signal is per node (`pod_restart_rate`), it is diluted by back-off, and `oom_kills_rate` is not in catalogue v1. The incident engine catches it within 3 minutes and names the right trigger. A workload-level restart or OOM feature, or `oom_kills_rate` from kube-state-metrics once verified, would give the detectors a signal. Reported, not tuned away (the scenario keeps one container).
 
 A fault run must check:
 
