@@ -421,7 +421,7 @@ def test_the_credentials_never_follow_a_redirect(tmp_path: Path) -> None:
             with pytest.raises(PromqlError):
                 c.query("count(up)")
     assert elsewhere.requests == []
-    assert repr(c) == "PromqlClient(auth=True)"
+    assert repr(c) == "PromqlClient(auth=True, routed=False)"
     assert "s3cr3t" not in repr(files)
 
 

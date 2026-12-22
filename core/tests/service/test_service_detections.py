@@ -240,6 +240,7 @@ def test_a_window_stores_new_detections_and_publishes_each_once(tmp_path: Path) 
         "entity": "worker-1",
         "risk": 0.9,
         "rollout_id": None,  # always-on: outside any rollout (api.md, SSE detection.created)
+        "late": False,  # scored on time (data-formats §5 "Late windows")
     }
     assert sample("kubepulse_core_detections_total", detector="rules") - before == 2
 
@@ -486,7 +487,16 @@ def test_a_slow_refit_stays_off_the_event_loop(tmp_path: Path) -> None:
         # The new detection reached the SSE broadcaster, with ids and numbers only.
         events = [e for e in core.broadcaster.replay("garbage") if e.type == "detection.created"]
         assert [e.data["id"] for e in events] == ["d_0000000000000001"]
-        assert set(events[0].data) == {"id", "ts", "detector", "entity_kind", "entity", "risk", "rollout_id"}
+        assert set(events[0].data) == {
+            "id",
+            "ts",
+            "detector",
+            "entity_kind",
+            "entity",
+            "risk",
+            "rollout_id",
+            "late",
+        }
     assert sample("kubepulse_core_event_loop_stalls_total") == stalls
     core.store.close()
 

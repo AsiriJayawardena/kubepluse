@@ -84,6 +84,29 @@ def test_catalogue_v1_availability_matches_the_spec() -> None:
     assert all(catalogue.noise_floor(name) > 0 for name in catalogue.baseline_features)
 
 
+def test_the_restart_and_oom_features_are_rule_only() -> None:
+    """data-formats §5: `container_restarts_max` and `oom_kills_rate` feed the rules detector only. Not
+    baseline (refits, the fit plan and the forecasters never read them; pod_restart_rate already models
+    restarts) and not rollout (step and cohort modes skip them, and a detection on them is never tied
+    to a rollout). The worst container is churn (masked while any node drains); OOM kills never are."""
+    catalogue = load_catalogue()
+    for name in ("container_restarts_max", "oom_kills_rate"):
+        feature = catalogue.get(name)
+        assert feature.entity_kinds == ("node",)
+        assert feature.provider is None
+        assert (feature.role, feature.baseline, feature.rollout, feature.bad_direction) == (
+            "signal",
+            False,
+            False,
+            "high",
+        )
+        assert feature.noise_floor > 0
+    assert catalogue.get("container_restarts_max").churn
+    assert not catalogue.get("oom_kills_rate").churn
+    assert catalogue.get("container_restarts_max").unit == "restarts"
+    assert catalogue.get("oom_kills_rate").unit == "kills/min"
+
+
 def test_promql_text_for_every_query() -> None:
     queries = {(name, kind): expr for name, kind, expr in FeatureExtractor(None, window_seconds=60).queries()}
     assert queries == {

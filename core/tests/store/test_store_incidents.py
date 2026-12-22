@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import inspect
 
 from kubepulse.incidents import Incident
-from kubepulse.store.db import current_revision, downgrade, sqlite_engine, upgrade
+from kubepulse.store.db import current_revision, downgrade, head_revision, sqlite_engine, upgrade
 from kubepulse.store.repo import FindingFilter, IncidentFilter, Store
 
 PREVIOUS, REVISION = "0005", "0006"  # the revision before incidents, and the incidents revision
@@ -284,7 +284,7 @@ def test_revision_0012_adds_planned_maintenance_to_a_populated_store_and_downgra
             },
         )
     upgrade(engine)
-    assert current_revision(engine) == "0012"
+    assert current_revision(engine) == head_revision()  # 0012 and later
     assert {"during_maintenance", "maintenance"} <= {
         c["name"] for c in inspect(engine).get_columns("incidents")
     }

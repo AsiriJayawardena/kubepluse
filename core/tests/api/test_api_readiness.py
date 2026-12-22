@@ -18,8 +18,10 @@ from pydantic import BaseModel
 from incidentcore import Replica, make_store
 from kubepulse.api.app import openapi_document
 from kubepulse.api.models import (
+    BackfillCheck,
     DetectorCostReport,
     DetectorsCheck,
+    MetricsStoreAddress,
     MetricsStoreCheck,
     ReadinessChecks,
     RolloutTrackingCheck,
@@ -33,7 +35,7 @@ from kubepulse.service.settings import parse_settings
 from conftest import SCHEMA_PATH, TEST_KB
 from kubefake import FakeKubeClient
 
-METRICS_ONLY = frozenset({"missing", "checked_at", "pinged_at"})  # absent without a metrics store
+METRICS_ONLY = frozenset({"missing", "checked_at", "pinged_at", "address"})  # absent without a metrics store
 
 
 @pytest.fixture
@@ -62,6 +64,7 @@ def test_every_check_validates_and_has_exactly_the_model_fields(replica: Replica
             optional = METRICS_ONLY if annotation is MetricsStoreCheck else frozenset()
             assert_same_fields(annotation, checks[name], optional=optional)
     assert_same_fields(RolloutTrackingCheck, checks["detectors"]["rollout"])
+    assert_same_fields(BackfillCheck, checks["detectors"]["backfill"])
 
 
 def test_the_configured_metrics_store_and_detector_shapes(tmp_path: Path) -> None:
@@ -79,6 +82,9 @@ def test_the_configured_metrics_store_and_detector_shapes(tmp_path: Path) -> Non
         checks = asyncio.run(core.readiness()).checks
         assert_same_fields(MetricsStoreCheck, checks["metrics_store"])
         assert set(checks["metrics_store"]) == set(MetricsStoreCheck.model_fields)
+        # A client given to core has no resolver: no mode (config.md, "Reaching the metrics store").
+        assert checks["metrics_store"]["address"] == {"mode": None, "stale_seconds": None}
+        assert_same_fields(MetricsStoreAddress, checks["metrics_store"]["address"])
         assert_same_fields(DetectorsCheck, checks["detectors"])
         ReadinessChecks.model_validate(checks)
     finally:
