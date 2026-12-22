@@ -584,6 +584,7 @@ def test_openapi_documents_the_remediation_routes(replay_env: Env) -> None:
     assert {
         "/api/v1/findings/{finding_id}/remediations",
         "/api/v1/remediations/{remediation_id}",
+        "/api/v1/remediations/{remediation_id}/pull-request",
         "/api/v1/audit",
     } <= set(paths)
-    assert "/api/v1/remediations/{remediation_id}/pull-request" not in paths  # not built yet
+    assert set(paths["/api/v1/remediations/{remediation_id}/pull-request"]) == {"get", "post"}

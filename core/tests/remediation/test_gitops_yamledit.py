@@ -23,7 +23,12 @@ from kubepulse.remediation.gitops.yamledit import (
 
 from remediationfixtures import CONTROL_PLANE_SELECTOR
 
-BGP = {"apiVersion": "crd.projectcalico.org/v1", "kind": "BGPPeer", "name": "peer-with-route-reflectors", "namespace": None}
+BGP = {
+    "apiVersion": "crd.projectcalico.org/v1",
+    "kind": "BGPPeer",
+    "name": "peer-with-route-reflectors",
+    "namespace": None,
+}
 WEB = {"apiVersion": "apps/v1", "kind": "Deployment", "name": "web", "namespace": "shop"}
 
 S1_FILE = """\
@@ -96,7 +101,9 @@ def changed_lines(before: str, after: str) -> list[tuple[str, str]]:
 
 
 def test_s1_selector_is_replaced_in_place_with_every_comment_kept() -> None:
-    after, kept = edit(S1_FILE, BGP, [{"op": "replace", "path": "/spec/peerSelector", "value": CONTROL_PLANE_SELECTOR}])
+    after, kept = edit(
+        S1_FILE, BGP, [{"op": "replace", "path": "/spec/peerSelector", "value": CONTROL_PLANE_SELECTOR}]
+    )
     assert kept
     assert changed_lines(S1_FILE, after) == [
         (
@@ -111,29 +118,62 @@ def test_other_documents_stay_byte_for_byte() -> None:
     ops = [{"op": "replace", "path": "/spec/replicas", "value": 4}]
     after, kept = edit(MULTI, WEB, ops)
     assert kept
-    assert changed_lines(MULTI, after) == [("  replicas: 3   # three for the PDB", "  replicas: 4   # three for the PDB")]
+    assert changed_lines(MULTI, after) == [
+        ("  replicas: 3   # three for the PDB", "  replicas: 4   # three for the PDB")
+    ]
     first, last = MULTI.split("---")[1], MULTI.split("---")[3]
-    assert first in after and last in after
+    assert first in after
+    assert last in after
 
 
 def test_quoting_style_is_kept_for_replaced_strings() -> None:
-    after, _ = edit(MULTI, WEB, [{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "registry.example/web:1.3"}])
+    after, _ = edit(
+        MULTI,
+        WEB,
+        [
+            {
+                "op": "replace",
+                "path": "/spec/template/spec/containers/0/image",
+                "value": "registry.example/web:1.3",
+            }
+        ],
+    )
     assert '        image: "registry.example/web:1.3"' in after
 
 
 def test_adds_removes_and_list_items_keep_kubectl_style_and_comments() -> None:
     ops = [
-        {"op": "add", "path": "/spec/template/spec/tolerations", "value": [{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}]},
-        {"op": "add", "path": "/spec/template/spec/containers/-", "value": {"name": "exporter", "image": "exporter:1"}},
+        {
+            "op": "add",
+            "path": "/spec/template/spec/tolerations",
+            "value": [
+                {"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}
+            ],
+        },
+        {
+            "op": "add",
+            "path": "/spec/template/spec/containers/-",
+            "value": {"name": "exporter", "image": "exporter:1"},
+        },
         {"op": "remove", "path": "/spec/template/spec/containers/1"},
         {"op": "add", "path": "/metadata/labels/app", "value": "web"},
         {"op": "add", "path": "/spec/template/spec/containers/0/resources/limits/memory", "value": "128Mi"},
     ]
     after, kept = edit(MULTI, WEB, ops)
     assert kept
-    for comment in ("# first document", "# quoted on purpose", "# three for the PDB", "# keep on linux", "# main container", "# trailing document"):
+    for comment in (
+        "# first document",
+        "# quoted on purpose",
+        "# three for the PDB",
+        "# keep on linux",
+        "# main container",
+        "# trailing document",
+    ):
         assert comment in after
-    assert "      tolerations:\n      - key: node-role.kubernetes.io/control-plane\n        operator: Exists\n" in after
+    assert (
+        "      tolerations:\n      - key: node-role.kubernetes.io/control-plane\n        operator: Exists\n"
+        in after
+    )
     assert "      - name: exporter\n        image: exporter:1\n" in after
     assert "sidecar" not in after
     assert "  labels:\n    app: web\n" in after  # an empty flow map becomes a block
@@ -143,15 +183,32 @@ def test_adds_removes_and_list_items_keep_kubectl_style_and_comments() -> None:
 
 
 def test_indented_sequences_are_detected_and_followed() -> None:
-    text = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  template:\n    spec:\n      containers:\n        - name: web\n          image: x\n"
-    after, kept = edit(text, {**WEB, "namespace": None}, [{"op": "add", "path": "/spec/template/spec/tolerations", "value": [{"key": "k", "operator": "Exists"}]}])
+    text = (
+        "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  template:\n    spec:\n"
+        "      containers:\n        - name: web\n          image: x\n"
+    )
+    after, kept = edit(
+        text,
+        {**WEB, "namespace": None},
+        [
+            {
+                "op": "add",
+                "path": "/spec/template/spec/tolerations",
+                "value": [{"key": "k", "operator": "Exists"}],
+            }
+        ],
+    )
     assert kept
     assert "      tolerations:\n        - key: k\n          operator: Exists\n" in after
 
 
 def test_insert_before_an_item_and_remove_a_first_key_of_an_item() -> None:
     ops = [
-        {"op": "add", "path": "/spec/template/spec/containers/0", "value": {"name": "init-like", "image": "i:1"}},
+        {
+            "op": "add",
+            "path": "/spec/template/spec/containers/0",
+            "value": {"name": "init-like", "image": "i:1"},
+        },
         {"op": "remove", "path": "/spec/template/spec/containers/1/resources"},
     ]
     after, kept = edit(MULTI, WEB, ops)
@@ -162,30 +219,49 @@ def test_insert_before_an_item_and_remove_a_first_key_of_an_item() -> None:
 
 
 def test_removing_the_only_key_leaves_an_empty_map() -> None:
-    after, _ = edit(MULTI, WEB, [{"op": "remove", "path": "/spec/template/spec/nodeSelector/kubernetes.io~1os"}])
+    after, _ = edit(
+        MULTI, WEB, [{"op": "remove", "path": "/spec/template/spec/nodeSelector/kubernetes.io~1os"}]
+    )
     assert load_documents(after)[1]["spec"]["template"]["spec"]["nodeSelector"] == {}
     assert "# keep on linux" in after
 
 
 def test_flow_collections_keep_their_style() -> None:
-    text = "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  labels: {app: web, tier: front}  # flow\n"
-    after, kept = edit(text, {"apiVersion": "v1", "kind": "Service", "name": "web"}, [{"op": "add", "path": "/metadata/labels/team", "value": "a"}])
+    text = (
+        "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  labels: {app: web, tier: front}  # flow\n"
+    )
+    after, kept = edit(
+        text,
+        {"apiVersion": "v1", "kind": "Service", "name": "web"},
+        [{"op": "add", "path": "/metadata/labels/team", "value": "a"}],
+    )
     assert kept
     assert "  labels: {app: web, tier: front, team: a}  # flow\n" in after
 
 
 def test_crlf_and_bom_are_kept() -> None:
     text = "\ufeff" + S1_FILE.replace("\n", "\r\n")
-    after, kept = edit(text, BGP, [{"op": "replace", "path": "/spec/peerSelector", "value": CONTROL_PLANE_SELECTOR}])
+    after, kept = edit(
+        text, BGP, [{"op": "replace", "path": "/spec/peerSelector", "value": CONTROL_PLANE_SELECTOR}]
+    )
     assert kept
     assert after.startswith("\ufeff# Calico")
-    assert "\r\n" in after and "\n" not in after.replace("\r\n", "")
+    assert "\r\n" in after
+    assert "\n" not in after.replace("\r\n", "")
 
 
 def test_anchors_fall_back_to_a_rewrite_of_that_document_only() -> None:
     first = "# keep me\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a  # a comment\ndata:\n  x: '1'\n"
-    text = first + "---\n# other\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n  annotations: &d\n    x: '1'\ndata: *d\n"
-    after, kept = edit(text, {"apiVersion": "v1", "kind": "ConfigMap", "name": "b"}, [{"op": "add", "path": "/metadata/labels", "value": {"a": "b"}}])
+    text = (
+        first
+        + "---\n# other\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: b\n"
+        + "  annotations: &d\n    x: '1'\ndata: *d\n"
+    )
+    after, kept = edit(
+        text,
+        {"apiVersion": "v1", "kind": "ConfigMap", "name": "b"},
+        [{"op": "add", "path": "/metadata/labels", "value": {"a": "b"}}],
+    )
     assert not kept
     assert after.startswith(first + "---\n")
     docs = load_documents(after)
@@ -194,8 +270,14 @@ def test_anchors_fall_back_to_a_rewrite_of_that_document_only() -> None:
 
 
 def test_list_documents_are_searched() -> None:
-    text = "apiVersion: v1\nkind: List\nitems:\n- apiVersion: v1\n  kind: Service\n  metadata:\n    name: other\n- apiVersion: v1\n  kind: Service\n  metadata:\n    name: web  # this one\n    namespace: shop\n"
-    [match] = find_documents(load_documents(text), {"apiVersion": "v1", "kind": "Service", "name": "web", "namespace": "shop"})
+    text = (
+        "apiVersion: v1\nkind: List\nitems:\n"
+        "- apiVersion: v1\n  kind: Service\n  metadata:\n    name: other\n"
+        "- apiVersion: v1\n  kind: Service\n  metadata:\n    name: web  # this one\n    namespace: shop\n"
+    )
+    [match] = find_documents(
+        load_documents(text), {"apiVersion": "v1", "kind": "Service", "name": "web", "namespace": "shop"}
+    )
     assert match == Match(0, ("items", "1"))
     result = apply_patch(text, match, [{"op": "add", "path": "/metadata/labels", "value": {"app": "web"}}])
     assert result.kept_formatting
@@ -211,8 +293,13 @@ def test_documents_match_on_kind_group_name_and_namespace() -> None:
     assert find_documents(docs, WEB) == [Match(1)]  # no namespace in the file: Kustomize sets it
     assert find_documents(docs, {**WEB, "namespace": "other"}) == [Match(1)]
     assert find_documents(docs, {**WEB, "apiVersion": "extensions/v1beta1"}) == []
-    assert find_documents(docs, {"apiVersion": "v1", "kind": "Service", "name": "web", "namespace": "other"}) == []
-    assert find_documents(docs, {"apiVersion": "v1", "kind": "Service", "name": "web", "namespace": "shop"}) == [Match(2)]
+    assert (
+        find_documents(docs, {"apiVersion": "v1", "kind": "Service", "name": "web", "namespace": "other"})
+        == []
+    )
+    assert find_documents(
+        docs, {"apiVersion": "v1", "kind": "Service", "name": "web", "namespace": "shop"}
+    ) == [Match(2)]
 
 
 # ---------------------------------------------------------------- refusals
@@ -221,7 +308,14 @@ def test_documents_match_on_kind_group_name_and_namespace() -> None:
 def test_a_failed_test_op_or_a_missing_path_is_refused() -> None:
     match = Match(0)
     with pytest.raises(PatchError, match="test failed"):
-        apply_patch(S1_FILE, match, [{"op": "test", "path": "/spec/peerSelector", "value": "x"}, {"op": "replace", "path": "/spec/peerSelector", "value": "y"}])
+        apply_patch(
+            S1_FILE,
+            match,
+            [
+                {"op": "test", "path": "/spec/peerSelector", "value": "x"},
+                {"op": "replace", "path": "/spec/peerSelector", "value": "y"},
+            ],
+        )
     with pytest.raises(PatchError, match="does not exist"):
         apply_patch(S1_FILE, match, [{"op": "replace", "path": "/spec/asNumber", "value": 64512}])
 
@@ -247,7 +341,9 @@ def test_json_patch_semantics() -> None:
     with pytest.raises(PatchError):
         apply(doc, [{"op": "test", "path": "/c", "value": 1}])  # true is not 1 in JSON
     assert doc == {"a": {"b": [1, 2]}, "c": True}  # the input is never changed
-    assert primitives(doc, [{"op": "move", "from": "/c", "path": "/d"}, {"op": "test", "path": "/d", "value": True}]) == [
+    assert primitives(
+        doc, [{"op": "move", "from": "/c", "path": "/d"}, {"op": "test", "path": "/d", "value": True}]
+    ) == [
         {"op": "remove", "path": "/c"},
         {"op": "add", "path": "/d", "value": True},
     ]
@@ -255,7 +351,9 @@ def test_json_patch_semantics() -> None:
 
 def test_strategic_merge_maps_become_operations_and_object_lists_are_refused() -> None:
     doc = {"spec": {"template": {"spec": {"nodeSelector": {"a": "1", "b": "2"}}}}}
-    ops = strategic_ops(doc, {"spec": {"template": {"spec": {"nodeSelector": {"a": None, "c": "3"}, "hostNetwork": False}}}})
+    ops = strategic_ops(
+        doc, {"spec": {"template": {"spec": {"nodeSelector": {"a": None, "c": "3"}, "hostNetwork": False}}}}
+    )
     assert ops == [
         {"op": "remove", "path": "/spec/template/spec/nodeSelector/a"},
         {"op": "add", "path": "/spec/template/spec/nodeSelector/c", "value": "3"},

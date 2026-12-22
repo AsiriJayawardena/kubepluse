@@ -1,0 +1,98 @@
+# S8: bad application rollout, the attribution test. Spec: docs/specs/scenarios.md (S8). Ground truth
+# is written before the scripts and is never changed to make a detector or the incident engine pass
+# (report misses instead). scenarios/lib/kpruntime.py writes the run's ground-truth.json, which
+# result.json embeds as `ground_truth`.
+id: S8
+slug: S8-bad-app-rollout
+name: "Bad application rollout: a readiness probe on the wrong port"
+summary: >-
+  Deployment s8-web (3 replicas, healthy v1) is updated to v2, whose readiness probe points at a
+  port the container does not listen on. The new pods never become ready, the rolling update stalls
+  with one replica fewer than desired, and the old pods keep serving. KubePulse should report it,
+  link it to the application rollout (the Deployment change) in the incident and the timeline, and
+  attribute nothing to a cluster upgrade: no RolloutMonitor recommendation, no detection tied to a
+  rollout. This is where Coroot's deployment tracking overlaps.
+category: runtime
+detection_modes:
+  pre_change: false
+  runtime: [baseline]                 # node and cluster detectors; nothing in v1 scores a workload
+  incidents: [probe_failure]
+  attribution: application rollout, not a cluster upgrade
+
+testbed:
+  tier: 1
+  profile: default
+  kind_version: v0.25.0
+  node_image: kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e
+  nodes: {control_plane: 1, workers: 2}
+  cni: {name: kindnet}
+  kubepulse: installed from the working tree (agent with otelcol sidecar, canary, core, bundled VictoriaMetrics), token auth
+  probe_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+versions:
+  current: "1.31"
+  target: "1.32"                      # unused: no pre-change part
+
+precondition:
+  - KubePulse core ready, the incident loop running, no rollout in phase Watching
+  - no open probe_failure incident, and at least 2 x resolveAfterMinutes + 60 s since the last S8 fault on this cluster (so the incident opens new, not re-opens)
+  - "namespace s8: Service s8-web and Deployment s8-web v1 (3 replicas, RollingUpdate maxSurge 1, maxUnavailable 1, busybox httpd on :8080, readiness probe GET /index.html on 8080), all available"
+  - verify.sh healthy
+
+fault:
+  method: none                        # an application change, not a stand-in for an upgrade step
+  action: kubectl apply of Deployment s8-web v2 (APP_VERSION v2, readiness probe port 8081, where nothing listens)
+  script: inject.sh
+  equivalence:
+    claim: >-
+      n/a (a direct fault). With maxUnavailable 1 the controller scales the old ReplicaSet to 2 and
+      the new one to 2; the new pods run but fail their readiness probe (connection refused), so
+      available replicas stay at 2 of 3 until the progress deadline, and the rollout never
+      completes.
+    sources: []
+    not_reproduced:
+      - a rollout that also breaks traffic (the old replicas keep serving; nothing crashes)
+      - the same bad rollout during a cluster upgrade (the stronger attribution test, with a rollout context to stay out of); not built
+  real_upgrade_validation:
+    status: not-needed
+    tier: 1
+
+ground_truth:
+  pre_change:
+    expected_findings: []
+  runtime:
+    impact:
+      metric: available_replica_shortfall   # verify.sh: available < desired for more than 120 s (age of the newest ReplicaSet)
+      within_s: 300
+      expected: true
+    expected_detections: []           # runtime detectors score nodes and the cluster only (data-formats section 5); a readiness failure moves no node feature. Any that appear are reported
+    attribution: no RolloutMonitor in phase Watching, no recommendation, every detection in the window has rollout_id null, the incident's during_rollout is null
+  incidents:
+    window_s: 360                     # openAfterSeconds (120) of ContainerNotReady / Unhealthy signal
+    expected:
+      - entity: apps/Deployment/s8/s8-web
+        type: probe_failure
+        cause_rule: probe_failure
+        cause_change: the change record of the v2 apply (Deployment s8/s8-web, readinessProbe among its fields)
+        during_rollout: null
+    timeline: the incident's own timeline holds that change, and GET /timeline shows the incident and the change and no rollout step
+
+control:
+  action: kubectl apply of Deployment s8-web v1.1 (APP_VERSION v1.1, readiness probe on 8080), the same object and call as the fault
+  script: control.sh
+  expected:
+    impact: false
+    rollout: completes
+    incidents: none on apps/Deployment/s8/s8-web
+    attribution: no rollout, no recommendation
+  expected_findings: []
+
+references:
+  - docs/specs/scenarios.md (S8)
+  - docs/specs/data-formats.md sections 5 (Attribution (S8)) and 9 (signals, the probe_failure row, likely trigger, links)
+  - docs/specs/api.md "Incidents", the timeline
+
+notes:
+  - Not run yet. The kind testbed was removed by the user on 2026-12-21 before any S8 run started; README.md lists what each run must check.
+  - The spec's verify ("available replicas below desired for more than 120 s") needs maxUnavailable >= 1; with the default 25% of 3 replicas (0 unavailable) the old replicas keep availability at 3 and the rollout stalls without a shortfall. The manifest sets maxUnavailable 1.
+  - The spec says "a detection exists". In v1 no runtime detector scores workloads, so the KubePulse signal for a stalled application rollout is the probe_failure incident; node-level detections in the window are recorded as evidence.

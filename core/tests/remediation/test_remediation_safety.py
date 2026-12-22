@@ -1,7 +1,9 @@
 """Remediation safety guarantees that are about the code itself (ADR-0005; AGENTS.md rules 14 to 16).
 
 - Nothing in the remediation or redaction code, or its API routes, can write to a cluster: they do
-  not import a cluster client and contain no write verb aimed at the API server.
+  not import a cluster client and contain no write verb aimed at the API server. The only outbound
+  writes go to the LLM provider and, in pull-request mode, the configured Git host, which is never
+  asked to merge, delete or force anything.
 - The provider key is a runtime option read from a mounted file; a configured key that is not
   mounted refuses start-up, and the key never appears in the settings model.
 """
@@ -12,6 +14,7 @@ import ast
 import io
 import json
 import logging
+import re
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,8 +23,8 @@ import pytest
 
 from kubepulse.cli import build_parser
 from kubepulse.service import logs
-from kubepulse.service.defaults import DEFAULT_LLM_API_KEY_FILE
-from kubepulse.service.serve import ServeArgs, ServeError, check_llm_api_key, serve
+from kubepulse.service.defaults import DEFAULT_GITOPS_TOKEN_FILE, DEFAULT_LLM_API_KEY_FILE
+from kubepulse.service.serve import ServeArgs, ServeError, check_gitops, check_llm_api_key, serve
 from kubepulse.service.settings import ConfigError, Settings, is_cluster_local, parse_settings
 
 from conftest import PACKAGE_DIR
@@ -52,6 +55,9 @@ def imports(path: Path) -> set[str]:
     return found
 
 
+GIT_HOST = PACKAGE_DIR / "remediation" / "gitops" / "hosts.py"
+
+
 @pytest.mark.parametrize("path", ADVISE_ONLY, ids=lambda p: p.name)
 def test_advise_only_code_has_no_cluster_client(path: Path) -> None:
     used = imports(path)
@@ -59,16 +65,67 @@ def test_advise_only_code_has_no_cluster_client(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert ".kube." not in text
     assert "kube.request" not in text
-    for verb in ('"PATCH"', '"PUT"', '"DELETE"'):
+    for verb in ('"PATCH"', '"DELETE"'):
         assert verb not in text
+    if path != GIT_HOST:  # the Git host client PUTs one file to its own branch (below)
+        assert '"PUT"' not in text
 
 
-def test_the_only_post_is_to_the_provider() -> None:
-    hits = [p.name for p in ADVISE_ONLY if '"POST"' in p.read_text(encoding="utf-8")]
-    assert hits == ["openai_compatible.py"]
+def test_outbound_writes_go_only_to_the_provider_and_the_git_host() -> None:
+    posts = sorted(p.name for p in ADVISE_ONLY if '"POST"' in p.read_text(encoding="utf-8"))
+    assert posts == ["hosts.py", "openai_compatible.py"]
+    assert [p.name for p in ADVISE_ONLY if '"PUT"' in p.read_text(encoding="utf-8")] == ["hosts.py"]
     text = (PACKAGE_DIR / "remediation" / "openai_compatible.py").read_text(encoding="utf-8")
     assert '"POST", f"{self.base_url}/chat/completions"' in text
     assert "follow_redirects=False" in text
+
+
+def test_the_git_host_client_never_merges_deletes_or_leaves_its_host() -> None:
+    """Pull-request mode (api.md "Pull requests"): a branch, one commit, a request; never a merge,
+    a delete, a force push or another host. The behaviour is tested in test_pull_requests.py."""
+    text = GIT_HOST.read_text(encoding="utf-8")
+    assert "base_url=self.repo.api_base" in text
+    assert "follow_redirects=False" in text
+    assert "trust_env=False" in text
+    assert not re.search(
+        r"/merge[\"'/?]", text
+    )  # GitHub /pulls/{n}/merge, GitLab /merge_requests/{iid}/merge
+    for word in (
+        "merge_when_pipeline_succeeds",
+        "auto_merge",
+        "automerge",
+        '"force"',
+        "force=",
+        '"DELETE"',
+        '"PATCH"',
+    ):
+        assert word not in text  # GitHub's ref update takes "force"; nothing here sends it
+    prs = (PACKAGE_DIR / "remediation" / "pullrequests.py").read_text(encoding="utf-8")
+    assert 'BRANCH_PREFIX: Final = "kubepulse/fix-"' in prs
+
+
+def test_a_pull_request_mode_config_needs_its_repository_and_token(tmp_path: Path) -> None:
+    token = tmp_path / "token"
+    ok = {"repo": "https://github.com/acme/gitops", "tokenSecret": "kubepulse-git"}
+    with pytest.raises(ServeError, match="--gitops-token-file") as info:
+        check_gitops(settings(mode="pull-request", gitops=ok), token)
+    assert str(tmp_path) not in str(info.value)
+    token.write_text("ghp_not_a_real_token_000000000000", encoding="utf-8")
+    check_gitops(settings(mode="pull-request", gitops=ok), token)
+    for bad in (
+        {**ok, "repo": ""},
+        {**ok, "repo": "http://github.com/acme/gitops"},
+        {**ok, "tokenSecret": ""},
+    ):
+        with pytest.raises(ServeError, match="pull-request") as info:
+            check_gitops(settings(mode="pull-request", gitops=bad), token)
+        assert "http://github.com" not in str(info.value)
+    check_gitops(
+        settings(gitops={"repo": "", "tokenSecret": ""}), tmp_path / "missing"
+    )  # advise: nothing needed
+    args = build_parser().parse_args(["serve"])
+    assert args.gitops_token_file == str(DEFAULT_GITOPS_TOKEN_FILE)
+    assert DEFAULT_GITOPS_TOKEN_FILE.as_posix() == "/etc/kubepulse/gitops/token"
 
 
 # ---------------------------------------------------------------- runtime option and settings

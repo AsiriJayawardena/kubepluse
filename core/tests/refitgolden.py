@@ -11,6 +11,9 @@ Regenerated on 2026-12-20 for two deliberate changes (data-formats §5, "Bad dir
 "Definition fingerprints"): every Holt-Winters series gained `fingerprint`, and every explanation
 gained its direction note (`falling is bad`). A diff of the old and new documents showed nothing
 else moved: the same 28 detections with the same ids, risks and signals, and the same refits.
+
+Regenerated again on 2026-12-21 for "No bare selectors" (data-formats §5): the queries of five
+features changed, so their fingerprints did. The diff touches only `fingerprint` lines.
 """
 
 from __future__ import annotations

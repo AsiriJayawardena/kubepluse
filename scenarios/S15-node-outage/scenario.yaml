@@ -84,7 +84,11 @@ ground_truth:
         affected_pods: the s15-web pod on the node appears in affected.pod_keys
     agent_silent_within_s: 30           # "about 30 s"; checked at 45 s (docker stop up to 10 s, 5 s polling)
     pods_open_no_own_incidents: true    # no incident on a namespace-s15 entity
-    peer_probes_fail: the agents on the running nodes report kubepulse_probe_success_ratio below 1 for cross_node_pod or cross_node_host
+    peer_probes_fail: >-
+      the agents on the running nodes report kubepulse_probe_success_ratio below 1 for cross_node_pod or
+      cross_node_host at some point between inject and the node being marked NotReady (about the first
+      minute; sampled every few seconds). It returning to 1 afterwards is expected, because agents probe
+      only Ready canaries (docs/specs/scenarios.md S15, decided 2026-12-22)
     resolves_within: incidents.resolveAfterMinutes after the node is Ready again (checked at that plus 30 s)
     checks_without_token: >-
       Without KUBEPULSE_DASHBOARD_TOKEN only core's metrics and /readyz are read: the incident check

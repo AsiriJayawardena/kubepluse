@@ -280,7 +280,7 @@ eq "kpjson get default" "dflt" "$(printf '{}' | kp_py "$KP_JSON_PY" get - missin
 eq "kpjson fields: missing keys print null" "1 null" "$(printf '{"a":1}' | kp_py "$KP_JSON_PY" fields - a b | tr '\t' ' ' | tr -d '\r')"
 check "kpjson host-memory is JSON" sh -c '"$1" -I "$2" host-memory | "$1" -I "$2" check-json - --require total_bytes,available_bytes' sh "$KP_PY" "$KP_JSON_PY"
 check "python sources compile" kp_py -c 'import sys; [compile(open(p, encoding="utf-8").read(), p, "exec") for p in sys.argv[1:]]' \
-  "$ROOT/testbed/kpjson.py" "$ROOT/scenarios/lib/scenario_tool.py" "$ROOT/scenarios/lib/kpcore.py"
+  "$ROOT/testbed/kpjson.py" "$ROOT/scenarios/lib/scenario_tool.py" "$ROOT/scenarios/lib/kpcore.py" "$ROOT/scenarios/lib/kpruntime.py"
 
 # ------------------------------------------------------------------ 4. profiles and scenarios
 section "4. profiles, pins and scenario contracts"
@@ -524,6 +524,23 @@ check "kpcore amend: sets a check and recomputes the status" kp_py "$KPCORE" ame
 eq "kpcore amend: status after amend" pass "$(kp_py "$KP_JSON_PY" get "$(kp_native_path "$TMP/gt/ground-truth.json")" status | tr -d '\r')"
 check_fails "kpcore check: S14 fault needs --variant" kp_py "$KPCORE" check --context kind-kubepulse-x --run-dir "$(kp_native_path "$TMP/gt")" \
   --scenario S14 --mode fault --window-s 1 --namespace s14 --selector a=b
+
+# ------------------------------------------------------------------ kpruntime.py (S4, S5, S7, S8 runtime checks)
+section "kpruntime.py: detection filters, recommendation attribution, rule counters (no cluster)"
+KPRUNTIME="$ROOT/scenarios/lib/kpruntime.py"
+check "kpruntime selftest" kp_py "$KPRUNTIME" selftest
+check_fails "kpruntime check: S4 needs --node and --rollout-name" kp_py "$KPRUNTIME" check --context kind-kubepulse-x \
+  --run-dir "$(kp_native_path "$TMP/gt")" --scenario S4 --mode fault --window-s 1
+check_fails "kpruntime check: S8 needs --namespace, --selector, --deployment" kp_py "$KPRUNTIME" check --context kind-kubepulse-x \
+  --run-dir "$(kp_native_path "$TMP/gt")" --scenario S8 --mode fault --window-s 1
+mkdir -p "$TMP/s8"
+SCENARIO_DIR="$ROOT_POSIX/scenarios/S8-bad-app-rollout"
+# shellcheck source=scenarios/S8-bad-app-rollout/lib-s8.sh
+. "$SCENARIO_DIR/lib-s8.sh"
+s8_render v2 8081 "$TMP/s8/v2.yaml"
+contains "S8: s8_render sets the version" "$(cat "$TMP/s8/v2.yaml")" 'value: "v2"'
+contains "S8: s8_render sets the readiness port" "$(cat "$TMP/s8/v2.yaml")" 'port: 8081'
+unset SCENARIO_DIR
 
 # ------------------------------------------------------------------ summary
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

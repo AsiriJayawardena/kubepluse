@@ -1,0 +1,24 @@
+# S8 namespace and Service (docs/specs/scenarios.md, S8). The Deployment is rendered per version from
+# s8-deployment.yaml.tmpl.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s8
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s8-web
+  namespace: s8
+  labels:
+    app.kubernetes.io/name: s8-web
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  selector:
+    app.kubernetes.io/name: s8-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

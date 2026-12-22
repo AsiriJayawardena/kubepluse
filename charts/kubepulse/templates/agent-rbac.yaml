@@ -17,7 +17,9 @@ metadata:
   labels:
     {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
 rules:
-  # Its own Node: cordon and kubelet-version changes mark the upgrade window.
+  # Its own Node: cordon and kubelet-version changes mark the upgrade window. In large-cluster mode
+  # also its own zone's Node names: one label-selected list in the Table form every 30 minutes
+  # (agent-protocol.md, "Sampled canary peers").
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch"]

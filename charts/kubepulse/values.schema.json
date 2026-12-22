@@ -148,6 +148,18 @@
             "maxOpenFiles": {"type": "integer", "minimum": 1, "maximum": 4096, "description": "Container log files tailed at once."}
           }
         },
+        "largeCluster": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Large-cluster mode (agent-protocol.md, \"Large-cluster mode\").",
+          "properties": {
+            "mode": {"enum": ["auto", "on", "off"], "description": "auto: on from autoThresholdNodes nodes running a canary, off again below 90% of it."},
+            "autoThresholdNodes": {"type": "integer", "minimum": 10, "maximum": 100000},
+            "maxLeaseWritesPerSecond": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "Cluster-wide heartbeat renewal budget; the heartbeat interval grows with the node count to keep it."},
+            "sameZonePeers": {"type": "integer", "minimum": 1, "maximum": 256},
+            "crossZonePeers": {"type": "integer", "minimum": 1, "maximum": 256}
+          }
+        },
         "otelcol": {
           "type": "object",
           "additionalProperties": false,
@@ -488,9 +500,9 @@
           "additionalProperties": false,
           "properties": {
             "provider": {"enum": ["github", "gitlab"]},
-            "repo": {"type": "string", "maxLength": 512},
-            "baseBranch": {"type": "string", "minLength": 1, "maxLength": 255},
-            "tokenSecret": {"$ref": "#/definitions/optionalName"},
+            "repo": {"type": "string", "maxLength": 512, "pattern": "^$|^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9_.][A-Za-z0-9_./-]*$|^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+$", "description": "https://<host>/<owner>/<repo> (GitHub, GitHub Enterprise Server), https://<host>/<group>/<project> (GitLab), or <owner>/<repo> on github.com or gitlab.com. https only, no credentials."},
+            "baseBranch": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[^\\s~^:?*\\[\\\\]+$"},
+            "tokenSecret": {"$ref": "#/definitions/optionalName", "description": "Secret with the key token, mounted read-only at /etc/kubepulse/gitops/token in core."},
             "pathMapping": {"type": "array", "items": {"$ref": "#/definitions/pathMapping"}}
           }
         },

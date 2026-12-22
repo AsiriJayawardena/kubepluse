@@ -87,11 +87,36 @@ kp_node_cp() {
   docker cp "$(kp_native_path "$src")" "$node:$dest"
 }
 
-# kp_wait_core_window: wait until core's detector loop has scored one more window, so evidence
-# taken before an action reflects the state just before it (best effort, at most 2 windows).
-kp_wait_core_window() {
-  local w
-  w="$(kp_runtime_setting windowSeconds)"
-  case "$w" in '' | *[!0-9]*) w=60 ;; esac
-  sleep "$w"
+# kp_no_open_incident ENTITY TYPE: 0 when no incident is open on ENTITY (API, with the token), or,
+# without the token, when core's open count of TYPE is 0 (metrics: the type, any entity).
+kp_no_open_incident() {
+  local n
+  n="$(kpruntime open-incidents --entity "$1" --type "$2" 2>/dev/null | kp_py "$KP_JSON_PY" get - open "" | tr -d '\r')"
+  case "$n" in 0 | 0.0) return 0 ;; *) return 1 ;; esac
+}
+
+# kp_mark_fault NAME: remember (epoch seconds, per cluster) when NAME's fault was last injected.
+kp_mark_fault() {
+  mkdir -p "$(kp_scn_cache_dir)"
+  date -u +%s >"$(kp_scn_cache_dir)/$1-last-fault"
+}
+
+# kp_wait_entity_gap NAME: wait until 2 x incidents.resolveAfterMinutes + 60 s have passed since
+# NAME's last fault on this cluster. Runs on one cluster share their incident entity, and an
+# incident that would open again within resolveAfterMinutes of resolving re-opens the old one
+# (data-formats section 9, "Re-open"); waiting this long makes every fault run open a new incident
+# (the S14 precedent).
+kp_wait_entity_gap() {
+  local f last gap now left
+  f="$(kp_scn_cache_dir)/$1-last-fault"
+  [ -f "$f" ] || return 0
+  last="$(tr -d '\r\n' <"$f")"
+  case "$last" in '' | *[!0-9]*) return 0 ;; esac
+  gap=$(($(kp_incident_setting resolveAfterMinutes 10) * 120 + 60))
+  now="$(date -u +%s)"
+  left=$((last + gap - now))
+  if [ "$left" -gt 0 ]; then
+    log "the last $1 fault on this cluster was $((now - last))s ago; waiting ${left}s so the next incident opens new (2 x resolveAfterMinutes + 60 s)"
+    sleep "$left"
+  fi
 }

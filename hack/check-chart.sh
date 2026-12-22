@@ -205,6 +205,10 @@ render_and_validate "ingress with token auth, pull-request mode, postgres, pull 
   --set remediation.mode=pull-request --set remediation.gitops.repo=example/gitops --set remediation.gitops.tokenSecret=kubepulse-git \
   --set core.storage.type=postgres --set core.storage.postgres.dsnSecret=kubepulse-pg \
   --set-json 'global.imagePullSecrets=["regcred",{"name":"other"}]'
+render_and_validate "pull-request mode with a GitLab repository URL" "$TMP/pr-gitlab.yaml" \
+  --set remediation.mode=pull-request --set remediation.gitops.provider=gitlab \
+  --set remediation.gitops.repo=https://gitlab.example.com/platform/clusters/gitops \
+  --set remediation.gitops.tokenSecret=kubepulse-gitlab
 render_and_validate "canary.peersTokenSecret (token for PUT /peers in agent and canary)" "$TMP/peers-token.yaml" \
   --set canary.peersTokenSecret=kubepulse-peers
 render_and_validate "existing-prometheus without remoteWriteUrl (otelcol scrape fallback)" "$TMP/scrape-fallback.yaml" \
@@ -251,6 +255,12 @@ py_check "VictoriaMetrics, kube-state-metrics and otelcol images pinned by diges
 py_check "apiKeySecret: core mounts key apiKey read-only at /etc/kubepulse/llm/apiKey" \
   hack/chart_checks.py llm-key "$(native "$TMP/llm-key.yaml")" kubepulse-llm
 py_check "defaults: no LLM key mount" hack/chart_checks.py llm-key "$(native "$TMP/defaults.yaml")" -
+py_check "pull-request mode: core mounts key token read-only at /etc/kubepulse/gitops/token and reads Applications, Kustomizations, GitRepositories (read-only)" \
+  hack/chart_checks.py gitops-token "$(native "$TMP/full.yaml")" kubepulse-git
+py_check "pull-request mode with a GitLab URL: the same mount and grants" \
+  hack/chart_checks.py gitops-token "$(native "$TMP/pr-gitlab.yaml")" kubepulse-gitlab
+py_check "defaults (advise): no Git token mount, no GitOps object access" \
+  hack/chart_checks.py gitops-token "$(native "$TMP/defaults.yaml")" -
 py_check "in-cluster model off (defaults): nothing renders, provider untouched" \
   hack/chart_checks.py localmodel "$(native "$TMP/defaults.yaml")" off
 py_check "in-cluster model, preset default: pinned image, non-root, verified download of the exact file, key, policies, core wiring" \
@@ -475,6 +485,12 @@ expect_render_failure "platform.nodeCidrs entry that is not a CIDR" "$SCHEMA_MSG
 expect_render_failure "platform.kubeletTls.caFile relative path" "$SCHEMA_MSG" --set platform.kubeletTls.caFile=kubelet.crt
 expect_render_failure "platform.kubeletTls.endpointHost unknown" "$SCHEMA_MSG" --set platform.kubeletTls.endpointHost=hostname
 expect_render_failure "remediation.provider.type other than openai-compatible" "$SCHEMA_MSG" --set remediation.provider.type=anthropic
+expect_render_failure "remediation.gitops.repo over http" "$SCHEMA_MSG" \
+  --set remediation.gitops.repo=http://github.com/acme/gitops
+expect_render_failure "remediation.gitops.repo with credentials in the URL" "$SCHEMA_MSG" \
+  --set remediation.gitops.repo=https://user:pass@github.com/acme/gitops
+expect_render_failure "remediation.gitops.repo as an ssh remote" "$SCHEMA_MSG" \
+  --set remediation.gitops.repo=git@github.com:acme/gitops.git
 expect_render_failure "remediation.provider.seed that is not an integer" "$SCHEMA_MSG" --set-string remediation.provider.seed=abc
 if render "$TMP/seed.yaml" --set remediation.provider.seed=42 && grep -q '^        seed: 42$' "$TMP/seed.yaml"; then
   pass "remediation.provider.seed=42 accepted and passed to core's config"

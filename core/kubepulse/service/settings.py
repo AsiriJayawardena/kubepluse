@@ -121,6 +121,16 @@ class LogTemplatesConfig(_Model):
     max_open_files: int = Field(default=256, ge=1, le=4096)
 
 
+class LargeClusterConfig(_Model):
+    """agent.largeCluster (config.md; agent-protocol.md "Large-cluster mode"). The agent reads it."""
+
+    mode: Literal["auto", "on", "off"] = "auto"
+    auto_threshold_nodes: int = Field(default=500, ge=10, le=100_000)
+    max_lease_writes_per_second: int = Field(default=100, ge=1, le=10_000)
+    same_zone_peers: int = Field(default=16, ge=1, le=256)
+    cross_zone_peers: int = Field(default=16, ge=1, le=256)
+
+
 class OtelcolConfig(_Model):
     enabled: bool = True
     image: str = ""
@@ -140,6 +150,7 @@ class AgentConfig(_Model):
     facts: FactsConfig = Field(default_factory=FactsConfig)
     probes: ProbesConfig = Field(default_factory=ProbesConfig)
     log_templates: LogTemplatesConfig = Field(default_factory=LogTemplatesConfig)
+    large_cluster: LargeClusterConfig = Field(default_factory=LargeClusterConfig)
     otelcol: OtelcolConfig = Field(default_factory=OtelcolConfig)
 
 

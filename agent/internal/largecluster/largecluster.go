@@ -65,8 +65,6 @@ const (
 	// MaxReportWithLogTemplates keeps every log template in at least one write: a template is
 	// listed for 5 minutes, so a write at least every 4 minutes carries each one.
 	MaxReportWithLogTemplates = 240 * time.Second
-	// jitterFloor is the shortest heartbeat wait as a share of the interval (package heartbeat).
-	jitterFloor = 0.9
 	// offFraction is the share of the threshold below which auto mode turns off again.
 	offFraction = 0.9
 )

@@ -108,6 +108,20 @@ rules:
   - apiGroups: ["kubepulse.example.io"]
     resources: ["nodefacts", "nodereports"]
     verbs: {{ toJson $read }}
+  {{- if eq .Values.remediation.mode "pull-request" }}
+  # Pull-request mode maps a patch target to its manifest file through GitOps tracking metadata
+  # (docs/specs/api.md, Pull requests): Argo CD Applications, Flux Kustomizations and their
+  # GitRepositories. Read-only, and only in this mode (config.md, Pull-request mode).
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: {{ toJson $read }}
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["gitrepositories"]
+    verbs: {{ toJson $read }}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

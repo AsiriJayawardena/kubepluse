@@ -80,9 +80,19 @@ Settled in the implementation (`remediation/validate.py`, `evidence.py`, `unsafe
 
 - **advise:** store the suggestion and report; show it in the UI with the validation report.
 - **pull-request:**
-  - Map object → file. Use `pathMapping` rules first, then GitOps tracking metadata (Argo CD tracking annotations or labels; Flux `kustomize.toolkit.fluxcd.io/*` labels; confirm the exact keys for your Argo CD and Flux versions), else refuse with a clear reason.
+  - Map object → file. GitOps tracking metadata first (Argo CD `argocd.argoproj.io/tracking-id` annotation or `app.kubernetes.io/instance` label → the Application's source path; Flux `kustomize.toolkit.fluxcd.io/name` and `/namespace` labels → the Kustomization's path, its GitRepository must be the configured repo), then `pathMapping` as the explicit fallback, else refuse with a clear reason. The Argo CD and Flux keys are UNVERIFIED against a live installation; confirm them for your versions.
   - Create a branch and commit the patched file. The PR body holds the summary, cited evidence, validation report and rollback.
   - Never open a PR for an invalid or unsafe suggestion.
+
+Settled in the implementation (Phase 3 track P1; api.md "Pull requests", data-formats §6 "PullRequest", config.md "Pull-request mode"):
+
+- **Modules:** `remediation/pullrequests.py` (`PullRequests`: eligibility, the store claim, mapping, the edit, Git host calls with audit, SSE, `status` refresh), `remediation/gitops/` (`repo.py` repository URLs, `hosts.py` GitHub REST v3 and GitLab REST v4, `mapping.py`, `jsonpatch.py` RFC 6902 plus map-only strategic merge, `yamledit.py`, `text.py` title/body/commit message). Core builds it in `service/core.py` with `--gitops-token-file` (`/etc/kubepulse/gitops/token`, `credentials.git_token_file`).
+- **Eligible:** completed, `status: ok` with a patch, `validation.valid`, no unsafe flag (borderline included), json-patch or strategic-merge (a manifest is refused), and no value the `tokens` mask or credentials-by-position would hide (`carries_credential`; image digests excepted). "Every validation step passed" means ADR-0010 `valid`: skipped steps are listed as skipped in the body.
+- **YAML edits** (`yamledit.py`, no new dependency): PyYAML node marks locate the changed node; scalars are replaced in place (quoting kept), keys appended at the mapping's indent, list items at the dash column, removed entries lose their lines; indentation style is detected per document. Anything else moves the edit up to the parent; at the top the one document is rewritten (`formatting: rewritten`). The result must parse back to the patched document with every other document unchanged. ruamel.yaml was rejected: it re-serialises the whole file (noisy diffs) and adds a pinned C-extension dependency.
+- **Git host:** one `httpx.AsyncClient` per operation on the repo's API base, https, `follow_redirects=False`, `trust_env=False`, 30 s per request, 8 MiB answers, 120 s for the whole POST. Token in a header only (`Authorization: Bearer` GitHub, `PRIVATE-TOKEN` GitLab). Every request is a `HostCall` written as the audit action `gitops.<call>` before the next one. Never merge, delete, force or touch the base branch (`test_remediation_safety.py`).
+- **One PR per remediation:** `Store.claim_pull_request` (revision 0011, `remediations.pull_request`); a failed attempt or a `creating` claim older than 5 minutes can be retried; branch `kubepulse/fix-<id>`; an existing branch without a PR is 409 `branch-exists`; a PR an earlier attempt opened is adopted (200).
+- **Tests:** `tests/githoststub.py` (in-memory GitHub and GitLab with documented-shape responses, hand-written from the API references, not captured live), `tests/remediation/test_gitops_*.py`, `test_pull_requests.py`, `tests/api/test_api_pull_requests.py`, `tests/store/test_store_pull_requests.py`.
+- **Not built:** PR mode for incident-analysis actions, a manifest-format PR, strategic-merge lists of objects, the dashboard button (UI track).
 
 ## Redaction (`core/kubepulse/redaction`)
 

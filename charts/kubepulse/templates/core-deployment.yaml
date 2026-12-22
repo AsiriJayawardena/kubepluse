@@ -8,8 +8,9 @@ strategy, and the chart refuses core.replicas above one (kubepulse.validate). Re
 need Postgres.
 
 Credentials are Secret volumes the kubelet mounts; the chart never reads them: the dashboard token
-(key token) at /etc/kubepulse/auth/token and the LLM provider key (key apiKey) at
-/etc/kubepulse/llm/apiKey.
+(key token) at /etc/kubepulse/auth/token, the LLM provider key (key apiKey) at
+/etc/kubepulse/llm/apiKey, and the Git host token of pull-request mode (key token) at
+/etc/kubepulse/gitops/token (core's --gitops-token-file default, so no argument is needed).
 */ -}}
 {{- $sqlite := eq .Values.core.storage.type "sqlite" -}}
 apiVersion: apps/v1
@@ -143,6 +144,12 @@ spec:
               mountPath: /etc/kubepulse/llm
               readOnly: true
             {{- end }}
+            {{- if .Values.remediation.gitops.tokenSecret }}
+            # Git host token for pull-request mode, read by core from /etc/kubepulse/gitops/token.
+            - name: gitops-token
+              mountPath: /etc/kubepulse/gitops
+              readOnly: true
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -189,6 +196,17 @@ spec:
             items:
               - key: apiKey
                 path: apiKey
+        {{- end }}
+        {{- if .Values.remediation.gitops.tokenSecret }}
+        # The user creates this Secret with the key "token", scoped to remediation.gitops.repo only;
+        # the kubelet mounts it, the chart never reads or renders it (chart README, Pull-request mode).
+        - name: gitops-token
+          secret:
+            secretName: {{ .Values.remediation.gitops.tokenSecret }}
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
         {{- end }}
 ---
 apiVersion: v1

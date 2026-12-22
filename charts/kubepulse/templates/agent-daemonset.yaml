@@ -118,6 +118,20 @@ spec:
               value: /etc/kubepulse/peers/token
             {{- end }}
             {{- end }}
+            {{- with .Values.agent.largeCluster }}
+            # Large-cluster mode (agent-protocol.md, "Large-cluster mode"). The zone reading uses
+            # the nodes get/list the ClusterRole already grants.
+            - name: KUBEPULSE_LARGE_CLUSTER
+              value: {{ .mode | quote }}
+            - name: KUBEPULSE_LARGE_CLUSTER_AUTO_THRESHOLD_NODES
+              value: {{ .autoThresholdNodes | int | quote }}
+            - name: KUBEPULSE_LARGE_CLUSTER_MAX_LEASE_WRITES_PER_SECOND
+              value: {{ .maxLeaseWritesPerSecond | int | quote }}
+            - name: KUBEPULSE_LARGE_CLUSTER_SAME_ZONE_PEERS
+              value: {{ .sameZonePeers | int | quote }}
+            - name: KUBEPULSE_LARGE_CLUSTER_CROSS_ZONE_PEERS
+              value: {{ .crossZonePeers | int | quote }}
+            {{- end }}
             {{- with .Values.agent.logTemplates }}
             # Log-template mining (agent-protocol.md, "Log templates (Drain)"). Off by default; the
             # paths above are mounted read-only only while it is on.

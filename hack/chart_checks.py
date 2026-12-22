@@ -17,6 +17,9 @@
                                                      otelcol) are pinned by sha256 digest
     chart_checks.py llm-key RENDERED SECRET|-        core mounts Secret SECRET (key apiKey) read-only at
                                                      /etc/kubepulse/llm/apiKey; "-" = no such mount
+    chart_checks.py gitops-token RENDERED SECRET|-   pull-request mode: core mounts Secret SECRET (key token)
+                                                     read-only at /etc/kubepulse/gitops/token and reads the
+                                                     Argo CD and Flux tracking objects; "-" = neither
     chart_checks.py localmodel RENDERED MODE         remediation.localModel: MODE off renders nothing; on:<preset>|on:custom
                                                      checks the Deployment, pinned image, verified download, key, policies
     chart_checks.py netpols RENDERED                 bundled render: core, VictoriaMetrics and
@@ -423,6 +426,76 @@ def check_llm_key(rendered: str, secret: str) -> list[str]:
     if not problems:
         state = f"mounts secret {secret} key apiKey at {LLM_KEY_DIR}/apiKey" if secret != "-" else "no key mount"
         print(f"chart_checks: llm-key: core {state}")
+    return problems
+
+
+# --------------------------------------------------------------------------- Git host token (PR mode)
+GITOPS_TOKEN_DIR = "/etc/kubepulse/gitops"
+GITOPS_READ_GROUPS = {
+    "argoproj.io": ["applications"],
+    "kustomize.toolkit.fluxcd.io": ["kustomizations"],
+    "source.toolkit.fluxcd.io": ["gitrepositories"],
+}
+
+
+def check_gitops_token(rendered: str, secret: str) -> list[str]:
+    """`remediation.gitops.tokenSecret`: core mounts key token read-only at /etc/kubepulse/gitops/token
+    (no subPath, so a rotated token reaches the file). With "-": no mount. Also: core's ClusterRole
+    reads Argo CD Applications, Flux Kustomizations and GitRepositories only in pull-request mode,
+    read-only."""
+    problems: list[str] = []
+    docs = load_docs(rendered)
+    core = find(docs, "Deployment", "kubepulse-core")
+    if core is None:
+        return ["no kubepulse-core Deployment"]
+    spec = pod_spec(core)
+    vols = {v["name"]: v for v in spec.get("volumes") or []}
+    mounts = [
+        m for c in spec.get("containers") or [] for m in c.get("volumeMounts") or [] if m.get("mountPath") == GITOPS_TOKEN_DIR
+    ]
+    role = find(docs, "ClusterRole", "kubepulse-core") or {}
+    granted = {
+        (group, res): rule.get("verbs")
+        for rule in role.get("rules") or []
+        for group in rule.get("apiGroups") or []
+        for res in rule.get("resources") or []
+    }
+    gitops_rules = {k: v for k, v in granted.items() if k[0] in GITOPS_READ_GROUPS}
+    if secret == "-":
+        if mounts:
+            problems.append(f"{GITOPS_TOKEN_DIR} is mounted although remediation.gitops.tokenSecret is empty")
+        if gitops_rules:
+            problems.append(f"core reads GitOps objects outside pull-request mode: {sorted(gitops_rules)}")
+    else:
+        if len(mounts) != 1:
+            return [f"expected one mount at {GITOPS_TOKEN_DIR}, found {len(mounts)}"]
+        m = mounts[0]
+        if not m.get("readOnly"):
+            problems.append(f"{GITOPS_TOKEN_DIR} must be mounted read-only")
+        if m.get("subPath"):
+            problems.append(f"{GITOPS_TOKEN_DIR} must not use subPath (the kubelet would not refresh a rotated token)")
+        src = (vols.get(m["name"]) or {}).get("secret") or {}
+        if src.get("secretName") != secret:
+            problems.append(f"{GITOPS_TOKEN_DIR} comes from secret {src.get('secretName')!r}, expected {secret!r}")
+        if src.get("items") != [{"key": "token", "path": "token"}]:
+            problems.append(f"{GITOPS_TOKEN_DIR}: the Secret volume must project exactly key token to the file token")
+        for group, resources in GITOPS_READ_GROUPS.items():
+            for res in resources:
+                verbs = gitops_rules.get((group, res))
+                if verbs is None:
+                    problems.append(f"pull-request mode: core cannot read {res}.{group}")
+                elif sorted(verbs) != ["get", "list", "watch"]:
+                    problems.append(f"pull-request mode: {res}.{group} must be read-only, got {verbs}")
+        extra = set(gitops_rules) - {(g, r) for g, rs in GITOPS_READ_GROUPS.items() for r in rs}
+        if extra:
+            problems.append(f"pull-request mode grants more than the tracking objects: {sorted(extra)}")
+    if not problems:
+        state = (
+            f"mounts secret {secret} key token at {GITOPS_TOKEN_DIR}/token; reads the GitOps tracking objects"
+            if secret != "-"
+            else "no token mount, no GitOps object access"
+        )
+        print(f"chart_checks: gitops-token: core {state}")
     return problems
 
 
@@ -990,6 +1063,8 @@ def main(argv: list[str]) -> int:
         problems = check_pinned_images(args)
     elif cmd == "llm-key" and len(args) == 2:
         problems = check_llm_key(*args)
+    elif cmd == "gitops-token" and len(args) == 2:
+        problems = check_gitops_token(*args)
     elif cmd == "localmodel" and len(args) == 2:
         problems = check_localmodel(*args)
     elif cmd == "netpols" and len(args) == 1:

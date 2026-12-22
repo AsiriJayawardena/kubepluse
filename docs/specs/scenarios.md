@@ -210,5 +210,5 @@ S10 feeds the false-positive rates in E1 and E2.
   - The agent is silent within about 30 s.
   - A `node_down` incident on `Node/<cluster>-worker2` opens within 3 min, listing the affected pods.
   - Those pods don't open incidents of their own.
-  - The other nodes' cross-node probes to its canary fail.
+  - The other nodes' cross-node probes to its canary fail until the node is marked NotReady (about 40 s after the stop, when the node lifecycle controller also marks its pods not ready). After that the agents drop it as a peer, because they probe only Ready canaries (`docs/specs/agent-protocol.md`, "Remote canaries"), so probe success on the running nodes returns to 1 while the node is still down. The check samples the probes from inject onward and passes if they drop below 1 at any point in that first minute. The `node_down` incident comes from the silent agent and the node status, not from probes. Probing a node already known to be down would add no information, and it would drag down every node's probe success into a misleading cluster-wide `network` signal (decided 2026-12-22).
   - The incident resolves within `incidents.resolveAfterMinutes` of restore.

@@ -29,7 +29,9 @@ def _sha(*parts: str) -> str:
 
 
 class FakeGitHost:
-    def __init__(self, provider: str, files: Mapping[str, str], *, token: str = TOKEN, base: str = "main") -> None:
+    def __init__(
+        self, provider: str, files: Mapping[str, str], *, token: str = TOKEN, base: str = "main"
+    ) -> None:
         self.provider = provider
         self.token = token
         self.base = base
@@ -52,7 +54,15 @@ class FakeGitHost:
 
     def add_pull(self, branch: str, *, state: str = "open", merged: bool = False) -> dict[str, Any]:
         number = len(self.pulls) + 1
-        pull = {"number": number, "head": branch, "base": self.base, "title": "earlier", "body": "", "state": state, "merged": merged}
+        pull = {
+            "number": number,
+            "head": branch,
+            "base": self.base,
+            "title": "earlier",
+            "body": "",
+            "state": state,
+            "merged": merged,
+        }
         self.pulls.append(pull)
         return pull
 
@@ -132,7 +142,9 @@ class FakeGitHost:
 
     def _gh_ref(self, branch: str) -> httpx.Response:
         if branch not in self.branches:
-            return self._json(404, {"message": "Not Found", "documentation_url": "https://docs.github.com/rest"})
+            return self._json(
+                404, {"message": "Not Found", "documentation_url": "https://docs.github.com/rest"}
+            )
         sha = self.branches[branch]
         return self._json(
             200,
@@ -140,7 +152,11 @@ class FakeGitHost:
                 "ref": f"refs/heads/{branch}",
                 "node_id": "REF_x",
                 "url": f"https://api.github.com/repos/acme/gitops/git/refs/heads/{branch}",
-                "object": {"type": "commit", "sha": sha, "url": f"https://api.github.com/repos/acme/gitops/git/commits/{sha}"},
+                "object": {
+                    "type": "commit",
+                    "sha": sha,
+                    "url": f"https://api.github.com/repos/acme/gitops/git/commits/{sha}",
+                },
             },
         )
 
@@ -155,7 +171,9 @@ class FakeGitHost:
             {"path": p, "mode": "100644", "type": "blob", "sha": self.blob_sha(t), "size": len(t.encode())}
             for p, t in sorted(files.items())
         ]
-        return self._json(200, {"sha": sha, "url": "https://api.github.com/x", "tree": tree, "truncated": False})
+        return self._json(
+            200, {"sha": sha, "url": "https://api.github.com/x", "tree": tree, "truncated": False}
+        )
 
     def _gh_contents(self, path: str, ref: str) -> httpx.Response:
         files = self.commits.get(ref) or self.commits.get(self.branches.get(ref, ""), None)
@@ -195,7 +213,13 @@ class FakeGitHost:
         sha = _sha("commit", branch, str(body["message"]), files[path])
         self.commits[sha] = files
         self.branches[branch] = sha
-        return self._json(200, {"content": {"path": path, "sha": self.blob_sha(files[path])}, "commit": {"sha": sha, "message": body["message"]}})
+        return self._json(
+            200,
+            {
+                "content": {"path": path, "sha": self.blob_sha(files[path])},
+                "commit": {"sha": sha, "message": body["message"]},
+            },
+        )
 
     def _gh_find(self, params: Mapping[str, str]) -> httpx.Response:
         owner, _, branch = params.get("head", "").partition(":")
@@ -203,7 +227,15 @@ class FakeGitHost:
         return self._json(200, [self._gh_pull(p) for p in self.pulls if p["head"] == branch])
 
     def _gh_open(self, body: Mapping[str, Any]) -> httpx.Response:
-        pull = {"number": len(self.pulls) + 1, "head": body["head"], "base": body["base"], "title": body["title"], "body": body["body"], "state": "open", "merged": False}
+        pull = {
+            "number": len(self.pulls) + 1,
+            "head": body["head"],
+            "base": body["base"],
+            "title": body["title"],
+            "body": body["body"],
+            "state": "open",
+            "merged": False,
+        }
         self.pulls.append(pull)
         return self._json(201, self._gh_pull(pull))
 
@@ -256,20 +288,38 @@ class FakeGitHost:
         if name not in self.branches:
             return self._json(404, {"message": "404 Branch Not Found"})
         sha = self.branches[name]
-        return self._json(200, {"name": name, "merged": False, "protected": name == self.base, "commit": {"id": sha, "short_id": sha[:8], "title": "x"}})
+        return self._json(
+            200,
+            {
+                "name": name,
+                "merged": False,
+                "protected": name == self.base,
+                "commit": {"id": sha, "short_id": sha[:8], "title": "x"},
+            },
+        )
 
     def _gl_tree(self, params: Mapping[str, str]) -> httpx.Response:
         files = self.commits.get(params["ref"]) or self.commits.get(self.branches.get(params["ref"], ""), {})
         under = params.get("path", "").strip("/")
         entries = [
-            {"id": self.blob_sha(t), "name": p.rsplit("/", 1)[-1], "type": "blob", "path": p, "mode": "100644"}
+            {
+                "id": self.blob_sha(t),
+                "name": p.rsplit("/", 1)[-1],
+                "type": "blob",
+                "path": p,
+                "mode": "100644",
+            }
             for p, t in sorted(files.items())
             if not under or p.startswith(under + "/")
         ]
         per_page, page = int(params.get("per_page", "20")), int(params.get("page", "1"))
         chunk = entries[(page - 1) * per_page : page * per_page]
         more = page * per_page < len(entries)
-        return self._json(200, chunk, {"X-Page": str(page), "X-Next-Page": str(page + 1) if more else "", "X-Per-Page": str(per_page)})
+        return self._json(
+            200,
+            chunk,
+            {"X-Page": str(page), "X-Next-Page": str(page + 1) if more else "", "X-Per-Page": str(per_page)},
+        )
 
     def _gl_file(self, path: str, ref: str) -> httpx.Response:
         sha = ref if ref in self.commits else self.branches.get(ref, "")
@@ -311,10 +361,20 @@ class FakeGitHost:
         return self._json(200, {"file_path": path, "branch": branch})
 
     def _gl_find(self, params: Mapping[str, str]) -> httpx.Response:
-        return self._json(200, [self._gl_mr(p) for p in self.pulls if p["head"] == params.get("source_branch")])
+        return self._json(
+            200, [self._gl_mr(p) for p in self.pulls if p["head"] == params.get("source_branch")]
+        )
 
     def _gl_open(self, body: Mapping[str, Any]) -> httpx.Response:
-        pull = {"number": len(self.pulls) + 1, "head": body["source_branch"], "base": body["target_branch"], "title": body["title"], "body": body["description"], "state": "open", "merged": False}
+        pull = {
+            "number": len(self.pulls) + 1,
+            "head": body["source_branch"],
+            "base": body["target_branch"],
+            "title": body["title"],
+            "body": body["description"],
+            "state": "open",
+            "merged": False,
+        }
         self.pulls.append(pull)
         return self._json(201, self._gl_mr(pull))
 

@@ -364,7 +364,8 @@ def test_blocks_build_the_same_frame_as_rows() -> None:
 def test_build_query_takes_a_batch_matcher() -> None:
     feature = load_catalogue().get("node_ready")
     assert build_query(feature, "node", window_seconds=60, matcher=nodes_matcher(["w1", "w2"])) == (
-        'max by (node) (kube_node_status_condition{condition="Ready",status="true",node=~"w1|w2"})'
+        "max by (node) (last_over_time("
+        'kube_node_status_condition{condition="Ready",status="true",node=~"w1|w2"}[60s]))'
     )
 
 

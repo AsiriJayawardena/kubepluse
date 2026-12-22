@@ -97,8 +97,8 @@ func TestLoadAgent(t *testing.T) {
 		{
 			name: "large-cluster mode from the environment",
 			env: map[string]string{
-				"NODE_NAME":                         "worker-1",
-				"KUBEPULSE_LARGE_CLUSTER":           "on",
+				"NODE_NAME":               "worker-1",
+				"KUBEPULSE_LARGE_CLUSTER": "on",
 				"KUBEPULSE_LARGE_CLUSTER_AUTO_THRESHOLD_NODES":        "2000",
 				"KUBEPULSE_LARGE_CLUSTER_MAX_LEASE_WRITES_PER_SECOND": "50",
 				"KUBEPULSE_LARGE_CLUSTER_SAME_ZONE_PEERS":             "8",

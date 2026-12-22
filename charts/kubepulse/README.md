@@ -394,6 +394,70 @@ helm upgrade kubepulse charts/kubepulse -n default --reuse-values \
   --set remediation.provider.apiKeySecret=kubepulse-llm-hosted   # a Secret you create, key apiKey
 ```
 
+## Pull-request mode
+
+`remediation.mode: pull-request` adds an "Open pull request" action to suggestions that passed
+validation (`POST /api/v1/remediations/{id}/pull-request`, docs/specs/api.md "Pull requests"). Core
+finds the object's manifest in your GitOps repository, edits only the changed lines of that file, and
+opens a pull request (GitHub) or merge request (GitLab) from the branch `kubepulse/fix-<id>`. It
+never applies anything to the cluster, never pushes to the base branch and never merges: you review
+and merge, and your GitOps tool syncs. Suggestions flagged unsafe, a whole-manifest suggestion, or a
+patch that writes a credential-looking value are refused.
+
+1. Create a token scoped to the one repository. GitHub: a fine-grained personal access token (or a
+   GitHub App installation token) with Contents and Pull requests read and write. GitLab: a project
+   access token with the `api` scope and the Developer role.
+2. Store it in a Secret with the key `token` in `kubepulse-system` (the chart never creates or reads
+   it; core reads the mounted file `/etc/kubepulse/gitops/token` and re-reads it when you rotate it):
+
+   ```bash
+   kubectl -n kubepulse-system create secret generic kubepulse-git --from-file=token=./git-token
+   ```
+
+3. Set the values and upgrade:
+
+   ```bash
+   helm upgrade kubepulse charts/kubepulse -n default --reuse-values \
+     --set remediation.mode=pull-request \
+     --set remediation.gitops.provider=github \
+     --set remediation.gitops.repo=https://github.com/acme/gitops \
+     --set remediation.gitops.baseBranch=main \
+     --set remediation.gitops.tokenSecret=kubepulse-git
+   ```
+
+**Where the file is.** Core follows Argo CD tracking metadata (the `argocd.argoproj.io/tracking-id`
+annotation or the `app.kubernetes.io/instance` label, then the Application's source path), then Flux
+(the `kustomize.toolkit.fluxcd.io/name` labels, then the Kustomization's path), and searches that
+directory for the one document that declares the object. Add `pathMapping` rules for repositories
+without either, or as a fallback:
+
+```yaml
+remediation:
+  gitops:
+    pathMapping:
+      - match: {kind: BGPPeer}
+        path: network/calico/            # a directory: searched for the document
+      - match: {kind: Deployment, namespace: shop, name_regex: "^web"}
+        path: "apps/{namespace}/{name}.yaml"
+```
+
+Helm charts and Kustomize patches outside the searched path cannot be edited; core refuses with the
+reason and the places it looked.
+
+**What the chart adds in this mode.**
+
+- A read-only mount of the token Secret (key `token`) at `/etc/kubepulse/gitops/token`.
+- Read-only (`get`, `list`, `watch`) access for core to Argo CD `applications`, Flux `kustomizations`
+  and `gitrepositories`, so it can follow tracking metadata. An Application may carry inline Helm
+  values; core keeps them in its cache and snapshots like any other object field.
+- Egress on TCP 443 to any address except the link-local ranges (the Git host's address is not known
+  to the chart, and a NetworkPolicy cannot name a host). Narrow it to your Git host with an egress
+  proxy or a CNI-specific policy (for example Cilium `toFQDNs`).
+
+Every Git host request is written to the audit log (`GET /api/v1/audit`, actions `gitops.*`) with
+the repository, branch, file and pull request URL, never the token. Titles and descriptions pass
+the redaction layer; the commit itself carries the real change.
+
 ## Dashboard token auth on kind
 
 ```bash
@@ -434,7 +498,7 @@ No identity can read Secrets, no rule uses a wildcard, and no binding references
 
 | Identity | Grants |
 |---|---|
-| `kubepulse-core` (ClusterRole) | `get`, `list`, `watch` on an enumerated list: core workloads and config (`pods`, `nodes`, `namespaces`, `services`, `configmaps`, `serviceaccounts`, PVs and PVCs, quotas and limits, replication controllers), `apps`, `batch`, PDBs, HPAs, `networking.k8s.io`, storage classes and CSI drivers, priority and runtime classes, webhooks and admission policies, CRDs, API services, Events (`""` and `events.k8s.io`); adapter groups `crd.projectcalico.org`, `projectcalico.org`, `operator.tigera.io`, `cilium.io` and `metallb.io` (kinds enumerated). Full access to `upgradeassessments` and `rolloutmonitors` and their status; read-only `nodefacts` and `nodereports` |
+| `kubepulse-core` (ClusterRole) | `get`, `list`, `watch` on an enumerated list: core workloads and config (`pods`, `nodes`, `namespaces`, `services`, `configmaps`, `serviceaccounts`, PVs and PVCs, quotas and limits, replication controllers), `apps`, `batch`, PDBs, HPAs, `networking.k8s.io`, storage classes and CSI drivers, priority and runtime classes, webhooks and admission policies, CRDs, API services, Events (`""` and `events.k8s.io`); adapter groups `crd.projectcalico.org`, `projectcalico.org`, `operator.tigera.io`, `cilium.io` and `metallb.io` (kinds enumerated). Full access to `upgradeassessments` and `rolloutmonitors` and their status; read-only `nodefacts` and `nodereports`. With `remediation.mode: pull-request` only: read-only Argo CD `applications`, Flux `kustomizations` and `gitrepositories` (Pull-request mode) |
 | `kubepulse-core` (Role, `kubepulse-system`) | `create` Leases; `get`, `update`, `patch` the Lease `kubepulse-core-leader` (leader election) |
 | `kubepulse-core` (Role, `kubepulse-agent`) | `get`, `list`, `watch` Leases (agent heartbeats; silent nodes) |
 | `kubepulse-agent` (ClusterRole) | `get`, `list`, `watch` nodes; `get` `nodes/stats` (the otelcol `kubelet_stats` receiver, only when `agent.otelcol.enabled`); `get`, `create`, `update`, `patch` `nodefacts`, `nodereports` and their status |

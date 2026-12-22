@@ -349,8 +349,8 @@ func TestSampleEdges(t *testing.T) {
 	if got := r.sample(c.nodes[0], nil, 0, 0); len(got.peers) != 0 {
 		t.Error("a zero budget sampled peers")
 	}
-	// Ring places depend on the name only, and similar names spread out.
-	if ringPos("node-00001") == ringPos("node-00002") || ringPos("a") != ringPos("a") {
-		t.Error("ring positions are not a function of the name")
+	// Similar names get different places (determinism: TestSampleIsDeterministic).
+	if ringPos("node-00001") == ringPos("node-00002") {
+		t.Error("two node names share a ring place")
 	}
 }

@@ -1171,6 +1171,30 @@ def cmd_rollout(a: argparse.Namespace) -> int:
     return 0 if res["found"] else 1
 
 
+def cmd_open_incidents(a: argparse.Namespace) -> int:
+    """Open incidents on one entity (API, with the token), else core's open count of the type
+    (metrics: the type only, any entity)."""
+    tools = K.Tools(a.context)
+    core = K.Core(tools, a.namespace_kp, a.svc, None)
+    res: Dict[str, Any] = {"entity": a.entity, "type": a.type, "open": None, "source": None}
+    if not core.start():
+        K.out(res)
+        return 1
+    try:
+        if core.tok and a.entity:
+            st, doc = core.api("GET", "/api/v1/incidents?" + K.q({"entity": a.entity, "state": "open", "limit": 50}))
+            if st == 200:
+                res.update(open=len(K.items_of(doc)), source="api")
+        if res["source"] is None:
+            m = core.metrics()
+            if m is not None:
+                res.update(open=m["open"].get(a.type, 0.0), source="metrics")
+    finally:
+        core.close()
+    K.out(res)
+    return 0 if res["open"] is not None else 1
+
+
 def merge(base: Dict[str, Any], over: Any) -> Dict[str, Any]:
     out = json.loads(json.dumps(base))
     if not isinstance(over, dict):
@@ -1308,6 +1332,11 @@ def main(argv: List[str]) -> int:
     rc = sub.add_parser("runtime-config")
     common(rc, run_dir=False)
 
+    oi = sub.add_parser("open-incidents")
+    common(oi, run_dir=False)
+    oi.add_argument("--entity", default="")
+    oi.add_argument("--type", required=True)
+
     sub.add_parser("selftest")
 
     a = p.parse_args(argv)
@@ -1323,6 +1352,8 @@ def main(argv: List[str]) -> int:
         return cmd_rollout(a)
     if a.cmd == "runtime-config":
         return cmd_runtime_config(a)
+    if a.cmd == "open-incidents":
+        return cmd_open_incidents(a)
     return cmd_selftest(a)
 
 

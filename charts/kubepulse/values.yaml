@@ -132,6 +132,20 @@ agent:
     maxLinesPerSecond: 1000
     # Container log files tailed at once.
     maxOpenFiles: 256
+  # Large-cluster mode (docs/specs/agent-protocol.md, "Large-cluster mode"): a heartbeat interval
+  # that grows with the node count, a longer NodeReport max age, and a zone-aware sample of
+  # canary peers instead of the full mesh. Needs canary.enabled, whose informer counts the nodes.
+  largeCluster:
+    # auto: on from autoThresholdNodes nodes, off again below 90% of it. on | off force it.
+    mode: auto
+    autoThresholdNodes: 500
+    # Cluster-wide heartbeat renewals per second: the interval becomes
+    # max(heartbeatSeconds, ceil(nodes / (0.9 x this))) seconds, at most 300.
+    maxLeaseWritesPerSecond: 100
+    # Sampled canary peers per node, in its topology.kubernetes.io/zone and outside it. Every
+    # node is probed by at least min(sameZonePeers, crossZonePeers) others.
+    sameZonePeers: 16
+    crossZonePeers: 16
   otelcol:
     # The data channel: true adds the otelcol sidecar to the agent pod (scrapes the agent, reads
     # kubelet stats, remote-writes with an on-disk write-ahead log) and grants nodes/stats.
@@ -396,12 +410,19 @@ remediation:
       # none | kyverno | conftest
       engine: none
       policies: []
+  # Pull-request mode (chart README, Pull-request mode). Nothing is applied to the cluster or merged.
   gitops:
     # github | gitlab
     provider: github
+    # https://github.com/<owner>/<repo>, https://<GitLab host>/<group>/<project>, or <owner>/<repo>
+    # on github.com or gitlab.com. https only, no credentials in it.
     repo: ""
+    # Pull requests target this branch; core never pushes to it.
     baseBranch: main
+    # Name of a Secret you create, with the key token (scoped to this one repository); mounted
+    # read-only at /etc/kubepulse/gitops/token in core.
     tokenSecret: ""
+    # Tried after Argo CD and Flux tracking metadata:
     # [{match: {kind, namespace, name_regex}, path: "clusters/prod/{namespace}/{name}.yaml"}]
     pathMapping: []
   redaction:

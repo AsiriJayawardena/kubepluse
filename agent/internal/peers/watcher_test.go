@@ -100,6 +100,11 @@ func TestCompute(t *testing.T) {
 	want := Snapshot{
 		Synced: true, Local: netip.MustParseAddr("10.244.1.5"),
 		Remote: addrs("10.244.2.7", "10.244.10.3", "10.244.14.14", "fd00::4"), RemoteTotal: 4,
+		// Nodes running a matching canary that is not being deleted, in any phase: worker-1 to
+		// worker-15 without worker-7 (deleting) and worker-12 (other app).
+		Nodes: 13,
+		// The full mesh: every remote canary probes this node.
+		Coverage: 4,
 	}
 	if !got.equal(want) {
 		t.Fatalf("Compute =\n  %+v\nwant\n  %+v", got, want)
@@ -229,6 +234,8 @@ func TestWatcherLargeClusterMode(t *testing.T) {
 	go func() { w.Run(ctx); done <- struct{}{} }()
 	go func() { zones.Run(ctx); done <- struct{}{} }()
 	defer func() { cancel(); <-done; <-done }()
+	// The fake clientset drops objects created between the informer's list and its watch.
+	waitFor(t, "initial sync", func() bool { return w.Snapshot().Synced })
 
 	pods := cs.CoreV1().Pods(ns)
 	add := func(from, to int) {
@@ -247,9 +254,10 @@ func TestWatcherLargeClusterMode(t *testing.T) {
 		t.Fatalf("zones read %d times below the threshold", own)
 	}
 	add(10, 12) // 12 nodes: large-cluster mode
+	// The mode turns on at 10 nodes; wait for all 11 remote canaries and the zone reading.
 	waitFor(t, "zone-aware sample", func() bool {
 		s := w.Snapshot()
-		return s.Sampled && len(s.Remote) == 4 && s.SameZone == 2 && s.CrossZone == 2
+		return s.Sampled && s.RemoteTotal == 11 && len(s.Remote) == 4 && s.SameZone == 2 && s.CrossZone == 2
 	})
 	if own, _ := l.calls(); own == 0 {
 		t.Error("zones were not read in large-cluster mode")
