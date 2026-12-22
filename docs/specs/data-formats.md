@@ -471,7 +471,7 @@ findings:                      # [] for negative fixtures
 - Only observed values. A missing sample (no series, NaN, infinite) is no row, never an imputed value. A query that fails (any of its batches) leaves its feature out of that frame, and the extractor records the error; core reports it in `/readyz` `checks.detectors.feature_errors` (api.md).
 - **Fit history.** A refit extracts only what fits use: the features baseline detectors model (`baseline: true`) and the drain-masking inputs, at the **fit step**. The fit step is the smallest multiple of `windowSeconds` that divides the Holt-Winters season (`seasonal_periods` windows) and is at most 15 minutes, chosen so that the history holds at most 1,000,000 points (queried series × points per series; the series are nodes × node features plus cluster features). At the defaults it is `windowSeconds` (60 s) up to 28 nodes and 480 s at 200 nodes; above about 430 nodes the 15-minute cap holds and the budget is exceeded (core logs it once). The step is recorded in the model metadata (`fit_step_seconds`). Scoring always uses `windowSeconds`.
 - **Stored frames** (offline replay, E2; `runtime/replay.py`, `kubepulse replay --frame FILE`): JSON Lines with one object per row, `{"ts": …, "entity_kind": …, "entity": …, "feature": …, "value": …}`, where `ts` is POSIX seconds or an ISO 8601 string; CSV with the same columns; or Parquet when pyarrow is installed (not a core dependency). Replay walks the window grid and at each window end slices the frame as the extractor would (start and end aligned down to the step, both inclusive; at a coarser fit step only the queried features' points on its grid), refits when due and evaluates, so a frame exported from the store gives the live detections.
-- Provider-backed features (`agent_silent`, `drain_state`) come from core, not the metrics store. Core samples them at the end of each extraction that reaches the present, and keeps the samples for 2 hours, so a frame holds them only for windows core was running.
+- Provider-backed features (`agent_silent`, `drain_state`) come from core, not the metrics store. Core samples them at the end of each extraction that reaches the present, also when the metrics store fails that extraction (so a late window, "Detection" below, has them), and keeps the samples for 2 hours, so a frame holds them only for windows core was running.
 
 **Feature catalogue (v1).** Each feature's PromQL lives in `core/kubepulse/runtime/features.yaml`, which also lists the unavailable features with the reason:
 
@@ -613,7 +613,8 @@ v1 definitions:
 {"id": "d_…", "ts": "…", "detector": "holt-winters", "mode": "baseline | cohort | step",
  "entity_kind": "node | workload | cluster", "entity": "cluster",
  "risk": 0.87, "contributing_signals": [{"feature": "probe_cross_node_success", "entity": "cluster", "delta": -0.92, "weight": 0.7}],
- "explanation": "…", "rollout_id": "r_…", "step_id": "s_1"}
+ "explanation": "…", "rollout_id": "r_…", "step_id": "s_1",
+ "evaluated_at": "…", "late": false}
 ```
 
 - **`id`:** `d_` plus 16 hex digits of a sha256 over detector, mode, entity kind, entity and `ts`. Re-scoring a window yields the same id, so the store keeps one detection per (detector, entity, window).
@@ -625,6 +626,10 @@ v1 definitions:
 - **`detector` of the mode methods:** `mean-shift` (step mode) and `did` (cohort mode). For `did`, `delta` is the node's difference-in-differences in the feature's unit; for `mean-shift`, the latest cluster value minus the pre-step median.
 - **Configured detectors:** `rules`, `holt-winters`, `isolation-forest` (mode `baseline`, and `cohort` during a rollout, tied by construction like `did`), `chronos` and `toto` (mode `baseline`). All score `node` entities; `rules`, `holt-winters` and the forecasters also score `cluster`.
 - Only detections with `risk ≥ 0.3` are reported.
+- **`evaluated_at`:** when core scored the window, UTC, `YYYY-MM-DDTHH:MM:SSZ`. Core sets it on every detection it stores; offline replay (`kubepulse replay`) leaves it and `late` out. Rows stored before store revision 0013 take their insert time.
+- **`late`:** true when the window was scored after the metrics store came back ("Late windows" below), so `evaluated_at` can be up to `backfill.maxMinutes` after `ts`; false otherwise. `ts` stays the window's end either way, and the id does not include either field. A late detection was not known before `evaluated_at`: anything that times when core knew (a run's `T_detect`, §7) takes `evaluated_at`, anything that times the fault takes `ts`.
+
+**Late windows** (core, `intelligence.runtime.backfill`; config.md "The evaluation loop"). A window the leader skipped because the metrics store did not answer is kept, with the rollout context it had, for at most `maxMinutes` (and at most `maxWindows`, the newest). When the store answers again, the kept windows are scored oldest first, each as of its own end, before the current window: the same extraction (start and end aligned down to the step), refit when due, scoring and, with a context, the recommendation. Fitted models, flagged points and hysteresis therefore see the windows in order, as if they had been scored on time, and recommendations do not flap. A late window's frame holds what the store has by then: the agents' queued samples (otelcol's write-ahead log, agent-protocol.md "Channels") and core's provider samples of that window. Its detections get `late: true`; a late rollout window stores its Recommendation with the window's `ts`. Windows skipped before a leader term began are not kept.
 
 **Risk mapping (v1 defaults).** E2 replaces these with a per-detector empirical-CDF calibration on control runs (experiment-run skill), so `investigate` and `pause` mean the same for every detector.
 - `rules`: a rule that fires gives `0.6 + 0.4 × d`. `d` (0 to 1) is how far past its threshold the value is, as a fraction of the distance from the threshold to the end of the feature's range. A value at the threshold gives `investigate` (0.6). A probe ratio of 0.25 gives 0.8, and binary rules (`node_ready == 0`, `agent_silent == 1`) give 1.0.
@@ -878,7 +883,7 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
 | Node condition | `NodeReadyFalse`, `NodeReadyUnknown`, `MemoryPressure`, `DiskPressure`, `PIDPressure` (`True`) | the condition shows it | `lastTransitionTime` |
 | Agent Lease | `AgentSilent` (the node's silence threshold from its Lease, else 3 × `agent.heartbeatSeconds`, as in §5) | the agent is silent | when it went silent |
 | Event (table below) | as mapped | while its latest occurrence (`ts`) is less than `openAfterSeconds` ago; about a pod, only while the pod's status has not ended it (Events about pods, below) | its first occurrence when the episode began less than `openAfterSeconds` ago, else its latest occurrence; never before the pod's `creationTimestamp` |
-| Detection (§5) | risk at or above `intelligence.runtime.thresholds.investigate` | until 2 × `windowSeconds` after its `ts` | its `ts` |
+| Detection (§5) | risk at or above `intelligence.runtime.thresholds.investigate` | until 2 × `windowSeconds` after its `ts`; a late detection (§5, `late`) until 2 × `windowSeconds` after its `evaluated_at` | its `ts`, also for a late detection (the window's time, never when it was scored); a track that gains several detections in one evaluation (late windows arrive together) starts at the earliest |
 
 - Pods that are being deleted, or have phase `Succeeded` or `Failed`, give no signals unless their node is not ready.
 - **Events about pods** (`signals.py` `event_observation`):
@@ -936,9 +941,24 @@ Rolled-up signals add affected pods and keep the incident active, but they never
 | `node_down.not_ready` | Node `Ready` is `False` while the agent still reports | `node_down` | The kubelet reports the node not ready | 0.7 |
 | `node_down.no_agent` | Node `Ready` is `False` or `Unknown` on a node without an agent Lease, or while core cannot read the agent Leases (agent state `unknown`, "Core") | `node_down` | The node is down or its kubelet stopped reporting (no agent heartbeat to tell which) | 0.6 |
 | `node_pressure` | `MemoryPressure`, `DiskPressure` or `PIDPressure` is `True` | `node_pressure` | Node resource pressure | 0.8 |
-| `network` | Cross-node probe ratios drop on several nodes at once (`NetworkProbeDrop`) | `network` | Pod network problem | 0.5 (0.6) |
+| `network` | Probe ratios drop on several nodes at once (`NetworkProbeDrop`) | `network` | Pod network problem, naming the probe kinds that dropped (below) | 0.5 (0.6) |
 | `agent_problem` | The agent is silent while its node is `Ready`, or a detection there whose every signal is `agent_silent` | none | KubePulse's agent stopped reporting | n/a |
 | `unknown` | A runtime detection at or above `investigate` with none of the above | `unknown` | From the detection's contributing signals | 0.3 |
+
+**Network causes** (the `network` row). Each `NetworkProbeDrop` carries the probe kinds its detection named: every `probe_<kind>_success` signal gives one (`dns`, `cross_node_pod` for `probe_cross_node_success`, `cross_node_host`, `large_payload`). The likely-cause text lists each kind with the nodes it dropped on, DNS first: "DNS probes failed on worker-1, worker-2, worker-3", "cross-node pod probes dropped on …", joined with "; ". A detection with no named probe kind reads "probes dropped on …".
+- **Linked** for `cluster`: records of category `network`, the cluster DNS components and the network infrastructure (below). Linked changes are evidence.
+- **Likely trigger candidates** depend on the dropped kinds (a record carries its object key, not labels, so components are identified by name):
+  - the **DNS components** are the ConfigMap, Deployment, DaemonSet and Service named `coredns`, `kube-dns`, `node-local-dns` or `nodelocaldns` (ConfigMaps `coredns-*` too) in `kube-system`;
+  - the **network infrastructure** is any record of category `network`, plus ConfigMaps, DaemonSets and Deployments of kube-proxy and the common CNIs (`calico-*`, `canal*`, `cilium*`, `kube-flannel*`, `flannel*`, `weave-net*`, `aws-node`, `azure-cni*`, `antrea-*`, `tigera-operator`) in `kube-system`, `calico-system`, `tigera-operator`, `kube-flannel`, `cilium` or `calico-apiserver`.
+- **Ranking:** relevance first, then the nearest in time, under the usual time rule (at or before opening and the signal start plus 10 s, within lookback).
+
+  | Dropped kinds | Tier 0 | Tier 1 |
+  |---|---|---|
+  | `dns` only | DNS components | none: other changes, such as an unrelated Service deletion, are evidence only |
+  | `dns` and another kind | DNS components | network infrastructure |
+  | no `dns` (or kinds unknown) | network infrastructure | none (DNS components are not candidates) |
+
+  The nearest record of the best non-empty tier is the trigger, so a Service deleted a minute ago does not beat a CoreDNS ConfigMap edited earlier. With no candidate there is a likely cause and no trigger (`change_id` null). After a leader change the dropped kinds are unknown until a new detection names them, and an already chosen trigger is kept.
 
 An agent that is silent while its node is `Ready` is a KubePulse problem, not a cluster incident. The `agent_problem` row catches it before `unknown`. Its signals never open, extend or keep alive an incident. The library returns them as agent problems, and core reports them as a finding. When the node later stops being `Ready`, the silence becomes an ordinary `AgentSilent` signal that started when the agent went silent.
 
@@ -949,7 +969,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 - **Link:**
   - changes to the entity, its pods' template, its ConfigMaps and its node within `incidents.changeLookbackMinutes` before opening, plus the entity's latest change of any age. "Its ConfigMaps" are those the pod spec references: volumes, projected sources, `envFrom` and `env[].valueFrom`. A re-open links its own window too. Links are kept once made;
   - for `unschedulable`, also the label, taint, cordon, create and delete records of every Node in that window;
-  - for `cluster`, the records of category `network` in that window;
+  - for `cluster`, the records of category `network`, of the DNS components and of the network infrastructure in that window ("Network causes");
   - findings on the entity;
   - an active RolloutMonitor whose upgraded cohort contains one of the incident's nodes, which sets `during_rollout` to its rollout id.
 
@@ -965,7 +985,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
   | `oom` | the same plus `resources` | any |
   | `unschedulable` | `nodeSelector`, affinity, tolerations, topology spread, priority class, scheduler name, `resources`, `replicas`, or a Node record | workload fields: any. A Node record only when it narrows where pods fit: a cordon (`spec.unschedulable` set), a taint added (or a taint's value or effect changed), a label removed or its value changed, or a delete. Never an uncordon, a taint removed, a label added or a create. The `node.kubernetes.io/unschedulable` taint the node lifecycle controller adds a moment after a cordon mirrors it and does not count: the cordon is the trigger |
   | `probe_failure` | probes, ports, plus the `crash_loop` kinds | any |
-  | `network` | category `network` | any |
+  | `network` | by the dropped probe kinds and component relevance (tiers in "Network causes") | any |
 
   A create of the workload itself counts for the workload rows. Containers added or removed count as image changes. A Node record's direction is read from its `summary` lines (`cordoned`, `taint +…`, `label … removed`, `label …: a → b`), which the linking cache keeps ("Core"). For example, in a planned drain the cordon is the likely trigger of a pod left Pending; the uncordon that ends it is linked but is never the trigger, by time or by direction.
 - **Severity:**
@@ -1000,7 +1020,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
   - pods, nodes and workloads from the cluster cache (owner chains resolved through the cache);
   - agent states from the heartbeat tracker. `agent_since` is the Lease's last renewal plus that node's silence threshold, which its own Lease states (`leaseDurationSeconds`, scaled by large-cluster mode; crds.md "Heartbeat"), else 3 × `agent.heartbeatSeconds`. With `agent.enabled`, the loop evaluates nothing (`idle`) until the agent Leases have been listed once, so a new process never reads every agent as `missing`. While the Lease informer reports a failure (its list was refused, or kept failing before it first synced; the next successful list clears it), every agent's state is `unknown`: no agent signal, the `node_down` rows match only `node_down.no_agent`, and agent problems are neither opened nor resolved. Without `agent.enabled` every agent is `missing`;
   - stored Events (§10) whose reason is in the Event reasons table above, about Pods and Nodes, with a last occurrence (`ts`) at most `openAfterSeconds` + 15 s ago: the newest 10,000. A store error in that read fails the evaluation (stage `inputs`), like any other input;
-  - stored detections of the last three windows at or above `investigate`;
+  - stored detections at or above `investigate` whose `ts` falls in the last three windows, or late ones (§5) whose `evaluated_at` does (`Store.recent_detections`; at most 5,000, newest `ts` first);
   - change records, read incrementally (below), plus an entity's latest change when it opens. A store error in the latest-change lookup links nothing and is counted, never raised; a store error in the incremental read fails the evaluation (stage `inputs`);
   - at opening, the newest change records (at most 100) of a node that may be under planned maintenance (Lifecycle). A store error there tags nothing and is counted (stage `node_changes`), never raised;
   - the open findings (ids and objects);

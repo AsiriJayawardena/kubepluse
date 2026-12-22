@@ -451,7 +451,8 @@ class FeatureExtractor:
         features. `stop` is checked before every query and raises `Interrupted`.
 
         A failing query (any of its batches) leaves its feature out (recorded in `errors`). When
-        every query fails because the store is unreachable or timing out, the last error is raised.
+        every query fails because the store is unreachable or timing out, the last error is raised
+        (the providers are sampled first, so a late score of this window has their samples).
         """
         step = int(step or self.step)
         if step < 1:
@@ -475,9 +476,12 @@ class FeatureExtractor:
                         store_failures += 1
                         last_error = exc
                     continue
+        # Provider samples are taken before an unreachable store fails the extraction, so a window
+        # scored late once the store is back has them (data-formats §5, "Late windows").
+        provided = self._provided(start, end, step, features)
         if attempts and store_failures == attempts and last_error is not None:
             raise last_error
-        blocks.extend(self._provided(start, end, step, features))
+        blocks.extend(provided)
         return from_blocks(blocks)
 
     def _batches(self, kind: EntityKind, points: int) -> list[tuple[str | None, int]]:

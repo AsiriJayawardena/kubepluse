@@ -15,13 +15,24 @@ value (`Basic ...`), asked before every request so rotated files take effect at 
 only ever requests `base_url` plus a fixed path, and follows no redirect or proxy, so the header
 goes to the configured store and nowhere else. A 401 or 403 is a `query` error whose message says
 the credentials were refused, without them.
+
+Routes (config.md, "Reaching the metrics store"; `service/storeaddress.py`): `route`, when given,
+is asked before every request for the addresses to open the TCP connection to (a Service's
+ClusterIP from core's cache, or a DNS answer core resolved and keeps). Only the connection's
+address changes: the URL, and so the `Host` header, the TLS server name (SNI) and the certificate
+check, stay the URL's host. A `route` that returns None connects by the URL's host as before; one
+that raises `PromqlError` (no usable address) fails the attempt like an unreachable store.
 """
 
 from __future__ import annotations
 
+import functools
+import http.client
 import json
+import logging
 import math
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -33,11 +44,16 @@ from typing import Any, Final, Literal
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.metrics import PROMQL_ERRORS, PROMQL_REQUEST_SECONDS, PROMQL_REQUESTS
 
+log = logging.getLogger(__name__)
+
 DEFAULT_TIMEOUT: Final = 10.0
 MAX_BODY_BYTES: Final = 16 * 1024 * 1024
 DEFAULT_RETRY: Final = RetryPolicy(attempts=3, base_seconds=0.2, max_seconds=2.0)
 
 ErrorKind = Literal["unavailable", "timeout", "bad_response", "query", "too_large"]
+# How a request reached the store (api.md, `checks.metrics_store.address`).
+AddressMode = Literal["service", "endpoint", "dns", "dns_cached", "address"]
+ADDRESS_MODES: Final[tuple[AddressMode, ...]] = ("service", "endpoint", "dns", "dns_cached", "address")
 
 
 class PromqlError(Exception):
@@ -46,6 +62,64 @@ class PromqlError(Exception):
     def __init__(self, kind: ErrorKind, message: str) -> None:
         super().__init__(message)
         self.kind: ErrorKind = kind
+
+
+@dataclass(frozen=True)
+class Route:
+    """Where one request opens its TCP connection: `addresses` in order, each on `port`. The URL
+    (Host header, TLS server name and certificate check) is not changed."""
+
+    addresses: tuple[str, ...]
+    port: int
+    mode: AddressMode
+
+
+def _connect(
+    route: Route, address: tuple[str, int], timeout: float | None, source_address: Any = None
+) -> socket.socket:
+    """`socket.create_connection` to the route's addresses in turn, never to `address` (the URL's
+    host, which would need DNS)."""
+    last: OSError | None = None
+    for ip in route.addresses:
+        try:
+            return socket.create_connection((ip, route.port), timeout, source_address)
+        except OSError as exc:
+            last = exc
+    raise last or OSError("no address to connect to")
+
+
+def _connection(base: type[http.client.HTTPConnection], route: Route | None) -> Any:
+    """An `http.client` connection factory for `do_open`: the stock class, with its connect hook
+    (`_create_connection`, called by both `HTTPConnection.connect` and, before the TLS wrap with
+    `server_hostname=self.host`, by `HTTPSConnection.connect`) pointed at the route."""
+
+    def build(host: str, **kwargs: Any) -> http.client.HTTPConnection:
+        conn = base(host, **kwargs)
+        if route is not None:
+            conn._create_connection = functools.partial(_connect, route)  # type: ignore[attr-defined]
+        return conn
+
+    return build
+
+
+class _RoutedRequest(urllib.request.Request):
+    """A request that carries the route its connection takes (None: the URL's host)."""
+
+    route: Route | None = None
+
+
+class _RoutedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_connection(http.client.HTTPConnection, getattr(req, "route", None)), req)
+
+
+class _RoutedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(
+            _connection(http.client.HTTPSConnection, getattr(req, "route", None)),
+            req,
+            context=self._context,  # type: ignore[attr-defined]
+        )
 
 
 @dataclass(frozen=True)
@@ -96,16 +170,26 @@ class PromqlClient:
         retry: RetryPolicy = DEFAULT_RETRY,
         sleep: Callable[[float], None] = time.sleep,
         auth: Callable[[], str | None] | None = None,
+        route: Callable[[], Route | None] | None = None,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
+        """`route` gives each request's connection addresses (module docstring); `ssl_context`
+        replaces the default TLS context (tests, or a private CA)."""
         self.base_url = validate_url(base_url)
         self.timeout = timeout
         self.retry = retry
         self._sleep = sleep
         self._auth = auth
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        self._route = route
+        self._opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _NoRedirect(),
+            _RoutedHTTPHandler(),
+            _RoutedHTTPSHandler(context=ssl_context),
+        )
 
     def __repr__(self) -> str:
-        return f"PromqlClient(auth={self._auth is not None})"
+        return f"PromqlClient(auth={self._auth is not None}, routed={self._route is not None})"
 
     # ------------------------------------------------------------ public calls
 
@@ -191,12 +275,26 @@ class PromqlClient:
             return data
         raise last or PromqlError("unavailable", "the metrics store did not answer")  # pragma: no cover
 
+    def _target(self) -> Route | None:
+        """This request's route; a resolver failure other than `PromqlError` is a bug, reported as
+        an unreachable store so the caller's handling (a skipped window, a 503) still applies."""
+        if self._route is None:
+            return None
+        try:
+            return self._route()
+        except PromqlError:
+            raise
+        except Exception as exc:  # see the docstring
+            log.debug("metrics store route failed", exc_info=exc)
+            raise PromqlError("unavailable", "the metrics store's address could not be found") from None
+
     def _once(self, url: str, timeout: float) -> dict[str, Any]:
         headers = {"Accept": "application/json"}
         credential = self._auth() if self._auth is not None else None
         if credential:
             headers["Authorization"] = credential
-        request = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310
+        request = _RoutedRequest(url, headers=headers, method="GET")
+        request.route = self._target()
         try:
             with self._opener.open(request, timeout=timeout) as response:
                 body = response.read(MAX_BODY_BYTES + 1)

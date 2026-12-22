@@ -121,6 +121,8 @@ def test_the_fingerprint_follows_the_window_semantics_of_the_variables_a_query_u
     spanned = {
         "node_ready",
         "pod_restart_rate",  # its kube_pod_info join
+        "container_restarts_max",  # the same join
+        "oom_kills_rate",  # the same join and the last termination reason
         "pending_pods",
         "probe_cross_node_success",
         "probe_dns_success",
@@ -135,7 +137,11 @@ def test_the_fingerprint_follows_the_window_semantics_of_the_variables_a_query_u
     monkeypatch.undo()
     monkeypatch.setattr(features, "rate_window_seconds", lambda window: max(3 * window, 120))
     rate_changed = variant("node_ready").fingerprints()
-    assert {n for n, fp in CURRENT.fingerprints().items() if rate_changed[n] != fp} == {"pod_restart_rate"}
+    assert {n for n, fp in CURRENT.fingerprints().items() if rate_changed[n] != fp} == {
+        "pod_restart_rate",
+        "container_restarts_max",  # increase() over $window
+        "oom_kills_rate",  # rate() over $window
+    }
 
 
 # ---------------------------------------------------------------- holt-winters

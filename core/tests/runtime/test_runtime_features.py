@@ -52,6 +52,8 @@ def test_catalogue_v1_availability_matches_the_spec() -> None:
     assert catalogue.names(role="signal") == [
         "node_ready",
         "pod_restart_rate",
+        "container_restarts_max",
+        "oom_kills_rate",
         "pending_pods",
         "probe_cross_node_success",
         "probe_dns_success",
@@ -70,13 +72,13 @@ def test_catalogue_v1_availability_matches_the_spec() -> None:
         "logtpl_new_templates",
         "apiserver_p99_latency",
         "etcd_p99_latency",
-        "oom_kills_rate",
         "eviction_failures",
         "webhook_failures",
         "image_pull_failures",
     }
     assert all(u.reason for u in catalogue.unavailable)
-    assert catalogue.churn_features == {"pod_restart_rate", "pending_pods"}
+    # oom_kills_rate is never masked: drains and reboots do not OOM-kill containers.
+    assert catalogue.churn_features == {"pod_restart_rate", "container_restarts_max", "pending_pods"}
     assert catalogue.get("pending_pods").entity_kinds == ("cluster", "node")
     assert catalogue.get("agent_silent").provider == "heartbeat"
     assert all(catalogue.noise_floor(name) > 0 for name in catalogue.baseline_features)
@@ -94,6 +96,22 @@ def test_promql_text_for_every_query() -> None:
         ),
         ("pod_restart_rate", "node"): (
             "60 * sum by (node) (rate(kube_pod_container_status_restarts_total[120s]) "
+            "* on (namespace, pod) group_left(node) max by (namespace, pod, node) "
+            '(last_over_time(kube_pod_info{node!=""}[60s])))'
+        ),
+        ("container_restarts_max", "node"): (
+            "max by (node) (increase(kube_pod_container_status_restarts_total[120s]) "
+            "* on (namespace, pod) group_left(node) max by (namespace, pod, node) "
+            '(last_over_time(kube_pod_info{node!=""}[60s])))'
+        ),
+        ("oom_kills_rate", "node"): (
+            "60 * sum by (node) (rate(kube_pod_container_status_restarts_total[120s]) "
+            "* on (namespace, pod, container, uid) group_left() max by (namespace, pod, container, uid) "
+            '(last_over_time(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[60s])) '
+            "* on (namespace, pod) group_left(node) max by (namespace, pod, node) "
+            '(last_over_time(kube_pod_info{node!=""}[60s]))) '
+            "or on (node) "
+            "0 * sum by (node) (rate(kube_pod_container_status_restarts_total[120s]) "
             "* on (namespace, pod) group_left(node) max by (namespace, pod, node) "
             '(last_over_time(kube_pod_info{node!=""}[60s])))'
         ),
@@ -235,7 +253,7 @@ def test_extract_runs_one_range_query_per_feature_and_kind() -> None:
         extractor = FeatureExtractor(client(store.url), window_seconds=60, clock=lambda: 0.0)
         frame = extractor.extract(T0 + 30, T0 + 90)
     assert {p for p, _ in store.requests} == {"/api/v1/query_range"}
-    assert len(store.requests) == len(extractor.queries()) == 10
+    assert len(store.requests) == len(extractor.queries()) == 12
     for _, params in store.requests:
         assert (params["start"], params["end"], params["step"]) == (f"{T0:.3f}", f"{T0 + 60:.3f}", "60")
     assert list(frame.columns) == ["ts", "entity_kind", "entity", "feature", "value"]

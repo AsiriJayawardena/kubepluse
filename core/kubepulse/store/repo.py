@@ -537,6 +537,9 @@ def detection_document(row: Detection) -> dict[str, Any]:
         "explanation": row.explanation,
         "rollout_id": row.rollout_id,
         "step_id": row.step_id,
+        # Revision 0013 (§5 "Late windows"); a row without `evaluated_at` reads its insert time.
+        "evaluated_at": row.evaluated_at or row.created_at,
+        "late": bool(row.late),
     }
 
 
@@ -759,6 +762,8 @@ def _detection_row(doc: Mapping[str, Any], now: str) -> dict[str, Any]:
         "rollout_id": doc.get("rollout_id"),
         "step_id": doc.get("step_id"),
         "created_at": now,
+        "evaluated_at": str(doc.get("evaluated_at") or now),
+        "late": bool(doc.get("late")),
     }
 
 
@@ -2151,6 +2156,25 @@ class Store:
                 ).where(Detection.ts >= since_ts)
             ).one()
             return {"last_24h": int(total), "investigate": int(high), "pause": int(top)}
+
+    def recent_detections(self, *, since_ts: str, min_risk: float, limit: int) -> list[dict[str, Any]]:
+        """§5 documents with risk at least `min_risk` whose `ts` is at or after `since_ts`, or late
+        ones (§5 "Late windows") whose `evaluated_at` is: the incident controller's detection input
+        (data-formats §9, "Core"). Newest `ts` first (then id), at most `limit`."""
+        with self._read("detection_recent") as session:
+            rows = session.scalars(
+                select(Detection)
+                .where(
+                    Detection.risk >= min_risk,
+                    or_(
+                        Detection.ts >= since_ts,
+                        and_(Detection.late.is_(True), Detection.evaluated_at >= since_ts),
+                    ),
+                )
+                .order_by(Detection.ts.desc(), Detection.id)
+                .limit(limit)
+            ).all()
+            return [detection_document(r) for r in rows]
 
     def flag_sources(self, *, since_ts: str, min_risk: float) -> list[dict[str, Any]]:
         """Detections since `since_ts` with risk at least `min_risk`, newest first, as

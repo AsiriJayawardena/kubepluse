@@ -11,8 +11,9 @@ and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remedi
 `provider_calls.analysis_id` (revision 0007), track E1 `events`, the Kubernetes Events store
 (revision 0008), `rollouts.settled_at` (revision 0009), the Phase 4 API track
 `settings_overrides` (revision 0010), pull-request mode's `remediations.pull_request` (revision
-0011) and planned maintenance's `incidents.during_maintenance` and `incidents.maintenance`
-(revision 0012). Later tracks add their own tables in new Alembic revisions;
+0011), planned maintenance's `incidents.during_maintenance` and `incidents.maintenance`
+(revision 0012) and late windows' `detections.evaluated_at` and `detections.late` (revision
+0013). Later tracks add their own tables in new Alembic revisions;
 nothing here assumes they are absent.
 """
 
@@ -327,12 +328,17 @@ class Detection(Base):
     rollout_id: Mapped[str | None] = mapped_column(String(64))
     step_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[str] = mapped_column(TS)
+    # Revision 0013 (data-formats §5 "Late windows"): when core scored the window, and whether it
+    # was scored after the metrics store came back.
+    evaluated_at: Mapped[str | None] = mapped_column(TS)
+    late: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     __table_args__ = (
         Index("ix_detections_ts", "ts"),
         Index("ix_detections_entity", "entity_kind", "entity", "ts"),
         Index("ix_detections_detector", "detector", "ts"),
         Index("ix_detections_rollout", "rollout_id", "ts"),  # revision 0005
+        Index("ix_detections_evaluated", "late", "evaluated_at"),  # revision 0013
     )
 
 

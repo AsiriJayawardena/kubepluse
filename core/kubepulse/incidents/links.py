@@ -20,7 +20,7 @@ rows); `ChangeView` reads both. Everything here is a pure function of its argume
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
@@ -162,6 +162,61 @@ def trigger_cutoff(opened: datetime, signal_starts: Iterable[datetime]) -> datet
     return min(opened, min(starts) + TRIGGER_SKEW) if starts else opened
 
 
+_DNS_NAMES: Final = frozenset({"coredns", "kube-dns", "node-local-dns", "nodelocaldns"})
+_DNS_KINDS: Final = frozenset(
+    {"ConfigMap", "Deployment", "DaemonSet", "Service", "Endpoints", "EndpointSlice"}
+)
+_CNI_NAMESPACES: Final = frozenset(
+    {"kube-system", "calico-system", "tigera-operator", "kube-flannel", "cilium", "calico-apiserver"}
+)
+_CNI_NAMES: Final = re.compile(
+    r"^(kube-proxy|calico-.*|canal.*|cilium.*|kube-flannel.*|flannel.*|weave-net.*|tigera-operator|"
+    r"aws-node|azure-cni.*|antrea-.*)$"
+)
+_NETWORK_INFRA_KINDS: Final = frozenset({"ConfigMap", "DaemonSet", "Deployment"})
+
+
+def dns_component(change: ChangeView) -> bool:
+    """A record about the cluster DNS components (data-formats §9, "Network causes"): the CoreDNS or
+    kube-dns ConfigMap, Deployment and Service in `kube-system`, and NodeLocal DNSCache's ConfigMap and
+    DaemonSet. Identified by name, because a record carries the object key, not its labels."""
+    parts = change.object.split("/")
+    if len(parts) != 4 or parts[2] != "kube-system":
+        return False
+    _group, kind, _namespace, name = parts
+    if kind not in _DNS_KINDS:
+        return False
+    return name in _DNS_NAMES or (name.startswith("coredns-") and kind == "ConfigMap")
+
+
+def network_infrastructure(change: ChangeView) -> bool:
+    """A record about the pod network's own components: kube-proxy and the CNI's ConfigMaps, DaemonSets
+    and Deployments (by name, in the namespaces CNIs install to), or any record of category `network`."""
+    if change.category == "network":
+        return True
+    parts = change.object.split("/")
+    if len(parts) != 4:
+        return False
+    _group, kind, namespace, name = parts
+    return kind in _NETWORK_INFRA_KINDS and namespace in _CNI_NAMESPACES and bool(_CNI_NAMES.match(name))
+
+
+def network_tier(change: ChangeView, probes: Collection[str]) -> int | None:
+    """How relevant a record is as the likely trigger of a probe drop (lower is better; None: not a
+    candidate). Component relevance comes before recency (§9 "Network causes"):
+
+    - DNS among the dropped probes: tier 0 is a DNS component; tier 1 (only when another probe kind
+      dropped too) is the network infrastructure. A generic `network` record, such as an unrelated
+      Service, is evidence only for a DNS-only drop;
+    - no DNS probe, or the kinds unknown: tier 0 is the network infrastructure (kube-proxy, the CNI,
+      category `network`); DNS components are not candidates."""
+    if "dns" in probes:
+        if dns_component(change):
+            return 0
+        return 1 if len(set(probes) - {"dns"}) > 0 and network_infrastructure(change) else None
+    return 0 if network_infrastructure(change) and not dns_component(change) else None
+
+
 def related(
     change: ChangeView,
     *,
@@ -172,7 +227,7 @@ def related(
     node_keys: Iterable[str] = (),
 ) -> bool:
     if entity_kind == "cluster" or entity_key == CLUSTER:
-        return change.category == "network"
+        return change.category == "network" or dns_component(change) or network_infrastructure(change)
     if change.object == entity_key or change.object in set(configmaps) or change.object in set(node_keys):
         return True
     return incident_type == "unschedulable" and is_node_scheduling_change(change)
@@ -252,10 +307,20 @@ def trigger_change(
     entity_key: str,
     before: datetime,
     configmaps: Iterable[str] = (),
+    probes: Collection[str] = (),
 ) -> ChangeView | None:
     """The nearest linked change made at or before `before` (`trigger_cutoff`) that the rule names
-    as a trigger (`matches_kind`)."""
+    as a trigger (`matches_kind`). For the `network` row, the candidates come in tiers by the dropped
+    `probes` (`network_tier`): the most relevant tier that has one wins, then the nearest in time."""
     configmaps = set(configmaps)
+    if rule.change == "network":
+        tiered = [
+            (tier, c) for c in linked if c.ts <= before and (tier := network_tier(c, probes)) is not None
+        ]
+        if not tiered:
+            return None
+        best = min(t for t, _ in tiered)
+        return max((c for t, c in tiered if t == best), key=lambda c: (c.ts, c.id))
     candidates = [
         c
         for c in linked

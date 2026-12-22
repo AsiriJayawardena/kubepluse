@@ -1033,7 +1033,7 @@ def test_probe_drops_on_two_nodes_are_one_network_incident() -> None:
     assert (incident.entity_kind, incident.entity_key, incident.type) == ("cluster", "cluster", "network")
     assert incident.affected.nodes == ("worker-1", "worker-2")
     assert incident.severity == "high"  # 2 of 3 nodes
-    assert "cross-node probes dropped on worker-1, worker-2" in incident.likely_cause
+    assert "cross-node pod probes dropped on worker-1, worker-2" in incident.likely_cause
     assert [t.ref for t in incident.triggers if t.kind == "rule"] == ["network:cluster"]
 
 

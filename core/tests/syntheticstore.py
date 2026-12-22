@@ -31,9 +31,12 @@ from promqlstub import Response
 STEP: Final = 60
 DAY: Final = 86_400
 
-# (a marker in the PromQL text, feature, entity kind); the first marker found wins.
+# (a marker in the PromQL text, feature, entity kind); the first marker found wins, so the two
+# restart features whose queries also read the restarts counter come before pod_restart_rate.
 MARKERS: Final = (
     ("kube_node_status_condition", "node_ready", "node"),
+    ('reason="OOMKilled"', "oom_kills_rate", "node"),
+    ("max by (node) (increase(kube_pod_container_status_restarts_total", "container_restarts_max", "node"),
     ("kube_pod_container_status_restarts_total", "pod_restart_rate", "node"),
     ("sum by (node) (last_over_time(kube_pod_status_phase", "pending_pods", "node"),
     ("sum(last_over_time(kube_pod_status_phase", "pending_pods", "cluster"),
@@ -103,6 +106,10 @@ class SyntheticStore:
             out = np.ones(ts.size)
         elif feature == "pod_restart_rate":
             out = np.where(u > 0.98, 0.5, 0.0)
+        elif feature == "container_restarts_max":
+            out = np.where(u > 0.98, 1.0, 0.0)  # a restart now and then, below the restart rule
+        elif feature == "oom_kills_rate":
+            out = np.zeros(ts.size)  # no OOM kill: 0, never a missing row (features.yaml)
         elif feature == "pending_pods":
             out = np.floor(u * 3.0) if entity == "cluster" else np.zeros(ts.size)
         elif feature.startswith("probe_"):

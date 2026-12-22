@@ -86,6 +86,8 @@ def test_every_signal_feature_has_the_documented_bad_direction() -> None:
     assert {f.name: f.bad_direction for f in CATALOGUE.features if f.role == "signal"} == {
         "node_ready": "low",
         "pod_restart_rate": "high",
+        "container_restarts_max": "high",
+        "oom_kills_rate": "high",
         "pending_pods": "high",
         "probe_cross_node_success": "low",
         "probe_dns_success": "low",
@@ -134,6 +136,8 @@ def test_sustained_deviation_counts_only_in_the_bad_direction(
 def test_every_rule_fires_on_its_features_bad_side() -> None:
     for rule in RULES:
         assert CATALOGUE.bad_direction(rule.feature) == ("low" if rule.op == "<" else "high"), rule
+        good = rule.threshold + (1.0 if rule.op == "<" else -1.0)
+        assert rule.past(good) is None, rule  # a value on the good side never fires
 
 
 # ---------------------------------------------------------------- holt-winters

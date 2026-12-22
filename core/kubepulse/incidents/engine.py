@@ -94,6 +94,7 @@ from kubepulse.incidents.signals import (
     PodState,
     WorkloadState,
     detection_observation,
+    detection_probes,
     event_observation,
     node_observations,
     only_agent_signals,
@@ -634,6 +635,7 @@ class IncidentEngine:
                     since=observation.since,
                     node=reporting,
                     stream=reporting or CLUSTER,
+                    probes=detection_probes(detection) if detection is not None else (),
                 ),
             )
 
@@ -643,28 +645,48 @@ class IncidentEngine:
         """Time the entity's signals: one track per (family, object, container or stream).
 
         Every observation is remembered (facts for the rules) and gives a trigger the first time its
-        ref is seen; a detection gives one per episode (a new track), not one per window.
+        ref is seen; a detection gives one per episode (a new track), not one per window. A track
+        starts at the earliest start among its observations, and a new episode's detection trigger is
+        that earliest one: late windows (§5 "Late windows") arrive together, in no time order.
         """
         gap = self.config.open_after
+
+        def start_of(observation: Observation) -> datetime:
+            since = observation.since
+            return since if since is not None and since <= now else now
+
         current: dict[tuple[str, str, str], Observation] = {}
+        first: dict[tuple[str, str, str], Observation] = {}  # the earliest start per track
         for observation in sorted(observations, key=lambda o: (o.ident, o.signal, o.ref)):
             current.setdefault(observation.ident, observation)
+            earliest = first.get(observation.ident)
+            if earliest is None or start_of(observation) < start_of(earliest):
+                first[observation.ident] = observation
             if not observation.rolled_up:
                 self._remember(entity, observation)
+        fresh = {
+            ident
+            for ident in current
+            if (known := entity.tracks.get(ident)) is None or now - known.last_seen > gap
+        }
         for observation in sorted(observations, key=lambda o: (o.ident, o.signal, o.ref)):
-            start = observation.since if observation.since is not None and observation.since <= now else now
+            ident = observation.ident
+            start = start_of(observation)
             if not observation.rolled_up:
                 entity.note_start(observation.signal, start)
-            track = entity.tracks.get(observation.ident)
-            new_track = track is None or now - track.last_seen > gap
-            if observation is current[observation.ident]:
+            new_track = ident in fresh
+            if observation is current[ident]:
+                since = start_of(first[ident])
+                track = entity.tracks.get(ident)
                 if track is None or new_track:
-                    entity.tracks[observation.ident] = _Track(observation, observation, start, now)
+                    entity.tracks[ident] = _Track(observation, observation, since, now)
                 else:
                     track.latest = observation
                     track.last_seen = now
-                    track.since = min(track.since, start)
-            if (new_track or observation.kind != "detection") and len(entity.refs) < 2 * MAX_TRIGGERS:
+                    track.since = min(track.since, since)
+            # A detection: one trigger per episode, the earliest of the new track's detections.
+            trigger = (new_track and observation is first[ident]) if observation.kind == "detection" else True
+            if trigger and len(entity.refs) < 2 * MAX_TRIGGERS:
                 entity.refs.setdefault((observation.kind, observation.ref), start)
         for ident in [i for i, t in entity.tracks.items() if now - t.last_seen > gap]:
             del entity.tracks[ident]
@@ -681,6 +703,7 @@ class IncidentEngine:
             container=observation.container,
             exit_code=observation.exit_code,
             node=observation.node,
+            probes=observation.probes,
             detection=DetectionFacts(
                 id=detection.id,
                 ts=detection.ts,
@@ -842,13 +865,21 @@ class IncidentEngine:
         starts = [entity.starts[s] for s in rule.signals if s in entity.starts]
         cutoff = trigger_cutoff(max(live.open_times), starts)
 
+        dropped = entity.seen.get("NetworkProbeDrop")
+        probes = tuple(sorted(dropped.probes)) if dropped is not None else ()
+
         def pick() -> ChangeView | None:
+            if rule.change == "network" and not probes and live.change_id in live.linked:
+                # After a restore the dropped probe kinds are unknown until a new detection arrives: keep
+                # the trigger that was chosen while they were known.
+                return live.linked[live.change_id]
             return trigger_change(
                 rule,
                 list(live.linked.values()),
                 entity_key=live.entity_key,
                 before=cutoff,
                 configmaps=live.configmaps,
+                probes=probes,
             )
 
         # Planned maintenance (decided at opening) before the trigger is final: a cordon it links from

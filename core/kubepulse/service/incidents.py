@@ -84,7 +84,7 @@ from kubepulse.service.linkchanges import LinkChanges
 from kubepulse.service.settings import Settings
 from kubepulse.service.timeline import change_title, object_label
 from kubepulse.snapshot.formats import object_key
-from kubepulse.store.repo import ChangeFilter, ChangeHeads, DetectionFilter, Page, RunOutcome
+from kubepulse.store.repo import ChangeFilter, ChangeHeads, Page, RunOutcome
 
 log = logging.getLogger(__name__)
 
@@ -180,7 +180,7 @@ class IncidentStore(Protocol):
         self, from_ts: str, to_ts: str | None, *, limit: int, after: tuple[str, int] | None = None
     ) -> tuple[list[dict[str, Any]], tuple[str, int] | None]: ...
 
-    def list_detections(self, flt: DetectionFilter, *, limit: int, cursor: str | None = None) -> Page: ...
+    def recent_detections(self, *, since_ts: str, min_risk: float, limit: int) -> list[dict[str, Any]]: ...
 
     def open_finding_refs(self) -> list[dict[str, Any]]: ...
 
@@ -915,11 +915,12 @@ class IncidentController:
             events = [
                 e for e in (event_from_object(row) for row in self.events(since_events)) if e is not None
             ]
+        # Detections of the last windows, and late ones (data-formats §5 "Late windows") scored in
+        # them: a late detection's signal is active from when it was scored but starts at its `ts`.
         window = timedelta(seconds=DETECTION_WINDOWS * self.config.window_seconds)
-        detections = self.store.list_detections(
-            DetectionFilter(from_ts=format_time(now - window), min_risk=self.config.investigate),
-            limit=MAX_DETECTION_ROWS,
-        ).items
+        detections = self.store.recent_detections(
+            since_ts=format_time(now - window), min_risk=self.config.investigate, limit=MAX_DETECTION_ROWS
+        )
         changes = term.changes.refresh(self.store, now, term.engine.open_times())
 
         def latest_change(key: str) -> dict[str, Any] | None:

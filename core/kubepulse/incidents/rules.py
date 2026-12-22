@@ -327,6 +327,7 @@ class SignalFacts:
     containers: dict[str, int | None] = field(default_factory=dict)  # container -> last exit code
     nodes: list[str] = field(default_factory=list)
     detections: list[DetectionFacts] = field(default_factory=list)
+    probes: dict[str, list[str]] = field(default_factory=dict)  # probe kind -> nodes it dropped on
 
     LIMIT = 20
 
@@ -339,10 +340,14 @@ class SignalFacts:
         exit_code: int | None = None,
         node: str | None = None,
         detection: DetectionFacts | None = None,
+        probes: Iterable[str] = (),
     ) -> None:
         _add(self.messages, message.strip(), self.LIMIT)
         _add(self.images, image, self.LIMIT)
         _add(self.nodes, node, self.LIMIT)
+        for probe in probes:
+            if probe in self.probes or len(self.probes) < self.LIMIT:
+                _add(self.probes.setdefault(probe, []), node, self.LIMIT)
         room = container in self.containers or len(self.containers) < self.LIMIT
         if container and room and (exit_code is not None or container not in self.containers):
             self.containers[container] = exit_code
@@ -372,6 +377,31 @@ def _signal_text(feature: str, delta: float) -> str:
     return f"{feature} {direction} by {abs(delta):.3g}"
 
 
+PROBE_TEXT: Final[Mapping[str, str]] = {
+    "dns": "DNS probes failed",
+    "cross_node_pod": "cross-node pod probes dropped",
+    "cross_node_host": "cross-node host probes dropped",
+    "large_payload": "large-payload probes dropped",
+}
+
+
+def _network_detail(facts: Sequence[SignalFacts]) -> str:
+    """Which probe kinds dropped, and on which nodes (DNS first: it names the likelier components)."""
+    probes: dict[str, list[str]] = {}
+    for f in facts:
+        for probe, nodes in f.probes.items():
+            probes.setdefault(probe, []).extend(n for n in nodes if n not in probes.get(probe, ()))
+    parts = []
+    for probe in sorted(probes, key=lambda p: (p != "dns", p)):
+        label = PROBE_TEXT.get(probe, f"{probe.replace('_', '-')} probes dropped")
+        nodes = probes[probe]
+        parts.append(f"{label} on {_join(nodes, 5)}" if nodes else label)
+    if parts:
+        return "; ".join(parts)
+    nodes = [n for f in facts for n in f.nodes]
+    return f"probes dropped on {_join(nodes, 5)}" if nodes else ""
+
+
 def _detail(rule: CauseRule, seen: Mapping[str, SignalFacts]) -> str:
     facts = [seen[s] for s in sorted(rule.signals & set(seen))]
     messages = [m for f in facts for m in f.messages]
@@ -398,8 +428,7 @@ def _detail(rule: CauseRule, seen: Mapping[str, SignalFacts]) -> str:
     if rule.type == "node_pressure":
         return ", ".join(sorted(rule.signals & set(seen)))
     if rule.type == "network":
-        nodes = [n for f in facts for n in f.nodes]
-        return f"cross-node probes dropped on {_join(nodes, 5)}" if nodes else ""
+        return _network_detail(facts)
     if rule.type == "unknown":
         detections = [d for f in facts for d in f.detections]
         if not detections:

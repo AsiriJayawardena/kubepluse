@@ -204,6 +204,13 @@ collection:
   # Core stores Kubernetes Events.
   events:
     retentionDays: 30
+  # How core reaches prometheusUrl when cluster DNS fails (docs/specs/config.md, "Reaching the
+  # metrics store"). auto: a URL naming an in-cluster Service (<name>.<namespace>.svc...) goes to the
+  # Service's ClusterIP from core's cache, DNS only as the fallback; dns: always DNS. Either way the
+  # last good DNS answer is reused for at most maxStaleMinutes while resolution fails.
+  storeAddress:
+    mode: auto
+    maxStaleMinutes: 30
 
 core:
   # Leader-elected; one active. More than 1 needs storage.type postgres: the chart refuses to
@@ -348,6 +355,12 @@ intelligence:
         step: 1.0
         cohort: 1.0
         baseline: 0.75
+    # Late windows (docs/specs/config.md, "The evaluation loop"): windows skipped while the metrics
+    # store was unreachable are scored once it answers, if they ended at most maxMinutes ago (0 =
+    # never), keeping at most maxWindows (the newest).
+    backfill:
+      maxMinutes: 30
+      maxWindows: 30
     # Stored runtime detections older than this are deleted by the daily retention job.
     detectionRetentionDays: 14
 

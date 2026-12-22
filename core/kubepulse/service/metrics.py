@@ -101,6 +101,16 @@ METRICS_STORE_UP: Final = Gauge(
     "kubepulse_core_metrics_store_up",
     "1 when the last metrics-store check succeeded (unset when not configured).",
 )
+METRICS_STORE_ADDRESS: Final = Gauge(
+    "kubepulse_core_metrics_store_address",
+    "How the last metrics-store request was addressed (service/storeaddress.py): 1 for its mode "
+    "(service, endpoint, dns, dns_cached, address), 0 for the others.",
+    ["mode"],
+)
+METRICS_STORE_DNS_FAILURES: Final = Counter(
+    "kubepulse_core_metrics_store_dns_failures_total",
+    "Failed DNS resolutions of the metrics store's host name.",
+)
 FEATURE_AVAILABLE: Final = Gauge(
     "kubepulse_core_feature_available",
     "1 when the feature's series have data in the metrics store, 0 when missing "
@@ -132,8 +142,15 @@ LOG_DROPPED: Final = Counter(
 # Runtime detection loop (service/detections.py).
 DETECTOR_WINDOWS: Final = Counter(
     "kubepulse_core_detector_windows_total",
-    "Evaluation windows by result: ok, skipped_metrics_store (the store was unreachable) or error.",
+    "Evaluation windows by result: ok, late (a skipped window scored after the store came back), "
+    "skipped_metrics_store (the store was unreachable) or error.",
     ["result"],
+)
+LATE_WINDOWS_DROPPED: Final = Counter(
+    "kubepulse_core_detector_late_windows_dropped_total",
+    "Skipped windows given up without a late score: too_old (past backfill.maxMinutes), capped "
+    "(over backfill.maxWindows) or error (scoring failed).",
+    ["reason"],
 )
 DETECTIONS: Final = Counter(
     "kubepulse_core_detections_total",

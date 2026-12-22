@@ -7,7 +7,10 @@ Every replica:
 - runs the remediation jobs it accepts (`remediation.jobs`: advise only, limits counted in the
   store, interrupted jobs failed on stop, jobs a crashed process left behind swept at start-up),
   and the incident analysis jobs it accepts (`remediation.analysis_jobs`, the same rules);
-- pings the metrics store in the background; `/readyz` only reads the last result;
+- pings the metrics store in the background; `/readyz` only reads the last result. Every PromQL
+  request reaches the store by its Service's ClusterIP from the cache when the URL names one, else
+  by DNS with the last good answer kept (`service/storeaddress.py`), so a DNS outage does not cut
+  core off from the store;
 - re-reads the runtime settings overrides every 10 s (`service/overrides.py`, config.md "Runtime
   overrides") and applies the `live` keys to the remediation and analysis jobs; `restart` keys were
   applied when serve.py built this object;
@@ -96,6 +99,7 @@ from kubepulse.service.rollouts import NodeHistory, RolloutTracker
 from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
+from kubepulse.service.storeaddress import StoreAddress
 from kubepulse.snapshot.formats import utc_now
 from kubepulse.snapshot.model import Snapshot
 from kubepulse.store.repo import Store
@@ -191,12 +195,20 @@ class CoreService:
         self.kube = kube
         self.store = store
         self.kb = kb
+        self.cache = ClusterCache()
         url = settings.collection.prometheus_url.strip()
+        # How the store's host is reached without cluster DNS (config.md, "Reaching the metrics
+        # store"): its Service from the cache, else DNS with the last good answer kept.
+        self.store_address: StoreAddress | None = None
         if promql is None and url:
             auth = BasicAuthFiles(options.metrics_auth_dir) if options.metrics_auth_dir else None
-            promql = PromqlClient(url, auth=auth.header if auth is not None else None)
+            self.store_address = StoreAddress.from_settings(
+                url, settings.collection.store_address, objects=self.cache
+            )
+            promql = PromqlClient(
+                url, auth=auth.header if auth is not None else None, route=self.store_address
+            )
         self.series = SeriesService(promql)
-        self.cache = ClusterCache()
         self.broadcaster = Broadcaster()
         self.heartbeats = HeartbeatTracker(settings.agent.heartbeat_seconds)
         self.factory = InformerFactory(
@@ -811,6 +823,11 @@ class CoreService:
             if availability.checked_at
             else None,
             "pinged_at": ping.at.strftime("%Y-%m-%dT%H:%M:%SZ") if ping.at else None,
+            # How the last request reached the store (config.md, "Reaching the metrics store"); a
+            # client given to core (tests) has no resolver and reports no mode.
+            "address": self.store_address.report()
+            if self.store_address is not None
+            else {"mode": None, "stale_seconds": None},
         }
 
     def loop_health(self) -> dict[str, Any]:

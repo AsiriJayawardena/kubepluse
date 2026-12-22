@@ -9,8 +9,13 @@ join.
 
 `Evaluator` is a small PromQL subset interpreter over raw samples with each store's documented
 semantics: it understands exactly the shapes of `features.yaml` (selectors, `last_over_time`,
-`avg_over_time`, `rate`, `max/sum by`, `sum`, and the `on`/`group_left` joins). The windows are
-extracted by the real `FeatureExtractor`.
+`avg_over_time`, `rate`, `increase`, `max/sum by`, `sum`, the `on`/`group_left` joins and
+`or on (...)`). `rate` and `increase` take the first and last sample in their range, without
+Prometheus' extrapolation or VictoriaMetrics' previous sample: what is tested here is which windows
+have a row, and which containers count. The windows are extracted by the real `FeatureExtractor`.
+
+The restart features (`container_restarts_max`, `oom_kills_rate`) read 0 on a node whose containers
+did not restart or were not OOM-killed, and have no row only in a collector gap.
 """
 
 from __future__ import annotations
@@ -72,6 +77,19 @@ class Vec(dict[Labels, float]):
     def __truediv__(self, other: Vec | float) -> Vec:
         return self._join(other, lambda a, b: a / b)
 
+    def __or__(self, other: Vec) -> Vec:
+        """`or on (...)`: every series of the left side, plus the right side's series that match none
+        of them on the labels both sides carry."""
+        if not self or not other:
+            return Vec(self or other)
+        names = _names(self) & _names(other)
+        seen = {_restrict(k, names) for k in self}
+        out = Vec(self)
+        for k, v in other.items():
+            if _restrict(k, names) not in seen:
+                out[k] = v
+        return out
+
 
 def _names(vec: Vec) -> set[str]:
     return {name for name, _ in next(iter(vec))}
@@ -120,7 +138,9 @@ class Evaluator:
         def select(m: re.Match[str]) -> str:
             return f"S({(m[1] or '')!r},{m[2]!r},{m[3]!r},{m[4] or 0})"
 
-        expr = re.sub(r"rate\(([a-z_]+)\[(\d+)s\]\)", lambda m: f"S('rate',{m[1]!r},'',{m[2]})", expr)
+        expr = re.sub(
+            r"\b(rate|increase)\(([a-z_]+)\[(\d+)s\]\)", lambda m: f"S({m[1]!r},{m[2]!r},'',{m[3]})", expr
+        )
         expr = re.sub(
             r"(?:(last_over_time|avg_over_time)\()?([a-z_0-9]+)\{([^}]*)\}(?:\[(\d+)s\]\))?", select, expr
         )
@@ -132,6 +152,7 @@ class Evaluator:
         expr = re.sub(r"\bsum\(", "AGG('sum',[]) (", expr)
         expr = re.sub(r"/ on \([^)]*\)", "/", expr)
         expr = re.sub(r"\* on \([^)]*\) group_left\([^)]*\)", "*", expr)
+        expr = re.sub(r"\bor on \([^)]*\)", "|", expr)  # Python's | binds looser than *, as PromQL's or
         return compile(expr, "<promql>", "eval")
 
     def _select(self, fn: str, metric: str, matchers: str, span: int) -> Vec:
@@ -158,8 +179,10 @@ class Evaluator:
             return inside[-1][1]
         if fn == "avg_over_time":
             return sum(v for _, v in inside) / len(inside)
-        if len(inside) < 2:  # rate needs two samples in its range
+        if len(inside) < 2:  # rate and increase need two samples in their range
             return None
+        if fn == "increase":
+            return inside[-1][1] - inside[0][1]
         return (inside[-1][1] - inside[0][1]) / (inside[-1][0] - inside[0][0])
 
 
@@ -269,6 +292,79 @@ def test_the_old_bare_selectors_carried_the_last_value_through_the_gap_on_promet
             for t, _ in s.points
         }
         assert {T0 + 60, T0 + 120} <= points  # carried: the 5-minute lookback
+
+
+RESTART_FEATURES: Final = ["container_restarts_max", "oom_kills_rate"]
+
+
+def restarting(gap: Callable[[float], bool]) -> list[Raw]:
+    """Three nodes, one pod each, as kube-state-metrics exports them (no node label on the container
+    series; a reason series only for a container that has a last termination):
+    - w1: container `oom` restarts every 60 s and was last terminated by an OOM kill; container `err`
+      restarts every 30 s, last terminated with `Error`;
+    - w2: container `old` was OOM-killed long ago (its reason series is still 1) and has not
+      restarted since;
+    - w3: container `fresh` never terminated, so it has no reason series at all."""
+    pods = {name: {"namespace": "d", "pod": f"p-{name}", "uid": f"u-{name}"} for name in ("w1", "w2", "w3")}
+
+    def one(dt: float) -> float:
+        return 1.0
+
+    def container(node: str, name: str, restarts: Callable[[float], float], reason: str | None) -> list[Raw]:
+        labels = {**pods[node], "container": name}
+        out = [raw("kube_pod_container_status_restarts_total", labels, restarts, gap)]
+        if reason is not None:
+            out.append(
+                raw("kube_pod_container_status_last_terminated_reason", {**labels, "reason": reason}, one, gap)
+            )
+        return out
+
+    return [
+        *(raw("kube_pod_info", {**pod, "node": node}, one, gap) for node, pod in pods.items()),
+        *container("w1", "oom", lambda dt: 100 + dt / 60, "OOMKilled"),
+        *container("w1", "err", lambda dt: 100 + dt / 30, "Error"),
+        *container("w2", "old", lambda dt: 3.0, "OOMKilled"),
+        *container("w3", "fresh", lambda dt: 0.0, None),
+    ]
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_oom_kills_count_only_restarts_of_oom_killed_containers_and_no_kill_reads_0(store: Store) -> None:
+    frame = extract(Evaluator(store, restarting(lambda dt: False)), RESTART_FEATURES)
+    for t in (T0 - 240, T0, T0 + 300):
+        # w1: the `oom` container's 1 restart a minute; the `err` container's 2 do not count.
+        assert values(frame, "oom_kills_rate", "w1")[t] == pytest.approx(1.0)
+        # w2: an OOM kill long ago is a state, not a kill in this window; w3: no reason series.
+        assert values(frame, "oom_kills_rate", "w2")[t] == 0.0
+        assert values(frame, "oom_kills_rate", "w3")[t] == 0.0
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_container_restarts_max_is_the_worst_container_not_the_node_sum(store: Store) -> None:
+    frame = extract(Evaluator(store, restarting(lambda dt: False)), RESTART_FEATURES)
+    # The 120 s range holds 8 scrapes 105 s apart: `err` gained 3.5, `oom` 1.75 (the sum, 5.25, is
+    # pod_restart_rate's business).
+    assert values(frame, "container_restarts_max", "w1")[T0] == pytest.approx(3.5)
+    assert values(frame, "container_restarts_max", "w2")[T0] == 0.0
+    assert values(frame, "container_restarts_max", "w3")[T0] == 0.0
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_the_restart_features_have_no_row_in_a_collector_gap(store: Store) -> None:
+    """Gaps are no rows: `rate()` and `increase()` over $window are range functions, and both joins
+    read $span windows, so a node has no row while the collector is gone (never a 0, which would read
+    as healthy) and is back with the first window whose span holds samples again."""
+    frame = extract(Evaluator(store, restarting(killed_collector)), RESTART_FEATURES)
+    for feature in RESTART_FEATURES:
+        for entity in ("w1", "w2", "w3"):
+            got = values(frame, feature, entity)
+            assert T0 in got, (feature, entity)
+            assert T0 + 60 not in got, (feature, entity)
+            assert T0 + 120 not in got, (feature, entity)
+            assert T0 + 180 in got, (feature, entity)
+    assert values(frame, "oom_kills_rate", "w1")[T0 + 180] == pytest.approx(1.0)
+    assert values(frame, "oom_kills_rate", "w3")[T0 + 180] == 0.0
+    assert values(frame, "container_restarts_max", "w1")[T0 + 300] == pytest.approx(3.5)
 
 
 def test_no_catalogue_query_reads_a_bare_selector() -> None:

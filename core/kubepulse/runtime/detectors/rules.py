@@ -1,15 +1,27 @@
 """The `rules` detector: static thresholds, and E2's "static alert rules" baseline.
 
-The thresholds are fixed here and documented in the detector-plugin skill. Where they come from:
-the design's rule list (detector-plugin skill: `probe_* < 0.5`, `node_ready == 0`) plus
-`agent_silent`, which crds.md defines as a Lease older than its own `leaseDurationSeconds` (3 x the
-effective interval, which large-cluster mode scales). The skill's
-`oom_kills_rate > 0` and `eviction_failures > 3/5m` join once those features exist
-(data-formats §5, v1 availability).
+The thresholds are fixed here and documented in the detector-plugin skill, with their sources:
+
+- `probe_* < 0.5` and `node_ready == 0`: the design's rule list (detector-plugin skill).
+- `agent_silent == 1`: crds.md defines silence as a Lease older than its own
+  `leaseDurationSeconds` (3 x the effective interval, which large-cluster mode scales).
+- `oom_kills_rate > 0`: any OOM kill. The design's rule list, and the condition of
+  awesome-prometheus-alerts' "Kubernetes container oom killer" (a restart while the last termination
+  reason is `OOMKilled`, at least 1, no `for:`).
+- `container_restarts_max >= 3`: one container restarting at least 3 times within the rate window
+  (2 minutes at the defaults). UNVERIFIED as a published threshold: the published crash-loop rules
+  (kube-prometheus `KubePodCrashLooping`, awesome-prometheus-alerts "Kubernetes pod crash looping")
+  read the `CrashLoopBackOff` waiting reason with a `for:` hold, and the older count-based ones do
+  not carry over to a rule without `for:` (detector-plugin skill, "`rules` as built"). The count
+  comes from the kubelet's documented back-off (10 s, doubling, capped at 300 s): a third restart
+  inside 2 minutes needs back-to-back failures, which one reboot or one liveness kill never gives.
+- `eviction_failures > 3/5m` joins once its feature exists (data-formats §5, v1 availability).
 
 A rule looks only at the latest window: no `for:` duration and no history. Hysteresis belongs to
-the recommendation. Risk follows `risk.rule_risk`: 0.6 at the threshold, 1.0 at the end of the
-feature's range.
+the recommendation. Risk follows `risk.rule_risk`: 0.6 at the threshold, 1.0 at `far`, the end of
+the feature's range, or for an unbounded count a saturation point (uncalibrated until E2's
+calibration): 5 OOM kills per minute on one node, 6 restarts of one container (twice the
+threshold).
 """
 
 from __future__ import annotations
@@ -27,9 +39,9 @@ from kubepulse.runtime.types import Detection, DetectorCost, EntityKind, Feature
 @dataclass(frozen=True)
 class Rule:
     feature: str
-    op: Literal["<", ">"]
+    op: Literal["<", ">", ">="]
     threshold: float
-    far: float  # the end of the feature's range on the firing side: risk 1.0 there
+    far: float  # the end of the feature's range on the firing side (or a saturation point): risk 1.0
     text: str  # the rule as documented, for explanations
 
     def past(self, value: float) -> float | None:
@@ -38,7 +50,7 @@ class Rule:
             if value >= self.threshold:
                 return None
             return (self.threshold - value) / (self.threshold - self.far)
-        if value <= self.threshold:
+        if value < self.threshold or (self.op == ">" and value == self.threshold):
             return None
         return (value - self.threshold) / (self.far - self.threshold)
 
@@ -49,6 +61,9 @@ RULES: Final = (
     Rule("probe_large_payload_success", "<", 0.5, 0.0, "< 0.5"),
     Rule("node_ready", "<", 0.5, 0.0, "== 0"),  # the series is 0 or 1
     Rule("agent_silent", ">", 0.5, 1.0, "== 1"),  # the series is 0 or 1
+    Rule("oom_kills_rate", ">", 0.0, 5.0, "> 0, any OOM kill"),
+    # >= 3, not > 2: Prometheus' increase() extrapolates, so two restarts can read 2.1.
+    Rule("container_restarts_max", ">=", 3.0, 6.0, ">= 3 restarts of one container"),
 )
 
 

@@ -166,6 +166,9 @@ class DetectionRecord:
     explanation: str = ""
     rollout_id: str | None = None
     step_id: str | None = None
+    # §5 "Late windows": a window scored after the metrics store came back, and when it was scored.
+    late: bool = False
+    evaluated_at: str | None = None
 
     @property
     def top_feature(self) -> str:
@@ -539,6 +542,8 @@ def detection_from_dict(data: Any) -> DetectionRecord:
         explanation=str(doc.get("explanation") or ""),
         rollout_id=_str(doc.get("rollout_id")),
         step_id=_str(doc.get("step_id")),
+        late=doc.get("late") is True,
+        evaluated_at=_str(doc.get("evaluated_at")),
     )
 
 
@@ -589,6 +594,7 @@ class Observation:
     detection: DetectionRecord | None = None
     rolled_up: bool = False
     stream: str = ""  # distinguishes tracks of one family on one object (an Event id, a detector)
+    probes: tuple[str, ...] = ()  # probe kinds that dropped (`NetworkProbeDrop`; §9 "Network causes")
 
     @property
     def family(self) -> str:
@@ -783,9 +789,14 @@ def detection_observation(
     active: timedelta,
     signal: str = "Detection",
 ) -> Observation | None:
-    """A detection at or above `investigate` while it is active (until `active` after its `ts`)."""
+    """A detection at or above `investigate` while it is active: until `active` after its `ts`, or
+    for a late one (§5 "Late windows") after its `evaluated_at`. It starts at its `ts` either way,
+    the window's time, never when it was scored."""
     ts = parse_time(detection.ts)
-    if ts is None or detection.risk < threshold or now - ts > active:
+    if ts is None or detection.risk < threshold:
+        return None
+    seen = parse_time(detection.evaluated_at) if detection.late and detection.evaluated_at else None
+    if now - max(ts, seen or ts) > active:
         return None
     entity_kind = cast(EntityKind, detection.entity_kind)
     return Observation(
@@ -809,3 +820,21 @@ def only_agent_signals(detection: DetectionRecord) -> bool:
 def probe_detection(detection: DetectionRecord) -> bool:
     """True when the detection's top signal is a canary probe feature (`probe_*`)."""
     return detection.top_feature.startswith("probe_")
+
+
+def probe_kind(feature: str) -> str | None:
+    """The probe kind a feature names: `probe_dns_success` -> `dns`, `probe_cross_node_success` ->
+    `cross_node_pod`, `probe_cross_node_host_success` -> `cross_node_host`, `probe_large_payload_success`
+    -> `large_payload`. None for a feature that is not a probe ratio."""
+    if not feature.startswith("probe_"):
+        return None
+    name = feature[len("probe_") :].removesuffix("_success")
+    if not name:
+        return None
+    return "cross_node_pod" if name == "cross_node" else name
+
+
+def detection_probes(detection: DetectionRecord) -> tuple[str, ...]:
+    """The probe kinds a detection's contributing signals name, sorted and unique."""
+    kinds = {k for s in detection.signals if (k := probe_kind(s.feature)) is not None}
+    return tuple(sorted(kinds))

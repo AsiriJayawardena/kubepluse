@@ -37,8 +37,21 @@ class StoreCheck(_Out):
     ok: bool = Field(description="The findings-store ping answered within 2 s.")
 
 
+class MetricsStoreAddress(_Out):
+    """api.md "Series catalogue": how core's last request reached the store (never the address)."""
+
+    mode: Literal["service", "endpoint", "dns", "dns_cached", "address"] | None = Field(
+        default=None,
+        description="service (ClusterIP from the cache), endpoint (headless Service), dns, dns_cached "
+        "(the last good DNS answer while resolution fails), address (the URL holds one); null before "
+        "the first request.",
+    )
+    stale_seconds: int | None = Field(default=None, description="The cached DNS answer's age (dns_cached).")
+
+
 class MetricsStoreCheck(_Out):
-    """api.md "Series catalogue". `missing`, `checked_at` and `pinged_at` are absent without a store."""
+    """api.md "Series catalogue". `missing`, `checked_at`, `pinged_at` and `address` are absent without
+    a store."""
 
     ok: bool
     checked: bool
@@ -46,6 +59,9 @@ class MetricsStoreCheck(_Out):
     missing: list[str] | None = Field(default=None, description="Catalogue features with no recent sample.")
     checked_at: str | None = Field(default=None, description="The last availability check.")
     pinged_at: str | None = Field(default=None, description="When the last ping finished.")
+    address: MetricsStoreAddress | None = Field(
+        default=None, description="How the last request was addressed."
+    )
 
 
 class LoopsCheck(_Out):
@@ -71,6 +87,15 @@ class RolloutTrackingCheck(_Out):
     watching: str | None = Field(default=None, description="The rollout watched in the last window.")
 
 
+class BackfillCheck(_Out):
+    """api.md "Runtime detections": skipped windows kept for a late score (config.md, "The evaluation
+    loop")."""
+
+    pending: int = Field(description="Skipped windows kept for a late score.")
+    oldest: str | None = Field(default=None, description="The end of the oldest kept window; null when none.")
+    scored: int = Field(description="Late windows scored this leader term.")
+
+
 class DetectorsCheck(_Out):
     """api.md "Runtime detections": the runtime evaluation loop as of its last window."""
 
@@ -87,6 +112,7 @@ class DetectorsCheck(_Out):
     fit_step_seconds: int | None = Field(default=None, description="The step of the latest refit.")
     costs: dict[str, DetectorCostReport]
     rollout: RolloutTrackingCheck
+    backfill: BackfillCheck
 
 
 class IncidentsCheck(_Out):
@@ -954,6 +980,11 @@ class Detection(_Out):
     explanation: str
     rollout_id: str | None = None
     step_id: str | None = None
+    evaluated_at: str | None = Field(default=None, description="When core scored the window (UTC).")
+    late: bool = Field(
+        default=False,
+        description="The window was scored after the metrics store came back; ts is still the window's end.",
+    )
 
 
 class DetectionList(_Out):

@@ -17,9 +17,10 @@
 #            missing staleness markers do not cut). Every gauge goes through a *_over_time() over
 #            $span, so a window without a sample has no row (data-formats §5, "Gaps are no rows"):
 #            last_over_time (the newest sample in the span) for the state gauges (conditions, pod
-#            phase and info, allocatable, the upgrade window) and for memory_pressure's working
-#            set; avg_over_time (the span's mean) for the probe success ratios and cpu_saturation's
-#            CPU usage
+#            phase and info, a container's last termination reason, allocatable, the upgrade
+#            window) and for memory_pressure's working set; avg_over_time (the span's mean) for the
+#            probe success ratios and cpu_saturation's CPU usage. Counters go through rate() or
+#            increase() over $window
 #   $span    the window's own range, for *_over_time() of a gauge: max(windowSeconds, 30) seconds,
 #            for example 60s. otelcol scrapes the agent every 15 s (agent-otelcol-config.yaml), so a
 #            span holds at least 2 samples, and consecutive windows share none at windowSeconds 30
@@ -44,7 +45,17 @@
 #   noise_floor  the smallest deviation that matters, in the feature's unit. holt-winters, step and
 #                cohort modes never standardise by a spread below it, so a flat series (all probes
 #                succeed) does not turn a single failed probe into an alarm. Chosen by unit, not
-#                fitted; E2 freezes them
+#                fitted; E2 freezes them. Required on baseline and rollout features; the rule-only
+#                features carry one too, for the day a model reads them
+#
+# kube-state-metrics pod series (pinned v2.21.0; docs/metrics/workload/pod-metrics.md at that tag,
+# read 2026-12-22): kube_pod_container_status_restarts_total (Counter, STABLE; labels container,
+# namespace, pod, uid), kube_pod_container_status_last_terminated_reason (Gauge, EXPERIMENTAL, not
+# opt-in; container, namespace, pod, reason, uid), kube_pod_info (Gauge, STABLE; node among its
+# labels) and kube_pod_status_phase (Gauge). The chart enables the pods collector
+# (_helpers.tpl kubepulse.ksmResources) with no metric allowlist, only a kube_secret_.* denylist.
+# The kube_pod_container_status_* series have no node label: they join kube_pod_info on
+# (namespace, pod)
 #
 # Definition fingerprints (data-formats §5): each feature's fingerprint hashes its name, unit,
 # queries (or provider) and the window semantics of the template variables they use. A model fitted
@@ -81,6 +92,56 @@ features:
     queries:
       node: >-
         60 * sum by (node) (rate(kube_pod_container_status_restarts_total[$window])
+        * on (namespace, pod) group_left(node) max by (namespace, pod, node)
+        (last_over_time(kube_pod_info{$node}[$span])))
+
+  # The worst single container on the node: one crash-looping container stays visible whatever the
+  # rest of the node does (pod_restart_rate sums every container, under a 0.5 restarts/min noise
+  # floor). The rules detector's restart rule reads it (data-formats §5). A count over $window, the
+  # range the churn grace already covers (masking.py), so restarts inside a drain mask never show up
+  # after it. Rule-only, like node_ready: not baseline (pod_restart_rate already models restarts per
+  # node, and a second restart feature would make isolation-forest count every restart burst twice)
+  # and not rollout.
+  - name: container_restarts_max
+    description: >-
+      The most restarts of any one container on the node within the rate window (2 minutes at the
+      defaults); 0 while none restarted.
+    unit: restarts
+    source: kube-state-metrics
+    churn: true
+    bad_direction: high
+    noise_floor: 1.0
+    queries:
+      node: >-
+        max by (node) (increase(kube_pod_container_status_restarts_total[$window])
+        * on (namespace, pod) group_left(node) max by (namespace, pod, node)
+        (last_over_time(kube_pod_info{$node}[$span])))
+
+  # OOM kills: the restarts of containers whose last termination reason is OOMKilled (the join of
+  # awesome-prometheus-alerts' "Kubernetes container oom killer"). The reason gauge is a state (1
+  # while the container's last termination was an OOM kill, through every later OOM kill), so the
+  # restarts are counted, never the gauge's changes. kube-state-metrics exports the reason series only
+  # for such containers: the operand after `or` gives every node with pods a 0, so no OOM kill reads 0
+  # and only a collector gap is a missing row. Not churn: drains and reboots do not OOM-kill
+  # containers, and an OOM kill while pods pack onto fewer nodes is real. Rule-only, like
+  # container_restarts_max.
+  - name: oom_kills_rate
+    description: >-
+      OOM kills per minute on the node: restarts of containers whose last termination reason is
+      OOMKilled; 0 while there are none.
+    unit: kills/min
+    source: kube-state-metrics
+    bad_direction: high
+    noise_floor: 0.5
+    queries:
+      node: >-
+        60 * sum by (node) (rate(kube_pod_container_status_restarts_total[$window])
+        * on (namespace, pod, container, uid) group_left() max by (namespace, pod, container, uid)
+        (last_over_time(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[$span]))
+        * on (namespace, pod) group_left(node) max by (namespace, pod, node)
+        (last_over_time(kube_pod_info{$node}[$span])))
+        or on (node)
+        0 * sum by (node) (rate(kube_pod_container_status_restarts_total[$window])
         * on (namespace, pod) group_left(node) max by (namespace, pod, node)
         (last_over_time(kube_pod_info{$node}[$span])))
 
@@ -217,12 +278,6 @@ unavailable:
     entities: [cluster]
     source: metrics store (when exposed)
     reason: the bundled metrics stack does not scrape etcd
-  - name: oom_kills_rate
-    entities: [node]
-    source: kube-state-metrics
-    reason: >-
-      kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} is not verified on the
-      testbed yet
   - name: eviction_failures
     entities: [cluster, node]
     source: core Events store

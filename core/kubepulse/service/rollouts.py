@@ -1046,6 +1046,22 @@ class RolloutTracker:
                 )
             self._series.add(ctx.rollout_id)
 
+    async def record_late(
+        self, ctx: RolloutContext, recommendation: Mapping[str, Any], hysteresis: Mapping[str, Any] | None
+    ) -> bool:
+        """A late window's recommendation (data-formats §5 "Late windows"): its row at the window's
+        `ts` and the hysteresis after it. Phase, steps, status, SSE and metrics are left to the
+        current window's `apply`, which announces the net change once. False when the rollout was
+        never stored (nothing to attach the row to)."""
+        if await asyncio.to_thread(self.store.get_rollout_row, ctx.rollout_id) is None:
+            return False
+        values: dict[str, Any] = {"id": ctx.rollout_id}
+        if hysteresis is not None:
+            values["hysteresis"] = dict(hysteresis)
+        await asyncio.to_thread(self.store.save_rollout, values, (), recommendation)
+        self._restored.add(ctx.rollout_id)  # this term's recommender holds the state now
+        return True
+
     async def _create_monitor(self, ctx: RolloutContext, now: float) -> str | None:
         """Create the RolloutMonitor of an auto-detected rollout; its name and uid are then stored.
 

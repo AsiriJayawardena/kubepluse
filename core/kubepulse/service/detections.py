@@ -28,6 +28,17 @@ answer would be too large. Each leader term has its own stop event, set when the
 `close`); the extraction and the fit check it, so a refit never outlives its term. When a term
 starts, the points that stored detections flagged are restored into the engine before its first
 fit (config.md, "The evaluation loop").
+
+Late windows (config.md, "The evaluation loop"; data-formats §5 "Late windows"): a window skipped
+because the metrics store did not answer is kept, with its rollout context, for at most
+`backfill.maxMinutes` (at most `backfill.maxWindows`, the newest). Each window first scores the kept
+ones, oldest first, each as of its own end and through the same `_work`, so models, flags and
+hysteresis see the windows in order; then the current one. A kept window that still finds the store
+unreachable ends the replay and the current window is skipped (and kept) without querying again.
+Late detections keep their window's `ts` and are stored with `late: true` and `evaluated_at`. A late
+rollout window stores its recommendation row (`RolloutTracker.record_late`); the current window's
+`apply` announces the net change once, with the last late recommendation when it is not scored
+itself. A term starts with nothing kept.
 """
 
 from __future__ import annotations
@@ -37,11 +48,12 @@ import functools
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from kubepulse.runtime.engine import RuntimeEngine
 from kubepulse.runtime.features import (
@@ -60,6 +72,7 @@ from kubepulse.service.metrics import (
     DETECTOR_EVAL_SECONDS,
     DETECTOR_FIT_SECONDS,
     DETECTOR_WINDOWS,
+    LATE_WINDOWS_DROPPED,
 )
 from kubepulse.service.promql import PromqlClient, PromqlError
 from kubepulse.service.rollouts import RolloutPlan, RolloutTracker, hysteresis_doc
@@ -116,9 +129,11 @@ def api_detections(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def event_data(doc: Mapping[str, Any]) -> dict[str, Any]:
-    """SSE `detection.created` data (api.md): `rollout_id` is null outside a rollout."""
+    """SSE `detection.created` data (api.md): `rollout_id` is null outside a rollout; `late` is true
+    for a window scored after the metrics store came back."""
     data = {k: doc[k] for k in ("id", "ts", "detector", "entity_kind", "entity", "risk")}
     data["rollout_id"] = doc.get("rollout_id")
+    data["late"] = bool(doc.get("late"))
     return data
 
 
@@ -129,6 +144,28 @@ class WindowOutcome:
     eval_seconds: float
     recommendation: dict[str, Any] | None = None  # §5 Recommendation, with a rollout context only
     hysteresis: dict[str, Any] | None = None  # the recommender's state after this window
+
+
+@dataclass(frozen=True)
+class KeptWindow:
+    """A window skipped while the metrics store did not answer, kept for a late score."""
+
+    now: float  # the loop's clock when the window was due: its end, before alignment to the step
+    ctx: RolloutContext | None  # the rollout context it was to be scored with
+    restore: HysteresisState | None  # the stored hysteresis a new term takes over first
+
+
+Replay = Literal["done", "store", "stopped"]
+
+
+@dataclass
+class ReplayResult:
+    """What the replay of kept windows left for the current window."""
+
+    status: Replay = "done"
+    # rollout id -> (recommendation, hysteresis) of its last late window
+    late: dict[str, tuple[dict[str, Any], dict[str, Any] | None]] = field(default_factory=dict)
+    restored: set[str] = field(default_factory=set)  # rollouts whose recommender state a late window set
 
 
 class DetectionLoop:
@@ -191,6 +228,11 @@ class DetectionLoop:
         # seeing its own, set, event even after the next term starts).
         self._term_stop = threading.Event()
         self._flags_pending = True  # restore flagged points from the store before the next fit
+        # Late windows (module docstring): skipped windows kept for a late score, oldest first.
+        self.backfill_seconds = runtime.backfill.max_minutes * 60
+        self.backfill_windows = runtime.backfill.max_windows
+        self._kept: deque[KeptWindow] = deque()
+        self._late_scored = 0  # late windows scored this term
 
     # ------------------------------------------------------------ state for /readyz
 
@@ -223,6 +265,11 @@ class DetectionLoop:
             "rollout": {
                 "tracking": self.tracking,
                 "watching": self.rollouts.watching if self.rollouts is not None else None,
+            },
+            "backfill": {
+                "pending": len(self._kept),
+                "oldest": iso(align_down(self._kept[0].now, self.window_seconds)) if self._kept else None,
+                "scored": self._late_scored,
             },
         }
 
@@ -331,23 +378,42 @@ class DetectionLoop:
         return plan, ctx
 
     async def run_window(self) -> str:
-        """Evaluate one window and store what is new. Returns the result label of the metric
-        (`idle` when nothing was scored: no rollout to watch and no always-on evaluation)."""
+        """Evaluate one window and store what is new, after any kept windows (module docstring).
+        Returns the current window's result label (`idle` when nothing was scored: no rollout to
+        watch and no always-on evaluation)."""
         now = self.clock()
         plan, ctx = await self._rollout_context(now)
         active = ctx if ctx is not None and ctx.ended_at is None else None
         outcome: WindowOutcome | None = None
         result = "idle"
+        replay = ReplayResult()
         if (self.enabled and active is None) or (self.scoring and active is not None):
-            outcome, result = await self._score(now, active, plan.restore if plan and active else None)
+            restore = plan.restore if plan and active else None
+            replay = await self._replay(now)
+            if active is not None and active.rollout_id in replay.restored:
+                restore = None  # a late window took the stored hysteresis over already
+            if replay.status == "done":
+                outcome, result = await self._score(now, active, restore)
+            elif replay.status == "store":  # still unreachable: no second round of failing queries
+                self.windows += 1
+                self.last_window_at = now
+                result = self._finish("skipped_metrics_store", failed=True)
+            if result == "skipped_metrics_store":
+                self._keep(KeptWindow(now, active, restore))
+            await self._forget_ended(replay, active)
         if plan is not None and self.rollouts is not None:
+            recommendation = outcome.recommendation if outcome else None
+            hysteresis = outcome.hysteresis if outcome else None
+            if recommendation is None and ctx is not None and ctx.rollout_id in replay.late:
+                # Not scored now: the rollout stands where its last late window left it.
+                recommendation, hysteresis = replay.late[ctx.rollout_id]
             try:
                 await self.rollouts.apply(
                     now,
                     plan,
                     ctx,
-                    recommendation=outcome.recommendation if outcome else None,
-                    hysteresis=outcome.hysteresis if outcome else None,
+                    recommendation=recommendation,
+                    hysteresis=hysteresis,
                     result=None if result == "idle" else result,
                 )
             except asyncio.CancelledError:
@@ -356,12 +422,85 @@ class DetectionLoop:
                 _failed("rollout window could not be recorded", exc)
         return result
 
+    # ------------------------------------------------------------ late windows
+
+    def _trim(self, now: float) -> None:
+        """Drop kept windows older than `backfill.maxMinutes`, then the oldest over `maxWindows`."""
+        while self._kept and now - self._kept[0].now > self.backfill_seconds:
+            self._kept.popleft()
+            LATE_WINDOWS_DROPPED.labels(reason="too_old").inc()
+        while len(self._kept) > self.backfill_windows:
+            self._kept.popleft()
+            LATE_WINDOWS_DROPPED.labels(reason="capped").inc()
+
+    def _keep(self, window: KeptWindow) -> None:
+        if self.backfill_seconds <= 0:
+            return
+        self._kept.append(window)
+        self._trim(window.now)
+
+    async def _replay(self, now: float) -> ReplayResult:
+        """Score the kept windows, oldest first, each as of its own end. Stops at the first one that
+        still finds the store unreachable (`store`; it and the later ones stay kept) or when the
+        term ends (`stopped`). A late rollout window's recommendation is stored at its window."""
+        self._trim(now)
+        replay = ReplayResult()
+        while self._kept:
+            window = self._kept[0]
+            rollout_id = window.ctx.rollout_id if window.ctx is not None else None
+            restore = window.restore if rollout_id is not None and rollout_id not in replay.restored else None
+            outcome, result = await self._score(window.now, window.ctx, restore, late=True)
+            if result == "skipped_metrics_store":
+                replay.status = "store"
+                return replay
+            if result == "idle":
+                replay.status = "stopped"
+                return replay
+            self._kept.popleft()
+            if rollout_id is not None:
+                replay.restored.add(rollout_id)  # the recommender now holds this rollout's state
+            if outcome is None:  # failed for another reason: given up, never retried
+                LATE_WINDOWS_DROPPED.labels(reason="error").inc()
+                continue
+            self._late_scored += 1
+            if window.ctx is not None and outcome.recommendation is not None and self.rollouts is not None:
+                replay.late[window.ctx.rollout_id] = (outcome.recommendation, outcome.hysteresis)
+                try:
+                    await self.rollouts.record_late(window.ctx, outcome.recommendation, outcome.hysteresis)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - the row is lost, the window's detections are not
+                    _failed("late rollout window could not be recorded", exc)
+        return replay
+
+    async def _forget_ended(self, replay: ReplayResult, active: RolloutContext | None) -> None:
+        """Late windows of a rollout that is no longer watched re-created its recommender state:
+        drop it again (on the worker thread, the one thread that touches the engine)."""
+        ended = [r for r in replay.late if active is None or r != active.rollout_id]
+        recommender = getattr(self.engine, "recommender", None)
+        if not ended or recommender is None:
+            return
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(self._pool(), lambda: [recommender.forget(r) for r in ended])
+
+    def _stamped(self, docs: list[dict[str, Any]], *, late: bool) -> list[dict[str, Any]]:
+        """§5 documents as stored: when core scored the window, and whether it was late."""
+        evaluated_at = iso(self.clock())
+        return [{**doc, "evaluated_at": evaluated_at, "late": late} for doc in docs]
+
+    # ------------------------------------------------------------ one scored window
+
     async def _score(
-        self, now: float, ctx: RolloutContext | None, restore: HysteresisState | None
+        self, now: float, ctx: RolloutContext | None, restore: HysteresisState | None, *, late: bool = False
     ) -> tuple[WindowOutcome | None, str]:
-        """One scored window: the outcome when its detections were stored, and the result label."""
-        self.windows += 1
-        self.last_window_at = now
+        """One scored window: the outcome when its detections were stored, and the result label.
+
+        A late window (`late`) leaves the current window's bookkeeping alone (`windows`,
+        `last_window_at`, `last_result`, the failure count): it was counted when it was skipped.
+        """
+        if not late:
+            self.windows += 1
+            self.last_window_at = now
         flags = await self._flag_sources(now)
         loop = asyncio.get_running_loop()
         work = functools.partial(
@@ -376,27 +515,34 @@ class DetectionLoop:
         try:
             outcome = await loop.run_in_executor(self._pool(), work)
         except PromqlError:
-            return None, self._finish("skipped_metrics_store", failed=True)
+            return None, "skipped_metrics_store" if late else self._finish(
+                "skipped_metrics_store", failed=True
+            )
         except Interrupted:
             return None, "idle"  # the term ended mid-refit; the next term refits
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
-            _failed("detection window failed", exc)
-            return None, self._finish("error", failed=True)
+            _failed("late detection window failed" if late else "detection window failed", exc)
+            return None, "error" if late else self._finish("error", failed=True)
         if outcome.fit_seconds is not None:
             DETECTOR_FIT_SECONDS.observe(outcome.fit_seconds)
         DETECTOR_EVAL_SECONDS.observe(outcome.eval_seconds)
         try:
-            fresh = await asyncio.to_thread(self.store.add_detections, outcome.detections)
+            fresh = await asyncio.to_thread(
+                self.store.add_detections, self._stamped(outcome.detections, late=late)
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a store outage costs this window, not the loop
             _failed("storing detections failed", exc)
-            return None, self._finish("error", failed=True)
+            return None, "error" if late else self._finish("error", failed=True)
         for doc in fresh:
             DETECTIONS.labels(detector=str(doc["detector"])).inc()
             self.publish("detection.created", event_data(doc))
+        if late:
+            DETECTOR_WINDOWS.labels(result="late").inc()
+            return outcome, "ok"
         return outcome, self._finish("ok", failed=False)
 
     def _finish(self, result: str, *, failed: bool) -> str:
@@ -414,6 +560,8 @@ class DetectionLoop:
         self.running = True
         stop = self._term_stop = threading.Event()
         self._flags_pending = True
+        self._kept.clear()  # windows another term skipped are not scored again
+        self._late_scored = 0
         if self.rollouts is not None:
             self.rollouts.start_term()
         try:

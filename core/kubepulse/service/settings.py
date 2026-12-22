@@ -185,12 +185,21 @@ class EventsConfig(_Model):
     retention_days: int = Field(default=30, ge=1)
 
 
+class StoreAddressConfig(_Model):
+    """`collection.storeAddress` (config.md, "Reaching the metrics store"): how core reaches
+    `prometheusUrl` when cluster DNS fails."""
+
+    mode: Literal["auto", "dns"] = "auto"
+    max_stale_minutes: int = Field(default=30, ge=1, le=1440)
+
+
 class CollectionConfig(_Model):
     mode: Literal["bundled", "existing-prometheus"] = "bundled"
     prometheus_url: str = ""
     remote_write_url: str = ""
     bundled: BundledCollection = Field(default_factory=BundledCollection)
     events: EventsConfig = Field(default_factory=EventsConfig)
+    store_address: StoreAddressConfig = Field(default_factory=StoreAddressConfig)
 
 
 # ---------------------------------------------------------------- core
@@ -354,6 +363,14 @@ class RolloutConfig(_Model):
     weights: ModeWeights = Field(default_factory=ModeWeights)
 
 
+class BackfillConfig(_Model):
+    """`intelligence.runtime.backfill` (config.md, "The evaluation loop"; data-formats §5 "Late
+    windows"): skipped windows kept for a late score once the metrics store answers again."""
+
+    max_minutes: int = Field(default=30, ge=0, le=1440)  # 0 = never score late
+    max_windows: int = Field(default=30, ge=1, le=1440)
+
+
 class RuntimeConfig(_Model):
     enabled: bool = True
     auto_detect: bool = True
@@ -363,6 +380,7 @@ class RuntimeConfig(_Model):
     thresholds: Thresholds = Field(default_factory=Thresholds)
     hysteresis: Hysteresis = Field(default_factory=Hysteresis)
     rollout: RolloutConfig = Field(default_factory=RolloutConfig)
+    backfill: BackfillConfig = Field(default_factory=BackfillConfig)
     detection_retention_days: int = Field(default=14, ge=1)
 
 

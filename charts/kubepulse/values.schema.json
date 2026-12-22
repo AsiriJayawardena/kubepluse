@@ -220,6 +220,14 @@
           "properties": {
             "retentionDays": {"type": "integer", "minimum": 1, "maximum": 3650}
           }
+        },
+        "storeAddress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {"enum": ["auto", "dns"]},
+            "maxStaleMinutes": {"type": "integer", "minimum": 1, "maximum": 1440}
+          }
         }
       },
       "if": {"properties": {"mode": {"const": "bundled"}}},
@@ -406,6 +414,14 @@
                     "baseline": {"$ref": "#/definitions/ratio"}
                   }
                 }
+              }
+            },
+            "backfill": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "maxMinutes": {"type": "integer", "minimum": 0, "maximum": 1440},
+                "maxWindows": {"type": "integer", "minimum": 1, "maximum": 1440}
               }
             },
             "detectionRetentionDays": {"type": "integer", "minimum": 1}
