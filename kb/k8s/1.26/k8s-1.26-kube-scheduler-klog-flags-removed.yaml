@@ -46,7 +46,9 @@ sources:
   retrieved: '2026-12-13'
   quote: code := cli.Run(command)
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.26-kube-scheduler-klog-flags-removed/positive
   negative: fixtures/k8s-1.26-kube-scheduler-klog-flags-removed/negative

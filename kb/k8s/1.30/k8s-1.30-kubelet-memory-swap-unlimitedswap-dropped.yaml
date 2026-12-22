@@ -27,7 +27,9 @@ sources:
   retrieved: '2026-12-12'
   quote: To achieve better stability, UnlimitedSwap behavior (which might compromise node stability) will be removed in v1.30.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped/positive
   negative: fixtures/k8s-1.30-kubelet-memory-swap-unlimitedswap-dropped/negative

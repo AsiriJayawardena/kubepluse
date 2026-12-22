@@ -19,7 +19,9 @@ sources:
   retrieved: "2026-12-12"
   quote: 'Kube-apiserver: the `--master-count` flag and `--endpoint-reconciler-type=master-count` reconciler are deprecated in favor of the lease reconciler'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.24-kube-apiserver-master-count-flag-deprecated/positive
   negative: fixtures/k8s-1.24-kube-apiserver-master-count-flag-deprecated/negative

@@ -23,7 +23,9 @@ sources:
   retrieved: '2026-12-12'
   quote: Kubernetes v1.27 will remove that argument, which has been deprecated since the v1.24 release.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kubelet-container-runtime-flag-removed/positive
   negative: fixtures/k8s-1.27-kubelet-container-runtime-flag-removed/negative

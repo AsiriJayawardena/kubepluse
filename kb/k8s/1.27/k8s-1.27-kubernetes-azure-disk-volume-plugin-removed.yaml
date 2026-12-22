@@ -44,7 +44,9 @@ sources:
   retrieved: '2026-12-13'
   quote: 'kind: DaemonSet apiVersion: apps/v1 metadata: name: csi-azuredisk-node namespace: kube-system'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kubernetes-azure-disk-volume-plugin-removed/positive
   negative: fixtures/k8s-1.27-kubernetes-azure-disk-volume-plugin-removed/negative

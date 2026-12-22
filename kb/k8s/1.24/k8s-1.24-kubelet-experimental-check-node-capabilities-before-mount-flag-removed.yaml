@@ -19,7 +19,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Remove the deprecated flag `--experimental-check-node-capabilities-before-mount`. With CSI now GA, there is a better alternative. Remove any use of  `--experimental-check-node-capabilities-before-mount` from your kubelet scripts or manifests.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.24-kubelet-experimental-check-node-capabilities-before-mount-flag-removed/positive
   negative: fixtures/k8s-1.24-kubelet-experimental-check-node-capabilities-before-mount-flag-removed/negative

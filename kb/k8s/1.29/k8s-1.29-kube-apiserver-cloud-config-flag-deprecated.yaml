@@ -19,7 +19,9 @@ sources:
   retrieved: '2026-12-12'
   quote: Deprecated the `--cloud-provider` and `--cloud-config` CLI parameters in kube-apiserver.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.29-kube-apiserver-cloud-config-flag-deprecated/positive
   negative: fixtures/k8s-1.29-kube-apiserver-cloud-config-flag-deprecated/negative

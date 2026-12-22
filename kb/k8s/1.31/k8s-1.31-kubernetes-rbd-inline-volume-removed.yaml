@@ -32,7 +32,9 @@ sources:
   retrieved: '2026-12-12'
   quote: RBD *RBDVolumeSource `json:"rbd,omitempty" protobuf:"bytes,11,opt,name=rbd"`
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.31-kubernetes-rbd-inline-volume-removed/positive
   negative: fixtures/k8s-1.31-kubernetes-rbd-inline-volume-removed/negative

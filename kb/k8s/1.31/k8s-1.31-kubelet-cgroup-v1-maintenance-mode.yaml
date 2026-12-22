@@ -31,7 +31,9 @@ sources:
   retrieved: '2026-12-12'
   quote: It is recommended that you start switching to use cgroup v2 as soon as possible.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.31-kubelet-cgroup-v1-maintenance-mode/positive
   negative: fixtures/k8s-1.31-kubelet-cgroup-v1-maintenance-mode/negative

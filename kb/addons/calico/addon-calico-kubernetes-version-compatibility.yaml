@@ -83,7 +83,9 @@ sources:
   retrieved: "2026-12-12"
   quote: We test Calico v3.33 against the following Kubernetes versions. Other versions may work, but we are not actively testing them.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/addon-calico-kubernetes-version-compatibility/positive
   negative: fixtures/addon-calico-kubernetes-version-compatibility/negative

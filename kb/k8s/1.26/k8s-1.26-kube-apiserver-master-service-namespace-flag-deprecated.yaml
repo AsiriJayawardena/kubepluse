@@ -23,7 +23,9 @@ sources:
   retrieved: '2026-12-12'
   quote: The --master-service-namespace command line argument to the kube-apiserver doesn't have any effect, and was already informally deprecated.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.26-kube-apiserver-master-service-namespace-flag-deprecated/positive
   negative: fixtures/k8s-1.26-kube-apiserver-master-service-namespace-flag-deprecated/negative

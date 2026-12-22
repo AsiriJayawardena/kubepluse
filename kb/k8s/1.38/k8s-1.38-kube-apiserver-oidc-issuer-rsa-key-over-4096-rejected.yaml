@@ -21,5 +21,7 @@ sources:
   retrieved: '2026-12-17'
   quote: Check that your OIDC issuers use RSA keys of 4096 bits or smaller before upgrading.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: 'Urgent Upgrade Notes ("ACTION REQUIRED"), PR #143657 (go-jose v4.1.7, CVE fix). Manual: whether the API server is configured for OIDC is visible in kube-apiserver flags (--oidc-issuer-url) or an AuthenticationConfiguration file, but the key size lives in the issuer''s JWKS, outside the cluster, so no check kind can decide the at-risk state. A future check could limit the entry to clusters that set --oidc-issuer-url through applicability; not done here because the AuthenticationConfiguration form is not in NodeFacts. Severity high is a curator choice: a class of users cannot authenticate, which the rubric calls high; the note says only "stops authenticating".'

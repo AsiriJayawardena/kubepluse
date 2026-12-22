@@ -32,7 +32,9 @@ sources:
   retrieved: '2026-12-13'
   quote: PortworxVolume *PortworxVolumeSource `json:"portworxVolume,omitempty" protobuf:"bytes,24,opt,name=portworxVolume"`
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.36-kubernetes-portworx-inline-volume-removed/positive
   negative: fixtures/k8s-1.36-kubernetes-portworx-inline-volume-removed/negative

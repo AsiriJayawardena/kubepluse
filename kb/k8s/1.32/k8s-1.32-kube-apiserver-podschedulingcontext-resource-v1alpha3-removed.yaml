@@ -28,7 +28,9 @@ sources:
   retrieved: '2026-12-13'
   quote: Code related to the original implementation will be removed, leaving KEP #4381 as the "new" base functionality.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.32-kube-apiserver-podschedulingcontext-resource-v1alpha3-removed/positive
   negative: fixtures/k8s-1.32-kube-apiserver-podschedulingcontext-resource-v1alpha3-removed/negative

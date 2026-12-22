@@ -25,7 +25,9 @@ sources:
   retrieved: '2026-12-12'
   quote: The PriorityLevelConfiguration spec.limited.assuredConcurrencyShares field is renamed to spec.limited.nominalConcurrencyShares and only defaults to 30 when unspecified, and an explicit value of 0 is not changed to 30.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.29-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta2-removed/positive
   negative: fixtures/k8s-1.29-kube-apiserver-prioritylevelconfiguration-flowcontrol-v1beta2-removed/negative

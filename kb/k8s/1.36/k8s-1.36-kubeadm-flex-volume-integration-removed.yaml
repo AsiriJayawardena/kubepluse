@@ -21,5 +21,7 @@ sources:
   retrieved: '2026-12-13'
   quote: Previously, `kubeadm` automatically did the mounting if the user passed the flag.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: 'API Change section, PR #136423. Manual: the at-risk state is a kubeadm-managed control plane that uses flex-volume PersistentVolumes or pod volumes together with the kube-controller-manager flag --flex-volume-plugin-dir. The flag is not removed (flag_removed does not fit), the flexVolume API fields are not removed, and no check kind reads a flag that must stay present. A possible check would read PersistentVolume spec.flexVolume plus the static-pod flags; not invented here. The word "distroless" and the directory path come from the note; the sentence that flex-volume mounting is lost is the note''s own ("Removed the integrated support").'

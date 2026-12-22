@@ -27,7 +27,9 @@ sources:
   retrieved: '2026-12-12'
   quote: is already enabled by default and will continue to be implicitly enabled when the flag is removed.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kube-controller-manager-enable-taint-manager-flag-removed/positive
   negative: fixtures/k8s-1.27-kube-controller-manager-enable-taint-manager-flag-removed/negative

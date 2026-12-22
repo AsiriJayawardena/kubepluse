@@ -35,7 +35,9 @@ sources:
   retrieved: '2026-12-12'
   quote: Glusterfs *GlusterfsVolumeSource `json:"glusterfs,omitempty" protobuf:"bytes,9,opt,name=glusterfs"`
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.25-kubernetes-glusterfs-inline-volume-deprecated/positive
   negative: fixtures/k8s-1.25-kubernetes-glusterfs-inline-volume-deprecated/negative

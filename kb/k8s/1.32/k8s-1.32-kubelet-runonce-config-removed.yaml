@@ -28,7 +28,9 @@ sources:
   retrieved: '2026-12-15'
   quote: 'runOnce causes the Kubelet to check the API server once for pods, run those in addition to the pods specified by static pod files, and exit. Default: false'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.32-kubelet-runonce-config-removed/positive
   negative: fixtures/k8s-1.32-kubelet-runonce-config-removed/negative

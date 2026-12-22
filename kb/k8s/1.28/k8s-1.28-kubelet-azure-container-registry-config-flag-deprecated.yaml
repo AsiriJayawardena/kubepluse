@@ -19,7 +19,9 @@ sources:
   retrieved: '2026-12-12'
   quote: 'Kubelet: The `--azure-container-registry-config` flag has been deprecated and will be removed in a future release, please use `--image-credential-provider-config` and `--image-credential-provider-bin-dir` to setup acr credential provider instead.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.28-kubelet-azure-container-registry-config-flag-deprecated/positive
   negative: fixtures/k8s-1.28-kubelet-azure-container-registry-config-flag-deprecated/negative

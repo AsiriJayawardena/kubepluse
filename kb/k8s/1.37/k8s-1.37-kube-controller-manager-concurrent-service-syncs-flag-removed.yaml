@@ -19,7 +19,9 @@ sources:
   retrieved: '2026-12-13'
   quote: Removed the `--concurrent-service-syncs` kube-controller-manager flag (no-op since v1.31).
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.37-kube-controller-manager-concurrent-service-syncs-flag-removed/positive
   negative: fixtures/k8s-1.37-kube-controller-manager-concurrent-service-syncs-flag-removed/negative

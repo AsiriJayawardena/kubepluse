@@ -17,5 +17,7 @@ sources:
   retrieved: "2026-12-12"
   quote: The calculations for Pod topology spread skew now exclude nodes that don't match the node affinity/selector. This may lead to unschedulable pods if you previously had pods matching the spreading selector on those excluded nodes
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: 'manual: whether pods become unschedulable depends on where matching pods currently run relative to the node selection, which no check kind models. Urgent Upgrade Note, PR #107009.'

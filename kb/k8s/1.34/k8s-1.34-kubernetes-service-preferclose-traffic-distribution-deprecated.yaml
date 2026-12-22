@@ -22,7 +22,9 @@ sources:
   retrieved: '2026-12-13'
   quote: 'KEP-3015 deprecates PreferClose and introduces two additional values: PreferSameZone and PreferSameNode. PreferSameZone is an alias for the existing PreferClose to clarify its semantics.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.34-kubernetes-service-preferclose-traffic-distribution-deprecated/positive
   negative: fixtures/k8s-1.34-kubernetes-service-preferclose-traffic-distribution-deprecated/negative

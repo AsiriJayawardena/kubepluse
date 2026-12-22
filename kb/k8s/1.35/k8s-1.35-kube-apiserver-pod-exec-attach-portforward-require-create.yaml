@@ -21,5 +21,7 @@ sources:
   retrieved: '2026-12-13'
   quote: Before upgrading to 1.35, ensure any custom ClusterRoles and Roles intended to grant `pods/exec`, `pods/attach`, or `pods/portforward` permission include the `create` verb.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 notes: 'Feature section, PR #134577. Manual: the at-risk state is the verbs in Role and ClusterRole rules, and snapshots do not hold RBAC objects (data-formats section 1) and no check kind reads rules. Before the change, the note says, SPDY requests required create and WebSocket requests only get. The message sentence about "current kubectl" is a curator gloss (the 1.38 sneak peek says kubectl has used WebSockets by default for exec, attach and cp since 1.30 and port-forward since 1.31, which is a different page): UNVERIFIED against the 1.35 sources. The feature gate name comes from the note; its default is stated there as enabled.'

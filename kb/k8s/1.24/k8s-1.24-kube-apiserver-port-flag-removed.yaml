@@ -19,7 +19,9 @@ sources:
   retrieved: "2026-12-12"
   quote: 'Kube-apiserver: the insecure address flags `--address`, `--insecure-bind-address`, `--port` and `--insecure-port` (inert since 1.20) are removed'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.24-kube-apiserver-port-flag-removed/positive
   negative: fixtures/k8s-1.24-kube-apiserver-port-flag-removed/negative

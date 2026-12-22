@@ -29,7 +29,9 @@ sources:
   retrieved: '2026-12-12'
   quote: New `service.kubernetes.io/topology-mode` annotation has been introduced as a replacement for the `service.kubernetes.io/topology-aware-hints` annotation.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kubernetes-service-topology-aware-hints-annotation-deprecated/positive
   negative: fixtures/k8s-1.27-kubernetes-service-topology-aware-hints-annotation-deprecated/negative

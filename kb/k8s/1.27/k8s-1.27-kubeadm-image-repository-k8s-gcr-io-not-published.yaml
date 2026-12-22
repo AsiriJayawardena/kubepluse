@@ -38,7 +38,9 @@ sources:
   retrieved: '2026-12-12'
   quote: ClusterConfigurationConfigMapKey = "ClusterConfiguration"
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kubeadm-image-repository-k8s-gcr-io-not-published/positive
   negative: fixtures/k8s-1.27-kubeadm-image-repository-k8s-gcr-io-not-published/negative

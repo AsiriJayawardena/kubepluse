@@ -25,7 +25,9 @@ sources:
   retrieved: '2026-12-12'
   quote: AzureFile *AzureFilePersistentVolumeSource `json:"azureFile,omitempty" protobuf:"bytes,13,opt,name=azureFile"`
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.30-kubernetes-azure-file-volume-plugin-deprecated/positive
   negative: fixtures/k8s-1.30-kubernetes-azure-file-volume-plugin-deprecated/negative

@@ -23,7 +23,9 @@ sources:
   retrieved: '2026-12-12'
   quote: The deprecated command line argument --pod-eviction-timeout will be removed from the kube-controller-manager.
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kube-controller-manager-pod-eviction-timeout-flag-removed/positive
   negative: fixtures/k8s-1.27-kube-controller-manager-pod-eviction-timeout-flag-removed/negative

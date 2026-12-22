@@ -29,7 +29,9 @@ sources:
   retrieved: '2026-12-12'
   quote: 'API: resource.k8s.io/v1alpha1.PodScheduling was renamed to resource.k8s.io/v1alpha2.PodSchedulingContext.'
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.27-kube-apiserver-podscheduling-resource-v1alpha1-removed/positive
   negative: fixtures/k8s-1.27-kube-apiserver-podscheduling-resource-v1alpha1-removed/negative

@@ -29,7 +29,9 @@ sources:
   retrieved: "2026-12-12"
   quote: Flocker *FlockerVolumeSource `json:"flocker,omitempty" protobuf:"bytes,11,opt,name=flocker"`
 review:
-  status: draft
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-22"
 fixtures:
   positive: fixtures/k8s-1.25-kubernetes-flocker-volume-plugin-removed/positive
   negative: fixtures/k8s-1.25-kubernetes-flocker-volume-plugin-removed/negative

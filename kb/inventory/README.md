@@ -447,3 +447,8 @@ Phase 1 "Ecosystems" rows. Facts and decisions per project are in `kb/inventory/
 | (no entry) AWS EBS CSI driver, GCE PD CSI driver | READMEs and `docs/install.md` on master; GCE `images/stable-master/image.yaml`; `CHANGELOG-1.25.md`; storage-classes docs at release-1.27 and release-1.28 | inventory quotes verbatim | 6, 7, 8 |
 | (no entry) Gatekeeper | `docs/Release_Management.md`, install docs and chart `values.yaml` on master | inventory quotes verbatim | 7 |
 
+## Author verification and freeze (kb-v1), 2026-12-22
+
+The author reviewed the KB and accepted all 213 entries as written, including the open questions in this file (the 1.38 questions 38 to 43 and the ecosystem questions 1 to 10), which stay as recorded. Every entry now has `review.status: verified`, `verified_by: author` and `verified_on: 2026-12-22`. `verified_by` names the role, not the person, so the repository stays anonymizable for double-blind review (AGENTS.md rule 12).
+
+The KB is frozen as git tag `kb-v1` for E1 (AGENTS.md rule 8). Later KB changes go into a new tag (`kb-v2`), never into `kb-v1`.
