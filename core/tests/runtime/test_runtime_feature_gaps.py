@@ -315,7 +315,9 @@ def restarting(gap: Callable[[float], bool]) -> list[Raw]:
         out = [raw("kube_pod_container_status_restarts_total", labels, restarts, gap)]
         if reason is not None:
             out.append(
-                raw("kube_pod_container_status_last_terminated_reason", {**labels, "reason": reason}, one, gap)
+                raw(
+                    "kube_pod_container_status_last_terminated_reason", {**labels, "reason": reason}, one, gap
+                )
             )
         return out
 

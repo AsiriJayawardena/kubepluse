@@ -526,6 +526,57 @@ def test_a_cluster_wide_drop_at_a_step_pauses_after_the_hysteresis_windows_once(
     c.close()
 
 
+def test_windows_scored_late_after_a_store_outage_give_the_same_recommendations(tmp_path: Path) -> None:
+    """data-formats §5 "Late windows": the store is down from window 110 to 115, through the drop at
+    111 and the pause at 112-113. Once it is back, the kept windows are scored in order with the
+    contexts they had, so every window's recommendation (action, risk, reasons, hysteresis) is what
+    on-time scoring gave, the action never flaps, and `recommendation.changed` is sent once, for the
+    net change, with the real `since`."""
+    series = healthy_cluster(220, seed=12)
+    drop_all(series, "probe_cross_node_success", 111, 0.6)
+    on_time = Cluster(tmp_path / "on-time", frame_of(series))
+    late = Cluster(tmp_path / "late", frame_of(series))
+    actions: dict[int, str | None] = {}
+
+    async def scenario() -> None:
+        await drive(on_time, 99, 117, kubeadm(on_time, workers=("w1",)))
+        schedule = kubeadm(late, workers=("w1",))
+        extractor = late.core.detections.extractor
+        assert isinstance(extractor, FrameExtractor)
+        for i in range(99, 118):
+            extractor.error = (
+                PromqlError("unavailable", "the metrics store is unreachable") if 110 <= i <= 115 else None
+            )
+            await drive(late, i, i, schedule)
+            rows = late.rows()
+            actions[i] = rows[0]["action"] if rows else None
+
+    run(scenario())
+    # While the store is down, the rollout keeps its last recommendation; then it is caught up at once.
+    assert all(actions[i] == "continue" for i in range(100, 116)), actions
+    assert actions[116] == actions[117] == "pause"
+    expected = on_time.store.rollout_history(on_time.row()["id"])
+    got = late.store.rollout_history(late.row()["id"])
+    assert [r["ts"] for r in got] == [r["ts"] for r in expected]  # a row for every window, at its ts
+    assert got == expected
+    changed = late.of("recommendation.changed")
+    assert [(e["previous"], e["action"], e["since"]) for e in changed] == [
+        ("continue", "pause", iso(ts(113)))
+    ]
+    assert changed[0]["ts"] == iso(ts(116))  # announced by the window that caught up
+    status = late.monitors()[late.row()["cr_name"]]["status"]
+    assert (status["recommendation"]["action"], status["recommendation"]["since"]) == ("pause", iso(ts(113)))
+    tied = late.store.list_detections(DetectionFilter(rollout_id=late.row()["id"]), limit=200).items
+    step = next(d for d in tied if d["mode"] == "step" and d["ts"] == iso(ts(113)))
+    assert (step["late"], step["evaluated_at"]) == (True, iso(ts(116)))
+    assert step["id"] in next(r for r in got if r["ts"] == iso(ts(113)))["reasons"]  # its own window
+    assert changed[0]["reasons"]  # the reasons of the window that announced it (116)
+    assert {d["late"] for d in tied if d["ts"] >= iso(ts(116))} == {False}
+    assert late.core.detections.report()["backfill"] == {"pending": 0, "oldest": None, "scored": 6}
+    on_time.close()
+    late.close()
+
+
 def test_a_cohort_only_regression_is_a_tied_cohort_detection_that_raises_the_action(tmp_path: Path) -> None:
     series = healthy_cluster(220, seed=13)
     values = series[node("w2", "probe_large_payload_success")]

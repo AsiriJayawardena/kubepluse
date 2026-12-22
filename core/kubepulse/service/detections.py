@@ -101,9 +101,11 @@ SERIES_FEATURE: Final[Mapping[str, str | None]] = {
     "cpu_saturation": "node_cpu",
     "memory_pressure": "node_memory",
     "pod_restart_rate": "pod_restarts",
+    "container_restarts_max": "pod_restarts",  # the node's restarts include the worst container's
     "node_ready": None,
     "agent_silent": None,
     "pending_pods": None,
+    "oom_kills_rate": None,
 }
 
 

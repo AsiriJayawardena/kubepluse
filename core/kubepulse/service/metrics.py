@@ -104,7 +104,7 @@ METRICS_STORE_UP: Final = Gauge(
 METRICS_STORE_ADDRESS: Final = Gauge(
     "kubepulse_core_metrics_store_address",
     "How the last metrics-store request was addressed (service/storeaddress.py): 1 for its mode "
-    "(service, endpoint, dns, dns_cached, address), 0 for the others.",
+    "(service, dns, dns_cached, address), 0 for the others.",
     ["mode"],
 )
 METRICS_STORE_DNS_FAILURES: Final = Counter(

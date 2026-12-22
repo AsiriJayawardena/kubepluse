@@ -5,9 +5,9 @@ returns the addresses to open the connection to, and the client keeps the URL (H
 server name and certificate check) as it is.
 
 - `auto` and a URL host `<name>.<namespace>.svc[.<cluster domain>]`: the Service from core's cache.
-  A ClusterIP that serves the URL's port over TCP is used; a headless Service gives the ready
-  addresses of its EndpointSlices (only when the cache holds EndpointSlices, which the default
-  `core.watch.excludeResources` leaves out). Anything else falls back to DNS.
+  A ClusterIP that serves the URL's port over TCP is used. Anything else falls back to DNS: a
+  headless Service (core never collects EndpointSlices, data-formats §1), an ExternalName, a
+  Service the cache lacks, or a port the Service does not serve.
 - DNS: core resolves the host itself and keeps the last good answer. While resolution fails, that
   answer is used as long as it is at most `maxStaleMinutes` old, and DNS is asked again at most every
   `RERESOLVE_SECONDS`, so a failing resolver is not asked by every query. Without a fresh enough
@@ -38,10 +38,7 @@ from kubepulse.service.settings import StoreAddressConfig
 __all__ = ["RERESOLVE_SECONDS", "ObjectSource", "StoreAddress", "service_of"]
 
 RERESOLVE_SECONDS: Final = 30.0
-MAX_ENDPOINT_ADDRESSES: Final = 8
 SERVICES: Final = "services"
-ENDPOINT_SLICES: Final = "endpointslices.discovery.k8s.io"
-SERVICE_NAME_LABEL: Final = "kubernetes.io/service-name"
 
 Resolve = Callable[..., list[tuple[Any, ...]]]
 
@@ -50,8 +47,6 @@ class ObjectSource(Protocol):
     """What the resolver reads from core's cluster cache (`ClusterCache` satisfies it)."""
 
     def get(self, name: str, key: str) -> dict[str, Any] | None: ...
-
-    def list_objects(self, name: str) -> list[dict[str, Any]]: ...
 
 
 def _is_ip(value: Any) -> bool:
@@ -141,33 +136,10 @@ class StoreAddress:
         spec = service.get("spec")
         if not isinstance(spec, Mapping) or spec.get("type") == "ExternalName":
             return None
-        cluster_ip = spec.get("clusterIP")
-        if cluster_ip == "None":  # headless: the pods behind it, on the URL's port (as DNS would give)
-            addresses = self._ready_endpoints(namespace, name)
-            return Route(addresses, self.port, "endpoint") if addresses else None
+        cluster_ip = spec.get("clusterIP")  # "None" for a headless Service: not an address
         if _is_ip(cluster_ip) and _serves(spec, self.port):
             return Route((str(cluster_ip),), self.port, "service")
         return None
-
-    def _ready_endpoints(self, namespace: str, name: str) -> tuple[str, ...]:
-        """Ready addresses of the Service's EndpointSlices in the cache (sorted; at most 8). An
-        endpoint whose `ready` is unknown counts as ready, as the EndpointSlice API says."""
-        assert self._objects is not None  # noqa: S101 - set whenever _service is
-        found: set[str] = set()
-        for piece in self._objects.list_objects(ENDPOINT_SLICES):
-            metadata = piece.get("metadata") or {}
-            labels = metadata.get("labels") or {}
-            if metadata.get("namespace") != namespace or labels.get(SERVICE_NAME_LABEL) != name:
-                continue
-            if piece.get("addressType") not in ("IPv4", "IPv6"):
-                continue
-            for endpoint in piece.get("endpoints") or ():
-                if not isinstance(endpoint, Mapping):
-                    continue
-                if (endpoint.get("conditions") or {}).get("ready") is False:
-                    continue
-                found.update(a for a in endpoint.get("addresses") or () if _is_ip(a))
-        return tuple(sorted(found)[:MAX_ENDPOINT_ADDRESSES])
 
     def _from_dns(self) -> Route:
         now = self._clock()

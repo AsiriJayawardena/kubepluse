@@ -143,7 +143,9 @@ def restart_features(restarts: list[float], n: int, *, oom: bool) -> tuple[Array
     node: `container_restarts_max` = restarts in the rate window (t - 120 s, t], `oom_kills_rate` =
     that count per minute when every restart followed an OOM kill, else 0."""
     times = np.asarray(restarts, dtype=np.float64)
-    counts = np.array([np.sum((times > ts(i) - RATE_WINDOW) & (times <= ts(i))) for i in range(n)], np.float64)
+    counts = np.array(
+        [np.sum((times > ts(i) - RATE_WINDOW) & (times <= ts(i))) for i in range(n)], np.float64
+    )
     return counts, (counts * 60.0 / RATE_WINDOW if oom else np.zeros(n))
 
 
@@ -153,7 +155,11 @@ def rules_engine() -> RuntimeEngine:
 
 def fired(found: dict[int, list[Detection]], feature: str) -> list[int]:
     """Windows with a detection that names `feature`."""
-    return [i for i, ds in sorted(found.items()) if any(s.feature == feature for d in ds for s in d.contributing_signals)]
+    return [
+        i
+        for i, ds in sorted(found.items())
+        if any(s.feature == feature for d in ds for s in d.contributing_signals)
+    ]
 
 
 def test_a_container_oom_killed_then_crash_looping_raises_a_rules_detection_within_two_windows() -> None:
@@ -162,7 +168,11 @@ def test_a_container_oom_killed_then_crash_looping_raises_a_rules_detection_with
     that window, and the restart rule as soon as the third restart is in the rate window."""
     n, kill = 40, ts(10) + 15
     worst, oom = restart_features(crash_loop(kill, run=6.0, count=8), n, oom=True)
-    found = replay(rules_engine(), frame_of({WORST: worst, OOM: oom, node("w2", "oom_kills_rate"): np.zeros(n)}), range(n))
+    found = replay(
+        rules_engine(),
+        frame_of({WORST: worst, OOM: oom, node("w2", "oom_kills_rate"): np.zeros(n)}),
+        range(n),
+    )
     assert all(found[i] == [] for i in range(11))  # nothing before the kill
     first = min(i for i, ds in found.items() if ds)
     # The window of the kill. Live, kube-state-metrics' 15 s scrape can push it to the next one:
@@ -260,7 +270,9 @@ def test_a_missing_restart_sample_is_never_a_failure(feature: str) -> None:
         ("container_restarts_max", 6.0, 1.0),
     ],
 )
-def test_restart_and_oom_risk_follows_how_far_past_the_threshold(feature: str, value: float, risk: float | None) -> None:
+def test_restart_and_oom_risk_follows_how_far_past_the_threshold(
+    feature: str, value: float, risk: float | None
+) -> None:
     found = RulesDetector().score(frame_of({node("w1", feature): [0.0, value]}), None, "baseline")
     if risk is None:
         assert found == []

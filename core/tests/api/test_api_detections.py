@@ -170,7 +170,11 @@ def test_a_detection_has_the_data_formats_shape_plus_series_feature(
         "explanation",
         "rollout_id",
         "step_id",
+        "evaluated_at",
+        "late",
     }
+    assert one["late"] is False  # scored on time (data-formats §5 "Late windows")
+    assert one["evaluated_at"] >= ago(1)  # no `evaluated_at` given: the insert time
     assert one["contributing_signals"] == [
         {
             "feature": "probe_cross_node_success",
@@ -204,9 +208,11 @@ def test_series_feature_mapping_covers_every_scored_feature_with_real_series() -
         "cpu_saturation": "node_cpu",
         "memory_pressure": "node_memory",
         "pod_restart_rate": "pod_restarts",
+        "container_restarts_max": "pod_restarts",
         "node_ready": None,
         "agent_silent": None,
         "pending_pods": None,
+        "oom_kills_rate": None,
     }
 
 

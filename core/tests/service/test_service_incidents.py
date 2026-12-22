@@ -524,3 +524,43 @@ def test_readyz_reports_the_incident_loop(replica: Replica) -> None:
     assert checks["incidents"]["last_result"] == "ok"
     assert checks["incidents"]["evaluations"] == 1
     assert "incidents" not in checks["loops"]["failing"]
+
+
+# ---------------------------------------------------------------- late detections (§5 "Late windows")
+
+
+def test_late_detections_open_an_incident_whose_signal_starts_at_the_window(replica: Replica) -> None:
+    """Windows 300-540 were skipped while the metrics store was unreachable and scored at 900: the
+    controller reads them by `evaluated_at` (their `ts` is long past its detection window) and the
+    incident's detection trigger is stamped with the earliest window, not the evaluation."""
+    replica.objects(node("worker-1"), node("worker-2"))
+    replica.store.add_detections(
+        [
+            {
+                "id": f"d_{0x300 + k:016x}",
+                "ts": ts(300 + 60 * k),
+                "detector": "rules",
+                "mode": "baseline",
+                "entity_kind": "node",
+                "entity": "worker-1",
+                "risk": 0.8,
+                "contributing_signals": [
+                    {"feature": "cpu_saturation", "entity": "worker-1", "delta": 0.4, "weight": 1.0}
+                ],
+                "explanation": "cpu_saturation is 0.98 (rule > 0.95)",
+                "rollout_id": None,
+                "step_id": None,
+                "evaluated_at": ts(900),
+                "late": True,
+            }
+            for k in range(5)
+        ]
+    )
+    assert replica.round(900) == "ok"
+    (opened,) = replica.of("incident.opened")
+    stored = replica.store.get_incident(opened["id"])
+    assert stored is not None
+    assert stored["opened_at"] == ts(900)
+    assert [(t["ref"], t["ts"]) for t in stored["triggers"] if t["kind"] == "detection"] == [
+        (f"d_{0x300:016x}", ts(300))
+    ]

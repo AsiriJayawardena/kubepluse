@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from kubepulse.store.db import current_revision, downgrade, sqlite_engine, upgrade
 from kubepulse.store.repo import DetectionFilter, Store
@@ -105,7 +105,15 @@ def test_v0005_upgrades_a_populated_v0004_store_and_downgrades_cleanly(tmp_path:
     upgrade(engine, "0004")
     assert not NEW_TABLES & set(inspect(engine).get_table_names())
     old = Store(engine, clock=lambda: at(0))
-    old.add_detections([detection(1, 0)])
+    with engine.begin() as connection:  # a detection written by revision 0004 code
+        connection.execute(
+            text(
+                "INSERT INTO detections (id, ts, detector, mode, entity_kind, entity, risk, "
+                "contributing_signals, features, explanation, created_at) VALUES "
+                "('d_0000000000000001', :ts, 'rules', 'baseline', 'node', 'w1', 0.8, '[]', '', 'x', :ts)"
+            ),
+            {"ts": at(0)},
+        )
     old.add_audit(actor="token", action="assessment.create")
 
     upgrade(engine, "0005")
@@ -136,7 +144,8 @@ def test_v0005_upgrades_a_populated_v0004_store_and_downgrades_cleanly(tmp_path:
     assert current_revision(engine) == "0004"
     assert not NEW_TABLES & set(inspect(engine).get_table_names())
     assert "ix_detections_rollout" not in {i["name"] for i in inspect(engine).get_indexes("detections")}
-    assert store.get_detection("d_0000000000000001") is not None
+    with engine.connect() as connection:  # read as revision 0004 code would (no 0013 columns yet)
+        assert connection.execute(text("SELECT id FROM detections")).scalars().all() == ["d_0000000000000001"]
     upgrade(engine)
     assert store.get_rollout_row("r_000000000001") is None  # recreated empty
     upgrade(engine)  # idempotent

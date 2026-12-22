@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from kubepulse.store.db import current_revision, downgrade, sqlite_engine, upgrade
 from kubepulse.store.repo import DetectionFilter, Store
@@ -52,6 +52,24 @@ def det(
     }
 
 
+def raw_detection(engine: Any, n: int, ts: str, *, entity: str = "worker-1") -> None:
+    """A detection row as revision 0004 code wrote it (today's models also write the 0013 columns)."""
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO detections (id, ts, detector, mode, entity_kind, entity, risk, "
+                "contributing_signals, features, explanation, created_at) VALUES (:id, :ts, 'rules', "
+                "'baseline', 'node', :entity, 0.8, '[]', '', 'x', :ts)"
+            ),
+            {"id": f"d_{n:016x}", "ts": ts, "entity": entity},
+        )
+
+
+def raw_detection_ids(engine: Any) -> list[str]:
+    with engine.connect() as connection:
+        return [str(r[0]) for r in connection.execute(text("SELECT id FROM detections ORDER BY id"))]
+
+
 @pytest.fixture
 def store(tmp_path: Path) -> Store:
     engine = sqlite_engine(tmp_path / "kubepulse.db")
@@ -77,7 +95,8 @@ def test_v0004_upgrades_a_populated_v0003_store_and_downgrades_cleanly(tmp_path:
         "ix_detections_detector",
     }
     store = Store(engine, clock=lambda: at(0))
-    assert len(store.add_detections([det(1)])) == 1
+    raw_detection(engine, 1, at(0))
+    assert raw_detection_ids(engine) == ["d_0000000000000001"]
     assert len(store.list_audit()) == 1  # data from earlier revisions survives
 
     downgrade(engine, "0003")
@@ -105,7 +124,11 @@ def test_an_id_that_is_stored_is_skipped_and_only_new_documents_are_returned(sto
 def test_a_detection_round_trips_in_the_data_formats_shape(store: Store) -> None:
     doc = det(1, features=(PROBE, "probe_dns_success"))
     store.add_detections([doc])
-    assert store.get_detection(doc["id"]) == doc
+    # Revision 0013: a document without `evaluated_at` is stamped with the insert time, never late.
+    assert store.get_detection(doc["id"]) == {**doc, "evaluated_at": at(0), "late": False}
+    late = {**det(2, -5), "evaluated_at": at(3), "late": True}
+    store.add_detections([late])
+    assert store.get_detection(late["id"]) == late
     assert store.get_detection("d_ffffffffffffffff") is None
 
 
@@ -324,3 +347,49 @@ def test_flag_sources_are_recent_detections_at_or_above_the_threshold(store: Sto
         (at(10), "node", 0.6),
     ]
     assert [s["feature"] for s in found[0]["contributing_signals"]] == [PROBE, "pending_pods"]
+
+
+# ---------------------------------------------------------------- late windows (revision 0013)
+
+
+def test_v0013_adds_evaluated_at_and_late_to_a_populated_v0012_store(tmp_path: Path) -> None:
+    """data-formats §5 "Late windows": rows written before 0013 read their insert time as
+    `evaluated_at` and were never late; the downgrade drops both columns and keeps the rows."""
+    engine = sqlite_engine(tmp_path / "m.db")
+    upgrade(engine, "0012")
+    raw_detection(engine, 1, at(0))
+    upgrade(engine, "0013")
+    assert current_revision(engine) == "0013"
+    columns = {c["name"] for c in inspect(engine).get_columns("detections")}
+    assert {"evaluated_at", "late"} <= columns
+    assert "ix_detections_evaluated" in {i["name"] for i in inspect(engine).get_indexes("detections")}
+    store = Store(engine, clock=lambda: at(9))
+    old = store.get_detection("d_0000000000000001")
+    assert old is not None
+    assert (old["evaluated_at"], old["late"]) == (at(0), False)  # its created_at
+
+    downgrade(engine, "0012")
+    assert not {"evaluated_at", "late"} & {c["name"] for c in inspect(engine).get_columns("detections")}
+    assert raw_detection_ids(engine) == ["d_0000000000000001"]
+    upgrade(engine)  # idempotent back to head
+    assert store.get_detection("d_0000000000000001") is not None
+
+
+def test_recent_detections_take_late_ones_by_when_they_were_scored(store: Store) -> None:
+    """The incident controller's input (data-formats §9, "Core"): `ts` in the last windows, or a
+    late detection scored in them, at or above the threshold; newest `ts` first."""
+    store.add_detections(
+        [
+            {**det(1, 10, risk=0.9), "evaluated_at": at(10)},  # on time, recent
+            {**det(2, -20, risk=0.9), "evaluated_at": at(9), "late": True},  # late, scored recently
+            {**det(3, -20, risk=0.9), "evaluated_at": at(-19)},  # on time, old
+            {**det(4, -15, risk=0.9), "evaluated_at": at(-5), "late": True},  # late, scored long ago
+            {**det(5, -18, risk=0.4), "evaluated_at": at(9), "late": True},  # late, below the threshold
+        ]
+    )
+    found = store.recent_detections(since_ts=at(7), min_risk=0.6, limit=10)
+    assert [(d["id"], d["ts"], d["late"]) for d in found] == [
+        ("d_0000000000000001", at(10), False),
+        ("d_0000000000000002", at(-20), True),
+    ]
+    assert len(store.recent_detections(since_ts=at(7), min_risk=0.6, limit=1)) == 1

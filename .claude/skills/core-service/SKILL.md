@@ -192,6 +192,17 @@ The contract is data-formats §9 and the configuration is `incidents`.
 - Failures the loop survives log a warning with the exception class only, and the traceback at debug (`_failed`).
 - The timeline's detection episodes are computed in SQL (`repo.episode_starts`: `LAG()` per episode key, epoch seconds per dialect), newest first under `limit`, with no row cap.
 
+**DNS outages: store address and late windows** (S5, kind, 2026-12-22: CoreDNS NXDOMAIN on every node; core skipped 51 of 58 windows because it looked up `kubepulse-vm.kubepulse-system.svc` per query; config.md "Reaching the metrics store" and "The evaluation loop"; data-formats §5 "Late windows"):
+- **Store address** (`service/storeaddress.py`, `collection.storeAddress`): `StoreAddress` is the `PromqlClient`'s `route`, asked per request. `auto` plus a `<name>.<ns>.svc[.<domain>]` host: the Service's ClusterIP from the cache when it serves the URL's TCP port. Otherwise DNS resolved by core, keeping the last good answer for `maxStaleMinutes` and re-asking at most every 30 s while it fails. Headless Services use DNS: EndpointSlices are never collected (data-formats §1).
+- **Only the TCP address changes:** `promql._connection` points `http.client`'s `_create_connection` hook at the route, so the Host header, SNI, the certificate check and `--metrics-auth-dir` stay the URL's.
+- **Reporting:** `/readyz` `checks.metrics_store.address` `{mode, stale_seconds}` (never an address), plus `kubepulse_core_metrics_store_address{mode}` and `..._dns_failures_total`.
+- **Late windows** (`DetectionLoop`, `intelligence.runtime.backfill`): a `skipped_metrics_store` window is kept as a `KeptWindow` (its clock time, rollout context and pending restore), bounded by `maxMinutes` and `maxWindows`. The next window replays the kept ones oldest first through the same `_score(..., late=True)` before the current one. A store failure in the replay stops it and skips the current window without querying again; any other failure drops that window (`..._late_windows_dropped_total{reason}`). A term starts empty.
+- **Late detections** keep their window `ts` and get `late: true` and `evaluated_at` (revision 0013).
+- **Rollouts:** `RolloutTracker.record_late` stores the late recommendation row and hysteresis. The current `apply` announces the net change once, with the last late recommendation when the current window is not scored. A stored hysteresis is restored once per round (`ReplayResult.restored`).
+- **Incidents:** `Store.recent_detections` reads late detections by `evaluated_at`. `detection_observation` keeps a late one active from `evaluated_at` and starts it at `ts`. `_track` starts a track at its earliest observation, and its detection trigger is that one.
+- **Providers:** `FeatureExtractor.extract` samples them before an unreachable store raises, so late windows have `agent_silent` and `drain_state`.
+- **Tests:** `test_service_storeaddress.py` (S5 DNS failure, fallbacks, stale answers, TLS via openssl, `/readyz`), `test_service_late_windows.py` (order, markers, bounds, terms, the incident input), `test_windows_scored_late_after_a_store_outage_give_the_same_recommendations` in `test_service_rollouts.py`, `tests/incidents/test_incidents_late.py`, and the 0013 tests in `test_store_detections.py`.
+
 ## Store (SQLAlchemy 2, Alembic)
 
 | Table | Holds |

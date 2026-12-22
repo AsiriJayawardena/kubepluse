@@ -40,9 +40,9 @@ class StoreCheck(_Out):
 class MetricsStoreAddress(_Out):
     """api.md "Series catalogue": how core's last request reached the store (never the address)."""
 
-    mode: Literal["service", "endpoint", "dns", "dns_cached", "address"] | None = Field(
+    mode: Literal["service", "dns", "dns_cached", "address"] | None = Field(
         default=None,
-        description="service (ClusterIP from the cache), endpoint (headless Service), dns, dns_cached "
+        description="service (ClusterIP from the cache), dns, dns_cached "
         "(the last good DNS answer while resolution fails), address (the URL holds one); null before "
         "the first request.",
     )

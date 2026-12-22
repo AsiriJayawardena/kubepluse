@@ -1,11 +1,13 @@
 """A stub metrics store: a real HTTP server on localhost that answers from a script.
 
 `respond(path, params)` returns `(status, body, delay_seconds)`. Every request is recorded in
-`requests` as `(path, params)` so tests can check the PromQL that core sent.
+`requests` as `(path, params)` so tests can check the PromQL that core sent, and its `Host` header in
+`hosts`. With `tls` (a server-side `ssl.SSLContext`) it serves https.
 """
 
 from __future__ import annotations
 
+import ssl
 import threading
 import time
 import urllib.parse
@@ -33,12 +35,16 @@ class StubStore:
     """`require_auth`, when set, is the exact `Authorization` value the store accepts (401 otherwise),
     like VictoriaMetrics with `-httpAuth.*`; tests change it to rotate the credentials."""
 
-    def __init__(self, respond: Responder, *, require_auth: str | None = None) -> None:
+    def __init__(
+        self, respond: Responder, *, require_auth: str | None = None, tls: ssl.SSLContext | None = None
+    ) -> None:
         self.respond = respond
+        self.tls = tls
         self.require_auth = require_auth
         self.redirect_to: str | None = None  # sent as Location with every answer when set
         self.requests: list[tuple[str, dict[str, str]]] = []
         self.authorization: list[str | None] = []  # the Authorization header of each request
+        self.hosts: list[str | None] = []  # the Host header of each request
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -46,6 +52,7 @@ class StubStore:
                 parsed = urllib.parse.urlsplit(self.path)
                 params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
                 stub.requests.append((parsed.path, params))
+                stub.hosts.append(self.headers.get("Host"))
                 presented = self.headers.get("Authorization")
                 stub.authorization.append(presented)
                 if stub.require_auth is not None and presented != stub.require_auth:
@@ -70,11 +77,17 @@ class StubStore:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
+        if tls is not None:
+            self.server.socket = tls.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_address[1]}"
+        return f"{'https' if self.tls is not None else 'http'}://127.0.0.1:{self.port}"
+
+    @property
+    def port(self) -> int:
+        return int(self.server.server_address[1])
 
     def __enter__(self) -> StubStore:
         self.thread.start()
