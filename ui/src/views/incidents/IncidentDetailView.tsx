@@ -5,7 +5,7 @@ import { Link as RouterLink, useParams } from 'react-router';
 
 import { describeError, isApiError } from '../../api/client';
 import { useIncident } from '../../api/hooks/incidents';
-import type { IncidentDetail } from '../../api/types';
+import type { IncidentDetail, IncidentMaintenance } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { Section } from '../../components/data/Section';
@@ -20,7 +20,7 @@ import { objectKeyLabel } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
 import { ExplainWithAI } from './ExplainWithAI';
 import { IncidentTimeline } from './IncidentTimeline';
-import { DuringRolloutTag, IncidentStateLabel } from './IncidentLabels';
+import { DuringRolloutTag, IncidentStateLabel, PlannedMaintenanceTag } from './IncidentLabels';
 import {
   changeAnchor,
   changeTitle,
@@ -59,6 +59,47 @@ function KeyList({ keys, href, empty }: { keys: readonly string[]; href: (key: s
   );
 }
 
+/**
+ * "Started during planned maintenance on ‹node›: cordoned by ‹manager› at ‹since›", with the end of
+ * the maintenance, the rollout it belongs to and the cordon's change record (linked to its entry
+ * under Linked changes when the incident lists it). Reported, never hidden: core lowered the severity.
+ */
+function MaintenanceLine({ maintenance, linked, now }: { maintenance: IncidentMaintenance; linked: boolean; now: number }) {
+  return (
+    <p className="kp-incident-maintenance" aria-label="Planned maintenance">
+      Started during planned maintenance on{' '}
+      <Link as={RouterLink} to={nodeHref(maintenance.node)}>
+        {maintenance.node}
+      </Link>
+      : cordoned {maintenance.manager ? <>by <code className="kp-code">{maintenance.manager}</code> </> : null}at{' '}
+      <Timestamp iso={maintenance.since} relativeTo={now} />
+      {maintenance.until ? (
+        <>
+          , ended <Timestamp iso={maintenance.until} relativeTo={now} />
+        </>
+      ) : (
+        ', still in progress'
+      )}
+      {maintenance.rollout_id ? (
+        <>
+          , during{' '}
+          <Link as={RouterLink} to={rolloutHref(maintenance.rollout_id)}>
+            rollout {maintenance.rollout_id}
+          </Link>
+        </>
+      ) : null}
+      .{' '}
+      {linked ? (
+        <Link href={`#${changeAnchor(maintenance.change_id)}`}>Cordon change record</Link>
+      ) : (
+        <span className="kp-muted">
+          Cordon change record <Mono>{maintenance.change_id}</Mono>
+        </span>
+      )}
+    </p>
+  );
+}
+
 /** Severity, type, entity, state and its times, and the rollout it happened during. */
 function Summary({ incident, now }: { incident: IncidentDetail; now: number }) {
   const href = entityHref(incident.entity);
@@ -68,7 +109,15 @@ function Summary({ incident, now }: { incident: IncidentDetail; now: number }) {
         <SeverityLabel severity={incident.severity} />
         <IncidentStateLabel incident={incident} />
         {incident.during_rollout ? <DuringRolloutTag /> : null}
+        {incident.during_maintenance ? <PlannedMaintenanceTag /> : null}
       </div>
+      {incident.maintenance ? (
+        <MaintenanceLine
+          maintenance={incident.maintenance}
+          linked={incident.changes.some((c) => c.id === incident.maintenance?.change_id)}
+          now={now}
+        />
+      ) : null}
       <KeyValueList
         label="Incident summary"
         items={[

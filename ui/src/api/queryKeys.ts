@@ -79,6 +79,7 @@ export const queryKeys = {
   remediations: {
     all: ['remediations'] as const,
     detail: (id: string) => ['remediations', 'detail', id] as const,
+    pullRequest: (id: string) => ['remediations', 'pull-request', id] as const,
   },
   /** Incident analysis jobs ("Explain with AI"); SSE `analysis.updated` invalidates the named one. */
   analyses: {

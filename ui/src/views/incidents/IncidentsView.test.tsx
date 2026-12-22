@@ -2,8 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { never, problem } from '../../test/api';
-import { INCIDENTS } from '../../test/fixtures';
-import { CRASH_INCIDENT_ID, S14_INCIDENT_ID, S15_INCIDENT_ID } from '../../test/incidentFixtures';
+import { INCIDENTS, INCIDENTS_WITH_MAINTENANCE } from '../../test/fixtures';
+import { CRASH_INCIDENT_ID, incidentRoutes, MAINTENANCE_INCIDENT_ID, S14_INCIDENT_ID, S15_INCIDENT_ID } from '../../test/incidentFixtures';
 import { setViewportWidth } from '../../test/matchMedia';
 import { renderRoute } from '../../test/render';
 
@@ -188,5 +188,51 @@ describe('IncidentsView: live updates', () => {
     await waitFor(() => expect(notifications.getState().history).toHaveLength(2));
     expect(notifications.getState().history.map((n) => n.kind)).toEqual(['info', 'warning']);
     expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
+  });
+});
+
+describe('IncidentsView: planned maintenance', () => {
+  const withMaintenance = incidentRoutes(() => INCIDENTS_WITH_MAINTENANCE);
+  const MAINT_LINK = 'Node down: Node worker-1';
+
+  it('tags an incident that started during planned maintenance, with its lowered severity', async () => {
+    renderRoute('/incidents', { api: withMaintenance });
+    const open = await region('Open');
+    const row = (await within(open).findByRole('link', { name: MAINT_LINK })).closest('tr')!;
+    expect(within(row).getByText('Planned maintenance')).toBeInTheDocument();
+    expect(within(row).getByText('Medium')).toBeInTheDocument();
+    expect(within(row).getByText(/\(during planned maintenance on worker-1\)/)).toBeInTheDocument();
+    expect(within(row).getByRole('link', { name: MAINT_LINK })).toHaveAttribute('href', `/incidents/${MAINTENANCE_INCIDENT_ID}`);
+    // Untagged incidents carry no such tag.
+    const s14 = within(open).getByRole('link', { name: S14_LINK }).closest('tr')!;
+    expect(within(s14).queryByText('Planned maintenance')).toBeNull();
+  });
+
+  it('filters with Maintenance: only, exclude and all, in the URL', async () => {
+    const { api, user, router } = renderRoute('/incidents', { api: withMaintenance });
+    const open = await region('Open');
+    await within(open).findByRole('link', { name: MAINT_LINK });
+    const last = () => api.callsTo('GET', '/api/v1/incidents').at(-1)!.searchParams;
+    expect(last().has('maintenance')).toBe(false);
+
+    await user.selectOptions(screen.getByLabelText('Maintenance'), 'true');
+    await waitFor(() => expect(last().get('maintenance')).toBe('true'));
+    expect(router.state.location.search).toContain('maintenance=true');
+    await waitFor(() => expect(incidentLinks(open)).toEqual([MAINT_LINK]));
+
+    await user.selectOptions(screen.getByLabelText('Maintenance'), 'false');
+    await waitFor(() => expect(last().get('maintenance')).toBe('false'));
+    await waitFor(() => expect(incidentLinks(open)).not.toContain(MAINT_LINK));
+
+    await user.selectOptions(screen.getByLabelText('Maintenance'), 'all');
+    await waitFor(() => expect(last().has('maintenance')).toBe(false));
+    expect(router.state.location.search).not.toContain('maintenance');
+  });
+
+  it('opens a link with the filter set', async () => {
+    const { api } = renderRoute('/incidents?maintenance=false', { api: withMaintenance });
+    await region('Open');
+    expect(screen.getByLabelText('Maintenance')).toHaveValue('false');
+    await waitFor(() => expect(api.callsTo('GET', '/api/v1/incidents').at(-1)?.searchParams.get('maintenance')).toBe('false'));
   });
 });

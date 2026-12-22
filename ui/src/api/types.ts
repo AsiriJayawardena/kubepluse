@@ -90,6 +90,8 @@ export type CohortPoints = Schemas['CohortPoints'];
 
 export type Remediation = Schemas['Remediation'];
 export type RemediationState = Remediation['state'];
+export type PullRequest = Schemas['PullRequest'];
+export type PullRequestState = PullRequest['state'];
 export type Suggestion = Schemas['Suggestion'];
 export type SuggestionPatch = Schemas['SuggestionPatch'];
 export type ValidationReport = Schemas['ValidationReport'];
@@ -105,6 +107,7 @@ export type AuditAction = Schemas['AuditAction'];
 export type IncidentSummary = Schemas['IncidentSummary'];
 export type IncidentDetail = Schemas['IncidentDetail'];
 export type IncidentList = Schemas['IncidentList'];
+export type IncidentMaintenance = Schemas['IncidentMaintenance'];
 export type IncidentChange = Schemas['IncidentChange'];
 export type IncidentTrigger = Schemas['IncidentTrigger'];
 export type IncidentTimelineItem = Schemas['IncidentTimelineItem'];

@@ -38,6 +38,12 @@ const ENTITY_KINDS: readonly { value: IncidentEntityKind; label: string }[] = [
   { value: 'cluster', label: 'The cluster' },
 ];
 
+const MAINTENANCE: readonly { value: 'all' | 'true' | 'false'; label: string }[] = [
+  { value: 'all', label: 'All incidents' },
+  { value: 'true', label: 'Only planned maintenance' },
+  { value: 'false', label: 'Exclude planned maintenance' },
+];
+
 /** The namespace menu's value for `namespace=` (nodes and the cluster). */
 const NO_NAMESPACE = '(none)';
 
@@ -51,7 +57,9 @@ function readFilters(params: URLSearchParams) {
   const type = params.get('type');
   const severity = params.get('severity');
   const kind = params.get('entity_kind');
+  const maintenance = params.get('maintenance');
   return {
+    maintenance: maintenance === 'true' ? true : maintenance === 'false' ? false : undefined,
     state: (state === 'open' || state === 'resolved' || state === 'all' ? state : 'open-first') as StateChoice,
     type: isIncidentType(type) ? type : ('all' as const),
     minSeverity: isIncidentSeverity(severity) ? severity : ('all' as const),
@@ -114,7 +122,7 @@ const WHAT_OPENS =
  */
 export function IncidentsView() {
   const [params, setParams] = useSearchParams();
-  const { state, type, minSeverity, namespace, entityKind } = readFilters(params);
+  const { state, type, minSeverity, namespace, entityKind, maintenance } = readFilters(params);
   const now = useNow(10_000);
 
   const base = useMemo<Omit<IncidentFilters, 'state'>>(
@@ -123,8 +131,9 @@ export function IncidentsView() {
       severity: severitiesAtOrAbove(minSeverity),
       namespace: namespace ?? undefined,
       entity_kind: entityKind === 'all' ? undefined : entityKind,
+      maintenance,
     }),
-    [type, minSeverity, namespace, entityKind],
+    [type, minSeverity, namespace, entityKind, maintenance],
   );
   const openFirst = state === 'open-first';
   const primary = useIncidents({ ...base, state: openFirst ? 'open' : state });
@@ -151,8 +160,8 @@ export function IncidentsView() {
     );
   }
 
-  const narrowed = type !== 'all' || minSeverity !== 'all' || namespace !== null || entityKind !== 'all';
-  const active = [!openFirst, type !== 'all', minSeverity !== 'all', namespace !== null, entityKind !== 'all'].filter(Boolean).length;
+  const narrowed = type !== 'all' || minSeverity !== 'all' || namespace !== null || entityKind !== 'all' || maintenance !== undefined;
+  const active = [!openFirst, type !== 'all', minSeverity !== 'all', namespace !== null, entityKind !== 'all', maintenance !== undefined].filter(Boolean).length;
   const matchHint = 'Change or clear the filters to see more.';
 
   return (
@@ -223,6 +232,17 @@ export function IncidentsView() {
             <SelectItem value="all" text="All" />
             {ENTITY_KINDS.map((k) => (
               <SelectItem key={k.value} value={k.value} text={k.label} />
+            ))}
+          </Select>
+          <Select
+            id="kp-incidents-maintenance"
+            labelText="Maintenance"
+            size="sm"
+            value={maintenance === undefined ? 'all' : String(maintenance)}
+            onChange={(e) => setParam('maintenance', e.target.value === 'all' ? null : e.target.value)}
+          >
+            {MAINTENANCE.map((m) => (
+              <SelectItem key={m.value} value={m.value} text={m.label} />
             ))}
           </Select>
         </ResponsiveFilters>

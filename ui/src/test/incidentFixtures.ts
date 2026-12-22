@@ -40,6 +40,8 @@ export const RESOLVED_INCIDENT_ID = 'i_d0e5011a2b3c4d5e';
 export const S14_IMAGE_CHANGE_ID = 'c_5140a1b2c3d4e5f6';
 export const S14_SCALE_CHANGE_ID = 'c_5140f6e5d4c3b2a1';
 export const CRASH_ENV_CHANGE_ID = 'c_e7a1b2c3d4e5f607';
+export const MAINTENANCE_INCIDENT_ID = 'i_e3a1b0c2d4f60718';
+export const MAINTENANCE_CORDON_CHANGE_ID = 'c_3a1b0c2d4f607182';
 export const MISSING_CHANGE_ID = 'c_0a0b0c0d0e0f1011';
 export const S14_ANALYSIS_ID = 'a_51400a1b2c3d4e5f';
 export const S15_ANALYSIS_ID = 'a_5150b1c2d3e4f501';
@@ -108,7 +110,12 @@ function withTimeline(detail: Omit<IncidentDetail, 'timeline'>, label: string): 
 }
 
 /** The incidents at `now` (ms since the epoch) on a cluster with the given node names. */
-export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: string | null): IncidentSet {
+export function buildIncidents(
+  now: number,
+  nodes: IncidentNodes,
+  rolloutId: string | null,
+  options: { maintenance?: boolean } = {},
+): IncidentSet {
   const iso = (msAgo: number) => new Date(now - msAgo).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const clock = (msAgo: number) => `${iso(msAgo).slice(0, 19)}Z`;
 
@@ -208,6 +215,8 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
       cause: { rule: 'image_pull.not_found', change_id: imageChange.id, confidence: 0.9 },
       affected: { pods: 3, nodes: [nodes.w1, nodes.w2], pod_keys: s14Pods, workloads: ['apps/Deployment/shop/web'] },
       during_rollout: null,
+      during_maintenance: false,
+      maintenance: null,
       triggers: [
         { kind: 'reason', ref: `${s14Pods[0]}#web:ErrImagePull`, ts: iso(22 * MIN) },
         { kind: 'reason', ref: `${s14Pods[1]}#web:ErrImagePull`, ts: iso(22 * MIN) },
@@ -251,6 +260,8 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
         workloads: ['apps/DaemonSet/kube-system/kube-proxy', 'apps/Deployment/shop/cart', 'apps/Deployment/shop/web', 'apps/Deployment/payments/api'],
       },
       during_rollout: null,
+      during_maintenance: false,
+      maintenance: null,
       triggers: [
         { kind: 'reason', ref: `/Node//${nodes.w2}#Ready=Unknown`, ts: iso(10 * MIN) },
         { kind: 'rule', ref: `agent_silent:/Node//${nodes.w2}`, ts: iso(10 * MIN) },
@@ -300,6 +311,8 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
       cause: { rule: 'crash_loop', change_id: envChange.id, confidence: 0.7 },
       affected: { pods: 2, nodes: [nodes.w1], pod_keys: crashPods, workloads: ['apps/Deployment/payments/api'] },
       during_rollout: rolloutId,
+      during_maintenance: false,
+      maintenance: null,
       triggers: [
         { kind: 'reason', ref: `${crashPods[0]}#api:CrashLoopBackOff`, ts: iso(2 * HOUR + 2 * MIN) },
         { kind: 'reason', ref: `${crashPods[1]}#api:CrashLoopBackOff`, ts: iso(2 * HOUR + 2 * MIN) },
@@ -346,6 +359,8 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
       cause: { rule: 'oom', change_id: null, confidence: 0.8 },
       affected: { pods: 1, nodes: [nodes.w1], pod_keys: ['/Pod/data/cache-0'], workloads: ['apps/StatefulSet/data/cache'] },
       during_rollout: null,
+      during_maintenance: false,
+      maintenance: null,
       triggers: [{ kind: 'reason', ref: '/Pod/data/cache-0#redis:OOMKilled', ts: iso(26 * HOUR + 2 * MIN) }],
       linked_changes: [MISSING_CHANGE_ID],
       linked_findings: [],
@@ -356,7 +371,79 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
     'StatefulSet data/cache',
   );
 
-  const details = [s14, s15, crash, resolved];
+
+  // ---------------------------------------------------------------- node down during planned maintenance
+  // Opt-in (`options.maintenance`): the default set stays four incidents so counts elsewhere hold.
+  // A user's cordon of worker-1 inside the watched rollout; core lowered the severity (high -> medium).
+  const cordonChange: Change = {
+    id: MAINTENANCE_CORDON_CHANGE_ID,
+    ts: iso(40 * MIN),
+    object: `/Node//${nodes.w1}`,
+    op: 'update',
+    generation: { before: 3, after: 4 },
+    manager: 'kubectl-cordon',
+    manager_operation: 'Update',
+    actor: 'user',
+    category: 'node',
+    summary: ['cordoned (spec.unschedulable true)'],
+    fields: ['spec.unschedulable'],
+    diff: { format: 'json-patch', ops: [{ op: 'add', path: '/spec/unschedulable', value: true }], redacted: false },
+  };
+  const maintenance = withTimeline(
+    {
+      id: MAINTENANCE_INCIDENT_ID,
+      entity: { kind: 'node', key: `/Node//${nodes.w1}` },
+      state: 'open',
+      opened_at: iso(32 * MIN),
+      resolved_at: null,
+      reopened_at: null,
+      last_signal_at: iso(10_000),
+      type: 'node_down',
+      severity: 'medium',
+      likely_cause: `The node is down or unreachable: ${nodes.w1} (Ready=Unknown: Kubelet stopped posting node status) (during planned maintenance on ${nodes.w1})`,
+      cause: { rule: 'node_down.unreachable', change_id: null, confidence: 0.8 },
+      affected: { pods: 1, nodes: [nodes.w1], pod_keys: ['/Pod/kube-system/kube-proxy-w1x9z'], workloads: ['apps/DaemonSet/kube-system/kube-proxy'] },
+      during_rollout: rolloutId,
+      during_maintenance: true,
+      maintenance: {
+        node: nodes.w1,
+        change_id: cordonChange.id,
+        manager: 'kubectl-cordon',
+        since: cordonChange.ts,
+        until: null,
+        rollout_id: rolloutId,
+      },
+      triggers: [{ kind: 'reason', ref: `/Node//${nodes.w1}#Ready=Unknown`, ts: iso(32 * MIN) }],
+      linked_changes: [cordonChange.id],
+      linked_findings: [],
+      analyses: [],
+      changes: [
+        {
+          ...cordonChange,
+          likely_trigger: false,
+          rollback: {
+            change_id: cordonChange.id,
+            object: cordonChange.object,
+            possible: true,
+            reason: null,
+            patch: {
+              format: 'json-patch',
+              target: { apiVersion: 'v1', kind: 'Node', namespace: null, name: nodes.w1 },
+              body: [{ op: 'remove', path: '/spec/unschedulable' }],
+            },
+            description: `Roll back Node ${nodes.w1} to before change ${cordonChange.id}: /spec/unschedulable: true -> (unset)`,
+            steps: ['/spec/unschedulable: true -> (unset)'],
+            notes: [],
+            undo: `Re-apply change ${cordonChange.id} (cordoned)`,
+          },
+        },
+      ],
+      missing_changes: [],
+    },
+    `node ${nodes.w1}`,
+  );
+
+  const details = [s14, s15, crash, resolved, ...(options.maintenance ? [maintenance] : [])];
   const summaries = details.map(summaryOf).sort((a, b) => b.opened_at.localeCompare(a.opened_at) || a.id.localeCompare(b.id));
   const label = (d: IncidentDetail) => keyLabel(d.entity.key);
   const timeline: TimelineItem[] = details.flatMap((d) => {
@@ -594,7 +681,7 @@ export function buildIncidents(now: number, nodes: IncidentNodes, rolloutId: str
     summaries,
     details: new Map(details.map((d) => [d.id, d])),
     analyses: new Map([s14Analysis, s15Analysis, crashAnalysis, resolvedAnalysis].map((a) => [a.id, a])),
-    changes: [imageChange, scaleChange, envChange],
+    changes: [imageChange, scaleChange, envChange, ...(options.maintenance ? [cordonChange] : [])],
     timeline: [...timeline, ...eventTimelineItems(events)],
     events,
     overview: { open: open.length, critical: open.filter((d) => d.severity === 'critical').length },
@@ -658,6 +745,10 @@ export function incidentRoutes(set: () => IncidentSet): Routes {
       if (!Number.isInteger(start) || start < 0) return problem(400, 'invalid-parameter', 'bad cursor', 'Bad Request');
       const namespace = query.get('namespace');
       const entity = query.get('entity');
+      const maintenance = query.get('maintenance');
+      if (maintenance !== null && maintenance !== 'true' && maintenance !== 'false') {
+        return problem(400, 'invalid-parameter', 'maintenance must be true or false', 'Bad Request');
+      }
       const all = set().summaries.filter(
         (i) =>
           (!states || states.includes(i.state)) &&
@@ -665,6 +756,7 @@ export function incidentRoutes(set: () => IncidentSet): Routes {
           (!severities || severities.includes(i.severity)) &&
           (!kind || i.entity.kind === kind) &&
           (!entity || i.entity.key === entity) &&
+          (maintenance === null || i.during_maintenance === (maintenance === 'true')) &&
           (namespace === null || namespaceOf(i.entity.key) === namespace),
       );
       const items = all.slice(start, start + limit);

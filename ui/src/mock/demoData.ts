@@ -580,8 +580,8 @@ function buildDemo(now: number): Demo {
   );
 
   const rollout = buildRollouts(now);
-  // S14 (bad image), S15 (node down), a crash loop after an env change, and a resolved OOM.
-  const incidents = buildIncidents(now, { cp: CP, w1: W1, w2: W2 }, DEMO_ROLLOUT_ID);
+  // S14 (bad image), S15 (node down), a crash loop after an env change, a resolved OOM, and a node down during planned maintenance.
+  const incidents = buildIncidents(now, { cp: CP, w1: W1, w2: W2 }, DEMO_ROLLOUT_ID, { maintenance: true });
   const detections: Detection[] = [
     ...rollout.detections,
     {

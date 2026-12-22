@@ -22,6 +22,8 @@ export interface IncidentFilters {
   entity_kind?: IncidentEntityKind;
   /** An exact entity key: `apps/Deployment/shop/web`, `/Node//worker-2` or `cluster`. */
   entity?: string;
+  /** true: only incidents during planned maintenance; false: only those without; absent: both. */
+  maintenance?: boolean;
 }
 
 const PAGE = 25;
@@ -42,6 +44,7 @@ export function useIncidents(filters: IncidentFilters, { enabled = true, pageSiz
           namespace: filters.namespace,
           entity_kind: filters.entity_kind,
           entity: filters.entity,
+          maintenance: filters.maintenance === undefined ? undefined : String(filters.maintenance),
           limit: pageSize,
           cursor: pageParam ?? undefined,
         },

@@ -42,10 +42,27 @@ The fault breaks DNS for the whole cluster until `recover.sh` runs, about 11 min
 
 ## Runs
 
-Filled in from the run directories below.
+Both runs on `kubepulse-default` (recreated 2026-12-22), with `--reuse-cluster`, so they are **not reportable**. `KUBEPULSE_DASHBOARD_TOKEN` was set from the user's token file, and each run directory was grepped for the token's first 8 characters afterwards: clean.
 
 | Run directory | Mode | `pass` (impact) | `ground_truth` | T_detect − T_inject | Lead time | Notes |
 |---|---|---|---|---|---|---|
+| `results/scenarios/S5-coredns-misconfig/token-control-1` | control | true (no impact) | **pass** | none | none | Comment edit recorded as `c_fe87f97f410664e3` (`kubectl-patch`, actor `user`, category `config`, field `data.Corefile`) and on the timeline. No `probe_dns_success` detection in 600 s. Detector loop `ok` in 57/57 samples. Cleanup restored the saved Corefile |
+| `results/scenarios/S5-coredns-misconfig/token-fault-1` | fault | true (10 s) | **fail** | none within 600 s (first detection 623 s, after recovery) | none | KubePulse blind during the outage: see the finding below |
+
+**token-fault-1.** T_inject 2026-12-22T05:23:36.882Z, T_impact 05:23:46.288Z: the DNS ratio fell to 0.0 on every pod 10 s after the patch and restart. The check window ran until 05:33:36, and `recover.sh` restored the Corefile at 05:34:36 (`recover` event 05:34:43).
+
+- `fault_state` and `change_recorded` pass. The fault edit is `c_512dad07539cd37a` (`kubectl-patch`, actor `user`, category `config`), and it is on the timeline.
+- `dns_baseline_detection` **fails**: no detection in the window.
+- `step_detection_aligned` **fails**, as expected (no rollout context).
+- No incident opened in the window, so `incident_links_change` fails too (informational).
+
+**Finding: KubePulse's runtime detection is blind while cluster DNS is down.**
+
+- **Core lost its metrics store.** It reaches VictoriaMetrics by Service name (`collection.prometheusUrl: http://kubepulse-vm.kubepulse-system.svc:8428`). In the runtime watcher's samples during the window, `/readyz` `checks.metrics_store.ok` was true in 1 of 58, and the detector loop's `last_result` was `skipped_metrics_store` in 51 of 58 (`ground-truth.json` `evidence.metrics_path`).
+- **The agents buffered, so the data arrived late.** The agents' otelcol also remote-writes by Service name and queued on disk. After recovery the store holds the whole outage: `probe_dns_success` 0.00 on all three nodes for 05:25 to 05:34 (read through `GET /api/v1/series` at 05:35:46).
+- **The skipped windows were never scored.** The first detections came only after DNS was back: `rules` (`probe_dns_success`, risk 1.0) on all three nodes at window 05:34:00, and again at 05:35:00 (risk 0.8).
+
+So a cluster-wide DNS failure is detected only after it is fixed. Possible directions, for the core and platform owners: reach the store by ClusterIP or a resolved address, re-score skipped windows once their data arrives, or use the agents' NodeReport probe ratios, which travel through the API server, as a fallback signal. **Not fixed here (core is out of scope).**
 
 A fault run must check:
 

@@ -29,6 +29,7 @@ import type { Detection } from '../api/detections';
 // ./routes, not ./api: the dev mock server (src/mock/) loads these fixtures outside Vitest.
 import { eventRoutes } from './eventFixtures';
 import { buildIncidents, incidentRoutes } from './incidentFixtures';
+import { pullRequestDefaultRoutes } from './pullRequestFixtures';
 import { FAILURE_REASONS, failureRateFeature, PROBES } from '../components/charts/featureGroups';
 import { settingsRoutes } from './settingsFixtures';
 import { workloadRoutes } from './workloadFixtures';
@@ -39,6 +40,13 @@ import { problem, type Routes } from './routes';
  * worker-2; the crash loop happened during the watched rollout.
  */
 export const INCIDENTS = buildIncidents(Date.parse('2026-12-15T13:00:00Z'), { cp: 'cp-1', w1: 'worker-1', w2: 'worker-2' }, 'r_7d1e5a9c0b2f');
+/** The same incidents plus a node-down incident during planned maintenance (the cordon of worker-1). */
+export const INCIDENTS_WITH_MAINTENANCE = buildIncidents(
+  Date.parse('2026-12-15T13:00:00Z'),
+  { cp: 'cp-1', w1: 'worker-1', w2: 'worker-2' },
+  'r_7d1e5a9c0b2f',
+  { maintenance: true },
+);
 
 export const overviewFixture: Overview = {
   cluster: { version: 'v1.23.17', nodes: 3, nodes_ready: 3 },
@@ -1026,6 +1034,7 @@ export function defaultRoutes(): Routes {
       'writes are disabled when dashboard.auth.mode is none; use token or oidc',
       'Forbidden',
     ),
+    ...pullRequestDefaultRoutes,
     'GET /api/v1/remediations/:id': ({ params }) => {
       const job = [queuedJob, runningJob, completedJob, failedJob, insufficientJob].find((j) => j.id === params.id);
       return job ? { body: job } : problem(404, 'not-found', 'remediation not found', 'Not Found');

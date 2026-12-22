@@ -355,6 +355,13 @@
   gap: $spacing-05;
 }
 
+.kp-pullrequest {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+  margin-block-end: $spacing-05;
+}
+
 .kp-suggestion__heading {
   @include type.type-style('productive-heading-02');
 

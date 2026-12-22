@@ -413,6 +413,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/remediations/{remediation_id}/pull-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pull Request
+         * @description The remediation's pull request; while open, its state is re-read from the Git host at most
+         *     once a minute.
+         */
+        get: operations["get_pull_request_api_v1_remediations__remediation_id__pull_request_get"];
+        put?: never;
+        /**
+         * Create Pull Request
+         * @description Open a pull (merge) request with the suggestion's patch applied to the mapped manifest file.
+         *     Nothing is applied to any cluster, pushed to the base branch or merged.
+         */
+        post: operations["create_pull_request_api_v1_remediations__remediation_id__pull_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rollouts": {
         parameters: {
             query?: never;
@@ -1850,6 +1876,12 @@ export interface components {
             /** Changes */
             changes: components["schemas"]["IncidentChange"][];
             /**
+             * During Maintenance
+             * @description The incident's signals started during planned maintenance on its nodes: reported, never suppressed, with a severity one level lower while it goes on. Never goes back to false.
+             * @default false
+             */
+            during_maintenance: boolean;
+            /**
              * During Rollout
              * @description The rollout id when one of the incident's nodes is in its upgraded cohort.
              */
@@ -1868,6 +1900,8 @@ export interface components {
             linked_changes: string[];
             /** Linked Findings */
             linked_findings: string[];
+            /** @description The planned maintenance it started in; set exactly when during_maintenance. */
+            maintenance?: components["schemas"]["IncidentMaintenance"] | null;
             /**
              * Missing Changes
              * @description Linked change ids the store no longer holds.
@@ -1922,6 +1956,42 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /**
+         * IncidentMaintenance
+         * @description The planned maintenance an incident's signals started in (data-formats §9, "Planned maintenance").
+         */
+        IncidentMaintenance: {
+            /**
+             * Change Id
+             * @description Its cordon record (GET /api/v1/changes/{id}).
+             */
+            change_id: string;
+            /**
+             * Manager
+             * @description The cordon record's manager (the tool).
+             */
+            manager?: string | null;
+            /**
+             * Node
+             * @description The node under maintenance (the first by name when there are several).
+             */
+            node: string;
+            /**
+             * Rollout Id
+             * @description The watched rollout the node belongs to, else null.
+             */
+            rollout_id?: string | null;
+            /**
+             * Since
+             * @description The cordon record's ts.
+             */
+            since: string;
+            /**
+             * Until
+             * @description When the maintenance ended (the uncordon); null while it goes on.
+             */
+            until?: string | null;
+        };
         /** IncidentPackItemRef */
         IncidentPackItemRef: {
             /** Id */
@@ -1959,6 +2029,12 @@ export interface components {
             analyses: string[];
             cause: components["schemas"]["IncidentCause"];
             /**
+             * During Maintenance
+             * @description The incident's signals started during planned maintenance on its nodes: reported, never suppressed, with a severity one level lower while it goes on. Never goes back to false.
+             * @default false
+             */
+            during_maintenance: boolean;
+            /**
              * During Rollout
              * @description The rollout id when one of the incident's nodes is in its upgraded cohort.
              */
@@ -1977,6 +2053,8 @@ export interface components {
             linked_changes: string[];
             /** Linked Findings */
             linked_findings: string[];
+            /** @description The planned maintenance it started in; set exactly when during_maintenance. */
+            maintenance?: components["schemas"]["IncidentMaintenance"] | null;
             /** Opened At */
             opened_at: string;
             /**
@@ -2549,6 +2627,109 @@ export interface components {
             /** Ts */
             ts: string;
         };
+        /**
+         * PullRequest
+         * @description data-formats §6 PullRequest (api.md, "Pull requests"). Nothing is applied to any cluster.
+         */
+        PullRequest: {
+            /**
+             * Adopted
+             * @description Found on its branch after an earlier attempt opened it without storing it.
+             * @default false
+             */
+            adopted: boolean;
+            /** Base Branch */
+            base_branch: string;
+            /**
+             * Branch
+             * @description kubepulse/fix-<remediation id>.
+             */
+            branch: string;
+            /**
+             * Check Error
+             * @description Why the last state check failed.
+             */
+            check_error?: string | null;
+            /**
+             * Checked At
+             * @description When core last read the state from the Git host.
+             */
+            checked_at?: string | null;
+            /** Created At */
+            created_at: string;
+            /**
+             * Document
+             * @description The 0-based YAML document in the file.
+             */
+            document?: number | null;
+            /**
+             * Error
+             * @description Why a failed attempt failed.
+             */
+            error?: string | null;
+            /**
+             * Formatting
+             * @description kept: only the changed nodes were edited; rewritten: the document lost its comments.
+             */
+            formatting?: ("kept" | "rewritten") | null;
+            mapping?: components["schemas"]["PullRequestMapping"] | null;
+            /**
+             * Notes
+             * @description Locations tried and skipped, and why.
+             */
+            notes?: string[];
+            /**
+             * Number
+             * @description The pull request (GitHub) or merge request iid (GitLab).
+             */
+            number?: number | null;
+            /**
+             * Path
+             * @description The edited file, relative to the repository root.
+             */
+            path?: string | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "github" | "gitlab";
+            /**
+             * Repo
+             * @description The repository's web URL (never with credentials).
+             */
+            repo: string;
+            /** Requested By */
+            requested_by: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "creating" | "open" | "merged" | "closed" | "failed";
+            /**
+             * Title
+             * @description The redacted title as sent.
+             */
+            title?: string | null;
+            /** Updated At */
+            updated_at: string;
+            /** Url */
+            url?: string | null;
+        };
+        /** PullRequestCreate */
+        PullRequestCreate: Record<string, never>;
+        /** PullRequestMapping */
+        PullRequestMapping: {
+            /**
+             * Detail
+             * @description Which Application, Kustomization or pathMapping rule mapped the object.
+             */
+            detail: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "argocd" | "flux" | "pathMapping";
+        };
         /** Readiness */
         Readiness: {
             checks: components["schemas"]["ReadinessChecks"];
@@ -2630,6 +2811,8 @@ export interface components {
              * @description Audit records of this job (one per provider request).
              */
             provider_calls: number;
+            /** @description The stored pull request (api.md, Pull requests); reading it here never calls the Git host. */
+            pull_request?: components["schemas"]["PullRequest"] | null;
             /** Requested By */
             requested_by: string;
             /** Started At */
@@ -4578,6 +4761,8 @@ export interface operations {
                 entity_kind?: string | null;
                 /** @description An exact entity key, such as /Node//worker-2. */
                 entity?: string | null;
+                /** @description true: only incidents during planned maintenance (during_maintenance); false: only those without. Default both. */
+                maintenance?: string | null;
                 /** @description Page size (default 50, max 500). */
                 limit?: number;
                 /** @description Opaque cursor from next_cursor. */
@@ -5287,6 +5472,195 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_pull_request_api_v1_remediations__remediation_id__pull_request_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description s_ plus 16 hex digits. */
+                remediation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    create_pull_request_api_v1_remediations__remediation_id__pull_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description s_ plus 16 hex digits. */
+                remediation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PullRequestCreate"] | null;
+            };
+        };
+        responses: {
+            /** @description Adopted: opened by an earlier attempt that did not store it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequest"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

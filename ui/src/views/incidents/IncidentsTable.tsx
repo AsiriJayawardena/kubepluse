@@ -9,7 +9,7 @@ import { Timestamp } from '../../components/data/Timestamp';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { severityRank } from '../../components/status/severity';
 import { incidentHref } from '../../lib/links';
-import { DuringRolloutTag, IncidentStateLabel } from './IncidentLabels';
+import { DuringRolloutTag, IncidentStateLabel, PlannedMaintenanceTag } from './IncidentLabels';
 import { affectedText, entityLabel, formatConfidence, INCIDENT_TYPE_LABEL } from './incidentModel';
 
 export interface IncidentsTableProps {
@@ -54,6 +54,7 @@ export function IncidentsTable({ label, incidents, now, empty, showState = false
                 {hideEntity ? INCIDENT_TYPE_LABEL[i.type] : `${INCIDENT_TYPE_LABEL[i.type]}: ${entityLabel(i.entity)}`}
               </Link>
               {i.during_rollout ? <DuringRolloutTag /> : null}
+              {i.during_maintenance ? <PlannedMaintenanceTag /> : null}
             </span>
           ),
         },

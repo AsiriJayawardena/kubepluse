@@ -23,6 +23,15 @@
   margin-block-end: $spacing-05;
 }
 
+// The planned-maintenance line under the status row.
+.kp-incident-maintenance {
+  @include type.type-style('body-compact-01');
+
+  max-width: 60ch;
+  margin-block-end: $spacing-05;
+  color: $text-secondary;
+}
+
 // The likely cause: on the accent tint, like "What to do" on a finding.
 .kp-incident-cause {
   padding: $spacing-05;

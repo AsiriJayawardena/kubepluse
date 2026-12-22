@@ -93,6 +93,6 @@ references:
   - docs/specs/api.md "Incidents", the timeline
 
 notes:
-  - Not run yet. The kind testbed was removed by the user on 2026-12-21 before any S8 run started; README.md lists what each run must check.
+  - "Runs (2026-12-22, kubepulse-default reused, not reportable): token-control-1 and token-fault-1, ground truth pass on every item; README.md has the details. The 3 + 3 runs on fresh clusters are not done."
   - The spec's verify ("available replicas below desired for more than 120 s") needs maxUnavailable >= 1; with the default 25% of 3 replicas (0 unavailable) the old replicas keep availability at 3 and the rollout stalls without a shortfall. The manifest sets maxUnavailable 1.
   - The spec says "a detection exists". In v1 no runtime detector scores workloads, so the KubePulse signal for a stalled application rollout is the probe_failure incident; node-level detections in the window are recorded as evidence.

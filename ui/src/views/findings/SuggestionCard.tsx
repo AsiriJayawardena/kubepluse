@@ -10,6 +10,7 @@ import { StateLabel, type StateKind } from '../../components/status/StateLabel';
 import { formatPercent } from '../../lib/format';
 import { packAnchor, suggestionAnchor } from './anchors';
 import { PatchView } from './PatchView';
+import { PullRequestSection } from './PullRequestSection';
 import { UnsafeFlags, ValidationReportView } from './ValidationReportView';
 
 const JOB_STATE: Readonly<Record<Remediation['state'], { state: StateKind; label: string }>> = {
@@ -186,6 +187,8 @@ export function SuggestionCard({ job: listed }: { job: Remediation }) {
           <ValidationReportView report={job.validation} hideUnsafe />
         </div>
       ) : null}
+
+      <PullRequestSection job={job} />
 
       {job.pack ? <PackItems pack={job.pack} jobId={job.id} /> : null}
 

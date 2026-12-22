@@ -2,10 +2,13 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { problem } from '../../test/api';
-import { INCIDENTS, ROLLOUT_ID } from '../../test/fixtures';
+import { INCIDENTS, INCIDENTS_WITH_MAINTENANCE, ROLLOUT_ID } from '../../test/fixtures';
 import {
   CRASH_ENV_CHANGE_ID,
   CRASH_INCIDENT_ID,
+  incidentRoutes,
+  MAINTENANCE_CORDON_CHANGE_ID,
+  MAINTENANCE_INCIDENT_ID,
   MISSING_CHANGE_ID,
   RESOLVED_INCIDENT_ID,
   S14_IMAGE_CHANGE_ID,
@@ -242,5 +245,42 @@ describe('Incident detail: live updates', () => {
     await waitFor(() => expect(notifications.getState().history).toHaveLength(1));
     expect(notifications.getState().history[0]?.title).toBe('High incident re-opened: Crash loop on Deployment payments/api');
     expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
+  });
+});
+
+describe('Incident detail: planned maintenance', () => {
+  const api = incidentRoutes(() => INCIDENTS_WITH_MAINTENANCE);
+
+  it('tags the header and says who cordoned which node, when, and the rollout, linking the cordon record', async () => {
+    renderRoute(`/incidents/${MAINTENANCE_INCIDENT_ID}`, { api });
+    const summary = await section('Summary');
+    expect(within(summary).getByText('Planned maintenance')).toBeInTheDocument();
+    expect(within(summary).getByText('Medium')).toBeInTheDocument();
+    const line = within(summary).getByLabelText('Planned maintenance', { selector: 'p' });
+    expect(line).toHaveTextContent(/Started during planned maintenance on worker-1: cordoned by kubectl-cordon at/);
+    expect(line).toHaveTextContent('still in progress');
+    expect(within(line).getByRole('link', { name: 'worker-1' })).toHaveAttribute('href', '/nodes/worker-1');
+    expect(within(line).getByRole('link', { name: `rollout ${ROLLOUT_ID}` })).toHaveAttribute('href', `/rollouts/${ROLLOUT_ID}`);
+    expect(within(line).getByRole('link', { name: 'Cordon change record' })).toHaveAttribute('href', `#change-${MAINTENANCE_CORDON_CHANGE_ID}`);
+    const cause = await section('Likely cause');
+    expect(within(cause).getByText(/\(during planned maintenance on worker-1\)$/)).toBeInTheDocument();
+  });
+
+  it('says when the maintenance ended', async () => {
+    const ended = INCIDENTS_WITH_MAINTENANCE.details.get(MAINTENANCE_INCIDENT_ID)!;
+    renderRoute(`/incidents/${MAINTENANCE_INCIDENT_ID}`, {
+      api: { 'GET /api/v1/incidents/:id': { body: { ...ended, maintenance: { ...ended.maintenance!, until: '2026-12-15T12:50:00Z' } } } },
+    });
+    const summary = await section('Summary');
+    expect(await within(summary).findByText(/ended/)).toBeInTheDocument();
+    expect(summary).not.toHaveTextContent('still in progress');
+  });
+
+  it('shows neither tag nor line on an ordinary incident', async () => {
+    renderRoute(`/incidents/${S14_INCIDENT_ID}`);
+    const summary = await section('Summary');
+    await within(summary).findByText('Critical');
+    expect(within(summary).queryByText('Planned maintenance')).toBeNull();
+    expect(summary).not.toHaveTextContent(/planned maintenance/i);
   });
 });

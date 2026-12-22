@@ -196,7 +196,9 @@ _GITOPS_ALLOW: dict[tuple[str, str], Any] = {
         },
         "status": {
             "sync": {"status": _KEEP, "revision": _KEEP, "revisions": _KEEP},
-            "resources": [{"group": _KEEP, "version": _KEEP, "kind": _KEEP, "namespace": _KEEP, "name": _KEEP}],
+            "resources": [
+                {"group": _KEEP, "version": _KEEP, "kind": _KEEP, "namespace": _KEEP, "name": _KEEP}
+            ],
         },
     },
     # ApplicationSet generators and templates can carry inline values: identity and metadata only.
@@ -293,7 +295,7 @@ def _reduce_gitops(reduced: dict[str, Any], group: str, kind: str) -> None:
         if isinstance(substitute, dict):
             if any(v != REDACTED for v in substitute.values()):
                 dropped.add("spec.postBuild.substitute[values]")
-            spec["postBuild"]["substitute"] = {k: REDACTED for k in sorted(substitute)}
+            spec["postBuild"]["substitute"] = dict.fromkeys(sorted(substitute), REDACTED)
     marks = set(dropped)
     if isinstance(previous, list):
         marks.update(m for m in previous if isinstance(m, str))

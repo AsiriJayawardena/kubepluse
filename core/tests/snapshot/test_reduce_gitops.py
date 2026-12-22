@@ -99,8 +99,10 @@ def test_applicationset_keeps_metadata_only() -> None:
         "spec": {"template": {"spec": {"source": source()}}},
     }
     reduced = reduce_object(appset)
-    assert reduced is not None and CANARY not in json.dumps(reduced)
-    assert "spec" not in reduced and reduced[REDUCED_FIELD] == ["spec"]
+    assert reduced is not None
+    assert CANARY not in json.dumps(reduced)
+    assert "spec" not in reduced
+    assert reduced[REDUCED_FIELD] == ["spec"]
 
 
 def test_flux_substitute_keeps_keys_and_drops_values() -> None:
@@ -121,11 +123,13 @@ def test_flux_substitute_keeps_keys_and_drops_values() -> None:
         },
     }
     reduced = reduce_object(kustomization)
-    assert reduced is not None and CANARY not in json.dumps(reduced)
+    assert reduced is not None
+    assert CANARY not in json.dumps(reduced)
     spec = reduced["spec"]
     assert spec["postBuild"]["substitute"] == {"DB_PASSWORD": REDACTED, "REGION": REDACTED}
     assert spec["postBuild"]["substituteFrom"] == [{"kind": "Secret", "name": "vars"}]
-    assert spec["path"] == "./clusters/prod" and spec["prune"] is True
+    assert spec["path"] == "./clusters/prod"
+    assert spec["prune"] is True
     assert "spec.patches" in reduced[REDUCED_FIELD]
 
 
@@ -142,7 +146,8 @@ def test_gitrepository_keeps_url_ref_and_secret_name_only() -> None:
         },
     }
     reduced = reduce_object(repo)
-    assert reduced is not None and CANARY not in json.dumps(reduced)
+    assert reduced is not None
+    assert CANARY not in json.dumps(reduced)
     assert reduced["spec"] == {
         "url": "https://github.com/acme/gitops",
         "ref": {"branch": "main"},
@@ -188,7 +193,7 @@ def test_mapping_gives_the_same_location_on_reduced_objects() -> None:
     config = parse_settings({"remediation": {"gitops": {"repo": REPO_URL}}}).remediation.gitops
     repo = parse_repo("github", REPO_URL)
 
-    plain = {k: v for k, v in raw_app.items()}
+    plain = dict(raw_app)
     plain["spec"] = {**raw_app["spec"], "source": {"repoURL": REPO_URL, "path": "apps/shop"}}
     expected = locate(target, snapshot_of([deployment, plain]), config, repo).locations
     got = locate(target, snapshot_of([deployment, raw_app]), config, repo).locations
