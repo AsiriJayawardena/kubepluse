@@ -68,17 +68,19 @@ ground_truth:
     expected_detections:
       - mode: baseline
         entity: the node the s7-mem pod runs on
-        features: [pod_restart_rate]
+        features: [pod_restart_rate, oom_kills_rate, container_restarts_max]
         within_s: 600                 # DETECT_WINDOW_S
       - detector: rules
         entity: the node the s7-mem pod runs on
-        about: the OOM kills (pod_restart_rate, memory_pressure or oom_kills_rate)
+        about: the OOM kills (oom_kills_rate or container_restarts_max; also pod_restart_rate or memory_pressure)
         within_s: 600
         expected_outcome: >-
-          miss in v1. The rules detector has rules only for the probe features, node_ready and
-          agent_silent; oom_kills_rate is not in feature catalogue v1 (data-formats section 5;
-          core/kubepulse/runtime/detectors/rules.py). Kept because the spec asks for rule
-          detections; reported as a miss.
+          detected since 2026-12-23. The rules detector gained an OOM rule (oom_kills_rate > 0, the
+          published "container oom killer" condition) and a restart rule (container_restarts_max >= 3,
+          one container in the rate window; threshold UNVERIFIED), see data-formats section 5 and
+          core/kubepulse/runtime/detectors/rules.py. Before that change (run token-fault-1, 2026-12-22)
+          both items missed: oom_kills_rate was not in the catalogue and pod_restart_rate averaged the one
+          container over the node.
     attribution: no RolloutMonitor in phase Watching, no recommendation, every detection in the window has rollout_id null
   incidents:
     window_s: 420                     # openAfterSeconds (120) after the first OOM, plus the ConfigMap volume sync

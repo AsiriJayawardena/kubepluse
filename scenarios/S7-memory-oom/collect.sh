@@ -46,7 +46,7 @@ if [ -n "${KP_RUN_DIR:-}" ] && [ -n "${KP_MODE:-}" ]; then
     pre)
       kp_kubepulse_images "$OUT/kubepulse-images.tsv" || note "KubePulse images failed"
       max_s=$((IMPACT_TIMEOUT_S + POST_IMPACT_OBSERVE_S + DETECT_WINDOW_S + 600))
-      kpruntime_watch_start "$KP_MODE" "$max_s" --expect-modes baseline --expect-features pod_restart_rate \
+      kpruntime_watch_start "$KP_MODE" "$max_s" --expect-modes baseline --expect-features pod_restart_rate,oom_kills_rate,container_restarts_max \
         --expect-incident-types oom --expect-incident-entity "$ENTITY" || {
         note "runtime watcher did not start"
         rc=1

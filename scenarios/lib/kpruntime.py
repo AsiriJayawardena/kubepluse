@@ -1007,8 +1007,10 @@ def check_s7(cx: Ctx) -> None:
             cx.skip(cid, cid)
         return
     assert cx.t_inject is not None
-    restart_feats = ("pod_restart_rate",)
-    oom_feats = ("pod_restart_rate", "memory_pressure", "oom_kills_rate")
+    # The rules detector runs in baseline mode, so its OOM and restart rules (2026-12-23) satisfy the
+    # baseline item too; pod_restart_rate alone stays weak for one container (per-node average).
+    restart_feats = ("pod_restart_rate", "oom_kills_rate", "container_restarts_max")
+    oom_feats = ("oom_kills_rate", "container_restarts_max", "pod_restart_rate", "memory_pressure")
     node_dets = cx.window_dets(entities=tuple(nodes)) if nodes else []
     cx.doc["evidence"]["node_detections"] = [det_brief(d) for d in node_dets][:40]
     if a.mode == "fault":
@@ -1027,9 +1029,9 @@ def check_s7(cx: Ctx) -> None:
         cx.add(
             check(
                 "baseline_detection",
-                "a baseline-mode detection on the pod's node with pod_restart_rate within %d s of inject" % a.window_s,
+                "a baseline-mode detection on the pod's node with pod_restart_rate, oom_kills_rate or container_restarts_max within %d s of inject" % a.window_s,
                 "pass" if base else "fail",
-                "%d on %s; first %s. pod_restart_rate has a noise floor of 0.5 restarts/min, and one crash-looping container restarts at most about once a minute at first, then less (back-off)"
+                "%d on %s; first %s. pod_restart_rate alone is weak for one container (noise floor 0.5 restarts/min, back-off); the rules detector's oom_kills_rate and container_restarts_max rules carry it"
                 % (len(base), nodes, det_brief(first_base) if first_base else None),
             )
         )
@@ -1038,7 +1040,7 @@ def check_s7(cx: Ctx) -> None:
                 "rules_detection",
                 "a rules-detector detection about the OOM kills (docs/specs/scenarios.md S7: baseline and rule detections)",
                 "pass" if rules else "fail",
-                "%d. Expected to miss in v1: the rules detector has no rule on restarts or OOM kills (oom_kills_rate is not in feature catalogue v1; core/kubepulse/runtime/detectors/rules.py), so the item is reported, not removed" % len(rules),
+                "%d. The rules detector's OOM rule (oom_kills_rate > 0) and restart rule (container_restarts_max >= 3) should fire within two windows of the first kill (core/kubepulse/runtime/detectors/rules.py)" % len(rules),
             )
         )
         cx.no_rollout_or_attribution(node_dets, det)

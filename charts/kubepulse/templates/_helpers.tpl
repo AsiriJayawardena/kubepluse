@@ -130,7 +130,8 @@ http://kubepulse-vm.{{ include "kubepulse.systemNamespace" . }}.svc:8428
 kube-state-metrics resources, by API group. One list feeds both the --resources flag and the
 ClusterRole, so the two cannot drift. Never secrets or configmaps (security-privacy skill);
 hack/chart_checks.py ksm enforces it. Only what the series catalogue (docs/specs/api.md) and the
-detector features use: kube_pod_info and kube_pod_container_status_restarts_total (pods), plus
+detector features use: kube_pod_info, kube_pod_container_status_restarts_total and
+kube_pod_container_status_last_terminated_reason (pods; the last one for oom_kills_rate), plus
 nodes and the workload controllers for restart attribution. Add a resource here only with the
 series that needs it.
 */}}
