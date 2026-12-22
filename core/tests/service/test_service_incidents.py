@@ -35,6 +35,7 @@ from incidentfixtures import (
     NOT_FOUND,
     NOT_READY_UNKNOWN,
     REGISTRY,
+    at,
     deployment,
     image_change,
     node,
@@ -42,6 +43,7 @@ from incidentfixtures import (
     ts,
 )
 from kubepulse.incidents import Inputs
+from kubepulse.service.incidents import agent_state
 from kubepulse.store.repo import ChangeFilter, FindingFilter, IncidentFilter
 
 DEPLOY = "apps/Deployment/s14/s14-web"
@@ -272,6 +274,26 @@ def test_s15_node_down_with_a_silent_agent_opens_one_node_incident_with_its_pods
         ).items
         == []
     )
+
+
+def test_a_silent_agent_is_silent_since_its_own_lease_threshold(replica: Replica) -> None:
+    """Large-cluster mode: worker-2's agent beats every 56 s, so its Lease states 168 s, while
+    `agent.heartbeatSeconds` (10) gives 30. Its agent is silent from renewal + 168 s, not + 30 s
+    (`AgentStatus.threshold_seconds`), so the AgentSilent signal starts at 168."""
+    assert agent_state(replica.core.heartbeats, "worker-2", at(0).timestamp()) == ("missing", None)
+    for t in range(15, 300 + 1, STEP):
+        replica.objects(*s15_objects(t, restore_at=10**6))
+        replica.leases({"cp-1": t, "worker-1": t, "worker-2": 0}, durations={"worker-2": 168})
+        assert replica.round(t) == "ok"
+        expected = ("reporting", None) if t <= 168 else ("silent", ts(168))
+        assert agent_state(replica.core.heartbeats, "worker-2", at(t).timestamp()) == expected
+    (item,) = replica.store.list_incidents(_all(), limit=10).items
+    assert item["entity"]["key"] == "/Node//worker-2"
+    assert item["cause"]["rule"] == "node_down.unreachable"  # once the agent fell silent too
+    stored = replica.store.get_incident(item["id"])
+    assert stored is not None
+    silent = [t for t in stored["triggers"] if t["ref"] == "agent_silent:/Node//worker-2"]
+    assert [t["ts"] for t in silent] == [ts(168)]
 
 
 def test_an_agent_silent_on_a_ready_node_is_a_finding_that_resolves_when_it_reports(replica: Replica) -> None:

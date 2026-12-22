@@ -106,6 +106,12 @@ def incident_view(incident: Incident, workload: WorkloadState | None) -> dict[st
     view.pop("analyses", None)
     view.pop("triggers", None)
     view.pop("last_signal_at", None)
+    # Planned maintenance (§9): `maintenance` (the cordon record, the node, when it ended) is evidence
+    # for a tagged incident only; the flag repeats it. An untagged incident's I1, and so its prompt
+    # hash, is the same as before the tag existed.
+    view.pop("during_maintenance", None)
+    if view.get("maintenance") is None:
+        view.pop("maintenance", None)
     view["affected"]["pod_keys"] = view["affected"]["pod_keys"][:10]
     if workload is not None:
         view["availability"] = {"desired": workload.desired, "available": workload.available}

@@ -449,7 +449,11 @@ def cordon_by(manager: str, name: str = "worker-2", *, at_s: float, controller: 
     kubelet = mf("kubelet", ts(-86400), api_version="v1")
     base = cordon_state(name, rv="60", unschedulable=False, taint=False, managed=[kubelet])
     cordoned = cordon_state(
-        name, rv="61", unschedulable=True, taint=False, managed=[kubelet, mf(manager, ts(at_s), api_version="v1")]
+        name,
+        rv="61",
+        unschedulable=True,
+        taint=False,
+        managed=[kubelet, mf(manager, ts(at_s), api_version="v1")],
     )
     managers = ChangePolicy().controller_managers | ({manager} if controller else set())
     return record(

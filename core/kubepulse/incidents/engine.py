@@ -369,7 +369,7 @@ def _peak(a: Severity, b: Severity) -> Severity:
 
 def _lower(severity: Severity) -> Severity:
     """One level lower (§9 "Planned maintenance"): critical -> high -> medium -> low; low stays."""
-    return cast(Severity, SEVERITIES[max(0, _severity_index(severity) - 1)])
+    return SEVERITIES[max(0, _severity_index(severity) - 1)]
 
 
 def _newest_first(records: Iterable[ChangeView]) -> list[ChangeView]:

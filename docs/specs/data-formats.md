@@ -56,6 +56,9 @@ Core's cache snapshots leave the `NodeFacts` and `NodeReport` custom resources o
   - `kube-system/kubelet-config*`
   - CNI configs: `calico-config` and `cilium-config`, only in the namespaces `kube-system`, `calico-system` and `cilium`. A ConfigMap with one of these names elsewhere is treated like any other, so a workload author can't get its data collected by choosing the name.
 - **Env values:** the literal `value` of every `env` list of `{name, value}` entries anywhere in an object becomes `"<redacted>"`. That covers pod specs, every pod template (including CronJob and CRD templates) and all three container lists, and also CRD shapes such as Tekton `steps[].env`. `valueFrom` references are kept.
+- **GitOps objects (pull-request mode):** these kinds are cut to an allowlist, and the paths of what was removed are listed in the top-level `kubepulseReduced: [paths]` (`[]` stands for a list index), so core never keeps inline values that can hold credentials.
+  - **Argo CD `Application`:** metadata (without `last-applied-configuration`); `spec.project`, `spec.destination`; `spec.source` and each `spec.sources[]` limited to `repoURL` (user info stripped), `path`, `targetRevision`, `chart`, `ref`, `helm.valueFiles`; `status.sync.{status,revision,revisions}`; `status.resources[]` identities (`group`, `version`, `kind`, `namespace`, `name`). Dropped: `helm.values`, `valuesObject`, `parameters`, `fileParameters`, `plugin` (env), `kustomize` (patches), `operation`, `status.operationState` and the rest. `ApplicationSet`: metadata only.
+  - **Flux `Kustomization`:** metadata; `spec.path`, `sourceRef`, `targetNamespace`, `prune`, `suspend`, `interval`, `dependsOn`, `postBuild.substituteFrom`, and `postBuild.substitute` with the keys kept and every value `"<redacted>"`; `status.lastAppliedRevision`, `lastAttemptedRevision`, `inventory`. Inline `patches` and the rest are dropped. **`GitRepository`:** metadata; `spec.url` (user info stripped), `ref`, `secretRef.name`, `interval`, `suspend`; `status.artifact.revision`.
 - **`metadata.managedFields`:** reduced to `[{manager, operation, apiVersion, time}]`, with `fieldsV1` dropped.
 - **`kubectl.kubernetes.io/last-applied-configuration`:** reduced to `{"apiVersion": …, "kind": …}`.
 
@@ -872,7 +875,7 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
 | Pod condition | `Unschedulable`: `PodScheduled` is `False` with reason `Unschedulable` | as named | `lastTransitionTime` |
 | Pod condition | `PodNotReady`: `Ready` is `False` in phase `Running` with no container signal (a pod on an unreachable node) | as named | `lastTransitionTime` |
 | Node condition | `NodeReadyFalse`, `NodeReadyUnknown`, `MemoryPressure`, `DiskPressure`, `PIDPressure` (`True`) | the condition shows it | `lastTransitionTime` |
-| Agent Lease | `AgentSilent` (3 × `agent.heartbeatSeconds`, as in §5) | the agent is silent | when it went silent |
+| Agent Lease | `AgentSilent` (the node's silence threshold from its Lease, else 3 × `agent.heartbeatSeconds`, as in §5) | the agent is silent | when it went silent |
 | Event (table below) | as mapped | while its latest occurrence (`ts`) is less than `openAfterSeconds` ago; about a pod, only while the pod's status has not ended it (Events about pods, below) | its first occurrence when the episode began less than `openAfterSeconds` ago, else its latest occurrence; never before the pod's `creationTimestamp` |
 | Detection (§5) | risk at or above `intelligence.runtime.thresholds.investigate` | until 2 × `windowSeconds` after its `ts` | its `ts` |
 
@@ -988,7 +991,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 **Core** (`service/incidents.py`, leader only; config.md `incidents`; api.md "Incidents"). Core stores what the library returns.
 - **Inputs**, read every 15 s on one worker thread:
   - pods, nodes and workloads from the cluster cache (owner chains resolved through the cache);
-  - agent states from the heartbeat tracker. `agent_since` is the Lease's last renewal plus 3 × `agent.heartbeatSeconds`. With `agent.enabled`, the loop evaluates nothing (`idle`) until the agent Leases have been listed once, so a new process never reads every agent as `missing`. While the Lease informer reports a failure (its list was refused, or kept failing before it first synced; the next successful list clears it), every agent's state is `unknown`: no agent signal, the `node_down` rows match only `node_down.no_agent`, and agent problems are neither opened nor resolved. Without `agent.enabled` every agent is `missing`;
+  - agent states from the heartbeat tracker. `agent_since` is the Lease's last renewal plus that node's silence threshold, which its own Lease states (`leaseDurationSeconds`, scaled by large-cluster mode; crds.md "Heartbeat"), else 3 × `agent.heartbeatSeconds`. With `agent.enabled`, the loop evaluates nothing (`idle`) until the agent Leases have been listed once, so a new process never reads every agent as `missing`. While the Lease informer reports a failure (its list was refused, or kept failing before it first synced; the next successful list clears it), every agent's state is `unknown`: no agent signal, the `node_down` rows match only `node_down.no_agent`, and agent problems are neither opened nor resolved. Without `agent.enabled` every agent is `missing`;
   - stored Events (§10) whose reason is in the Event reasons table above, about Pods and Nodes, with a last occurrence (`ts`) at most `openAfterSeconds` + 15 s ago: the newest 10,000. A store error in that read fails the evaluation (stage `inputs`), like any other input;
   - stored detections of the last three windows at or above `investigate`;
   - change records, read incrementally (below), plus an entity's latest change when it opens. A store error in the latest-change lookup links nothing and is counted, never raised; a store error in the incremental read fails the evaluation (stage `inputs`);
@@ -1029,7 +1032,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 
 | Id | Content |
 |---|---|
-| `I1` | The incident: type, likely cause, cause, entity, times (not `last_signal_at`, which moves at every evaluation: the same evidence gives the same pack), affected, workload availability |
+| `I1` | The incident: type, likely cause, cause, entity, times (not `last_signal_at`, which moves at every evaluation: the same evidence gives the same pack), affected, workload availability, and `maintenance` only when it is set (never `during_maintenance`, which repeats it), so an untagged incident's I1 is as it was before planned maintenance existed |
 | `E1..n` | Kubernetes events: reason, redacted message, count, first and last seen |
 | `S1..n` | Status: container waiting and terminated states (reason, message, exit code) or node conditions |
 | `C1..n` | Linked change records (§8), each with whether a rollback can be computed and why not |

@@ -393,10 +393,13 @@ def incident_detail(store: IncidentStore, cache: ClusterCache, incident_id: str)
 
 
 def agent_state(heartbeats: HeartbeatTracker, name: str, epoch: float) -> tuple[AgentState, str | None]:
-    """A node's agent state and, when silent, since when (the last renewal plus the threshold)."""
+    """A node's agent state and, when silent, since when: the last renewal plus that node's own
+    silence threshold (from its Lease, `AgentStatus.threshold_seconds`), or the configured one when
+    the status has none."""
     status = heartbeats.status(name, epoch)
     if status.state == "silent" and status.renewed_at is not None:
-        return "silent", format_time(datetime.fromtimestamp(status.renewed_at + heartbeats.threshold, UTC))
+        threshold = status.threshold_seconds if status.threshold_seconds is not None else heartbeats.threshold
+        return "silent", format_time(datetime.fromtimestamp(status.renewed_at + threshold, UTC))
     return status.state, None
 
 

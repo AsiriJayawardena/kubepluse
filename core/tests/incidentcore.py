@@ -45,11 +45,13 @@ def sample(name: str, **labels: str) -> float:
     return REGISTRY.get_sample_value(name, labels) or 0.0
 
 
-def lease(node: str, renew_s: float) -> dict[str, Any]:
-    """The agent's heartbeat Lease, last renewed at T0 + renew_s."""
+def lease(node: str, renew_s: float, *, duration: int = 30) -> dict[str, Any]:
+    """The agent's heartbeat Lease, last renewed at T0 + renew_s. `leaseDurationSeconds` is the node's
+    silence threshold (service/heartbeats.py), whatever `agent.heartbeatSeconds` says; the agent
+    writes 3 x its effective interval, so 30 at the default 10 s."""
     return {
         "metadata": {"name": f"kubepulse-agent-{node}", "namespace": "kubepulse-agent"},
-        "spec": {"holderIdentity": node, "leaseDurationSeconds": 40, "renewTime": ts(renew_s)},
+        "spec": {"holderIdentity": node, "leaseDurationSeconds": duration, "renewTime": ts(renew_s)},
     }
 
 
@@ -119,9 +121,13 @@ class Replica:
         for name, objects in grouped.items():
             self.core.cache.replace(name, objects)
 
-    def leases(self, renewals: Mapping[str, float]) -> None:
-        """Agent Leases: node -> renew time (seconds after T0)."""
-        self.core.heartbeats.replace("leases", [lease(n, s) for n, s in renewals.items()])
+    def leases(self, renewals: Mapping[str, float], *, durations: Mapping[str, int] | None = None) -> None:
+        """Agent Leases: node -> renew time (seconds after T0); `durations`: node -> leaseDurationSeconds
+        (default 30)."""
+        durations = durations or {}
+        self.core.heartbeats.replace(
+            "leases", [lease(n, s, duration=durations.get(n, 30)) for n, s in renewals.items()]
+        )
 
     def changes(self, records: Sequence[Any]) -> None:
         self.store.add_changes([r.document() if hasattr(r, "document") else dict(r) for r in records])

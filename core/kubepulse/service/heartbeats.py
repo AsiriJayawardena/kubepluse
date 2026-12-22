@@ -58,7 +58,9 @@ def lease_threshold(raw: Mapping[str, Any], default: float) -> float:
         return float(duration)
     metadata = raw.get("metadata")
     annotations = metadata.get("annotations") if isinstance(metadata, Mapping) else None
-    interval = _whole_seconds(annotations.get(HEARTBEAT_ANNOTATION)) if isinstance(annotations, Mapping) else None
+    interval = (
+        _whole_seconds(annotations.get(HEARTBEAT_ANNOTATION)) if isinstance(annotations, Mapping) else None
+    )
     if interval is not None and 1 <= interval <= MAX_INTERVAL_SECONDS:
         return float(SILENT_FACTOR * interval)
     return default

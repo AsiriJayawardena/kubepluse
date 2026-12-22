@@ -188,6 +188,35 @@ def test_a_bad_limit_answers_422(client: TestClient, params: dict[str, str]) -> 
     assert client.get("/api/v1/incidents", params=params).status_code == 422
 
 
+def test_planned_maintenance_is_served_and_filtered(replica: Replica, client: TestClient) -> None:
+    """data-formats §9 "Planned maintenance": `during_maintenance` and `maintenance` on every incident,
+    and `maintenance=true|false` on the list (anything else is a 400 that does not echo the input)."""
+    seed(replica)
+    maintenance = {
+        "node": "worker-2",
+        "change_id": "c_00000000000000c1",
+        "manager": "kubectl-cordon",
+        "since": ts(-30),
+        "until": None,
+        "rollout_id": None,
+    }
+    drained = incident(6, opened=240, key="apps/StatefulSet/shop/db", type_="unschedulable", severity="high")
+    replica.store.save_incidents([{**drained, "during_maintenance": True, "maintenance": maintenance}])
+    assert ids(client.get("/api/v1/incidents", params={"maintenance": "true"})) == [6]
+    assert ids(client.get("/api/v1/incidents", params={"maintenance": "false"})) == [4, 5, 3, 2, 1]
+    assert ids(client.get("/api/v1/incidents", params={"maintenance": "true", "state": "resolved"})) == []
+    items = client.get("/api/v1/incidents").json()["items"]
+    assert [(i["during_maintenance"], i["maintenance"]) for i in items if i["id"].endswith("6")] == [
+        (True, maintenance)
+    ]
+    assert all(i["during_maintenance"] is False and i["maintenance"] is None for i in items[1:])
+    detail = client.get("/api/v1/incidents/i_0000000000000006").json()
+    assert (detail["during_maintenance"], detail["maintenance"]) == (True, maintenance)
+    bad = client.get("/api/v1/incidents", params={"maintenance": "planned"})
+    assert bad.status_code == 400
+    assert "planned" not in bad.text
+
+
 # ---------------------------------------------------------------- detail
 
 
@@ -326,4 +355,13 @@ def test_openapi_has_the_incident_reads_and_the_analysis_routes() -> None:
         "/api/v1/incidents/{incident_id}/analysis",
     ]
     schemas = openapi_document()["components"]["schemas"]
-    assert {"IncidentSummary", "IncidentDetail", "RollbackProposal", "IncidentTimelineItem"} <= set(schemas)
+    assert {
+        "IncidentSummary",
+        "IncidentDetail",
+        "RollbackProposal",
+        "IncidentTimelineItem",
+        "IncidentMaintenance",
+    } <= set(schemas)
+    assert {"during_maintenance", "maintenance"} <= set(schemas["IncidentSummary"]["properties"])
+    params = {p["name"] for p in paths["/api/v1/incidents"]["get"]["parameters"]}
+    assert "maintenance" in params

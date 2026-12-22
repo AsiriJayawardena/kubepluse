@@ -260,7 +260,9 @@ def test_s1_end_to_end(replay_env: Env, caplog: pytest.LogCaptureFixture) -> Non
             (job_id, "running", None),
             (job_id, "completed", True),
         ]
-        assert all(set(e.data) == {"id", "finding_id", "state", "valid"} for e in events)
+        fields = {"id", "finding_id", "state", "valid", "pull_request_state"}
+        assert all(set(e.data) == fields for e in events)
+        assert all(e.data["pull_request_state"] is None for e in events)  # no pull request asked for
         env.core.broadcaster.close()
         stream = client.get(
             "/api/v1/stream", headers={**AUTH, "Last-Event-ID": f"{env.core.broadcaster.boot}-0"}
@@ -461,6 +463,7 @@ def test_start_up_fails_jobs_a_crashed_process_left_running(tmp_path: Path) -> N
             "finding_id": S1_FINDING_ID,
             "state": "failed",
             "valid": None,
+            "pull_request_state": None,
         } in events
         # "Suggest a fix" works again for the finding: no 409.
         assert env.post(client).status_code == 202

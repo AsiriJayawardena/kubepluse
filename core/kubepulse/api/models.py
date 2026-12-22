@@ -704,7 +704,8 @@ class _IncidentBase(_Out):
         "never suppressed, with a severity one level lower while it goes on. Never goes back to false.",
     )
     maintenance: IncidentMaintenance | None = Field(
-        default=None, description="The planned maintenance it started in; set exactly when during_maintenance."
+        default=None,
+        description="The planned maintenance it started in; set exactly when during_maintenance.",
     )
     linked_changes: list[str] = Field(description="Change ids, nearest before opening first (at most 50).")
     linked_findings: list[str]

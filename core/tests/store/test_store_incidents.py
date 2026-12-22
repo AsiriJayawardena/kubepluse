@@ -213,6 +213,97 @@ def test_a_re_save_writes_the_differences(store: Store) -> None:
     assert store.get_incident(doc["id"])["triggers"] == []  # type: ignore[index]
 
 
+# ---------------------------------------------------------------- planned maintenance (revision 0012)
+
+MAINTENANCE = {
+    "node": "worker-2",
+    "change_id": "c_00000000000000c1",
+    "manager": "kubectl-cordon",
+    "since": at(-5),
+    "until": None,
+    "rollout_id": None,
+}
+
+
+def test_planned_maintenance_round_trips_and_filters(store: Store) -> None:
+    store.save_incidents([incident(1), incident(2, opened=1, maintenance=MAINTENANCE)])
+    stored = store.get_incident("i_0000000000000002")
+    assert stored is not None
+    assert (stored["during_maintenance"], stored["maintenance"]) == (True, MAINTENANCE)
+    assert list(stored)[12:15] == ["during_rollout", "during_maintenance", "maintenance"]  # §9 order
+    assert Incident.from_dict(stored).to_dict() == stored
+    plain = store.get_incident("i_0000000000000001")
+    assert plain is not None
+    assert (plain["during_maintenance"], plain["maintenance"]) == (False, None)
+
+    def ids(flt: IncidentFilter) -> list[str]:
+        return [i["id"][-1] for i in store.list_incidents(flt, limit=10).items]
+
+    assert ids(IncidentFilter(maintenance=True)) == ["2"]
+    assert ids(IncidentFilter(maintenance=False)) == ["1"]
+    assert ids(IncidentFilter()) == ["2", "1"]
+    summary = store.list_incidents(IncidentFilter(maintenance=True), limit=10).items[0]
+    assert summary["maintenance"] == MAINTENANCE
+    # The maintenance ended: a re-save writes `until`; the flag stays.
+    store.save_incidents([incident(2, opened=1, maintenance={**MAINTENANCE, "until": at(3)})])
+    again = store.get_incident("i_0000000000000002")
+    assert again is not None
+    assert again["maintenance"]["until"] == at(3)
+    assert again["during_maintenance"] is True
+
+
+def test_revision_0012_adds_planned_maintenance_to_a_populated_store_and_downgrades_cleanly(
+    tmp_path: Path,
+) -> None:
+    from sqlalchemy import text
+
+    engine = sqlite_engine(tmp_path / "m.db")
+    upgrade(engine, "0011")
+    columns = {c["name"] for c in inspect(engine).get_columns("incidents")}
+    assert not {"during_maintenance", "maintenance"} & columns
+    with engine.begin() as connection:  # an incident written by revision 0011 code
+        connection.execute(
+            text(
+                "INSERT INTO incidents (id, entity_kind, entity_key, namespace, state, type, severity, "
+                "opened_at, last_signal_at, likely_cause, cause, affected, trigger_count, created_at, "
+                "updated_at) VALUES ('i_0000000000000001', 'workload', :key, 'shop', 'open', 'image_pull', "
+                "'medium', :ts, :ts, 'x', :cause, :affected, 0, :ts, :ts)"
+            ),
+            {
+                "key": WEB,
+                "ts": at(0),
+                "cause": '{"rule": "image_pull.not_found", "change_id": null, "confidence": 0.8}',
+                "affected": '{"pods": 1, "nodes": [], "pod_keys": [], "workloads": []}',
+            },
+        )
+    upgrade(engine)
+    assert current_revision(engine) == "0012"
+    assert {"during_maintenance", "maintenance"} <= {
+        c["name"] for c in inspect(engine).get_columns("incidents")
+    }
+    store = Store(engine, clock=lambda: at(0))
+    old = store.get_incident("i_0000000000000001")
+    assert old is not None
+    assert (old["during_maintenance"], old["maintenance"]) == (False, None)
+    assert [i["id"] for i in store.list_incidents(IncidentFilter(maintenance=False), limit=10).items] == [
+        "i_0000000000000001"
+    ]
+    store.save_incidents([incident(2, opened=1, maintenance=MAINTENANCE)])
+
+    downgrade(engine, "0011")
+    assert current_revision(engine) == "0011"
+    assert not {"during_maintenance", "maintenance"} & {
+        c["name"] for c in inspect(engine).get_columns("incidents")
+    }
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT id FROM incidents ORDER BY id")).scalars().all()
+    assert rows == ["i_0000000000000001", "i_0000000000000002"]
+    upgrade(engine)
+    again = store.get_incident("i_0000000000000002")
+    assert again is not None
+    assert again["maintenance"] is None
+
+
 def test_touch_sets_last_signal_at_only(store: Store) -> None:
     store.save_incidents([incident(1), incident(2, key="/Node//worker-2", kind="node"), incident(3)])
     store.touch_incidents(

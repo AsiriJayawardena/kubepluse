@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import yaml
@@ -32,6 +33,7 @@ from kubepulse.incidents import (
     IncidentEngine,
     Inputs,
     LogTemplate,
+    Maintenance,
     WorkloadState,
     build_incident_pack,
     detection_from_dict,
@@ -331,6 +333,27 @@ def test_kb_items_of_linked_findings() -> None:
     assert [i.id for i in pack.items if i.kind == "kb"] == ["K1"]
     assert pack.items[-1].source == "kb test-readiness-entry"
     assert "kb entry for finding f_2" in pack.metadata["missing"]
+
+
+def test_i1_carries_planned_maintenance_only_for_a_tagged_incident() -> None:
+    """data-formats §9 "Planned maintenance": the `maintenance` object is evidence for a tagged
+    incident; an untagged I1 is unchanged (the pinned S14 prompt hash), and the flag is never sent."""
+    world = s14_world()
+    plain = yaml.safe_load(next(i for i in build(world).items if i.id == "I1").text)
+    assert "maintenance" not in plain
+    assert "during_maintenance" not in plain
+    tagged_incident = dataclasses.replace(
+        world["incident"],
+        maintenance=Maintenance(
+            node="worker-2", change_id="c_00000000000000c1", since=ts(0), manager="kubectl-cordon"
+        ),
+    )
+    tagged = yaml.safe_load(
+        next(i for i in build({**world, "incident": tagged_incident}).items if i.id == "I1").text
+    )
+    assert "during_maintenance" not in tagged
+    assert tagged["maintenance"]["change_id"] == "c_00000000000000c1"
+    assert tagged["maintenance"]["until"] is None
 
 
 def test_the_same_inputs_give_the_same_pack() -> None:

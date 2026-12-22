@@ -11,6 +11,9 @@ written to disk, and the writer runs it again (it is idempotent), so a producer 
   `env` list of name/value entries anywhere in the object, which covers `containers`,
   `initContainers` and `ephemeralContainers` in Pods, workload templates, CronJob job templates and
   CRD pod templates (and step-style CRDs such as Tekton `steps[].env`).
+- Argo CD Applications and ApplicationSets and Flux Kustomizations and GitRepositories are cut to an
+  allowlist (`_GITOPS_ALLOW`): inline Helm values, parameters, plugin env, patches and Flux
+  `postBuild.substitute` values never reach the cache; `kubepulseReduced` lists what was removed.
 - `metadata.managedFields` keeps only `{manager, operation, apiVersion, time}` per entry.
 - `kubectl.kubernetes.io/last-applied-configuration` becomes the JSON string `{"apiVersion","kind"}`.
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -168,6 +172,137 @@ def redact_env(value: Any) -> None:
             redact_env(child)
 
 
+REDUCED_FIELD = "kubepulseReduced"
+_KEEP: Any = True
+_ARGO_SOURCE: Any = {
+    "repoURL": _KEEP,
+    "path": _KEEP,
+    "targetRevision": _KEEP,
+    "chart": _KEEP,
+    "ref": _KEEP,
+    "helm": {"valueFiles": _KEEP},
+}
+# Allowlists (a dict is a mapping to prune, a one-item list prunes each item, True keeps the value).
+_GITOPS_ALLOW: dict[tuple[str, str], Any] = {
+    ("argoproj.io", "Application"): {
+        "apiVersion": _KEEP,
+        "kind": _KEEP,
+        "metadata": _KEEP,
+        "spec": {
+            "project": _KEEP,
+            "source": _ARGO_SOURCE,
+            "sources": [_ARGO_SOURCE],
+            "destination": _KEEP,
+        },
+        "status": {
+            "sync": {"status": _KEEP, "revision": _KEEP, "revisions": _KEEP},
+            "resources": [{"group": _KEEP, "version": _KEEP, "kind": _KEEP, "namespace": _KEEP, "name": _KEEP}],
+        },
+    },
+    # ApplicationSet generators and templates can carry inline values: identity and metadata only.
+    ("argoproj.io", "ApplicationSet"): {"apiVersion": _KEEP, "kind": _KEEP, "metadata": _KEEP},
+    ("kustomize.toolkit.fluxcd.io", "Kustomization"): {
+        "apiVersion": _KEEP,
+        "kind": _KEEP,
+        "metadata": _KEEP,
+        "spec": {
+            "path": _KEEP,
+            "sourceRef": _KEEP,
+            "targetNamespace": _KEEP,
+            "prune": _KEEP,
+            "suspend": _KEEP,
+            "interval": _KEEP,
+            "dependsOn": _KEEP,
+            "postBuild": {"substitute": _KEEP, "substituteFrom": _KEEP},
+        },
+        "status": {"lastAppliedRevision": _KEEP, "lastAttemptedRevision": _KEEP, "inventory": _KEEP},
+    },
+    ("source.toolkit.fluxcd.io", "GitRepository"): {
+        "apiVersion": _KEEP,
+        "kind": _KEEP,
+        "metadata": _KEEP,
+        "spec": {
+            "url": _KEEP,
+            "ref": _KEEP,
+            "secretRef": {"name": _KEEP},
+            "interval": _KEEP,
+            "suspend": _KEEP,
+        },
+        "status": {"artifact": {"revision": _KEEP}},
+    },
+}
+
+
+def _prune(value: Any, allow: Any, path: str, dropped: set[str]) -> Any:
+    if allow is _KEEP:
+        return value
+    if isinstance(allow, list):
+        if not isinstance(value, list):
+            dropped.add(path)
+            return None
+        return [_prune(item, allow[0], f"{path}[]", dropped) for item in value]
+    if not isinstance(value, dict):
+        dropped.add(path)
+        return None
+    out: dict[str, Any] = {}
+    for key in sorted(value):
+        child = f"{path}.{key}" if path else str(key)
+        if key in allow:
+            out[key] = _prune(value[key], allow[key], child, dropped)
+        else:
+            dropped.add(child)
+    return out
+
+
+def _strip_userinfo(url: Any) -> Any:
+    """`https://user:token@host/x` -> `https://host/x` (http and https only)."""
+    if isinstance(url, str):
+        match = re.match(r"^(https?://)[^/@]*@(.*)$", url, re.IGNORECASE)
+        if match:
+            return match.group(1) + match.group(2)
+    return url
+
+
+def _reduce_gitops(reduced: dict[str, Any], group: str, kind: str) -> None:
+    """Keep only what GitOps mapping needs of Argo CD and Flux objects (inline values can be secrets)."""
+    allow = _GITOPS_ALLOW.get((group, kind))
+    if allow is None:
+        return
+    dropped: set[str] = set()
+    previous = reduced.pop(REDUCED_FIELD, None)
+    result = _prune(reduced, allow, "", dropped)
+    metadata = result["metadata"]
+    annotations = metadata.get("annotations")
+    if isinstance(annotations, dict) and annotations.pop(LAST_APPLIED_ANNOTATION, None) is not None:
+        dropped.add(f"metadata.annotations[{LAST_APPLIED_ANNOTATION}]")
+        if not annotations:
+            del metadata["annotations"]
+    spec = result.get("spec")
+    if isinstance(spec, dict):
+        sources: list[Any] = []
+        if isinstance(spec.get("source"), dict):
+            sources.append(spec["source"])
+        if isinstance(spec.get("sources"), list):
+            sources += [s for s in spec["sources"] if isinstance(s, dict)]
+        for source in sources:
+            if "repoURL" in source:
+                source["repoURL"] = _strip_userinfo(source["repoURL"])
+        if group == "source.toolkit.fluxcd.io" and "url" in spec:
+            spec["url"] = _strip_userinfo(spec["url"])
+        substitute = (spec.get("postBuild") or {}).get("substitute")
+        if isinstance(substitute, dict):
+            if any(v != REDACTED for v in substitute.values()):
+                dropped.add("spec.postBuild.substitute[values]")
+            spec["postBuild"]["substitute"] = {k: REDACTED for k in sorted(substitute)}
+    marks = set(dropped)
+    if isinstance(previous, list):
+        marks.update(m for m in previous if isinstance(m, str))
+    reduced.clear()
+    reduced.update(result)
+    if marks:
+        reduced[REDUCED_FIELD] = sorted(marks)
+
+
 def identity_only(obj: Mapping[str, Any]) -> dict[str, Any]:
     """`{apiVersion, kind, metadata: {name, namespace}}` of a keyable object (ADR-0008)."""
     metadata = obj["metadata"]
@@ -209,6 +344,7 @@ def reduce_object(obj: Mapping[str, Any], *, manifest_identities: bool = False) 
         namespace = metadata.get("namespace")
         _reduce_configmap(reduced, namespace if isinstance(namespace, str) else "", metadata["name"])
     redact_env(reduced)
+    _reduce_gitops(reduced, group, kind)
     return reduced
 
 
