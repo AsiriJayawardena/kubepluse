@@ -3,13 +3,18 @@
 A FeatureFrame is a pandas DataFrame with the columns `ts` (tz-aware UTC timestamps), `entity_kind`,
 `entity`, `feature` and `value` (float64). `normalize` is the one place that enforces this: detectors
 and masking call it, so a frame from PromQL, from a Parquet replay or from a test behaves the same.
+
+Rows that did not come from the metrics store (data-formats §5, "NodeReport fallback") are listed in
+`frame.attrs[SOURCES]` as a `FilledRows`; the columns stay the same. `filled_rows` reads it, and
+`rows_at` turns it into a row mask (fits leave those rows out).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any, Final
 
 import numpy as np
@@ -20,12 +25,105 @@ from kubepulse.runtime.types import FeatureFrame
 
 COLUMNS: Final = ("ts", "entity_kind", "entity", "feature", "value")
 NORMALIZED: Final = "kubepulse.normalized"  # attrs marker set by normalize()
+SOURCES: Final = "kubepulse.sources"  # attrs: the rows that came from another source (FilledRows)
 KEY: Final = ["entity_kind", "entity", "feature"]
 EPOCH: Final = pd.Timestamp(0, tz="UTC")
+_TS_BITS: Final = 41  # milliseconds since the frame's first timestamp: about 70 years
 
 Row = tuple[float, str, str, str, float]  # (epoch seconds, entity_kind, entity, feature, value)
 SeriesKey = tuple[str, str, str]  # (entity_kind, entity, feature)
 FloatArray = npt.NDArray[np.float64]
+
+
+class FilledRows:
+    """The rows of a frame that came from another source than the metrics store (data-formats §5,
+    "NodeReport fallback"): series -> {epoch seconds: source}.
+
+    Read-only, and copied by reference: pandas copies `attrs` into every frame derived from this
+    one (filtering, sorting), so a deep copy per operation would cost as much as the rows themselves.
+    """
+
+    __slots__ = ("_points",)
+
+    def __init__(self, points: Mapping[SeriesKey, Mapping[float, str]]) -> None:
+        self._points: Mapping[SeriesKey, Mapping[float, str]] = MappingProxyType(
+            {key: MappingProxyType(dict(times)) for key, times in sorted(points.items()) if times}
+        )
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> FilledRows:
+        return self
+
+    def __copy__(self) -> FilledRows:
+        return self
+
+    def __bool__(self) -> bool:
+        return bool(self._points)
+
+    def __len__(self) -> int:
+        return sum(len(times) for times in self._points.values())
+
+    def __repr__(self) -> str:
+        return f"FilledRows({len(self)} rows in {len(self._points)} series)"
+
+    @property
+    def points(self) -> Mapping[SeriesKey, Mapping[float, str]]:
+        return self._points
+
+    def source(self, key: SeriesKey, ts: float) -> str | None:
+        """Where the row of `key` at `ts` (epoch seconds) came from, or None for the metrics store."""
+        times = self._points.get(key)
+        return times.get(float(ts)) if times is not None else None
+
+    def counts_at(self, ts: float) -> dict[tuple[str, str], int]:
+        """Filled rows at `ts` (epoch seconds) by (feature, source), one per entity, sorted."""
+        counts: dict[tuple[str, str], int] = {}
+        for (_, _, feature), times in self._points.items():
+            source = times.get(float(ts))
+            if source is not None:
+                counts[(feature, source)] = counts.get((feature, source), 0) + 1
+        return dict(sorted(counts.items()))
+
+
+def filled_rows(frame: Any) -> FilledRows | None:
+    """The frame's `FilledRows`, or None when every row came from the metrics store (also for an
+    object that is not a frame: the loop's test fakes pass other things)."""
+    attrs = getattr(frame, "attrs", None)
+    found = attrs.get(SOURCES) if isinstance(attrs, Mapping) else None
+    return found if isinstance(found, FilledRows) and found else None
+
+
+def rows_at(frame: FeatureFrame, points: Mapping[SeriesKey, Iterable[float]]) -> npt.NDArray[np.bool_]:
+    """A row mask of `frame` (normalised) for the given (series, epoch seconds) points.
+
+    One `isin` over integer (series, millisecond) keys, so the cost does not grow with the number of
+    points per series (the engine's flagged-point drop uses the same keys).
+    """
+    drop = np.zeros(len(frame), dtype=bool)
+    if frame.empty or not points:
+        return drop
+    codes: list[npt.NDArray[np.int64]] = []
+    lookup: list[dict[str, int]] = []
+    for column in KEY:
+        column_codes, uniques = pd.factorize(frame[column].to_numpy(dtype=object))
+        codes.append(np.asarray(column_codes, dtype=np.int64))
+        lookup.append({str(u): i for i, u in enumerate(uniques)})
+    sizes = [len(table) for table in lookup]
+    combined = (codes[0] * sizes[1] + codes[1]) * sizes[2] + codes[2]
+    seconds = epoch_seconds(frame)
+    base = float(seconds.min())
+    row_keys = (combined << _TS_BITS) | np.rint((seconds - base) * 1000.0).astype(np.int64)
+    wanted: list[int] = []
+    for (kind, entity, feature), times in points.items():
+        try:
+            code = (lookup[0][kind] * sizes[1] + lookup[1][entity]) * sizes[2] + lookup[2][feature]
+        except KeyError:
+            continue
+        offsets = np.rint((np.asarray(sorted(times), dtype=np.float64) - base) * 1000.0).astype(np.int64)
+        offsets = offsets[(offsets >= 0) & (offsets < (1 << _TS_BITS))]
+        wanted.extend(((code << _TS_BITS) | offsets).tolist())
+    if wanted:
+        drop = np.isin(row_keys, np.asarray(wanted, dtype=np.int64))
+    return drop
 
 
 def empty_frame() -> FeatureFrame:

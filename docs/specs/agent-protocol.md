@@ -6,8 +6,8 @@ The decision record is ADR-0004. This file is the contract the Go code and the c
 
 | Container | Image | Role | Ports |
 |---|---|---|---|
-| `agent` | `kubepulse-agent` (Go, distroless, static) | Node facts, probes of the local canary and remote canaries, log-template mining, heartbeat, `NodeReport` and `NodeFacts` | `127.0.0.1:9469` serves `/metrics`, `/healthz` (liveness), `/readyz` (readiness: configuration valid, listener up, first heartbeat attempt finished (successful or not), not shutting down) |
-| `otelcol` | OpenTelemetry Collector contrib (pinned; `agent.otelcol.image`) or a slim OCB build | Scrapes the agent; kubelet stats; remote write with an on-disk write-ahead log (`agent.otelcol.enabled`) | `127.0.0.1:13133` health, `127.0.0.1:9470` its own metrics (neither declared as a container port, so they cannot block scheduling next to another host-network collector); `<pod IP>:9471` scrape endpoint only in existing-Prometheus mode without `remoteWriteUrl` |
+| `agent` | `kubepulse-agent` (Go, distroless, static) | Node facts, probes of the local canary and remote canaries, log-template mining, heartbeat, `NodeReport` and `NodeFacts` | `127.0.0.1:9469` serves `/metrics`, `/healthz` (startup, up to 5 minutes, then liveness), `/readyz` (readiness: configuration valid, listener up, first heartbeat attempt finished (successful or not), not shutting down) |
+| `otelcol` | OpenTelemetry Collector contrib (pinned; `agent.otelcol.image`) or a slim OCB build | Scrapes the agent; kubelet stats; remote write with an on-disk write-ahead log (`agent.otelcol.enabled`) | `127.0.0.1:13133` health (startup probe up to 5 minutes, then liveness and readiness), `127.0.0.1:9470` its own metrics (neither declared as a container port, so they cannot block scheduling next to another host-network collector); `<pod IP>:9471` scrape endpoint only in existing-Prometheus mode without `remoteWriteUrl` |
 
 Pod settings:
 - `hostNetwork: true` and `dnsPolicy: ClusterFirstWithHostNet`.
@@ -276,7 +276,8 @@ Every wait is drawn from [0.9, 1.0] × H (unchanged jitter), so N agents renew a
 
 | Failure | Agent behaviour | What core sees |
 |---|---|---|
-| Pod network broken | Canary ratios fall; host-path probes fall; remote write queues | `NodeReport` probes drop (control channel), then the data replays later |
+| Pod network broken | Canary ratios fall; host-path probes fall; remote write queues | `NodeReport` probes drop (control channel); core scores the probe features from them while the store has no samples (data-formats §5, "NodeReport fallback"); the data replays later |
+| Cluster DNS broken | The canary's `dns` ratio falls; otelcol cannot resolve the store's Service name and queues (bundled store); the `NodeReport` is still written (the API server is reached by address) | The store answers core (config.md, "Reaching the metrics store") but has no fresh probe samples; core scores the probe features from the `NodeReport`s (data-formats §5, "NodeReport fallback"); the queued data replays later |
 | API server unreachable from the node | Keeps probing and buffering; retries Lease renewal with backoff | Lease ages out, node marked **silent** (a finding) |
 | Metrics store down | The otelcol write-ahead log grows (no cap in the pinned collector; see Channels) and replays when the store is back | A gap that fills in after recovery; `dataChannel.droppedTotal` counts only batches the store rejected |
 | Agent crash loop | n/a | Lease missing; node silent; pod status via informer |

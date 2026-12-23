@@ -424,9 +424,9 @@ def test_on_a_node_that_is_not_ready_the_detection_stays_on_the_node() -> None:
     "features",
     [
         (("cpu_saturation", 0.4), ("oom_kills_rate", 1.0)),  # a churn feature, but not the top one
-        (("probe_dns_success", -0.4),),
+        (("cpu_saturation", 0.4),),
     ],
-    ids=["cpu-saturation", "probe"],
+    ids=["cpu-saturation", "cpu-only"],
 )
 def test_a_node_detection_without_a_churn_top_signal_is_routed_as_before(
     features: Sequence[tuple[str, float]],
@@ -438,6 +438,18 @@ def test_a_node_detection_without_a_churn_top_signal_is_routed_as_before(
     assert (update.incident.entity_key, update.incident.type) == (WORKER, "unknown")
     assert detection_refs(update.incident) == [det.id]
     assert S7 in result.pending  # the workload's own reasons are untouched
+
+
+def test_a_probe_topped_node_detection_never_joins_the_failing_workload() -> None:
+    """A probe drop is not pod churn: it stays a node (or cluster) network signal, even with an
+    OOM-looping pod on the node. Alone on one node it is held for openAfterSeconds (§9 Grouping)
+    rather than opening at once, and the workload's own reasons are untouched."""
+    det = detection(60, (("probe_dns_success", -0.4),), detector="holt-winters")
+    inputs = Inputs(pods=pods(oom_pod(f"s7-mem-{S7_HASH}-aaaaa", 60)), nodes=nodes(), detections=[det])
+    result = IncidentEngine().evaluate(at(60), inputs)
+    assert not [u for u in result.updates if det.id in detection_refs(u.incident)]  # joined nothing
+    assert all(u.incident.entity_key != WORKER for u in result.updates)  # held, not opened at once
+    assert S7 in result.pending
 
 
 # ---------------------------------------------------------------- late windows

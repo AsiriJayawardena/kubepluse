@@ -233,6 +233,8 @@ export const kbEntry: KbEntry = {
 export const podProbeDetection: Detection = {
   id: 'd_hw_1',
   ts: '2026-12-15T12:55:00Z',
+  evaluated_at: '2026-12-15T12:55:30Z',
+  late: false,
   detector: 'holt-winters',
   mode: 'baseline',
   entity_kind: 'node',
@@ -250,6 +252,8 @@ export const podProbeDetection: Detection = {
 export const cpuDetection: Detection = {
   id: 'd_rules_1',
   ts: '2026-12-15T12:52:00Z',
+  evaluated_at: '2026-12-15T12:52:30Z',
+  late: false,
   detector: 'rules',
   mode: 'baseline',
   entity_kind: 'node',
@@ -264,6 +268,8 @@ export const cpuDetection: Detection = {
 export const readyDetection: Detection = {
   id: 'd_rules_2',
   ts: '2026-12-15T12:58:00Z',
+  evaluated_at: '2026-12-15T12:58:30Z',
+  late: false,
   detector: 'rules',
   mode: 'baseline',
   entity_kind: 'node',
@@ -297,6 +303,8 @@ const CURRENT_STEP = ROLLOUT_STEPS[6] as RolloutStep;
 export const cohortDetection: Detection = {
   id: 'd_c0d0000000000001',
   ts: '2026-12-15T12:58:00Z',
+  evaluated_at: '2026-12-15T12:58:30Z',
+  late: false,
   detector: 'did',
   mode: 'cohort',
   entity_kind: 'node',
@@ -313,6 +321,8 @@ export const cohortDetection: Detection = {
 export const stepDetection: Detection = {
   id: 'd_57e0000000000001',
   ts: '2026-12-15T12:57:00Z',
+  evaluated_at: '2026-12-15T12:57:30Z',
+  late: false,
   detector: 'mean-shift',
   mode: 'step',
   entity_kind: 'cluster',
@@ -720,6 +730,7 @@ export const readyzFixture: Readiness = {
       errors: {},
       feature_errors: {},
       fit_step_seconds: 60,
+      backfill: { pending: 0, oldest: null, scored: 0 },
       costs: {
         rules: { cpu_seconds: 0.0012, peak_rss_mb: 182.5, latency_ms: 4.2, windows: 312, fit_cpu_seconds: 0, fit_latency_ms: 0, fits: 0 },
         'holt-winters': { cpu_seconds: 0.0394, peak_rss_mb: 182.5, latency_ms: 41.7, windows: 312, fit_cpu_seconds: 0.51, fit_latency_ms: 520, fits: 6 },

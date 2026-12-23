@@ -14,19 +14,24 @@ for every detector.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Final
 
 import numpy as np
 
+from kubepulse.runtime.frame import FilledRows
 from kubepulse.runtime.types import Detection, EntityKind, Mode, Signal
 
 MIN_REPORTED_RISK: Final = 0.3
 MAX_SIGNALS: Final = 3
 RULE_FLOOR: Final = 0.6
 SIGMA_ANCHORS: Final = ((2.0, 0.0), (4.0, 0.6), (6.0, 0.8), (10.0, 1.0))
+# Where a filled value came from, for the explanation's second sentence (data-formats §5, Detection).
+SOURCE_TEXT: Final = {"nodereport": "the node's NodeReport"}
 
 
 def rule_risk(past_fraction: float) -> float:
@@ -183,3 +188,38 @@ def entity_detection(
 def fmt(value: float) -> str:
     """A short number for explanations: 3 significant digits, no exponent for everyday values."""
     return f"{value:.3g}"
+
+
+def _names(features: Sequence[str]) -> str:
+    if len(features) <= 2:
+        return " and ".join(features)
+    return ", ".join(features[:-1]) + f" and {features[-1]}"
+
+
+def with_sources(detection: Detection, filled: FilledRows | None) -> Detection:
+    """`detection` with `source` on each signal whose value at the detection's window was filled
+    (data-formats §5, "NodeReport fallback"), and a fixed sentence naming them after the
+    explanation; the detection itself when none was. The id, risk and order are unchanged."""
+    if not filled:
+        return detection
+    at = datetime.fromisoformat(detection.ts.replace("Z", "+00:00")).timestamp()
+    signals: list[Signal] = []
+    by_source: dict[str, list[str]] = {}
+    for signal in detection.contributing_signals:
+        source = filled.source((detection.entity_kind, signal.entity, signal.feature), at)
+        if source is not None:
+            signal = dataclasses.replace(signal, source=source)
+            by_source.setdefault(source, []).append(signal.feature)
+        signals.append(signal)
+    if not by_source:
+        return detection
+    sentences = [
+        f"{_names(features)} came from {SOURCE_TEXT.get(source, source)}: "
+        "the metrics store had no sample for this window."
+        for source, features in sorted(by_source.items())
+    ]
+    return dataclasses.replace(
+        detection,
+        contributing_signals=tuple(signals),
+        explanation=" ".join([detection.explanation, *sentences]),
+    )

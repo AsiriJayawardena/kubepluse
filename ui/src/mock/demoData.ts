@@ -300,6 +300,8 @@ function buildRollouts(now: number): DemoRollouts {
     {
       id: 'd_7c0e1f2a3b4c5d6e',
       ts: iso(2 * MIN),
+      evaluated_at: iso(2 * MIN - 30_000),
+      late: false,
       detector: 'did',
       mode: 'cohort',
       entity_kind: 'node',
@@ -315,6 +317,8 @@ function buildRollouts(now: number): DemoRollouts {
     {
       id: 'd_3e4f5a6b7c8d9e0f',
       ts: iso(21 * MIN),
+      evaluated_at: iso(21 * MIN - 30_000),
+      late: false,
       detector: 'mean-shift',
       mode: 'step',
       entity_kind: 'cluster',
@@ -587,6 +591,8 @@ function buildDemo(now: number): Demo {
     {
       id: 'd_4f1e2d3c4b5a6978',
       ts: iso(22 * MIN),
+      evaluated_at: iso(22 * MIN - 30_000),
+      late: false,
       detector: 'holt-winters',
       mode: 'baseline',
       entity_kind: 'node',
@@ -604,6 +610,8 @@ function buildDemo(now: number): Demo {
     {
       id: 'd_0a1b2c3d4e5f6071',
       ts: iso(74 * MIN),
+      evaluated_at: iso(74 * MIN - 30_000),
+      late: false,
       detector: 'rules',
       mode: 'baseline',
       entity_kind: 'node',
@@ -617,6 +625,8 @@ function buildDemo(now: number): Demo {
     {
       id: 'd_9e8d7c6b5a493827',
       ts: iso(5 * HOUR + 12 * MIN),
+      evaluated_at: iso(5 * HOUR + 12 * MIN - 30_000),
+      late: false,
       detector: 'rules',
       mode: 'baseline',
       entity_kind: 'node',

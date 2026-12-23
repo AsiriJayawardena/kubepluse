@@ -668,8 +668,7 @@ class IncidentEngine:
 
         return min(failing, key=rank)
 
-    @staticmethod
-    def _group_probes(intake: _Intake, probes: list[Observation], down: list[str]) -> None:
+    def _group_probes(self, intake: _Intake, probes: list[Observation], down: list[str]) -> None:
         """Probe detections: join a down node, or become a cluster network signal (§9 Grouping)."""
         if not probes:
             return
@@ -679,12 +678,38 @@ class IncidentEngine:
             return
         detections = [o.detection for o in probes if o.detection is not None]
         nodes = sorted({d.entity for d in detections if d.entity_kind == "node"})
-        if not any(d.entity_kind == "cluster" for d in detections) and len(nodes) < 2:
+        cluster = self._entities.get(("cluster", CLUSTER))
+        network_open = (
+            cluster is not None
+            and cluster.incident is not None
+            and cluster.incident.state == "open"
+            and cluster.incident.rule.change == "network"
+        )
+        if not network_open and not any(d.entity_kind == "cluster" for d in detections) and len(nodes) < 2:
             for observation in probes:
                 kind = cast(
                     EntityKind, observation.detection.entity_kind if observation.detection else "cluster"
                 )
-                intake.add((kind, observation.subject), observation)
+                detection = observation.detection
+                if kind != "node" or detection is None:
+                    intake.add((kind, observation.subject), observation)
+                    continue
+                # One node alone: hold `openAfterSeconds` (from the detection's ts) before it opens, as a
+                # node network signal; a second node or the cluster incident takes it over meanwhile.
+                intake.add(("node", observation.subject), dataclasses.replace(observation, hold=True))
+                intake.add(
+                    ("node", observation.subject),
+                    Observation(
+                        kind="rule",
+                        signal="NetworkProbeDrop",
+                        subject=observation.subject,
+                        ref=f"network:{detection.entity}",
+                        since=observation.since,
+                        node=detection.entity,
+                        stream=detection.entity,
+                        probes=detection_probes(detection),
+                    ),
+                )
             return
         for observation in probes:
             intake.add(("cluster", CLUSTER), observation)
@@ -795,7 +820,8 @@ class IncidentEngine:
         for track in entity.tracks.values():
             if track.last_seen != now or track.latest.rolled_up:
                 continue
-            if track.latest.kind == "detection" or now - track.since >= self.config.open_after:
+            at_once = track.latest.kind == "detection" and not track.latest.hold
+            if at_once or now - track.since >= self.config.open_after:
                 return True
         return False
 
@@ -976,6 +1002,7 @@ class IncidentEngine:
                 change_ts=linked.ts_text if linked is not None else None,
                 change_manager=linked.manager if linked is not None else None,
                 change_summary=linked.summary if linked is not None else (),
+                scope=node_name(live.entity_key) if live.entity_kind == "node" else None,
             )
             if live.maintenance is not None:
                 text += MAINTENANCE_NOTE.format(node=live.maintenance.node)

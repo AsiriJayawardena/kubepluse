@@ -151,7 +151,8 @@ describe('Rollout monitor: cohort comparison', () => {
     // At most 240 points over the rollout's window (its span so far plus the 30-minute reference period).
     const call = api.callsTo('GET', `/api/v1/rollouts/${ROLLOUT_ID}/cohorts`)[0]!;
     expect(call.searchParams.get('feature')).toBe('probe_success:cross_node_pod');
-    const span = (Date.now() - Date.parse(watchingRollout.started_at)) / 1_000 + 30 * 60;
+    // The hook caps the range at 7 days, which the fixture's fixed start date passes as the real date moves on.
+    const span = Math.min((Date.now() - Date.parse(watchingRollout.started_at)) / 1_000 + 30 * 60, 7 * 24 * 60 * 60);
     expect(span / Number(call.searchParams.get('step'))).toBeLessThanOrEqual(241);
   });
 

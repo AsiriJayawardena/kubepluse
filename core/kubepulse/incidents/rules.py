@@ -391,8 +391,9 @@ PROBE_TEXT: Final[Mapping[str, str]] = {
 }
 
 
-def _network_detail(facts: Sequence[SignalFacts]) -> str:
-    """Which probe kinds dropped, and on which nodes (DNS first: it names the likelier components)."""
+def _network_detail(facts: Sequence[SignalFacts], *, scoped: bool = False) -> str:
+    """Which probe kinds dropped, and on which nodes (DNS first: it names the likelier components).
+    A node-scoped text leaves the nodes out: the text already names the node."""
     probes: dict[str, list[str]] = {}
     for f in facts:
         for probe, nodes in f.probes.items():
@@ -401,14 +402,16 @@ def _network_detail(facts: Sequence[SignalFacts]) -> str:
     for probe in sorted(probes, key=lambda p: (p != "dns", p)):
         label = PROBE_TEXT.get(probe, f"{probe.replace('_', '-')} probes dropped")
         nodes = probes[probe]
-        parts.append(f"{label} on {_join(nodes, 5)}" if nodes else label)
+        parts.append(f"{label} on {_join(nodes, 5)}" if nodes and not scoped else label)
     if parts:
         return "; ".join(parts)
+    if scoped:
+        return "probes dropped"
     nodes = [n for f in facts for n in f.nodes]
     return f"probes dropped on {_join(nodes, 5)}" if nodes else ""
 
 
-def _detail(rule: CauseRule, seen: Mapping[str, SignalFacts]) -> str:
+def _detail(rule: CauseRule, seen: Mapping[str, SignalFacts], *, scoped: bool = False) -> str:
     facts = [seen[s] for s in sorted(rule.signals & set(seen))]
     messages = [m for f in facts for m in f.messages]
     if rule.type == "image_pull":
@@ -434,7 +437,7 @@ def _detail(rule: CauseRule, seen: Mapping[str, SignalFacts]) -> str:
     if rule.type == "node_pressure":
         return ", ".join(sorted(rule.signals & set(seen)))
     if rule.type == "network":
-        return _network_detail(facts)
+        return _network_detail(facts, scoped=scoped)
     if rule.type == "unknown":
         detections = [d for f in facts for d in f.detections]
         if not detections:
@@ -453,11 +456,16 @@ def describe(
     change_ts: str | None = None,
     change_manager: str | None = None,
     change_summary: Sequence[str] = (),
+    scope: str | None = None,
 ) -> str:
     """The likely-cause text (data-formats §9, `likely_cause`): the row's text, what it is about,
-    then the likely trigger change when there is one."""
+    then the likely trigger change when there is one. `scope` names the node of a node-scoped
+    `network` incident ("Pod network problem on worker-2: DNS probes failed")."""
     text = rule.likely_cause
-    detail = _detail(rule, seen)
+    scoped = scope if rule.type == "network" and scope else None
+    if scoped:
+        text += f" on {scoped}"
+    detail = _detail(rule, seen, scoped=scoped is not None)
     if detail:
         text += f": {detail}"
     if change_id:

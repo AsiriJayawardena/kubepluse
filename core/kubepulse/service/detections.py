@@ -39,6 +39,12 @@ Late detections keep their window's `ts` and are stored with `late: true` and `e
 rollout window stores its recommendation row (`RolloutTracker.record_late`); the current window's
 `apply` announces the net change once, with the last late recommendation when it is not scored
 itself. A term starts with nothing kept.
+
+NodeReport fallback (config.md "The evaluation loop"; data-formats §5): with
+`intelligence.runtime.nodeReportFallback`, the extractor fills the probe features of nodes the store
+has no sample of from their NodeReports (`service/probereports.py`). The engine scores those rows,
+never fits them, and marks the detections they produce. Each scored window counts its fills at its
+own end in `kubepulse_core_feature_fallback_total` and `/readyz` `checks.detectors.fallback`.
 """
 
 from __future__ import annotations
@@ -57,12 +63,13 @@ from typing import Any, Final, Literal
 
 from kubepulse.runtime.engine import RuntimeEngine
 from kubepulse.runtime.features import (
+    FallbackSource,
     FeatureExtractor,
     FrameSource,
     drain_state_provider,
     heartbeat_provider,
 )
-from kubepulse.runtime.frame import align_down, iso, latest_ts
+from kubepulse.runtime.frame import align_down, filled_rows, iso, latest_ts
 from kubepulse.runtime.recommend import HysteresisState
 from kubepulse.runtime.registry import DetectorConfigError
 from kubepulse.runtime.types import Detection, Interrupted, RolloutContext
@@ -72,6 +79,7 @@ from kubepulse.service.metrics import (
     DETECTOR_EVAL_SECONDS,
     DETECTOR_FIT_SECONDS,
     DETECTOR_WINDOWS,
+    FEATURE_FALLBACK,
     LATE_WINDOWS_DROPPED,
 )
 from kubepulse.service.promql import PromqlClient, PromqlError
@@ -189,7 +197,10 @@ class DetectionLoop:
         engine: RuntimeEngine | None = None,
         extractor: FrameSource | None = None,
         rollouts: RolloutTracker | None = None,
+        fallback: FallbackSource | None = None,
     ) -> None:
+        """`fallback` is the NodeReport source (`service/probereports.py`); it is used only with
+        `intelligence.runtime.nodeReportFallback` (an injected `extractor` brings its own)."""
         self.runtime = runtime
         self.store = store
         self.publish = publish
@@ -201,6 +212,8 @@ class DetectionLoop:
         self.engine = engine or RuntimeEngine.from_settings(
             runtime, cluster=cluster, data_dir=data_dir, seed=0
         )
+        # The NodeReport fallback (data-formats §5): on by default, and only with a source.
+        self.fallback = fallback if runtime.node_report_fallback else None
         self.extractor: FrameSource = extractor or FeatureExtractor(
             promql,
             window_seconds=runtime.window_seconds,
@@ -209,6 +222,7 @@ class DetectionLoop:
                 "drain_state": drain_state_provider(drain_states),
             },
             nodes=node_names,
+            fallback=self.fallback,
         )
         # Without a metrics store there is nothing to score (config.md, "Runtime detectors").
         self.scoring = bool(runtime.enabled and (promql is not None or extractor is not None))
@@ -225,6 +239,7 @@ class DetectionLoop:
         self._costs: dict[str, Any] = {}
         self._errors: dict[str, str] = {}
         self._feature_errors: dict[str, str] = {}
+        self._filled: dict[str, int] = {}  # feature -> nodes filled at the last scored window's end
         self._fit_step: int | None = None
         # The current term's stop event (a new one per term: a refit of an ended term keeps
         # seeing its own, set, event even after the next term starts).
@@ -273,6 +288,7 @@ class DetectionLoop:
                 "oldest": iso(align_down(self._kept[0].now, self.window_seconds)) if self._kept else None,
                 "scored": self._late_scored,
             },
+            "fallback": {"enabled": self.fallback is not None, "filled": dict(self._filled)},
         }
 
     # ------------------------------------------------------------ one window
@@ -315,28 +331,43 @@ class DetectionLoop:
         if ctx is None:  # the always-on path
             window = extractor.extract(now - engine.lookback_seconds(), now)
             feature_errors.update(extractor.errors)
+            filled = self._count_fills(window, now)
             found: list[Detection] = engine.evaluate(window)
             eval_seconds = time.perf_counter() - started
-            self._copy_state(feature_errors)
+            self._copy_state(feature_errors, filled)
             return WindowOutcome([d.to_dict() for d in found], fit_seconds, eval_seconds)
         frame = extractor.extract(now - engine.lookback_seconds(ctx, now), now)
         feature_errors.update(extractor.errors)
+        filled = self._count_fills(frame, now)
         found = engine.evaluate(frame, ctx)
         newest = latest_ts(frame)
         window_end = iso(newest if newest is not None else align_down(now, self.window_seconds))
         recommendation = engine.recommend(ctx, found, window_end)
         state = hysteresis_doc(engine.recommender.state(ctx.rollout_id))
         eval_seconds = time.perf_counter() - started
-        self._copy_state(feature_errors)
+        self._copy_state(feature_errors, filled)
         return WindowOutcome(
             [d.to_dict() for d in found], fit_seconds, eval_seconds, recommendation.to_dict(), state
         )
 
-    def _copy_state(self, feature_errors: Mapping[str, str]) -> None:
+    def _count_fills(self, frame: Any, now: float) -> dict[str, int]:
+        """Values the scored frame filled at the window's own end (data-formats §5, "NodeReport
+        fallback"), by feature; counted once per scored window in the self-metric."""
+        rows = filled_rows(frame)
+        if rows is None:
+            return {}
+        by_feature: dict[str, int] = {}
+        for (feature, source), count in rows.counts_at(align_down(now, self.window_seconds)).items():
+            FEATURE_FALLBACK.labels(feature=feature, source=source).inc(count)
+            by_feature[feature] = by_feature.get(feature, 0) + count
+        return by_feature
+
+    def _copy_state(self, feature_errors: Mapping[str, str], filled: Mapping[str, int]) -> None:
         # Plain copies for the event loop: it must never touch the engine's own state.
         self._costs = {name: cost.to_dict() for name, cost in self.engine.costs().items()}
         self._errors = dict(self.engine.errors)
         self._feature_errors = dict(sorted(feature_errors.items()))
+        self._filled = dict(sorted(filled.items()))
         self._fit_step = getattr(self.engine, "last_fit_step", None)
 
     async def _flag_sources(self, now: float) -> list[dict[str, Any]] | None:

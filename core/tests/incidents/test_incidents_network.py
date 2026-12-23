@@ -162,6 +162,166 @@ def test_the_trigger_survives_a_probe_kind_unknown_after_a_restore() -> None:
     assert all(u.incident.cause.change_id == "c_cm" for u in later.updates)
 
 
+RESTART = change(
+    "c_restart",
+    "apps/Deployment/kube-system/coredns",
+    31,
+    category="workload",
+    fields=("spec.template.metadata.annotations[kubectl.kubernetes.io/restartedAt]",),
+    summary=("template annotation kubectl.kubernetes.io/restartedAt changed",),
+)
+
+
+def test_s5_the_corefile_edit_beats_the_restart_one_second_later() -> None:
+    incident = open_network(["probe_dns_success"], [RESTART, CM_CHANGE])
+    assert incident.cause.change_id == "c_cm"
+    assert set(incident.linked_changes) == {"c_cm", "c_restart"}
+    assert "Likely trigger: change c_cm" in incident.likely_cause
+
+
+def test_a_bare_restart_is_the_trigger_when_it_is_the_only_candidate() -> None:
+    assert open_network(["probe_dns_success"], [RESTART]).cause.change_id == "c_restart"
+
+
+def test_a_restart_in_tier_0_beats_an_unrelated_tier_1_change() -> None:
+    kube_proxy = change(
+        "c_kp", "apps/DaemonSet/kube-system/kube-proxy", 50, category="workload", fields=("x",)
+    )
+    both = ["probe_dns_success", "probe_cross_node_success"]
+    assert open_network(both, [kube_proxy, RESTART]).cause.change_id == "c_restart"
+
+
+def test_a_change_mixing_a_restart_marker_with_content_is_not_restart_only() -> None:
+    mixed = change(
+        "c_mixed",
+        "apps/Deployment/kube-system/coredns",
+        20,
+        category="workload",
+        fields=("spec.template.metadata.annotations[kubectl.kubernetes.io/restartedAt]", "spec.replicas"),
+    )
+    assert open_network(["probe_dns_success"], [RESTART, mixed]).cause.change_id == "c_mixed"
+
+
+def tail(engine: IncidentEngine, detections: list[DetectionRecord], t: int) -> list[Any]:
+    nodes = [node_state(node(n)) for n in NODES]
+    return engine.evaluate(at(t), Inputs(nodes=nodes, detections=detections, changes=[CM_CHANGE])).updates
+
+
+def open_engine() -> IncidentEngine:
+    engine = IncidentEngine()
+    detections = [probe_detection(n, ["probe_dns_success"]) for n in NODES]
+    assert any(u.kind == "opened" for t in (60, 75) for u in tail(engine, detections, t))
+    return engine
+
+
+def test_s5_tail_one_nodes_probe_detection_joins_the_open_cluster_incident() -> None:
+    engine = open_engine()
+    result = engine.evaluate(
+        at(90),
+        Inputs(
+            nodes=[node_state(node(n)) for n in NODES],
+            detections=[probe_detection("worker-2", ["probe_dns_success"], 85)],
+            changes=[CM_CHANGE],
+        ),
+    )
+    assert all(u.kind != "opened" for u in result.updates)
+    (open_incident,) = result.open
+    assert open_incident.entity_kind == "cluster"
+    assert "worker-2" in open_incident.likely_cause
+
+
+def run(
+    engine: IncidentEngine,
+    t: int,
+    detections: list[DetectionRecord],
+    changes: list[dict[str, Any]] | None = None,
+) -> list[Any]:
+    nodes = [node_state(node(n)) for n in NODES]
+    inputs = Inputs(nodes=nodes, detections=detections, changes=[CM_CHANGE] if changes is None else changes)
+    return engine.evaluate(at(t), inputs).updates
+
+
+def test_one_nodes_probe_detection_with_no_open_cluster_incident_stays_on_its_node() -> None:
+    engine = IncidentEngine()
+    updates = run(engine, 60, [probe_detection("worker-2", ["probe_dns_success"], 60)])
+    updates += run(engine, 75, [probe_detection("worker-2", ["probe_dns_success"], 60)])
+    assert all(u.incident.entity_kind != "cluster" for u in updates)
+
+
+def test_one_node_alone_holds_open_after_seconds_then_opens_a_node_network_incident() -> None:
+    engine = IncidentEngine()
+    d60 = probe_detection("worker-2", ["probe_dns_success"], 60)
+    d120 = probe_detection("worker-2", ["probe_dns_success"], 120)
+    assert not run(engine, 60, [d60])
+    assert not run(engine, 120, [d60, d120])
+    assert not run(engine, 150, [d120])  # 90 s from the first detection's ts
+    (update,) = run(engine, 180, [d120])  # 120 s from it
+    incident = update.incident
+    assert update.kind == "opened"
+    assert (incident.entity_kind, incident.type, incident.cause.rule) == ("node", "network", "network")
+    assert incident.severity == "medium"
+    assert incident.likely_cause.startswith(
+        "Pod network problem on worker-2: DNS probes failed. Likely trigger"
+    )
+    assert "worker-1" not in incident.likely_cause
+    assert incident.cause.change_id == "c_cm"
+
+
+def test_a_late_detection_holds_from_its_ts_not_when_it_was_scored() -> None:
+    engine = IncidentEngine()
+    late = detection_from_dict(
+        {
+            **probe_detection("worker-2", ["probe_dns_success"], 60).to_dict(),
+            "late": True,
+            "evaluated_at": ts(170),
+        }
+    )
+    assert not run(engine, 170, [late])
+    (update,) = run(engine, 185, [late])
+    assert update.kind == "opened"
+    assert update.incident.type == "network"
+
+
+def test_a_node_network_incident_ranks_dns_first_then_the_restart_only_change() -> None:
+    engine = IncidentEngine()
+    d = [probe_detection("worker-2", ["probe_dns_success"], t) for t in (60, 120)]
+    changes = [SERVICE_DELETE, RESTART, CM_CHANGE]
+    run(engine, 60, d[:1], changes)
+    run(engine, 120, d, changes)
+    (update,) = run(engine, 180, d[1:], changes)
+    assert update.incident.cause.change_id == "c_cm"
+    assert set(update.incident.linked_changes) == {"c_cm", "c_restart", "c_svc"}
+
+
+def test_s5_race_worker2_first_then_all_nodes_gives_one_cluster_incident() -> None:
+    engine = IncidentEngine()
+    first = probe_detection("worker-2", ["probe_dns_success"], 60)
+    assert not run(engine, 75, [first])
+    assert not run(engine, 105, [first])
+    everyone = [probe_detection(n, ["probe_dns_success"], 120) for n in NODES]
+    opened = [u for t in (120, 135, 150, 180, 210) for u in run(engine, t, [first, *everyone])]
+    incidents = [u.incident for u in opened if u.kind == "opened"]
+    assert [(i.entity_kind, i.type) for i in incidents] == [("cluster", "network")]
+    assert incidents[0].cause.change_id == "c_cm"
+
+
+def test_a_non_probe_node_detection_still_opens_at_once() -> None:
+    engine = IncidentEngine()
+    cpu = probe_detection("worker-2", ["cpu_saturation"], 60)
+    (update,) = run(engine, 60, [cpu])
+    assert (update.kind, update.incident.entity_kind, update.incident.type) == ("opened", "node", "unknown")
+
+
+def test_a_down_node_still_absorbs_probe_detections() -> None:
+    engine = open_engine()
+    nodes = [node_state(node(n, ready="False")) if n == "worker-3" else node_state(node(n)) for n in NODES]
+    result = engine.evaluate(
+        at(90),
+        Inputs(nodes=nodes, detections=[probe_detection("worker-2", ["probe_dns_success"], 85)], changes=[]),
+    )
+    assert not any(u.incident.entity_kind == "node" and u.incident.type == "unknown" for u in result.updates)
+
+
 @pytest.mark.parametrize(
     ("feature", "kind"),
     [

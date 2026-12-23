@@ -1172,6 +1172,28 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * BackfillCheck
+         * @description api.md "Runtime detections": skipped windows kept for a late score (config.md, "The evaluation
+         *     loop").
+         */
+        BackfillCheck: {
+            /**
+             * Oldest
+             * @description The end of the oldest kept window; null when none.
+             */
+            oldest?: string | null;
+            /**
+             * Pending
+             * @description Skipped windows kept for a late score.
+             */
+            pending: number;
+            /**
+             * Scored
+             * @description Late windows scored this leader term.
+             */
+            scored: number;
+        };
+        /**
          * Change
          * @description A change record (data-formats §8, `kubepulse-change/v1`).
          */
@@ -1368,10 +1390,21 @@ export interface components {
              * @enum {string}
              */
             entity_kind: "node" | "workload" | "cluster";
+            /**
+             * Evaluated At
+             * @description When core scored the window (UTC).
+             */
+            evaluated_at?: string | null;
             /** Explanation */
             explanation: string;
             /** Id */
             id: string;
+            /**
+             * Late
+             * @description The window was scored after the metrics store came back; ts is still the window's end.
+             * @default false
+             */
+            late: boolean;
             /**
              * Mode
              * @enum {string}
@@ -1431,6 +1464,11 @@ export interface components {
              */
             series_feature?: string | null;
             /**
+             * Source
+             * @description nodereport when the value at the detection's window came from the node's NodeReport because the metrics store had no sample (data-formats §5, NodeReport fallback); null for the store.
+             */
+            source?: "nodereport" | null;
+            /**
              * Weight
              * @description The signal's share of the entity's evidence.
              */
@@ -1461,6 +1499,7 @@ export interface components {
          * @description api.md "Runtime detections": the runtime evaluation loop as of its last window.
          */
         DetectorsCheck: {
+            backfill: components["schemas"]["BackfillCheck"];
             /** Consecutive Failures */
             consecutive_failures: number;
             /** Costs */
@@ -1476,6 +1515,8 @@ export interface components {
             errors: {
                 [key: string]: string;
             };
+            /** @description The NodeReport fallback as of the last window (always set by core). */
+            fallback?: components["schemas"]["FallbackCheck"] | null;
             /**
              * Feature Errors
              * @description "<feature>/<entity kind>" -> PromQL error kind.
@@ -1553,6 +1594,24 @@ export interface components {
             running: boolean;
             /** Synced */
             synced: boolean;
+        };
+        /**
+         * FallbackCheck
+         * @description api.md "Runtime detections": the NodeReport fallback (data-formats §5).
+         */
+        FallbackCheck: {
+            /**
+             * Enabled
+             * @description intelligence.runtime.nodeReportFallback is on.
+             */
+            enabled: boolean;
+            /**
+             * Filled
+             * @description Feature -> nodes whose value at the last scored window's end came from their NodeReport.
+             */
+            filled: {
+                [key: string]: number;
+            };
         };
         /** FeatureList */
         FeatureList: {
@@ -2342,10 +2401,29 @@ export interface components {
             stopped: string[];
         };
         /**
+         * MetricsStoreAddress
+         * @description api.md "Series catalogue": how core's last request reached the store (never the address).
+         */
+        MetricsStoreAddress: {
+            /**
+             * Mode
+             * @description service (ClusterIP from the cache), dns, dns_cached (the last good DNS answer while resolution fails), address (the URL holds one); null before the first request.
+             */
+            mode?: ("service" | "dns" | "dns_cached" | "address") | null;
+            /**
+             * Stale Seconds
+             * @description The cached DNS answer's age (dns_cached).
+             */
+            stale_seconds?: number | null;
+        };
+        /**
          * MetricsStoreCheck
-         * @description api.md "Series catalogue". `missing`, `checked_at` and `pinged_at` are absent without a store.
+         * @description api.md "Series catalogue". `missing`, `checked_at`, `pinged_at` and `address` are absent without
+         *     a store.
          */
         MetricsStoreCheck: {
+            /** @description How the last request was addressed. */
+            address?: components["schemas"]["MetricsStoreAddress"] | null;
             /** Checked */
             checked: boolean;
             /**

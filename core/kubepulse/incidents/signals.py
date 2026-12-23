@@ -602,6 +602,7 @@ class Observation:
     rolled_up: bool = False
     stream: str = ""  # distinguishes tracks of one family on one object (an Event id, a detector)
     probes: tuple[str, ...] = ()  # probe kinds that dropped (`NetworkProbeDrop`; §9 "Network causes")
+    hold: bool = False  # a detection that must hold `openAfterSeconds` before it opens (§9 Grouping)
 
     @property
     def family(self) -> str:

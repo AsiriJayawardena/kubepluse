@@ -15,6 +15,13 @@ estimated answer fits `body_budget_bytes`; otherwise the known nodes are queried
 (`frame.Block`) at once, so the history a refit reads costs about 40 bytes per point in the frame
 instead of several Python objects per point.
 
+**Fallback** (data-formats §5, "NodeReport fallback"): with a `FallbackSource`, a window-step
+extraction that reaches the present asks it for the window's values of its features and keeps those
+of the nodes the store has no sample of at the window's end (all of them when the feature's query
+failed or the store did not answer). Kept values (2 hours, like the providers') are added to every
+window-step frame whose range holds them, only where the store has no row, and listed in the frame's
+`attrs` (`frame.FilledRows`). Refit frames at a coarser step never get them.
+
 Everything here is blocking (it calls the PromQL client); the service runs it on its worker
 thread. Parquet export for E2 is not built yet.
 """
@@ -25,6 +32,7 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import string
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -35,7 +43,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from kubepulse.runtime.frame import Block, align_down, from_blocks
+from kubepulse.runtime.frame import SOURCES, Block, FilledRows, SeriesKey, align_down, from_blocks
 from kubepulse.runtime.types import EntityKind, FeatureFrame, Interrupted, StopFlag
 from kubepulse.service.promql import PromqlError, Series
 
@@ -378,6 +386,24 @@ def heartbeat_provider(tracker: HeartbeatSource, nodes: Callable[[], Iterable[st
     return provide
 
 
+class FallbackSource(Protocol):
+    """Values of queried node features from another channel than the metrics store, for windows the
+    store has no sample of (data-formats §5, "NodeReport fallback"):
+    `kubepulse.service.probereports.ProbeReports`, structurally."""
+
+    @property
+    def source(self) -> str:
+        """The `source` name filled rows and detection signals carry (`nodereport`)."""
+        ...
+
+    @property
+    def features(self) -> frozenset[str]: ...
+
+    def window_values(self, end: float, span: float) -> Mapping[str, Mapping[str, float]]:
+        """feature -> node -> the value for the window (end - span, end]; nodes without one left out."""
+        ...
+
+
 def drain_state_provider(states: Callable[[], Mapping[str, tuple[bool, bool]]]) -> Provider:
     """`drain_state` from core's cache: `states()` maps node -> (cordoned, upgrade window active)."""
 
@@ -405,6 +431,7 @@ class FeatureExtractor:
         clock: Callable[[], float] = time.time,
         nodes: Callable[[], Iterable[str]] | None = None,
         body_budget_bytes: int = BODY_BUDGET_BYTES,
+        fallback: FallbackSource | None = None,
     ) -> None:
         if window_seconds < 1:
             raise ValueError("window_seconds must be at least 1")
@@ -417,9 +444,12 @@ class FeatureExtractor:
         self.max_points = max_points_per_query
         self.retention = provider_retention_seconds
         self.body_budget = body_budget_bytes
+        self.fallback = fallback
         self._clock = clock
         self._nodes = nodes
         self._samples: dict[str, dict[float, dict[str, float]]] = {}
+        # Fallback values kept for windows the store had no sample of: feature -> end -> node -> value.
+        self._fills: dict[str, dict[float, dict[str, float]]] = {}
         self.errors: dict[str, str] = {}  # "<feature>/<kind>" -> PromqlError kind, from the last extract
 
     def queries(self, features: Collection[str] | None = None) -> list[tuple[str, EntityKind, str]]:
@@ -452,7 +482,8 @@ class FeatureExtractor:
 
         A failing query (any of its batches) leaves its feature out (recorded in `errors`). When
         every query fails because the store is unreachable or timing out, the last error is raised
-        (the providers are sampled first, so a late score of this window has their samples).
+        (the providers and the fallback are sampled first, so a late score of this window has their
+        samples). Rows filled from the fallback are listed in the frame's `attrs[SOURCES]`.
         """
         step = int(step or self.step)
         if step < 1:
@@ -476,13 +507,20 @@ class FeatureExtractor:
                         store_failures += 1
                         last_error = exc
                     continue
-        # Provider samples are taken before an unreachable store fails the extraction, so a window
-        # scored late once the store is back has them (data-formats §5, "Late windows").
+        # Provider and fallback samples are taken before an unreachable store fails the extraction,
+        # so a window scored late once the store is back has them (data-formats §5, "Late windows").
         provided = self._provided(start, end, step, features)
-        if attempts and store_failures == attempts and last_error is not None:
+        store_down = bool(attempts and store_failures == attempts)
+        self._sample_fallback(end, step, features, blocks, store_down=store_down)
+        if store_down and last_error is not None:
             raise last_error
         blocks.extend(provided)
-        return from_blocks(blocks)
+        fills, filled = self._fallback_blocks(start, end, step, features, blocks)
+        blocks.extend(fills)
+        frame = from_blocks(blocks)
+        if filled is not None:
+            frame.attrs[SOURCES] = filled
+        return frame
 
     def _batches(self, kind: EntityKind, points: int) -> list[tuple[str | None, int]]:
         """(node matcher or None for every node, expected series) per request group of one query.
@@ -569,3 +607,102 @@ class FeatureExtractor:
                     )
                 )
         return blocks
+
+    # ------------------------------------------------------------ fallback (NodeReport) values
+
+    def _fallback_features(self, features: Collection[str] | None) -> tuple[str, ...]:
+        """The queried node features the fallback can fill, limited to `features`."""
+        if self.fallback is None:
+            return ()
+        offered = self.fallback.features
+        return tuple(
+            f.name
+            for f in self.catalogue.features
+            if f.name in offered and "node" in f.queries and (features is None or f.name in features)
+        )
+
+    @staticmethod
+    def _present(
+        blocks: Iterable[Block], names: Collection[str], times: Collection[float]
+    ) -> dict[str, set[tuple[str, float]]]:
+        """feature -> the (node, ts) points among `times` that the store's blocks hold a value for."""
+        wanted = np.asarray(sorted(times), dtype=np.float64)
+        out: dict[str, set[tuple[str, float]]] = {}
+        for block in blocks:
+            if block.entity_kind != "node" or block.feature not in names:
+                continue
+            hits = block.ts[np.isfinite(block.values) & np.isin(block.ts, wanted)]
+            if hits.size:
+                out.setdefault(block.feature, set()).update((block.entity, float(t)) for t in hits.tolist())
+        return out
+
+    def _sample_fallback(
+        self,
+        end: float,
+        step: int,
+        features: Collection[str] | None,
+        blocks: list[Block],
+        *,
+        store_down: bool,
+    ) -> None:
+        """Ask the fallback for the present window's values and keep those the store lacks at `end`
+        (every node's when the store did not answer or the feature's query failed). Only at the
+        window step and for the present window, like the providers' samples."""
+        if self.fallback is None or step != self.step:
+            return
+        now = self._clock()
+        if abs(now - end) > 2 * self.step:
+            return
+        names = self._fallback_features(features)
+        if not names:
+            return
+        values = self.fallback.window_values(end, float(span_seconds(self.step)))
+        present = {} if store_down else self._present(blocks, names, (end,))
+        for name in names:
+            failed = store_down or f"{name}/node" in self.errors
+            have = present.get(name, set())
+            kept = self._fills.setdefault(name, {})
+            kept[end] = {
+                node: float(value)
+                for node, value in sorted((values.get(name) or {}).items())
+                if math.isfinite(value) and (failed or (node, end) not in have)
+            }
+            for ts in [t for t in kept if t < now - self.retention]:
+                del kept[ts]
+
+    def _fallback_blocks(
+        self, start: float, end: float, step: int, features: Collection[str] | None, blocks: list[Block]
+    ) -> tuple[list[Block], FilledRows | None]:
+        """Kept fallback values in [start, end] where the store's blocks have no value, as blocks
+        and the frame's `FilledRows`. Window-step frames only."""
+        if self.fallback is None or step != self.step or not self._fills:
+            return [], None
+        kept: dict[str, dict[float, dict[str, float]]] = {}
+        times: set[float] = set()
+        for name in self._fallback_features(features):
+            for ts, per_node in self._fills.get(name, {}).items():
+                if per_node and start <= ts <= end:
+                    kept.setdefault(name, {})[ts] = per_node
+                    times.add(ts)
+        if not kept:
+            return [], None
+        present = self._present(blocks, kept, times)
+        source = self.fallback.source
+        out: list[Block] = []
+        points: dict[SeriesKey, dict[float, str]] = {}
+        for name, by_ts in sorted(kept.items()):
+            have = present.get(name, set())
+            series: dict[str, tuple[list[float], list[float]]] = {}
+            for ts in sorted(by_ts):
+                for node, value in by_ts[ts].items():
+                    if (node, ts) in have:
+                        continue  # the store has it now (queued samples arrived): the store wins
+                    stamps, values = series.setdefault(node, ([], []))
+                    stamps.append(ts)
+                    values.append(value)
+            for node, (stamps, values) in sorted(series.items()):
+                out.append(
+                    Block("node", node, name, np.asarray(stamps, np.float64), np.asarray(values, np.float64))
+                )
+                points[("node", node, name)] = dict.fromkeys(stamps, source)
+        return out, FilledRows(points) if points else None

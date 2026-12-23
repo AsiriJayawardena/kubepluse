@@ -424,6 +424,7 @@
                 "maxWindows": {"type": "integer", "minimum": 1, "maximum": 1440}
               }
             },
+            "nodeReportFallback": {"type": "boolean", "description": "Score the probe features from each node's NodeReport while the metrics store has no sample of them (config.md, \"The evaluation loop\")."},
             "detectionRetentionDays": {"type": "integer", "minimum": 1}
           }
         }

@@ -1039,14 +1039,12 @@ def test_probe_drops_on_two_nodes_are_one_network_incident() -> None:
 
 def test_a_detection_with_no_known_reason_is_unknown_with_its_signals() -> None:
     engine = IncidentEngine()
-    det = detection("worker-1", 60, [("probe_dns_success", -0.4)], risk=0.65, detector="holt-winters")
+    det = detection("worker-1", 60, [("cpu_saturation", 0.4)], risk=0.65, detector="holt-winters")
     result = engine.evaluate(at(60), Inputs(nodes=healthy_nodes("worker-1", "worker-2"), detections=[det]))
     (update,) = result.updates
     assert update.kind == "opened"
     assert (update.incident.entity_key, update.incident.type) == ("/Node//worker-1", "unknown")
-    assert (
-        "probe_dns_success fell by 0.4 (holt-winters on worker-1, risk 0.65)" in update.incident.likely_cause
-    )
+    assert "cpu_saturation rose by 0.4 (holt-winters on worker-1, risk 0.65)" in update.incident.likely_cause
     assert update.incident.cause.confidence == 0.3
     below = detection("worker-2", 60, [("cpu_saturation", 0.3)], risk=0.5, detector="holt-winters")
     assert IncidentEngine().evaluate(at(60), Inputs(nodes=healthy_nodes(), detections=[below])).updates == ()

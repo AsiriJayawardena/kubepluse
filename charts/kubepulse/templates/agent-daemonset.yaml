@@ -163,6 +163,18 @@ spec:
             - name: metrics
               containerPort: 9469
               protocol: TCP
+          # Startup can be slow on a loaded node (a cold page cache, a throttled CPU limit); the
+          # startup probe gives it up to 5 minutes before the liveness probe may restart it.
+          startupProbe:
+            httpGet:
+              {{- if $hostNet }}
+              host: 127.0.0.1
+              {{- end }}
+              path: /healthz
+              port: 9469
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               {{- if $hostNet }}
@@ -287,6 +299,19 @@ spec:
               containerPort: 9471
               protocol: TCP
           {{- end }}
+          # otelcol-contrib is a large binary under a 100m CPU limit: on a loaded node it took over
+          # 60 s to open its health port (kind, 2026-12-23), past the liveness budget, and the
+          # sidecar crash-looped. The startup probe allows up to 5 minutes; liveness starts after it.
+          startupProbe:
+            httpGet:
+              {{- if $hostNet }}
+              host: 127.0.0.1
+              {{- end }}
+              path: /
+              port: 13133
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               {{- if $hostNet }}

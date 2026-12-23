@@ -16,6 +16,7 @@ import type {
   StoreCheck,
 } from '../../api/types';
 import type { StateKind } from '../../components/status/StateLabel';
+import { formatTimestamp } from '../../lib/format';
 
 // ------------------------------------------------------------------ view models
 
@@ -146,6 +147,37 @@ function store(c: StoreCheck | undefined): HealthCheck {
   };
 }
 
+/** How core's last request reached the store; never the address itself. */
+export function storeAddressText(a: MetricsStoreCheck['address']): string | null {
+  switch (a?.mode) {
+    case 'service':
+      return 'via Service IP (DNS not used)';
+    case 'dns':
+      return 'DNS';
+    case 'dns_cached':
+      return a.stale_seconds == null ? 'DNS (cached answer)' : `DNS (cached answer, ${a.stale_seconds} s old)`;
+    case 'address':
+      return 'the configured address';
+    default:
+      return null;
+  }
+}
+
+/** Windows kept for a late score; null when none wait. */
+export function backfillText(b: DetectorsCheck['backfill'] | undefined): string | null {
+  if (!b || b.pending <= 0) return null;
+  const oldest = formatTimestamp(b.oldest);
+  return `${b.pending} ${b.pending === 1 ? 'window' : 'windows'} waiting to be scored${oldest ? `, oldest ${oldest}` : ''}`;
+}
+
+/** NodeReport values standing in for missing samples; null when none were used. */
+export function fallbackText(f: DetectorsCheck['fallback']): string | null {
+  const counts = Object.values(f?.filled ?? {});
+  if (counts.length === 0) return null;
+  const nodes = Math.max(...counts);
+  return `probe values from NodeReports for ${nodes} ${nodes === 1 ? 'node' : 'nodes'} (metrics store had no samples)`;
+}
+
 function metricsStore(c: MetricsStoreCheck | undefined): HealthCheck {
   if (!c) return missingCheck('metrics_store', 'Metrics store');
   const missing = c.missing ?? [];
@@ -154,6 +186,8 @@ function metricsStore(c: MetricsStoreCheck | undefined): HealthCheck {
     { label: 'Series last checked', value: c.checked_at ?? null, time: true },
     { label: 'Features with no recent samples', value: c.configured ? (missing.length === 0 ? 'None' : missing.join(', ')) : null, mono: missing.length > 0 },
   ];
+  const via = storeAddressText(c.address);
+  if (via) facts.push({ label: 'Reached', value: via });
   const base = { id: 'metrics_store', title: 'Metrics store', gates: false };
   if (!c.configured) {
     return {
@@ -257,6 +291,10 @@ function detectors(c: DetectorsCheck | undefined): { check: HealthCheck; costs: 
     { label: 'Rollout tracking', value: onOff(c.rollout.tracking) },
     { label: 'Rollout being watched', value: watching ?? 'None', mono: watching !== null },
   ];
+  const waiting = backfillText(c.backfill);
+  if (waiting) facts.push({ label: 'Late windows', value: waiting });
+  const filled = fallbackText(c.fallback);
+  if (filled) facts.push({ label: 'NodeReport fallback', value: filled });
   const base = { id: 'detectors', title: 'Detectors', gates: false, facts };
   if (!c.enabled) {
     return {

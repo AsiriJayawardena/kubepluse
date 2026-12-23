@@ -96,6 +96,15 @@ class BackfillCheck(_Out):
     scored: int = Field(description="Late windows scored this leader term.")
 
 
+class FallbackCheck(_Out):
+    """api.md "Runtime detections": the NodeReport fallback (data-formats §5)."""
+
+    enabled: bool = Field(description="intelligence.runtime.nodeReportFallback is on.")
+    filled: dict[str, int] = Field(
+        description="Feature -> nodes whose value at the last scored window's end came from their NodeReport."
+    )
+
+
 class DetectorsCheck(_Out):
     """api.md "Runtime detections": the runtime evaluation loop as of its last window."""
 
@@ -113,6 +122,9 @@ class DetectorsCheck(_Out):
     costs: dict[str, DetectorCostReport]
     rollout: RolloutTrackingCheck
     backfill: BackfillCheck
+    fallback: FallbackCheck | None = Field(
+        default=None, description="The NodeReport fallback as of the last window (always set by core)."
+    )
 
 
 class IncidentsCheck(_Out):
@@ -960,6 +972,13 @@ class DetectionSignal(_Out):
     entity: str
     delta: float = Field(description="In the feature's unit: observed minus expected (or threshold).")
     weight: float = Field(description="The signal's share of the entity's evidence.")
+    source: Literal["nodereport"] | None = Field(
+        default=None,
+        description=(
+            "nodereport when the value at the detection's window came from the node's NodeReport because "
+            "the metrics store had no sample (data-formats §5, NodeReport fallback); null for the store."
+        ),
+    )
     series_feature: str | None = Field(
         default=None,
         description="The series-catalogue feature that charts this signal (GET /series/features), or null.",

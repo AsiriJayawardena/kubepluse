@@ -361,6 +361,11 @@ intelligence:
     backfill:
       maxMinutes: 30
       maxWindows: 30
+    # NodeReport fallback (docs/specs/config.md, "The evaluation loop"): while the metrics store has
+    # no sample of a node's probe features (the agents' sidecars reach it by DNS name), score them
+    # from the node's NodeReport, which the agent writes through the API server. false = a missing
+    # sample stays missing.
+    nodeReportFallback: true
     # Stored runtime detections older than this are deleted by the daily retention job.
     detectionRetentionDays: 14
 

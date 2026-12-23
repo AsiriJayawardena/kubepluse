@@ -75,3 +75,61 @@ describe('readHealth', () => {
     expect(eventsFailureText('boom')).toMatch(/boom/);
   });
 });
+
+describe('readHealth: late windows, address mode and the NodeReport fallback', () => {
+  const withChecks = (patch: (c: NonNullable<Readiness['checks']>) => void): Readiness => {
+    const copy = structuredClone(readyzFixture);
+    patch(copy.checks);
+    return copy;
+  };
+  const fact = (health: ReturnType<typeof readHealth>, id: string, label: string) =>
+    byId(health, id).facts.find((f) => f.label === label)?.value;
+
+  it('shows nothing extra for a healthy core', () => {
+    const health = readHealth(readyzFixture);
+    expect(fact(health, 'detectors', 'Late windows')).toBeUndefined();
+    expect(fact(health, 'detectors', 'NodeReport fallback')).toBeUndefined();
+    expect(fact(health, 'metrics_store', 'Reached')).toBeUndefined();
+  });
+
+  it('reports windows waiting to be scored and the oldest', () => {
+    const health = readHealth(
+      withChecks((c) => {
+        c.detectors!.backfill = { pending: 4, oldest: '2026-12-15T10:52:00Z', scored: 0 };
+      }),
+    );
+    expect(fact(health, 'detectors', 'Late windows')).toBe('4 windows waiting to be scored, oldest 2026-12-15 10:52:00 UTC');
+  });
+
+  it('words the three address modes and never an address', () => {
+    const mode = (address: NonNullable<Readiness['checks']['metrics_store']>['address']) =>
+      fact(
+        readHealth(
+          withChecks((c) => {
+            c.metrics_store!.address = address;
+          }),
+        ),
+        'metrics_store',
+        'Reached',
+      );
+    expect(mode({ mode: 'service' })).toBe('via Service IP (DNS not used)');
+    expect(mode({ mode: 'dns' })).toBe('DNS');
+    expect(mode({ mode: 'dns_cached', stale_seconds: 90 })).toBe('DNS (cached answer, 90 s old)');
+    expect(mode({ mode: null })).toBeUndefined();
+  });
+
+  it('says how many nodes took probe values from NodeReports', () => {
+    const health = readHealth(
+      withChecks((c) => {
+        c.detectors!.fallback = { enabled: true, filled: { 'probe_success:dns': 2, 'probe_success:cross_node_pod': 3 } };
+      }),
+    );
+    expect(fact(health, 'detectors', 'NodeReport fallback')).toBe('probe values from NodeReports for 3 nodes (metrics store had no samples)');
+    const none = readHealth(
+      withChecks((c) => {
+        c.detectors!.fallback = { enabled: true, filled: {} };
+      }),
+    );
+    expect(fact(none, 'detectors', 'NodeReport fallback')).toBeUndefined();
+  });
+});

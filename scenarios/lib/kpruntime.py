@@ -145,6 +145,31 @@ def first_detected(items: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return best
 
 
+def det_sources(det: Dict[str, Any]) -> List[str]:
+    """The non-store sources of a detection's contributing signals (data-formats section 5 `source`)."""
+    return sorted({str(s.get("source")) for s in det.get("contributing_signals") or [] if isinstance(s, dict) and s.get("source")})
+
+
+def dns_coverage(dets: Sequence[Dict[str, Any]], end: Optional[datetime.datetime], step_s: int = 60) -> Dict[str, Any]:
+    """Windows (window-end `ts`, step_s apart) from the first detection up to the last window that
+    ended at least step_s before `end` (so it has been scored), and which of them have a detection."""
+    times = sorted({t for t in (K.parse_ts(d.get("ts")) for d in dets) if t is not None})
+    out: Dict[str, Any] = {"windows": 0, "covered": 0, "missing": [], "nodereport_detections": sum(1 for d in dets if "nodereport" in det_sources(d))}
+    if not times or end is None:
+        return out
+    have = {K.iso(t) for t in times}
+    t = times[0]
+    last = end - datetime.timedelta(seconds=step_s)
+    while t <= last:
+        out["windows"] += 1
+        if K.iso(t) in have:
+            out["covered"] += 1
+        else:
+            out["missing"].append(K.iso(t))
+        t += datetime.timedelta(seconds=step_s)
+    return out
+
+
 def det_brief(det: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": det.get("id"),
@@ -156,6 +181,7 @@ def det_brief(det: Dict[str, Any]) -> Dict[str, Any]:
         "entity": det.get("entity"),
         "risk": det.get("risk"),
         "features": det_features(det),
+        "sources": det_sources(det),
         "rollout_id": det.get("rollout_id"),
         "step_id": det.get("step_id"),
     }
@@ -919,7 +945,7 @@ def check_s5(cx: Ctx) -> None:
         ok = ("kubernetes %s" % a.bad_zone) in corefile
         cx.add(check("fault_state", "the Corefile's kubernetes plugin serves %s" % a.bad_zone, "pass" if ok else "fail", "Corefile has 'kubernetes %s': %s" % (a.bad_zone, ok)))
     if not cx.has_tok:
-        for cid in ("dns_baseline_detection", "step_detection_aligned", "change_recorded") if a.mode == "fault" else ("no_dns_detection", "change_recorded"):
+        for cid in ("dns_baseline_detection", "dns_detection_continues", "step_detection_aligned", "change_recorded") if a.mode == "fault" else ("no_dns_detection", "change_recorded"):
             cx.skip(cid, cid)
         return
     assert cx.t_inject is not None and cx.end is not None
@@ -955,6 +981,21 @@ def check_s5(cx: Ctx) -> None:
                 "pass" if first is not None else "fail",
                 "%d baseline detection(s) on %s; first %s" % (len(base), nodes, det_brief(first) if first else None),
                 value={"nodes": nodes, "count": len(base)},
+            )
+        )
+        # Does detection keep up for the whole outage, not just its start? Each 60 s window from the
+        # first DNS detection to the last one scored before the check window ends should have one.
+        # Values the store lacked are filled from NodeReports (data-formats section 5, "NodeReport
+        # fallback"; signal `source: "nodereport"`), which travel through the API server, not DNS.
+        cov = dns_coverage(dns, cx.end)
+        cx.doc["evidence"]["dns_detection_coverage"] = cov
+        cx.add(
+            check(
+                "dns_detection_continues",
+                "a %s detection in every window from the first one until the check window ends (informational; the agents' remote write needs cluster DNS, so later windows rely on the NodeReport fallback)" % feat,
+                "pass" if cov["windows"] and cov["covered"] == cov["windows"] else "fail",
+                "%d of %d windows covered (missing %s); %d detection(s) with a NodeReport-sourced signal" % (cov["covered"], cov["windows"], cov["missing"][:10], cov["nodereport_detections"]),
+                required=False,
             )
         )
         all_nodes = sorted(n.get("metadata", {}).get("name") for n in cx.kjson("get", "nodes").get("items") or [])
@@ -1064,7 +1105,7 @@ def check_s7(cx: Ctx) -> None:
     else:
         cx.add(check("no_oom", "the control (still under the limit) is never OOMKilled", "pass" if not ooms else "fail", "%d container(s) with an OOMKilled termination" % len(ooms)))
     if not cx.has_tok:
-        names = ("incident_opened", "cause_rule", "linked_change", "baseline_detection", "rules_detection", "not_attributed_to_upgrade") if a.mode == "fault" else ("no_incident", "not_attributed_to_upgrade")
+        names = ("incident_opened", "cause_rule", "linked_change", "single_incident", "baseline_detection", "rules_detection", "not_attributed_to_upgrade") if a.mode == "fault" else ("no_incident", "not_attributed_to_upgrade")
         for cid in names:
             cx.skip(cid, cid)
         return
@@ -1083,6 +1124,20 @@ def check_s7(cx: Ctx) -> None:
         if det:
             opened = det.get("reopened_at") or det.get("opened_at")
             cx.set_detect({"ts": opened, "incident_id": det.get("id")}, source="incident")
+        # data-formats §9 Grouping (2026-12-23): the node's OOM and restart detections join the
+        # workload incident, so no incident opens on the pod's node for the same failure.
+        ist, incs = K.recent_incidents(cx.core, cx.t_inject - datetime.timedelta(seconds=5))
+        node_keys = {"/Node//%s" % n for n in nodes}
+        on_node = [{"id": it.get("id"), "type": it.get("type"), "entity": K.entity_key(it)} for it in incs if K.entity_key(it) in node_keys]
+        det_refs = [t.get("ref") for t in ((det or {}).get("triggers") or []) if t.get("kind") == "detection"]
+        cx.add(
+            check(
+                "single_incident",
+                "one incident for the failure: no incident opens on the pod's node, and the node's detections are among the workload incident's triggers",
+                "pass" if ist == 200 and not on_node and det_refs else "fail",
+                "HTTP %s; incidents on %s opened after inject: %s; detection triggers of the workload incident: %s" % (ist, sorted(node_keys), on_node, det_refs[:5]),
+            )
+        )
         base = [d for d in node_dets if d.get("mode") == "baseline" and set(det_features(d)) & set(restart_feats)]
         rules = [d for d in node_dets if d.get("detector") == "rules" and set(det_features(d)) & set(oom_feats)]
         first_base = first_detected(base)
@@ -1334,6 +1389,19 @@ def cmd_selftest(_a: argparse.Namespace) -> int:
     assert known_ts(dict(d4, late=False)) == "2026-12-21T10:01:00Z"
     assert first_by_ts([d2, d4])["id"] == "d_4" and first_detected([d2, d4])["id"] == "d_2"
     assert first_detected([d4])["id"] == "d_4" and det_brief(d4)["late"] is True
+    # Coverage of a DNS outage: windows 10:01..10:04 scored by the check at 10:05:30; 10:03 missing.
+    nr = {"feature": "probe_dns_success", "source": "nodereport"}
+    cov_dets = [
+        {"ts": "2026-12-21T10:01:00Z", "contributing_signals": [{"feature": "probe_dns_success"}]},
+        {"ts": "2026-12-21T10:02:00Z", "contributing_signals": [nr]},
+        {"ts": "2026-12-21T10:02:00Z", "contributing_signals": [{"feature": "probe_dns_success"}]},
+        {"ts": "2026-12-21T10:04:00Z", "contributing_signals": [nr]},
+    ]
+    cov = dns_coverage(cov_dets, P("2026-12-21T10:05:30Z"))
+    assert cov["windows"] == 4 and cov["covered"] == 3 and cov["nodereport_detections"] == 2, cov
+    assert [m[11:16] for m in cov["missing"]] == ["10:03"], cov
+    assert dns_coverage([], P("2026-12-21T10:05:30Z"))["windows"] == 0
+    assert det_sources(cov_dets[1]) == ["nodereport"] and det_sources(cov_dets[0]) == []
     assert in_window("2026-12-21T10:04:00Z", P("2026-12-21T10:00:00Z"), P("2026-12-21T10:05:00Z"))
     assert not in_window("2026-12-21T10:06:00Z", P("2026-12-21T10:00:00Z"), P("2026-12-21T10:05:00Z"))
     hist = [

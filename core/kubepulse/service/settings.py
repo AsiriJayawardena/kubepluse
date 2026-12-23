@@ -381,6 +381,8 @@ class RuntimeConfig(_Model):
     hysteresis: Hysteresis = Field(default_factory=Hysteresis)
     rollout: RolloutConfig = Field(default_factory=RolloutConfig)
     backfill: BackfillConfig = Field(default_factory=BackfillConfig)
+    # data-formats §5 "NodeReport fallback": probe features from the NodeReports while the store has none.
+    node_report_fallback: bool = True
     detection_retention_days: int = Field(default=14, ge=1)
 
 

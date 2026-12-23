@@ -23,15 +23,29 @@ FeatureFrame = pd.DataFrame
 
 @dataclass(frozen=True)
 class Signal:
-    """One contributing signal: `delta` in the feature's unit, `weight` its share of the evidence."""
+    """One contributing signal: `delta` in the feature's unit, `weight` its share of the evidence.
+
+    `source` names where the signal's value at the detection's window came from when it was not the
+    metrics store (`nodereport`: data-formats §5, "NodeReport fallback"); None for the store. The
+    §5 document carries it only when set, so documents without it are unchanged.
+    """
 
     feature: str
     entity: str
     delta: float
     weight: float
+    source: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"feature": self.feature, "entity": self.entity, "delta": self.delta, "weight": self.weight}
+        doc: dict[str, Any] = {
+            "feature": self.feature,
+            "entity": self.entity,
+            "delta": self.delta,
+            "weight": self.weight,
+        }
+        if self.source is not None:
+            doc["source"] = self.source
+        return doc
 
 
 @dataclass(frozen=True)

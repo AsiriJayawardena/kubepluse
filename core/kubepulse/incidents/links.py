@@ -155,6 +155,17 @@ def ends_cordon(change: ChangeView) -> bool:
     return change.op == "delete" or (change.op == "update" and "uncordoned" in change.summary)
 
 
+# The pod-template annotation `kubectl rollout restart` stamps.
+RESTART_MARKERS: Final = ("kubectl.kubernetes.io/restartedAt",)
+
+
+def restart_only(change: ChangeView) -> bool:
+    """A record whose every changed field is a restart marker (`kubectl rollout restart` stamps the pod
+    template). It only makes the pods re-read what they depend on, so it ranks after content changes
+    of the same tier (§9 "Likely trigger change")."""
+    return bool(change.fields) and all(any(m in f for m in RESTART_MARKERS) for f in change.fields)
+
+
 def trigger_cutoff(opened: datetime, signal_starts: Iterable[datetime]) -> datetime:
     """The latest time a likely trigger can have (data-formats §9): the open (or re-open) time, and
     the earliest start of the row's own signals plus `TRIGGER_SKEW`."""
@@ -230,6 +241,8 @@ def related(
         return change.category == "network" or dns_component(change) or network_infrastructure(change)
     if change.object == entity_key or change.object in set(configmaps) or change.object in set(node_keys):
         return True
+    if incident_type == "network":  # a node's probe drop: the same candidates as the cluster's
+        return change.category == "network" or dns_component(change) or network_infrastructure(change)
     return incident_type == "unschedulable" and is_node_scheduling_change(change)
 
 
@@ -320,7 +333,7 @@ def trigger_change(
         if not tiered:
             return None
         best = min(t for t, _ in tiered)
-        return max((c for t, c in tiered if t == best), key=lambda c: (c.ts, c.id))
+        return max((c for t, c in tiered if t == best), key=_nearest)
     candidates = [
         c
         for c in linked
@@ -328,7 +341,12 @@ def trigger_change(
     ]
     if not candidates:
         return None
-    return max(candidates, key=lambda c: (c.ts, c.id))
+    return max(candidates, key=_nearest)
+
+
+def _nearest(change: ChangeView) -> tuple[bool, datetime, str]:
+    """Order within one tier: a content change before a restart-only one, then the nearest in time."""
+    return (not restart_only(change), change.ts, change.id)
 
 
 # ---------------------------------------------------------------- findings

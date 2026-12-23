@@ -27,9 +27,9 @@ Ground truth (`scenario.yaml`):
 
 ```bash
 bash scenarios/run.sh scenarios/S5-coredns-misconfig --check
-KUBEPULSE_DASHBOARD_TOKEN="$(cat ~/.kubepulse/dashboard-token)" bash scenarios/run.sh scenarios/S5-coredns-misconfig --reuse-cluster --run-id token-fault-1
-KUBEPULSE_DASHBOARD_TOKEN="$(cat ~/.kubepulse/dashboard-token)" bash scenarios/run.sh scenarios/S5-coredns-misconfig --reuse-cluster --run-id token-control-1 --control
-grep -rqF -- "$(head -c 8 ~/.kubepulse/dashboard-token)" results/scenarios/S5-coredns-misconfig/token-fault-1 && echo LEAK || echo clean
+KUBEPULSE_DASHBOARD_TOKEN="$(cat ~/.kubepulse/dashboard-token)" bash scenarios/run.sh scenarios/S5-coredns-misconfig --reuse-cluster --run-id token-fault-N
+KUBEPULSE_DASHBOARD_TOKEN="$(cat ~/.kubepulse/dashboard-token)" bash scenarios/run.sh scenarios/S5-coredns-misconfig --reuse-cluster --run-id token-control-N --control
+grep -rqF -- "$(head -c 8 ~/.kubepulse/dashboard-token)" results/scenarios/S5-coredns-misconfig/token-fault-N && echo LEAK || echo clean
 ```
 
 The fault breaks DNS for the whole cluster until `recover.sh` runs, about 11 minutes after inject (the 10-minute detection window plus grace).
@@ -38,16 +38,19 @@ The fault breaks DNS for the whole cluster until `recover.sh` runs, about 11 min
 
 - The runtime watcher (`scenarios/lib/kpruntime.py watch`) records new detections, incidents, the detector loop's results and the metrics store's state every 10 s. Detections with `probe_dns_success` are marked `expected`.
 - **T_detect** is the earliest detection with `probe_dns_success` after inject: its window end, or its `evaluated_at` when it is late (scored after the metrics store came back, data-formats §5), which is likely here because the outage can cut core off from the store. **Lead time** = T_impact − T_detect.
-- **KubePulse's own data path uses cluster DNS.** Core reaches VictoriaMetrics, and the agents' otelcol remote-writes to it, by Service name. During the fault the detector loop may skip windows (`skipped_metrics_store`), and samples reach the store late from otelcol's on-disk queue, after their windows were scored. `ground-truth.json` records the loop's results during the window (`evidence.metrics_path`), so a miss can be told apart from a blind spot.
+- **KubePulse's own data path.** Since 2026-12-23 core reaches VictoriaMetrics by the Service's ClusterIP (`checks.metrics_store.address.mode` `service`), so DNS is not on its path. The agents' otelcol still remote-writes by Service name: once its connections close it cannot resolve the store, and its samples wait in the on-disk queue. For the three probe ratios, core then takes the agents' NodeReport values, which travel through the API server (data-formats §5, "NodeReport fallback"; the signal carries `source: "nodereport"`). `ground-truth.json` records the loop's results, the address mode and late detections (`evidence.metrics_path`), and how many windows had a detection (`evidence.dns_detection_coverage`), so a miss can be told apart from a blind spot.
 
 ## Runs
 
-Both runs on `kubepulse-default` (recreated 2026-12-22), with `--reuse-cluster`, so they are **not reportable**. `KUBEPULSE_DASHBOARD_TOKEN` was set from the user's token file, and each run directory was grepped for the token's first 8 characters afterwards: clean.
+All runs on `kubepulse-default` (recreated 2026-12-22), with `--reuse-cluster`, so they are **not reportable**. `KUBEPULSE_DASHBOARD_TOKEN` was set from the user's token file, and each run directory was grepped for the token's first 8 characters afterwards: clean. The `-1` runs (2026-12-22) used the build before the fixes below. `token-fault-2` (2026-12-23) had the store reached by Service IP, late windows, DNS-aware incident text and pod-churn routing. `token-fault-3` and `token-control-2` also had the NodeReport fallback, restart-only trigger ranking and the single-node join to an open cluster network incident.
 
 | Run directory | Mode | `pass` (impact) | `ground_truth` | T_detect − T_inject | Lead time | Notes |
 |---|---|---|---|---|---|---|
 | `results/scenarios/S5-coredns-misconfig/token-control-1` | control | true (no impact) | **pass** | none | none | Comment edit recorded as `c_fe87f97f410664e3` (`kubectl-patch`, actor `user`, category `config`, field `data.Corefile`) and on the timeline. No `probe_dns_success` detection in 600 s. Detector loop `ok` in 57/57 samples. Cleanup restored the saved Corefile |
 | `results/scenarios/S5-coredns-misconfig/token-fault-1` | fault | true (10 s) | **fail** | none within 600 s (first detection 623 s, after recovery) | none | KubePulse blind during the outage: see the finding below |
+| `results/scenarios/S5-coredns-misconfig/token-fault-2` | fault | true (23 s) | fail (only the expected `step_detection_aligned` miss) | 64.6 s (`rules`, window 07:40) | −42.5 s | Detected during the outage on all 3 nodes, but only windows 07:40–07:42: otelcol could not resolve the store after that. The `network` incident named DNS but chose the CoreDNS restart as trigger; a stray `unknown` incident opened on worker2 |
+| `results/scenarios/S5-coredns-misconfig/token-fault-3` | fault | true (20 s) | fail (only the expected `step_detection_aligned` miss) | 69.1 s (`rules`, window 09:44) | −50.4 s | Detection in **8 of 8** windows (44 detections with NodeReport values). The `network` incident names DNS and the Corefile change as trigger. One stray `unknown` incident on worker2 remained (a race, see below) |
+| `results/scenarios/S5-coredns-misconfig/token-control-2` | control | true (no impact) | **pass** | none | none | No `probe_dns_success` detection with the NodeReport fallback on; store reached by Service IP in 58/58 samples |
 
 **token-fault-1.** T_inject 2026-12-22T05:23:36.882Z, T_impact 05:23:46.288Z: the DNS ratio fell to 0.0 on every pod 10 s after the patch and restart. The check window ran until 05:33:36, and `recover.sh` restored the Corefile at 05:34:36 (`recover` event 05:34:43).
 
@@ -72,7 +75,14 @@ Both runs on `kubepulse-default` (recreated 2026-12-22), with `--reuse-cluster`,
 | Was there enough history? | Yes. Core had scored about 60 windows since its restart at 04:24, the store held about 11 h, and `rules` needs none |
 | Did the `bad_direction` change or the window mean make the drop too shallow? | No. The feature was 0.0 (every round failed) against the rule's 0.5, and the 05:35 window read 0.25 only because DNS was back halfway through it |
 
-**Second finding: the late incident names an unrelated trigger.** The one incident (`i_c00a8103edc29599`, `network` on `cluster`, `critical`) opened at 05:34:57, after recovery, and resolved at 05:47:12. Its likely cause reads: "Pod network problem: cross-node probes dropped on ... Likely trigger: change c_55c5520891b04e1c at 2026-12-22T05:07:28Z by an unknown manager (deleted)".
+**token-fault-2 and token-fault-3 (2026-12-23).**
+
+- **Detection during the outage.** In `token-fault-2`, `rules` flagged `probe_dns_success` on all three nodes in the 07:40 window, 65 s after inject. The store answered every query through the Service IP (57 of 57 samples). But detections stopped after 07:42 although the ratio stayed 0.00 until recovery. The agents' otelcol logged `lookup kubepulse-vm.kubepulse-system.svc on 10.96.0.10:53: no such host`, so the store held no fresh probe samples and the windows scored empty. With the NodeReport fallback, `token-fault-3` had a detection in 8 of 8 windows (`dns_detection_continues`). From the second window on, the values came from the agents' NodeReports.
+- **The trigger.** The injection patches the Corefile and then restarts CoreDNS 1 s later. In `token-fault-2` the nearer record, the restart (`spec.template.metadata.annotations[kubectl.kubernetes.io/restartedAt]`), was chosen. Restart-only records now rank after content changes of the same tier, and `token-fault-3`'s incident names the Corefile change (`incident_dns_trigger` passes).
+- **The stray node incident.** In both runs one node's first detection came a window before the others', while no cluster network incident was open. It opened an `unknown` incident on that node. The fix after `token-fault-3`: a single node's probe detections hold for `openAfterSeconds` before opening, so the others can join the cluster incident, and if they do open alone the type is `network` on the node (data-formats §9 Grouping). Not yet rerun.
+- **Agents.** No agent or canary restarted during `token-fault-3`'s outage.
+
+**Second finding (token-fault-1, fixed 2026-12-23): the late incident names an unrelated trigger.** The one incident (`i_c00a8103edc29599`, `network` on `cluster`, `critical`) opened at 05:34:57, after recovery, and resolved at 05:47:12. Its likely cause reads: "Pod network problem: cross-node probes dropped on ... Likely trigger: change c_55c5520891b04e1c at 2026-12-22T05:07:28Z by an unknown manager (deleted)".
 
 - **That change is unrelated.** It is the deletion of Service `s8/s8-web` by S8's cleanup, 16 minutes before the DNS fault.
 - **The real trigger is excluded by the spec.** The Corefile change (`c_512dad07539cd37a`, `/ConfigMap/kube-system/coredns`, category `config`) cannot be linked, because the `network` row accepts only category `network` changes within `changeLookbackMinutes` (data-formats §9, "Likely trigger change").
@@ -96,7 +106,7 @@ A fault run must check:
 3. `dns_baseline_detection`: a baseline detection with `probe_dns_success` within 600 s; which detector, which nodes, T_detect.
 4. `step_detection_aligned`: expected to fail (see above).
 5. `change_recorded`: the change record of `kube-system/coredns` and its timeline item.
-6. Informational: a detection on every node (`dns_detection_every_node`); an incident links the Corefile change (`incident_links_change`); its likely cause says "DNS probes failed" and names the Corefile change as trigger (`incident_dns_trigger`). Before 2026-12-23 neither link was possible (see the second finding).
+6. Informational: a detection on every node (`dns_detection_every_node`); a detection in every window until the check window ends (`dns_detection_continues`); an incident links the Corefile change (`incident_links_change`); its likely cause says "DNS probes failed" and names the Corefile change as trigger (`incident_dns_trigger`). Before 2026-12-23 neither link was possible (see the second finding).
 7. `evidence.metrics_path`: whether the detector loop scored during the fault, `checks.metrics_store.address.mode`, and whether detections were late.
 8. Recovery: `recover` event, and the Corefile equals the saved one after cleanup.
 9. Leak check clean.

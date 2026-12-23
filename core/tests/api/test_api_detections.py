@@ -181,6 +181,7 @@ def test_a_detection_has_the_data_formats_shape_plus_series_feature(
             "entity": "worker-1",
             "delta": -0.9,
             "weight": 0.4,
+            "source": None,  # from the metrics store (data-formats §5, "NodeReport fallback")
             "series_feature": "probe_success:cross_node_pod",
         },
         {
@@ -188,6 +189,7 @@ def test_a_detection_has_the_data_formats_shape_plus_series_feature(
             "entity": "worker-1",
             "delta": -0.9,
             "weight": 0.4,
+            "source": None,
             "series_feature": "node_cpu",
         },
     ]
@@ -214,6 +216,29 @@ def test_series_feature_mapping_covers_every_scored_feature_with_real_series() -
         "pending_pods": None,
         "oom_kills_rate": None,
     }
+
+
+def test_a_signal_filled_from_a_node_report_says_so(tmp_path: Path) -> None:
+    """data-formats §5 "NodeReport fallback": the stored signal's `source` is served as it is, and
+    the explanation's second sentence names the signal (api.md, "Runtime detections")."""
+    core, store = build(tmp_path)
+    doc = det(1, 1, features=("probe_dns_success", "probe_large_payload_success"))
+    doc["contributing_signals"][0]["source"] = "nodereport"
+    doc["explanation"] = (
+        "Node worker-1 breaks static alert rules: probe_dns_success is 0 (rule < 0.5). probe_dns_success "
+        "came from the node's NodeReport: the metrics store had no sample for this window."
+    )
+    store.add_detections([doc])
+    with TestClient(create_app(core, Authenticator("none"), manage_lifecycle=False)) as client:
+        one = client.get(f"/api/v1/detections/{did(1)}").json()
+        listed = client.get("/api/v1/detections").json()["items"][0]
+    assert [(s["feature"], s["source"]) for s in one["contributing_signals"]] == [
+        ("probe_dns_success", "nodereport"),
+        ("probe_large_payload_success", None),
+    ]
+    assert one["explanation"].endswith("the metrics store had no sample for this window.")
+    assert listed == one
+    store.close()
 
 
 def test_series_feature_is_null_for_a_feature_without_a_series(tmp_path: Path) -> None:

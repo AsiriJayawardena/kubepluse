@@ -250,6 +250,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | `recommendation.changed` | to `investigate` | warning | Toast + panel |
 | `recommendation.changed` | to `continue` | info | Panel |
 | `detection.created` | risk ≥ `investigate` | warning | Panel |
+| `detection.created` | `late: true` (data-formats §5 "Late windows"); every late event arriving within 3 s of the previous one joins one group | info | One toast per group with "View detections", for example "6 detections for 10:52–10:57 UTC arrived late" (the metrics store was unreachable; they stay at their own times) |
 | `remediation.updated` | validated, failed or unsafe | info, warning or error | Toast + panel |
 | `agent.silent` / `agent.recovered` | any | warning / info | Panel; overview tile |
 | `incident.opened` | high or critical | error | Toast with "View incident" (none on that incident's page) + panel; overview tile |

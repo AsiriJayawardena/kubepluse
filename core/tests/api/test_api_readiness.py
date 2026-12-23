@@ -21,6 +21,7 @@ from kubepulse.api.models import (
     BackfillCheck,
     DetectorCostReport,
     DetectorsCheck,
+    FallbackCheck,
     MetricsStoreAddress,
     MetricsStoreCheck,
     ReadinessChecks,
@@ -65,6 +66,9 @@ def test_every_check_validates_and_has_exactly_the_model_fields(replica: Replica
             assert_same_fields(annotation, checks[name], optional=optional)
     assert_same_fields(RolloutTrackingCheck, checks["detectors"]["rollout"])
     assert_same_fields(BackfillCheck, checks["detectors"]["backfill"])
+    assert_same_fields(FallbackCheck, checks["detectors"]["fallback"])
+    # data-formats §5 "NodeReport fallback": on by default; nothing filled before a window.
+    assert checks["detectors"]["fallback"] == {"enabled": True, "filled": {}}
 
 
 def test_the_configured_metrics_store_and_detector_shapes(tmp_path: Path) -> None:

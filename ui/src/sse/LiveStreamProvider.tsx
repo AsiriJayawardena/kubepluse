@@ -5,6 +5,7 @@ import { useAuth } from '../api/auth';
 import { useNotificationStore } from '../components/feedback/notificationContext';
 import { createInvalidationBatcher } from './invalidation';
 import { defaultStreamFactory, LiveContext, type LiveState, type LiveStreamFactory } from './live';
+import { createLateDetectionGrouper } from './lateDetections';
 import { notificationFor } from './rules';
 
 export interface LiveStreamProviderProps {
@@ -28,9 +29,11 @@ export function LiveStreamProvider({ children, factory = defaultStreamFactory }:
   useEffect(() => {
     if (!factory) return undefined;
     const batcher = createInvalidationBatcher(queryClient);
+    const late = createLateDetectionGrouper((n) => notifications?.notify(n));
     const stream = factory({
       onEvent: (event) => {
         batcher.push(event);
+        late.push(event);
         const notification = notificationFor(event);
         if (notification) notifications?.notify(notification);
       },
@@ -44,6 +47,7 @@ export function LiveStreamProvider({ children, factory = defaultStreamFactory }:
     return () => {
       stream.stop();
       batcher.cancel();
+      late.cancel();
     };
   }, [factory, queryClient, authVersion, notifications]);
 

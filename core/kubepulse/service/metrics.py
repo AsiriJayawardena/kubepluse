@@ -146,6 +146,12 @@ DETECTOR_WINDOWS: Final = Counter(
     "skipped_metrics_store (the store was unreachable) or error.",
     ["result"],
 )
+FEATURE_FALLBACK: Final = Counter(
+    "kubepulse_core_feature_fallback_total",
+    "Feature values a scored window took at its own end from another source than the metrics store "
+    "(source=nodereport: data-formats §5, NodeReport fallback), one per node.",
+    ["feature", "source"],
+)
 LATE_WINDOWS_DROPPED: Final = Counter(
     "kubepulse_core_detector_late_windows_dropped_total",
     "Skipped windows given up without a late score: too_old (past backfill.maxMinutes), capped "

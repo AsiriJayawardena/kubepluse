@@ -94,6 +94,7 @@ from kubepulse.service.loopwatch import LoopWatch, install_gc_timing
 from kubepulse.service.metrics import AGENTS
 from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.overrides import OverrideState, check_change
+from kubepulse.service.probereports import ProbeReports, max_age_seconds
 from kubepulse.service.promql import PromqlClient
 from kubepulse.service.rollouts import NodeHistory, RolloutTracker
 from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
@@ -252,6 +253,12 @@ class CoreService:
         # Node-list snapshots for the rollout context, on every replica (a leader change keeps them).
         self.rollout_history = NodeHistory()
         self.cache.add_listener(self.rollout_history.on_cache_event)
+        # The probe ratios of recent NodeReports, on every replica, for the NodeReport fallback
+        # (data-formats §5): the detection loop fills store gaps of the probe features from them.
+        self.probe_reports = ProbeReports(
+            max_age_seconds=max_age_seconds(settings.agent.report_seconds, settings.agent.heartbeat_seconds)
+        )
+        self.cache.add_listener(self.probe_reports.on_cache_event)
         self.rollouts: RolloutTracker | None = None
         if settings.intelligence.runtime.enabled:
             self.rollouts = RolloutTracker(
@@ -295,6 +302,7 @@ class CoreService:
             cluster=settings.global_.cluster_name or "default",
             data_dir=options.data_dir,
             rollouts=self.rollouts,
+            fallback=self.probe_reports,
         )
         # The Events store (service/eventstore.py; data-formats §10): leader only, always on. It
         # feeds the incident controller's Event signals and the analysis packs' E items.

@@ -39,6 +39,11 @@ step and the features a fit uses, extracts only those at that step, and passes t
 `discard_stale` the models fitted under a feature definition the catalogue no longer has; a
 detector that discarded any is due at once. Flagged points keep the fingerprint they were flagged
 under and are forgotten when it changes. `use_catalogue` swaps the catalogue everywhere.
+
+**Filled rows** (data-formats §5, "NodeReport fallback"): rows the extractor took from the
+NodeReports because the metrics store had none (`frame.filled_rows`) are scored like any other,
+and `evaluate` marks the signals whose point they are (`risk.with_sources`). Every fit leaves them
+out, as it does drain windows and flagged points.
 """
 
 from __future__ import annotations
@@ -57,7 +62,14 @@ import pandas as pd
 from kubepulse.runtime.detectors.did import DidDetector
 from kubepulse.runtime.detectors.mean_shift import MeanShiftDetector
 from kubepulse.runtime.features import Catalogue, load_catalogue
-from kubepulse.runtime.frame import SeriesKey, ensure_normalized, epoch_seconds, latest_ts
+from kubepulse.runtime.frame import (
+    SeriesKey,
+    ensure_normalized,
+    epoch_seconds,
+    filled_rows,
+    latest_ts,
+    rows_at,
+)
 from kubepulse.runtime.masking import (
     apply_drain_mask,
     apply_rollout_mask,
@@ -67,7 +79,7 @@ from kubepulse.runtime.masking import (
 )
 from kubepulse.runtime.recommend import Recommender, attribute
 from kubepulse.runtime.registry import BuildContext, build_detectors
-from kubepulse.runtime.risk import MIN_REPORTED_RISK
+from kubepulse.runtime.risk import MIN_REPORTED_RISK, with_sources
 from kubepulse.runtime.rollout import (
     NodeListSnapshot,
     NodeTimeline,
@@ -140,6 +152,7 @@ def evaluate(
     for the detectors that support them (`mean-shift`, `did`). `on_error`, when given, receives a
     detector's exception and the evaluation goes on without it; otherwise the exception propagates.
     `grace_seconds` is the churn grace (`masking.drain_grace_seconds` of the window by default).
+    Signals whose point the window filled from another source (`frame.filled_rows`) are marked.
     """
     enabled = set(modes)
     catalogue = catalogue or load_catalogue()
@@ -166,6 +179,9 @@ def evaluate(
             found.extend(d for d in scored if d.risk >= min_risk)
     if ctx is not None:
         found = attribute(found, ctx, params=params, catalogue=catalogue)
+    filled = filled_rows(window)
+    if filled is not None:
+        found = [with_sources(d, filled) for d in found]
     return sorted(found, key=lambda d: (-d.risk, d.detector, d.mode, d.entity_kind, d.entity))
 
 
@@ -374,12 +390,14 @@ class RuntimeEngine:
     ) -> list[str]:
         """Fit the detectors that are due (all with `force`) on drain-masked, clean history.
 
-        Clean history leaves out three things: drain windows (masking, and with `ctx` the rollout
+        Clean history leaves out four things: drain windows (masking, and with `ctx` the rollout
         mask), every point a detection at or above `investigate` named together with the window
-        before it (the sustained score used both), and the history's newest window, which is scored
-        before it is learned. So a detector never learns an anomaly it flagged, or one it has not
-        judged yet. `history.attrs["run_ids"]` (E2: the fitting run ids) is passed on to the model
-        metadata. Returns the names of the detectors fitted.
+        before it (the sustained score used both), the rows filled from another source than the
+        metrics store (`frame.filled_rows`: scored, never fitted), and the history's newest window,
+        which is scored before it is learned. So a detector never learns an anomaly it flagged, one
+        it has not judged yet, or a value the store never held. `history.attrs["run_ids"]` (E2: the
+        fitting run ids) is passed on to the model metadata. Returns the names of the detectors
+        fitted.
 
         `step` is the fit step (`fit_plan`; from the frame's node count when None). With a step F
         coarser than the window W, the drain grace grows by F - W (the mask inputs were sampled
@@ -398,6 +416,9 @@ class RuntimeEngine:
         if ctx is not None:
             drop |= rollout_drop(frame, ctx, params=self.rollout, catalogue=self.catalogue, end=now)
         drop |= self._flag_drop(frame, now, step)
+        filled = filled_rows(history)
+        if filled is not None:
+            drop |= rows_at(frame, filled.points)
         keep = ~drop
         if keep.any():
             seconds = epoch_seconds(frame)
