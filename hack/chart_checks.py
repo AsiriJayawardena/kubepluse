@@ -26,6 +26,8 @@
                                                      kube-state-metrics policies admit only their clients
     chart_checks.py otelcol RENDERED MODE            the otelcol sidecar config: agent scrape, kubelet TLS,
                                                      exporter per mode (bundled|remote-write|scrape)
+    chart_checks.py store-endpoint RENDERED on|off   the agents' remote-write address: init container, memory
+                                                     emptyDir, ${file:} endpoint, one-Service Role (on), none (off)
 
 Each command prints one line per problem and exits 1 if there is any.
 """
@@ -71,6 +73,11 @@ CHART_ONLY_PATHS = (("remediation", "localModel"),)
 # into core's config as collection.prometheusUrl (config.md, collection).
 BUNDLED_PROMQL_URL = "http://kubepulse-vm.kubepulse-system.svc:8428"
 BUNDLED_REMOTE_WRITE_URL = BUNDLED_PROMQL_URL + "/api/v1/write"
+# The agents' remote-write address file (collection.storeAddress.mode auto with the bundled store;
+# agent-protocol.md, Channels, "Remote-write address").
+STORE_ENDPOINT_DIR = "/run/kubepulse/otelcol"
+STORE_ENDPOINT_FILE = STORE_ENDPOINT_DIR + "/remote-write-url"
+STORE_ENDPOINT_REF = "${file:" + STORE_ENDPOINT_FILE + "}"
 
 
 def load_docs(path: str) -> list[dict[str, Any]]:
@@ -886,8 +893,12 @@ def check_otelcol(rendered: str, mode: str) -> list[str]:
     if mode in ("bundled", "remote-write"):
         prw = exp.get("prometheus_remote_write") or {}
         endpoint = (prw.get("http") or {}).get("endpoint")
-        if mode == "bundled" and endpoint != BUNDLED_REMOTE_WRITE_URL:
-            problems.append(f"bundled mode must remote-write to {BUNDLED_REMOTE_WRITE_URL}, got {endpoint}")
+        # With the store-endpoint init container (collection.storeAddress.mode auto) the endpoint is the
+        # file it writes; otherwise the literal Service URL (check_store_endpoint checks the rest).
+        resolved = bool(container(pod_spec(ds), "store-endpoint", init=True))
+        want = STORE_ENDPOINT_REF if resolved else BUNDLED_REMOTE_WRITE_URL
+        if mode == "bundled" and endpoint != want:
+            problems.append(f"bundled mode must remote-write to {want}, got {endpoint}")
         if mode == "remote-write" and not str(endpoint or "").startswith("http"):
             problems.append(f"remote-write mode needs an http(s) endpoint, got {endpoint}")
         wal = (prw.get("wal") or {}).get("directory", "")
@@ -916,6 +927,112 @@ def check_otelcol(rendered: str, mode: str) -> list[str]:
         problems.append("the agent DaemonSet has no otelcol container")
     if not problems:
         print(f"chart_checks: otelcol: {mode} configuration checked")
+    return problems
+
+
+# --------------------------------------------------------------------------- remote-write address
+def check_store_endpoint(rendered: str, expect: str) -> list[str]:
+    """EXPECT on (bundled store, collection.storeAddress.mode auto): the init container store-endpoint
+    runs `resolve-remote-write` for the bundled Service with the agent's image, securityContext and
+    resources and no probes; a memory emptyDir is mounted read-write only there and read-only in agent
+    and otelcol; otelcol's endpoint is that file; the agent gets the file and the Service; a Role in
+    kubepulse-system grants exactly get on services/kubepulse-vm to the agent ServiceAccount.
+    EXPECT off: none of these, and no ${file:} endpoint."""
+    problems: list[str] = []
+    docs = load_docs(rendered)
+    ds = find(docs, "DaemonSet", "kubepulse-agent")
+    spec = pod_spec(ds) if ds else {}
+    init = container(spec, "store-endpoint", init=True)
+    vols = {v["name"]: v for v in spec.get("volumes") or []}
+    role = next(
+        (d for d in docs if d.get("kind") == "Role" and d["metadata"].get("namespace") == "kubepulse-system"
+         and d["metadata"]["name"] == "kubepulse-agent"),
+        None,
+    )
+    binding = next(
+        (d for d in docs if d.get("kind") == "RoleBinding" and d["metadata"].get("namespace") == "kubepulse-system"
+         and d["metadata"]["name"] == "kubepulse-agent"),
+        None,
+    )
+    cm = find(docs, "ConfigMap", "kubepulse-otelcol")
+    endpoint = None
+    if cm is not None:
+        cfg = yaml.safe_load(cm["data"]["config.yaml"])
+        endpoint = (((cfg.get("exporters") or {}).get("prometheus_remote_write") or {}).get("http") or {}).get("endpoint")
+    if expect == "off":
+        if init:
+            problems.append("init container store-endpoint rendered")
+        if "otelcol-endpoint" in vols:
+            problems.append("volume otelcol-endpoint rendered")
+        if role is not None or binding is not None:
+            problems.append("Role or RoleBinding kubepulse-system/kubepulse-agent rendered")
+        if endpoint is not None and "${file:" in str(endpoint):
+            problems.append(f"otelcol endpoint {endpoint!r} reads a file")
+        for c in spec.get("containers") or []:
+            if any(str(e.get("name", "")).startswith("KUBEPULSE_REMOTE_WRITE_") for e in c.get("env") or []):
+                problems.append(f"container {c.get('name')} has KUBEPULSE_REMOTE_WRITE_* variables")
+        if not problems:
+            print("chart_checks: store-endpoint: off (literal endpoint, no init container, no Role)")
+        return problems
+    if expect != "on":
+        return [f"unknown expectation {expect!r}"]
+    if ds is None:
+        return ["no agent DaemonSet"]
+    agent = container(spec, "agent")
+    otel = container(spec, "otelcol")
+    if not init:
+        return ["no init container store-endpoint"]
+    want_args = [
+        "resolve-remote-write",
+        "--namespace=kubepulse-system",
+        "--service=kubepulse-vm",
+        f"--url={BUNDLED_REMOTE_WRITE_URL}",
+        f"--out={STORE_ENDPOINT_FILE}",
+        "--timeout=10s",
+    ]
+    if [str(a) for a in init.get("args") or []] != want_args:
+        problems.append(f"store-endpoint args {init.get('args')}, want {want_args}")
+    if init.get("command"):
+        problems.append("store-endpoint must use the image entrypoint (kubepulse-agent), not a command")
+    if init.get("image") != agent.get("image"):
+        problems.append("store-endpoint must use the agent image")
+    if init.get("securityContext") != agent.get("securityContext"):
+        problems.append("store-endpoint securityContext differs from the agent's")
+    if init.get("resources") != agent.get("resources"):
+        problems.append("store-endpoint resources differ from the agent's")
+    for probe in ("startupProbe", "livenessProbe", "readinessProbe"):
+        if probe in init:
+            problems.append(f"store-endpoint has a {probe} (it runs once)")
+    if init.get("env") or init.get("envFrom"):
+        problems.append("store-endpoint needs no environment (flags only)")
+    mounts = {m["name"]: m for m in init.get("volumeMounts") or []}
+    if set(mounts) != {"otelcol-endpoint"}:
+        problems.append(f"store-endpoint mounts {sorted(mounts)}, want only otelcol-endpoint")
+    elif mounts["otelcol-endpoint"].get("mountPath") != STORE_ENDPOINT_DIR or mounts["otelcol-endpoint"].get("readOnly"):
+        problems.append(f"store-endpoint must mount otelcol-endpoint read-write at {STORE_ENDPOINT_DIR}")
+    vol = vols.get("otelcol-endpoint") or {}
+    if (vol.get("emptyDir") or {}).get("medium") != "Memory" or not (vol.get("emptyDir") or {}).get("sizeLimit"):
+        problems.append(f"volume otelcol-endpoint must be a memory emptyDir with a sizeLimit, got {vol}")
+    for c in (agent, otel):
+        m = next((m for m in c.get("volumeMounts") or [] if m["name"] == "otelcol-endpoint"), None)
+        if m is None or m.get("mountPath") != STORE_ENDPOINT_DIR or m.get("readOnly") is not True:
+            problems.append(f"{c.get('name')} must mount otelcol-endpoint read-only at {STORE_ENDPOINT_DIR}")
+    env = {e["name"]: e.get("value") for e in agent.get("env") or []}
+    if env.get("KUBEPULSE_REMOTE_WRITE_ADDRESS_FILE") != STORE_ENDPOINT_FILE:
+        problems.append("agent KUBEPULSE_REMOTE_WRITE_ADDRESS_FILE is not the address file")
+    if env.get("KUBEPULSE_REMOTE_WRITE_SERVICE") != "kubepulse-system/kubepulse-vm":
+        problems.append("agent KUBEPULSE_REMOTE_WRITE_SERVICE is not kubepulse-system/kubepulse-vm")
+    if endpoint != STORE_ENDPOINT_REF:
+        problems.append(f"otelcol endpoint {endpoint!r}, want {STORE_ENDPOINT_REF!r}")
+    want_rules = [{"apiGroups": [""], "resources": ["services"], "resourceNames": ["kubepulse-vm"], "verbs": ["get"]}]
+    if role is None or role.get("rules") != want_rules:
+        problems.append(f"Role kubepulse-system/kubepulse-agent must grant exactly {want_rules}")
+    want_ref = {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "kubepulse-agent"}
+    want_subjects = [{"kind": "ServiceAccount", "name": "kubepulse-agent", "namespace": "kubepulse-agent"}]
+    if binding is None or binding.get("roleRef") != want_ref or binding.get("subjects") != want_subjects:
+        problems.append("RoleBinding kubepulse-system/kubepulse-agent must bind that Role to kubepulse-agent/kubepulse-agent only")
+    if not problems:
+        print("chart_checks: store-endpoint: on (init container, memory emptyDir, ${file:} endpoint, one-Service Role)")
     return problems
 
 
@@ -1071,6 +1188,8 @@ def main(argv: list[str]) -> int:
         problems = check_netpols(args[0])
     elif cmd == "otelcol" and len(args) == 2:
         problems = check_otelcol(*args)
+    elif cmd == "store-endpoint" and len(args) == 2:
+        problems = check_store_endpoint(*args)
     else:
         print(__doc__, file=sys.stderr)
         return 2

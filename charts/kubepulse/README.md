@@ -187,7 +187,9 @@ ADR-0004: the agent's data channel and a reused metrics store; KubePulse builds 
 
 - **Core queries** `http://kubepulse-vm.kubepulse-system.svc:8428` (PromQL at `/api/v1/query` and
   `/api/v1/query_range`); the chart renders this URL into core's config as `collection.prometheusUrl`.
-- **Agents remote-write** to `http://kubepulse-vm.kubepulse-system.svc:8428/api/v1/write`.
+- **Agents remote-write** to `http://kubepulse-vm.kubepulse-system.svc:8428/api/v1/write`, by the
+  Service's ClusterIP with `collection.storeAddress.mode: auto` (the default; see
+  [Remote-write address](#remote-write-address-collectionstoreaddress) below), by the DNS name with `dns`.
 - `ci/kind-values.yaml` uses 2 days of retention, 2Gi of storage and 100m/256Mi.
 - **Every `resources` block accepts `cpuLimit`** (core, agent, otelcol, canary, VictoriaMetrics):
   the CPU request stays `cpu`, the limit becomes `cpuLimit` when set. Memory is always request = limit.
@@ -229,7 +231,7 @@ collector, contrib 0.166.0, and runs as shown on kind:
 |---|---|
 | Receivers | `prometheus` scraping the agent at `127.0.0.1:9469` every 15 s (plus the collector's own metrics at `127.0.0.1:9470`); `kubelet_stats` every 30 s, groups `node` and `pod`, with the agent's ServiceAccount (`nodes/stats` get) |
 | Processors | `memory_limiter` (80% of the container limit; `GOMEMLIMIT` is set to 80% too), `resource` (`node` = this node; `namespace` and `pod` from the kubelet stats), `batch` |
-| Exporter | `prometheus_remote_write` with `retry_on_failure` and its write-ahead log at `agent.otelcol.queueDir` |
+| Exporter | `prometheus_remote_write` with `retry_on_failure` and its write-ahead log at `agent.otelcol.queueDir`; endpoint `${file:/run/kubepulse/otelcol/remote-write-url}` with the bundled store and `collection.storeAddress.mode: auto`, the literal URL otherwise |
 | Extensions | `health_check` at `127.0.0.1:13133` (the probes) |
 
 - **Buffering.** The pinned collector's remote-write exporter does not support `sending_queue`,
@@ -263,6 +265,42 @@ collector, contrib 0.166.0, and runs as shown on kind:
   not declared as container ports, so they cannot block scheduling next to another host-network
   collector. A collector that already uses those ports on a node makes the sidecar fail its
   listener (visible in its log).
+
+#### Remote-write address (`collection.storeAddress`)
+
+With the store's DNS name as the endpoint, a broken cluster DNS stops the data channel once the
+sidecar's connections close: in scenario S5 on kind the sidecars logged `no such host` and queued
+for the whole outage, so kubelet stats and the agents' own series stalled. With the bundled store
+and `collection.storeAddress.mode: auto` (the default) the chart avoids DNS here:
+
+- The agent pod gets an **init container `store-endpoint`** (the agent image, running
+  `kubepulse-agent resolve-remote-write`, with the agent's securityContext and resources). Once per
+  pod start it reads the Service `kubepulse-vm` through the API server, which the pod reaches by
+  address, and writes the remote-write URL with the host replaced by the Service's ClusterIP into a
+  memory emptyDir (`/run/kubepulse/otelcol/remote-write-url`, 1Mi limit). otelcol reads it as its
+  endpoint; basic auth is unchanged. The network path is the same as before: the DNS name resolved
+  to that ClusterIP.
+- **Any problem keeps the DNS URL** (headless Service, port not served, API error, the 10 s
+  timeout), and the init container always exits 0, so it never stops the agent and its heartbeat
+  from starting. Its log line says `mode` (`service` or `dns`) and, for `dns`, the reason. If it
+  cannot write the file at all, the otelcol sidecar fails to start (its log names the missing file)
+  while the agent keeps running.
+- **RBAC:** a Role `kubepulse-agent` in `kubepulse-system` with `get` on that one Service
+  (`resourceNames: [kubepulse-vm]`), bound to the agent ServiceAccount.
+- **Visibility:** `kubepulse_agent_remote_write_address{node,mode}` is 1 for the mode the pod
+  started with. The agent re-reads the Service every 10 minutes (one cached read per node).
+- **Recreating the store Service needs an agent restart.** A ClusterIP never changes while its
+  Service exists, but a Service deleted and created again (for example `kubectl delete service`
+  followed by `helm upgrade`, which leaves the agent pods running) usually gets a new one, and the
+  sidecars keep writing to the old address, queueing in their write-ahead log.
+  `kubepulse_agent_remote_write_address_stale` turns 1 and the agent logs a warning; then restart
+  the agents, and the queued data replays:
+  `kubectl -n kubepulse-agent rollout restart daemonset/kubepulse-agent`. The same metric is 1 on
+  a pod that started with the DNS URL (the API server was unreachable at that moment) while the
+  Service is usable now; a restart moves it to the ClusterIP.
+
+With `collection.storeAddress.mode: dns`, or with an existing Prometheus, none of this renders: no
+init container, no Role, the literal URL, and no extra API calls.
 
 ## AI provider
 
@@ -507,6 +545,7 @@ No identity can read Secrets, no rule uses a wildcard, and no binding references
 | `kubepulse-core` (Role, `kubepulse-agent`) | `get`, `list`, `watch` Leases (agent heartbeats; silent nodes) |
 | `kubepulse-agent` (ClusterRole) | `get`, `list`, `watch` nodes; `get` `nodes/stats` (the otelcol `kubelet_stats` receiver, only when `agent.otelcol.enabled`); `get`, `create`, `update`, `patch` `nodefacts`, `nodereports` and their status |
 | `kubepulse-agent` (Role, `kubepulse-agent`) | `get`, `create`, `update`, `patch` Leases (heartbeat `kubepulse-agent-<node>`); `get`, `list`, `watch` pods (canary discovery, only when `canary.enabled`) |
+| `kubepulse-agent` (Role, `kubepulse-system`) | `get` on the one Service `kubepulse-vm` (`resourceNames`), for the remote-write address; only with the bundled store, `collection.storeAddress.mode: auto` and `agent.otelcol.enabled` ([Remote-write address](#remote-write-address-collectionstoreaddress)) |
 | `kubepulse-kube-state-metrics` (ClusterRole; bundled) | `list`, `watch` only, on exactly the collectors in its `--resources` flag (both come from one list in `_helpers.tpl`): nodes, pods, and the daemon sets, stateful sets and deployments that own them. Only what the series catalogue and the detector features use (`kube_pod_info`, `kube_pod_container_status_restarts_total`, and `kube_pod_container_status_last_terminated_reason` for `oom_kills_rate`; all from the pods collector); add a resource only together with the series that needs it. **Not** `secrets` (kube-state-metrics enables that collector by default; the chart sets `--resources` explicitly and adds `--metric-denylist=kube_secret_.*`) and not `configmaps`. `chart_checks.py ksm` enforces all of this |
 | `kubepulse-vm` (VictoriaMetrics) | none: no bindings, no token |
 | `kubepulse-canary` | none: no bindings, no token |

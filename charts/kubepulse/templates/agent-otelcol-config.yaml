@@ -25,10 +25,20 @@ Every key was checked against the pinned collector, otel/opentelemetry-collector
 - Ports on the node's loopback (hostNetwork): 13133 health, 9470 the collector's own metrics.
   They are not declared as container ports, so they cannot block scheduling next to another
   host-network collector; a clash shows up as a failed listener in the otelcol log instead.
+- Remote-write endpoint (agent-protocol.md, Channels, "Remote-write address"): with the bundled
+  store and collection.storeAddress.mode auto, ${file:...} of the URL the store-endpoint init
+  container wrote (the store Service's ClusterIP, or the DNS URL when the lookup failed), so a
+  cluster DNS outage does not stop the data channel. The file confmap provider is in the pinned
+  build (`otelcol-contrib components`: go.opentelemetry.io/collector/confmap/provider/fileprovider
+  v1.72.0). Otherwise the literal URL.
 */ -}}
 {{- if include "kubepulse.otelcolEnabled" . }}
 {{- $hostNet := .Values.agent.hostNetwork -}}
 {{- $rw := include "kubepulse.remoteWriteUrl" . -}}
+{{- $endpoint := $rw -}}
+{{- if include "kubepulse.storeEndpoint" . -}}
+{{- $endpoint = printf "${file:%s}" (include "kubepulse.storeEndpointFile" .) -}}
+{{- end -}}
 {{- $tls := .Values.platform.kubeletTls -}}
 {{- $kubeletHost := ternary "${env:NODE_NAME}" "${env:HOST_IP}" (eq $tls.endpointHost "nodeName") -}}
 apiVersion: v1
@@ -100,7 +110,7 @@ data:
       {{- if $rw }}
       prometheus_remote_write:
         http:
-          endpoint: {{ $rw | quote }}
+          endpoint: {{ $endpoint | quote }}
           {{- if include "kubepulse.metricsAuth" . }}
           auth:
             authenticator: basicauth/vm

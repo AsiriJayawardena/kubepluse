@@ -21,11 +21,20 @@ dropped, because the queue lives on the root-owned /var/lib/kubepulse hostPath a
 container cannot create it there without CAP_CHOWN. Its host access: that read-write hostPath, and
 read-only the kubelet CA file when platform.kubeletTls.caFile is set. It never mounts the host
 root (/hostfs), so hostmetrics is not configured.
+
+With the bundled store and collection.storeAddress.mode auto (kubepulse.storeEndpoint), the init
+container store-endpoint (the agent image, `kubepulse-agent resolve-remote-write`) reads the store's
+Service through the API server and writes the remote-write URL by its ClusterIP into the memory
+emptyDir otelcol-endpoint, which otelcol and the agent mount read-only. It always exits 0 within its
+10 s timeout, leaving the DNS URL on any problem, so it never holds the agent (and its heartbeat)
+back. No probes: it runs once. agent-protocol.md, Channels, "Remote-write address".
 */ -}}
 {{- if .Values.agent.enabled }}
 {{- $hostNet := .Values.agent.hostNetwork -}}
 {{- $otelcol := include "kubepulse.otelcolEnabled" . -}}
 {{- $kubeletCA := and $otelcol .Values.platform.kubeletTls.caFile -}}
+{{- $storeEndpoint := include "kubepulse.storeEndpoint" . -}}
+{{- $endpointDir := include "kubepulse.storeEndpointDir" . -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -70,6 +79,37 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+      {{- if $storeEndpoint }}
+      initContainers:
+        - name: store-endpoint
+          image: {{ include "kubepulse.image" (dict "root" . "image" .Values.images.agent) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - resolve-remote-write
+            - {{ printf "--namespace=%s" (include "kubepulse.systemNamespace" .) | quote }}
+            - --service=kubepulse-vm
+            - {{ printf "--url=%s" (include "kubepulse.remoteWriteUrl" .) | quote }}
+            - {{ printf "--out=%s" (include "kubepulse.storeEndpointFile" .) | quote }}
+            - --timeout=10s
+          resources:
+            requests:
+              cpu: {{ .Values.agent.resources.cpu | quote }}
+              memory: {{ .Values.agent.resources.memory | quote }}
+            limits:
+              cpu: {{ .Values.agent.resources.cpuLimit | default .Values.agent.resources.cpu | quote }}
+              memory: {{ .Values.agent.resources.memory | quote }}
+          # As the agent container. It needs no host file: only this emptyDir and the token.
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: otelcol-endpoint
+              mountPath: {{ $endpointDir }}
+      {{- end }}
       containers:
         - name: agent
           image: {{ include "kubepulse.image" (dict "root" . "image" .Values.images.agent) | quote }}
@@ -153,6 +193,14 @@ spec:
             - name: KUBEPULSE_LOGTPL_MAX_OPEN_FILES
               value: {{ .maxOpenFiles | int | quote }}
             {{- end }}
+            {{- end }}
+            {{- if $storeEndpoint }}
+            # How otelcol addresses the store (kubepulse_agent_remote_write_address) and the 10-minute
+            # check that the Service still matches (agent-protocol.md, "Remote-write address").
+            - name: KUBEPULSE_REMOTE_WRITE_ADDRESS_FILE
+              value: {{ include "kubepulse.storeEndpointFile" . | quote }}
+            - name: KUBEPULSE_REMOTE_WRITE_SERVICE
+              value: {{ printf "%s/kubepulse-vm" (include "kubepulse.systemNamespace" .) | quote }}
             {{- end }}
             {{- if not $hostNet }}
             # Off the host network the kubelet probes the pod IP, so listen on it.
@@ -253,6 +301,11 @@ spec:
             {{- if and .Values.canary.enabled .Values.canary.peersTokenSecret }}
             - name: peers-token
               mountPath: /etc/kubepulse/peers
+              readOnly: true
+            {{- end }}
+            {{- if $storeEndpoint }}
+            - name: otelcol-endpoint
+              mountPath: {{ $endpointDir }}
               readOnly: true
             {{- end }}
         {{- if $otelcol }}
@@ -360,6 +413,12 @@ spec:
               mountPath: /etc/kubepulse/kubelet-ca/ca.crt
               readOnly: true
             {{- end }}
+            {{- if $storeEndpoint }}
+            # The remote-write URL store-endpoint wrote (the exporter's ${file:...} endpoint).
+            - name: otelcol-endpoint
+              mountPath: {{ $endpointDir }}
+              readOnly: true
+            {{- end }}
         {{- end }}
       volumes:
         - name: host-sys-fs-cgroup
@@ -420,6 +479,13 @@ spec:
         - name: otelcol-tmp
           emptyDir:
             sizeLimit: 32Mi
+        {{- end }}
+        {{- if $storeEndpoint }}
+        # One short file, the otelcol remote-write URL. In memory: nothing is written to the node.
+        - name: otelcol-endpoint
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         {{- end }}
         {{- if $kubeletCA }}
         # The CA that signed the kubelet's serving certificate (platform.kubeletTls.caFile), for

@@ -116,6 +116,20 @@ http://kubepulse-vm.{{ include "kubepulse.systemNamespace" . }}.svc:8428
 {{- end -}}
 {{- end -}}
 
+{{/*
+The agents' otelcol sidecar remote-writes to the bundled store by its Service's ClusterIP
+(collection.storeAddress.mode auto; agent-protocol.md, Channels, "Remote-write address"; config.md,
+"Reaching the metrics store"). The init container store-endpoint looks the Service up through the
+API server once per pod start and writes the URL to storeEndpointFile, in a memory emptyDir;
+otelcol reads it as ${file:...}. Only with the bundled store, mode auto and the sidecar on;
+otherwise the sidecar gets the literal URL and none of this renders (no init container, no Role).
+*/}}
+{{- define "kubepulse.storeEndpoint" -}}
+{{- if and (include "kubepulse.bundled" .) (include "kubepulse.otelcolEnabled" .) (eq .Values.collection.storeAddress.mode "auto") -}}true{{- end -}}
+{{- end -}}
+{{- define "kubepulse.storeEndpointDir" -}}/run/kubepulse/otelcol{{- end -}}
+{{- define "kubepulse.storeEndpointFile" -}}{{ include "kubepulse.storeEndpointDir" . }}/remote-write-url{{- end -}}
+
 {{/* kube-state-metrics is rendered only in bundled mode, and only when enabled. */}}
 {{- define "kubepulse.ksmEnabled" -}}
 {{- if and (include "kubepulse.bundled" .) .Values.collection.bundled.kubeStateMetrics.enabled -}}true{{- end -}}

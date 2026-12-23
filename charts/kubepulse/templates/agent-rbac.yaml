@@ -7,6 +7,9 @@ is not rendered yet (a later Phase 2 slice). Until then the agent DaemonSet runs
 ServiceAccount without that per-node restriction, and any agent could write another node's
 NodeFacts and NodeReport.
 
+With the bundled store and collection.storeAddress.mode auto, a Role in kubepulse-system grants get
+on the one Service kubepulse-vm (the remote-write address; last object below).
+
 The canary has no API access: its ServiceAccount has no bindings.
 */ -}}
 {{- if .Values.agent.enabled }}
@@ -87,4 +90,39 @@ subjects:
   - kind: ServiceAccount
     name: kubepulse-agent
     namespace: {{ include "kubepulse.agentNamespace" . }}
+{{- if include "kubepulse.storeEndpoint" . }}
+---
+# The bundled store's Service, read by the store-endpoint init container once per pod start and by
+# the agent every 10 minutes, so the otelcol sidecar remote-writes to its ClusterIP without cluster
+# DNS (agent-protocol.md, Channels, "Remote-write address"). One verb on one named object; only
+# with the bundled store and collection.storeAddress.mode auto.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubepulse-agent
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["kubepulse-vm"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubepulse-agent
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "agent") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubepulse-agent
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-agent
+    namespace: {{ include "kubepulse.agentNamespace" . }}
+{{- end }}
 {{- end }}

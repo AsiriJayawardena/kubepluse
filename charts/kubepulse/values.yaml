@@ -204,10 +204,13 @@ collection:
   # Core stores Kubernetes Events.
   events:
     retentionDays: 30
-  # How core reaches prometheusUrl when cluster DNS fails (docs/specs/config.md, "Reaching the
-  # metrics store"). auto: a URL naming an in-cluster Service (<name>.<namespace>.svc...) goes to the
-  # Service's ClusterIP from core's cache, DNS only as the fallback; dns: always DNS. Either way the
-  # last good DNS answer is reused for at most maxStaleMinutes while resolution fails.
+  # How core, and with the bundled store the agents' otelcol sidecars, reach the metrics store when
+  # cluster DNS fails (docs/specs/config.md, "Reaching the metrics store"). auto: a URL naming an
+  # in-cluster Service (<name>.<namespace>.svc...) goes to the Service's ClusterIP from core's cache,
+  # DNS only as the fallback; bundled: the sidecars remote-write to the store Service's ClusterIP,
+  # looked up once per agent pod start by the init container store-endpoint (a Role in
+  # kubepulse-system: get on that one Service). dns: always DNS, for core and the sidecars. Core
+  # reuses the last good DNS answer for at most maxStaleMinutes while resolution fails.
   storeAddress:
     mode: auto
     maxStaleMinutes: 30

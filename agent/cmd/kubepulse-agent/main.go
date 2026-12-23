@@ -7,6 +7,9 @@
 // canary peers, probes), and shuts down gracefully on SIGTERM or SIGINT. Each sub-system runs in
 // its own goroutine and is restarted if it panics or returns, so a failing one never blocks the
 // heartbeat. Log-template mining (agent.logTemplates.enabled) starts last.
+//
+// `kubepulse-agent resolve-remote-write` (resolve.go) is the subcommand of the store-endpoint init
+// container: it writes the otelcol remote-write URL by the store Service's ClusterIP.
 package main
 
 import (
@@ -42,6 +45,7 @@ import (
 	"kubepulse.example.io/agent/internal/peers"
 	"kubepulse.example.io/agent/internal/probes"
 	"kubepulse.example.io/agent/internal/report"
+	"kubepulse.example.io/agent/internal/storeaddr"
 	"kubepulse.example.io/agent/internal/version"
 	"kubepulse.example.io/agent/internal/window"
 )
@@ -69,7 +73,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// After the first signal, restore default handling so that a second one exits at once.
 	context.AfterFunc(ctx, stop)
-	os.Exit(run(ctx, os.Args[1:], os.Getenv, os.Stderr))
+	os.Exit(dispatch(ctx, os.Args[1:], os.Getenv, os.Stderr))
 }
 
 // run loads the configuration, binds the metrics address, builds the API clients and serves
@@ -134,6 +138,9 @@ type agent struct {
 	zones *peers.Zones
 	// logtpl is nil unless agent.logTemplates.enabled.
 	logtpl *logtpl.Miner
+	// storeAddr is nil unless KUBEPULSE_REMOTE_WRITE_ADDRESS_FILE is set (the bundled store with
+	// collection.storeAddress.mode auto).
+	storeAddr *storeaddr.Watcher
 }
 
 // newAgent builds the sub-systems from the configuration and clients.
@@ -193,7 +200,30 @@ func newAgent(cfg config.Agent, c *kube.Clients, logger *slog.Logger) *agent {
 	if cfg.LogTemplates.Enabled {
 		a.newLogMiner()
 	}
+	if cfg.RemoteWriteAddressFile != "" {
+		a.newStoreAddress(c)
+	}
 	return a
+}
+
+// newStoreAddress builds the remote-write address watcher: the address metric from the file, and
+// with KUBEPULSE_REMOTE_WRITE_SERVICE the 10-minute check of the store's Service.
+func (a *agent) newStoreAddress(c *kube.Clients) {
+	wc := storeaddr.WatcherConfig{
+		File:        a.cfg.RemoteWriteAddressFile,
+		NodeName:    a.cfg.NodeName,
+		RestartHint: fmt.Sprintf("kubectl -n %s rollout restart daemonset/kubepulse-agent", a.cfg.PodNamespace),
+		Logger:      a.logger.With("subsystem", "store-address"),
+	}
+	if a.cfg.RemoteWriteService != "" {
+		ns, name, err := config.SplitNamespacedName(a.cfg.RemoteWriteService)
+		if err != nil { // config.Validate rejects this; keep the address metric regardless
+			a.logger.Error("invalid remote-write service; the Service check is off", "err", err)
+		} else {
+			wc.Services, wc.Namespace, wc.Name = c.Core, ns, name
+		}
+	}
+	a.storeAddr = storeaddr.NewWatcher(wc)
 }
 
 // newLargeCluster builds the large-cluster state from agent.largeCluster. config.Validate
@@ -412,7 +442,7 @@ type subsystem struct {
 
 // subsystems lists the sub-systems in start-up order (agent-protocol.md, "Lifecycle and
 // budgets"): heartbeat first, then facts, the upgrade window and the report, then canary
-// discovery and the probes.
+// discovery and the probes, the remote-write address check, and log mining last.
 func (a *agent) subsystems() []subsystem {
 	list := []subsystem{
 		{"heartbeat", a.heartbeat.Run},
@@ -429,6 +459,9 @@ func (a *agent) subsystems() []subsystem {
 			subsystem{"peers-push", a.pusher.Run},
 			subsystem{"probes", a.probes.Run},
 		)
+	}
+	if a.storeAddr != nil && a.storeAddr.Checks() {
+		list = append(list, subsystem{"store-address", a.storeAddr.Run})
 	}
 	if a.logtpl != nil {
 		list = append(list, subsystem{"logtpl", a.logtpl.Run})
@@ -463,6 +496,9 @@ func (a *agent) gather() []metrics.Family {
 	}
 	if a.logtpl != nil {
 		families = append(families, a.logtpl.Families()...)
+	}
+	if a.storeAddr != nil {
+		families = append(families, a.storeAddr.Families()...)
 	}
 	return families
 }

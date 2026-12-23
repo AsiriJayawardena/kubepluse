@@ -120,6 +120,16 @@ var (
 		Labels: []string{"node"},
 		Help:   "Fewest other nodes that probe each node under the current peer selection, by construction.",
 	}
+	AgentRemoteWriteAddress = Desc{
+		Name: "kubepulse_agent_remote_write_address", Type: TypeGauge,
+		Labels: []string{"node", "mode"},
+		Help:   "1 for how the otelcol sidecar addresses the metrics store (service: the Service's ClusterIP; dns: its DNS name), 0 for the other mode.",
+	}
+	AgentRemoteWriteAddressStale = Desc{
+		Name: "kubepulse_agent_remote_write_address_stale", Type: TypeGauge,
+		Labels: []string{"node"},
+		Help:   "1 when the metrics store's Service no longer matches the remote-write address this pod started with (restart the agent pods), else 0.",
+	}
 	AgentBuildInfo = Desc{
 		Name: "kubepulse_agent_build_info", Type: TypeGauge,
 		Labels: []string{"version", "commit"},
@@ -148,6 +158,8 @@ func Spec() []Desc {
 		AgentHeartbeatIntervalSeconds,
 		AgentPeers,
 		AgentPeerCoverage,
+		AgentRemoteWriteAddress,
+		AgentRemoteWriteAddressStale,
 		AgentBuildInfo,
 		CanaryBuildInfo,
 		CanaryPeers,

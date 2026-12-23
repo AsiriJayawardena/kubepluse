@@ -145,6 +145,29 @@ func TestLoadAgent(t *testing.T) {
 				}
 			}),
 		},
+		{
+			name: "remote-write address from the environment",
+			env: map[string]string{
+				"NODE_NAME":                           "worker-1",
+				"KUBEPULSE_REMOTE_WRITE_ADDRESS_FILE": "/run/kubepulse/otelcol/remote-write-url",
+				"KUBEPULSE_REMOTE_WRITE_SERVICE":      "kubepulse-system/kubepulse-vm",
+			},
+			want: with(func(a *Agent) {
+				a.RemoteWriteAddressFile, a.RemoteWriteService = "/run/kubepulse/otelcol/remote-write-url", "kubepulse-system/kubepulse-vm"
+			}),
+		},
+		{name: "remote-write address file alone", env: node, args: []string{"--remote-write-address-file=/run/x/url"},
+			want: with(func(a *Agent) { a.RemoteWriteAddressFile = "/run/x/url" })},
+		{name: "remote-write address file relative", env: node, args: []string{"--remote-write-address-file=url"},
+			wantErr: []string{"remote-write address file", "clean absolute path"}},
+		{name: "remote-write service without the file", env: node, args: []string{"--remote-write-service=kubepulse-system/kubepulse-vm"},
+			wantErr: []string{"without a remote-write address file"}},
+		{name: "remote-write service without a namespace", env: node,
+			args:    []string{"--remote-write-address-file=/run/x/url", "--remote-write-service=kubepulse-vm"},
+			wantErr: []string{`remote-write service "kubepulse-vm"`, "<namespace>/<name>"}},
+		{name: "remote-write service name invalid", env: node,
+			args:    []string{"--remote-write-address-file=/run/x/url", "--remote-write-service=kubepulse-system/VM.svc"},
+			wantErr: []string{"name must be a DNS-1123 label"}},
 		{name: "log template path outside /var/log", env: node, args: []string{"--logtpl-enabled", "--logtpl-paths=/etc"}, wantErr: []string{"under /var/log/"}},
 		{name: "log template path unclean", env: node, args: []string{"--logtpl-enabled", "--logtpl-paths=/var/log/../etc"}, wantErr: []string{"clean absolute path"}},
 		{name: "log template threshold zero", env: node, args: []string{"--logtpl-enabled", "--logtpl-similarity-threshold=0"}, wantErr: []string{"above 0"}},

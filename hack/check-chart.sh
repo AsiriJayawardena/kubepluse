@@ -221,6 +221,8 @@ render_and_validate "hosted LLM provider with apiKeySecret" "$TMP/llm-key.yaml" 
   --set remediation.provider.apiKeySecret=kubepulse-llm --set remediation.provider.baseUrl=https://api.openai.com/v1
 render_and_validate "bundled without kube-state-metrics" "$TMP/no-ksm.yaml" \
   --set collection.bundled.kubeStateMetrics.enabled=false
+render_and_validate "bundled with collection.storeAddress.mode=dns (agents remote-write by DNS name)" "$TMP/store-dns.yaml" \
+  --set collection.storeAddress.mode=dns
 LM_ON=(--set remediation.localModel.enabled=true)
 render_and_validate "in-cluster model (remediation.localModel, preset default)" "$TMP/lm-default.yaml" "${LM_ON[@]}"
 render_and_validate "in-cluster model, preset tiny" "$TMP/lm-tiny.yaml" "${LM_ON[@]}" --set remediation.localModel.preset=tiny
@@ -283,6 +285,19 @@ py_check "otelcol (existing-prometheus): remote write to remoteWriteUrl with WAL
   hack/chart_checks.py otelcol "$(native "$TMP/ci-existing-prometheus.yaml")" remote-write
 py_check "otelcol (existing-prometheus, no remoteWriteUrl): scrape endpoint only" \
   hack/chart_checks.py otelcol "$(native "$TMP/scrape-fallback.yaml")" scrape
+py_check "otelcol (bundled, storeAddress.mode=dns): literal bundled remote-write URL" \
+  hack/chart_checks.py otelcol "$(native "$TMP/store-dns.yaml")" bundled
+py_check "defaults (bundled, storeAddress auto): store-endpoint init container, memory emptyDir, \${file:} endpoint, one-Service Role" \
+  hack/chart_checks.py store-endpoint "$(native "$TMP/defaults.yaml")" on
+py_check "kind values: the same store-endpoint wiring" hack/chart_checks.py store-endpoint "$(native "$TMP/ci-kind.yaml")" on
+py_check "storeAddress.mode=dns: no init container, no Role, literal endpoint" \
+  hack/chart_checks.py store-endpoint "$(native "$TMP/store-dns.yaml")" off
+py_check "existing-prometheus: no store-endpoint wiring" \
+  hack/chart_checks.py store-endpoint "$(native "$TMP/ci-existing-prometheus.yaml")" off
+py_check "existing-prometheus without remoteWriteUrl: no store-endpoint wiring" \
+  hack/chart_checks.py store-endpoint "$(native "$TMP/scrape-fallback.yaml")" off
+py_check "agent without otelcol: no store-endpoint wiring" \
+  hack/chart_checks.py store-endpoint "$(native "$TMP/agent-only.yaml")" off
 
 expect_absent() { # label file regex
   if grep -Eq -- "$3" "$2"; then fail "$1"; else pass "$1"; fi

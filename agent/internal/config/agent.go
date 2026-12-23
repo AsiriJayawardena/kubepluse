@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"path"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/labels"
@@ -87,6 +88,13 @@ type Agent struct {
 	LogTemplates LogTemplates
 	// LargeCluster is the large-cluster mode configuration (agent.largeCluster).
 	LargeCluster LargeCluster
+	// RemoteWriteAddressFile is the file the store-endpoint init container writes the otelcol
+	// remote-write URL to. Set by the chart only with the bundled store and
+	// collection.storeAddress.mode auto; empty turns the address metrics off.
+	RemoteWriteAddressFile string
+	// RemoteWriteService is "<namespace>/<name>" of the store's Service. With it the agent checks
+	// every 10 minutes that the Service still matches the address file.
+	RemoteWriteService string
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
 }
@@ -131,6 +139,10 @@ func LoadAgent(src Source) (Agent, error) {
 	var ltRaw logTemplateRaw
 	l.logTemplateVars(&a.LogTemplates, &ltRaw)
 	l.largeClusterVars(&a.LargeCluster)
+	l.stringVar(&a.RemoteWriteAddressFile, "remote-write-address-file", "KUBEPULSE_REMOTE_WRITE_ADDRESS_FILE", "",
+		"file holding the otelcol remote-write URL (written by the store-endpoint init container); empty = no address metrics")
+	l.stringVar(&a.RemoteWriteService, "remote-write-service", "KUBEPULSE_REMOTE_WRITE_SERVICE", "",
+		"<namespace>/<name> of the metrics store's Service, checked every 10 minutes against the address file")
 	l.stringVar(&level, "log-level", "KUBEPULSE_LOG_LEVEL", "info", "debug, info, warn or error")
 	if err := l.parse(src.Args); err != nil {
 		return Agent{}, err
@@ -208,7 +220,41 @@ func (a Agent) Validate() error {
 	errs = append(errs, a.Probes.validate()...)
 	errs = append(errs, a.LogTemplates.validate())
 	errs = append(errs, a.LargeCluster.validate()...)
+	errs = append(errs, a.validateRemoteWrite()...)
 	return errors.Join(errs...)
+}
+
+// validateRemoteWrite checks the remote-write address settings.
+func (a Agent) validateRemoteWrite() []error {
+	var errs []error
+	if a.RemoteWriteAddressFile != "" && !isCleanAbs(a.RemoteWriteAddressFile) {
+		errs = append(errs, fmt.Errorf("remote-write address file %q must be a clean absolute path", a.RemoteWriteAddressFile))
+	}
+	if a.RemoteWriteService == "" {
+		return errs
+	}
+	if a.RemoteWriteAddressFile == "" {
+		errs = append(errs, errors.New("remote-write service is set without a remote-write address file to check it against"))
+	}
+	if _, _, err := SplitNamespacedName(a.RemoteWriteService); err != nil {
+		errs = append(errs, fmt.Errorf("remote-write service %q: %w", a.RemoteWriteService, err))
+	}
+	return errs
+}
+
+// SplitNamespacedName splits "<namespace>/<name>", both DNS-1123 labels.
+func SplitNamespacedName(s string) (namespace, name string, err error) {
+	namespace, name, ok := strings.Cut(s, "/")
+	if !ok {
+		return "", "", errors.New("want <namespace>/<name>")
+	}
+	if err := validateDNSLabel(namespace); err != nil {
+		return "", "", fmt.Errorf("namespace %w", err)
+	}
+	if err := validateDNSLabel(name); err != nil {
+		return "", "", fmt.Errorf("name %w", err)
+	}
+	return namespace, name, nil
 }
 
 func isCleanAbs(p string) bool {
@@ -269,6 +315,8 @@ func (a Agent) LogValue() slog.Value {
 		slog.Int("largeClusterMaxLeaseWritesPerSecond", a.LargeCluster.MaxLeaseWritesPerSecond),
 		slog.Int("largeClusterSameZonePeers", a.LargeCluster.SameZonePeers),
 		slog.Int("largeClusterCrossZonePeers", a.LargeCluster.CrossZonePeers),
+		slog.String("remoteWriteAddressFile", a.RemoteWriteAddressFile),
+		slog.String("remoteWriteService", a.RemoteWriteService),
 		slog.String("logLevel", a.LogLevel.String()),
 	)
 }

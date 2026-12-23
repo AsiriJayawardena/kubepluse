@@ -37,7 +37,12 @@
 //	--large-cluster-max-lease-writes-per-second  KUBEPULSE_LARGE_CLUSTER_MAX_LEASE_WRITES_PER_SECOND  100  agent.largeCluster.maxLeaseWritesPerSecond
 //	--large-cluster-same-zone-peers  KUBEPULSE_LARGE_CLUSTER_SAME_ZONE_PEERS  16  agent.largeCluster.sameZonePeers
 //	--large-cluster-cross-zone-peers  KUBEPULSE_LARGE_CLUSTER_CROSS_ZONE_PEERS  16  agent.largeCluster.crossZonePeers
+//	--remote-write-address-file  KUBEPULSE_REMOTE_WRITE_ADDRESS_FILE  (none)  the store-endpoint init container's file (bundled store, collection.storeAddress.mode auto)
+//	--remote-write-service  KUBEPULSE_REMOTE_WRITE_SERVICE  (none)     <namespace>/<name> of the store's Service, checked every 10 minutes
 //	--log-level          KUBEPULSE_LOG_LEVEL          info
+//
+// The subcommand `kubepulse-agent resolve-remote-write` (the store-endpoint init container) takes
+// flags only; cmd/kubepulse-agent parses them (agent-protocol.md, "Process configuration").
 //
 // # Canary (kubepulse-canary)
 //
@@ -177,6 +182,9 @@ func (l *loader) parse(args []string) error {
 	})
 	return errors.Join(errs...)
 }
+
+// ParseLogLevel parses debug, info (or empty), warn (or warning) and error, in any case.
+func ParseLogLevel(s string) (slog.Level, error) { return parseLogLevel(s) }
 
 func parseLogLevel(s string) (slog.Level, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {

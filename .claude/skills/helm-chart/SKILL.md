@@ -33,7 +33,7 @@ charts/kubepulse/
 |---|---|
 | core | `get`, `list`, `watch` on an **enumerated** resource list: core and apps workloads, nodes, namespaces, services, configmaps, PDBs, webhooks, CRDs, plus adapter groups such as `crd.projectcalico.org` (enumerate kinds). Read Events. Full access to our CRDs and their status. Lease in its own namespace |
 | core, optional (`remediation.validation.dryRun`) | `create`/`patch` on the enumerated kinds that suggestions target, for server-side dry-run. RBAC cannot limit a verb to dry-run, so the chart also renders an admission policy that rejects non-dry-run writes from core's ServiceAccount (`security-privacy` skill) |
-| agent | `get`, `list`, `watch` nodes and canary pods (namespace `kubepulse-agent`). `get`/`create`/`update`/`patch` on `nodefacts`, `nodereports` and their status. Leases in `kubepulse-agent`. `get` on `nodes/stats` (kubeletstats) |
+| agent | `get`, `list`, `watch` nodes and canary pods (namespace `kubepulse-agent`). `get`/`create`/`update`/`patch` on `nodefacts`, `nodereports` and their status. Leases in `kubepulse-agent`. `get` on `nodes/stats` (kubeletstats). With the bundled store and `collection.storeAddress.mode: auto` only: a Role `kubepulse-agent` in `kubepulse-system`, `get` on `services` with `resourceNames: [kubepulse-vm]` (the remote-write address) |
 | canary | No API access |
 
 - **Never** grant `secrets`, and never use a wildcard (`*`) over resources in a group that contains Secrets.
@@ -43,6 +43,7 @@ charts/kubepulse/
 
 - **`kubepulse-system`** runs the `restricted` level: non-root, read-only root filesystem, drop ALL capabilities, seccomp `RuntimeDefault`.
 - **`kubepulse-agent`** runs the `privileged` level because of hostNetwork and hostPath. The README explains why. Even so: no `privileged: true`, no added capabilities, read-only mounts except `/var/lib/kubepulse`.
+- **Agent init container `store-endpoint`** (`kubepulse.storeEndpoint`: bundled store, `collection.storeAddress.mode: auto`, otelcol on). The agent image running `kubepulse-agent resolve-remote-write`, with the agent's securityContext and resources and no probes. It writes the otelcol remote-write URL by the store Service's ClusterIP into the memory emptyDir `otelcol-endpoint` (`/run/kubepulse/otelcol`, read-only in `agent` and `otelcol`), and otelcol's endpoint is `${file:/run/kubepulse/otelcol/remote-write-url}`. It always exits 0 so it never blocks the agent. `chart_checks.py store-endpoint on|off` checks both branches (agent-protocol.md, Channels, "Remote-write address"). `hack/otelcol-validate.sh` must mount a placeholder file at that path.
 - **PriorityClass** `kubepulse-agent-critical` (value from config) for the agent and canary.
 - **Tolerations** for all taints on the agent and canary when `agent.tolerateControlPlane` is set.
 
