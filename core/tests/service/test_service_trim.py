@@ -67,7 +67,8 @@ def test_a_node_loses_its_image_and_volume_lists_and_keeps_the_rest() -> None:
     assert original == before  # pure
     status = trimmed["status"]
     for field in ("images", "volumesAttached", "volumesInUse"):
-        assert field in original["status"] and field not in status
+        assert field in original["status"]
+        assert field not in status
     for field in ("conditions", "nodeInfo", "addresses", "allocatable", "capacity", "runtimeHandlers"):
         assert status[field] == original["status"][field]
     assert trimmed["metadata"] == original["metadata"]  # a Node is recorded by the journal
@@ -79,12 +80,16 @@ def test_a_pod_keeps_what_incidents_and_checks_read() -> None:
     original = reduced(pod(5, SHAPE))
     trimmed = trim_object(original)
     status = trimmed["status"]
-    assert "hostIPs" not in status and "podIPs" not in status
+    assert "hostIPs" not in status
+    assert "podIPs" not in status
     assert status["hostIP"] == original["status"]["hostIP"]
     assert status["podIP"] == original["status"]["podIP"]
     for entry, full in zip(status["containerStatuses"], original["status"]["containerStatuses"], strict=True):
         for field in CONTAINER_STATUS_TRIMMED:
-            assert field in full and field not in entry
+            assert field not in entry
+        assert {"allocatedResources", "resources", "user", "volumeMounts", "imageID", "containerID"} <= set(
+            full
+        )
         for field in ("name", "image", "ready", "restartCount", "started", "state", "lastState"):
             assert entry[field] == full[field]
     assert status["conditions"] == original["status"]["conditions"]
@@ -113,7 +118,12 @@ def test_managed_fields_of_objects_the_journal_skips_keep_one_entry_per_manager_
 
 
 def test_slim_managed_fields_keeps_present_keys_only_and_never_merges_unhashable_values() -> None:
-    entries: list[Any] = [{"apiVersion": "v1"}, {"apiVersion": "v1"}, "junk", {"manager": ["x"], "apiVersion": "v1"}]
+    entries: list[Any] = [
+        {"apiVersion": "v1"},
+        {"apiVersion": "v1"},
+        "junk",
+        {"manager": ["x"], "apiVersion": "v1"},
+    ]
     assert slim_managed_fields(entries) == [{"apiVersion": "v1"}, {"manager": ["x"], "apiVersion": "v1"}]
 
 
@@ -148,18 +158,29 @@ def test_a_partial_object_takes_its_resources_kind_and_a_full_object_is_left_alo
         "apiVersion": "crd.projectcalico.org/v1",
         "metadata": {"name": "h"},
     }
-    assert partial_to_resource({"metadata": {"name": "h"}}, "IPAMHandle", "crd.projectcalico.org/v1")["kind"] == (
-        "IPAMHandle"
-    )
-    full = {"kind": "IPAMHandle", "apiVersion": "crd.projectcalico.org/v1", "metadata": {"name": "h"}, "spec": {}}
+    assert partial_to_resource({"metadata": {"name": "h"}}, "IPAMHandle", "crd.projectcalico.org/v1")[
+        "kind"
+    ] == ("IPAMHandle")
+    full = {
+        "kind": "IPAMHandle",
+        "apiVersion": "crd.projectcalico.org/v1",
+        "metadata": {"name": "h"},
+        "spec": {},
+    }
     assert partial_to_resource(full, "IPAMHandle", "crd.projectcalico.org/v1") is full
 
 
 def test_other_kinds_are_not_trimmed() -> None:
     for obj in (reduced(replicaset(0, 1, SHAPE)),):
         trimmed = trim_object(obj)
-        assert trimmed["spec"] is obj["spec"] and trimmed["status"] is obj["status"]
-    service = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "s"}, "spec": {"clusterIP": "1.2.3.4"}}
+        assert trimmed["spec"] is obj["spec"]
+        assert trimmed["status"] is obj["status"]
+    service = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "s"},
+        "spec": {"clusterIP": "1.2.3.4"},
+    }
     assert trim_object(service) is service
 
 
@@ -228,7 +249,12 @@ def trimmed_snapshot(snapshot: Snapshot) -> Snapshot:
 
 def _analysis(snapshot: Snapshot, entries: Any, target: str, **kwargs: Any) -> dict[str, Any]:
     result = analyze(
-        snapshot, entries, target=target, include_readiness=True, generated_at="1970-01-01T00:00:00Z", **kwargs
+        snapshot,
+        entries,
+        target=target,
+        include_readiness=True,
+        generated_at="1970-01-01T00:00:00Z",
+        **kwargs,
     )
     return result.to_dict()
 
@@ -250,14 +276,17 @@ def test_every_kb_fixture_gives_the_same_findings_trimmed_and_untrimmed() -> Non
             assert trim == plain, f"{entry.id} {polarity}"
             compared += 1
             with_findings += bool(plain["findings"])
-    assert compared >= 2 * len(kb.entries) - 10 and with_findings > 50
+    assert compared >= 300
+    assert with_findings > 50
 
 
 @pytest.mark.parametrize("path", [S1_POSITIVE, S1_NEGATIVE], ids=["s1-positive", "s1-negative"])
 def test_the_s1_golden_snapshot_gives_the_same_analysis_trimmed(path: Path) -> None:
     kb = load_kb(TEST_KB, schema_path=SCHEMA_PATH, check_fixtures=False)
     snapshot = load_analysis_input(path).snapshot
-    assert _analysis(trimmed_snapshot(snapshot), kb.entries, "1.24") == _analysis(snapshot, kb.entries, "1.24")
+    assert _analysis(trimmed_snapshot(snapshot), kb.entries, "1.24") == _analysis(
+        snapshot, kb.entries, "1.24"
+    )
 
 
 def planted_cluster() -> list[dict[str, Any]]:
@@ -273,7 +302,10 @@ def planted_cluster() -> list[dict[str, Any]]:
     objects.append({**gitrepo, "metadata": {**gitrepo["metadata"], "name": "with-gitrepo"}})
     claim_fields = [
         {"manager": "kube-controller-manager", "operation": "Update", "apiVersion": v, "time": t}
-        for v, t in (("resource.k8s.io/v1beta1", "2026-12-01T00:00:00Z"), ("resource.k8s.io/v1beta1", "2026-12-02T00:00:00Z"))
+        for v, t in (
+            ("resource.k8s.io/v1beta1", "2026-12-01T00:00:00Z"),
+            ("resource.k8s.io/v1beta1", "2026-12-02T00:00:00Z"),
+        )
     ] + [{"manager": "kubelet", "operation": "Update", "apiVersion": "resource.k8s.io/v1beta1", "time": "x"}]
     objects.append(
         {
@@ -282,7 +314,9 @@ def planted_cluster() -> list[dict[str, Any]]:
             "metadata": {
                 "name": "gpu-claim",
                 "namespace": "team-0000",
-                "ownerReferences": [{"apiVersion": "v1", "kind": "Pod", "name": "p", "uid": "u", "controller": True}],
+                "ownerReferences": [
+                    {"apiVersion": "v1", "kind": "Pod", "name": "p", "uid": "u", "controller": True}
+                ],
                 "managedFields": claim_fields,
             },
             "spec": {"devices": {"requests": [{"name": "gpu", "exactly": {"deviceClassName": "gpu"}}]}},
@@ -313,8 +347,14 @@ def test_a_synthetic_cluster_with_planted_findings_analyzes_the_same_trimmed(tmp
     for current, target in (("1.33", "1.36"), ("1.31", "1.35")):
         plain = _analysis(plain_snapshot, kb.entries, target, current=current)
         trim = _analysis(trimmed_loaded, kb.entries, target, current=current)
-        assert trim["findings"] == plain["findings"]
-        assert trim["coverage"] == plain["coverage"] and trim["errors"] == plain["errors"]
+        # A written trimmed snapshot has other bytes, so another id; nothing else may differ.
+        assert [{**f, "snapshot_id": None} for f in trim["findings"]] == [
+            {**f, "snapshot_id": None} for f in plain["findings"]
+        ]
+        assert trim["findings"]
+        assert _analysis(trimmed, kb.entries, target, current=current) == plain
+        assert trim["coverage"] == plain["coverage"]
+        assert trim["errors"] == plain["errors"]
         found_any |= {f["kb_id"] for f in plain["findings"]}
     assert any("pdb" in k for k in found_any)
     assert len(found_any) >= 3, found_any

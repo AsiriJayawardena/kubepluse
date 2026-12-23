@@ -24,6 +24,7 @@ Nothing is written to disk except `--out`. Generated data is never kept.
 from __future__ import annotations
 
 import argparse
+import functools
 import gc
 import json
 import math
@@ -33,6 +34,7 @@ import time
 import tracemalloc
 from collections.abc import Iterable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from kubepulse.runtime.features import FeatureExtractor, load_catalogue, rate_window_seconds
@@ -141,7 +143,9 @@ class CountingStore:
         return []
 
 
-def measure_queries(nodes: int, *, window_seconds: int = 60, rollout_hours: float = 12.0, sample: int = 128) -> dict[str, Any]:
+def measure_queries(
+    nodes: int, *, window_seconds: int = 60, rollout_hours: float = 12.0, sample: int = 128
+) -> dict[str, Any]:
     """Requests and points per window: the always-on frame, and a watched rollout's frame with the
     mode off (every node over the rollout's span) and on (base frame plus the sample frame)."""
     catalogue = load_catalogue()
@@ -158,7 +162,11 @@ def measure_queries(nodes: int, *, window_seconds: int = 60, rollout_hours: floa
     ):
         store = CountingStore(nodes)
         extractor = FeatureExtractor(
-            store, window_seconds=window_seconds, catalogue=catalogue, nodes=lambda: names, large=lambda: large
+            store,
+            window_seconds=window_seconds,
+            catalogue=catalogue,
+            nodes=lambda: names,
+            large=functools.partial(bool, large),
         )
         extractor.extract(now - lookback, now)
         out[label] = {"requests": store.requests, "points": store.points}
@@ -223,9 +231,8 @@ def markdown(doc: dict[str, Any]) -> str:
             f"| {name} | {counts} | {a['bytes_per_object']:.0f} | {b['bytes_per_object']:.0f} | "
             f"{off['full_shape_bytes'][name] / MIB:.0f} | {on['full_shape_bytes'][name] / MIB:.0f} |"
         )
-    lines.append(
-        f"| total | | | | {off['full_shape_bytes']['total'] / MIB:.0f} | {on['full_shape_bytes']['total'] / MIB:.0f} |"
-    )
+    total_off, total_on = off["full_shape_bytes"]["total"] / MIB, on["full_shape_bytes"]["total"] / MIB
+    lines.append(f"| total | | | | {total_off:.0f} | {total_on:.0f} |")
     for mode in ("off", "on"):
         snap = doc.get(f"snapshot_{mode}")
         if snap:
@@ -243,10 +250,14 @@ def markdown(doc: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m kubepulse.service.scale", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="python -m kubepulse.service.scale", description=__doc__.split("\n\n")[0]
+    )
     parser.add_argument("--nodes", type=int, default=5000)
     parser.add_argument("--pods", type=int, default=150_000)
-    parser.add_argument("--scale", type=float, default=1.0, help="build this fraction and extrapolate (0 < s <= 1)")
+    parser.add_argument(
+        "--scale", type=float, default=1.0, help="build this fraction and extrapolate (0 < s <= 1)"
+    )
     parser.add_argument("--out", help="write the JSON report here (default: markdown summary on stdout only)")
     parser.add_argument("--no-snapshot", action="store_true", help="skip the snapshot timing")
     parser.add_argument("--trace-snapshot", action="store_true", help="also measure the snapshot's heap peak")
@@ -256,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     shape = replace(ClusterShape(), nodes=args.nodes, pods=args.pods)
     doc = report(shape, args.scale, snapshot=not args.no_snapshot, trace_snapshot=args.trace_snapshot)
     if args.out:
-        with open(args.out, "w", encoding="utf-8") as handle:
+        with Path(args.out).open("w", encoding="utf-8") as handle:
             json.dump(doc, handle, indent=2, sort_keys=True)
             handle.write("\n")
     sys.stdout.write(markdown(doc))

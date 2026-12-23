@@ -549,8 +549,8 @@ def write_cache_snapshot(
     """Write a snapshot built by `ClusterCache.build_snapshot` as a §1 directory. Returns meta.json.
 
     Goes through `snapshot.writer.write_snapshot`, so the files are byte-identical to any other
-    producer's for the same objects. meta.json is then given the cache's `excluded_resources`
-    (meta.json is not part of the id hash).
+    producer's for the same objects. meta.json is then given the cache's `excluded_resources` and
+    `redaction` record (meta.json is not part of the id hash).
     """
     meta = snapshot.meta
     written = write_snapshot(
@@ -568,8 +568,14 @@ def write_cache_snapshot(
     )
     if written["id"] != snapshot.id:  # pragma: no cover - build_payload is deterministic
         raise SnapshotError(f"snapshot id changed while writing ({snapshot.id} -> {written['id']})")
+    rewrite = False
     if list(meta.excluded_resources) != written["excluded_resources"]:
         written["excluded_resources"] = list(meta.excluded_resources)
+        rewrite = True
+    if dict(meta.redaction) != written.get("redaction"):  # large-cluster mode marks a trimmed cache
+        written["redaction"] = dict(meta.redaction)
+        rewrite = True
+    if rewrite:
         text = json.dumps(written, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
         path = Path(out_dir) / META_FILE
         tmp = path.with_name(META_FILE + ".tmp")

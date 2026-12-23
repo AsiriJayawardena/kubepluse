@@ -401,12 +401,9 @@ def reduce_object(obj: Mapping[str, Any], *, manifest_identities: bool = False) 
         if manifest_identities and not is_secret_kind(kind):
             return identity_only(obj)
         return None
-    try:
-        # One walk copies and redacts env literals (equal to deepcopy then redact_env, faster).
-        reduced: dict[str, Any] = _copy_redacting(dict(obj))
-    except RecursionError:  # a self-referencing YAML document: deepcopy's memo copes with it
-        reduced = copy.deepcopy(dict(obj))
-        redact_env(reduced)
+    # One walk copies and redacts env literals: equal to deepcopy then redact_env, about twice as
+    # fast. A self-referencing document raises RecursionError, as redact_env always did.
+    reduced: dict[str, Any] = _copy_redacting(dict(obj))
     metadata: dict[str, Any] = reduced["metadata"]
     _reduce_managed_fields(metadata)
     _reduce_annotations(metadata)

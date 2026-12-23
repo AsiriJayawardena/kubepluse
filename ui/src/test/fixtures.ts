@@ -750,6 +750,7 @@ export const readyzFixture: Readiness = {
       errors: {},
     },
     events: { running: true, synced: true, failure: null, buffer: 2, rows: 1288, last_write_at: '2026-12-15T12:59:55Z', consecutive_failures: 0, errors: {} },
+    large_cluster: { mode: 'auto', active: false, nodes: 4, threshold_on: 500, threshold_off: 450, since: null, switches: 0, sample_nodes: 128 },
   },
 };
 

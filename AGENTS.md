@@ -92,6 +92,7 @@ Create directories as work lands, following this map.
 | Write core's OpenAPI document (no cluster, config or store) | `cd core && uv run kubepulse openapi [--out FILE]` (the UI's `pnpm gen:api` uses it) |
 | Diff two snapshots | `cd core && uv run kubepulse diff A B [--format json\|md]` |
 | Replay a stored FeatureFrame offline (E2; detections and cost per window) | `cd core && uv run kubepulse replay --frame FILE [--config FILE] [--detector NAME] [--model-path DIR] [--context FILE] [--out FILE]` |
+| Core scale report: cache memory, snapshot build time and queries per window with large-cluster mode off and on (synthetic 5,000 nodes and 150,000 pods; `--scale` builds a fraction and extrapolates per object) | `cd core && uv run python -m kubepulse.service.scale [--scale 0.02] [--trace-snapshot] [--out FILE]` |
 | Foundation-model forecasters (optional `chronos` detector: chronos-forecasting and CPU-only torch) | `cd core && uv sync --extra foundation`, then `uv run kubepulse models fetch chronos-bolt-small --dest DIR` (pinned revision, sha256 checked; `models list` names the pins) |
 | Take a snapshot of a testbed cluster | `make snapshot PROFILE=calico-rr [OUT=DIR]` |
 | Validate a snapshot | `cd core && uv run kubepulse snapshot validate DIR [--output json]` |

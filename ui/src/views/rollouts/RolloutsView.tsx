@@ -130,7 +130,9 @@ function NoRollouts() {
       KubePulse starts watching a rollout on its own when node kubelet versions begin to diverge or the control
       plane&apos;s static-pod images change to a new version (intelligence.runtime.autoDetect, on by default), and records
       it as a RolloutMonitor resource named after its versions. To watch a planned upgrade from its first step, create a
-      RolloutMonitor yourself before you start, with the versions in spec.fromVersion and spec.toVersion. KubePulse only
+      RolloutMonitor yourself before you start, with the versions in spec.fromVersion and spec.toVersion. When upgraded
+      nodes are not told apart by their kubelet version (a new node pool, an OS or image rollout), set
+      spec.cohorts.upgradedSelector to a node label selector: nodes that match count as upgraded. KubePulse only
       advises: it never pauses or changes a rollout.
     </EmptyState>
   );

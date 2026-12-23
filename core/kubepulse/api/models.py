@@ -155,6 +155,21 @@ class EventsCheck(_Out):
     errors: dict[str, str] = Field(description="Stage -> exception class.")
 
 
+class LargeClusterCheck(_Out):
+    """api.md "Readiness": core's large-cluster mode (config.md, "Large-cluster mode (core)")."""
+
+    mode: str = Field(description="The setting: auto, on or off.")
+    active: bool = Field(description="Whether the mode is on in this replica.")
+    nodes: int | None = Field(default=None, description="Nodes in the cache; null before their first list.")
+    threshold_on: int | None = Field(default=None, description="auto: the count at which the mode turns on.")
+    threshold_off: int | None = Field(
+        default=None, description="auto: an active mode turns off below this count (90% of threshold_on)."
+    )
+    since: str | None = Field(default=None, description="When `active` last changed; null when it never did.")
+    switches: int = Field(description="How often `active` changed in this process.")
+    sample_nodes: int = Field(description="core.largeCluster.sampleNodes.")
+
+
 class ReadinessChecks(_Out):
     """`/readyz` checks (api.md "Readiness"). Documentation: the JSON is served as core builds it."""
 
@@ -166,6 +181,7 @@ class ReadinessChecks(_Out):
     detectors: DetectorsCheck
     incidents: IncidentsCheck
     events: EventsCheck
+    large_cluster: LargeClusterCheck
 
 
 class Readiness(_Out):

@@ -123,6 +123,21 @@ def test_the_openapi_document_types_each_check() -> None:
         "detectors",
         "incidents",
         "events",
+        "large_cluster",
     }
     assert schemas["Readiness"]["properties"]["checks"]["$ref"].endswith("/ReadinessChecks")
     assert "costs" in schemas["DetectorsCheck"]["properties"]
+
+
+def test_the_large_cluster_check_reports_the_mode(replica: Replica) -> None:
+    checks = asyncio.run(replica.core.readiness()).checks
+    assert checks["large_cluster"] == {
+        "mode": "auto",
+        "active": False,
+        "nodes": checks["large_cluster"]["nodes"],
+        "threshold_on": 500,
+        "threshold_off": 450,
+        "since": None,
+        "switches": 0,
+        "sample_nodes": 128,
+    }

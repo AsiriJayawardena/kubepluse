@@ -2373,6 +2373,52 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /**
+         * LargeClusterCheck
+         * @description api.md "Readiness": core's large-cluster mode (config.md, "Large-cluster mode (core)").
+         */
+        LargeClusterCheck: {
+            /**
+             * Active
+             * @description Whether the mode is on in this replica.
+             */
+            active: boolean;
+            /**
+             * Mode
+             * @description The setting: auto, on or off.
+             */
+            mode: string;
+            /**
+             * Nodes
+             * @description Nodes in the cache; null before their first list.
+             */
+            nodes?: number | null;
+            /**
+             * Sample Nodes
+             * @description core.largeCluster.sampleNodes.
+             */
+            sample_nodes: number;
+            /**
+             * Since
+             * @description When `active` last changed; null when it never did.
+             */
+            since?: string | null;
+            /**
+             * Switches
+             * @description How often `active` changed in this process.
+             */
+            switches: number;
+            /**
+             * Threshold Off
+             * @description auto: an active mode turns off below this count (90% of threshold_on).
+             */
+            threshold_off?: number | null;
+            /**
+             * Threshold On
+             * @description auto: the count at which the mode turns on.
+             */
+            threshold_on?: number | null;
+        };
         /** LastAssessment */
         LastAssessment: {
             /** Completed At */
@@ -2828,6 +2874,7 @@ export interface components {
             events: components["schemas"]["EventsCheck"];
             incidents: components["schemas"]["IncidentsCheck"];
             informers: components["schemas"]["InformersCheck"];
+            large_cluster: components["schemas"]["LargeClusterCheck"];
             /**
              * Leader
              * @description This replica holds the Lease (always true without leader election).
