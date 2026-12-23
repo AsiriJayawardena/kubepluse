@@ -18,6 +18,10 @@ real engine runs (rules, plus the step and cohort reference methods). Covered:
   two rollouts in a row under one monitor name (separate ids and records, M2), old-style ids, a
   taken monitor name on create (adopted only when it is core's own, else another name, m2),
   tracking without a metrics store;
+- cohorts from node labels (`spec.cohorts.upgradedSelector`): label steps and cohorts without a
+  version change, a tied `did` detection on a labelled node, the end once every node matches, a
+  node losing the label, a later version change becoming the target (the union), an edited
+  selector keeping the rollout, a selector that does not parse, and a restart mid-rollout;
 - the event loop is never blocked by a slow window.
 
 Every scenario runs under `run(...)`, which puts a deadline on `asyncio.run` (review m6).
@@ -89,8 +93,15 @@ class Clock:
         return self.now
 
 
-def node_obj(name: str, version: str = OLD, *, cordoned: bool = False, ready: bool = True) -> dict[str, Any]:
-    labels = {"kubernetes.io/hostname": name}
+def node_obj(
+    name: str,
+    version: str = OLD,
+    *,
+    cordoned: bool = False,
+    ready: bool = True,
+    labels: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    labels = {"kubernetes.io/hostname": name, **(labels or {})}
     if name.startswith("cp-"):
         labels["node-role.kubernetes.io/control-plane"] = ""
     return {
@@ -1134,6 +1145,187 @@ def test_a_metrics_store_outage_keeps_tracking_and_the_last_recommendation(tmp_p
     assert row["recommendation"]["ts"] == iso(ts(103))  # the last scored window's
     assert count("kubepulse_core_rollout_windows_total", result="skipped_metrics_store") - before == 2
     c.close()
+
+
+# ---------------------------------------------------------------- cohorts from node labels (crds.md)
+
+
+GREEN = {"example.com/node-pool": "green"}
+POOL_SELECTOR = {"matchLabels": {"example.com/node-pool": "green"}}
+
+
+def selector_monitor(name: str, created: int, selector: Any = POOL_SELECTOR, **spec: Any) -> dict[str, Any]:
+    return user_monitor(name, created, cohorts={"upgradedSelector": selector}, **spec)
+
+
+def label(c: Cluster, name: str, at: int, labels: dict[str, str] | None = None) -> Schedule:
+    """Label `name` into the green pool (or with `labels`) at window `at`."""
+    return {at: [lambda: c.set(name, labels=GREEN if labels is None else labels)]}
+
+
+def test_a_selector_gives_cohorts_and_steps_from_node_labels_without_a_version_change(tmp_path: Path) -> None:
+    c = Cluster(tmp_path, healthy())
+    uid = c.add_monitor(selector_monitor("pools", 95))["metadata"]["uid"]
+    run(drive(c, 96, 125, merge(label(c, "w1", 110), label(c, "w2", 120))))
+    row = c.row()
+    # The id is over the tag `spec`, the name and the uid: the selector is not part of it.
+    assert row["id"] == "r_" + hashlib.sha256(f"spec\x00pools\x00{uid}".encode()).hexdigest()[:12]
+    assert (row["origin"], row["phase"], row["started_at"]) == ("user", "Watching", iso(ts(95)))
+    assert (row["from_version"], row["to_version"]) == ("1.23.17", "1.23.17")  # as observed: no target
+    assert row["cohorts"] == {"upgraded": ["w1", "w2"], "pending": ["cp-1", "w3"]}
+    t = lambda i: iso(ts(i))  # noqa: E731
+    steps = [(s["kind"], s["node"], s["ts_start"], s["ts_end"]) for s in c.store.rollout_steps(row["id"])]
+    assert steps == [("node_upgrade", "w1", t(110), t(110)), ("node_upgrade", "w2", t(120), t(120))]
+    status = c.monitors()["pools"]["status"]
+    assert status["rolloutId"] == row["id"]
+    assert status["cohorts"] == {"upgraded": 2, "pending": 2}
+    assert status["currentStep"] == {"node": "w2", "kind": "node_upgrade", "start": t(120)}
+    assert [m for m, _, _ in c.fake.requests if m == "POST"] == []  # no monitor of core's own
+    # The history keeps the selector's key only (data-formats §5, Labels).
+    last = c.core.rollout_history.snapshots()[-1]
+    pool = (("example.com/node-pool", "green"),)
+    assert {n.name: n.labels for n in last.nodes} == {"cp-1": (), "w1": pool, "w2": pool, "w3": ()}
+    c.close()
+
+
+def test_a_regression_on_a_labelled_node_is_a_tied_cohort_detection_that_raises_the_action(
+    tmp_path: Path,
+) -> None:
+    """S4 on the label path: only w2 degrades after it joined the green pool (no kubelet change)."""
+    series = healthy_cluster(220, seed=13)
+    series[node("w2", "probe_large_payload_success")][124:] = 0.55  # above the rules threshold (0.5)
+    c = Cluster(tmp_path, frame_of(series))
+    c.add_monitor(selector_monitor("pools", 95))
+    run(drive(c, 96, 140, merge(label(c, "w1", 110), label(c, "w2", 120))))
+    row = c.row()
+    assert row["action"] in ("investigate", "pause")
+    tied = c.store.list_detections(DetectionFilter(rollout_id=row["id"]), limit=200).items
+    assert {(d["detector"], d["mode"], d["entity"]) for d in tied} == {("did", "cohort", "w2")}
+    upgrade_w2 = next(
+        s for s in c.store.rollout_steps(row["id"]) if (s["kind"], s["node"]) == ("node_upgrade", "w2")
+    )
+    assert upgrade_w2["ts_start"] == iso(ts(120))
+    assert {d["step_id"] for d in tied} == {upgrade_w2["id"]}
+    assert len(c.of("recommendation.changed")) >= 1
+    c.close()
+
+
+def test_a_selector_rollout_completes_once_every_node_matches_through_the_grace(tmp_path: Path) -> None:
+    c = Cluster(tmp_path, healthy())
+    c.add_monitor(selector_monitor("pools", 95))
+    labels = merge(*(label(c, name, 100 + k) for k, name in enumerate(NODES)))  # 100 to 103
+    run(drive(c, 96, 104, labels))
+    assert c.row()["phase"] == "Watching"  # every node matches since 103: inside the grace
+    run(drive(c, 105, 106, {}))
+    row = c.row()
+    assert row["phase"] == "Completed"
+    assert row["ended_at"] == iso(ts(105))  # 103 plus endGraceMinutes (2)
+    assert row["cohorts"] == {"upgraded": list(NODES), "pending": []}
+    assert c.monitors()["pools"]["status"]["phase"] == "Completed"
+    assert c.core.detections.report()["rollout"]["watching"] is None
+    c.close()
+
+
+def test_a_node_that_loses_the_label_is_pending_again_in_the_store_and_status(tmp_path: Path) -> None:
+    c = Cluster(tmp_path, healthy())
+    c.add_monitor(selector_monitor("pools", 95))
+    run(drive(c, 96, 106, merge(label(c, "w1", 100), label(c, "w1", 104, labels={}))))
+    row = c.row()
+    assert row["cohorts"] == {"upgraded": [], "pending": list(NODES)}
+    assert c.monitors()["pools"]["status"]["cohorts"] == {"upgraded": 0, "pending": 4}
+    c.close()
+
+
+def test_a_version_change_during_a_selector_rollout_becomes_its_target(tmp_path: Path) -> None:
+    """The observed versions stored in the first windows are not passed back as a target, so a
+    kubelet upgrade later in the rollout turns the version rule on: the union of both rules."""
+    c = Cluster(tmp_path, healthy())
+    c.add_monitor(selector_monitor("pools", 95))
+    run(drive(c, 96, 104, label(c, "w1", 100)))
+    assert (c.row()["from_version"], c.row()["to_version"]) == ("1.23.17", "1.23.17")
+    run(drive(c, 105, 112, upgrade_node(c, "w3", 105)))  # w3's kubelet moves to 1.24 at 107
+    row = c.row()
+    assert (row["from_version"], row["to_version"]) == ("1.23.17", "1.24")
+    assert row["cohorts"] == {"upgraded": ["w1", "w3"], "pending": ["cp-1", "w2"]}
+    kinds = {(s["kind"], s["node"]) for s in c.store.rollout_steps(row["id"])}
+    assert {("node_upgrade", "w1"), ("node_upgrade", "w3"), ("node_cordon", "w3")} <= kinds
+    assert len(c.rows()) == 1
+    c.close()
+
+
+def test_editing_the_selector_keeps_the_rollout_and_applies_from_the_next_window(tmp_path: Path) -> None:
+    c = Cluster(tmp_path, healthy(), initial={"w3": {"labels": {"example.com/done": "yes"}}})
+    c.add_monitor(selector_monitor("pools", 95))
+    run(drive(c, 96, 102, label(c, "w1", 100)))
+    first = c.row()
+    assert first["cohorts"]["upgraded"] == ["w1"]
+    edited = c.monitors()["pools"]
+    edited["spec"]["cohorts"]["upgradedSelector"] = {
+        "matchExpressions": [{"key": "example.com/done", "operator": "Exists"}]
+    }
+    c.fake.update(edited)
+    c.sync_monitors()
+    run(drive(c, 103, 104, {}))
+    row = c.row()
+    assert row["id"] == first["id"]  # one rollout: the spec's content is not part of the id
+    assert row["cohorts"] == {"upgraded": ["w3"], "pending": ["cp-1", "w1", "w2"]}  # w3 labelled before
+    steps = {(s["kind"], s["node"]) for s in c.store.rollout_steps(row["id"])}
+    assert ("node_upgrade", "w3") not in steps  # core learned the key with w3 already labelled
+    c.close()
+
+
+def test_a_selector_that_does_not_parse_is_ignored_with_one_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = Cluster(tmp_path, healthy())
+    bad = {"matchExpressions": [{"key": "example.com/node-pool", "operator": "Gt", "values": ["1"]}]}
+    c.add_monitor(selector_monitor("pools", 95, bad))
+    with caplog.at_level(logging.WARNING, logger="kubepulse.service.rollouts"):
+        run(drive(c, 96, 104, merge(label(c, "w1", 98), upgrade_node(c, "w2", 100))))
+    row = c.row()
+    assert row["cohorts"] == {"upgraded": ["w2"], "pending": ["cp-1", "w1", "w3"]}  # versions only
+    # As for any monitor without versions: the source observed in the first windows is kept.
+    assert (row["from_version"], row["to_version"]) == ("1.23.17", "1.24")
+    warnings = [r for r in caplog.records if "upgradedSelector" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "pools" in warnings[0].getMessage()
+    assert "Gt" not in warnings[0].getMessage()  # the monitor's name, never its spec
+    assert {n.labels for n in c.core.rollout_history.snapshots()[-1].nodes} == {()}  # no key tracked
+    c.close()
+
+
+def test_a_restart_mid_selector_rollout_keeps_the_label_steps_and_cohorts(tmp_path: Path) -> None:
+    """The new process lists the nodes, then the monitor: the labels are backfilled into its fresh
+    history (no step for the nodes already green), and the stored label steps are carried."""
+    fake = FakeKubeClient(extra_resources=KUBEPULSE_CRDS)
+    store = make_store(tmp_path / "store")
+    first = Cluster(tmp_path / "a", healthy(), fake=fake, store=store)
+    first.add_monitor(selector_monitor("pools", 95))
+    run(drive(first, 96, 112, merge(label(first, "w1", 100), label(first, "w2", 105))))
+    before = first.row()
+    stored = {s["id"] for s in store.rollout_steps(before["id"])}
+    assert len(stored) == 2
+    first.close()
+
+    clock = Clock()
+    clock.now = ts(113)
+    green = {"labels": GREEN}
+    second = Cluster(
+        tmp_path / "b", healthy(), fake=fake, store=store, clock=clock, initial={"w1": green, "w2": green}
+    )
+    run(drive(second, 113, 122, label(second, "w3", 118)))
+    after = second.row()
+    assert after["id"] == before["id"]
+    assert (after["from_version"], after["to_version"]) == ("1.23.17", "1.23.17")
+    assert after["cohorts"] == {"upgraded": ["w1", "w2", "w3"], "pending": ["cp-1"]}
+    steps = store.rollout_steps(after["id"])
+    assert stored <= {s["id"] for s in steps}
+    assert [(s["node"], s["ts_start"]) for s in steps] == [
+        ("w1", iso(ts(100))),
+        ("w2", iso(ts(105))),
+        ("w3", iso(ts(118))),
+    ]
+    second.close()
 
 
 # ---------------------------------------------------------------- the event loop

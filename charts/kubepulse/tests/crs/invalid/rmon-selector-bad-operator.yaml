@@ -1,0 +1,11 @@
+# A label selector takes In, NotIn, Exists and DoesNotExist only (Gt and Lt belong to node
+# selector requirements, not to label selectors).
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RolloutMonitor
+metadata:
+  name: bad-operator
+spec:
+  cohorts:
+    upgradedSelector:
+      matchExpressions:
+        - {key: example.com/generation, operator: Gt, values: ["3"]}

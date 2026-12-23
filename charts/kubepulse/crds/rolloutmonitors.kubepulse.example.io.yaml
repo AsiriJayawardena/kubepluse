@@ -98,6 +98,56 @@ spec:
                   type: integer
                   minimum: 10
                   maximum: 3600
+                cohorts:
+                  description: >-
+                    Cohort membership beyond kubelet versions (docs/specs/crds.md, "Cohorts from node
+                    labels").
+                  type: object
+                  properties:
+                    upgradedSelector:
+                      description: >-
+                        A label selector over Nodes. A node whose labels match is in the upgraded
+                        cohort, in addition to the nodes on toVersion, and the rollout ends once every
+                        node matches. An empty selector would match every node and is rejected.
+                      type: object
+                      minProperties: 1
+                      properties:
+                        matchLabels:
+                          type: object
+                          minProperties: 1
+                          maxProperties: 32
+                          additionalProperties:
+                            type: string
+                            maxLength: 63
+                        matchExpressions:
+                          type: array
+                          minItems: 1
+                          maxItems: 32
+                          x-kubernetes-list-type: atomic
+                          items:
+                            type: object
+                            required:
+                              - key
+                              - operator
+                            properties:
+                              key:
+                                type: string
+                                minLength: 1
+                                maxLength: 317
+                              operator:
+                                type: string
+                                enum:
+                                  - In
+                                  - NotIn
+                                  - Exists
+                                  - DoesNotExist
+                              values:
+                                type: array
+                                maxItems: 64
+                                x-kubernetes-list-type: atomic
+                                items:
+                                  type: string
+                                  maxLength: 63
             status:
               type: object
               properties:

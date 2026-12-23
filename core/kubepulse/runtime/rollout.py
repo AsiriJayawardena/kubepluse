@@ -40,6 +40,19 @@ step on another node; `managed-nodepool` when nodes are replaced; else `manual`.
 **End:** the first snapshot from which every node is on `to_version`, schedulable, not NotReady and
 without an open upgrade window, held for `end_grace_seconds`. `ended_at` is that snapshot's time plus
 the grace period.
+
+**Upgraded selector** (`RolloutSpec.upgraded_selector`, a RolloutMonitor's
+`spec.cohorts.upgradedSelector`; crds.md "Cohorts from node labels"). Matched against each node's
+`NodeState.labels` (only the keys selectors name). With one:
+- cohorts: `upgraded` also holds the current nodes that match (the union with the version rule);
+- steps: a node that starts matching gets a `node_upgrade` as if its version changed then, ending at
+  the match (or at Ready); its last `node_upgrade` inside the cordon it is still in is extended
+  instead of a second one opening;
+- versions: without a target (no `spec.to_version`, no version change since the start) `to_version`
+  equals `from_version` (both as observed), and the version rule is off whenever `from_version` is on
+  `to_version`;
+- end: every node matches instead of being on `to_version`.
+Without one, every rule above is unchanged.
 """
 
 from __future__ import annotations
@@ -54,6 +67,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
+from kubepulse.graph.selectors import LabelSelector, SelectorError, label_selector_from_dict
 from kubepulse.runtime.frame import iso
 from kubepulse.runtime.types import Mode, RolloutContext, RolloutKind, RolloutStep, StepKind
 
@@ -83,8 +97,10 @@ class NodeState:
     """One node as core saw it. `ready` and `upgrade_window` are None when unknown.
 
     `static_pod_images` are (component, image) pairs from the node's NodeFacts (control-plane nodes);
-    empty means unknown, so a missing list is never read as a change. Slotted: the node history keeps
-    one per change.
+    empty means unknown, so a missing list is never read as a change. `labels` are the (key, value)
+    pairs, sorted, of the label keys some RolloutMonitor's upgraded selector names, never all the
+    node's labels (data-formats §5, "Core's node history"); empty without such a selector. Slotted:
+    the node history keeps one per change.
     """
 
     name: str
@@ -95,6 +111,7 @@ class NodeState:
     upgrade_window: bool | None = None
     upgrade_reasons: tuple[str, ...] = ()
     static_pod_images: tuple[tuple[str, str], ...] = ()
+    labels: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -108,7 +125,9 @@ class NodeListSnapshot:
 @dataclass(frozen=True)
 class RolloutSpec:
     """An explicit RolloutMonitor. `rollout_id` pins the id (the CR's `status.rolloutId`); without
-    it the id comes from `name` and `uid` (the object's `metadata.uid`; `created_at` without one)."""
+    it the id comes from `name` and `uid` (the object's `metadata.uid`; `created_at` without one),
+    never from the spec's content, so `upgraded_selector` (`spec.cohorts.upgradedSelector`, parsed by
+    `upgraded_selector`) does not change it."""
 
     name: str
     created_at: float
@@ -118,6 +137,43 @@ class RolloutSpec:
     started_at: float | None = None
     kind: RolloutKind | None = None
     uid: str | None = None
+    upgraded_selector: LabelSelector | None = None
+
+
+UpgradedSelector = LabelSelector  # the parsed `spec.cohorts.upgradedSelector` (graph/selectors.py)
+
+
+def upgraded_selector(raw: Any) -> LabelSelector | None:
+    """A RolloutMonitor's `spec.cohorts.upgradedSelector` (crds.md "Cohorts from node labels"):
+    None when absent. Raises `SelectorError` (a ValueError) when it does not parse, and when it is
+    empty: an empty label selector matches every node, which the CRD schema rejects."""
+    if raw is None:
+        return None
+    try:
+        selector = label_selector_from_dict(raw)
+    except (TypeError, AttributeError) as exc:  # e.g. a matchExpressions that is not a list
+        raise SelectorError("the upgraded selector is malformed") from exc
+    if not selector.requirements:
+        raise SelectorError("an empty upgraded selector would match every node")
+    return selector
+
+
+class _Selection:
+    """Does a node match the upgraded selector? Memoised per label tuple: the tracked keys take few
+    distinct values, so a build matches each combination once."""
+
+    def __init__(self, selector: LabelSelector) -> None:
+        self.selector = selector
+        self._memo: dict[tuple[tuple[str, str], ...], bool] = {}
+
+    def __call__(self, state: NodeState | None) -> bool:
+        if state is None:
+            return False
+        labels = state.labels
+        hit = self._memo.get(labels)
+        if hit is None:
+            hit = self._memo[labels] = self.selector.matches(dict(labels))
+        return hit
 
 
 @dataclass(frozen=True)
@@ -457,22 +513,34 @@ def _retro_start(stamps: Sequence[float], k: int, held_from: int | None) -> floa
 
 
 def _find_end(
-    timeline: NodeTimeline, stamps: Sequence[float], start: int, to_version: str, now: float, grace: float
+    timeline: NodeTimeline,
+    stamps: Sequence[float],
+    start: int,
+    to_version: str,
+    now: float,
+    grace: float,
+    *,
+    selection: _Selection | None = None,
 ) -> tuple[float | None, int]:
     """(ended_at, index of the first snapshot after the rollout) or (None, len) while it goes on.
 
-    A snapshot is settled when it has nodes and every one is on `to_version`, schedulable, not
-    NotReady and without an open upgrade window; the count of unsettled nodes follows the frames.
+    A snapshot is settled when it has nodes and every one is on `to_version` (with `selection`: matches
+    the upgraded selector instead), schedulable, not NotReady and without an open upgrade window; the
+    count of unsettled nodes follows the frames.
     """
     n = len(stamps)
-    if not to_version or start >= n:
+    if (not to_version and selection is None) or start >= n:
         return None, n
     matches: dict[str, bool] = {}
 
     def unsettled(node: NodeState) -> int:
-        ok = matches.get(node.kubelet_version)
-        if ok is None:
-            ok = matches[node.kubelet_version] = version_matches(node.kubelet_version, to_version)
+        if selection is not None:
+            ok = selection(node)
+        else:
+            known = matches.get(node.kubelet_version)
+            if known is None:
+                known = matches[node.kubelet_version] = version_matches(node.kubelet_version, to_version)
+            ok = known
         settled = (
             ok and not node.unschedulable and node.ready is not False and node.upgrade_window is not True
         )
@@ -524,6 +592,7 @@ class _NodeSteps:
         self.cordoned: _Step | None = None
         self.draining: _Step | None = None
         self.upgrading: _Step | None = None
+        self.last_upgrade: _Step | None = None  # the latest node_upgrade, open or ended
         self.cp: _Step | None = None
         self.joining: _Step | None = None
 
@@ -544,7 +613,7 @@ class _NodeSteps:
 
     def upgrade_start(self, ts: float) -> None:
         if self.upgrading is None:
-            self.upgrading = self._open("node_upgrade", ts)
+            self.upgrading = self.last_upgrade = self._open("node_upgrade", ts)
         if self.draining is not None:
             self.draining.end = max(ts, self.draining.start)
             self.draining = None
@@ -553,6 +622,24 @@ class _NodeSteps:
         if self.upgrading is not None:
             self.upgrading.end = ts
             self.upgrading = None
+
+    def matched(self, ts: float, start: float, *, ready: bool | None) -> None:
+        """The node started matching the upgraded selector at `ts`: like a version change (an
+        upgrade from `start`, ending at `ts` unless the node is NotReady), except that a
+        `node_upgrade` that already ended inside the cordon the node is still in, or at `ts`, is
+        extended to `ts` instead of a second one opening."""
+        last = self.last_upgrade
+        if (
+            self.upgrading is None
+            and last is not None
+            and last.end is not None
+            and (last.end >= ts or (self.cordoned is not None and last.end >= self.cordoned.start))
+        ):
+            last.end = ts
+            return
+        self.upgrade_start(start)
+        if ready is not False:
+            self.upgrade_end(ts)
 
     def ready(self, ts: float) -> None:
         self.upgrade_end(ts)
@@ -579,10 +666,18 @@ class _NodeSteps:
         self._open("node_replace", ts, ts)
 
 
-def _derive_steps(timeline: NodeTimeline, stamps: Sequence[float], start: float, end: float) -> list[_Step]:
+def _derive_steps(
+    timeline: NodeTimeline,
+    stamps: Sequence[float],
+    start: float,
+    end: float,
+    *,
+    selection: _Selection | None = None,
+) -> list[_Step]:
     """Every node's steps from the snapshots in [start, end], compared with the last one before
     `start` (the reference). Without a reference, the first snapshot inside is where each node's
-    machine begins: a node there has not joined, and one absent there joins when it appears.
+    machine begins: a node there has not joined, and one absent there joins when it appears. With
+    `selection`, a node that starts matching the upgraded selector gets its `node_upgrade`.
 
     A node's machine moves only when the node changes, so only the frames inside are walked, each
     for the nodes it changes.
@@ -605,7 +700,7 @@ def _derive_steps(timeline: NodeTimeline, stamps: Sequence[float], start: float,
             machine = machines.get(name)
             if machine is None:
                 machine = machines[name] = _NodeSteps(name)
-            _node_change(machine, prev, notready, name, cur, ts)
+            _node_change(machine, prev, notready, name, cur, ts, selection)
     return [step for machine in machines.values() for step in machine.out]
 
 
@@ -616,6 +711,7 @@ def _node_change(
     name: str,
     cur: NodeState | None,
     ts: float,
+    selection: _Selection | None = None,
 ) -> None:
     """One node's change at `ts` through its step machine (module docstring, "Steps"); `prev` and
     `notready` (since when the node is NotReady) are updated."""
@@ -650,6 +746,9 @@ def _node_change(
         machine.upgrade_start(since if old.ready is False and since is not None else ts)
         if cur.ready is not False:
             machine.upgrade_end(ts)
+    if selection is not None and not selection(old) and selection(cur):
+        since = notready.get(name)
+        machine.matched(ts, since if old.ready is False and since is not None else ts, ready=cur.ready)
     if old.ready is False and cur.ready is not False:
         machine.ready(ts)
         notready.pop(name, None)
@@ -736,6 +835,9 @@ def build_rollout_context(
         (e for e in step_events if e.ts_start <= now),
         key=lambda e: (e.ts_start, e.kind, e.node),
     )
+    selector = spec.upgraded_selector if spec is not None else None
+    selection = _Selection(selector) if selector is not None else None
+    by_version = True  # the version rule: a node on `to_version` is upgraded
 
     if spec is not None:
         started_at = spec.started_at if spec.started_at is not None else spec.created_at
@@ -752,9 +854,22 @@ def build_rollout_context(
         from_display, to_display = _display(from_id, to_id) if to_id else (from_id, "")
         from_version = spec.from_version or from_display
         to_version = spec.to_version or to_display
+        if selection is not None:
+            # No target: the versions as observed, both equal. The version rule is off whenever the
+            # source is already on the target (data-formats §5, "Versions", with a selector).
+            to_version = to_version or from_version
+            by_version = not version_matches(from_version, to_version)
         if timeline is not None:
             start_index = bisect_left(stamps, started_at)
-            ended_at, _ = _find_end(timeline, stamps, start_index, to_version, now, params.end_grace_seconds)
+            ended_at, _ = _find_end(
+                timeline,
+                stamps,
+                start_index,
+                to_version,
+                now,
+                params.end_grace_seconds,
+                selection=selection,
+            )
     else:
         if timeline is None:
             return None
@@ -778,7 +893,9 @@ def build_rollout_context(
         from_version, to_version = _display(trigger.from_identity, trigger.to_identity)
 
     end = epoch(iso(ended_at)) if ended_at is not None else now
-    derived = _derive_steps(timeline, stamps, started_at, end) if timeline is not None else []
+    derived = (
+        _derive_steps(timeline, stamps, started_at, end, selection=selection) if timeline is not None else []
+    )
     explicit = [_Step(e.kind, e.node, e.ts_start, e.ts_end) for e in events if e.ts_start <= end]
     steps = _to_steps([*derived, *explicit])
 
@@ -792,7 +909,9 @@ def build_rollout_context(
     upgraded = [
         name
         for name in current
-        if version_matches(latest[name].kubelet_version, to_version) or name in replayed
+        if (by_version and version_matches(latest[name].kubelet_version, to_version))
+        or (selection is not None and selection(latest[name]))
+        or name in replayed
     ]
     upgraded += sorted(replayed - set(current)) if timeline is None else []
     on_target = set(upgraded)

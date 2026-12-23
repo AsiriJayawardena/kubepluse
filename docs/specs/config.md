@@ -118,7 +118,7 @@ intelligence:
     thresholds: {investigate: 0.6, pause: 0.8}
     hysteresis: {raiseWindows: 2, clearWindows: 5}
     rollout:                      # rollout context, step and cohort modes, masking during rollouts (data-formats §5, "Rollout evaluation"); uncalibrated until E2 freezes them
-      endGraceMinutes: 10         # a rollout ends this long after every node is on toVersion, schedulable, Ready and without an open upgrade window (integer >= 0)
+      endGraceMinutes: 10         # a rollout ends this long after every node is on toVersion (with the monitor's spec.cohorts.upgradedSelector: matches it), schedulable, Ready and without an open upgrade window (integer >= 0)
       upgradeGraceSeconds: 180    # node_ready and agent_silent stay masked this long after a node's own upgrade step ends (integer >= 0)
       maxUpgradeMaskMinutes: 10   # ... and at most this long after the step began, grace included, so a node that never comes back fires again (integer >= 1)
       preWindows: 30              # reference windows before a step (step mode) or before the rollout (cohort mode) (integer >= 5)

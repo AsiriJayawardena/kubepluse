@@ -40,12 +40,14 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
 
 - **Unit:** an (object, category, target version) triple. Categories: `api_removed`, `label_removed`, `taint_added`, `flag_removed`, `node_requirement`, `field_removed`, `default_changed`, `config_value`, `component_version`, `readiness`.
 - **Inputs:**
-  - Tier 1 snapshots from S1, S2, S11 and S12, fault and control
+  - Tier 1 snapshots from S1, S2, S11 and S12, fault and control, plus the readiness pre-change parts of S3 and S6 (the frozen list is `experiments/e1/config.yaml` and PREREG E1.3)
   - Tier 2 runs of S9, S13, S10 and S1 validation
   - read-only Tier 3 snapshots, used for precision review and cost only
   - synthetic snapshots for cost
 - **Ground truth:** `scenario.yaml`. For Tier 3 (no upgrade happens), the author judges each finding true risk, false alarm or unclear, with a one-line reason, using a written protocol. Report these separately as precision estimates.
 - **Baselines:** Pluto, kubent and kubepug, installed from official releases at pinned versions, on the same inputs (the live sandbox cluster, the manifests directory and Helm releases). Check each tool's flags in its README for that version (for example Pluto's `detect-files`/`detect-helm` with a target version, kubent's target version, kubepug's Kubernetes version and JSON output). Record the exact commands in `experiments/e1/README.md`.
+  - Harness (`experiments/e1/`): `bash hack/tools.sh baselines` pins the binaries; `make e1` (dev, synthetic only) and `make e1 FINAL=1` (gates first).
+  - The Tier 1 runs never ran the baselines live, because the runner's `--baselines` is still a stub. E1 therefore gives every tool the same snapshot written out as `stored`, `last-applied` and `helm` views, with no cluster access (`views.py`, PREREG E1.5). The live-only behaviours are listed there as limitations.
 - **Normalization:** `common/normalize.py` maps every tool's output to units. Unmappable lines are kept in `unmapped.jsonl` and counted.
 - **Metrics:** per category TP, FP and FN, precision and recall; false positives on controls and S10; KB coverage (checkable entries vs `manual`).
   - API category: a parity check against the scanners, listing every disagreement.

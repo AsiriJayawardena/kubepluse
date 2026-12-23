@@ -80,6 +80,7 @@ Create directories as work lands, following this map.
 |---|---|
 | Prerequisites | `make doctor` |
 | Pinned tools (helm, kubeconform, golangci-lint, kind v0.20.0 into `bin/`) | `make tools` |
+| E1 baselines (Pluto v5.24.7, kubent 0.7.3, kubepug v1.7.1 into `bin/`, checksums verified) | `bash hack/tools.sh baselines` (`make e1` runs it first) |
 | Everything | `make test` |
 | Core, full suite (once before a commit, or on request) | `make test-core`, or `cd core && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy kubepulse` |
 | Core while working: only the test folders the changes can break, with their fan-out | `make test-core-affected [BASE=ref]` (runs `python hack/affected-tests.py --explain --run`; also `--files PATH...`, `--base REF`, and pytest arguments after `--`) |
@@ -99,6 +100,7 @@ Create directories as work lands, following this map.
 | UI while working: tests for changed files, or tests related to given files | `cd ui && pnpm test:changed`, or `cd ui && pnpm test:related src/path/file.ts` |
 | Chart (lint, kubeconform with CRD schemas, RBAC and schema checks) | `make test-chart` (runs `bash hack/check-chart.sh`) |
 | Testbed and scenario scripts (no cluster; shellcheck when installed) | `make test-testbed` (runs `bash testbed/tests/run.sh`) |
+| Experiment harness tests (gates, normalisation, stats, determinism, synthetic generator) | `make test-experiments` (runs `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests`) |
 | Build images (core, agent, canary; Dockerfiles in `core/` and `agent/`, context = repo root) and load them into kind | `make images CONTEXT=kind-kubepulse-default` (runs `bash hack/images.sh <context>`; `BUILD_ONLY=1` builds only) |
 | Install on kind (bundled VictoriaMetrics, kube-state-metrics and the otelcol sidecar) | `make testbed-up PROFILE=default && make images CONTEXT=kind-kubepulse-default && make install CONTEXT=kind-kubepulse-default` |
 | Install on kind with dashboard token auth (generates the Secret; prints only the command to read it) | `make install CONTEXT=kind-kubepulse-default DASHBOARD_TOKEN=1` (runs `bash hack/install.sh install <context> --dashboard-token`) |
@@ -107,7 +109,8 @@ Create directories as work lands, following this map.
 | Scenario | `make scenario S=S1-reddit-rr [ARGS=--control]` |
 | KB | `make kb-validate` (runs `cd core && uv run kubepulse kb validate ../kb`) |
 | Rebuild the bundled release-note index (R items; downloads `CHANGELOG-1.NN.md` from raw.githubusercontent.com) | `cd core && uv run kubepulse relnotes build [--first 1.24] [--last 1.37] [--cache-dir DIR] [--retrieved YYYY-MM-DD]` (offline: `--from-dir DIR`) |
-| Experiments | `make e1`, `make e2`, `make e3`, `make e4`, `make overhead` |
+| Experiments | `make e1` (E1 dev run on synthetic inputs; `make e1 FINAL=1` runs the gates, then the pre-registered inputs; `experiments/e1/README.md`); `make e2`, `make e3`, `make e4`, `make overhead` are not available yet |
+| Rebuild every table in `results/summary/` from run directories (latest `--final` run per experiment) | `make summary` (one run: `VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 results/e1/final/<run-id>`) |
 | Paper (SCSE 2027, IEEE conference template, A4, double-blind; latexmk, or TeX Live through Docker) | `make paper` (anonymous draft, `paper/build/main.pdf`) or `make paper-submit` (fails on placeholders, more than 6 pages, undefined references, overfull boxes, UNVERIFIED references, the git identity in the sources) |
 | Guard hook tests | `make guard-test` |
 

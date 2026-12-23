@@ -103,7 +103,7 @@ Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the Ro
   - managed node pool: new nodes join with the new version while old ones are cordoned and removed
   - Cluster API: Machine objects, if the CRDs are present
   - manual: anything else
-- **Cohorts:** `upgraded` = nodes on `toVersion`; `pending` = the rest.
+- **Cohorts:** `upgraded` = nodes on `toVersion`, plus (with a RolloutMonitor's `spec.cohorts.upgradedSelector`) the nodes whose labels match; `pending` = the rest.
 
 **As built** (`rollout.build_rollout_context`; the rules are in data-formats §5, "Rollout evaluation"):
 - A pure function of node-list snapshots (`NodeState`: kubelet version, unschedulable, Ready, control-plane, `NodeReport` upgrade window, `NodeFacts` static-pod images), an optional `RolloutSpec` (an explicit RolloutMonitor) and optional `StepEvent`s (Tier 2 `step_*` events, fault-equivalent replays). It returns the latest rollout, ongoing or ended, or None.
@@ -112,6 +112,13 @@ Persist `engine.recommender.state(rollout_id)` (a `HysteresisState`) with the Ro
 - **Kind:** cluster-api if `cluster_api=True`; kubeadm when a `cp_upgrade` precedes other nodes' steps; managed-nodepool when nodes are replaced; else manual.
 - **End:** every node on `to_version`, schedulable, not NotReady, with no active upgrade window, held for `endGraceMinutes`.
 - **Fault-equivalent replays** (S1, S4 on Tier 1, where versions never change): pass a `RolloutSpec` and `StepEvent`s. A node whose explicit `node_upgrade`/`node_replace` event has ended counts as upgraded.
+- **Cohorts from node labels** (2026-12-23; crds.md "Cohorts from node labels", data-formats §5): `RolloutSpec.upgraded_selector` (a `graph.selectors.LabelSelector`, parsed by `rollout.upgraded_selector`, which refuses empty selectors) is matched against `NodeState.labels`, which holds only the keys some monitor's selector names. With it:
+  - `upgraded` is the union of the version rule and the matching nodes; a node that stops matching is `pending` again;
+  - a node that starts matching gets a `node_upgrade` as if its version changed then (from the NotReady run just before, else an instant; ending at the match, or at Ready), and the `node_upgrade` it already had in the cordon it is still in is extended instead of a second one (`_NodeSteps.matched`), so `did` has a time anchor;
+  - without a target (no `toVersion`, no version change since the start) `to_version` = `from_version` (as observed), and the version rule is off whenever `from_version` is on `to_version`;
+  - the end needs every node matching instead of every node on `to_version`;
+  - the start and the rollout id are unchanged (a monitor starts at its creation; the id never hashes the spec's content).
+  Without a selector the output is the reference builder's byte for byte (`tests/runtime/test_runtime_rollout_selector.py`, with label noise in random histories).
 - **Known gap:** in a manual in-place upgrade without a cordon, the first node's reboot is recognised only once its new version shows. The context then reaches back, but detections already sent in real time stay untied.
 
 ## Modes

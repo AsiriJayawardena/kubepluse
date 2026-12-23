@@ -2,11 +2,14 @@
 # Install pinned developer tools into ./bin (gitignored). Idempotent: a tool whose
 # pinned version is already installed is skipped.
 #
-#   bash hack/tools.sh            # all tools
-#   bash hack/tools.sh helm kind  # a subset: helm kubeconform golangci-lint kind
+#   bash hack/tools.sh            # the developer tools: helm kubeconform golangci-lint kind
+#   bash hack/tools.sh helm kind  # a subset
+#   bash hack/tools.sh baselines  # the E1 baselines: pluto kubent kubepug (not in the default set)
 #
 # Every download is checked against the checksum file published with the same
 # release. Versions are pinned here (AGENTS.md rule 23); bump them deliberately.
+# kubent publishes no checksum file, so its archives are checked against sha256 values
+# pinned below (see kubent_sha256).
 set -euo pipefail
 
 HELM_VERSION="v3.19.2"
@@ -14,6 +17,22 @@ KUBECONFORM_VERSION="v0.6.7"
 GOLANGCI_LINT_VERSION="v2.1.6"
 # Node images for Kubernetes 1.23 need this kind release (kind-testbed skill, profile calico-rr-v1-23).
 KIND_LEGACY_VERSION="v0.20.0"
+
+# E1 baselines (experiments/e1/README.md records the commands, flags and checksums).
+# Latest releases on 2026-12-23 (GitHub "latest release" of each repository).
+PLUTO_VERSION="v5.24.7"   # FairwindsOps/pluto, published 2026-12-10, checksums.txt
+KUBENT_VERSION="0.7.3"    # doitintl/kube-no-trouble, published 2024-08-30, no checksum file
+KUBEPUG_VERSION="v1.7.1"  # kubepug/kubepug, published 2023-10-18, kubepug_1.7.1_checksums.txt
+# kube-no-trouble releases ship no checksums and GitHub reports no asset digest for 0.7.3, so these
+# are trust-on-first-use values: the sha256 of the archive downloaded over HTTPS from the release
+# page on 2026-12-23. A platform without a pinned value is refused rather than installed unchecked.
+# (A function rather than an associative array: macOS ships bash 3.2.)
+kubent_sha256() { # os-arch
+  case "$1" in
+    windows-amd64) echo "c248d1287f28b25bd9dfac7173b01e77ae31d608c3b1ce0fd90856b5c82d1a64" ;;
+    *) echo "" ;;
+  esac
+}
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$ROOT/bin"
@@ -157,15 +176,69 @@ install_kind_legacy() {
   log "installed $("$dest" version)"
 }
 
+# ---------------------------------------------------------------- E1 baselines
+# The binaries are named with their version (pluto-v5.24.7.exe) so that a run manifest names exactly
+# what ran, and a bump installs next to the old binary instead of replacing it mid-experiment.
+
+install_pluto() {
+  local v="${PLUTO_VERSION#v}" dest="$BIN/pluto-$PLUTO_VERSION$EXE" archive base
+  have_version "$dest" "$v" version && { log "pluto $PLUTO_VERSION present"; return; }
+  archive="pluto_${v}_${OS}_${ARCH}.tar.gz"
+  base="https://github.com/FairwindsOps/pluto/releases/download/$PLUTO_VERSION"
+  fetch "$base/$archive" "$TMP/$archive"
+  fetch "$base/checksums.txt" "$TMP/pluto.checksums"
+  verify "$TMP/$archive" "$TMP/pluto.checksums" "$archive"
+  extract "$TMP/$archive" "pluto$EXE" "$dest"
+  log "installed $("$dest" version)"
+}
+
+install_kubent() {
+  local dest="$BIN/kubent-$KUBENT_VERSION$EXE" archive base want got
+  if [ -x "$dest" ] && "$dest" --version 2>&1 | grep -q -- "$KUBENT_VERSION"; then
+    log "kubent $KUBENT_VERSION present"
+    return
+  fi
+  want="$(kubent_sha256 "$OS-$ARCH")"
+  [ -n "$want" ] || die "kubent $KUBENT_VERSION: no pinned sha256 for $OS-$ARCH (the release publishes no checksums; add one to kubent_sha256 after checking it)"
+  archive="kubent-$KUBENT_VERSION-$OS-$ARCH.tar.gz"
+  base="https://github.com/doitintl/kube-no-trouble/releases/download/$KUBENT_VERSION"
+  fetch "$base/$archive" "$TMP/$archive"
+  got="$(sha256_of "$TMP/$archive")"
+  [ "$want" = "$got" ] || die "checksum mismatch for $archive: pinned $want, got $got"
+  log "checksum ok (pinned): $archive"
+  extract "$TMP/$archive" "kubent$EXE" "$dest"
+  log "installed $("$dest" --version 2>&1 | head -1)"
+}
+
+install_kubepug() {
+  local v="${KUBEPUG_VERSION#v}" dest="$BIN/kubepug-$KUBEPUG_VERSION$EXE" ext="tar.gz" archive base
+  have_version "$dest" "$v" version && { log "kubepug $KUBEPUG_VERSION present"; return; }
+  [ "$OS" = windows ] && ext="zip"
+  archive="kubepug_${OS}_${ARCH}.$ext"
+  base="https://github.com/kubepug/kubepug/releases/download/$KUBEPUG_VERSION"
+  fetch "$base/$archive" "$TMP/$archive"
+  fetch "$base/kubepug_${v}_checksums.txt" "$TMP/kubepug.checksums"
+  verify "$TMP/$archive" "$TMP/kubepug.checksums" "$archive"
+  extract "$TMP/$archive" "kubepug$EXE" "$dest"
+  log "installed kubepug $KUBEPUG_VERSION"
+}
+
 tools=("$@")
 [ ${#tools[@]} -gt 0 ] || tools=(helm kubeconform golangci-lint kind)
+expanded=()
 for t in "${tools[@]}"; do
+  if [ "$t" = baselines ]; then expanded+=(pluto kubent kubepug); else expanded+=("$t"); fi
+done
+for t in "${expanded[@]}"; do
   case "$t" in
     helm) install_helm ;;
     kubeconform) install_kubeconform ;;
     golangci-lint) install_golangci_lint ;;
     kind) install_kind_legacy ;;
-    *) die "unknown tool: $t (helm kubeconform golangci-lint kind)" ;;
+    pluto) install_pluto ;;
+    kubent) install_kubent ;;
+    kubepug) install_kubepug ;;
+    *) die "unknown tool: $t (helm kubeconform golangci-lint kind; baselines = pluto kubent kubepug)" ;;
   esac
 done
 log "done; tools are in $BIN (the Makefile puts it on PATH)"

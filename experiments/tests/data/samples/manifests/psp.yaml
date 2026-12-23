@@ -1,0 +1,10 @@
+apiVersion: policy/v1beta1
+kind: PodSecurityPolicy
+metadata:
+  name: legacy-psp
+spec:
+  privileged: false
+  seLinux: {rule: RunAsAny}
+  runAsUser: {rule: MustRunAsNonRoot}
+  supplementalGroups: {rule: RunAsAny}
+  fsGroup: {rule: RunAsAny}

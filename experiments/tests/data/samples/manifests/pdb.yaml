@@ -1,0 +1,10 @@
+apiVersion: policy/v1beta1
+kind: PodDisruptionBudget
+metadata:
+  name: legacy-pdb
+  namespace: plant-api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: nothing

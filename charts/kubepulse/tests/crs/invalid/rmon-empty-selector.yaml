@@ -1,0 +1,9 @@
+# An empty upgradedSelector would put every node in the upgraded cohort (crds.md, "Cohorts from
+# node labels"), so the schema rejects it.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RolloutMonitor
+metadata:
+  name: empty-selector
+spec:
+  cohorts:
+    upgradedSelector: {}

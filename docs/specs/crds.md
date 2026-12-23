@@ -73,8 +73,28 @@ status:
     - {type: Healthy, status: "False", reason: CrossNodeConnectivityDrop, message: "…", lastTransitionTime: "…"}
 ```
 
-- With `intelligence.runtime.autoDetect: true`, core creates a monitor when node kubelet versions start to diverge, or when control-plane static-pod images change, and marks it `Completed` once all nodes report `toVersion` and are Ready.
+- With `intelligence.runtime.autoDetect: true`, core creates a monitor when node kubelet versions start to diverge, or when control-plane static-pod images change, and marks it `Completed` once all nodes report `toVersion` and are Ready (with `spec.cohorts.upgradedSelector`: once every node matches it, below).
 - The recommendation is advisory. Pipelines and people read `status.recommendation`; KubePulse never pauses anything itself.
+
+**Cohorts from node labels** (`spec.cohorts.upgradedSelector`, optional, added 2026-12-23). Some upgrades do not show as a kubelet version: blue/green node pools (the pool label is what matters), a vendor node image under the same kubelet version, an OS or kernel upgrade, or an operator that marks nodes as done. The selector says which nodes count as upgraded:
+
+```yaml
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RolloutMonitor
+metadata:
+  name: pool-blue-to-green
+spec:
+  cohorts:
+    upgradedSelector:             # a standard label selector over Nodes
+      matchExpressions:
+        - {key: example.com/node-pool, operator: In, values: [green]}
+```
+
+- **Form.** A Kubernetes label selector: `matchLabels` and `matchExpressions` (operators `In`, `NotIn`, `Exists`, `DoesNotExist`), all ANDed, with the upstream semantics (`NotIn` and `DoesNotExist` match a node without the key). The schema rejects an empty selector (`{}`, an empty `matchLabels` or an empty `matchExpressions`), which would match every node. A selector core cannot parse (a value list on `Exists`, `In` without values, an invalid key) is ignored: core logs a warning once and runs the monitor as if it had none.
+- **Cohorts.** A current node whose labels match is in `upgraded` from the time core saw its labels start matching (the informer event time), in addition to the nodes on `toVersion`: the union. A node that stops matching goes back to `pending`, unless it is on `toVersion`.
+- **End.** With a selector, the rollout ends when every node matches it (instead of every node being on `toVersion`), is schedulable and Ready and has no active upgrade window, held through `endGraceMinutes`.
+- **Versions.** When kubelet versions do not change, leave `toVersion` out, or set it to the minor the cluster already runs (or to `fromVersion`). Core then records the versions as observed (both equal when neither is written) and takes the cohorts and the end from the selector alone: a target the source is already on changes no node's cohort. The rules, and the `node_upgrade` step a node gets when it starts matching, are in data-formats §5 "Building the context".
+- **Absent:** nothing changes. Core never sets a selector on the monitors it creates.
 
 **How core runs it** (leader only; `core/kubepulse/service/rollouts.py`, data-formats §5 "Rollout evaluation" for the context rules):
 - **One rollout at a time.** Each window the leader watches the newest monitor that is not `Completed` or `Aborted` (by its recorded start, else `creationTimestamp`). An older one still watching is set to `Aborted` with condition reason `Superseded`. A watched monitor that is deleted ends its rollout as `Aborted` (`MonitorDeleted`) in the store; the object is gone, so nothing is patched.
@@ -84,7 +104,8 @@ status:
 
   So deleting a monitor, yours or core's, ends that rollout for good; it is not detected again. Once the cluster has settled on its `toVersion` (every node on it, schedulable and Ready, held through `endGraceMinutes`: the rule that marks a watched monitor `Completed`), the next start is a new rollout. Without the CRD installed, core tracks the rollout in the store only and logs that once.
 - **Name taken.** When the create answers 409, core reads the object (`get`) and adopts it only when all of these hold: it carries the `managed-by` label, its `status.rolloutId` is empty or this rollout's id (core created it before a restart or a failed store write), and it is not being deleted (no `metadata.deletionTimestamp`). It stores that object's uid. Otherwise core tries once more with 8 hex digits of the id in the name. When that name is taken by another object too, core logs a warning and tracks the rollout in the store only (`name: null`), without further creates in that process.
-- **A monitor someone creates** is the rollout's spec: it starts at `creationTimestamp`, and `spec.fromVersion`/`toVersion` are used as written. Its rollout id comes from its name and `metadata.uid` (data-formats §5), so a new monitor under an old name starts a new rollout and the old one keeps its records. `spec.modes`, `spec.detectors` and `spec.windowSeconds` are not applied yet: every rollout is scored with `intelligence.runtime` (one engine and one cadence).
+- **A monitor someone creates** is the rollout's spec: it starts at `creationTimestamp`, and `spec.fromVersion`/`toVersion` are used as written. Its rollout id comes from its name and `metadata.uid` (data-formats §5), so a new monitor under an old name starts a new rollout and the old one keeps its records. The id does not hash the spec's content: editing the spec, the selector included, keeps the id. `spec.modes`, `spec.detectors` and `spec.windowSeconds` are not applied yet: every rollout is scored with `intelligence.runtime` (one engine and one cadence).
+- **`spec.cohorts.upgradedSelector`** is read from the watched monitor every window, also from a monitor core created (a selector someone adds to it applies from the next window). A selector does not start a rollout by itself: a monitor's rollout starts at its creation, as above, and autoDetect without a monitor ignores labels. Every replica's node history keeps, per node, only the values of the label keys that some RolloutMonitor's selector names (data-formats §5 "Core's node history").
 - **Status** is written by the leader through the status subresource (JSON merge patch) after the store, every window in which it changed: `phase`, `observedGeneration`, `rolloutKind`, `rolloutId`, `cohorts` (counts), `currentStep` (the latest step to start), `recommendation` (`action`, `risk`, `since`, `reasons`: at most 100 detection ids) and one condition, `Healthy`: `True`/`Continue`, `False`/`Investigate` or `False`/`Pause` (message: the risk and up to 5 detection ids), `Unknown`/`NotEvaluated` before the first scored window, `Unknown`/`Superseded` when aborted that way. The steps themselves are not in the status (the schema has no field for them): read them from `GET /api/v1/rollouts/{id}`. A patch that fails is repeated in the next window; a monitor whose stored rollout has ended but whose status says otherwise is re-patched from the store (the same repair as UpgradeAssessment).
 - `status.rolloutId` keeps the rollout id across restarts and leader changes; the recommendation's hysteresis state is stored with the rollout and restored by a new leader, so a leader change neither resets nor repeats a raise.
 

@@ -9,6 +9,8 @@
 #   test-ui           ui/                            (ui-engineer)
 #   test-chart        hack/check-chart.sh            (platform-engineer)
 #   test-testbed      testbed/tests/run.sh           (scenario-engineer)
+#   test-experiments  experiments/tests              (eval-analyst)
+#   e1, summary       experiments/                   (eval-analyst)
 #   install/uninstall hack/install.sh                (platform-engineer)
 #   images            hack/images.sh                 (platform-engineer)
 
@@ -24,6 +26,7 @@ ARGS ?=
 OUT ?=
 BASE ?=
 PKG ?=
+FINAL ?=
 BIN := $(CURDIR)/bin
 export PATH := $(BIN):$(PATH)
 
@@ -43,8 +46,8 @@ tools: ## Install pinned helm, kubeconform, golangci-lint and kind v0.20.0 into 
 	bash hack/tools.sh
 
 # ---------------------------------------------------------------- tests
-.PHONY: test guard-test test-core test-core-affected test-core-quick test-core-pkg test-agent test-ui test-chart test-testbed
-test: guard-test test-core kb-validate test-agent test-ui test-chart test-testbed ## Run every component's tests and linters
+.PHONY: test guard-test test-core test-core-affected test-core-quick test-core-pkg test-agent test-ui test-chart test-testbed test-experiments
+test: guard-test test-core kb-validate test-agent test-ui test-chart test-testbed test-experiments ## Run every component's tests and linters
 
 guard-test: ## Cluster guard hook tests
 	$(PYTHON) -m unittest discover -s .claude/hooks/tests -v
@@ -76,6 +79,9 @@ test-chart: ## Chart: helm lint, kubeconform, RBAC checks
 test-testbed: ## Testbed and scenario scripts: syntax, shellcheck, lib.sh unit tests (no cluster)
 	bash testbed/tests/run.sh
 
+test-experiments: ## Experiment harness: gates, normalisation, stats, determinism, generator (core's environment)
+	VIRTUAL_ENV= uv run --project core pytest -q experiments/tests
+
 # ---------------------------------------------------------------- testbed and scenarios (sandbox clusters only)
 .PHONY: testbed-up testbed-down snapshot scenario
 testbed-up: ## Create or reuse the kind cluster for PROFILE (default|calico-rr|calico-rr-v1-23)
@@ -104,12 +110,19 @@ uninstall: ## helm uninstall from CONTEXT (must be a sandbox context)
 images: ## Build core, agent and canary images; load them into kind CONTEXT (BUILD_ONLY=1: build only)
 	bash hack/images.sh $(if $(BUILD_ONLY),--build-only) $(CONTEXT)
 
-# ---------------------------------------------------------------- knowledge base and experiments (later phases)
-.PHONY: kb-validate e1 e2 e3 e4 overhead
+# ---------------------------------------------------------------- knowledge base and experiments
+.PHONY: kb-validate e1 e2 e3 e4 overhead summary
 kb-validate: ## Validate KB entries: schema, consistency, and positive/negative fixtures through the analyzer
 	cd core && uv run kubepulse kb validate ../kb
 
-e1 e2 e3 e4 overhead: ## Experiments (Phases 1-3)
+e1: ## E1 (RQ1): dev run on synthetic inputs; FINAL=1 runs the gates, then the pre-registered inputs
+	bash hack/tools.sh baselines
+	VIRTUAL_ENV= uv run --project core python -m experiments.e1.run $(if $(FINAL),--final,--dev)
+
+summary: ## Rebuild results/summary/ from the latest --final run of each experiment
+	VIRTUAL_ENV= uv run --project core python -m experiments.summarize
+
+e2 e3 e4 overhead: ## Experiments (Phases 2-3)
 	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2
 
 # ---------------------------------------------------------------- paper (scse-paper skill)

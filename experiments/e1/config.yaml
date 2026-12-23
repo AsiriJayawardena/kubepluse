@@ -1,0 +1,123 @@
+# E1 frozen parameters (RQ1: pre-change analysis vs Pluto, kubent and kubepug).
+# Pre-registration: experiments/PREREG.md, section "E1". After the E1 section is frozen, a change here
+# needs a dated amendment there (the run manifest records this file's sha256).
+# Items still open for the author are marked "AUTHOR: confirm" in PREREG.md (the --final gate refuses
+# while the committed PREREG section carries that marker).
+format: kubepulse-e1-config/v1
+experiment: E1
+kb_tag: kb-v1
+
+kubepulse:
+  # S3 and S6 ground truth are readiness findings, which `analyze` evaluates only with this flag.
+  include_readiness: true
+  # SOURCE_DATE_EPOCH for every analyze process: the kb-v1 commit time (git log -1 --format=%ct kb-v1).
+  source_date_epoch: 1797914562
+  # Determinism: two fresh processes per input, with these PYTHONHASHSEED values.
+  hash_seeds: [1, 2]
+
+baselines:
+  timeout_s: 600
+  pluto:
+    version: v5.24.7
+    binary: bin/pluto-v5.24.7      # .exe is added on Windows; installed by `bash hack/tools.sh baselines`
+    version_args: [version]
+  kubent:
+    version: 0.7.3
+    binary: bin/kubent-0.7.3
+    version_args: [--version]
+  kubepug:
+    version: v1.7.1
+    binary: bin/kubepug-v1.7.1
+    version_args: [version]
+    # kubepug 1.7 downloads its database at run time unless --database names a file. This copy was
+    # fetched once and is pinned by sha256 (experiments/e1/README.md, "kubepug database").
+    database: experiments/e1/baselines/kubepug-data-20250115.json
+    database_sha256: c1f1dfaf664b6a5d92b7aeffce5fd87e5eee1685b530269d6bb10f11b224c101
+    database_source:
+      url: https://kubepug.xyz/data/data.json
+      last_modified: "Wed, 15 Jan 2025 01:54:38 GMT"
+      etag: '"6787155e-1e879"'
+      retrieved: "2026-12-23"
+
+# Views written from each snapshot for the baselines (experiments/e1/views.py).
+views: [stored, last-applied, helm]
+
+# ------------------------------------------------------------------ --final inputs (evaluation data)
+# Tier 1 scenario runs (results/scenarios/<slug>/<run>/). A listed run whose snapshot directory is
+# missing is reported as excluded with reason "snapshot missing" (PREREG E1 exclusion X1).
+# A *condition* is one configuration state; its runs are replicates (PREREG E1 "Evaluation units").
+# `negative: true` marks a condition in which the scenario's risk is absent (the control inputs).
+scenarios:
+  S1-reddit-rr:
+    target: "1.24"
+    runs:
+      fault: [20261212T123448Z-fault, 20261212T134325Z-fault]
+      control: [20261212T124808Z-control, 20261212T135345Z-control]
+    inputs:
+      # control.expected.pre_change_findings: "same as the fault run" (the analysis runs before the action).
+      - {condition: pre, snapshot: snapshot-pre, roles: [fault, control], ground_truth: ground_truth.pre_change.expected_findings}
+  S2-removed-apis:
+    target: "1.25"
+    runs:
+      fault: [fault-1, fault-2]
+      control: [control-1, control-2, control-3]
+    inputs:
+      - {condition: pre-removed-apis, snapshot: snapshot-pre, roles: [fault], ground_truth: ground_truth.pre_change.expected_findings}
+      - {condition: pre-current-apis, snapshot: snapshot-pre, roles: [control], ground_truth: control.expected_findings, negative: true}
+    manifests:
+      - {condition: manifests-removed-apis, path: scenarios/S2-removed-apis/manifests, role: fault, current: "1.24", ground_truth: ground_truth.pre_change.expected_findings}
+      - {condition: manifests-current-apis, path: scenarios/S2-removed-apis/manifests-current, role: control, current: "1.24", ground_truth: control.expected_findings, negative: true}
+  S3-webhook-fail-closed:
+    target: "1.32"
+    runs:
+      fault: [fault-1, fault-2]
+      control: [control-1, control-2]
+    inputs:
+      - {condition: pre, snapshot: snapshot-pre, roles: [fault, control], ground_truth: ground_truth.pre_change.expected_findings}
+      # After the control action the backend has two replicas on two nodes: a negative input.
+      - {condition: post-two-backends, snapshot: snapshot-post, roles: [control], ground_truth: [], negative: true}
+  S6-pdb-blocks-drain:
+    target: "1.32"
+    runs:
+      fault: [fault-1, fault-2]
+      control: [control-1, control-2]
+    excluded_runs:
+      dev-fault-1: "development run (dev- prefix); not an evaluation run (PREREG E1 exclusion X2)"
+    inputs:
+      - {condition: pre, snapshot: snapshot-pre, roles: [fault, control], ground_truth: ground_truth.pre_change.expected_findings}
+  S11-control-plane-taint:
+    target: "1.24"
+    runs:
+      fault: [fault-1, fault-2]
+      control: [control-1, control-2]
+    inputs:
+      - {condition: pre, snapshot: snapshot-pre, roles: [fault, control], ground_truth: ground_truth.pre_change.expected_findings}
+      # After the control action the DaemonSet tolerates the control-plane taint: a negative input.
+      - {condition: post-tolerated, snapshot: snapshot-post, roles: [control], ground_truth: [], negative: true}
+
+# Manifest inputs: an object written without metadata.namespace matches the expected object of the
+# same category, kind and name in any namespace (PREREG E1 matching rule M3).
+manifest_namespace_wildcard: true
+
+# ------------------------------------------------------------------ cost
+cost:
+  sizes: [1000, 5000, 20000, 50000]
+  seeds: {"1000": 1001, "5000": 5001, "20000": 20001, "50000": 50001}
+  repetitions: 5
+  server_version: v1.24.17
+  # One-minor upgrade, and the widest span the KB covers (every entry from 1.25 to 1.38 applies).
+  targets: ["1.25", "1.38"]
+  real_snapshots: true            # also time every --final snapshot input
+  real_repetitions: 5
+
+# ------------------------------------------------------------------ --dev inputs (synthetic only)
+# --dev never reads evaluation data: these snapshots are generated into the run directory.
+dev:
+  inputs:
+    - {id: synth/api-ready, objects: 400, seed: 101, plants: [api-1.25, readiness], role: fault, manifests: true}
+    - {id: synth/api-ready-negative, objects: 400, seed: 101, plants: [], server_version: v1.24.17, target: "1.25", role: control, negative: true}
+    - {id: synth/kubeadm, objects: 400, seed: 202, plants: [kubeadm-1.24], role: fault}
+  cost:
+    sizes: [1000, 5000]           # at most 5k objects during development
+    repetitions: 3
+    targets: ["1.25", "1.38"]

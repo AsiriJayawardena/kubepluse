@@ -96,7 +96,7 @@ from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.overrides import OverrideState, check_change
 from kubepulse.service.probereports import ProbeReports, max_age_seconds
 from kubepulse.service.promql import PromqlClient
-from kubepulse.service.rollouts import NodeHistory, RolloutTracker
+from kubepulse.service.rollouts import NodeHistory, RolloutTracker, cache_node_labels
 from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
@@ -251,7 +251,8 @@ class CoreService:
         self.journal = ChangeRecorder(store=store, publish=self.publish, config=settings.core.changes)
         self.cache.add_listener(self.journal.on_cache_event)
         # Node-list snapshots for the rollout context, on every replica (a leader change keeps them).
-        self.rollout_history = NodeHistory()
+        # The cache gives the current labels of a key an upgraded selector starts to name.
+        self.rollout_history = NodeHistory(node_labels=lambda: cache_node_labels(self.cache))
         self.cache.add_listener(self.rollout_history.on_cache_event)
         # The probe ratios of recent NodeReports, on every replica, for the NodeReport fallback
         # (data-formats §5): the detection loop fills store gaps of the probe features from them.

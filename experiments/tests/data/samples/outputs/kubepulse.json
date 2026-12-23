@@ -1,0 +1,181 @@
+{
+  "coverage": {
+    "applicable_entries": 40,
+    "evaluated_entries": 36,
+    "fired": [
+      "k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed",
+      "k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed",
+      "k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed"
+    ],
+    "fired_entries": 3,
+    "manual": [
+      "addon-coredns-kubernetes-wildcard-queries-removed",
+      "addon-nvidia-device-plugin-driver-and-runtime-prerequisites",
+      "addon-nvidia-gpu-operator-driver-container-needs-running-kernel-packages",
+      "k8s-1.25-kubeadm-master-taint-removed"
+    ],
+    "manual_entries": 4,
+    "not_applicable": [],
+    "not_evaluated": [],
+    "skipped_entries": 0
+  },
+  "current_version": "1.24",
+  "errors": [],
+  "findings": [
+    {
+      "category": "api_removed",
+      "confidence": 0.95,
+      "created_at": "2026-12-22T04:42:42Z",
+      "current_version": "1.24",
+      "evidence": {
+        "api_version": "policy/v1beta1",
+        "detail": "uses policy/v1beta1 PodSecurityPolicy (via apiVersion)",
+        "file": "psp.yaml",
+        "kind": "PodSecurityPolicy",
+        "via": [
+          "apiVersion"
+        ]
+      },
+      "field": null,
+      "id": "f_90c612a422a3dff2",
+      "kb_id": "k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed",
+      "kb_version": "unversioned+1db01781c5e7",
+      "message": "PodSecurityPolicy/legacy-psp is a PodSecurityPolicy. kube-apiserver 1.25 no longer serves policy/v1beta1 PodSecurityPolicy and removes the PodSecurityPolicy admission plugin, so this policy is no longer enforced after the upgrade.",
+      "object": {
+        "apiVersion": "policy/v1beta1",
+        "kind": "PodSecurityPolicy",
+        "name": "legacy-psp",
+        "namespace": null
+      },
+      "phase": "pre-change",
+      "remediation_hint": "Before upgrading, migrate to Pod Security Admission (graduated to stable in 1.25) or a third-party admission webhook, following the kubernetes.io task 'Migrate from PodSecurityPolicy to the Built-In PodSecurity Admission Controller', and stop enabling the PodSecurityPolicy admission plugin.",
+      "severity": "high",
+      "snapshot_id": "e26e67bb91a52285",
+      "sources": [
+        "https://kubernetes.io/docs/reference/using-api/deprecation-guide/#psp-v125",
+        "https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md",
+        "https://kubernetes.io/blog/2022/08/04/upcoming-changes-in-kubernetes-1-25/"
+      ],
+      "target_version": "1.25"
+    },
+    {
+      "category": "api_removed",
+      "confidence": 0.95,
+      "created_at": "2026-12-22T04:42:42Z",
+      "current_version": "1.24",
+      "evidence": {
+        "api_version": "batch/v1beta1",
+        "detail": "uses batch/v1beta1 CronJob (via apiVersion)",
+        "file": "cronjob-no-namespace.yaml",
+        "kind": "CronJob",
+        "replacement": "batch/v1",
+        "via": [
+          "apiVersion"
+        ]
+      },
+      "field": null,
+      "id": "f_3c6abecfde4e83fe",
+      "kb_id": "k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed",
+      "kb_version": "unversioned+1db01781c5e7",
+      "message": "CronJob/unscoped-report was applied or updated through batch/v1beta1 CronJob, which kube-apiserver 1.25 no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through batch/v1.",
+      "object": {
+        "apiVersion": "batch/v1beta1",
+        "kind": "CronJob",
+        "name": "unscoped-report",
+        "namespace": null
+      },
+      "phase": "pre-change",
+      "remediation_hint": "Migrate manifests and API clients to batch/v1 (available since v1.21) before upgrading. The migration guide lists no notable changes for this kind.",
+      "severity": "medium",
+      "snapshot_id": "e26e67bb91a52285",
+      "sources": [
+        "https://kubernetes.io/docs/reference/using-api/deprecation-guide/#cronjob-v125",
+        "https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md"
+      ],
+      "target_version": "1.25"
+    },
+    {
+      "category": "api_removed",
+      "confidence": 0.95,
+      "created_at": "2026-12-22T04:42:42Z",
+      "current_version": "1.24",
+      "evidence": {
+        "api_version": "batch/v1beta1",
+        "detail": "uses batch/v1beta1 CronJob (via apiVersion)",
+        "file": "cronjob.yaml",
+        "kind": "CronJob",
+        "replacement": "batch/v1",
+        "via": [
+          "apiVersion"
+        ]
+      },
+      "field": null,
+      "id": "f_08a55b6d60f68ed8",
+      "kb_id": "k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed",
+      "kb_version": "unversioned+1db01781c5e7",
+      "message": "CronJob/plant-api/legacy-report was applied or updated through batch/v1beta1 CronJob, which kube-apiserver 1.25 no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through batch/v1.",
+      "object": {
+        "apiVersion": "batch/v1beta1",
+        "kind": "CronJob",
+        "name": "legacy-report",
+        "namespace": "plant-api"
+      },
+      "phase": "pre-change",
+      "remediation_hint": "Migrate manifests and API clients to batch/v1 (available since v1.21) before upgrading. The migration guide lists no notable changes for this kind.",
+      "severity": "medium",
+      "snapshot_id": "e26e67bb91a52285",
+      "sources": [
+        "https://kubernetes.io/docs/reference/using-api/deprecation-guide/#cronjob-v125",
+        "https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md"
+      ],
+      "target_version": "1.25"
+    },
+    {
+      "category": "api_removed",
+      "confidence": 0.95,
+      "created_at": "2026-12-22T04:42:42Z",
+      "current_version": "1.24",
+      "evidence": {
+        "api_version": "policy/v1beta1",
+        "detail": "uses policy/v1beta1 PodDisruptionBudget (via apiVersion)",
+        "file": "pdb.yaml",
+        "kind": "PodDisruptionBudget",
+        "replacement": "policy/v1",
+        "via": [
+          "apiVersion"
+        ]
+      },
+      "field": null,
+      "id": "f_b0621cea4181fd11",
+      "kb_id": "k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed",
+      "kb_version": "unversioned+1db01781c5e7",
+      "message": "PodDisruptionBudget/plant-api/legacy-pdb was applied or updated through policy/v1beta1 PodDisruptionBudget, which kube-apiserver 1.25 no longer serves. Manifests, charts and clients that still send this version will fail after the upgrade; the stored object stays readable through policy/v1.",
+      "object": {
+        "apiVersion": "policy/v1beta1",
+        "kind": "PodDisruptionBudget",
+        "name": "legacy-pdb",
+        "namespace": "plant-api"
+      },
+      "phase": "pre-change",
+      "remediation_hint": "Migrate manifests and API clients to policy/v1 (available since v1.21). An empty spec.selector ({}) written to policy/v1 selects all pods in the namespace, whereas in policy/v1beta1 it selected none; check manifests that rely on the old meaning.",
+      "severity": "medium",
+      "snapshot_id": "e26e67bb91a52285",
+      "sources": [
+        "https://kubernetes.io/docs/reference/using-api/deprecation-guide/#poddisruptionbudget-v125",
+        "https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.25.md"
+      ],
+      "target_version": "1.25"
+    }
+  ],
+  "format": "kubepulse-finding/v1",
+  "generated_at": "2026-12-22T04:42:42Z",
+  "kb_version": "unversioned+1db01781c5e7",
+  "skipped_kinds": {},
+  "snapshot": {
+    "collected_at": null,
+    "id": "e26e67bb91a52285",
+    "server_version": null,
+    "source": "manifests"
+  },
+  "target_version": "1.25"
+}

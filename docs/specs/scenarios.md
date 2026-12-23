@@ -108,6 +108,7 @@ spec: {nodeToNodeMeshEnabled: false, asNumber: 64512}
 - **Control:** set the same MTU on every node.
 - **Verify:** the large-payload (64 KiB) success ratio across node pairs. Impacted when it drops below 0.5 on affected pairs while small payloads stay at or above 0.9.
 - **Ground truth:** a cohort-mode detection that singles out the modified node. This models a new node image with a different MTU during a node-pool upgrade.
+- **Cohort membership (note, 2026-12-23).** The kind run swaps a real newer kubelet binary on the node so that core puts it in the `upgraded` cohort. A label path now exists as well: a RolloutMonitor with `spec.cohorts.upgradedSelector` puts a node in `upgraded` when its labels match, with a `node_upgrade` step at the label time (crds.md "Cohorts from node labels"), so labelling the modified node would stand for the node-pool membership without a kubelet change. The scenario's scripts are unchanged until that path has been run on kind.
 
 ## S5: CoreDNS misconfiguration
 

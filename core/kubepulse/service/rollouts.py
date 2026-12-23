@@ -12,6 +12,12 @@ extended back to an hour before the watched rollout's start (`pin`) but never pa
 Memory and the context build therefore grow with the number of changes, not changes x nodes.
 The listener runs on informer threads and only does dictionary work under its own lock.
 
+Node labels: the history keeps per node only the values of the label keys that some RolloutMonitor's
+`spec.cohorts.upgradedSelector` names (it also listens to RolloutMonitor events for that), never all
+labels. When the set of keys changes, the baseline and every entry are rewritten: a key no longer
+named is dropped, and a newly named key takes each node's current value from the cache
+(`node_labels`), the earliest value core knows (data-formats §5 "Core's node history", Labels).
+
 `RolloutTracker` runs on the leader, inside the evaluation loop (`service/detections.py`), and
 orchestrates library calls only:
 
@@ -39,6 +45,10 @@ orchestrates library calls only:
   "Name taken").
 - A monitor someone created is the rollout's spec; the newest unfinished monitor wins and older
   ones are aborted (`Superseded`). A watched monitor that is deleted aborts its rollout.
+- The watched monitor's `spec.cohorts.upgradedSelector` (also on a monitor core created) goes into
+  the spec each window; one that does not parse is ignored with a warning, once per monitor and
+  selector. With a selector, a stored `to_version` that the stored `from_version` is already on (the
+  observed versions of a rollout without a target) is not passed back as the target.
 - `ctx.ended_at` marks the rollout Completed; the next window is always-on again.
 - Status follows the store, written after it: a failed patch is repeated in the next window, and a
   finished rollout whose monitor shows another phase is re-patched from the store row.
@@ -58,7 +68,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Final, cast
 
@@ -73,7 +83,9 @@ from kubepulse.runtime.rollout import (
     NodeTimeline,
     RolloutSpec,
     StepEvent,
+    UpgradedSelector,
     epoch,
+    upgraded_selector,
     version_matches,
 )
 from kubepulse.runtime.types import Action, RolloutContext, StepKind
@@ -156,6 +168,45 @@ def _static_images(facts: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     )
 
 
+def cohort_selector(monitor: Mapping[str, Any] | None) -> UpgradedSelector | None:
+    """A RolloutMonitor's `spec.cohorts.upgradedSelector` (crds.md "Cohorts from node labels"); None
+    when absent. Raises ValueError when it does not parse or is empty."""
+    spec = (monitor or {}).get("spec")
+    cohorts = spec.get("cohorts") if isinstance(spec, Mapping) else None
+    raw = cohorts.get("upgradedSelector") if isinstance(cohorts, Mapping) else None
+    return upgraded_selector(raw)
+
+
+def _selector_keys(monitor: Mapping[str, Any]) -> frozenset[str]:
+    """The label keys a monitor's selector names (none when it has none or it does not parse)."""
+    try:
+        selector = cohort_selector(monitor)
+    except ValueError:
+        return frozenset()
+    return selector.keys() if selector is not None else frozenset()
+
+
+def _tracked_labels(labels: Any, keys: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """The (key, value) pairs of `labels` for the tracked `keys` (sorted), in key order."""
+    if not keys or not isinstance(labels, Mapping):
+        return ()
+    return tuple((key, value) for key in keys if isinstance(value := labels.get(key), str))
+
+
+def cache_node_labels(cache: ClusterCache) -> dict[str, Mapping[str, Any]]:
+    """Every Node's labels in the cache, by name: the history's `node_labels` (read only when the
+    selectors' keys change)."""
+    out: dict[str, Mapping[str, Any]] = {}
+    for obj in cache.list_objects(NODES):
+        metadata = obj.get("metadata")
+        if not isinstance(metadata, Mapping):
+            continue
+        name, labels = metadata.get("name"), metadata.get("labels")
+        if isinstance(name, str) and isinstance(labels, Mapping):
+            out[name] = labels
+    return out
+
+
 class NodeHistory:
     """The node change log for the rollout context, fed by cache events (module docstring).
 
@@ -163,6 +214,10 @@ class NodeHistory:
     state: before the first change and after everything was folded); `_frames` are the entries after
     it, `(ts, ((node, state),))`, or `(ts, ())` for a touch. The frame being assembled from first
     lists (`_open`) gathers its changes in a dict until a later entry closes it.
+
+    `node_labels` returns every Node's current labels by name (core: `cache_node_labels` over its
+    cache). It is read only when a selector names a new key; without it, a new key's values are known
+    from each node's next event on.
     """
 
     def __init__(
@@ -172,14 +227,19 @@ class NodeHistory:
         retention_seconds: float = HISTORY_SECONDS,
         max_snapshots: int = MAX_SNAPSHOTS,
         max_pin_seconds: float = MAX_PIN_SECONDS,
+        node_labels: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None,
     ) -> None:
         self.clock = clock
         self.retention_seconds = retention_seconds
         self.max_snapshots = max_snapshots  # entries: the baseline plus one per change
         self.max_pin_seconds = max_pin_seconds
+        self.node_labels = node_labels
         self.dropped = 0  # entries folded by the size cap
         self._lock = threading.Lock()
         self._nodes: dict[str, tuple[str, bool, bool | None, bool]] = {}
+        self._labels: dict[str, tuple[tuple[str, str], ...]] = {}  # tracked label values (non-empty only)
+        self._keys: tuple[str, ...] = ()  # the label keys some monitor's selector names, sorted
+        self._monitor_keys: dict[str, frozenset[str]] = {}  # monitor name -> its selector's keys
         self._reports: dict[str, tuple[bool | None, tuple[str, ...]]] = {}
         self._facts: dict[str, tuple[tuple[str, str], ...]] = {}
         self._states: dict[str, NodeState] = {}
@@ -193,20 +253,30 @@ class NodeHistory:
     def on_cache_event(self, event: CacheEvent) -> None:
         """Cache listener (informer threads)."""
         resource = event.resource
-        if resource not in (NODES, NODE_REPORTS.name, NODE_FACTS.name):
+        if resource not in (NODES, NODE_REPORTS.name, NODE_FACTS.name, ROLLOUT_MONITORS.name):
             return
         metadata = event.obj.get("metadata")
         name = metadata.get("name") if isinstance(metadata, Mapping) else None
         if not isinstance(name, str) or not name:
             return
-        name = sys.intern(name)  # one string per node, however many entries name it
         deleted = event.type == "DELETED"
+        if resource == ROLLOUT_MONITORS.name:
+            self._monitor_event(name, frozenset() if deleted else _selector_keys(event.obj))
+            return
+        name = sys.intern(name)  # one string per node, however many entries name it
         with self._lock:
             if resource == NODES:
                 if deleted:
                     self._nodes.pop(name, None)
+                    self._labels.pop(name, None)
                 else:
                     self._nodes[name] = _node_fields(event.obj)
+                    if self._keys:
+                        labels = _tracked_labels((event.obj.get("metadata") or {}).get("labels"), self._keys)
+                        if labels:
+                            self._labels[name] = labels
+                        else:
+                            self._labels.pop(name, None)
             elif resource == NODE_REPORTS.name:
                 if deleted:
                     self._reports.pop(name, None)
@@ -236,7 +306,67 @@ class NodeHistory:
             upgrade_window=window,
             upgrade_reasons=reasons,
             static_pod_images=self._facts.get(name, ()),
+            labels=self._labels.get(name, ()),
         )
+
+    # ------------------------------------------------------------ the tracked label keys
+
+    def _monitor_event(self, monitor: str, keys: frozenset[str]) -> None:
+        """A RolloutMonitor changed: the keys its selector names (none when deleted or none)."""
+        with self._lock:
+            if keys:
+                self._monitor_keys[monitor] = keys
+            else:
+                self._monitor_keys.pop(monitor, None)
+            wanted = tuple(sorted(frozenset().union(*self._monitor_keys.values())))
+            if wanted != self._keys:
+                self._rekey(wanted)
+
+    def _rekey(self, keys: tuple[str, ...]) -> None:
+        """Track `keys` from now on (data-formats §5, Labels): every state in the baseline, the
+        entries and the live state drops the keys no longer named and takes the node's current value
+        of each newly named key (backfilled: the earliest value core knows). No entry is added.
+        O(entries); keys change only when a monitor's selector does. The caller holds the lock."""
+        added = set(keys) - set(self._keys)
+        self._keys = keys
+        current: dict[str, tuple[tuple[str, str], ...]] = {}
+        if added and self.node_labels is not None:
+            new_keys = tuple(k for k in keys if k in added)
+            for name, node_labels in self.node_labels().items():
+                pairs = _tracked_labels(node_labels, new_keys)
+                if pairs and name in self._nodes:
+                    current[sys.intern(name)] = pairs
+        kept = frozenset(keys)
+        memo: dict[NodeState, NodeState] = {}
+
+        def relabel(name: str, labels: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+            pairs = [pair for pair in labels if pair[0] in kept]
+            extra = current.get(name)
+            return tuple(sorted([*pairs, *extra])) if extra else tuple(pairs)
+
+        def restate(state: NodeState | None) -> NodeState | None:
+            if state is None:
+                return None
+            done = memo.get(state)
+            if done is None:
+                labels = relabel(state.name, state.labels)
+                done = memo[state] = state if labels == state.labels else replace(state, labels=labels)
+            return done
+
+        for name in list(self._nodes):
+            labels = relabel(name, self._labels.get(name, ()))
+            if labels:
+                self._labels[name] = labels
+            else:
+                self._labels.pop(name, None)
+        self._states = {name: cast(NodeState, restate(state)) for name, state in self._states.items()}
+        if self._base is not None:
+            self._base = {name: cast(NodeState, restate(state)) for name, state in self._base.items()}
+        self._frames = deque(
+            (ts, tuple((name, restate(state)) for name, state in changes)) for ts, changes in self._frames
+        )
+        if self._open is not None:
+            self._open = {name: restate(state) for name, state in self._open.items()}
 
     # ------------------------------------------------------------ the log (callers hold the lock)
 
@@ -656,6 +786,7 @@ class RolloutTracker:
         self._created: dict[str, float] = {}  # monitor name -> when this process created it
         self._series: set[str] = set()  # rollout ids with kubepulse_core_recommendation series
         self._unnamed: set[str] = set()  # rollouts whose monitor names were taken by other objects
+        self._bad_selectors: set[tuple[str, str]] = set()  # (monitor, selector) warned about
         self._warned_no_crd = False
 
     # ------------------------------------------------------------ leader terms
@@ -737,11 +868,12 @@ class RolloutTracker:
                 continues=await self._continued(rows, now) if self.auto_detect else None,
             )
         _, _, current, monitor = chosen
+        selector = self._selector(monitor)
         if current is not None and (current["origin"] == "auto" or monitor is None):
-            spec = self._stored_spec(current)
+            spec = self._stored_spec(current, selector)
         else:
             assert monitor is not None  # noqa: S101 - a candidate has a row or a monitor
-            spec = self._monitor_spec(monitor, current, now)
+            spec = self._monitor_spec(monitor, current, now, selector)
         events: tuple[StepEvent, ...] = ()
         restore = None
         if current is not None:
@@ -802,24 +934,65 @@ class RolloutTracker:
         created = self._created.get(name)
         return created is not None and now - created < CREATE_GRACE_SECONDS
 
+    def _selector(self, monitor: Mapping[str, Any] | None) -> UpgradedSelector | None:
+        """The watched monitor's upgraded selector; one that does not parse is ignored, with a
+        warning once per monitor and selector (its name only: never the spec in a log)."""
+        try:
+            return cohort_selector(monitor)
+        except ValueError:
+            name = _name(monitor) or "?"
+            cohorts = ((monitor or {}).get("spec") or {}).get("cohorts")
+            mark = (name, fingerprint(cohorts if isinstance(cohorts, Mapping) else {}))
+            if mark not in self._bad_selectors:
+                self._bad_selectors.add(mark)
+                log.warning(
+                    "rollout monitor %s: spec.cohorts.upgradedSelector does not parse or is empty; "
+                    "ignored (cohorts from kubelet versions only)",
+                    name,
+                )
+            return None
+
     @staticmethod
-    def _stored_spec(row: Mapping[str, Any]) -> RolloutSpec:
+    def _stored_target(row: Mapping[str, Any] | None, selector: UpgradedSelector | None) -> str | None:
+        """The stored `to_version` to pass back as the target. With a selector, one the stored
+        `from_version` is already on is the observed versions of a rollout without a target, not a
+        target (data-formats §5, "Versions"), so a later version change can still become one."""
+        to_version = (row or {}).get("to_version") or None
+        if (
+            to_version
+            and selector is not None
+            and version_matches(str((row or {}).get("from_version") or ""), str(to_version))
+        ):
+            return None
+        return to_version
+
+    @classmethod
+    def _stored_spec(cls, row: Mapping[str, Any], selector: UpgradedSelector | None = None) -> RolloutSpec:
         """An auto-detected rollout (or one whose monitor the cache lacks) keeps its stored start,
-        versions and id, so a restart or a new leader rebuilds the same context."""
+        versions and id, so a restart or a new leader rebuilds the same context. `selector`: the
+        monitor's, when the cache has it (someone may add one to a monitor core created)."""
         started = epoch(row["started_at"])
         return RolloutSpec(
             name=row["cr_name"] or row["id"],
             created_at=started,
             from_version=row["from_version"] or None,
-            to_version=row["to_version"] or None,
+            to_version=cls._stored_target(row, selector),
             rollout_id=row["id"],
             started_at=started,
+            upgraded_selector=selector,
         )
 
-    @staticmethod
-    def _monitor_spec(monitor: Mapping[str, Any], row: Mapping[str, Any] | None, now: float) -> RolloutSpec:
+    @classmethod
+    def _monitor_spec(
+        cls,
+        monitor: Mapping[str, Any],
+        row: Mapping[str, Any] | None,
+        now: float,
+        selector: UpgradedSelector | None = None,
+    ) -> RolloutSpec:
         """A monitor someone created: its own versions as written, else what was derived before.
-        Its id: the stored rollout's, else the one its status records, else from its name and uid."""
+        Its id: the stored rollout's, else the one its status records, else from its name and uid
+        (never from the spec's content, so the selector does not change it)."""
         spec = monitor.get("spec") or {}
         status = monitor.get("status") or {}
         name = _name(monitor) or "rollout"
@@ -829,10 +1002,11 @@ class RolloutTracker:
             name=name,
             created_at=created if created is not None else now,
             from_version=_spec_version(spec.get("fromVersion")) or ((row or {}).get("from_version") or None),
-            to_version=_spec_version(spec.get("toVersion")) or ((row or {}).get("to_version") or None),
+            to_version=_spec_version(spec.get("toVersion")) or cls._stored_target(row, selector),
             rollout_id=row["id"] if row is not None else (stored_id or None),
             started_at=epoch(row["started_at"]) if row is not None else None,
             uid=_uid(monitor),
+            upgraded_selector=selector,
         )
 
     async def _carried_steps(self, rollout_id: str) -> tuple[StepEvent, ...]:
