@@ -18,10 +18,15 @@ Loop per resource:
 5. Any other exception (a transport error that escaped the client, a bug in a sink) is logged by
    class name only, counted, and retried with the same backoff; the loop never dies. `failures`
    and `alive` feed `/readyz`.
+6. `relist()` (another thread) ends the watch and lists again at once, with no failure counted:
+   core's large-cluster mode switching (config.md). With `metadata_only` true at the start of a
+   list or watch, the request asks for `PartialObjectMetadata` (data-formats §1, "Large-cluster
+   mode"); the cache gives such objects their resource's kind.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 from collections.abc import Callable, Iterable, Mapping
@@ -30,6 +35,7 @@ from typing import Any, Final, Protocol
 from kubepulse.service.discovery import ApiResource, discover
 from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, WatchStream
 from kubepulse.service.metrics import INFORMER_COUNT, INFORMER_RELISTS, INFORMER_SYNCED
+from kubepulse.service.trim import ACCEPT_METADATA_LIST, ACCEPT_METADATA_WATCH
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +105,7 @@ class Informer:
         watch_timeout: int = WATCH_TIMEOUT_SECONDS,
         backoff: RetryPolicy | None = None,
         retry_failed_seconds: float = 600.0,
+        metadata_only: Callable[[], bool] | None = None,
     ) -> None:
         self.client = client
         self.resource = resource
@@ -115,6 +122,8 @@ class Informer:
         self._thread: threading.Thread | None = None
         self.synced = threading.Event()
         self.failures = 0  # consecutive failed rounds; reset by a successful list
+        self._metadata_only = metadata_only
+        self._relist = threading.Event()
 
     @property
     def path(self) -> str:
@@ -135,6 +144,31 @@ class Informer:
         if stream is not None:
             stream.close()
 
+    def relist(self) -> None:
+        """End the current watch and list again at once (from any thread)."""
+        self._relist.set()
+        with self._stream_lock:
+            stream = self._stream
+        if stream is not None:
+            stream.close()
+
+    def _metadata(self) -> bool:
+        return self._metadata_only is not None and self._metadata_only()
+
+    def _get_page(self, query: Mapping[str, str]) -> Any:
+        # `accept` is passed only for a metadata-only list, so clients without it keep working.
+        if self._metadata():
+            return self.client.request(
+                "GET", self.path, query=query, timeout=LIST_TIMEOUT_SECONDS, accept=ACCEPT_METADATA_LIST
+            )
+        return self.client.request("GET", self.path, query=query, timeout=LIST_TIMEOUT_SECONDS)
+
+    def _open_watch(self, query: Mapping[str, str]) -> WatchStream:
+        timeout = self.watch_timeout + 30
+        if self._metadata():
+            return self.client.watch(self.path, query=query, timeout=timeout, accept=ACCEPT_METADATA_WATCH)
+        return self.client.watch(self.path, query=query, timeout=timeout)
+
     def join(self, timeout: float | None = None) -> None:
         if self._thread is not None:
             self._thread.join(timeout)
@@ -154,18 +188,23 @@ class Informer:
         failures = 0
         while not self._stop.is_set():
             try:
+                self._relist.clear()
                 rv = self._list()
                 failures = 0
                 self.failures = 0
                 self._mark_synced()
-                while not self._stop.is_set():
+                while not self._stop.is_set() and not self._relist.is_set():
                     rv = self._watch(rv)
+                if self._relist.is_set():
+                    INFORMER_RELISTS.labels(resource=self.name, reason="requested").inc()
             except GoneError:
                 INFORMER_RELISTS.labels(resource=self.name, reason="gone").inc()
                 continue
             except KubeApiError as exc:
                 if self._stop.is_set():
                     return
+                if self._relist.is_set():
+                    continue  # the watch was closed for a requested relist
                 reason = classify(exc)
                 if exc.status in (403, 404, 405):
                     log.warning(
@@ -190,6 +229,8 @@ class Informer:
             except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
                 if self._stop.is_set():
                     return
+                if self._relist.is_set():
+                    continue  # the watch was closed for a requested relist
                 failures += 1
                 self.failures = failures
                 INFORMER_RELISTS.labels(resource=self.name, reason="exception").inc()
@@ -215,7 +256,7 @@ class Informer:
             if continue_token:
                 query["continue"] = continue_token
             try:
-                doc = self.client.request("GET", self.path, query=query, timeout=LIST_TIMEOUT_SECONDS)
+                doc = self._get_page(query)
             except KubeApiError as exc:
                 if exc.status == 410 and continue_token:
                     # continue token expired: start over with a fresh stage
@@ -239,7 +280,7 @@ class Informer:
         if rv:
             query["resourceVersion"] = rv
         try:
-            stream = self.client.watch(self.path, query=query, timeout=self.watch_timeout + 30)
+            stream = self._open_watch(query)
         except KubeApiError as exc:
             if exc.status == 410:
                 raise GoneError from None
@@ -250,7 +291,7 @@ class Informer:
             if self._stop.is_set():
                 return rv
             for event in stream:
-                if self._stop.is_set():
+                if self._stop.is_set() or self._relist.is_set():
                     break
                 event_type = event.get("type")
                 obj = event.get("object")
@@ -294,13 +335,17 @@ class InformerFactory:
         register: Callable[[ApiResource], None] | None = None,
         unregister: Callable[[str], None] | None = None,
         informer_kwargs: Mapping[str, Any] | None = None,
+        metadata_only: Callable[[ApiResource], bool] | None = None,
     ) -> None:
+        """`metadata_only(resource)`, asked at the start of each list and watch, says whether to
+        request `PartialObjectMetadata` for it (core: large-cluster mode and `service.trim`)."""
         self.client = client
         self.sink = sink
         self.excluded = frozenset(excluded)
         self._register = register
         self._unregister = unregister
         self._informer_kwargs = dict(informer_kwargs or {})
+        self._metadata_only = metadata_only
         self.informers: dict[str, Informer] = {}
         self.requested: list[ApiResource] = []
         self.warnings: list[str] = []
@@ -334,13 +379,24 @@ class InformerFactory:
                     continue
                 if self._register is not None:
                     self._register(resource)
-                informer = Informer(self.client, resource, self.sink, **self._informer_kwargs)
+                kwargs = dict(self._informer_kwargs)
+                if self._metadata_only is not None:
+                    kwargs["metadata_only"] = functools.partial(self._metadata_only, resource)
+                informer = Informer(self.client, resource, self.sink, **kwargs)
                 self.informers[name] = informer
                 self.requested.append(resource)
                 informer.start()
                 started.append(name)
             INFORMER_COUNT.labels(state="running").set(len(self.informers))
         return started, stopped
+
+    def relist(self, which: Callable[[ApiResource], bool] | None = None) -> list[str]:
+        """Make the informers of the resources `which` selects (all by default) list again."""
+        with self._lock:
+            chosen = [i for i in self.informers.values() if which is None or which(i.resource)]
+        for informer in chosen:
+            informer.relist()
+        return sorted(i.name for i in chosen)
 
     def stop(self, timeout: float = 2.0) -> None:
         with self._lock:

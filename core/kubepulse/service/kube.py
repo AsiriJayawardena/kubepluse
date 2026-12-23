@@ -89,9 +89,12 @@ class KubeClient(Protocol):
         content_type: str = "application/json",
         timeout: float = DEFAULT_TIMEOUT,
         retry: bool = True,
+        accept: str | None = None,
     ) -> Any: ...
 
-    def watch(self, path: str, *, query: Mapping[str, str], timeout: float) -> WatchStream: ...
+    def watch(
+        self, path: str, *, query: Mapping[str, str], timeout: float, accept: str | None = None
+    ) -> WatchStream: ...
 
 
 # ---------------------------------------------------------------- helpers over any client
@@ -256,10 +259,12 @@ class RestKubeClient:
         body: Any,
         content_type: str,
         timeout: float | tuple[float, float],
+        accept: str | None = None,
     ) -> Any:
-        """One HTTP exchange; returns the urllib3 response with its body unread."""
+        """One HTTP exchange; returns the urllib3 response with its body unread. `accept` replaces
+        the `Accept` header (the metadata-only forms of data-formats §1, "Large-cluster mode")."""
         check_path(path)
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": accept or "application/json"}
         if body is not None:
             headers["Content-Type"] = content_type
         verb, url, header_params, _, _ = self._api.param_serialize(
@@ -289,6 +294,7 @@ class RestKubeClient:
         content_type: str = "application/json",
         timeout: float = DEFAULT_TIMEOUT,
         retry: bool = True,
+        accept: str | None = None,
     ) -> Any:
         verb = method.upper()
         attempts = self._retry.attempts if retry else 1
@@ -297,7 +303,7 @@ class RestKubeClient:
             started = time.monotonic()
             code = 0
             try:
-                raw = self._send(verb, path, query, body, content_type, timeout)
+                raw = self._send(verb, path, query, body, content_type, timeout, accept)
                 code = int(raw.status)
                 data = _read_body(raw, verb, path)
                 if 200 <= code < 300:
@@ -318,11 +324,15 @@ class RestKubeClient:
                 KUBE_REQUESTS.labels(verb=verb, code=str(code)).inc()
                 KUBE_REQUEST_SECONDS.labels(verb=verb).observe(time.monotonic() - started)
 
-    def watch(self, path: str, *, query: Mapping[str, str], timeout: float) -> WatchStream:
+    def watch(
+        self, path: str, *, query: Mapping[str, str], timeout: float, accept: str | None = None
+    ) -> WatchStream:
         started = time.monotonic()
         code = 0
         try:
-            raw = self._send("GET", path, {**query, "watch": "1"}, None, "application/json", (10.0, timeout))
+            raw = self._send(
+                "GET", path, {**query, "watch": "1"}, None, "application/json", (10.0, timeout), accept
+            )
             code = int(raw.status)
             if not 200 <= code < 300:
                 data = _read_body(raw, "WATCH", path)

@@ -38,7 +38,7 @@ import pandas as pd
 from kubepulse.runtime.cost import CostMeter
 from kubepulse.runtime.features import Catalogue, load_catalogue
 from kubepulse.runtime.frame import FloatArray, ensure_normalized, epoch_seconds, iso, latest_ts
-from kubepulse.runtime.masking import in_spans, spans_for
+from kubepulse.runtime.masking import in_spans, rows_by_entity, spans_for
 from kubepulse.runtime.risk import Evidence, build_detection, fmt, movement, sigma_risk
 from kubepulse.runtime.rollout import RolloutParams, Spans, epoch
 from kubepulse.runtime.types import Detection, DetectorCost, FeatureFrame, Mode, RolloutContext, RolloutStep
@@ -180,10 +180,11 @@ class MeanShiftDetector:
         ts = epoch_seconds(rows)
         entities = rows["entity"].to_numpy()
         keep = np.ones(ts.shape, dtype=bool)
-        for node, node_spans in spans.upgrade.items():
-            mine = entities == node
-            if mine.any():
-                keep[mine] &= ~in_spans(node_spans, ts[mine])
+        if spans.upgrade:  # grouped once: the cost follows the rows, not rows times nodes
+            for node, mine in rows_by_entity(entities, np.arange(ts.size)).items():
+                node_spans = spans.upgrade.get(node)
+                if node_spans:
+                    keep[mine] &= ~in_spans(node_spans, ts[mine])
         if feature in self.catalogue.churn_features and spans.any_churn:
             keep &= ~in_spans(spans.any_churn, ts)
         if not keep.any():

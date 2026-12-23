@@ -40,6 +40,13 @@ rollout window stores its recommendation row (`RolloutTracker.record_late`); the
 `apply` announces the net change once, with the last late recommendation when it is not scored
 itself. A term starts with nothing kept.
 
+Large-cluster mode (config.md "Large-cluster mode (core)"; data-formats §5 "Large-cluster mode"):
+while it is on, node queries that join through `kube_pod_info` go out once per time chunk over every
+node, and a watched rollout's window reads two frames: the base frame (every node, the always-on
+lookback) for the configured detectors, and a sample frame (`runtime.sampling`; the sampled nodes'
+rollout features over the rollout's span) for step and cohort modes' methods. An injected extractor
+without `extract_sample` gets the full frame, as with the mode off.
+
 NodeReport fallback (config.md "The evaluation loop"; data-formats §5): with
 `intelligence.runtime.nodeReportFallback`, the extractor fills the probe features of nodes the store
 has no sample of from their NodeReports (`service/probereports.py`). The engine scores those rows,
@@ -59,19 +66,21 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Protocol
 
-from kubepulse.runtime.engine import RuntimeEngine
+from kubepulse.runtime.engine import RuntimeEngine, SampleFrame
 from kubepulse.runtime.features import (
     FallbackSource,
     FeatureExtractor,
     FrameSource,
+    SampleSource,
     drain_state_provider,
     heartbeat_provider,
 )
 from kubepulse.runtime.frame import align_down, filled_rows, iso, latest_ts
 from kubepulse.runtime.recommend import HysteresisState
 from kubepulse.runtime.registry import DetectorConfigError
+from kubepulse.runtime.sampling import rollout_sample
 from kubepulse.runtime.types import Detection, Interrupted, RolloutContext
 from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.service.metrics import (
@@ -99,6 +108,16 @@ __all__ = [
 ]
 
 PERSISTENT_FAILURES: Final = 5
+
+
+class LargeClusterSwitch(Protocol):
+    """`service.largecluster.LargeClusterMode`, structurally."""
+
+    @property
+    def active(self) -> bool: ...
+
+    sample_nodes: int
+
 
 # Runtime feature (runtime/features.yaml) -> series-catalogue feature (service/series.py) that
 # charts it; None where the catalogue has no matching series.
@@ -198,9 +217,11 @@ class DetectionLoop:
         extractor: FrameSource | None = None,
         rollouts: RolloutTracker | None = None,
         fallback: FallbackSource | None = None,
+        large_cluster: LargeClusterSwitch | None = None,
     ) -> None:
         """`fallback` is the NodeReport source (`service/probereports.py`); it is used only with
-        `intelligence.runtime.nodeReportFallback` (an injected `extractor` brings its own)."""
+        `intelligence.runtime.nodeReportFallback` (an injected `extractor` brings its own).
+        `large_cluster` is core's large-cluster mode (module docstring); without it the mode is off."""
         self.runtime = runtime
         self.store = store
         self.publish = publish
@@ -214,6 +235,7 @@ class DetectionLoop:
         )
         # The NodeReport fallback (data-formats §5): on by default, and only with a source.
         self.fallback = fallback if runtime.node_report_fallback else None
+        self.large_cluster = large_cluster
         self.extractor: FrameSource = extractor or FeatureExtractor(
             promql,
             window_seconds=runtime.window_seconds,
@@ -223,6 +245,7 @@ class DetectionLoop:
             },
             nodes=node_names,
             fallback=self.fallback,
+            large=self._large_active,
         )
         # Without a metrics store there is nothing to score (config.md, "Runtime detectors").
         self.scoring = bool(runtime.enabled and (promql is not None or extractor is not None))
@@ -250,6 +273,9 @@ class DetectionLoop:
         self.backfill_windows = runtime.backfill.max_windows
         self._kept: deque[KeptWindow] = deque()
         self._late_scored = 0  # late windows scored this term
+
+    def _large_active(self) -> bool:
+        return self.large_cluster is not None and self.large_cluster.active
 
     # ------------------------------------------------------------ state for /readyz
 
@@ -336,10 +362,33 @@ class DetectionLoop:
             eval_seconds = time.perf_counter() - started
             self._copy_state(feature_errors, filled)
             return WindowOutcome([d.to_dict() for d in found], fit_seconds, eval_seconds)
-        frame = extractor.extract(now - engine.lookback_seconds(ctx, now), now)
-        feature_errors.update(extractor.errors)
+        sample: SampleFrame | None = None
+        if self._large_active() and isinstance(extractor, SampleSource):
+            # Large-cluster mode (module docstring): every node over the always-on lookback for the
+            # configured detectors, the sampled nodes over the rollout's span for the modes' methods.
+            frame = extractor.extract(now - engine.lookback_seconds(), now)
+            feature_errors.update(extractor.errors)
+            assert self.large_cluster is not None  # noqa: S101 - _large_active checked it
+            chosen = rollout_sample(
+                ctx,
+                end=align_down(now, self.window_seconds),
+                size=self.large_cluster.sample_nodes,
+                params=engine.rollout,
+            )
+            sampled = extractor.extract_sample(
+                now - engine.lookback_seconds(ctx, now),
+                now,
+                nodes=chosen.nodes,
+                features=engine.sample_features(),
+                stop=stopped,
+            )
+            feature_errors.update(extractor.errors)
+            sample = SampleFrame(sampled, chosen)
+        else:
+            frame = extractor.extract(now - engine.lookback_seconds(ctx, now), now)
+            feature_errors.update(extractor.errors)
         filled = self._count_fills(frame, now)
-        found = engine.evaluate(frame, ctx)
+        found = engine.evaluate(frame, ctx) if sample is None else engine.evaluate(frame, ctx, sample=sample)
         newest = latest_ts(frame)
         window_end = iso(newest if newest is not None else align_down(now, self.window_seconds))
         recommendation = engine.recommend(ctx, found, window_end)

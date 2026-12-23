@@ -248,6 +248,14 @@ class ChangesConfig(_Model):
     )
 
 
+class CoreLargeClusterConfig(_Model):
+    """core.largeCluster (config.md, "Large-cluster mode (core)"): core's own mode, not the agent's."""
+
+    mode: Literal["auto", "on", "off"] = "auto"
+    auto_threshold_nodes: int = Field(default=500, ge=10, le=100_000)
+    sample_nodes: int = Field(default=128, ge=16, le=2048)
+
+
 class CoreConfig(_Model):
     replicas: int = Field(default=1, ge=1)
     host_network: bool = False
@@ -256,6 +264,7 @@ class CoreConfig(_Model):
     snapshots: SnapshotsConfig = Field(default_factory=SnapshotsConfig)
     watch: WatchConfig = Field(default_factory=WatchConfig)
     changes: ChangesConfig = Field(default_factory=ChangesConfig)
+    large_cluster: CoreLargeClusterConfig = Field(default_factory=CoreLargeClusterConfig)
 
 
 DEFAULT_HUMAN_MANAGERS: tuple[str, ...] = ("kubectl*", "k9s", "Lens", "OpenLens", "kubernetes-dashboard")

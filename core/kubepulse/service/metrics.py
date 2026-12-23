@@ -192,3 +192,12 @@ ROLLOUT_WINDOWS: Final = Counter(
     "not_scored (tracked without a metrics store).",
     ["result"],
 )
+LARGE_CLUSTER_MODE: Final = Gauge(
+    "kubepulse_core_large_cluster_mode",
+    "1 while core's large-cluster mode is on (config.md, core.largeCluster), else 0.",
+)
+CACHE_COMPACTIONS: Final = Counter(
+    "kubepulse_core_cache_compactions_total",
+    "Passes that trimmed and compacted the objects already cached when large-cluster mode turned on.",
+    ["result"],
+)

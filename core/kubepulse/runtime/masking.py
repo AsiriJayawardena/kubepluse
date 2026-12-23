@@ -20,6 +20,12 @@ RolloutContext's steps mask too, so replays without mask inputs in the frame beh
 
 `drain_drop` and `rollout_drop` return the rows to drop as a boolean array over a normalised frame,
 so the engine's fit can combine them with its other exclusions and copy the history once.
+
+**Large-cluster mode** (data-formats §5, "Large-cluster mode"): a sample frame carries each mask
+input once for the whole cluster, with entity kind `cluster` (1 while any node's is 1). A cluster
+mask row counts like any node's. No catalogue mask has a cluster query, so other frames never hold
+one. Per-node work groups the rows by node once (`rows_by_entity`), so its cost grows with the
+rows, not with rows times nodes.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from typing import Final
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 
 from kubepulse.runtime.features import Catalogue, load_catalogue, rate_window_seconds
 from kubepulse.runtime.frame import FloatArray, ensure_normalized, epoch_seconds, latest_ts
@@ -56,6 +63,18 @@ def _within(masked: FloatArray, ts: FloatArray, grace: float) -> BoolArray:
     return np.asarray(found & (ts - nearest <= grace), dtype=bool)
 
 
+def rows_by_entity(
+    entities: npt.NDArray[np.object_], rows: npt.NDArray[np.intp]
+) -> dict[str, npt.NDArray[np.intp]]:
+    """`rows` (indices into `entities`) grouped by entity, each group in ascending order."""
+    if rows.size == 0:
+        return {}
+    codes, uniques = pd.factorize(entities[rows])
+    order = np.argsort(codes, kind="stable")
+    bounds = np.searchsorted(codes[order], np.arange(len(uniques) + 1))
+    return {str(name): rows[order[bounds[i] : bounds[i + 1]]] for i, name in enumerate(uniques)}
+
+
 def masked_nodes(frame: FeatureFrame, catalogue: Catalogue | None = None) -> dict[str, FloatArray]:
     """Per node, the sorted timestamps (POSIX seconds) at which a mask input is 1."""
     catalogue = catalogue or load_catalogue()
@@ -76,14 +95,16 @@ def masked_nodes(frame: FeatureFrame, catalogue: Catalogue | None = None) -> dic
 
 def drain_drop(frame: FeatureFrame, catalogue: Catalogue, *, grace_seconds: float) -> BoolArray:
     """Rows of `frame` (normalised) that drain masking drops: the mask inputs, and every churn row
-    within `grace_seconds` after a time at which any node's mask input is 1."""
+    within `grace_seconds` after a time at which any node's mask input is 1 (a `cluster` mask row,
+    which only large-cluster sample frames hold, stands for every node)."""
     if frame.empty:
         return np.zeros(0, dtype=bool)
     features = frame["feature"]
     is_mask = features.isin(catalogue.mask_features).to_numpy()
     drop = is_mask.copy()  # pandas 3: views are read-only
     values = frame["value"].to_numpy(dtype=np.float64)
-    on = is_mask & (frame["entity_kind"].to_numpy() == "node") & (values >= 0.5)
+    kinds = frame["entity_kind"].to_numpy()
+    on = is_mask & ((kinds == "node") | (kinds == "cluster")) & (values >= 0.5)
     if not on.any():
         return drop
     seconds = epoch_seconds(frame)
@@ -162,10 +183,11 @@ def rollout_drop(
     features = frame["feature"].to_numpy()
     on_node = kinds == "node"
     upgrade_rows = on_node & np.isin(features, UPGRADE_MASKED)
-    for node, node_spans in spans.upgrade.items():
-        rows = upgrade_rows & (entities == node)
-        if rows.any():
-            drop[rows] |= in_spans(node_spans, ts[rows])
+    if spans.upgrade and upgrade_rows.any():
+        for node, rows in rows_by_entity(entities, np.flatnonzero(upgrade_rows)).items():
+            node_spans = spans.upgrade.get(node)
+            if node_spans:
+                drop[rows] |= in_spans(node_spans, ts[rows])
     if spans.silent_all:
         rows = on_node & (features == "agent_silent")
         drop[rows] |= in_spans(spans.silent_all, ts[rows])

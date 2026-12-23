@@ -114,13 +114,34 @@ class _Collection:
     events: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
 
 
+METADATA_ACCEPT_PREFIX = "application/json;as=PartialObjectMetadata"
+
+
+def partial_metadata(obj: Mapping[str, Any]) -> dict[str, Any]:
+    """The API server's PartialObjectMetadata form of an object (data-formats §1, large clusters)."""
+    return {
+        "kind": "PartialObjectMetadata",
+        "apiVersion": "meta.k8s.io/v1",
+        "metadata": copy.deepcopy(obj["metadata"]),
+    }
+
+
 class FakeWatch:
-    def __init__(self, server: FakeKubeClient, coll: _Collection, rv: int, namespace: str | None) -> None:
+    def __init__(
+        self,
+        server: FakeKubeClient,
+        coll: _Collection,
+        rv: int,
+        namespace: str | None,
+        *,
+        metadata_only: bool = False,
+    ) -> None:
         self.server = server
         self.coll = coll
         self.rv = rv
         self.namespace = namespace
         self.closed = False
+        self.metadata_only = metadata_only
 
     def __iter__(self) -> Iterator[dict[str, Any]]:
         sent = self.rv
@@ -136,7 +157,11 @@ class FakeWatch:
                 sent = rv
                 if self.closed:
                     return
-                yield copy.deepcopy(event)
+                event = copy.deepcopy(event)
+                obj = event.get("object")
+                if self.metadata_only and isinstance(obj, Mapping) and event.get("type") != "ERROR":
+                    event["object"] = partial_metadata(obj)
+                yield event
 
     def _in_scope(self, event: Mapping[str, Any]) -> bool:
         if self.namespace is None:
@@ -169,6 +194,7 @@ class FakeKubeClient:
         self.rv = 100
         self.forbidden = set(forbidden)
         self.requests: list[tuple[str, str, dict[str, str]]] = []
+        self.accepts: list[tuple[str, str, str]] = []  # (method, path, Accept) of requests that set one
         self.patches: list[tuple[str, dict[str, Any]]] = []  # status patches
         self.object_patches: list[tuple[str, dict[str, Any]]] = []  # patches of the object itself
         # Queued failures per (method, path): an exception is raised, None lets the request through
@@ -319,10 +345,13 @@ class FakeKubeClient:
         content_type: str = "application/json",
         timeout: float = 30.0,
         retry: bool = True,
+        accept: str | None = None,
     ) -> Any:
         check_path(path)
         assert timeout > 0
         self.requests.append((method, path, dict(query or {})))
+        if accept is not None:
+            self.accepts.append((method, path, accept))
         delay = self.delays.get((method, path))
         if delay:
             time.sleep(delay)
@@ -350,7 +379,12 @@ class FakeKubeClient:
         if coll.resource.name in self.forbidden:
             raise KubeApiError(403, "Forbidden", method=method, path=path)
         if method == "GET" and name is None:
-            return self._list(coll, namespace, query or {})
+            listed = self._list(coll, namespace, query or {})
+            if accept is not None and accept.startswith(METADATA_ACCEPT_PREFIX):
+                listed["kind"] = "PartialObjectMetadataList"
+                listed["apiVersion"] = "meta.k8s.io/v1"
+                listed["items"] = [{"metadata": item["metadata"]} for item in listed["items"]]
+            return listed
         if method == "GET":
             obj = coll.objects.get((namespace or "", name or ""))
             if obj is None:
@@ -409,11 +443,15 @@ class FakeKubeClient:
         kind = coll.resource.kind + "List"
         return {"kind": kind, "apiVersion": coll.resource.api_version, "metadata": metadata, "items": page}
 
-    def watch(self, path: str, *, query: Mapping[str, str], timeout: float) -> FakeWatch:
+    def watch(
+        self, path: str, *, query: Mapping[str, str], timeout: float, accept: str | None = None
+    ) -> FakeWatch:
         check_path(path)
         assert timeout > 0
         assert query.get("allowWatchBookmarks") == "true"
         self.requests.append(("WATCH", path, dict(query)))
+        if accept is not None:
+            self.accepts.append(("WATCH", path, accept))
         queued = self.errors.get(("WATCH", path))
         if queued:
             failure = queued.pop(0)
@@ -422,7 +460,13 @@ class FakeKubeClient:
         coll, namespace, _, _ = self._parse(path)
         if coll.resource.name in self.forbidden:
             raise KubeApiError(403, "Forbidden", path=path)
-        return FakeWatch(self, coll, int(query.get("resourceVersion") or 0), namespace)
+        return FakeWatch(
+            self,
+            coll,
+            int(query.get("resourceVersion") or 0),
+            namespace,
+            metadata_only=accept is not None and accept.startswith(METADATA_ACCEPT_PREFIX),
+        )
 
 
 def wait_for(predicate: Any, timeout: float = 10.0) -> None:

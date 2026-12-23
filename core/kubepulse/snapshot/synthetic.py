@@ -89,8 +89,14 @@ def _fields(keys: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _managed(manager: str, time: str, fields: dict[str, Any], *, subresource: str | None = None,
-             operation: str = "Update") -> dict[str, Any]:
+def _managed(
+    manager: str,
+    time: str,
+    fields: dict[str, Any],
+    *,
+    subresource: str | None = None,
+    operation: str = "Update",
+) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "manager": manager,
         "operation": operation,
@@ -116,7 +122,12 @@ _NODE_CONDITIONS: Final = (
     ("FrequentUnregisterNetDevice", "False", "NoFrequentUnregisterNetDevice", "node is functioning properly"),
     ("FrequentKubeletRestart", "False", "NoFrequentKubeletRestart", "kubelet is functioning properly"),
     ("FrequentDockerRestart", "False", "NoFrequentDockerRestart", "docker is functioning properly"),
-    ("FrequentContainerdRestart", "False", "NoFrequentContainerdRestart", "containerd is functioning properly"),
+    (
+        "FrequentContainerdRestart",
+        "False",
+        "NoFrequentContainerdRestart",
+        "containerd is functioning properly",
+    ),
     ("KernelDeadlock", "False", "KernelHasNoDeadlock", "kernel has no deadlock"),
     ("ReadonlyFilesystem", "False", "FilesystemIsNotReadOnly", "Filesystem is not read-only"),
     ("CorruptDockerOverlay2", "False", "NoCorruptDockerOverlay2", "docker overlay2 is functioning properly"),
@@ -167,17 +178,26 @@ def node(i: int, shape: ClusterShape | None = None) -> dict[str, Any]:
         "f:status": {
             "f:allocatable": {"f:cpu": {}, "f:ephemeral-storage": {}, "f:memory": {}, "f:pods": {}},
             "f:capacity": {"f:cpu": {}, "f:ephemeral-storage": {}, "f:memory": {}, "f:pods": {}},
-            "f:conditions": {f'k:{{"type":"{c[0]}"}}': {"f:lastHeartbeatTime": {}, "f:lastTransitionTime": {},
-                                                          "f:message": {}, "f:reason": {}, "f:status": {}}
-                             for c in _NODE_CONDITIONS},
+            "f:conditions": {
+                f'k:{{"type":"{c[0]}"}}': {
+                    "f:lastHeartbeatTime": {},
+                    "f:lastTransitionTime": {},
+                    "f:message": {},
+                    "f:reason": {},
+                    "f:status": {},
+                }
+                for c in _NODE_CONDITIONS
+            },
             "f:images": {},
             "f:nodeInfo": {"f:bootID": {}, "f:kernelVersion": {}, "f:kubeletVersion": {}, "f:osImage": {}},
             "f:volumesAttached": {},
             "f:volumesInUse": {},
         }
     }
-    volumes = [f"kubernetes.io/csi/pd.csi.storage.gke.io^projects/p/zones/{zone}/disks/pvc-{_uid('pv', i, k)}"
-               for k in range(i % 4)]
+    volumes = [
+        f"kubernetes.io/csi/pd.csi.storage.gke.io^projects/p/zones/{zone}/disks/pvc-{_uid('pv', i, k)}"
+        for k in range(i % 4)
+    ]
     return {
         "apiVersion": "v1",
         "kind": "Node",
@@ -190,24 +210,49 @@ def node(i: int, shape: ClusterShape | None = None) -> dict[str, Any]:
             "annotations": {
                 "container.googleapis.com/instance_id": str(1_000_000_000_000_000_000 + i),
                 "csi.volume.kubernetes.io/nodeid": json.dumps(
-                    {"pd.csi.storage.gke.io": f"projects/p/zones/{zone}/instances/{name}"}, separators=(",", ":")
+                    {"pd.csi.storage.gke.io": f"projects/p/zones/{zone}/instances/{name}"},
+                    separators=(",", ":"),
                 ),
                 "node.alpha.kubernetes.io/ttl": "0",
-                "node.gke.io/last-applied-node-labels": ",".join(f"{k}={v}" for k, v in labels.items()
-                                                                 if k.startswith("cloud.google.com")),
+                "node.gke.io/last-applied-node-labels": ",".join(
+                    f"{k}={v}" for k, v in labels.items() if k.startswith("cloud.google.com")
+                ),
                 "node.gke.io/last-applied-node-taints": "",
                 "volumes.kubernetes.io/controller-managed-attach-detach": "true",
             },
             "managedFields": [
-                _managed("kubelet", _ts(i, 1), {"f:metadata": {"f:annotations": {
-                    "f:volumes.kubernetes.io/controller-managed-attach-detach": {}},
-                    "f:labels": {f"f:{k}": {} for k in labels}}}),
-                _managed("kube-controller-manager", _ts(i + 5, 1), {"f:metadata": {"f:annotations": {
-                    "f:node.alpha.kubernetes.io/ttl": {}}}, "f:spec": {"f:podCIDR": {}, "f:podCIDRs": {}}}),
+                _managed(
+                    "kubelet",
+                    _ts(i, 1),
+                    {
+                        "f:metadata": {
+                            "f:annotations": {"f:volumes.kubernetes.io/controller-managed-attach-detach": {}},
+                            "f:labels": {f"f:{k}": {} for k in labels},
+                        }
+                    },
+                ),
+                _managed(
+                    "kube-controller-manager",
+                    _ts(i + 5, 1),
+                    {
+                        "f:metadata": {"f:annotations": {"f:node.alpha.kubernetes.io/ttl": {}}},
+                        "f:spec": {"f:podCIDR": {}, "f:podCIDRs": {}},
+                    },
+                ),
                 _managed("gcp-controller-manager", _ts(i + 9, 1), {"f:metadata": {"f:labels": {}}}),
-                _managed("node-problem-detector", now, {"f:status": {"f:conditions": {
-                    f'k:{{"type":"{c[0]}"}}': {"f:lastHeartbeatTime": {}} for c in _NODE_CONDITIONS[:7]}}},
-                    subresource="status"),
+                _managed(
+                    "node-problem-detector",
+                    now,
+                    {
+                        "f:status": {
+                            "f:conditions": {
+                                f'k:{{"type":"{c[0]}"}}': {"f:lastHeartbeatTime": {}}
+                                for c in _NODE_CONDITIONS[:7]
+                            }
+                        }
+                    },
+                    subresource="status",
+                ),
                 _managed("kubelet", now, status_fields, subresource="status"),
             ],
         },
@@ -223,13 +268,31 @@ def node(i: int, shape: ClusterShape | None = None) -> dict[str, Any]:
                 {"type": "InternalDNS", "address": f"{name}.us-central1-b.c.prod-project.internal"},
                 {"type": "Hostname", "address": f"{name}.us-central1-b.c.prod-project.internal"},
             ],
-            "allocatable": {"cpu": "7910m", "ephemeral-storage": "47060071478", "hugepages-1Gi": "0",
-                            "hugepages-2Mi": "0", "memory": "29207604Ki", "pods": "110"},
-            "capacity": {"cpu": "8", "ephemeral-storage": "98831908Ki", "hugepages-1Gi": "0",
-                         "hugepages-2Mi": "0", "memory": "32876084Ki", "pods": "110"},
+            "allocatable": {
+                "cpu": "7910m",
+                "ephemeral-storage": "47060071478",
+                "hugepages-1Gi": "0",
+                "hugepages-2Mi": "0",
+                "memory": "29207604Ki",
+                "pods": "110",
+            },
+            "capacity": {
+                "cpu": "8",
+                "ephemeral-storage": "98831908Ki",
+                "hugepages-1Gi": "0",
+                "hugepages-2Mi": "0",
+                "memory": "32876084Ki",
+                "pods": "110",
+            },
             "conditions": [
-                {"type": t, "status": s, "reason": r, "message": m, "lastHeartbeatTime": now,
-                 "lastTransitionTime": _ts(i + 30, 1)}
+                {
+                    "type": t,
+                    "status": s,
+                    "reason": r,
+                    "message": m,
+                    "lastHeartbeatTime": now,
+                    "lastTransitionTime": _ts(i + 30, 1),
+                }
                 for t, s, r, m in _NODE_CONDITIONS
             ],
             "daemonEndpoints": {"kubeletEndpoint": {"Port": 10250}},
@@ -278,24 +341,53 @@ def _container(name: str, image: str, d: int, *, port: int) -> dict[str, Any]:
         "env": [
             {"name": "LOG_LEVEL", "value": "info"},
             {"name": "APP_NAME", "value": _app(d)},
-            {"name": "POD_NAME", "valueFrom": {"fieldRef": {"apiVersion": "v1", "fieldPath": "metadata.name"}}},
-            {"name": "POD_NAMESPACE",
-             "valueFrom": {"fieldRef": {"apiVersion": "v1", "fieldPath": "metadata.namespace"}}},
-            {"name": "GOMAXPROCS", "valueFrom": {"resourceFieldRef": {"divisor": "0", "resource": "limits.cpu"}}},
+            {
+                "name": "POD_NAME",
+                "valueFrom": {"fieldRef": {"apiVersion": "v1", "fieldPath": "metadata.name"}},
+            },
+            {
+                "name": "POD_NAMESPACE",
+                "valueFrom": {"fieldRef": {"apiVersion": "v1", "fieldPath": "metadata.namespace"}},
+            },
+            {
+                "name": "GOMAXPROCS",
+                "valueFrom": {"resourceFieldRef": {"divisor": "0", "resource": "limits.cpu"}},
+            },
         ],
-        "resources": {"limits": {"cpu": "1", "memory": "512Mi"}, "requests": {"cpu": "250m", "memory": "256Mi"}},
-        "livenessProbe": {"httpGet": {"path": "/healthz", "port": port, "scheme": "HTTP"}, "initialDelaySeconds": 10,
-                          "periodSeconds": 10, "timeoutSeconds": 1, "successThreshold": 1, "failureThreshold": 3},
-        "readinessProbe": {"httpGet": {"path": "/ready", "port": port, "scheme": "HTTP"}, "periodSeconds": 5,
-                           "timeoutSeconds": 1, "successThreshold": 1, "failureThreshold": 3},
-        "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
-                            "readOnlyRootFilesystem": True, "runAsNonRoot": True},
+        "resources": {
+            "limits": {"cpu": "1", "memory": "512Mi"},
+            "requests": {"cpu": "250m", "memory": "256Mi"},
+        },
+        "livenessProbe": {
+            "httpGet": {"path": "/healthz", "port": port, "scheme": "HTTP"},
+            "initialDelaySeconds": 10,
+            "periodSeconds": 10,
+            "timeoutSeconds": 1,
+            "successThreshold": 1,
+            "failureThreshold": 3,
+        },
+        "readinessProbe": {
+            "httpGet": {"path": "/ready", "port": port, "scheme": "HTTP"},
+            "periodSeconds": 5,
+            "timeoutSeconds": 1,
+            "successThreshold": 1,
+            "failureThreshold": 3,
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+            "readOnlyRootFilesystem": True,
+            "runAsNonRoot": True,
+        },
         "terminationMessagePath": "/dev/termination-log",
         "terminationMessagePolicy": "File",
         "volumeMounts": [
             {"name": "config", "mountPath": f"/etc/{name}"},
-            {"name": f"kube-api-access-{_hex('sa', d, n=5)}",
-             "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": True},
+            {
+                "name": f"kube-api-access-{_hex('sa', d, n=5)}",
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "readOnly": True,
+            },
         ],
     }
 
@@ -318,10 +410,18 @@ def _pod_spec(d: int, shape: ClusterShape) -> dict[str, Any]:
         "serviceAccountName": "default",
         "terminationGracePeriodSeconds": 30,
         "tolerations": [
-            {"effect": "NoExecute", "key": "node.kubernetes.io/not-ready", "operator": "Exists",
-             "tolerationSeconds": 300},
-            {"effect": "NoExecute", "key": "node.kubernetes.io/unreachable", "operator": "Exists",
-             "tolerationSeconds": 300},
+            {
+                "effect": "NoExecute",
+                "key": "node.kubernetes.io/not-ready",
+                "operator": "Exists",
+                "tolerationSeconds": 300,
+            },
+            {
+                "effect": "NoExecute",
+                "key": "node.kubernetes.io/unreachable",
+                "operator": "Exists",
+                "tolerationSeconds": 300,
+            },
         ],
         "volumes": [
             {"name": "config", "configMap": {"defaultMode": 420, "name": f"{_app(d)}-config"}},
@@ -331,9 +431,22 @@ def _pod_spec(d: int, shape: ClusterShape) -> dict[str, Any]:
                     "defaultMode": 420,
                     "sources": [
                         {"serviceAccountToken": {"expirationSeconds": 3607, "path": "token"}},
-                        {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}},
-                        {"downwardAPI": {"items": [{"path": "namespace", "fieldRef": {
-                            "apiVersion": "v1", "fieldPath": "metadata.namespace"}}]}},
+                        {
+                            "configMap": {
+                                "name": "kube-root-ca.crt",
+                                "items": [{"key": "ca.crt", "path": "ca.crt"}],
+                            }
+                        },
+                        {
+                            "downwardAPI": {
+                                "items": [
+                                    {
+                                        "path": "namespace",
+                                        "fieldRef": {"apiVersion": "v1", "fieldPath": "metadata.namespace"},
+                                    }
+                                ]
+                            }
+                        },
                     ],
                 },
             },
@@ -351,15 +464,22 @@ def _container_status(name: str, image: str, i: int) -> dict[str, Any]:
         "lastState": {},
         "name": name,
         "ready": True,
-        "resources": {"limits": {"cpu": "1", "memory": "512Mi"}, "requests": {"cpu": "250m", "memory": "256Mi"}},
+        "resources": {
+            "limits": {"cpu": "1", "memory": "512Mi"},
+            "requests": {"cpu": "250m", "memory": "256Mi"},
+        },
         "restartCount": 0,
         "started": True,
         "state": {"running": {"startedAt": _ts(i * 13 + 40, 15)}},
         "user": {"linux": {"gid": 1000, "supplementalGroups": [1000], "uid": 1000}},
         "volumeMounts": [
             {"mountPath": f"/etc/{name}", "name": "config"},
-            {"mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "name": "kube-api-access",
-             "readOnly": True, "recursiveReadOnly": "Disabled"},
+            {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access",
+                "readOnly": True,
+                "recursiveReadOnly": "Disabled",
+            },
         ],
     }
 
@@ -375,8 +495,12 @@ def pod(i: int, shape: ClusterShape | None = None) -> dict[str, Any]:
     spec["nodeName"] = node_name(i % shape.nodes)
     created = _ts(i * 13, 15)
     started = _ts(i * 13 + 40, 15)
-    labels = {"app": _app(d), "app.kubernetes.io/name": _app(d), "app.kubernetes.io/part-of": ns,
-              "pod-template-hash": _hash(d)}
+    labels = {
+        "app": _app(d),
+        "app.kubernetes.io/name": _app(d),
+        "app.kubernetes.io/part-of": ns,
+        "pod-template-hash": _hash(d),
+    }
     node_index = i % shape.nodes
     return {
         "apiVersion": "v1",
@@ -389,33 +513,79 @@ def pod(i: int, shape: ClusterShape | None = None) -> dict[str, Any]:
             "resourceVersion": str(200_000_000 + i),
             "creationTimestamp": created,
             "labels": labels,
-            "annotations": {"kubectl.kubernetes.io/restartedAt": "2026-12-10T08:00:00Z",
-                            "prometheus.io/port": "9901", "prometheus.io/scrape": "true"},
-            "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": rs,
-                                 "uid": _uid("rs", d, 0), "controller": True, "blockOwnerDeletion": True}],
+            "annotations": {
+                "kubectl.kubernetes.io/restartedAt": "2026-12-10T08:00:00Z",
+                "prometheus.io/port": "9901",
+                "prometheus.io/scrape": "true",
+            },
+            "ownerReferences": [
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "ReplicaSet",
+                    "name": rs,
+                    "uid": _uid("rs", d, 0),
+                    "controller": True,
+                    "blockOwnerDeletion": True,
+                }
+            ],
             "managedFields": [
-                _managed("kube-controller-manager", created, {
-                    "f:metadata": {"f:annotations": {}, "f:generateName": {}, "f:labels": {f"f:{k}": {} for k in labels},
-                                   "f:ownerReferences": {}},
-                    "f:spec": {"f:containers": {'k:{"name":"app"}': {"f:env": {}, "f:image": {}, "f:ports": {},
-                                                                     "f:resources": {}},
-                                                'k:{"name":"proxy"}': {"f:image": {}, "f:ports": {}}},
-                               "f:dnsPolicy": {}, "f:volumes": {}}}),
-                _managed("kubelet", started, {
-                    "f:status": {"f:conditions": {}, "f:containerStatuses": {}, "f:hostIP": {}, "f:hostIPs": {},
-                                 "f:phase": {}, "f:podIP": {}, "f:podIPs": {}, "f:startTime": {}}},
-                    subresource="status"),
+                _managed(
+                    "kube-controller-manager",
+                    created,
+                    {
+                        "f:metadata": {
+                            "f:annotations": {},
+                            "f:generateName": {},
+                            "f:labels": {f"f:{k}": {} for k in labels},
+                            "f:ownerReferences": {},
+                        },
+                        "f:spec": {
+                            "f:containers": {
+                                'k:{"name":"app"}': {
+                                    "f:env": {},
+                                    "f:image": {},
+                                    "f:ports": {},
+                                    "f:resources": {},
+                                },
+                                'k:{"name":"proxy"}': {"f:image": {}, "f:ports": {}},
+                            },
+                            "f:dnsPolicy": {},
+                            "f:volumes": {},
+                        },
+                    },
+                ),
+                _managed(
+                    "kubelet",
+                    started,
+                    {
+                        "f:status": {
+                            "f:conditions": {},
+                            "f:containerStatuses": {},
+                            "f:hostIP": {},
+                            "f:hostIPs": {},
+                            "f:phase": {},
+                            "f:podIP": {},
+                            "f:podIPs": {},
+                            "f:startTime": {},
+                        }
+                    },
+                    subresource="status",
+                ),
             ],
         },
         "spec": spec,
         "status": {
             "conditions": [
                 {"type": t, "status": "True", "lastProbeTime": None, "lastTransitionTime": started}
-                for t in ("PodReadyToStartContainers", "Initialized", "Ready", "ContainersReady", "PodScheduled")
+                for t in (
+                    "PodReadyToStartContainers",
+                    "Initialized",
+                    "Ready",
+                    "ContainersReady",
+                    "PodScheduled",
+                )
             ],
-            "containerStatuses": [
-                _container_status(c["name"], c["image"], i) for c in spec["containers"]
-            ],
+            "containerStatuses": [_container_status(c["name"], c["image"], i) for c in spec["containers"]],
             "hostIP": f"10.128.{(node_index >> 8) & 255}.{node_index & 255}",
             "hostIPs": [{"ip": f"10.128.{(node_index >> 8) & 255}.{node_index & 255}"}],
             "phase": "Running",
@@ -436,38 +606,73 @@ def deployment(d: int, shape: ClusterShape | None = None) -> dict[str, Any]:
         "apiVersion": "apps/v1",
         "kind": "Deployment",
         "metadata": {
-            "name": _app(d), "namespace": ns, "uid": _uid("deploy", d), "generation": 3,
-            "resourceVersion": str(300_000_000 + d), "creationTimestamp": created, "labels": labels,
+            "name": _app(d),
+            "namespace": ns,
+            "uid": _uid("deploy", d),
+            "generation": 3,
+            "resourceVersion": str(300_000_000 + d),
+            "creationTimestamp": created,
+            "labels": labels,
             "annotations": {
                 "deployment.kubernetes.io/revision": "3",
                 "kubectl.kubernetes.io/last-applied-configuration": json.dumps(
-                    {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": _app(d), "namespace": ns},
-                     "spec": {"replicas": shape.pods_per_deployment}}),
+                    {
+                        "apiVersion": "apps/v1",
+                        "kind": "Deployment",
+                        "metadata": {"name": _app(d), "namespace": ns},
+                        "spec": {"replicas": shape.pods_per_deployment},
+                    }
+                ),
             },
             "managedFields": [
-                _managed("kubectl-client-side-apply", created, {"f:metadata": {"f:annotations": {}}, "f:spec": {}}),
-                _managed("kube-controller-manager", _ts(d * 17 + 60, 2), {"f:status": {}}, subresource="status"),
+                _managed(
+                    "kubectl-client-side-apply", created, {"f:metadata": {"f:annotations": {}}, "f:spec": {}}
+                ),
+                _managed(
+                    "kube-controller-manager", _ts(d * 17 + 60, 2), {"f:status": {}}, subresource="status"
+                ),
             ],
         },
         "spec": {
-            "progressDeadlineSeconds": 600, "replicas": shape.pods_per_deployment, "revisionHistoryLimit": 10,
+            "progressDeadlineSeconds": 600,
+            "replicas": shape.pods_per_deployment,
+            "revisionHistoryLimit": 10,
             "selector": {"matchLabels": {"app": _app(d)}},
-            "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": "25%", "maxUnavailable": "25%"}},
-            "template": {"metadata": {"labels": {"app": _app(d), "app.kubernetes.io/name": _app(d)},
-                                      "annotations": {"kubectl.kubernetes.io/restartedAt": "2026-12-10T08:00:00Z"}},
-                         "spec": _pod_spec(d, shape)},
+            "strategy": {
+                "type": "RollingUpdate",
+                "rollingUpdate": {"maxSurge": "25%", "maxUnavailable": "25%"},
+            },
+            "template": {
+                "metadata": {
+                    "labels": {"app": _app(d), "app.kubernetes.io/name": _app(d)},
+                    "annotations": {"kubectl.kubernetes.io/restartedAt": "2026-12-10T08:00:00Z"},
+                },
+                "spec": _pod_spec(d, shape),
+            },
         },
         "status": {
-            "availableReplicas": shape.pods_per_deployment, "observedGeneration": 3,
-            "readyReplicas": shape.pods_per_deployment, "replicas": shape.pods_per_deployment,
+            "availableReplicas": shape.pods_per_deployment,
+            "observedGeneration": 3,
+            "readyReplicas": shape.pods_per_deployment,
+            "replicas": shape.pods_per_deployment,
             "updatedReplicas": shape.pods_per_deployment,
             "conditions": [
-                {"type": "Available", "status": "True", "reason": "MinimumReplicasAvailable",
-                 "message": "Deployment has minimum availability.", "lastTransitionTime": created,
-                 "lastUpdateTime": created},
-                {"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable",
-                 "message": f'ReplicaSet "{_app(d)}-{_hash(d)}" has successfully progressed.',
-                 "lastTransitionTime": created, "lastUpdateTime": created},
+                {
+                    "type": "Available",
+                    "status": "True",
+                    "reason": "MinimumReplicasAvailable",
+                    "message": "Deployment has minimum availability.",
+                    "lastTransitionTime": created,
+                    "lastUpdateTime": created,
+                },
+                {
+                    "type": "Progressing",
+                    "status": "True",
+                    "reason": "NewReplicaSetAvailable",
+                    "message": f'ReplicaSet "{_app(d)}-{_hash(d)}" has successfully progressed.',
+                    "lastTransitionTime": created,
+                    "lastUpdateTime": created,
+                },
             ],
         },
     }
@@ -478,32 +683,54 @@ def replicaset(d: int, revision: int, shape: ClusterShape | None = None) -> dict
     shape = shape or ClusterShape()
     ns = namespace_name(d % shape.namespaces)
     replicas = shape.pods_per_deployment if revision == 0 else 0
-    template = {"metadata": {"labels": {"app": _app(d), "pod-template-hash": _hash(d, revision)}},
-                "spec": _pod_spec(d, shape)}
+    template = {
+        "metadata": {"labels": {"app": _app(d), "pod-template-hash": _hash(d, revision)}},
+        "spec": _pod_spec(d, shape),
+    }
     created = _ts(d * 17 + revision, 3)
     return {
         "apiVersion": "apps/v1",
         "kind": "ReplicaSet",
         "metadata": {
-            "name": f"{_app(d)}-{_hash(d, revision)}", "namespace": ns, "uid": _uid("rs", d, revision),
-            "generation": 1, "resourceVersion": str(400_000_000 + d * 10 + revision),
+            "name": f"{_app(d)}-{_hash(d, revision)}",
+            "namespace": ns,
+            "uid": _uid("rs", d, revision),
+            "generation": 1,
+            "resourceVersion": str(400_000_000 + d * 10 + revision),
             "creationTimestamp": created,
             "labels": {"app": _app(d), "pod-template-hash": _hash(d, revision)},
-            "annotations": {"deployment.kubernetes.io/desired-replicas": str(shape.pods_per_deployment),
-                            "deployment.kubernetes.io/max-replicas": str(shape.pods_per_deployment + 3),
-                            "deployment.kubernetes.io/revision": str(3 - revision)},
-            "ownerReferences": [{"apiVersion": "apps/v1", "kind": "Deployment", "name": _app(d),
-                                 "uid": _uid("deploy", d), "controller": True, "blockOwnerDeletion": True}],
+            "annotations": {
+                "deployment.kubernetes.io/desired-replicas": str(shape.pods_per_deployment),
+                "deployment.kubernetes.io/max-replicas": str(shape.pods_per_deployment + 3),
+                "deployment.kubernetes.io/revision": str(3 - revision),
+            },
+            "ownerReferences": [
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": _app(d),
+                    "uid": _uid("deploy", d),
+                    "controller": True,
+                    "blockOwnerDeletion": True,
+                }
+            ],
             "managedFields": [
                 _managed("kube-controller-manager", created, {"f:metadata": {}, "f:spec": {}}),
                 _managed("kube-controller-manager", created, {"f:status": {}}, subresource="status"),
             ],
         },
-        "spec": {"replicas": replicas, "selector": {"matchLabels": {"app": _app(d),
-                                                                    "pod-template-hash": _hash(d, revision)}},
-                 "template": template},
-        "status": {"replicas": replicas, "fullyLabeledReplicas": replicas, "readyReplicas": replicas,
-                   "availableReplicas": replicas, "observedGeneration": 1},
+        "spec": {
+            "replicas": replicas,
+            "selector": {"matchLabels": {"app": _app(d), "pod-template-hash": _hash(d, revision)}},
+            "template": template,
+        },
+        "status": {
+            "replicas": replicas,
+            "fullyLabeledReplicas": replicas,
+            "readyReplicas": replicas,
+            "availableReplicas": replicas,
+            "observedGeneration": 1,
+        },
     }
 
 
@@ -513,14 +740,26 @@ def service(d: int, shape: ClusterShape | None = None) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Service",
-        "metadata": {"name": _app(d), "namespace": ns, "uid": _uid("svc", d),
-                     "resourceVersion": str(500_000_000 + d), "creationTimestamp": _ts(d, 2),
-                     "labels": {"app": _app(d)},
-                     "managedFields": [_managed("kubectl-client-side-apply", _ts(d, 2), {"f:spec": {}})]},
-        "spec": {"clusterIP": f"10.96.{(d >> 8) & 255}.{d & 255}", "clusterIPs": [f"10.96.{(d >> 8) & 255}.{d & 255}"],
-                 "internalTrafficPolicy": "Cluster", "ipFamilies": ["IPv4"], "ipFamilyPolicy": "SingleStack",
-                 "ports": [{"name": "http", "port": 80, "protocol": "TCP", "targetPort": 8080}],
-                 "selector": {"app": _app(d)}, "sessionAffinity": "None", "type": "ClusterIP"},
+        "metadata": {
+            "name": _app(d),
+            "namespace": ns,
+            "uid": _uid("svc", d),
+            "resourceVersion": str(500_000_000 + d),
+            "creationTimestamp": _ts(d, 2),
+            "labels": {"app": _app(d)},
+            "managedFields": [_managed("kubectl-client-side-apply", _ts(d, 2), {"f:spec": {}})],
+        },
+        "spec": {
+            "clusterIP": f"10.96.{(d >> 8) & 255}.{d & 255}",
+            "clusterIPs": [f"10.96.{(d >> 8) & 255}.{d & 255}"],
+            "internalTrafficPolicy": "Cluster",
+            "ipFamilies": ["IPv4"],
+            "ipFamilyPolicy": "SingleStack",
+            "ports": [{"name": "http", "port": 80, "protocol": "TCP", "targetPort": 8080}],
+            "selector": {"app": _app(d)},
+            "sessionAffinity": "None",
+            "type": "ClusterIP",
+        },
         "status": {"loadBalancer": {}},
     }
 
@@ -537,9 +776,14 @@ def configmap(c: int, shape: ClusterShape | None = None) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "ConfigMap",
-        "metadata": {"name": name, "namespace": ns, "uid": _uid("cm", c),
-                     "resourceVersion": str(600_000_000 + c), "creationTimestamp": _ts(c, 2),
-                     "managedFields": [_managed("kube-controller-manager", _ts(c, 2), {"f:data": {}})]},
+        "metadata": {
+            "name": name,
+            "namespace": ns,
+            "uid": _uid("cm", c),
+            "resourceVersion": str(600_000_000 + c),
+            "creationTimestamp": _ts(c, 2),
+            "managedFields": [_managed("kube-controller-manager", _ts(c, 2), {"f:data": {}})],
+        },
         "data": data,
     }
 
@@ -549,8 +793,13 @@ def namespace(n: int, shape: ClusterShape | None = None) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Namespace",
-        "metadata": {"name": name, "uid": _uid("ns", n), "resourceVersion": str(700_000_000 + n),
-                     "creationTimestamp": _ts(n, 1), "labels": {"kubernetes.io/metadata.name": name}},
+        "metadata": {
+            "name": name,
+            "uid": _uid("ns", n),
+            "resourceVersion": str(700_000_000 + n),
+            "creationTimestamp": _ts(n, 1),
+            "labels": {"kubernetes.io/metadata.name": name},
+        },
         "spec": {"finalizers": ["kubernetes"]},
         "status": {"phase": "Active"},
     }

@@ -174,6 +174,39 @@ def redact_env(value: Any) -> None:
             redact_env(child)
 
 
+_ATOMS: Any = (str, int, float, bool, type(None))
+
+
+def _copy_redacting(value: Any) -> Any:
+    """`copy.deepcopy` followed by `redact_env`, in one walk over JSON-shaped data.
+
+    The result is equal to the two-step form: an `env` entry's copied `value` is replaced after the
+    copy, so whatever the literal held is dropped, as `redact_env` drops it before walking into the
+    entry. Containers are copied as plain dicts and lists (what `deepcopy` gives for them); any other
+    type (a `datetime` from YAML, say) is passed to `deepcopy`.
+    """
+    kind = type(value)
+    if kind is dict:
+        out: dict[Any, Any] = {}
+        for key, child in value.items():
+            copied = _copy_redacting(child)
+            if key == "env" and isinstance(copied, list):
+                for entry in copied:
+                    if isinstance(entry, dict) and "value" in entry:
+                        entry["value"] = REDACTED
+            out[key] = copied
+        return out
+    if kind is list:
+        return [_copy_redacting(child) for child in value]
+    if kind in _ATOMS:
+        return value
+    if isinstance(value, dict | list):  # subclasses: keep deepcopy's exact behaviour
+        copied = copy.deepcopy(value)
+        redact_env(copied)
+        return copied
+    return copy.deepcopy(value)
+
+
 REDUCED_FIELD = "kubepulseReduced"
 _KEEP: Any = True
 _ARGO_SOURCE: Any = {
@@ -368,14 +401,18 @@ def reduce_object(obj: Mapping[str, Any], *, manifest_identities: bool = False) 
         if manifest_identities and not is_secret_kind(kind):
             return identity_only(obj)
         return None
-    reduced: dict[str, Any] = copy.deepcopy(dict(obj))
+    try:
+        # One walk copies and redacts env literals (equal to deepcopy then redact_env, faster).
+        reduced: dict[str, Any] = _copy_redacting(dict(obj))
+    except RecursionError:  # a self-referencing YAML document: deepcopy's memo copes with it
+        reduced = copy.deepcopy(dict(obj))
+        redact_env(reduced)
     metadata: dict[str, Any] = reduced["metadata"]
     _reduce_managed_fields(metadata)
     _reduce_annotations(metadata)
     if group == "" and kind == "ConfigMap":
         namespace = metadata.get("namespace")
         _reduce_configmap(reduced, namespace if isinstance(namespace, str) else "", metadata["name"])
-    redact_env(reduced)
     _reduce_gitops(reduced, group, kind)
     return reduced
 

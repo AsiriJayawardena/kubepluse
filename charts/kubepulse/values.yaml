@@ -260,6 +260,16 @@ core:
       - kube-controller-manager
       - kube-scheduler
       - kubelet
+  # Core's large-cluster mode (docs/specs/config.md, "Large-cluster mode (core)"; sized against the
+  # upstream 5,000-node, 150,000-pod limits). On: the cache is trimmed and compacted, and step and
+  # cohort modes read samples of nodes. Raise core.resources.memory with the cluster.
+  largeCluster:
+    # auto: on from autoThresholdNodes Nodes in core's cache, off again below 90% of it. off = the
+    # small-cluster behaviour everywhere.
+    mode: auto
+    autoThresholdNodes: 500
+    # Nodes per sample in step and cohort modes while the mode is on (16-2048).
+    sampleNodes: 128
 
 # Incident detection and analysis (data-formats §9, ADR-0009).
 incidents:

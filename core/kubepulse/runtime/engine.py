@@ -44,6 +44,17 @@ under and are forgotten when it changes. `use_catalogue` swaps the catalogue eve
 NodeReports because the metrics store had none (`frame.filled_rows`) are scored like any other,
 and `evaluate` marks the signals whose point they are (`risk.with_sources`). Every fit leaves them
 out, as it does drain windows and flagged points.
+
+**Large-cluster mode** (data-formats §5, "Large-cluster mode"): with a context, core may pass a
+`SampleFrame` (the sampled nodes' rollout features over the rollout's span, from
+`FeatureExtractor.extract_sample`, and the `sampling.RolloutSample` it was read for). The modes'
+methods then score it, `mean-shift` over the median sample's rows and `did` over the cohort
+sample's, and the configured detectors score the window as always:
+
+    sample = sampling.rollout_sample(ctx, end=..., size=..., params=engine.rollout)
+    frame = extractor.extract_sample(now - engine.lookback_seconds(ctx, now), now,
+                                     nodes=sample.nodes, features=engine.sample_features())
+    detections = engine.evaluate(window, ctx, sample=SampleFrame(frame, sample))
 """
 
 from __future__ import annotations
@@ -90,6 +101,7 @@ from kubepulse.runtime.rollout import (
     epoch,
     with_window,
 )
+from kubepulse.runtime.sampling import RolloutSample, only_nodes
 from kubepulse.runtime.types import (
     MODES,
     Detection,
@@ -124,6 +136,21 @@ class _UsesCatalogue(Protocol):
 
 
 @dataclass(frozen=True)
+class SampleFrame:
+    """A large-cluster sample frame and the samples it was read for (module docstring)."""
+
+    frame: FeatureFrame
+    sample: RolloutSample
+
+    def frames(self) -> dict[str, FeatureFrame]:
+        """The frame each mode's method scores, by detector name."""
+        return {
+            MeanShiftDetector.name: only_nodes(self.frame, self.sample.median),
+            DidDetector.name: only_nodes(self.frame, self.sample.cohort),
+        }
+
+
+@dataclass(frozen=True)
 class FitPlan:
     """What one refit reads: the fit step (seconds), the features, and the points it expects."""
 
@@ -143,6 +170,7 @@ def evaluate(
     on_error: Callable[[str, Exception], None] | None = None,
     params: RolloutParams | None = None,
     grace_seconds: float | None = None,
+    frames: Mapping[str, FeatureFrame] | None = None,
 ) -> list[Detection]:
     """Detections for the window's latest timestamp, most severe first.
 
@@ -153,15 +181,23 @@ def evaluate(
     detector's exception and the evaluation goes on without it; otherwise the exception propagates.
     `grace_seconds` is the churn grace (`masking.drain_grace_seconds` of the window by default).
     Signals whose point the window filled from another source (`frame.filled_rows`) are marked.
+    `frames` (large-cluster mode, with a context) gives a detector, by name, another frame to score
+    instead of `window`; it is masked the same way.
     """
     enabled = set(modes)
     catalogue = catalogue or load_catalogue()
     params = params or RolloutParams()
     grace = grace_seconds if grace_seconds is not None else drain_grace_seconds(params.window_seconds)
     masked = apply_drain_mask(window, catalogue, grace_seconds=grace)
+    own: dict[str, FeatureFrame] = {}
     if ctx is not None:
         masked = apply_rollout_mask(masked, ctx, params=params, catalogue=catalogue, end=latest_ts(window))
         wanted = [m for m in (ALWAYS_ON_MODE, *ROLLOUT_MODES) if m in enabled]
+        for name, other in (frames or {}).items():
+            other = apply_drain_mask(other, catalogue, grace_seconds=grace)
+            own[name] = apply_rollout_mask(
+                other, ctx, params=params, catalogue=catalogue, end=latest_ts(window)
+            )
     else:
         wanted = [ALWAYS_ON_MODE] if ALWAYS_ON_MODE in enabled else []
     found: list[Detection] = []
@@ -170,7 +206,7 @@ def evaluate(
             if mode not in detector.modes:
                 continue
             try:
-                scored = detector.score(masked, ctx, mode)
+                scored = detector.score(own.get(detector.name, masked), ctx, mode)
             except Exception as exc:
                 if on_error is None:
                     raise
@@ -447,9 +483,16 @@ class RuntimeEngine:
         self.last_fit_step = step
         return fitted
 
-    def evaluate(self, window: FeatureFrame, ctx: RolloutContext | None = None) -> list[Detection]:
+    def sample_features(self) -> tuple[str, ...]:
+        """What a large-cluster sample frame holds: the rollout features and the mask inputs."""
+        return tuple(sorted(self.catalogue.rollout_features | self.catalogue.mask_features))
+
+    def evaluate(
+        self, window: FeatureFrame, ctx: RolloutContext | None = None, *, sample: SampleFrame | None = None
+    ) -> list[Detection]:
         """`evaluate()` over this engine's detectors (plus the modes' reference methods with a
-        context); remembers what it flagged for the next fit."""
+        context); remembers what it flagged for the next fit. `sample` (large-cluster mode, with a
+        context) is what the modes' methods score instead of `window` (module docstring)."""
         self.errors = {}
 
         def failed(name: str, exc: Exception) -> None:
@@ -466,6 +509,7 @@ class RuntimeEngine:
             on_error=failed,
             params=self.rollout,
             grace_seconds=drain_grace_seconds(self.window_seconds),
+            frames=sample.frames() if sample is not None and ctx is not None else None,
         )
         for detection in detections:
             if detection.risk >= self.investigate:

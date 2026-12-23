@@ -52,17 +52,22 @@ class Payload:
         return snapshot_id(self.objects_bytes, self.nodefacts_bytes)
 
 
-def _sorted_unique(objects: Iterable[dict[str, Any]], warnings: list[str]) -> list[dict[str, Any]]:
+def _sorted_unique(
+    objects: Iterable[dict[str, Any]], warnings: list[str]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Objects in file order without duplicate keys, with their canonical JSON (serialized once)."""
     decorated = sorted(((object_sort_key(o), canonical_json(o), o) for o in objects), key=lambda t: t[:2])
     out: list[dict[str, Any]] = []
+    texts: list[str] = []
     previous: tuple[str, str, str, str] | None = None
-    for sort_key, _, obj in decorated:
+    for sort_key, text, obj in decorated:
         if sort_key == previous:
             warnings.append(f"duplicate object key {object_key(obj)}: kept one copy")
             continue
         previous = sort_key
         out.append(obj)
-    return out
+        texts.append(text)
+    return out, texts
 
 
 def build_payload(
@@ -78,8 +83,12 @@ def build_payload(
     """
     reduction = reduce_objects(objects, manifest_identities=manifest_identities)
     warnings = reduction.warnings()
-    sorted_objects = _sorted_unique(reduction.objects, warnings)
-    objects_bytes = b"".join(dumps_line(o) for o in sorted_objects)
+    identities = reduction.identities
+    sorted_objects, texts = _sorted_unique(reduction.objects, warnings)
+    del reduction
+    # The lines dumps_line would write, from the texts the sort already made.
+    objects_bytes = "".join(f"{text}\n" for text in texts).encode("utf-8")
+    del texts
 
     facts: list[NodeFacts] = []
     for record in nodefacts or ():
@@ -93,9 +102,7 @@ def build_payload(
             continue
         unique_facts.append(record)
     nodefacts_bytes = b"".join(dumps_line(f.to_dict()) for f in unique_facts)
-    return Payload(
-        sorted_objects, unique_facts, objects_bytes, nodefacts_bytes, warnings, reduction.identities
-    )
+    return Payload(sorted_objects, unique_facts, objects_bytes, nodefacts_bytes, warnings, identities)
 
 
 def node_versions_from(objects: Iterable[Mapping[str, Any]]) -> dict[str, str]:

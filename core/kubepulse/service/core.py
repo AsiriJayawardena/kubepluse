@@ -57,6 +57,7 @@ import concurrent.futures
 import contextlib
 import logging
 import secrets
+import threading
 from collections.abc import Callable, Coroutine, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -70,7 +71,7 @@ from kubepulse.remediation.incident import IncidentPackInputs
 from kubepulse.remediation.jobs import RemediationJobs
 from kubepulse.remediation.pullrequests import PullRequests
 from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
-from kubepulse.service.cache import ClusterCache
+from kubepulse.service.cache import CacheEvent, ClusterCache
 from kubepulse.service.crds import (
     AGENT_NAMESPACE,
     API_VERSION,
@@ -89,6 +90,7 @@ from kubepulse.service.incidents import IncidentController, analysis_inputs
 from kubepulse.service.informer import PERSISTENT_FAILURES, Informer, InformerFactory
 from kubepulse.service.journal import ChangeRecorder
 from kubepulse.service.kube import KubeApiError, KubeClient, RetryPolicy, server_version
+from kubepulse.service.largecluster import LargeClusterMode
 from kubepulse.service.leader import PERSISTENT_ERRORS, LeaderElector, LeaseClient
 from kubepulse.service.loopwatch import LoopWatch, install_gc_timing
 from kubepulse.service.metrics import AGENTS
@@ -101,6 +103,7 @@ from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, Serie
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
 from kubepulse.service.storeaddress import StoreAddress
+from kubepulse.service.trim import is_metadata_only
 from kubepulse.snapshot.formats import utc_now
 from kubepulse.snapshot.model import Snapshot
 from kubepulse.store.repo import Store
@@ -196,7 +199,10 @@ class CoreService:
         self.kube = kube
         self.store = store
         self.kb = kb
-        self.cache = ClusterCache()
+        # Large-cluster mode (config.md, "Large-cluster mode (core)"): counted from the cache's Nodes;
+        # it trims and compacts the cache and changes how the evaluation loop queries.
+        self.large_cluster = LargeClusterMode(settings.core.large_cluster)
+        self.cache = ClusterCache(large=self.large_cluster)
         url = settings.collection.prometheus_url.strip()
         # How the store's host is reached without cluster DNS (config.md, "Reaching the metrics
         # store"): its Service from the cache, else DNS with the last good answer kept.
@@ -219,7 +225,11 @@ class CoreService:
             register=self.cache.register,
             unregister=self.cache.unregister,
             informer_kwargs=options.informer_kwargs,
+            metadata_only=self._metadata_only,
         )
+        # Attached before any informer starts: every list and Node add or delete recounts the Nodes.
+        self.cache.add_listener(self._count_nodes)
+        self.large_cluster.on_change(self._large_cluster_switched)
         self.heartbeat_informer: Informer | None = None
         if settings.agent.enabled:
             self.heartbeat_informer = Informer(
@@ -304,6 +314,7 @@ class CoreService:
             data_dir=options.data_dir,
             rollouts=self.rollouts,
             fallback=self.probe_reports,
+            large_cluster=self.large_cluster,
         )
         # The Events store (service/eventstore.py; data-formats §10): leader only, always on. It
         # feeds the incident controller's Event signals and the analysis packs' E items.
@@ -551,6 +562,38 @@ class CoreService:
             for n in self.cache.list_objects("nodes")
             if n.get("metadata")
         )
+
+    # ------------------------------------------------------------ large-cluster mode
+
+    def _metadata_only(self, resource: ApiResource) -> bool:
+        """Whether an informer asks for PartialObjectMetadata now (data-formats §1, "Large-cluster mode")."""
+        return self.large_cluster.active and is_metadata_only(resource.group, resource.kind)
+
+    def _count_nodes(self, event: CacheEvent) -> None:
+        """Cache listener (informer thread): recount the Nodes after a list or an add or delete."""
+        if event.resource != "nodes" or (event.type == "MODIFIED" and not event.initial):
+            return
+        count = self.cache.count("nodes")
+        if count is not None:
+            self.large_cluster.observe(count)
+
+    def _large_cluster_switched(self, active: bool) -> None:
+        """On: compact what is cached (a worker thread) and relist the metadata-only resources.
+        Off: relist everything, so the cache holds full reduced objects again (config.md)."""
+        if active:
+
+            def compact() -> None:
+                try:
+                    replaced = self.cache.compact_all()
+                    log.info("large-cluster mode: %d cached objects trimmed and compacted", replaced)
+                except Exception as exc:  # noqa: BLE001 - objects keep their form until updated
+                    log.warning("large-cluster mode: compaction failed (%s)", exc.__class__.__name__)
+                self.factory.relist(lambda r: is_metadata_only(r.group, r.kind))
+
+            threading.Thread(target=compact, name="kubepulse-compact", daemon=True).start()
+        else:
+            relisted = self.factory.relist()
+            log.info("large-cluster mode off: %d informers relist", len(relisted))
 
     def drain_states(self) -> dict[str, tuple[bool, bool]]:
         """node -> (cordoned, upgrade window active), for the detectors' drain mask (blocking-safe:
@@ -812,6 +855,7 @@ class CoreService:
         checks["detectors"] = self.detections.report()
         checks["incidents"] = self.incidents.report()
         checks["events"] = self.events_store.report()
+        checks["large_cluster"] = self.large_cluster.report()
         # The metrics store is reported but never gates readiness (api.md, decided 2026-12-15): a
         # metrics outage must not take the dashboard, findings and change history out of the Service.
         return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)

@@ -22,6 +22,17 @@ failed or the store did not answer). Kept values (2 hours, like the providers') 
 window-step frame whose range holds them, only where the store has no row, and listed in the frame's
 `attrs` (`frame.FilledRows`). Refit frames at a coarser step never get them.
 
+**Large-cluster mode** (data-formats §5, "Large-cluster mode"; `large` true when asked):
+- a node query that joins through `kube_pod_info` (`group_left`) covers every node in one request
+  per time chunk instead of one per node batch, because each request selects every pod's series
+  whatever the node matcher;
+- `extract_sample(start, end, nodes=..., features=...)` reads the sample frame of a watched
+  rollout: node queries for the sampled nodes only (node batches), cluster queries as usual, each
+  mask input once for the whole cluster (`max(...)` over every node; `drain_state` the maximum of the
+  kept per-node samples) with entity kind `cluster`, the kept provider samples of the sampled
+  nodes and their kept fallback values. It takes no new provider or fallback samples: call it after
+  `extract` for the same window.
+
 Everything here is blocking (it calls the PromQL client); the service runs it on its worker
 thread. Parquet export for E2 is not built yet.
 """
@@ -356,6 +367,22 @@ class FrameSource(Protocol):
     ) -> FeatureFrame: ...
 
 
+@runtime_checkable
+class SampleSource(Protocol):
+    """An extractor that can read a large-cluster sample frame (`FeatureExtractor`). The detection
+    loop uses the sample path only with one; any other extractor gets the full frame."""
+
+    def extract_sample(
+        self,
+        start: float,
+        end: float,
+        *,
+        nodes: Collection[str],
+        features: Collection[str],
+        stop: StopFlag | None = None,
+    ) -> FeatureFrame: ...
+
+
 # A provider returns, for one timestamp (POSIX seconds), a value per node. Nodes it knows
 # nothing about are left out, never reported as 0.
 Provider = Callable[[float], Mapping[str, float]]
@@ -432,6 +459,7 @@ class FeatureExtractor:
         nodes: Callable[[], Iterable[str]] | None = None,
         body_budget_bytes: int = BODY_BUDGET_BYTES,
         fallback: FallbackSource | None = None,
+        large: Callable[[], bool] | None = None,
     ) -> None:
         if window_seconds < 1:
             raise ValueError("window_seconds must be at least 1")
@@ -447,6 +475,7 @@ class FeatureExtractor:
         self.fallback = fallback
         self._clock = clock
         self._nodes = nodes
+        self._large = large
         self._samples: dict[str, dict[float, dict[str, float]]] = {}
         # Fallback values kept for windows the store had no sample of: feature -> end -> node -> value.
         self._fills: dict[str, dict[float, dict[str, float]]] = {}
@@ -522,32 +551,62 @@ class FeatureExtractor:
             frame.attrs[SOURCES] = filled
         return frame
 
-    def _batches(self, kind: EntityKind, points: int) -> list[tuple[str | None, int]]:
+    def _batches(
+        self,
+        kind: EntityKind,
+        points: int,
+        *,
+        joined: bool = False,
+        nodes: Collection[str] | None = None,
+    ) -> list[tuple[str | None, int]]:
         """(node matcher or None for every node, expected series) per request group of one query.
 
         One group for every node while the answer fits the body budget (or core knows no nodes),
-        else sorted batches of the nodes core knows.
+        else sorted batches of the nodes core knows. `joined` (large-cluster mode, a query joining
+        through `kube_pod_info`): one group for every node, whatever the size; the caller splits it
+        in time. `nodes` (a sample frame): batches of those nodes only.
         """
         if kind == "cluster":
             return [(None, 1)]
-        names = sorted(set(self._nodes())) if self._nodes is not None else []
+        if nodes is not None:
+            names = sorted(set(nodes))
+        else:
+            names = sorted(set(self._nodes())) if self._nodes is not None else []
+        if joined and nodes is None:
+            return [(None, max(1, len(names)))]
         per_series = BYTES_PER_SERIES + BYTES_PER_POINT * min(points, self.max_points)
-        if len(names) * per_series <= self.body_budget:
+        if nodes is None and len(names) * per_series <= self.body_budget:
             return [(None, max(1, len(names)))]
         size = max(1, min(MAX_NODES_PER_BATCH, self.body_budget // per_series))
         return [
             (nodes_matcher(names[i : i + size]), len(names[i : i + size])) for i in range(0, len(names), size)
         ]
 
+    def large_active(self) -> bool:
+        """Whether large-cluster mode is on for this extraction."""
+        return self._large is not None and self._large()
+
     def _query(
-        self, name: str, kind: EntityKind, start: float, end: float, step: int, stop: StopFlag | None
+        self,
+        name: str,
+        kind: EntityKind,
+        start: float,
+        end: float,
+        step: int,
+        stop: StopFlag | None,
+        *,
+        nodes: Collection[str] | None = None,
     ) -> list[Block]:
-        """Every series of one (feature, kind) as blocks; any failing request fails it whole."""
+        """Every series of one (feature, kind) as blocks; any failing request fails it whole.
+        `nodes` limits a node query to those nodes (a sample frame)."""
         assert self.client is not None  # noqa: S101 - checked by the caller
         feature = self.catalogue.get(name)
         points = int((end - start) // step) + 1
         blocks: list[Block] = []
-        for matcher, series_count in self._batches(kind, points):
+        joined = kind == "node" and "group_left" in feature.queries.get(kind, "") and self.large_active()
+        if nodes is not None and not nodes:
+            return blocks
+        for matcher, series_count in self._batches(kind, points, joined=joined, nodes=nodes):
             expr = build_query(feature, kind, window_seconds=self.step, matcher=matcher)
             room = (self.body_budget - BYTES_PER_SERIES * series_count) // (BYTES_PER_POINT * series_count)
             chunk_points = max(1, min(self.max_points, room))
@@ -604,6 +663,127 @@ class FeatureExtractor:
                         feature.name,
                         np.asarray(times, np.float64),
                         np.asarray(values, np.float64),
+                    )
+                )
+        return blocks
+
+    # ------------------------------------------------------------ large-cluster sample frames
+
+    def extract_sample(
+        self,
+        start: float,
+        end: float,
+        *,
+        nodes: Collection[str],
+        features: Collection[str],
+        stop: StopFlag | None = None,
+    ) -> FeatureFrame:
+        """A watched rollout's sample frame in large-cluster mode (module docstring), at the window
+        step. Records failed queries in `errors`; raises the last error when the store did not
+        answer any of them. Takes no provider or fallback samples."""
+        step = self.step
+        start, end = align_down(start, step), align_down(end, step)
+        if end < start:
+            raise ValueError("end is before start")
+        self.errors = {}
+        wanted = set(features)
+        blocks: list[Block] = []
+        store_failures = attempts = 0
+        last_error: PromqlError | None = None
+        if self.client is not None:
+            for feature in self.catalogue.features:
+                if feature.name not in wanted or feature.provider is not None:
+                    continue
+                for kind in sorted(feature.queries):
+                    attempts += 1
+                    try:
+                        if feature.role == "mask":
+                            blocks.extend(self._any_node(feature, kind, start, end, step, stop))
+                        else:
+                            blocks.extend(
+                                self._query(feature.name, kind, start, end, step, stop, nodes=nodes)
+                            )
+                    except PromqlError as exc:
+                        self.errors[f"{feature.name}/{kind}"] = exc.kind
+                        log.warning("feature %s/%s: sample query failed (%s)", feature.name, kind, exc.kind)
+                        if exc.kind in ("unavailable", "timeout"):
+                            store_failures += 1
+                            last_error = exc
+        if attempts and store_failures == attempts and last_error is not None:
+            raise last_error
+        sampled = set(nodes)
+        blocks.extend(self._kept_provided(start, end, wanted, sampled))
+        fills, filled = self._fallback_blocks(start, end, step, wanted, blocks)
+        kept_fills = [b for b in fills if b.entity in sampled]
+        blocks.extend(kept_fills)
+        frame = from_blocks(blocks)
+        if filled is not None and kept_fills:
+            frame.attrs[SOURCES] = FilledRows(
+                {key: stamps for key, stamps in filled.points.items() if key[1] in sampled}
+            )
+        return frame
+
+    def _any_node(
+        self,
+        feature: FeatureDef,
+        kind: EntityKind,
+        start: float,
+        end: float,
+        step: int,
+        stop: StopFlag | None,
+    ) -> list[Block]:
+        """A mask input once for the whole cluster: `max(...)` of its query over every node, as a
+        `cluster` row (1 while any node's is 1)."""
+        assert self.client is not None  # noqa: S101 - checked by the caller
+        expr = f"max({build_query(feature, kind, window_seconds=self.step)})"
+        blocks: list[Block] = []
+        for chunk_start, chunk_end in chunks(start, end, step, self.max_points):
+            if stop is not None and stop():
+                raise Interrupted(f"extraction of {feature.name}/{kind} stopped")
+            for element in self.client.query_range(expr, chunk_start, chunk_end, step):
+                blocks.extend(self._block(element, "cluster", feature.name))
+        return blocks
+
+    def _kept_provided(
+        self, start: float, end: float, features: Collection[str], nodes: Collection[str]
+    ) -> list[Block]:
+        """Kept provider samples in [start, end], never a new one: per sampled node for a signal
+        feature, and for a mask input the maximum over every node as a `cluster` row."""
+        blocks: list[Block] = []
+        for feature in self.catalogue.features:
+            if feature.provider is None or feature.name not in features:
+                continue
+            kept = self._samples.get(feature.name, {})
+            stamps = sorted(ts for ts in kept if start <= ts <= end)
+            if feature.role == "mask":
+                times = [ts for ts in stamps if kept[ts]]
+                if times:
+                    values = [max(kept[ts].values()) for ts in times]
+                    blocks.append(
+                        Block(
+                            "cluster",
+                            CLUSTER_ENTITY,
+                            feature.name,
+                            np.asarray(times, np.float64),
+                            np.asarray(values, np.float64),
+                        )
+                    )
+                continue
+            per_node: dict[str, tuple[list[float], list[float]]] = {}
+            for ts in stamps:
+                for node, value in kept[ts].items():
+                    if node in nodes:
+                        times_, values_ = per_node.setdefault(node, ([], []))
+                        times_.append(ts)
+                        values_.append(value)
+            for node, (times_, values_) in sorted(per_node.items()):
+                blocks.append(
+                    Block(
+                        "node",
+                        node,
+                        feature.name,
+                        np.asarray(times_, np.float64),
+                        np.asarray(values_, np.float64),
                     )
                 )
         return blocks

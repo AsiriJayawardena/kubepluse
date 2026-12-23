@@ -10,6 +10,13 @@
   (`changes.hidden.hidden_digests`: env literals, ConfigMap data outside the allowlist), so the
   change journal can tell that such a value changed without ever seeing it. Digests stay in memory
   and are never part of a snapshot.
+- **Large-cluster mode** (data-formats §1, "Large-cluster mode (core's cache)"; config.md): with
+  `large` true at ingest, a reduced object is also trimmed (`service.trim`) and compacted
+  (`service.compact`: equal strings, integers and subtrees shared between objects), and a
+  metadata-only kind arriving as `PartialObjectMetadata` takes its resource's kind and apiVersion.
+  Cache objects are read-only for every consumer, in every mode. `compact_all` brings the objects
+  already cached into that form when the mode turns on; a list that began before the switch is
+  brought into it at its commit. Snapshots of a trimmed cache say so in `meta.redaction`.
 - `build_snapshot` gives a `snapshot.model.Snapshot` with the same content and meta as
   `testbed/snapshot.py` plus `snapshot.reader.load_snapshot` would give for the same objects:
   same reduction, ordering and id; `resource_counts` keyed by discovery names; warnings of the same
@@ -28,9 +35,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from kubepulse.changes.hidden import hidden_digests
+from kubepulse.service.compact import Compactor
 from kubepulse.service.crds import NODE_FACTS, NODE_REPORTS, nodefacts_from_cr
 from kubepulse.service.discovery import ApiResource
-from kubepulse.service.metrics import INFORMER_EVENTS
+from kubepulse.service.metrics import CACHE_COMPACTIONS, INFORMER_EVENTS
+from kubepulse.service.trim import PARTIAL_KINDS, partial_to_resource, trim_object
 from kubepulse.snapshot.formats import (
     FORMAT,
     META_FILE,
@@ -54,6 +63,8 @@ EventType = Literal["ADDED", "MODIFIED", "DELETED"]
 # out of the object list is what keeps unredacted agent data out of snapshot files.
 AGENT_CRS = frozenset({NODE_FACTS.name, NODE_REPORTS.name})
 NODES_NOT_COLLECTED = "nodes: not collected; node_versions is empty"
+LARGE_CLUSTER_REDACTION_KEY = "large_cluster"  # meta.redaction, set when the cache was trimmed
+COMPACT_CHUNK = 2000  # objects brought into the large-cluster form per lock hold by compact_all
 
 
 @dataclass(frozen=True)
@@ -72,6 +83,16 @@ Listener = Callable[[CacheEvent], None]
 NO_DIGESTS: Mapping[str, str] = {}
 
 
+class LargeForm:
+    """The large-cluster form of a reduced object: trimmed, then compacted (module docstring)."""
+
+    def __init__(self, compactor: Compactor) -> None:
+        self.compactor = compactor
+
+    def apply(self, reduced: Mapping[str, Any]) -> dict[str, Any]:
+        return self.compactor.compact(trim_object(reduced))
+
+
 def ingest(resource: ApiResource, raw: Mapping[str, Any]) -> dict[str, Any] | None:
     """Fill in kind/apiVersion for list items, then reduce. None when the object must be dropped."""
     reduced, _ = ingest_with_digests(resource, raw)
@@ -79,14 +100,23 @@ def ingest(resource: ApiResource, raw: Mapping[str, Any]) -> dict[str, Any] | No
 
 
 def ingest_with_digests(
-    resource: ApiResource, raw: Mapping[str, Any]
+    resource: ApiResource, raw: Mapping[str, Any], *, form: LargeForm | None = None
 ) -> tuple[dict[str, Any] | None, dict[str, str]]:
-    """`ingest`, plus the keyed digests of the values the reduction hid (empty when dropped)."""
+    """`ingest`, plus the keyed digests of the values the reduction hid (empty when dropped).
+
+    With `form` (large-cluster mode) the reduced object is also trimmed and compacted. A
+    `PartialObjectMetadata` (a metadata-only watch) takes the resource's kind and apiVersion in
+    either mode, so one that arrives just after the mode turned off is still keyed right."""
     obj = dict(raw)
+    if obj.get("kind") in PARTIAL_KINDS:
+        obj = dict(partial_to_resource(obj, resource.kind, resource.api_version))
     obj.setdefault("kind", resource.kind)
     obj.setdefault("apiVersion", resource.api_version)
     reduced = reduce_object(obj)
-    return reduced, (hidden_digests(obj) if reduced is not None else {})
+    if reduced is None:
+        return None, {}
+    digests = hidden_digests(obj)
+    return (form.apply(reduced) if form is not None else reduced), digests
 
 
 def _list_events(
@@ -166,19 +196,27 @@ class _ListStage:
         self.fresh: dict[str, dict[str, Any]] = {}
         self.digests: dict[str, dict[str, str]] = {}
         self.dropped: dict[str, int] = {}
+        self.plain: set[str] = set()  # keys ingested while large-cluster mode was off
+        self.any_large = False  # a page was ingested in the large-cluster form
 
     def add_page(self, raw_objects: Iterable[Mapping[str, Any]]) -> None:
         resource = self.resource
         if resource is None:
             return
+        form = self.cache.large_form()
+        self.any_large = self.any_large or form is not None
         for raw in raw_objects:
-            reduced, hidden = ingest_with_digests(resource, raw)
+            reduced, hidden = ingest_with_digests(resource, raw, form=form)
             if reduced is None:
                 label = _drop_label(raw, resource)
                 self.dropped[label] = self.dropped.get(label, 0) + 1
                 continue
             key = object_key(reduced)
             self.fresh[key] = reduced
+            if form is None:
+                self.plain.add(key)
+            else:
+                self.plain.discard(key)
             if hidden:
                 self.digests[key] = hidden
 
@@ -190,7 +228,11 @@ class _ListStage:
 class ClusterCache:
     """Thread-safe in-memory store of reduced objects, keyed by resource name and object key."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, large: Callable[[], bool] | None = None, compactor: Compactor | None = None
+    ) -> None:
+        """`large` says whether core's large-cluster mode is on (asked at every ingest); without it
+        the cache never trims or compacts."""
         self._lock = threading.RLock()
         self._states: dict[str, _ResourceState] = {}
         self._listeners: list[Listener] = []
@@ -198,6 +240,23 @@ class ClusterCache:
         self.discovery_warnings: list[str] = []
         # Set once the first discovery has registered every resource (see `synced`).
         self.discovered = False
+        self._large = large
+        self._form = LargeForm(compactor or Compactor()) if large is not None else None
+        # Resources that may hold objects in the large-cluster form: one leaves the set when a
+        # whole list of it was taken in the plain form (the relist after the mode turned off).
+        self._trimmed: set[str] = set()
+
+    def large_form(self) -> LargeForm | None:
+        """The large-cluster form when the mode is on now, else None."""
+        if self._form is None or self._large is None or not self._large():
+            return None
+        return self._form
+
+    @property
+    def trimmed(self) -> bool:
+        """Whether any cached object may be in the large-cluster form (snapshots then say so)."""
+        with self._lock:
+            return bool(self._trimmed)
 
     # ------------------------------------------------------------ registration and state
 
@@ -217,6 +276,7 @@ class ClusterCache:
     def unregister(self, name: str) -> None:
         with self._lock:
             self._states.pop(name, None)
+            self._trimmed.discard(name)
 
     def resources(self) -> list[ApiResource]:
         with self._lock:
@@ -273,6 +333,12 @@ class ClusterCache:
         so the old map does not change meanwhile; a re-registration in between drops the swap."""
         name = stage.name
         fresh, digests, dropped = stage.fresh, stage.digests, stage.dropped
+        form = self.large_form()
+        if form is not None and stage.plain:  # the mode turned on while this list ran
+            for key in stage.plain:
+                fresh[key] = form.apply(fresh[key])
+            stage.plain.clear()
+        large = form is not None or stage.any_large
         with self._lock:
             state = self._states.get(name)
             if state is None or state.resource is not stage.resource:
@@ -288,6 +354,10 @@ class ClusterCache:
             state.dropped = dropped
             state.listed = True
             state.failure = None
+            if large:
+                self._trimmed.add(name)
+            else:
+                self._trimmed.discard(name)
         self._emit(events)
 
     def apply(self, name: str, event_type: str, raw: Mapping[str, Any]) -> None:
@@ -298,7 +368,8 @@ class ClusterCache:
             if state is None:
                 return
             resource = state.resource
-        reduced, hidden = ingest_with_digests(resource, raw)
+        form = self.large_form()
+        reduced, hidden = ingest_with_digests(resource, raw, form=form)
         if reduced is None:
             return
         key = object_key(reduced)
@@ -306,6 +377,8 @@ class ClusterCache:
         with self._lock:
             if self._states.get(name) is not state:
                 return  # unregistered or re-registered meanwhile
+            if form is not None:
+                self._trimmed.add(name)
             old = state.objects.get(key)
             old_digests = state.digests.get(key, NO_DIGESTS)
             if event_type == "DELETED":
@@ -352,6 +425,50 @@ class ClusterCache:
         """Object counts per resource that has been listed."""
         with self._lock:
             return {n: len(s.objects) for n, s in sorted(self._states.items()) if s.listed}
+
+    def count(self, name: str) -> int | None:
+        """How many objects of one resource are cached; None before its first list."""
+        with self._lock:
+            state = self._states.get(name)
+            return len(state.objects) if state is not None and state.listed else None
+
+    # ------------------------------------------------------------ large-cluster mode
+
+    def compact_all(self) -> int:
+        """Bring every cached object into the large-cluster form (when the mode is on now).
+
+        Objects are processed outside the lock in chunks; a chunk is swapped in under the lock,
+        each object only if the cache still holds the same one (a newer version arrived through
+        `apply` in its own form). No events: values a consumer reads do not change. Returns how
+        many objects were replaced. Blocking; core runs it on a worker thread."""
+        form = self.large_form()
+        if form is None:
+            return 0
+        replaced = 0
+        with self._lock:
+            names = sorted(self._states)
+        try:
+            for name in names:
+                with self._lock:
+                    state = self._states.get(name)
+                    items = list(state.objects.items()) if state is not None else []
+                    if state is not None:
+                        self._trimmed.add(name)
+                for start in range(0, len(items), COMPACT_CHUNK):
+                    chunk = items[start : start + COMPACT_CHUNK]
+                    done = [(key, old, form.apply(old)) for key, old in chunk]
+                    with self._lock:
+                        if self._states.get(name) is not state or state is None:
+                            break
+                        for key, old, new in done:
+                            if state.objects.get(key) is old:
+                                state.objects[key] = new
+                                replaced += 1
+        except Exception:
+            CACHE_COMPACTIONS.labels(result="error").inc()
+            raise
+        CACHE_COMPACTIONS.labels(result="ok").inc()
+        return replaced
 
     # ------------------------------------------------------------ snapshots
 
@@ -408,7 +525,11 @@ class ClusterCache:
             context_sha256_12=context_sha256_12(context) if context else None,
             resource_counts=dict(sorted(counts.items())),
             excluded_resources=tuple(meta_excluded_resources(excluded_resources)),
-            redaction=dict(REDACTION_RECORD),
+            redaction=(
+                {**REDACTION_RECORD, LARGE_CLUSTER_REDACTION_KEY: True}
+                if self.trimmed
+                else dict(REDACTION_RECORD)
+            ),
             warnings=tuple(sorted({*warnings, *payload.warnings})),
         )
         return Snapshot(

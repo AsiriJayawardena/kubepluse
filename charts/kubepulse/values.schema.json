@@ -289,6 +289,16 @@
             "controllerManagers": {"type": "array", "items": {"type": "string", "minLength": 1}}
           }
         },
+        "largeCluster": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Core's large-cluster mode (config.md, \"Large-cluster mode (core)\").",
+          "properties": {
+            "mode": {"enum": ["auto", "on", "off"], "description": "auto: on from autoThresholdNodes Nodes in core's cache, off again below 90% of it."},
+            "autoThresholdNodes": {"type": "integer", "minimum": 10, "maximum": 100000},
+            "sampleNodes": {"type": "integer", "minimum": 16, "maximum": 2048, "description": "Nodes per sample in step and cohort modes while the mode is on."}
+          }
+        },
         "watch": {
           "type": "object",
           "additionalProperties": false,
