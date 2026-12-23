@@ -287,10 +287,10 @@ py_check "otelcol (existing-prometheus, no remoteWriteUrl): scrape endpoint only
   hack/chart_checks.py otelcol "$(native "$TMP/scrape-fallback.yaml")" scrape
 py_check "otelcol (bundled, storeAddress.mode=dns): literal bundled remote-write URL" \
   hack/chart_checks.py otelcol "$(native "$TMP/store-dns.yaml")" bundled
-py_check "defaults (bundled, storeAddress auto): store-endpoint init container, memory emptyDir, \${file:} endpoint, one-Service Role" \
+py_check "defaults (bundled, storeAddress auto): non-root store-endpoint init container, memory emptyDir, \${file:} endpoint, one-Service Role and no other services grant" \
   hack/chart_checks.py store-endpoint "$(native "$TMP/defaults.yaml")" on
 py_check "kind values: the same store-endpoint wiring" hack/chart_checks.py store-endpoint "$(native "$TMP/ci-kind.yaml")" on
-py_check "storeAddress.mode=dns: no init container, no Role, literal endpoint" \
+py_check "storeAddress.mode=dns: no init container, no Role, no services grant, literal endpoint" \
   hack/chart_checks.py store-endpoint "$(native "$TMP/store-dns.yaml")" off
 py_check "existing-prometheus: no store-endpoint wiring" \
   hack/chart_checks.py store-endpoint "$(native "$TMP/ci-existing-prometheus.yaml")" off

@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +50,113 @@ func failing(err error) *fake.Clientset {
 
 var svcGR = schema.GroupResource{Resource: "services"}
 
+// refused is what client-go returns when the API server's address refuses the connection.
+func refused() error {
+	return &url.Error{Op: "Get", URL: "https://10.96.0.1:443/api/v1/namespaces/kubepulse-system/services/kubepulse-vm",
+		Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}}
+}
+
+// fastRetry shortens the backoff for the test.
+func fastRetry(t *testing.T) {
+	t.Helper()
+	base, maxWait := retryBase, retryMax
+	retryBase, retryMax = time.Millisecond, 4*time.Millisecond
+	t.Cleanup(func() { retryBase, retryMax = base, maxWait })
+}
+
+// flaky returns a clientset holding objects whose first n Service gets fail with err.
+func flaky(n int, err error, objects ...runtime.Object) (*fake.Clientset, *atomic.Int32) {
+	cs := fake.NewClientset(objects...)
+	var calls atomic.Int32
+	cs.PrependReactor("get", "services", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if calls.Add(1) <= int32(n) {
+			return true, nil, err
+		}
+		return false, nil, nil // on to the object tracker
+	})
+	return cs, &calls
+}
+
+// TestResolveRetriesTransientErrors: a lookup that fails twice and then answers succeeds, with the
+// real backoff (250 ms, then 500 ms).
+func TestResolveRetriesTransientErrors(t *testing.T) {
+	for _, err := range []error{refused(), apierrors.NewServiceUnavailable("starting"), apierrors.NewTooManyRequests("busy", 1)} {
+		cs, calls := flaky(2, err, service("10.96.12.34", 8428))
+		ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+		start := time.Now()
+		got := Resolve(ctx, cs.CoreV1(), ns, name, dnsURL)
+		elapsed := time.Since(start)
+		cancel()
+		if got.Mode != ModeService || got.URL != "http://10.96.12.34:8428/api/v1/write" || got.Attempts != 3 {
+			t.Errorf("after %v: Resolve = %+v, want service mode after 3 attempts", err, got)
+		}
+		if calls.Load() != 3 {
+			t.Errorf("after %v: %d requests, want 3", err, calls.Load())
+		}
+		if elapsed < 750*time.Millisecond || elapsed > 5*time.Second {
+			t.Errorf("after %v: took %v, want the 250 ms + 500 ms backoff", err, elapsed)
+		}
+	}
+}
+
+// TestResolveDoesNotRetryFinalAnswers: not found, forbidden, unauthorized, other 4xx and answers
+// about the Service itself take one request.
+func TestResolveDoesNotRetryFinalAnswers(t *testing.T) {
+	fastRetry(t)
+	external := service("", 8428)
+	external.Spec.Type = corev1.ServiceTypeExternalName
+	cases := map[string]*fake.Clientset{
+		"not found":       fake.NewClientset(),
+		"forbidden":       failing(apierrors.NewForbidden(svcGR, name, errors.New("denied"))),
+		"unauthorized":    failing(apierrors.NewUnauthorized("expired")),
+		"bad request":     failing(apierrors.NewBadRequest("bad")),
+		"headless":        fake.NewClientset(service(corev1.ClusterIPNone, 8428)),
+		"ExternalName":    fake.NewClientset(external),
+		"port not served": fake.NewClientset(service("10.96.12.34", 9090)),
+	}
+	for label, cs := range cases {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		got := Resolve(ctx, cs.CoreV1(), ns, name, dnsURL)
+		cancel()
+		if got.Mode != ModeDNS || got.Attempts != 1 || len(cs.Actions()) != 1 {
+			t.Errorf("%s: Resolve = %+v with %d requests, want the DNS URL after one", label, got, len(cs.Actions()))
+		}
+	}
+}
+
+func TestResolveSkipsTheAPIWhenTheURLCannotBeRewritten(t *testing.T) {
+	cs := fake.NewClientset(service("10.96.12.34", 8428))
+	for _, u := range []string{"https://kubepulse-vm.kubepulse-system.svc:8428/x", "http://vm.example.org:8428/x", "nope"} {
+		if got := Resolve(context.Background(), cs.CoreV1(), ns, name, u); got.Attempts != 0 {
+			t.Errorf("%s: %+v", u, got)
+		}
+	}
+	if n := len(cs.Actions()); n != 0 {
+		t.Errorf("%d API requests for URLs the rule never rewrites", n)
+	}
+}
+
+func TestBackoff(t *testing.T) {
+	want := []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second, 2 * time.Second, 2 * time.Second}
+	for i, w := range want {
+		if got := backoff(i + 1); got != w {
+			t.Errorf("backoff(%d) = %v, want %v", i+1, got, w)
+		}
+	}
+}
+
+// TestResolvePanicInRequest: a panic in the request goroutine is recovered and final.
+func TestResolvePanicInRequest(t *testing.T) {
+	cs := fake.NewClientset()
+	cs.PrependReactor("get", "services", func(clienttesting.Action) (bool, runtime.Object, error) {
+		panic("boom")
+	})
+	got := Resolve(context.Background(), cs.CoreV1(), ns, name, dnsURL)
+	if got.URL != dnsURL || got.Mode != ModeDNS || got.Reason != ReasonPanic || got.Attempts != 1 {
+		t.Errorf("Resolve = %+v, want the DNS URL with reason panic after one request", got)
+	}
+}
+
 func TestResolve(t *testing.T) {
 	udp := service("10.96.12.34", 8428)
 	udp.Spec.Ports[0].Protocol = corev1.ProtocolUDP
@@ -84,8 +194,48 @@ func TestResolve(t *testing.T) {
 			url: "http://kubepulse-vm.kubepulse-system.svc/api/v1/write", wantURL: "http://10.96.0.7/api/v1/write", wantMode: ModeService,
 		},
 		{
-			name: "default https port, IPv6, no port in the URL", objects: []runtime.Object{service("fd00::5", 443)},
-			url: "https://kubepulse-vm.kubepulse-system.svc/api/v1/write", wantURL: "https://[fd00::5]/api/v1/write", wantMode: ModeService,
+			name: "IPv6 without a port in the URL", objects: []runtime.Object{service("fd00::5", 80)},
+			url: "http://kubepulse-vm.kubepulse-system.svc/api/v1/write", wantURL: "http://[fd00::5]/api/v1/write", wantMode: ModeService,
+		},
+		{
+			name: "host with the cluster domain", objects: []runtime.Object{service("10.96.12.34", 8428)},
+			url:     "http://kubepulse-vm.kubepulse-system.svc.cluster.local:8428/api/v1/write",
+			wantURL: "http://10.96.12.34:8428/api/v1/write", wantMode: ModeService,
+		},
+		{
+			name: "host with another domain, upper case and a trailing dot", objects: []runtime.Object{service("10.96.12.34", 8428)},
+			url:     "http://KubePulse-VM.kubepulse-system.svc.example.internal.:8428/api/v1/write",
+			wantURL: "http://10.96.12.34:8428/api/v1/write", wantMode: ModeService,
+		},
+		{
+			name: "https keeps the name", objects: []runtime.Object{service("10.96.12.34", 443)},
+			url: "https://kubepulse-vm.kubepulse-system.svc/api/v1/write", wantURL: "https://kubepulse-vm.kubepulse-system.svc/api/v1/write",
+			wantMode: ModeDNS, wantReason: ReasonTLS,
+		},
+		{
+			name: "host names another Service", objects: []runtime.Object{service("10.96.12.34", 8428)},
+			url: "http://other-vm.kubepulse-system.svc:8428/api/v1/write", wantURL: "http://other-vm.kubepulse-system.svc:8428/api/v1/write",
+			wantMode: ModeDNS, wantReason: ReasonHostMismatch,
+		},
+		{
+			name: "host names the Service in another namespace", objects: []runtime.Object{service("10.96.12.34", 8428)},
+			url: "http://kubepulse-vm.monitoring.svc:8428/api/v1/write", wantURL: "http://kubepulse-vm.monitoring.svc:8428/api/v1/write",
+			wantMode: ModeDNS, wantReason: ReasonHostMismatch,
+		},
+		{
+			name: "short host name", objects: []runtime.Object{service("10.96.12.34", 8428)},
+			url: "http://kubepulse-vm:8428/api/v1/write", wantURL: "http://kubepulse-vm:8428/api/v1/write",
+			wantMode: ModeDNS, wantReason: ReasonHostMismatch,
+		},
+		{
+			name: "external host", objects: []runtime.Object{service("10.96.12.34", 8428)},
+			url: "http://vm.example.org:8428/api/v1/write", wantURL: "http://vm.example.org:8428/api/v1/write",
+			wantMode: ModeDNS, wantReason: ReasonHostMismatch,
+		},
+		{
+			name: "address in the URL", objects: []runtime.Object{service("10.96.12.34", 8428)},
+			url: "http://10.96.0.99:8428/api/v1/write", wantURL: "http://10.96.0.99:8428/api/v1/write",
+			wantMode: ModeDNS, wantReason: ReasonHostMismatch,
 		},
 		{
 			name: "one of several ports, explicit TCP", objects: []runtime.Object{explicitTCP},
@@ -127,11 +277,23 @@ func TestResolve(t *testing.T) {
 			url: dnsURL, wantURL: dnsURL, wantMode: ModeDNS, wantReason: ReasonUnauthorized,
 		},
 		{
-			name: "server timeout", cs: failing(apierrors.NewTimeoutError("busy", 1)),
+			name: "server timeout until the deadline", cs: failing(apierrors.NewTimeoutError("busy", 1)),
 			url: dnsURL, wantURL: dnsURL, wantMode: ModeDNS, wantReason: ReasonTimeout,
 		},
 		{
-			name: "other API error", cs: failing(apierrors.NewInternalError(errors.New("etcd"))),
+			name: "5xx until the deadline", cs: failing(apierrors.NewInternalError(errors.New("etcd"))),
+			url: dnsURL, wantURL: dnsURL, wantMode: ModeDNS, wantReason: ReasonServerError,
+		},
+		{
+			name: "429 until the deadline", cs: failing(apierrors.NewTooManyRequests("slow down", 1)),
+			url: dnsURL, wantURL: dnsURL, wantMode: ModeDNS, wantReason: ReasonThrottled,
+		},
+		{
+			name: "connection refused until the deadline", cs: failing(refused()),
+			url: dnsURL, wantURL: dnsURL, wantMode: ModeDNS, wantReason: ReasonUnreachable,
+		},
+		{
+			name: "other 4xx", cs: failing(apierrors.NewBadRequest("bad")),
 			url: dnsURL, wantURL: dnsURL, wantMode: ModeDNS, wantReason: ReasonAPIError,
 		},
 		{
@@ -144,13 +306,17 @@ func TestResolve(t *testing.T) {
 			wantMode: ModeDNS, wantReason: ReasonInvalidURL,
 		},
 	}
+	fastRetry(t)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cs := tc.cs
 			if cs == nil {
 				cs = fake.NewClientset(tc.objects...)
 			}
-			got := Resolve(context.Background(), cs.CoreV1(), ns, name, tc.url)
+			// Transient errors are retried until this deadline.
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			got := Resolve(ctx, cs.CoreV1(), ns, name, tc.url)
 			if got.URL != tc.wantURL || got.Mode != tc.wantMode || got.Reason != tc.wantReason {
 				t.Errorf("Resolve = %+v, want URL %q mode %q reason %q", got, tc.wantURL, tc.wantMode, tc.wantReason)
 			}

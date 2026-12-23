@@ -53,6 +53,9 @@ type Watcher struct {
 	// addr is the file's content; ok is false when it could not be read.
 	addr Address
 	ok   bool
+	// rewritable is false when the file holds a URL the rule never rewrites for this Service (https,
+	// or a host that names another Service): then no Service read could make it stale.
+	rewritable bool
 
 	stale atomic.Bool
 
@@ -86,14 +89,21 @@ func NewWatcher(cfg WatcherConfig) *Watcher {
 		return w
 	}
 	w.addr, w.ok = a, true
-	cfg.Logger.Info("remote-write address", "mode", a.Mode, "checks", w.Checks())
+	// An address in the file was rewritten from a matching URL; a DNS URL must pass the same
+	// precheck as Resolve (http, a host naming this Service) before a Service read can matter.
+	w.rewritable = a.Mode == ModeService || precheck(a.url, cfg.Namespace, cfg.Name) == ""
+	attrs := []any{"mode", a.Mode, "checks", w.Checks()}
+	if !w.rewritable && cfg.Name != "" {
+		attrs = append(attrs, "reason", precheck(a.url, cfg.Namespace, cfg.Name))
+	}
+	cfg.Logger.Info("remote-write address", attrs...)
 	return w
 }
 
-// Checks reports whether Run compares the Service with the file: the file was read and a Service
-// is configured.
+// Checks reports whether Run compares the Service with the file: the file was read, a Service is
+// configured, and the file's URL is one the rule could rewrite for it.
 func (w *Watcher) Checks() bool {
-	return w.ok && w.cfg.Services != nil && w.cfg.Name != ""
+	return w.ok && w.rewritable && w.cfg.Services != nil && w.cfg.Name != ""
 }
 
 // Run checks the Service every interval until ctx is done. The first check waits one interval:
@@ -121,14 +131,14 @@ func (w *Watcher) wait() time.Duration {
 	return time.Duration(float64(w.cfg.Interval) * (0.9 + 0.2*w.cfg.Rand()))
 }
 
-// check gets the Service once and updates the stale flag. A failed lookup other than not found
-// keeps the last value.
+// check gets the Service (transient errors retried within Timeout) and updates the stale flag. A
+// failed lookup other than not found keeps the last value.
 func (w *Watcher) check(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, w.cfg.Timeout)
 	defer cancel()
 	log := w.cfg.Logger
 	var want netip.Addr // invalid: the rule gives the DNS URL
-	svc, err := getService(ctx, w.cfg.Services, w.cfg.Namespace, w.cfg.Name)
+	svc, _, err := lookup(ctx, w.cfg.Services, w.cfg.Namespace, w.cfg.Name)
 	switch {
 	case err == nil:
 		want, _ = serviceAddress(svc, w.addr.Port)

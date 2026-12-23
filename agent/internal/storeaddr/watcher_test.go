@@ -269,6 +269,62 @@ func TestWatcherRun(t *testing.T) {
 	}
 }
 
+// TestWatcherNoChecksForURLsTheRuleKeeps: a DNS file the rule never rewrites for the configured
+// Service (https, another host) cannot go stale, so it is not checked and makes no API calls.
+func TestWatcherNoChecksForURLsTheRuleKeeps(t *testing.T) {
+	for _, content := range []string{
+		"https://kubepulse-vm.kubepulse-system.svc:8428/api/v1/write",
+		"http://prometheus.monitoring.svc:9090/api/v1/write",
+	} {
+		cs := fake.NewClientset(service("10.96.12.34", 8428))
+		w := NewWatcher(WatcherConfig{
+			File: addressFile(t, content), NodeName: node,
+			Services: cs.CoreV1(), Namespace: ns, Name: name, Logger: discard(),
+		})
+		if w.Checks() {
+			t.Errorf("%s: Checks() is true", content)
+		}
+		out := exposition(t, w)
+		if strings.Contains(out, "_stale") || !strings.Contains(out, `mode="dns"} 1`) {
+			t.Errorf("%s: exposition:\n%s", content, out)
+		}
+	}
+}
+
+// TestWatcherCheckRetriesTransientErrors: a check that fails twice with a refused connection and
+// then answers updates the flag in the same check.
+func TestWatcherCheckRetriesTransientErrors(t *testing.T) {
+	fastRetry(t)
+	f := newCheckFixture(t, "http://10.96.12.34:8428/api/v1/write", service("10.96.99.1", 8428))
+	calls := 0
+	f.cs.PrependReactor("get", "services", func(clienttesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls <= 2 {
+			return true, nil, refused()
+		}
+		return false, nil, nil
+	})
+	f.w.check(context.Background())
+	if got := f.stale(t); got != staleOne || calls != 3 {
+		t.Errorf("after %d requests: %s, want stale after 3", calls, got)
+	}
+}
+
+// TestWatcherCheckSurvivesAPanic: a panic in the request is recovered (it would end the agent).
+func TestWatcherCheckSurvivesAPanic(t *testing.T) {
+	f := newCheckFixture(t, "http://10.96.12.34:8428/api/v1/write", service("10.96.12.34", 8428))
+	f.cs.PrependReactor("get", "services", func(clienttesting.Action) (bool, runtime.Object, error) {
+		panic("boom")
+	})
+	f.w.check(context.Background())
+	if got := f.stale(t); got != staleZero {
+		t.Errorf("after a panicking lookup: %s, want the last value 0", got)
+	}
+	if !strings.Contains(f.logs.String(), `"reason":"panic"`) {
+		t.Errorf("no panic reason logged:\n%s", f.logs.String())
+	}
+}
+
 // TestWatcherRunWithoutChecks returns only when the context ends, so the supervisor does not
 // restart it in a loop.
 func TestWatcherRunWithoutChecks(t *testing.T) {

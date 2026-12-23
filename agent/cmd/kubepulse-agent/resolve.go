@@ -45,8 +45,8 @@ func dispatch(ctx context.Context, args []string, getenv func(string) string, st
 
 // runResolve writes the otelcol remote-write URL to --out: by the store Service's ClusterIP when
 // the Service allows it, else --url as given. It returns exitOK in every case, including invalid
-// arguments, so the init container never blocks the agent container (and its heartbeat).
-func runResolve(ctx context.Context, args []string, stderr io.Writer) int {
+// arguments and a panic, so the init container never blocks the agent container (and its heartbeat).
+func runResolve(ctx context.Context, args []string, stderr io.Writer) (code int) {
 	fs := flag.NewFlagSet("kubepulse-agent "+resolveCommand, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	namespace := fs.String("namespace", "", "namespace of the metrics store's Service (required)")
@@ -66,6 +66,14 @@ func runResolve(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	lvl, lvlErr := config.ParseLogLevel(*level)
 	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: lvl})).With("command", resolveCommand)
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("resolve-remote-write panicked; writing the URL as given", "panic", fmt.Sprint(r))
+			res := storeaddr.Result{URL: strings.TrimSpace(*rawURL), Mode: storeaddr.ModeDNS, Reason: storeaddr.ReasonPanic}
+			writeResult(logger, res, *namespace, *service, *out)
+			code = exitOK
+		}
+	}()
 
 	var problems []error
 	if parseErr != nil {
@@ -101,8 +109,13 @@ func runResolve(ctx context.Context, args []string, stderr io.Writer) int {
 		// Resolve treats a nil client as no_api_client.
 		res = storeaddr.Resolve(lctx, services, *namespace, *service, *rawURL)
 	}
+	writeResult(logger, res, *namespace, *service, *out)
+	return exitOK
+}
 
-	attrs := []any{"mode", res.Mode, "namespace", *namespace, "service", *service}
+// writeResult logs the one resolved line and writes res.URL to out.
+func writeResult(logger *slog.Logger, res storeaddr.Result, namespace, service, out string) {
+	attrs := []any{"mode", res.Mode, "namespace", namespace, "service", service, "attempts", res.Attempts}
 	if res.Mode == storeaddr.ModeDNS {
 		attrs = append(attrs, "reason", res.Reason)
 	}
@@ -110,14 +123,12 @@ func runResolve(ctx context.Context, args []string, stderr io.Writer) int {
 	if res.ClusterIP.IsValid() {
 		logger.Debug("remote-write address", "cluster_ip", res.ClusterIP.String())
 	}
-
-	if *out == "" || res.URL == "" {
+	if out == "" || res.URL == "" {
 		logger.Error("nothing written: --out or --url is missing; the otelcol sidecar cannot start until the pod is recreated")
-		return exitOK
+		return
 	}
-	if err := storeaddr.WriteFile(*out, res.URL); err != nil {
+	if err := storeaddr.WriteFile(out, res.URL); err != nil {
 		logger.Error("cannot write the remote-write address file; the otelcol sidecar cannot start until the pod is recreated",
-			"out", *out, "err", err)
+			"out", out, "err", err)
 	}
-	return exitOK
 }

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +119,83 @@ func TestResolveRemoteWrite(t *testing.T) {
 				t.Errorf("the address or the URL was logged at info level:\n%s", logs)
 			}
 		})
+	}
+}
+
+// TestResolveRemoteWritePanics: a panic anywhere in the subcommand still writes the URL as given
+// and exits 0.
+func TestResolveRemoteWritePanics(t *testing.T) {
+	old := newServicesClient
+	newServicesClient = func() (corev1client.ServicesGetter, error) { panic("client setup exploded") }
+	t.Cleanup(func() { newServicesClient = old })
+	out := filepath.Join(t.TempDir(), "remote-write-url")
+	var stderr bytes.Buffer
+	if code := dispatch(context.Background(), resolveArgs(out), noEnv, &stderr); code != exitOK {
+		t.Fatalf("exit code %d, want 0", code)
+	}
+	if raw, err := os.ReadFile(out); err != nil || string(raw) != vmURL { //nolint:gosec // G304: the test's own temporary directory
+		t.Errorf("file %q, err %v; want the URL as given", raw, err)
+	}
+	if !strings.Contains(stderr.String(), `"reason":"panic"`) || !strings.Contains(stderr.String(), "panicked") {
+		t.Errorf("no panic logged:\n%s", stderr.String())
+	}
+
+	// A panic inside the request goroutine is recovered there.
+	cs := fake.NewClientset()
+	cs.PrependReactor("get", "services", func(clienttesting.Action) (bool, runtime.Object, error) { panic("boom") })
+	withServices(t, cs.CoreV1(), nil)
+	stderr.Reset()
+	if code := dispatch(context.Background(), resolveArgs(out), noEnv, &stderr); code != exitOK {
+		t.Fatalf("exit code %d, want 0", code)
+	}
+	if raw, _ := os.ReadFile(out); string(raw) != vmURL || !strings.Contains(stderr.String(), `"reason":"panic"`) { //nolint:gosec // G304: the test's own temporary directory
+		t.Errorf("file %q; stderr:\n%s", raw, stderr.String())
+	}
+}
+
+// TestResolveRemoteWriteRetries: two refused connections, then an answer, as after a node reboot
+// before kube-proxy has written its rules.
+func TestResolveRemoteWriteRetries(t *testing.T) {
+	cs := fake.NewClientset(vmService(vmIP, 8428))
+	calls := 0
+	cs.PrependReactor("get", "services", func(clienttesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls <= 2 {
+			return true, nil, &url.Error{Op: "Get", URL: "https://10.96.0.1:443/api", Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}}
+		}
+		return false, nil, nil
+	})
+	withServices(t, cs.CoreV1(), nil)
+	out := filepath.Join(t.TempDir(), "remote-write-url")
+	var stderr bytes.Buffer
+	_ = dispatch(context.Background(), resolveArgs(out), noEnv, &stderr)
+	if raw, _ := os.ReadFile(out); string(raw) != "http://"+vmIP+":8428/api/v1/write" { //nolint:gosec // G304: the test's own temporary directory
+		t.Errorf("file %q after the retries; stderr:\n%s", raw, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), `"attempts":3`) {
+		t.Errorf("attempts not logged as 3:\n%s", stderr.String())
+	}
+}
+
+// TestResolveRemoteWriteKeepsOtherURLs: https and hosts that do not name the Service keep the URL
+// without an API call.
+func TestResolveRemoteWriteKeepsOtherURLs(t *testing.T) {
+	cs := fake.NewClientset(vmService(vmIP, 8428))
+	withServices(t, cs.CoreV1(), nil)
+	for u, reason := range map[string]string{
+		"https://kubepulse-vm.kubepulse-system.svc:8428/api/v1/write": "tls",
+		"http://prometheus.monitoring.svc:9090/api/v1/write":          "host_mismatch",
+	} {
+		out := filepath.Join(t.TempDir(), "remote-write-url")
+		var stderr bytes.Buffer
+		args := []string{resolveCommand, "--namespace=kubepulse-system", "--service=kubepulse-vm", "--url=" + u, "--out=" + out}
+		_ = dispatch(context.Background(), args, noEnv, &stderr)
+		if raw, _ := os.ReadFile(out); string(raw) != u || !strings.Contains(stderr.String(), `"reason":"`+reason+`"`) { //nolint:gosec // G304: the test's own temporary directory
+			t.Errorf("%s: file %q; stderr:\n%s", u, raw, stderr.String())
+		}
+	}
+	if n := len(cs.Actions()); n != 0 {
+		t.Errorf("%d API requests, want none", n)
 	}
 }
 

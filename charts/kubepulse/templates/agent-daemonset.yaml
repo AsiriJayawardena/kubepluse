@@ -25,9 +25,10 @@ root (/hostfs), so hostmetrics is not configured.
 With the bundled store and collection.storeAddress.mode auto (kubepulse.storeEndpoint), the init
 container store-endpoint (the agent image, `kubepulse-agent resolve-remote-write`) reads the store's
 Service through the API server and writes the remote-write URL by its ClusterIP into the memory
-emptyDir otelcol-endpoint, which otelcol and the agent mount read-only. It always exits 0 within its
-10 s timeout, leaving the DNS URL on any problem, so it never holds the agent (and its heartbeat)
-back. No probes: it runs once. agent-protocol.md, Channels, "Remote-write address".
+emptyDir otelcol-endpoint, which otelcol and the agent mount read-only. It runs as UID 65532 (the
+image's user; no host file to read). It always exits 0 within its 10 s timeout, retrying transient
+API errors until then and leaving the DNS URL on any problem, so it never holds the agent (and its
+heartbeat) back. No probes: it runs once. agent-protocol.md, Channels, "Remote-write address".
 */ -}}
 {{- if .Values.agent.enabled }}
 {{- $hostNet := .Values.agent.hostNetwork -}}
@@ -98,10 +99,16 @@ spec:
             limits:
               cpu: {{ .Values.agent.resources.cpuLimit | default .Values.agent.resources.cpu | quote }}
               memory: {{ .Values.agent.resources.memory | quote }}
-          # As the agent container. It needs no host file: only this emptyDir and the token.
+          # Non-root, unlike the agent: it reads no host file, only the ServiceAccount token and
+          # this emptyDir. The token stays readable: the pod's containers run as different users
+          # (65532 here, 0 in agent and otelcol) and set no fsGroup, so the kubelet keeps the token
+          # at the volume's defaultMode 0644 (pkg/volume/projected: 0600 only when every container
+          # has the same runAsUser, or with an fsGroup). The memory emptyDir is a tmpfs whose root
+          # is mode 1777, so 65532 can write the file. agent-protocol.md, "Pod layout".
           securityContext:
-            runAsUser: 0
-            runAsNonRoot: false
+            runAsUser: 65532
+            runAsGroup: 65532
+            runAsNonRoot: true
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:

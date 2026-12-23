@@ -931,13 +931,38 @@ def check_otelcol(rendered: str, mode: str) -> list[str]:
 
 
 # --------------------------------------------------------------------------- remote-write address
+def agent_service_grants(docs: list[dict[str, Any]]) -> list[str]:
+    """The Roles and ClusterRoles bound to the agent ServiceAccount that grant anything on services
+    (or a services subresource), as Kind/[namespace/]name, sorted."""
+    found: set[str] = set()
+    for b in docs:
+        if b.get("kind") not in ("RoleBinding", "ClusterRoleBinding"):
+            continue
+        if not any(
+            s.get("kind") == "ServiceAccount" and s.get("name") == "kubepulse-agent" and s.get("namespace") == "kubepulse-agent"
+            for s in b.get("subjects") or []
+        ):
+            continue
+        ref = b.get("roleRef") or {}
+        role_ns = (b.get("metadata") or {}).get("namespace") if ref.get("kind") == "Role" else None
+        for r in docs:
+            meta = r.get("metadata") or {}
+            if r.get("kind") != ref.get("kind") or meta.get("name") != ref.get("name") or meta.get("namespace") != role_ns:
+                continue
+            for rule in r.get("rules") or []:
+                if any(str(res) == "services" or str(res).startswith("services/") for res in rule.get("resources") or []):
+                    found.add(ident(r))
+    return sorted(found)
+
+
 def check_store_endpoint(rendered: str, expect: str) -> list[str]:
     """EXPECT on (bundled store, collection.storeAddress.mode auto): the init container store-endpoint
-    runs `resolve-remote-write` for the bundled Service with the agent's image, securityContext and
-    resources and no probes; a memory emptyDir is mounted read-write only there and read-only in agent
-    and otelcol; otelcol's endpoint is that file; the agent gets the file and the Service; a Role in
-    kubepulse-system grants exactly get on services/kubepulse-vm to the agent ServiceAccount.
-    EXPECT off: none of these, and no ${file:} endpoint."""
+    runs `resolve-remote-write` for the bundled Service with the agent's image and resources, non-root
+    with a read-only root, no capabilities and no privilege escalation, and no probes; a memory emptyDir
+    is mounted read-write only there and read-only in agent and otelcol; otelcol's endpoint is that
+    file; the agent gets the file and the Service; a Role in kubepulse-system grants exactly get on
+    services/kubepulse-vm to the agent ServiceAccount, which has no other services grant.
+    EXPECT off: none of these, no ${file:} endpoint, and no services grant for the agent."""
     problems: list[str] = []
     docs = load_docs(rendered)
     ds = find(docs, "DaemonSet", "kubepulse-agent")
@@ -971,6 +996,8 @@ def check_store_endpoint(rendered: str, expect: str) -> list[str]:
         for c in spec.get("containers") or []:
             if any(str(e.get("name", "")).startswith("KUBEPULSE_REMOTE_WRITE_") for e in c.get("env") or []):
                 problems.append(f"container {c.get('name')} has KUBEPULSE_REMOTE_WRITE_* variables")
+        if grants := agent_service_grants(docs):
+            problems.append(f"the agent ServiceAccount reaches services through {grants}")
         if not problems:
             print("chart_checks: store-endpoint: off (literal endpoint, no init container, no Role)")
         return problems
@@ -996,8 +1023,18 @@ def check_store_endpoint(rendered: str, expect: str) -> list[str]:
         problems.append("store-endpoint must use the image entrypoint (kubepulse-agent), not a command")
     if init.get("image") != agent.get("image"):
         problems.append("store-endpoint must use the agent image")
-    if init.get("securityContext") != agent.get("securityContext"):
-        problems.append("store-endpoint securityContext differs from the agent's")
+    sc = init.get("securityContext") or {}
+    uid = sc.get("runAsUser")
+    if sc.get("runAsNonRoot") is not True or not isinstance(uid, int) or uid == 0:
+        problems.append(f"store-endpoint must run as non-root (runAsNonRoot true, runAsUser non-zero), got {sc}")
+    if sc.get("readOnlyRootFilesystem") is not True:
+        problems.append("store-endpoint must have readOnlyRootFilesystem: true")
+    if sc.get("allowPrivilegeEscalation") is not False:
+        problems.append("store-endpoint must have allowPrivilegeEscalation: false")
+    if (sc.get("capabilities") or {}).get("drop") != ["ALL"] or (sc.get("capabilities") or {}).get("add"):
+        problems.append("store-endpoint must drop ALL capabilities and add none")
+    if sc.get("privileged"):
+        problems.append("store-endpoint must not be privileged")
     if init.get("resources") != agent.get("resources"):
         problems.append("store-endpoint resources differ from the agent's")
     for probe in ("startupProbe", "livenessProbe", "readinessProbe"):
@@ -1031,6 +1068,9 @@ def check_store_endpoint(rendered: str, expect: str) -> list[str]:
     want_subjects = [{"kind": "ServiceAccount", "name": "kubepulse-agent", "namespace": "kubepulse-agent"}]
     if binding is None or binding.get("roleRef") != want_ref or binding.get("subjects") != want_subjects:
         problems.append("RoleBinding kubepulse-system/kubepulse-agent must bind that Role to kubepulse-agent/kubepulse-agent only")
+    grants = agent_service_grants(docs)
+    if grants != ["Role/kubepulse-system/kubepulse-agent"]:
+        problems.append(f"the agent ServiceAccount must reach services only through Role kubepulse-system/kubepulse-agent, got {grants}")
     if not problems:
         print("chart_checks: store-endpoint: on (init container, memory emptyDir, ${file:} endpoint, one-Service Role)")
     return problems

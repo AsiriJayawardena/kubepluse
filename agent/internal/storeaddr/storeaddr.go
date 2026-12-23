@@ -45,12 +45,18 @@ const (
 const (
 	ReasonInvalidURL       = "invalid_url"
 	ReasonInvalidArguments = "invalid_arguments"
+	ReasonTLS              = "tls"
+	ReasonHostMismatch     = "host_mismatch"
 	ReasonNoClient         = "no_api_client"
 	ReasonNotFound         = "service_not_found"
 	ReasonForbidden        = "forbidden"
 	ReasonUnauthorized     = "unauthorized"
 	ReasonTimeout          = "timeout"
+	ReasonUnreachable      = "unreachable"
+	ReasonThrottled        = "throttled"
+	ReasonServerError      = "server_error"
 	ReasonCanceled         = "canceled"
+	ReasonPanic            = "panic"
 	ReasonAPIError         = "api_error"
 	ReasonExternalName     = "external_name"
 	ReasonHeadless         = "headless"
@@ -58,8 +64,18 @@ const (
 	ReasonPortNotServed    = "port_not_served"
 )
 
-// DefaultTimeout bounds one Service lookup.
+// DefaultTimeout bounds one Service lookup, retries included.
 const DefaultTimeout = 10 * time.Second
+
+// Backoff between attempts after a transient error: retryBase, doubling, at most retryMax. Tests
+// shorten them.
+var (
+	retryBase = 250 * time.Millisecond
+	retryMax  = 2 * time.Second
+)
+
+// errPanic marks a request that panicked; it is recovered and never retried.
+var errPanic = errors.New("the Service request panicked")
 
 // Result is what the init container writes.
 type Result struct {
@@ -71,13 +87,20 @@ type Result struct {
 	Reason string
 	// ClusterIP is the address used in service mode, for debug logging only.
 	ClusterIP netip.Addr
+	// Attempts is the number of Service requests made (0 when none was needed).
+	Attempts int
 }
 
 // Resolve returns the remote-write URL for rawURL (surrounding white space removed): with its host
-// replaced by the ClusterIP of the Service namespace/name when that Service is not ExternalName,
-// has a ClusterIP address and serves the URL's port (explicit, else 80 for http and 443 for https)
-// over TCP; otherwise rawURL with the reason. ctx bounds the lookup, and a request that does not
-// return is abandoned when ctx is done.
+// replaced by the ClusterIP of the Service namespace/name when
+//   - the URL is plain http (https keeps the name its certificate is checked against: tls),
+//   - its host names that Service, <name>.<namespace>.svc optionally followed by a cluster domain,
+//     as core's rule (otherwise host_mismatch), and
+//   - the Service is not ExternalName, has a ClusterIP address and serves the URL's port (explicit,
+//     else 80) over TCP.
+//
+// Otherwise rawURL with the reason. Transient lookup errors (timeouts, network errors, 429, 5xx) are
+// retried until ctx ends; a request that does not return is abandoned when ctx is done.
 func Resolve(ctx context.Context, services corev1client.ServicesGetter, namespace, name, rawURL string) Result {
 	raw := strings.TrimSpace(rawURL)
 	dns := func(reason string) Result { return Result{URL: raw, Mode: ModeDNS, Reason: reason} }
@@ -85,18 +108,47 @@ func Resolve(ctx context.Context, services corev1client.ServicesGetter, namespac
 	if err != nil {
 		return dns(ReasonInvalidURL)
 	}
+	if reason := precheck(u, namespace, name); reason != "" {
+		return dns(reason)
+	}
 	if services == nil {
 		return dns(ReasonNoClient)
 	}
-	svc, err := getService(ctx, services, namespace, name)
+	svc, attempts, err := lookup(ctx, services, namespace, name)
 	if err != nil {
-		return dns(reasonOf(err))
+		r := dns(reasonOf(err))
+		r.Attempts = attempts
+		return r
 	}
 	addr, reason := serviceAddress(svc, port)
 	if reason != "" {
-		return dns(reason)
+		r := dns(reason)
+		r.Attempts = attempts
+		return r
 	}
-	return Result{URL: withHost(u, addr), Mode: ModeService, ClusterIP: addr}
+	return Result{URL: withHost(u, addr), Mode: ModeService, ClusterIP: addr, Attempts: attempts}
+}
+
+// precheck returns why u may not be rewritten to the ClusterIP of Service namespace/name, or "".
+func precheck(u *url.URL, namespace, name string) string {
+	if u.Scheme == "https" {
+		return ReasonTLS
+	}
+	ns, svc, ok := serviceOf(u.Hostname())
+	if !ok || ns != namespace || svc != name {
+		return ReasonHostMismatch
+	}
+	return ""
+}
+
+// serviceOf returns the Service a host names: <name>.<namespace>.svc, optionally followed by a
+// cluster domain (core's service_of in service/storeaddress.py).
+func serviceOf(host string) (namespace, name string, ok bool) {
+	labels := strings.Split(strings.TrimSuffix(strings.ToLower(host), "."), ".")
+	if len(labels) >= 3 && labels[2] == "svc" && labels[0] != "" && labels[1] != "" {
+		return labels[1], labels[0], true
+	}
+	return "", "", false
 }
 
 // parseURL parses an http or https URL with a host and returns it with its port. Its errors never
@@ -162,8 +214,70 @@ func serviceAddress(svc *corev1.Service, port int32) (netip.Addr, string) {
 	return netip.Addr{}, ReasonPortNotServed
 }
 
+// lookup gets the Service, retrying transient errors (transient) after retryBase, doubling up to
+// retryMax, until ctx ends. An answer, or any other error, is final. It returns the number of
+// attempts. When ctx ends after a request has returned a transient error, the error is that one
+// (what the API path said), not the deadline; a first request cut off by the deadline is a timeout.
+//
+// Why retry: after a node reboot the init container can run before kube-proxy has written the
+// rules for the kubernetes Service, so the first requests are refused or time out.
+func lookup(ctx context.Context, services corev1client.ServicesGetter, namespace, name string) (*corev1.Service, int, error) {
+	var last error
+	for attempt := 1; ; attempt++ {
+		if last != nil && ctx.Err() != nil { // the deadline passed during the backoff
+			return nil, attempt - 1, last
+		}
+		svc, err := getService(ctx, services, namespace, name)
+		if err != nil && last != nil && ctx.Err() != nil {
+			return nil, attempt, last // cut off by the deadline
+		}
+		if err == nil || !transient(err) || ctx.Err() != nil {
+			return svc, attempt, err
+		}
+		last = err
+		t := time.NewTimer(backoff(attempt))
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, attempt, last
+		case <-t.C:
+		}
+	}
+}
+
+// backoff is the wait after the attempt-th failed request (1-based).
+func backoff(attempt int) time.Duration {
+	d := retryBase
+	for i := 1; i < attempt && d < retryMax; i++ {
+		d *= 2
+	}
+	return min(d, retryMax)
+}
+
+// transient reports whether a request may succeed if repeated: a timeout, a network error, 429 or
+// a 5xx answer. Not found, forbidden, unauthorized, other 4xx answers, a panic and a canceled
+// context are final, as is every answer about the Service itself (headless, ExternalName, ports).
+func transient(err error) bool {
+	var status apierrors.APIStatus
+	var netErr net.Error
+	switch {
+	case errors.Is(err, errPanic), errors.Is(err, context.Canceled):
+		return false
+	case errors.Is(err, context.DeadlineExceeded),
+		apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), apierrors.IsTooManyRequests(err):
+		return true
+	case errors.As(err, &status):
+		return status.Status().Code >= 500
+	case errors.As(err, &netErr): // *url.Error and *net.OpError: refused, reset, unreachable, timeouts
+		return true
+	default:
+		return false
+	}
+}
+
 // getService reads the Service from the API server's watch cache (resourceVersion 0). It returns
-// ctx's error when ctx ends first, also if the request itself never returns.
+// ctx's error when ctx ends first, also if the request itself never returns. A panic in the request
+// is recovered (the watcher runs in the agent process, where it would otherwise end the agent).
 func getService(ctx context.Context, services corev1client.ServicesGetter, namespace, name string) (*corev1.Service, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -174,23 +288,38 @@ func getService(ctx context.Context, services corev1client.ServicesGetter, names
 	}
 	ch := make(chan answer, 1) // buffered: an abandoned request never blocks its goroutine
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- answer{err: fmt.Errorf("%w: %v", errPanic, r)}
+			}
+		}()
 		svc, err := services.Services(namespace).Get(ctx, name, metav1.GetOptions{ResourceVersion: "0"})
+		if err == nil && svc == nil {
+			err = errors.New("empty answer")
+		}
 		ch <- answer{svc, err}
 	}()
 	select {
 	case a := <-ch:
 		return a.svc, a.err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		select { // an answer that arrived with the deadline wins
+		case a := <-ch:
+			return a.svc, a.err
+		default:
+			return nil, ctx.Err()
+		}
 	}
 }
 
 // reasonOf maps a lookup error to its reason.
 func reasonOf(err error) string {
+	var status apierrors.APIStatus
 	var netErr net.Error
 	switch {
-	case errors.Is(err, context.DeadlineExceeded), apierrors.IsTimeout(err), apierrors.IsServerTimeout(err),
-		errors.As(err, &netErr) && netErr.Timeout():
+	case errors.Is(err, errPanic):
+		return ReasonPanic
+	case errors.Is(err, context.DeadlineExceeded), apierrors.IsTimeout(err), apierrors.IsServerTimeout(err):
 		return ReasonTimeout
 	case errors.Is(err, context.Canceled):
 		return ReasonCanceled
@@ -200,6 +329,15 @@ func reasonOf(err error) string {
 		return ReasonForbidden
 	case apierrors.IsUnauthorized(err):
 		return ReasonUnauthorized
+	case apierrors.IsTooManyRequests(err):
+		return ReasonThrottled
+	case errors.As(err, &status) && status.Status().Code >= 500:
+		return ReasonServerError
+	case errors.As(err, &netErr):
+		if netErr.Timeout() {
+			return ReasonTimeout
+		}
+		return ReasonUnreachable
 	default:
 		return ReasonAPIError
 	}
@@ -246,6 +384,8 @@ type Address struct {
 	Host netip.Addr
 	// Port is the URL's port (explicit, else the scheme's default).
 	Port int32
+	// url is the parsed URL; never logged.
+	url *url.URL
 }
 
 // ReadAddress reads and parses the address file at path.
@@ -258,7 +398,7 @@ func ReadAddress(path string) (Address, error) {
 	if err != nil {
 		return Address{}, fmt.Errorf("not a remote-write URL: %w", err)
 	}
-	a := Address{Mode: ModeDNS, Port: port}
+	a := Address{Mode: ModeDNS, Port: port, url: u}
 	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
 		a.Mode, a.Host = ModeService, ip.Unmap()
 	}
