@@ -230,6 +230,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 30
+          # About 2 minutes of failed checks (6 x 20 s) before a restart: on a CPU-starved node a restart only adds load.
           livenessProbe:
             httpGet:
               {{- if $hostNet }}
@@ -238,8 +239,8 @@ spec:
               path: /healthz
               port: 9469
             initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 3
+            periodSeconds: 20
+            timeoutSeconds: 10
             failureThreshold: 6
           readinessProbe:
             httpGet:
@@ -372,6 +373,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 30
+          # About 2 minutes of failed checks (6 x 20 s): at 6 x 10 s, S5 (kind, 2026-12-23) killed 2 CPU-starved sidecars.
           livenessProbe:
             httpGet:
               {{- if $hostNet }}
@@ -380,8 +382,8 @@ spec:
               path: /
               port: 13133
             initialDelaySeconds: 10
-            periodSeconds: 10
-            timeoutSeconds: 3
+            periodSeconds: 20
+            timeoutSeconds: 10
             failureThreshold: 6
           readinessProbe:
             httpGet:

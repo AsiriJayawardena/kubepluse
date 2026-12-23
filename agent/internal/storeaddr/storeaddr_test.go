@@ -65,11 +65,11 @@ func fastRetry(t *testing.T) {
 }
 
 // flaky returns a clientset holding objects whose first n Service gets fail with err.
-func flaky(n int, err error, objects ...runtime.Object) (*fake.Clientset, *atomic.Int32) {
+func flaky(n int32, err error, objects ...runtime.Object) (*fake.Clientset, *atomic.Int32) {
 	cs := fake.NewClientset(objects...)
 	var calls atomic.Int32
 	cs.PrependReactor("get", "services", func(clienttesting.Action) (bool, runtime.Object, error) {
-		if calls.Add(1) <= int32(n) {
+		if calls.Add(1) <= n {
 			return true, nil, err
 		}
 		return false, nil, nil // on to the object tracker

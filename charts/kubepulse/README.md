@@ -274,17 +274,23 @@ for the whole outage, so kubelet stats and the agents' own series stalled. With 
 and `collection.storeAddress.mode: auto` (the default) the chart avoids DNS here:
 
 - The agent pod gets an **init container `store-endpoint`** (the agent image, running
-  `kubepulse-agent resolve-remote-write`, with the agent's securityContext and resources). Once per
-  pod start it reads the Service `kubepulse-vm` through the API server, which the pod reaches by
-  address, and writes the remote-write URL with the host replaced by the Service's ClusterIP into a
-  memory emptyDir (`/run/kubepulse/otelcol/remote-write-url`, 1Mi limit). otelcol reads it as its
-  endpoint; basic auth is unchanged. The network path is the same as before: the DNS name resolved
-  to that ClusterIP.
-- **Any problem keeps the DNS URL** (headless Service, port not served, API error, the 10 s
-  timeout), and the init container always exits 0, so it never stops the agent and its heartbeat
-  from starting. Its log line says `mode` (`service` or `dns`) and, for `dns`, the reason. If it
-  cannot write the file at all, the otelcol sidecar fails to start (its log names the missing file)
-  while the agent keeps running.
+  `kubepulse-agent resolve-remote-write` as UID 65532 with the agent's resources; see
+  [Pod Security and host access](#pod-security-and-host-access)). Once per pod start it reads the
+  Service `kubepulse-vm` through the API server, which the pod reaches by address, and writes the
+  remote-write URL with the host replaced by the Service's ClusterIP into a memory emptyDir
+  (`/run/kubepulse/otelcol/remote-write-url`, 1Mi limit). otelcol reads it as its endpoint; basic
+  auth is unchanged. The network path is the same as before: the DNS name resolved to that ClusterIP.
+- **Only the bundled store's own URL is rewritten**: plain `http`, with a host that names the
+  Service (`kubepulse-vm.kubepulse-system.svc`, optionally with the cluster domain). An `https` URL
+  or any other host stays as it is.
+- **Transient errors are retried** for up to 10 s (timeouts, refused connections, 429, 5xx; 250 ms
+  backoff doubling to 2 s), which covers a node that has just rebooted and whose kube-proxy has not
+  written its rules yet. **Anything else keeps the DNS URL** (headless Service, port not served,
+  403, a missing Service, or errors lasting the whole 10 s), and the init container always exits 0,
+  also after a panic, so it never stops the agent and its heartbeat from starting. Its log line says
+  `mode` (`service` or `dns`), `attempts` and, for `dns`, the reason. If it cannot write the file at
+  all, the otelcol sidecar fails to start (its log names the missing file) while the agent keeps
+  running.
 - **RBAC:** a Role `kubepulse-agent` in `kubepulse-system` with `get` on that one Service
   (`resourceNames: [kubepulse-vm]`), bound to the agent ServiceAccount.
 - **Visibility:** `kubepulse_agent_remote_write_address{node,mode}` is 1 for the mode the pod
@@ -584,6 +590,15 @@ rule 17): on kubeadm and kind nodes `/etc/cni/net.d` is mode 0700 and `/var/log/
 root-owned, and static-pod manifests are typically 0600. The owner of a file needs no capability to
 read it, so root without capabilities reads exactly those files and nothing else. The canary runs as
 UID 65532, on the pod network, with no API access and no token.
+
+**The agent pod's init container `store-endpoint` runs as UID 65532** (`runAsNonRoot: true`, read-only
+root filesystem, every capability dropped, no privilege escalation): it reads no host file, only the
+ServiceAccount token and its memory emptyDir
+([Remote-write address](#remote-write-address-collectionstoreaddress)). The token stays readable
+without an `fsGroup`: the kubelet narrows a projected token to mode `0600` only when every container
+of the pod runs as the same user or an `fsGroup` is set, and here the users differ (65532; 0 for the
+agent and otelcol), so it keeps the default `0644`. The memory emptyDir is a tmpfs with the usual
+`1777` root, so 65532 can write its file there.
 
 **The otelcol sidecar also runs as root** under the same constraints (no capabilities, no
 privilege escalation, read-only root filesystem): its write-ahead log lives on the root-owned
