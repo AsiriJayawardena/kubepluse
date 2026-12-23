@@ -37,7 +37,7 @@ The fault breaks DNS for the whole cluster until `recover.sh` runs, about 11 min
 ## How detection is observed
 
 - The runtime watcher (`scenarios/lib/kpruntime.py watch`) records new detections, incidents, the detector loop's results and the metrics store's state every 10 s. Detections with `probe_dns_success` are marked `expected`.
-- **T_detect** is the earliest detection with `probe_dns_success` after inject (window end). **Lead time** = T_impact − T_detect.
+- **T_detect** is the earliest detection with `probe_dns_success` after inject: its window end, or its `evaluated_at` when it is late (scored after the metrics store came back, data-formats §5), which is likely here because the outage can cut core off from the store. **Lead time** = T_impact − T_detect.
 - **KubePulse's own data path uses cluster DNS.** Core reaches VictoriaMetrics, and the agents' otelcol remote-writes to it, by Service name. During the fault the detector loop may skip windows (`skipped_metrics_store`), and samples reach the store late from otelcol's on-disk queue, after their windows were scored. `ground-truth.json` records the loop's results during the window (`evidence.metrics_path`), so a miss can be told apart from a blind spot.
 
 ## Runs
@@ -82,6 +82,13 @@ Both behaviours follow the spec as written, so they are spec gaps (a DNS-config 
 
 So a cluster-wide DNS failure is detected only after it is fixed, and the incident that follows blames an unrelated change. Possible directions, for the core and platform owners: reach the store by ClusterIP or a resolved address, re-score skipped windows once their data arrives, or use the agents' NodeReport probe ratios, which travel through the API server, as a fallback signal. **Not fixed here (core is out of scope).**
 
+**Since this run (2026-12-23, not yet re-run on kind).** Both findings are addressed in core; the next fault run checks them:
+
+- **Store reachability:** core now reaches a store URL that names a Service (`<name>.<namespace>.svc`) by the Service's ClusterIP from its informer cache, so cluster DNS is not on the path. Other hosts use a cached DNS answer for up to `collection.storeAddress.maxStaleMinutes`. `/readyz` reports `checks.metrics_store.address.mode` (`service` expected here).
+- **Late windows:** windows skipped while the store was unreachable are kept (`intelligence.runtime.backfill`) and scored in order once it answers. Their detections keep the window's `ts` and carry `late: true` and `evaluated_at`; T_detect uses `evaluated_at` for them (data-formats §5).
+- **Incident text and trigger:** the `network` likely cause now names the probe kinds ("DNS probes failed on …"), and a DNS-only drop ranks the cluster DNS components first as likely trigger (data-formats §9, "Network causes"), so the Corefile change can be the trigger and an unrelated Service deletion is evidence only.
+- **Not built:** the NodeReport fallback signal.
+
 A fault run must check:
 
 1. `pass` (impact): the DNS ratio is below 0.5 within 240 s.
@@ -89,8 +96,8 @@ A fault run must check:
 3. `dns_baseline_detection`: a baseline detection with `probe_dns_success` within 600 s; which detector, which nodes, T_detect.
 4. `step_detection_aligned`: expected to fail (see above).
 5. `change_recorded`: the change record of `kube-system/coredns` and its timeline item.
-6. Informational: a detection on every node, and whether an incident links the Corefile change. A ConfigMap change is category `config`, and a `cluster` network incident links only `network` changes, so no link is expected.
-7. `evidence.metrics_path`: whether the detector loop scored during the fault.
+6. Informational: a detection on every node (`dns_detection_every_node`); an incident links the Corefile change (`incident_links_change`); its likely cause says "DNS probes failed" and names the Corefile change as trigger (`incident_dns_trigger`). Before 2026-12-23 neither link was possible (see the second finding).
+7. `evidence.metrics_path`: whether the detector loop scored during the fault, `checks.metrics_store.address.mode`, and whether detections were late.
 8. Recovery: `recover` event, and the Corefile equals the saved one after cleanup.
 9. Leak check clean.
 

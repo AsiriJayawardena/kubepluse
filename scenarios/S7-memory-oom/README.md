@@ -42,7 +42,7 @@ grep -rqF -- "$(head -c 8 ~/.kubepulse/dashboard-token)" results/scenarios/S7-me
 ## How detection is observed
 
 - The runtime watcher records new detections (baseline mode with `pod_restart_rate` is `expected`), incidents (the `oom` incident on the entity is `expected`), any rollout, and core's metrics.
-- **T_detect** is the earlier of the incident's `opened_at` and the first baseline detection with `pod_restart_rate`. **Lead time** = T_impact − T_detect.
+- **T_detect** is the earlier of the incident's `opened_at` and the first baseline detection with `pod_restart_rate`, `oom_kills_rate` or `container_restarts_max` (its `evaluated_at` when it is late, data-formats §5). **Lead time** = T_impact − T_detect.
 
 ## Runs
 

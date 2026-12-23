@@ -47,6 +47,12 @@ WAITING_SIGNALS: Final = frozenset(
 PRESSURE_CONDITIONS: Final = ("MemoryPressure", "DiskPressure", "PIDPressure")
 AGENT_PROBLEM_SIGNALS: Final = frozenset({"AgentSilentReady", "AgentOnlyDetection"})
 
+# Pod signals that name the failing workload of a node's pod-churn detection (§9 Grouping): these two
+# on their own; the other container and probe signals (`AFTER_RESTART_SIGNALS`) only on a pod whose
+# container has restarted. `PodNotReady` (no row) and `Unschedulable` (no node) never do.
+RESTART_SIGNALS: Final = frozenset({"OOMKilled", "CrashLoopBackOff"})
+AFTER_RESTART_SIGNALS: Final = WAITING_SIGNALS | {"ContainerNotReady", "Unhealthy"}
+
 # Signals of one family are one signal for timing (Continuity). A container's failure reasons are one
 # family: an image pull alternates between ErrImagePull and ImagePullBackOff, and a crash loop
 # between CrashLoopBackOff and a running container that is not ready, and both must still hold for

@@ -9,7 +9,9 @@ Per evaluation:
 1. **Intake.** Pods, nodes, Events and detections become observations (`signals.py`), each assigned
    to one entity: a workload, a node or `cluster`. Pods on a node that is not ready roll up to that
    node; probe detections join a down node, or become a cluster `network` signal when they come
-   from two or more nodes; an agent silent on a `Ready` node is an agent problem, never a signal.
+   from two or more nodes; a node detection whose top signal is a pod-churn feature (restarts, OOM
+   kills) joins the one workload of the failing pods on that node, when it has any; an agent silent
+   on a `Ready` node is an agent problem, never a signal.
 2. **Timing.** Each (family, object, container or stream) is a track with the time its signal
    started. A track that disappears and returns within `openAfterSeconds` keeps its start.
 3. **Lifecycle.** An entity opens an incident when a signal that is not rolled up has held for
@@ -86,6 +88,7 @@ from kubepulse.incidents.rules import (
     event_signal,
 )
 from kubepulse.incidents.signals import (
+    OOM_KILLS_FEATURE,
     ActiveRollout,
     DetectionRecord,
     EventRecord,
@@ -93,13 +96,16 @@ from kubepulse.incidents.signals import (
     Observation,
     PodState,
     WorkloadState,
+    churn_detection,
     detection_observation,
     detection_probes,
     event_observation,
     node_observations,
     only_agent_signals,
+    oom_evidence,
     pod_observations,
     probe_detection,
+    restart_evidence,
 )
 
 EntityRef = tuple[EntityKind, str]
@@ -584,6 +590,7 @@ class IncidentEngine:
                     intake.add(("node", event.regarding), dataclasses.replace(event_obs, node=name))
 
         probes: list[Observation] = []
+        failing: dict[str, dict[str, set[str]]] | None = None  # built at the first churn detection
         for detection in sorted(inputs.detections, key=lambda d: (d.ts, d.id)):
             det_obs = detection_observation(
                 detection, now, threshold=config.investigate, active=config.detection_active
@@ -597,9 +604,69 @@ class IncidentEngine:
             if probe_detection(detection):
                 probes.append(det_obs)
                 continue
+            if churn_detection(detection) and detection.entity not in down_set:
+                if failing is None:  # every pod and Event observation is in `intake` by now
+                    failing = self._failing_workloads(intake)
+                joins = self._churn_target(detection, det_obs, failing.get(detection.entity, {}), intake)
+                if joins is not None:
+                    intake.add(("workload", joins), det_obs)
+                    continue
             intake.add((cast(EntityKind, detection.entity_kind), det_obs.subject), det_obs)
         self._group_probes(intake, probes, down)
         return intake
+
+    def _failing_workloads(self, intake: _Intake) -> dict[str, dict[str, set[str]]]:
+        """Node name -> workload key -> its failing pods bound to that node (§9 Grouping, pod-churn
+        detections): pods with a restart signal in this evaluation (`restart_evidence`, from their
+        status or Events), plus the pods of each open workload incident that are bound to a node now.
+        Pods that are being deleted or are done count for neither; pods on a node that is not ready
+        roll up to it and are never here."""
+        out: dict[str, dict[str, set[str]]] = {}
+
+        def add(pod: PodState | None, workload: str) -> None:
+            if pod is None or pod.node is None or pod.deleting or pod.phase in _DONE_PHASES:
+                return
+            out.setdefault(pod.node, {}).setdefault(workload, set()).add(pod.key)
+
+        for (kind, key), observations in intake.groups.items():
+            if kind != "workload":
+                continue
+            for observation in observations:
+                pod = intake.pods.get(observation.pod) if observation.pod else None
+                if (
+                    not observation.rolled_up
+                    and pod is not None
+                    and restart_evidence(observation.signal, pod)
+                ):
+                    add(pod, key)
+        for (kind, key), entity in self._entities.items():
+            if kind == "workload" and entity.incident is not None:
+                for pod_key in entity.incident.pods:
+                    add(intake.pods.get(pod_key), key)
+        return out
+
+    def _churn_target(
+        self,
+        detection: DetectionRecord,
+        observation: Observation,
+        failing: Mapping[str, set[str]],
+        intake: _Intake,
+    ) -> str | None:
+        """The one workload a node's pod-churn detection joins, or None (it stays on the node): the
+        workload this detection episode already joined; then, for `oom_kills_rate`, one whose failing
+        pods there were OOM-killed; then the most failing pods on the node; then the lower key."""
+        if not failing:
+            return None
+        oom = detection.top_feature == OOM_KILLS_FEATURE
+
+        def rank(workload: str) -> tuple[bool, bool, int, str]:
+            entity = self._entities.get(("workload", workload))
+            joined = entity is not None and observation.ident in entity.tracks
+            pods = failing[workload]
+            killed = oom and any(oom_evidence(intake.pods[k]) for k in pods if k in intake.pods)
+            return (not joined, not killed, -len(pods), workload)
+
+        return min(failing, key=rank)
 
     @staticmethod
     def _group_probes(intake: _Intake, probes: list[Observation], down: list[str]) -> None:

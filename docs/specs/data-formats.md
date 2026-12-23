@@ -922,9 +922,16 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
 - pod signals and Events about pods go to the pod's workload. ReplicaSet pods belong to their Deployment and Job pods to their CronJob; a pod without a controller is its own workload;
 - pod signals on a node with `NodeReadyFalse` or `NodeReadyUnknown` go to that node instead, as **rolled-up** signals;
 - node signals and Events about Nodes go to the node;
-- detections go to their entity (§5), with two exceptions for detections whose top signal is a `probe_*` feature:
-  - while a node is not ready, they join that node (the first by name) as rolled-up signals. Its peers' probes to it fail because it is down;
-  - otherwise, when they come from `cluster` or from two or more nodes, they move to `cluster` with a `NetworkProbeDrop` rule signal.
+- detections go to their entity (§5), with these exceptions:
+  - detections whose top signal is a `probe_*` feature:
+    - while a node is not ready, they join that node (the first by name) as rolled-up signals. Its peers' probes to it fail because it is down;
+    - otherwise, when they come from `cluster` or from two or more nodes, they move to `cluster` with a `NetworkProbeDrop` rule signal.
+  - a **node** detection whose top signal is a pod-churn feature (`pod_restart_rate`, `container_restarts_max` or `oom_kills_rate`; `POD_CHURN_FEATURES` in `signals.py`) joins the workload of the failing pods on that node. These features add up the restarts and OOM kills of the pods bound to the node (§5), so the failure they show belongs to a workload, whose pods' reasons (`OOMKilled`, `CrashLoopBackOff`) open that workload's incident anyway. Left on the node, the detection would open a second, `unknown` incident about the same failure.
+    - **Candidates:** the workloads of the pods bound to that node that, in this evaluation, show `OOMKilled` or `CrashLoopBackOff` (from the pod's status or an Event), or another container or probe signal (a waiting reason, `ContainerNotReady` or `Unhealthy`) while one of their containers has restarted (`restartCount` above 0, the count the churn features read). Also every workload with an open incident that has a pod bound to that node now. Pods that are being deleted or are done count for neither.
+    - **One target**, never several. The order of preference: the workload that the same detection episode (detector, node, top signal) already joined, while it is still a candidate; then, when the top signal is `oom_kills_rate`, a workload whose candidate pods there show `OOMKilled` as a container's last termination; then the workload with the most candidate pods on that node; then the lower workload key.
+    - It joins as an ordinary signal, not a rolled-up one. It is a `detection` trigger of the workload incident (so its packs get it as a D item), it keeps the incident active, and like any detection it opens the incident at once if it is not open yet. It never chooses the type: `unknown` is the last row, so the row of the pod reasons (`oom`, `crash_loop` and so on) wins. A late detection (§5 "Late windows") is routed the same way, and its signal still starts at its `ts`.
+    - With no candidate, the detection stays on the node as before. That case is rare: pod reasons show on the pod's status as soon as the kubelet reports them, while a detection arrives at the end of its window. The detection also stays on the node while the node is not ready (`NodeReadyFalse` or `NodeReadyUnknown`), because the pods' own signals roll up to the node then too.
+    - This list is not drain masking's churn list (`churn: true` in `features.yaml`). That list has `pending_pods`, which counts Pending pods, not restarts. It leaves out `oom_kills_rate`, because drains never OOM-kill containers.
 
 Rolled-up signals add affected pods and keep the incident active, but they never open it or choose its type.
 

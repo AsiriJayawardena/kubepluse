@@ -28,11 +28,18 @@ from kubepulse.incidents.model import (
     node_key,
     parse_time,
 )
-from kubepulse.incidents.rules import FAMILIES, WAITING_SIGNALS
+from kubepulse.incidents.rules import AFTER_RESTART_SIGNALS, FAMILIES, RESTART_SIGNALS, WAITING_SIGNALS
 from kubepulse.snapshot.formats import api_group
 
 MAX_OWNER_DEPTH: Final = 5
 CONTROL_PLANE_LABELS: Final = ("node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master")
+
+# Node features that add up the restarts and OOM kills of the pods bound to a node (features.yaml,
+# data-formats §5). A node detection whose top signal is one of them joins the workload of the failing
+# pods on that node (§9 Grouping). Not drain masking's churn list (`churn: true`): that one holds
+# `pending_pods` (Pending pods, not restarts) and leaves out `oom_kills_rate` (drains never OOM-kill).
+OOM_KILLS_FEATURE: Final = "oom_kills_rate"
+POD_CHURN_FEATURES: Final = frozenset({"pod_restart_rate", "container_restarts_max", OOM_KILLS_FEATURE})
 
 ObjectLookup = Callable[[str], Mapping[str, Any] | None]
 
@@ -820,6 +827,25 @@ def only_agent_signals(detection: DetectionRecord) -> bool:
 def probe_detection(detection: DetectionRecord) -> bool:
     """True when the detection's top signal is a canary probe feature (`probe_*`)."""
     return detection.top_feature.startswith("probe_")
+
+
+def churn_detection(detection: DetectionRecord) -> bool:
+    """True for a node detection whose top signal is a pod-churn feature (`POD_CHURN_FEATURES`)."""
+    return detection.entity_kind == "node" and detection.top_feature in POD_CHURN_FEATURES
+
+
+def restart_evidence(signal: str, pod: PodState) -> bool:
+    """Does this pod signal show the restarts a pod-churn feature counts (§9 Grouping)? `OOMKilled`
+    and `CrashLoopBackOff` do; another container or probe signal does when a container of the pod has
+    restarted (`restartCount` above 0, the count kube-state-metrics exports)."""
+    if signal in RESTART_SIGNALS:
+        return True
+    return signal in AFTER_RESTART_SIGNALS and any(c.restart_count > 0 for c in pod.containers)
+
+
+def oom_evidence(pod: PodState) -> bool:
+    """True when a container of the pod last terminated as `OOMKilled`."""
+    return any(c.last_reason == "OOMKilled" for c in pod.containers)
 
 
 def probe_kind(feature: str) -> str | None:

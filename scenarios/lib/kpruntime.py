@@ -122,10 +122,35 @@ def first_by_ts(items: Iterable[Dict[str, Any]], key: str = "ts") -> Optional[Di
     return best
 
 
+def known_ts(det: Dict[str, Any]) -> Any:
+    """When core knew about a detection (data-formats §5 `late`): `evaluated_at` for a late one, else `ts`.
+
+    A late window was scored after the metrics store came back, so it times T_detect by when it was
+    scored; `ts` (the window's end) still times the fault and decides which inject window it is in.
+    """
+    if det.get("late") and det.get("evaluated_at"):
+        return det.get("evaluated_at")
+    return det.get("ts")
+
+
+def first_detected(items: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The detection core knew about first (by `known_ts`)."""
+    best = None
+    for it in items:
+        t = K.parse_ts(known_ts(it))
+        if t is None:
+            continue
+        if best is None or t < K.parse_ts(known_ts(best)):  # type: ignore[operator]
+            best = it
+    return best
+
+
 def det_brief(det: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": det.get("id"),
         "ts": det.get("ts"),
+        "late": bool(det.get("late")),
+        "evaluated_at": det.get("evaluated_at"),
         "detector": det.get("detector"),
         "mode": det.get("mode"),
         "entity": det.get("entity"),
@@ -337,8 +362,9 @@ def readyz_detectors(rz: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     checks = rz.get("checks") or {}
     det = checks.get("detectors") or {}
     ms = checks.get("metrics_store") or {}
-    keep = ("enabled", "running", "windows", "last_window_at", "last_result", "consecutive_failures", "feature_errors", "rollout")
-    return {"detectors": {k: det.get(k) for k in keep}, "metrics_store_ok": ms.get("ok")}
+    keep = ("enabled", "running", "windows", "last_window_at", "last_result", "consecutive_failures", "feature_errors", "rollout", "backfill")
+    # address: {mode, stale_seconds}, never an address (api.md /readyz); backfill: {pending, oldest, scored}.
+    return {"detectors": {k: det.get(k) for k in keep}, "metrics_store_ok": ms.get("ok"), "metrics_store_address": ms.get("address")}
 
 
 # ------------------------------------------------------------------ watch
@@ -419,9 +445,11 @@ def cmd_watch(a: argparse.Namespace) -> int:
                     K.emit_event(
                         a.run_dir,
                         "detect",
-                        str(det.get("ts") or K.iso(ts)),
+                        str(known_ts(det) or K.iso(ts)),
                         source="detection",
                         detection_id=did,
+                        window_ts=det.get("ts"),
+                        late=bool(det.get("late")),
                         detector=det.get("detector"),
                         mode=det.get("mode"),
                         entity_kind=det.get("entity_kind"),
@@ -583,8 +611,12 @@ class Ctx:
     def set_detect(self, det: Optional[Dict[str, Any]], source: str = "detection") -> None:
         if det is None:
             return
-        t = K.parse_ts(det.get("ts"))
-        self.doc["t_detect"] = det.get("ts")
+        # A late detection was known only when it was scored (data-formats §5): T_detect is then
+        # its evaluated_at, not its window's ts. Incidents pass {"ts": opened_at}, which is already
+        # when core knew.
+        t = K.parse_ts(known_ts(det))
+        self.doc["t_detect"] = known_ts(det)
+        self.doc["detect_late"] = bool(det.get("late"))
         self.doc["detect_latency_s"] = K.secs_between(self.t_inject, t)
         self.doc["lead_time_s"] = lead_time(self.t_impact, t)
         self.doc["detect_source"] = source
@@ -595,7 +627,9 @@ class Ctx:
     def metrics_path(self) -> Dict[str, Any]:
         """Was core's detector loop able to score during the window? (from the watcher samples)"""
         results: Dict[str, int] = {}
+        modes: Dict[str, int] = {}
         ms_ok = ms_total = 0
+        pending_max = 0
         for s in self.samples:
             if not in_window(s.get("ts"), self.start, self.end):
                 continue
@@ -605,7 +639,21 @@ class Ctx:
                 ms_ok += 1 if rz.get("metrics_store_ok") else 0
             res = ((rz.get("detectors") or {}).get("last_result")) or "unknown"
             results[res] = results.get(res, 0) + 1
-        return {"samples_in_window": sum(results.values()), "detector_last_result": results, "metrics_store_ok": "%d/%d" % (ms_ok, ms_total)}
+            mode = str((rz.get("metrics_store_address") or {}).get("mode") or "unknown")
+            modes[mode] = modes.get(mode, 0) + 1
+            backfill = (rz.get("detectors") or {}).get("backfill") or {}
+            pending = backfill.get("pending")
+            if isinstance(pending, int) and pending > pending_max:
+                pending_max = pending
+        late = [d for d in self.window_dets() if d.get("late")]
+        return {
+            "samples_in_window": sum(results.values()),
+            "detector_last_result": results,
+            "metrics_store_ok": "%d/%d" % (ms_ok, ms_total),
+            "metrics_store_address_mode": modes,
+            "backfill_pending_max": pending_max,
+            "late_detections_in_window": len(late),
+        }
 
     def skip(self, cid: str, expect: str) -> None:
         self.add(check(cid, expect, "skipped", SKIP_NO_TOKEN))
@@ -784,7 +832,7 @@ def check_s4(cx: Ctx) -> None:
     cx.doc["evidence"]["recommendation_at_inject"] = at_inject
     cx.doc["evidence"]["recommendation_after_inject"] = summ
     if a.mode == "fault":
-        first = first_by_ts(mine)
+        first = first_detected(mine)
         cx.set_detect(first)
         cx.add(
             check(
@@ -899,7 +947,7 @@ def check_s5(cx: Ctx) -> None:
     )
     if a.mode == "fault":
         first = first_by_ts(base)
-        cx.set_detect(first_by_ts(dns))
+        cx.set_detect(first_detected(dns))
         cx.add(
             check(
                 "dns_baseline_detection",
@@ -932,23 +980,37 @@ def check_s5(cx: Ctx) -> None:
         rows = []
         for it in incs:
             det = incident_detail(cx.core, str(it.get("id")))
+            cause = det.get("cause") or {}
             rows.append(
                 {
                     "id": it.get("id"),
                     "type": it.get("type"),
                     "entity": K.entity_key(it),
-                    "cause": det.get("cause"),
+                    "opened_at": it.get("opened_at"),
+                    "cause": cause,
+                    "names_dns": "dns probes failed" in str(det.get("likely_cause") or "").lower(),
                     "links_corefile_change": bool(change) and change.get("id") in (det.get("linked_changes") or []),
+                    "trigger_is_corefile_change": bool(change) and cause.get("change_id") == change.get("id"),
                 }
             )
         cx.save("incidents.json", {"status": ist, "items": rows})
         linked = [r for r in rows if r["links_corefile_change"]]
+        triggered = [r for r in rows if r["trigger_is_corefile_change"] and r["names_dns"]]
         cx.add(
             check(
                 "incident_links_change",
-                "an incident about the DNS failure links the Corefile change (informational; a ConfigMap change is category config, and a cluster network incident links only category network)",
+                "an incident about the DNS failure links the Corefile change (informational; since 2026-12-23 a cluster network incident links the cluster DNS components, data-formats section 9 'Network causes')",
                 "pass" if linked else "fail",
                 "incidents opened after inject: %s" % rows[:10],
+                required=False,
+            )
+        )
+        cx.add(
+            check(
+                "incident_dns_trigger",
+                "that incident's likely cause says DNS probes failed and names the Corefile change as its likely trigger (informational; DNS-only drops rank the DNS components first)",
+                "pass" if triggered else "fail",
+                "%d of %d incident(s) name DNS with the Corefile change as trigger" % (len(triggered), len(rows)),
                 required=False,
             )
         )
@@ -1023,8 +1085,8 @@ def check_s7(cx: Ctx) -> None:
             cx.set_detect({"ts": opened, "incident_id": det.get("id")}, source="incident")
         base = [d for d in node_dets if d.get("mode") == "baseline" and set(det_features(d)) & set(restart_feats)]
         rules = [d for d in node_dets if d.get("detector") == "rules" and set(det_features(d)) & set(oom_feats)]
-        first_base = first_by_ts(base)
-        if first_base is not None and (cx.doc["t_detect"] is None or K.parse_ts(first_base.get("ts")) < K.parse_ts(cx.doc["t_detect"])):  # type: ignore[operator]
+        first_base = first_detected(base)
+        if first_base is not None and (cx.doc["t_detect"] is None or K.parse_ts(known_ts(first_base)) < K.parse_ts(cx.doc["t_detect"])):  # type: ignore[operator]
             cx.set_detect(first_base)
         cx.add(
             check(
@@ -1266,6 +1328,12 @@ def cmd_selftest(_a: argparse.Namespace) -> int:
     assert det_matches(d3, entities=("cp", "w1")) and not det_matches(d3, entities=("w1",))
     assert det_matches(d2, detectors=("rules",)) and not det_matches(d2, detectors=("did",))
     assert first_by_ts([d1, d2, d3])["id"] == "d_2"
+    # A late detection (§5): its window is earliest, but core knew of it only at evaluated_at.
+    d4 = {"id": "d_4", "ts": "2026-12-21T10:01:00Z", "late": True, "evaluated_at": "2026-12-21T10:09:00Z", "detector": "rules", "mode": "baseline", "entity": "w1", "contributing_signals": [{"feature": "probe_dns_success"}]}
+    assert known_ts(d4) == "2026-12-21T10:09:00Z" and known_ts(d2) == "2026-12-21T10:03:00Z"
+    assert known_ts(dict(d4, late=False)) == "2026-12-21T10:01:00Z"
+    assert first_by_ts([d2, d4])["id"] == "d_4" and first_detected([d2, d4])["id"] == "d_2"
+    assert first_detected([d4])["id"] == "d_4" and det_brief(d4)["late"] is True
     assert in_window("2026-12-21T10:04:00Z", P("2026-12-21T10:00:00Z"), P("2026-12-21T10:05:00Z"))
     assert not in_window("2026-12-21T10:06:00Z", P("2026-12-21T10:00:00Z"), P("2026-12-21T10:05:00Z"))
     hist = [

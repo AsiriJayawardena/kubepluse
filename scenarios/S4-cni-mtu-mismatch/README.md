@@ -46,7 +46,7 @@ Each run takes about 45 minutes: setup with the 16-minute settle, a 15-minute de
 ## How detection is observed
 
 - The watcher polls every 10 s through its own port-forward. It reads `GET /detections` (from 10 minutes before it started; what the first poll lists is the baseline), `GET /rollouts?phase=Watching` with the recommendation, `GET /incidents`, `/readyz` (detector loop, metrics store) and core's metrics. It appends a `detect` event per new detection and incident, marked `expected` for cohort-mode detections on worker2 with `probe_large_payload_success`.
-- **T_detect** is the `ts` (window end) of the first matching cohort detection. **T_impact** is the runner's `impact` event. **Lead time** = T_impact − T_detect: negative when verify saw the impact first, which is expected here because impact is immediate and cohort mode needs several windows.
+- **T_detect** is the `ts` (window end) of the first matching cohort detection, or its `evaluated_at` when it is late (scored after the metrics store came back, data-formats §5). **T_impact** is the runner's `impact` event. **Lead time** = T_impact − T_detect: negative when verify saw the impact first, which is expected here because impact is immediate and cohort mode needs several windows.
 - `ground-truth.json` adds the rollout's recommendation history after inject and the mode behind every reason.
 
 ## Runs
