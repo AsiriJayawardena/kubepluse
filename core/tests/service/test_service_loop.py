@@ -292,8 +292,8 @@ def test_slow_snapshot_writing_stays_off_the_loop(
     tmp_path: Path, cores: list[Core], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = make(cores, tmp_path)
-    slow = Slow(env.core.snapshotter.take)
-    monkeypatch.setattr(env.core.snapshotter, "take", slow)
+    slow = Slow(env.core.snapshotter.write)
+    monkeypatch.setattr(env.core.snapshotter, "write", slow)
     with TestClient(env.app) as client:
         assert_healthz_fast(client, slow.started)  # the scheduled snapshot runs once the cache syncs
 

@@ -2,21 +2,70 @@
 % - Upgrade-induced outages, opening with the motivating incident (cite it; see refs.bib).
 % - The gap: API-deprecation scanners miss semantic breakage; runtime alerting is not
 %   rollout-aware; LLM fixes are unvalidated.
-% - The research questions, in the exact wording of docs/design.md section 5:
-%   RQ1: Can configuration-graph analysis predict upgrade breakage before the upgrade, compared
-%        with API-deprecation scanners?
-%   RQ2: Can rollout-aware anomaly detection catch a failing upgrade before it spreads, and at
-%        what false-positive cost?
-%   RQ3: Does grounding LLM remediation in release notes and cluster state improve fix
-%        correctness?
-%   RQ4: Do results hold across model choices, from small local models to large hosted ones?
-% - Contributions C1 to C5 (analyzer, rollout-aware detection, grounded and validated
-%   remediation, model sweep, open benchmark), each scoped to what was actually measured.
+% - The research questions, in the exact wording of docs/design.md section 5.
+% - Contributions C1 to C5, each scoped to what was actually measured.
+% Draft status: every paragraph below is AI-drafted (\aidraft) and must be rewritten by the
+% author. RQ wording is verbatim from docs/design.md section 5; keep it verbatim.
 \section{Introduction}
 \label{sec:intro}
 
-\authorwrites{Motivation: upgrade-induced outages and the motivating incident~\cite{reddit-piday}}
+\aidraft{Upgrading Kubernetes is routine work, yet each minor release can change behaviour that
+running workloads silently depend on. One such change is the renaming of the kubeadm
+\texttt{master} node label and taint to \texttt{control-plane}~\cite{kubernetes-kep2067}. In
+March 2023, Reddit upgraded a production cluster from Kubernetes 1.23 to 1.24. Its Calico route
+reflectors were chosen by the node label \texttt{node-role.kubernetes.io/master}, which the
+upgrade removed; BGP peering collapsed, pod networking failed across the cluster for 314 minutes,
+and the team had to restore from backup~\cite{reddit-piday}.}
 
-\authorwrites{Gap: what existing scanners, alerting and LLM assistants miss}
+\aidraft{Three properties of this failure motivate our work. First, the risk lived in
+configuration, as a selector that depended on a label, rather than in an API version or in any
+metric that looked abnormal before the upgrade. Second, once the first control-plane node was
+upgraded, routes were lost on every node within minutes~\cite{reddit-piday}, leaving almost no
+rollout left to pause; runtime signals can shorten diagnosis, but prevention needs analysis before
+the change. Third, monitoring that reports over the pod network goes dark exactly when the pod
+network fails.}
 
-\authorwrites{Research questions RQ1 to RQ4 and contributions C1 to C5}
+\aidraft{Existing tools cover parts of this space. The scanners Pluto, kubent and kubepug check
+for deprecated API versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}, so a removed
+node label lies outside their stated scope; safe-deployment analytics judge software rollouts by
+their runtime effects~\cite{li2020gandalf,zhao2021scwarn}; and LLM tools such as
+K8sGPT~\cite{k8sgpt} diagnose cluster problems in natural language.}
+\authorwrites{Novelty sentence: what no reviewed tool combines. Write it only after a logged
+search (related-work-check skill), phrased as ``to our knowledge, among the tools and papers we
+reviewed (searched DATE), none \ldots''}
+
+\aidraft{We present \sysname, an installable plugin that asks three questions about a change.
+\emph{Before} an upgrade, which objects will the target version break? \emph{During} the rollout,
+is it failing, and should the operator continue, investigate or pause? \emph{Afterwards}, what
+minimal, checked fix can be proposed? Our research questions are:}
+
+\aidraft{\begin{itemize}[\IEEEsetlabelwidth{RQ4}]
+\item[RQ1] Can configuration-graph analysis predict upgrade breakage before the upgrade, compared
+with API-deprecation scanners?
+\item[RQ2] Can rollout-aware anomaly detection catch a failing upgrade before it spreads, and at
+what false-positive cost?
+\item[RQ3] Does grounding LLM remediation in release notes and cluster state improve fix
+correctness?
+\item[RQ4] Do results hold across model choices, from small local models to large hosted ones?
+\end{itemize}}
+
+\aidraft{This paper contributes the design of \sysname and the evaluation that will answer these
+questions:
+\begin{itemize}[\IEEEsetlabelwidth{C5}]
+\item[C1] counterfactual pre-change analysis of snapshots with a typed, source-quoted knowledge
+base (KB) (Section~\ref{sec:design-prechange});
+\item[C2] step, cohort and baseline detection on a data path that survives pod-network failure
+(Sections~\ref{sec:design-agent}, \ref{sec:design-detection});
+\item[C3] remediation grounded in cited evidence and validated by re-injecting the fault
+(Section~\ref{sec:design-remediation});
+\item[C4] a model-sweep protocol for whether grounding narrows the small-to-large model gap
+(Section~\ref{sec:method-metrics});
+\item[C5] a benchmark of \ScenCatalogueCount fault scenarios with ground truth and a
+pre-registered protocol, to be released upon acceptance (Section~\ref{sec:method}).
+\end{itemize}}
+\authorwrites{Confirm the contribution framing; once E1--E4 report, scope each contribution to
+what was measured}
+
+\aidraft{The evaluation is in progress: no run of E1--E4 has taken place, and
+Section~\ref{sec:results} states each research question's status without projected numbers. It
+also reports what development runs taught us about the artifact.}

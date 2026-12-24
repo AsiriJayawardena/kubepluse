@@ -1,6 +1,16 @@
 % VII. CONCLUSION (about 0.2 page)
 % Answer each research question in one sentence, then future work. No new results here.
+% Draft status: AI-drafted; no research question has an answer yet, so each sentence states the
+% status. Rewrite with one answer per RQ once E1-E4 report.
 \section{Conclusion}
 \label{sec:conclusion}
 
-\authorwrites{One-sentence answer per research question, and future work}
+\aidraft{\sysname treats a Kubernetes upgrade as a change whose risk can be analysed before it
+starts, watched while it rolls out and answered with a checked fix afterwards. This paper
+described its counterfactual analyzer, its failure-aware data path and rollout-aware detection,
+its grounded and validated remediation, and a pre-registered evaluation on a suite of
+\ScenCatalogueCount reproducible scenarios. None of RQ1--RQ4 has an answer yet: E1 waits for its
+frozen pre-registration, E2 for repeated runs on fresh clusters, and E3 and E4 for frozen prompts
+and models. Next, we will run E1, validate the fault-equivalent scenarios with real upgrades on
+virtual machines and run the remaining Tier~2 scenarios. The artifact, the scenarios and the
+analysis scripts will be released upon acceptance.}

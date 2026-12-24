@@ -1,8 +1,37 @@
 % VI. DISCUSSION AND THREATS TO VALIDITY (about 0.4 page)
-% From the experiment-run skill's threats table: internal (fault-equivalent injection, fitting
-% only on control runs), external (kind and VM tiers, scenario coverage), construct (ground truth,
-% matching rules), and conclusion validity (repeats, confidence intervals).
+% From the experiment-run skill's threats table and the E1 threats and limitations in
+% experiments/PREREG.md (E1.5, E1.11).
+% Draft status: AI-drafted. The H1 scope item below is the author's decision.
 \section{Discussion and Threats to Validity}
 \label{sec:discussion}
 
-\authorwrites{What the results mean for operators, and the threats to validity}
+\aidraft{The development runs carry one lesson already: a monitor must not share the
+dependencies of what it monitors. Cluster DNS silenced part of \sysname until the data path
+stopped using it, and a store bound to one node's volume became unschedulable while that node was
+drained. We expect pre-change analysis to carry
+prevention and runtime detection to shorten diagnosis; E1 and E2 will test both.}
+
+\aidraft{\emph{Construct validity.} Tier~1 injects the state change an upgrade causes rather than
+running the upgrade, and S4 emulates its MTU fault with packet-length filters on kindnet instead
+of a smaller interface MTU on Calico. The Tier~2 upgrades that validate these equivalences are
+still pending, so every Tier~1 result will be labelled as such. \emph{Internal validity.} The
+author wrote the KB, the scenarios and the adjudication protocol. As mitigations, an
+inventory lists every upgrade note whether or not it is checkable, the KB is frozen under a tag,
+ground truth precedes the scripts, a held-out incident study is planned, and git history dates
+each step; detectors never see evaluation runs while they are fitted or calibrated.}
+
+\aidraft{\emph{Baseline fairness.} The scanners run offline on files derived from each snapshot,
+not against a live cluster, so their own cluster and Helm collectors are not exercised, and
+kubepug's live listing through still-served deprecated versions cannot be reproduced. Their
+release data also differ in age, for example kubepug's database has no PodSecurityPolicy entry;
+we report these properties rather than correct them. \emph{Conclusion validity.} Each breakage
+category has one or two conditions, and only S2's current-API snapshot and manifests and the
+post-action states of the S3 and S11 controls are negative inputs, so intervals will be wide and the false-positive
+evidence thin. \emph{External validity.} The runs use few CNIs, versions and platforms on one
+host; Tier~3 read-only snapshots will estimate precision on real clusters. \emph{Models.} Hosted
+models drift and sampling is non-deterministic, so model identifiers, seeds and recorded responses
+are kept for re-analysis.}
+
+\authorwrites{H1 names changed defaults, but no Tier~1 input carries a changed-default risk:
+either add a scenario before the E1 freeze or narrow the claim to the categories E1 covers
+(PREREG E1.1)}

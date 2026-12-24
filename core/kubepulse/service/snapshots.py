@@ -6,6 +6,13 @@ one metadata row per snapshot in the store. After each new snapshot only the new
 
 Triggers: `scheduled` (every `core.snapshots.intervalMinutes`, leader only), `assessment` (before
 every UpgradeAssessment run) and `on_demand`.
+
+Writing streams the cache (`ClusterCache.write_snapshot`): a write needs one object plus the sort
+keys of transient memory, whatever the cluster's size, and a snapshot directory appears complete or
+not at all. A write in progress lives in `snapshots/.partial-*`; one that a stopped process left
+behind is removed by the next write once it is older than `PARTIAL_MAX_AGE_SECONDS`.
+`write` (the scheduled trigger) keeps nothing afterwards; `take` also returns the Snapshot, whose
+reduced objects the assessment's analysis reads.
 """
 
 from __future__ import annotations
@@ -15,17 +22,20 @@ import shutil
 import threading
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
-from kubepulse.service.cache import ClusterCache, write_cache_snapshot
+from kubepulse.service.cache import ClusterCache, WrittenSnapshot
 from kubepulse.service.metrics import SNAPSHOTS
 from kubepulse.snapshot.model import Snapshot
 from kubepulse.snapshot.reader import load_snapshot
+from kubepulse.snapshot.stream import remove_partials
 from kubepulse.store.repo import Store
 
 log = logging.getLogger(__name__)
 
 SNAPSHOTS_DIR: Final = "snapshots"
+# A write takes about a minute at 5,000 nodes and 150,000 pods; an hour-old partial is abandoned.
+PARTIAL_MAX_AGE_SECONDS: Final = 3600.0
 
 
 class SnapshotNotFoundError(LookupError):
@@ -58,17 +68,29 @@ class Snapshotter:
         return path
 
     def take(self, trigger: str) -> Snapshot:
-        """Build a snapshot from the cache, write it, record it and prune old ones. Blocking."""
+        """Write a snapshot of the cache, record it, prune old ones, and return it. Blocking."""
+        snapshot = self._write(trigger, keep=True).snapshot
+        if snapshot is None:  # pragma: no cover - keep=True always returns it
+            raise RuntimeError("the snapshot was not kept")
+        return snapshot
+
+    def write(self, trigger: str) -> dict[str, Any]:
+        """`take` without holding the snapshot afterwards (scheduled snapshots). Returns meta.json."""
+        return self._write(trigger, keep=False).meta
+
+    def _write(self, trigger: str, *, keep: bool) -> WrittenSnapshot:
         with self._lock:
             try:
-                snapshot = self.cache.build_snapshot(context=self.context, excluded_resources=self.excluded)
-                relative = f"{SNAPSHOTS_DIR}/{snapshot.id}"
-                out = self._dir(relative)
-                meta = write_cache_snapshot(snapshot, out, context=self.context)
-                self.store.add_snapshot(
-                    meta, trigger=trigger, path=relative, nodefacts_count=len(snapshot.nodefacts)
+                remove_partials(self.root, older_than=PARTIAL_MAX_AGE_SECONDS)
+                written = self.cache.write_snapshot(
+                    self.root, context=self.context, excluded_resources=self.excluded, keep=keep
                 )
-                for old in self.store.prune_snapshots(self.keep, protect=[snapshot.id]):
+                relative = f"{SNAPSHOTS_DIR}/{written.id}"
+                self._dir(relative)
+                self.store.add_snapshot(
+                    written.meta, trigger=trigger, path=relative, nodefacts_count=written.nodefacts
+                )
+                for old in self.store.prune_snapshots(self.keep, protect=[written.id]):
                     try:
                         shutil.rmtree(self._dir(old), ignore_errors=True)
                     except SnapshotNotFoundError:
@@ -77,8 +99,8 @@ class Snapshotter:
                 SNAPSHOTS.labels(trigger=trigger, result="error").inc()
                 raise
         SNAPSHOTS.labels(trigger=trigger, result="ok").inc()
-        log.info("snapshot %s written (%s, %d objects)", snapshot.id, trigger, len(snapshot.objects))
-        return snapshot
+        log.info("snapshot %s written (%s, %d objects)", written.id, trigger, written.objects)
+        return written
 
     def load(self, snapshot_id: str) -> Snapshot:
         """Load a recorded snapshot from disk. Raises SnapshotNotFoundError."""

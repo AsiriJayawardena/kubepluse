@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from kubepulse.service.cache import ClusterCache, write_cache_snapshot
+from kubepulse.service.cache import ClusterCache
 from kubepulse.service.discovery import ApiResource, discover, discover_all, is_watchable
 from kubepulse.service.informer import GoneError, Informer, classify
 from kubepulse.service.kube import ForbiddenPathError, KubeApiError, check_path
@@ -139,7 +139,8 @@ def test_secrets_are_never_requested_and_objects_are_reduced_on_ingest(tmp_path:
         # The cache's snapshot equals the writer's reduction of the same input.
         snapshot = running.cache.build_snapshot(context=CONTEXT)
         assert list(snapshot.objects) == build_payload(sample_raw_objects()).objects
-        write_cache_snapshot(snapshot, tmp_path / "snap", context=CONTEXT)
+        written = running.cache.write_snapshot(tmp_path, name="snap", context=CONTEXT)
+        assert written.id == snapshot.id
         assert_no_canaries(tmp_path / "snap")
 
 
@@ -289,7 +290,7 @@ def test_extra_config_exclusions_are_recorded_in_meta(tmp_path: Path) -> None:
         assert not running.cache.has_resource("pods")
         snapshot = running.cache.build_snapshot(excluded_resources=["secrets", "pods"])
         assert snapshot.meta.excluded_resources[-1] == "pods"
-        meta = write_cache_snapshot(snapshot, tmp_path / "s", context=None)
+        meta = running.cache.write_snapshot(tmp_path, name="s", excluded_resources=["secrets", "pods"]).meta
     assert meta["excluded_resources"][-1] == "pods"
     loaded = load_snapshot(tmp_path / "s")
     assert loaded.meta.excluded_resources == snapshot.meta.excluded_resources
@@ -360,7 +361,7 @@ def test_cache_snapshot_matches_testbed_snapshot(tmp_path: Path) -> None:
     )
     with Running(fake) as running:
         via_cache = running.cache.build_snapshot(context=CONTEXT, collected_at=clock)
-        write_cache_snapshot(via_cache, tmp_path / "cache", context=CONTEXT)
+        running.cache.write_snapshot(tmp_path, name="cache", context=CONTEXT, collected_at=clock)
     reloaded = load_snapshot(tmp_path / "cache")
 
     assert via_cache.id == via_kubectl.id
@@ -422,7 +423,7 @@ def test_agent_crs_stay_out_of_snapshot_objects_and_snapshot_files(tmp_path: Pat
     fake = FakeKubeClient(objects, extra_resources=KUBEPULSE_CRDS)
     with Running(fake) as running:
         snapshot = running.cache.build_snapshot()
-        write_cache_snapshot(snapshot, tmp_path / "s", context=None)
+        running.cache.write_snapshot(tmp_path, name="s")
     assert {o["kind"] for o in snapshot.objects} == {"Node"}
     assert [f.node for f in snapshot.nodefacts] == ["w-1"]
     assert snapshot.meta.resource_counts["nodefacts.kubepulse.example.io"] == 1

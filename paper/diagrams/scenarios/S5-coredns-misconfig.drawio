@@ -1,0 +1,88 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="S5-coredns-misconfig" name="S5-coredns-misconfig">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="279" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;b&gt;S5. CoreDNS misconfiguration: the kubernetes plugin serves the wrong zone&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="516" height="11" as="geometry" />
+        </mxCell>
+        <mxCell id="meta" value="Tier 1, kind, Kubernetes 1.31; kindnet; KubePulse installed; category runtime (baseline; the spec also asks for step)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="12" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="c0" value="&lt;b&gt;kind cluster with KubePulse (core, agent, canary, VictoriaMetrics)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=10;dashed=1;dashPattern=4 2;fillColor=none;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="28" width="300" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="o0" value="&lt;b&gt;ConfigMap&lt;/b&gt; kube-system/coredns: Corefile with kubernetes cluster.local" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="o1" value="&lt;b&gt;DaemonSet&lt;/b&gt; s5-probe (busybox) on every node" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="153" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n0" value="&lt;b&gt;control-plane&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="44" width="92" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n0p0" value="s5-probe" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n0">
+          <mxGeometry x="4" y="12" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n0p1" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n0">
+          <mxGeometry x="4" y="30" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="&lt;b&gt;worker&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="104" y="44" width="92" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n1p0" value="s5-probe" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n1">
+          <mxGeometry x="4" y="12" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n1p1" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n1">
+          <mxGeometry x="4" y="30" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="&lt;b&gt;worker2&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="202" y="44" width="92" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n2p0" value="s5-probe" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n2">
+          <mxGeometry x="4" y="12" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n2p1" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n2">
+          <mxGeometry x="4" y="30" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_fault" value="&lt;b&gt;Fault&lt;/b&gt; (direct): patch the Corefile to serve cluster.local.invalid, then kubectl rollout restart deployment/coredns" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="28" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_impact" value="&lt;b&gt;Impact&lt;/b&gt;: no in-cluster Service name resolves, on every node: dns_success_ratio" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="74" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_catch" value="&lt;b&gt;Caught by&lt;/b&gt;: baseline mode (rules, Holt-Winters or Isolation Forest) on probe_dns_success on every node. Informational: one network incident on the cluster, &quot;DNS probes failed&quot;, with the Corefile change as likely trigger" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="110" width="204" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_expected" value="&lt;b&gt;Expected&lt;/b&gt; (ground truth): a baseline detection; the step-mode item is an expected miss (no rollout, and a ConfigMap change is not a rollout step)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="166" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault_t" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="140" y="38" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="24" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp_t" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="293" y="24" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="70" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="equiv" value="&lt;b&gt;Fault equivalence.&lt;/b&gt; None needed: a direct misconfiguration. cluster.local names fall through to the upstream resolver, which answers NXDOMAIN. KubePulse reaches its store by ClusterIP, so cluster DNS is not on its data path. Not reproduced: a Corefile rewritten by an upgrade tool; partial DNS failures." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="0" y="210" width="254" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="control" value="&lt;b&gt;Control run.&lt;/b&gt; The same patch and restart with a harmless comment line in the Corefile: no probe_dns_success detection; the edit is still a change record." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="262" y="210" width="254" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="F marks where the fault (or control action) is applied; I marks where the impact is measured. KubePulse components have blue borders." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="268" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fault_impact" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ch_fault" target="ch_impact">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

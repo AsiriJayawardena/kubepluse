@@ -1,0 +1,73 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="S6-pdb-blocks-drain" name="S6-pdb-blocks-drain">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="279" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;b&gt;S6. PodDisruptionBudget blocks node drain&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="516" height="11" as="geometry" />
+        </mxCell>
+        <mxCell id="meta" value="Tier 1, kind, Kubernetes 1.31 (the readiness rule applies to any upgrade); kindnet; category readiness" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="12" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="c0" value="&lt;b&gt;kind cluster&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=10;dashed=1;dashPattern=4 2;fillColor=none;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="28" width="300" height="92" as="geometry" />
+        </mxCell>
+        <mxCell id="o0" value="&lt;b&gt;Deployment&lt;/b&gt; s6-critical: 1 replica, nodeSelector s6-pinned" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="o1" value="&lt;b&gt;PodDisruptionBudget&lt;/b&gt; s6-critical: minAvailable 1 (no disruption allowed)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="153" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n0" value="&lt;b&gt;control-plane&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="44" width="92" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="&lt;b&gt;worker&lt;/b&gt;&lt;br&gt;label s6-pinned" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="104" y="44" width="92" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="n1p0" value="s6-critical" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n1">
+          <mxGeometry x="4" y="22" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="&lt;b&gt;worker2&lt;/b&gt;&lt;br&gt;label s6-free" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="202" y="44" width="92" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_fault" value="&lt;b&gt;Fault&lt;/b&gt; (direct): kubectl drain of the worker running the pod, --ignore-daemonsets, as every rolling node upgrade does" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="28" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_impact" value="&lt;b&gt;Impact&lt;/b&gt;: the eviction is refused, the drain retries until it times out, and the node stays cordoned with the pod on it: cordoned_with_pod_seconds" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="74" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_catch" value="&lt;b&gt;Caught by&lt;/b&gt;: kubepulse analyze on snapshot-pre (readiness rules on), finding readiness-pdb-blocks-drain (pdb_blocks_drain) on PodDisruptionBudget s6-critical. Phase 2: the rollout monitor recommends investigate, reason drain blocked" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="120" width="204" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_expected" value="&lt;b&gt;Expected&lt;/b&gt; (ground truth): the finding, at least medium, before the drain; impact in the fault run" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="184" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault_t" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="189" y="68" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="24" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp_t" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="185" y="90" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="70" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="equiv" value="&lt;b&gt;Fault equivalence.&lt;/b&gt; None needed: the fault is the drain itself, the same kubectl drain that kubeadm and managed node upgrades run. Not reproduced: the kubelet upgrade and uncordon after a successful drain; managed node-pool drain timeouts." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="0" y="218" width="254" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="control" value="&lt;b&gt;Control run.&lt;/b&gt; The same drain on the worker without the pod, then uncordon: no impact. The finding is still expected (the analysis runs before the action)." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="262" y="218" width="254" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="F marks where the fault (or control action) is applied; I marks where the impact is measured. KubePulse components have blue borders." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="268" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fault_impact" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ch_fault" target="ch_impact">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

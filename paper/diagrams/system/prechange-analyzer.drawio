@@ -1,0 +1,57 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="prechange-analyzer" name="prechange-analyzer">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="230" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="snap" value="&lt;b&gt;Snapshot&lt;/b&gt;&lt;br&gt;kubepulse-snapshot/v1: reduced objects (no Secrets) and node facts, from core's informer cache, kubectl, rendered manifests or KB fixtures" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="92" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="graph" value="&lt;b&gt;Context graph&lt;/b&gt;&lt;br&gt;vertices: objects and Nodes; edges: selects, schedulable_on, owns, runs_on, backs, intercepts; label-key index; CRD adapters: Calico, Cilium, MetalLB, plus core workloads" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="102" y="0" width="108" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="cf" value="&lt;b&gt;Counterfactual evaluation&lt;/b&gt; at the target version&lt;br&gt;build the predicted state (remove a label, add a taint, apply a node requirement, drain each node in turn) and re-evaluate each relation; a finding only when the relation changes or a predicate holds" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="220" y="0" width="124" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="find" value="&lt;b&gt;Findings&lt;/b&gt;&lt;br&gt;kubepulse-finding/v1: KB id, object, field, evidence (before and after), severity, confidence, primary sources" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="354" y="0" width="82" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="out" value="&lt;b&gt;Outputs&lt;/b&gt;&lt;br&gt;UpgradeAssessment status, REST API, CLI kubepulse analyze (JSON or Markdown)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="446" y="0" width="70" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="ver" value="&lt;b&gt;Versions&lt;/b&gt;&lt;br&gt;current (from the snapshot) and target" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="0" y="141" width="92" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="kb" value="&lt;b&gt;Knowledge base&lt;/b&gt;: 213 entries frozen as kb-v1 (Kubernetes 1.24 to 1.38, add-on compatibility, readiness rules); declarative YAML, each with a primary source and a verbatim quote. Version filter: current &amp;lt; version ≤ target (default), target ≥ version, or any upgrade (readiness rules)&lt;br&gt;&lt;b&gt;12 typed check kinds&lt;/b&gt;: selector_depends_on_label, toleration_missing_for_taint, api_removed, field_removed, default_changed, flag_removed, node_requirement, config_value, component_version, pdb_blocks_drain, webhook_blocks_on_failure, manual (never fires; counted in coverage)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;verticalAlign=top;spacingLeft=4;" vertex="1" parent="1">
+          <mxGeometry x="102" y="110" width="242" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="ex" value="&lt;i&gt;Example (S1).&lt;/i&gt; The Calico BGPPeer peerSelector has(node-role.kubernetes.io/master) selects the control-plane node. kubeadm 1.24 removes that label, the selection becomes empty, and the adapter is network control plane: severity critical." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="364" y="110" width="152" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="foot" value="The analyzer is a pure function of the snapshot (it never reads the cluster), so the same snapshot and KB always give the same findings." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="218" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="e_snap_graph" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="snap" target="graph">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_graph_cf" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="graph" target="cf">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_cf_find" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="cf" target="find">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_find_out" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="find" target="out">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ver_kb" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ver" target="kb">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_kb_cf" value="applicable entries" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.7438;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="kb" target="cf">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="32.2" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

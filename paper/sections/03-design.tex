@@ -1,36 +1,146 @@
 % III. DESIGN (about 1.2 pages)
-% - Architecture figure (Fig. 1): agent and canary on every node, core, metrics store, findings
-%   store, dashboard. Export it at the column width with 8 pt text, light theme, anonymized.
+% - Architecture figure (Fig. 1). Export it at the column width with 8 pt text, light theme,
+%   anonymized.
 % - A. Counterfactual pre-change analysis with the KB check kinds (RQ1).
 % - B. Agent, canary and collection data path.
-% - C. Rollout context and detection modes: baseline, step, cohort (RQ2).
-% - D. Grounding pack and validation chain; advise-only remediation (RQ3, RQ4).
+% - C. Rollout context and detection modes: baseline, step, cohort (RQ2), with Fig. 2.
+% - D. Incident investigation (product feature, outside RQ1-RQ4).
+% - E. Grounding pack and validation chain; advise-only remediation (RQ3, RQ4).
 % Terms follow the AGENTS.md glossary: one name per concept.
+% Draft status: AI-drafted from docs/specs/ (data-formats, agent-protocol, crds) and ADR-0002,
+% -0004, -0005 and -0009; every factual statement should match those files.
 \section{Design}
 \label{sec:design}
 
-\begin{figure}[htbp]
+\begin{figure*}[!t]
 \centering
 \IfFileExists{figures/architecture.pdf}%
-  {\includegraphics[width=\columnwidth]{figures/architecture.pdf}}%
-  {\fbox{\parbox{0.9\columnwidth}{\centering\authorwrites{Architecture figure:
-   figures/architecture.pdf}}}}
-\caption{\authorwrites{Architecture of \sysname}}
+  {\includegraphics[width=\textwidth]{figures/architecture}}%
+  {\fbox{\parbox{0.9\textwidth}{\centering\authorwrites{Export
+   paper/diagrams/system/architecture.drawio to figures/architecture.pdf}}}}
+\caption{\aidraft{Architecture of \sysname. Each node runs the agent (host network) with its
+collector sidecar, and a canary on the pod network. The leader-elected core service watches the
+API server, analyses snapshots, scores runtime features and calls the language model.}}
 \label{fig:architecture}
-\end{figure}
+\end{figure*}
+
+\aidraft{\sysname installs with one Helm chart (Fig.~\ref{fig:architecture}). A Go agent runs as
+a DaemonSet on every node's host network, beside an OpenTelemetry Collector sidecar, and a small
+canary DaemonSet runs on the pod network. The core service, in Python with one or two
+leader-elected replicas, watches the API server through informers, runs the analyzer, detectors
+and incident rules, and serves a REST and event-stream API for the dashboard. Metrics go to a
+bundled VictoriaMetrics or an existing Prometheus, findings to SQLite or Postgres. \sysname never
+reads Secrets, and everything that leaves the cluster is redacted first.}
 
 \subsection{Pre-Change Analysis}
 \label{sec:design-prechange}
-\authorwrites{Snapshot, context graph, KB entries with typed checks, counterfactual evaluation}
+
+\aidraft{The analyzer is a pure function from a snapshot, the KB, the current and the target
+version to findings. A snapshot is a directory of reduced cluster objects and per-node facts,
+taken from core's informer cache, a client-side collector, rendered manifests or, on request,
+Helm releases, so one code path serves the command line, continuous integration, experiments and
+the service.}
+
+\aidraft{A KB entry is declarative YAML checked against a JSON Schema. It names the version in
+which a change takes effect, a severity, a fix hint for anything above low severity, and at least one primary source with a
+verbatim quote, and it uses one of 12 check kinds: selector dependencies on a removed label,
+tolerations missing for a new taint, removed APIs, removed fields, changed defaults, removed
+flags, node requirements, configuration values, add-on versions outside a compatibility matrix,
+disruption budgets that block drains, fail-closed webhooks with fragile backends, and a
+\texttt{manual} kind that never fires but counts towards coverage. Readiness rules, such as the
+drain and webhook checks, apply to every upgrade. The KB holds no code.}
+
+\aidraft{Evaluation is counterfactual. For each applicable entry the analyzer applies the
+predicted change to a copy of the context graph, for example removing a label from the nodes that
+lose it, and re-evaluates the affected relations: selectors, including custom-resource selectors
+such as Calico's BGP peer selector, node affinity, tolerations and node requirements. An object is
+reported only when its relation changes, so a selector that also accepts the new label stays
+quiet; in S1, the peer selector matches the control-plane node before the change and no node
+after it. Removed APIs are found from the API version a client used, kept in reduced managed
+fields, the last-applied annotation, Helm releases or manifests, and node facts that Node status
+lacks, such as cgroup mode, runtime, kubelet flags and the CNI MTU, come from the agent. Entries
+start as drafts that only the author can mark verified, and the KB is frozen under a tag before
+evaluation.}
 
 \subsection{Node Agent and Data Path}
 \label{sec:design-agent}
-\authorwrites{Agent, canary mesh, collector sidecar, metrics store}
+
+\aidraft{The agent keeps a control channel apart from a data channel. The control channel goes to
+the API server over the node network and carries a heartbeat Lease, a \texttt{NodeReport} with the
+latest probe ratios, and \texttt{NodeFacts}; it survives pod-network failure, and a Lease older
+than three heartbeat intervals marks the node as silent. The data channel is the collector, which
+scrapes the agent, host and kubelet statistics and remote-writes to the metrics store through an
+on-disk queue that replays after an outage. Because a host-network agent cannot see pod-network
+health, the canaries probe each other pod to pod, resolve a cluster DNS name and fetch a large
+payload to expose MTU problems, while the agent probes remote canaries from the host network. The
+agent also marks upgrade windows (cordon, kubelet version change, reboot, static-pod image change)
+and mines log templates after masking, so raw log lines stay on the node.}
+
+\aidraft{The data path does not depend on cluster DNS: the collector's remote-write address is
+resolved to the store Service's cluster IP through the API server at pod start, and core reaches
+the store the same way. If samples still fail to arrive, core fills the probe features from the
+\texttt{NodeReport}s, scores and marks them, and never fits a model on them.}
 
 \subsection{Rollout-Aware Detection}
 \label{sec:design-detection}
-\authorwrites{Rollout context, baseline, step and cohort modes, detectors, recommendations}
+
+\begin{figure*}[!t]
+\centering
+\IfFileExists{figures/runtime-detection.pdf}%
+  {\includegraphics[width=\textwidth]{figures/runtime-detection}}%
+  {\fbox{\parbox{0.9\textwidth}{\centering\authorwrites{Export
+   paper/diagrams/system/runtime-detection.drawio to figures/runtime-detection.pdf}}}}
+\caption{\aidraft{Runtime detection. Features from the metrics store feed baseline-mode
+detectors at all times; during a rollout, step mode tests cluster-level shifts at step starts and
+cohort mode compares upgraded with pending nodes. Tied detections set the recommendation.}}
+\label{fig:runtime}
+\end{figure*}
+
+\aidraft{Core extracts features per node and for the cluster with PromQL in fixed windows, such
+as node readiness, pod restarts, OOM kills, pending pods, CPU saturation, memory pressure and the
+canary success ratios; missing samples are never imputed. From consecutive snapshots it builds a
+rollout context: per-node steps (cordon, drain, upgrade, uncordon) and two cohorts, upgraded and
+pending nodes. Detection runs in three modes (Fig.~\ref{fig:runtime}). \emph{Baseline} mode
+compares each entity with its own history, using static rules, Holt-Winters, Isolation Forest or
+the Chronos and Toto forecasters~\cite{ansari2024chronos,cohen2025toto}. \emph{Step} mode tests,
+with a robust z-score, whether a cluster-level median shifted when a rollout step began.
+\emph{Cohort} mode tests with a difference-in-differences whether upgraded nodes now behave worse
+than pending ones; when the pending cohort moves as well, the change is cluster-wide and cohort
+mode defers to the other modes, as an S1-style break requires.}
+\authorwrites{Citations needed: Holt-Winters; Isolation Forest (add verified rows first)}
+
+\aidraft{Rollout-tied detections are weighted by mode, and a window's highest weighted risk maps
+to \emph{continue}, \emph{investigate} or \emph{pause}, with hysteresis so that one noisy window
+raises nothing and a pause needs a sustained level. Planned drains are masked and models are fitted
+on clean history only. The thresholds are uncalibrated defaults until E2 calibrates them on
+control runs.}
+
+\subsection{Incident Investigation}
+\label{sec:design-incidents}
+
+\aidraft{Outside upgrades, a change journal records every change to an object's desired state as
+the informers see it: what changed, when, and which tool changed it, read from managed fields.
+Core groups the signals about one failing workload or node (Kubernetes reasons and Events,
+detections, linked changes, new log templates) into an incident whose type and likely cause come
+from a fixed rule table; pods roll up to their workload, or to their node when it is down. On
+request, a language model explains an incident from a redacted evidence pack, while rollbacks are
+computed from change records. Incidents are a product feature, reported apart from RQ1--RQ4.}
 
 \subsection{Grounded and Validated Remediation}
 \label{sec:design-remediation}
-\authorwrites{Grounding pack, redaction, validation chain, advise-only output, audit log}
+
+\aidraft{For a finding, core builds a grounding pack of identified items: the finding, its KB entry
+with quotes and fix hint, the redacted graph neighbourhood (the object, its controllers, the nodes
+involved, related configuration) and release-note passages retrieved by BM25 from a bundled index
+limited to the upgrade's version window. The model, behind any OpenAI-compatible local or hosted
+endpoint, must answer in a JSON schema and cite item identifiers, or reply that the context is
+insufficient. The ungrounded baseline sees only the finding and the object, with the same prompt
+skeleton and schema.}
+
+\aidraft{Validation, not the model, decides. A suggestion must pass, in order, a schema check, an
+evidence check that every label, field and object in the patch appears in the pack, kubeconform, a
+server-side dry run, a policy check, and a sandbox test that applies the patch, re-injects the
+scenario's fault and re-runs its verify script. A fixed taxonomy also counts unsafe changes, such
+as broadened RBAC or a deleted disruption budget, even when they work. Fixes are advised or opened
+as pull requests; outside the sandbox no code path applies a change, and every model call is
+audited with its redacted prompt, response, model and cost.}

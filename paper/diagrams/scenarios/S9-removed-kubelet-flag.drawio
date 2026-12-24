@@ -1,0 +1,43 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="S9-removed-kubelet-flag" name="S9-removed-kubelet-flag">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="177" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;b&gt;S9 (planned, not run). Removed kubelet flag&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="516" height="11" as="geometry" />
+        </mxCell>
+        <mxCell id="meta" value="Tier 2: kubeadm on VMs; category flag removed; no scenario directory or runs yet" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="12" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="c0" value="&lt;b&gt;kubeadm cluster on VMs (Tier 2)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=10;dashed=1;dashPattern=4 2;fillColor=none;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;dashed=1;dashPattern=3 2;strokeColor=#808080;fontColor=#595959;" vertex="1" parent="1">
+          <mxGeometry x="0" y="28" width="300" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="n0" value="&lt;b&gt;VM node A&lt;/b&gt;&lt;br&gt;kubelet flag removed in the target version, set through the kubeadm flags file" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;dashed=1;dashPattern=3 2;strokeColor=#808080;fontColor=#595959;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="15" width="141" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="&lt;b&gt;VM node B&lt;/b&gt;&lt;br&gt;no such flag (control)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;dashed=1;dashPattern=3 2;strokeColor=#808080;fontColor=#595959;" vertex="1" parent="c0">
+          <mxGeometry x="153" y="15" width="141" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_fault" value="&lt;b&gt;Fault&lt;/b&gt;: a real upgrade of node A's kubelet (the flag is picked from a verified inventory item)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.75;dashed=1;dashPattern=3 2;fontColor=#595959;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="28" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_impact" value="&lt;b&gt;Validation&lt;/b&gt;: the kubelet fails to start and the node goes NotReady" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.75;dashed=1;dashPattern=3 2;fontColor=#595959;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="64" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_catch" value="&lt;b&gt;Expected catch&lt;/b&gt;: a pre-change flag_removed finding from node facts" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.75;dashed=1;dashPattern=3 2;fontColor=#595959;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="100" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_expected" value="&lt;b&gt;Control&lt;/b&gt;: the same upgrade on node B, without the flag" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.75;dashed=1;dashPattern=3 2;fontColor=#595959;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="136" width="204" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="reason" value="&lt;b&gt;Not run: needs Tier 2 VMs (a real kubelet upgrade)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.75;dashed=1;dashPattern=3 2;fontColor=#595959;" vertex="1" parent="1">
+          <mxGeometry x="0" y="160" width="516" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fault_impact" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ch_fault" target="ch_impact">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

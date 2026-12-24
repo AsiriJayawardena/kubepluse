@@ -4,10 +4,166 @@
 % docs/research/related-work.md (primary source URL, access date, short verbatim quote) before it
 % is cited in the paper. Anything not yet verified carries "UNVERIFIED" in its note field, and
 % `make paper-submit` refuses to build while any entry says UNVERIFIED.
+%
+% Keys: papers use firstauthorYEARword; undated web pages and software use org-word.
+% Access dates are those of the related-work.md row the entry rests on.
+
+% ---------------------------------------------------------------- motivation and upstream facts
 
 @misc{reddit-piday,
   title        = {Reddit {Pi-Day} outage postmortem},
   howpublished = {\url{https://www.reddit.com/r/RedditEng/comments/11xx5o0/}},
-  note         = {UNVERIFIED: confirm the exact title, author, date and URL against the post, then add the verified row to docs/research/related-work.md},
+  note         = {UNVERIFIED: confirm the exact title, author, date and URL against the post, then add the verified row to docs/research/related-work.md. The kubernetes-failure-stories list (opened 2026-12-24) names it "You Broke Reddit: The Pi-Day Outage", a secondary listing only},
   year         = {2023}
+}
+
+@misc{kubernetes-kep2067,
+  title        = {{KEP-2067}: Rename the kubeadm ``master'' label and taint},
+  howpublished = {\url{https://github.com/kubernetes/enhancements/blob/master/keps/sig-cluster-lifecycle/kubeadm/2067-rename-master-label-taint/README.md}},
+  note         = {Kubernetes enhancement proposal, SIG Cluster Lifecycle. Accessed: 2026-12-24}
+}
+
+@misc{hjacobs-failurestories,
+  title        = {Kubernetes failure stories},
+  howpublished = {\url{https://codeberg.org/hjacobs/kubernetes-failure-stories}},
+  note         = {Curated list of public incident reports. Accessed: 2026-12-24}
+}
+
+% ---------------------------------------------------------------- RQ1: pre-change analysis
+
+@misc{fairwinds-pluto,
+  author       = {{FairwindsOps}},
+  title        = {Pluto, release v5.24.7},
+  howpublished = {\url{https://github.com/FairwindsOps/pluto/tree/v5.24.7}},
+  note         = {Software, README at tag v5.24.7. Accessed: 2026-12-24}
+}
+
+@misc{doitintl-kubent,
+  author       = {{doitintl}},
+  title        = {Kube No Trouble (kubent), release 0.7.3},
+  howpublished = {\url{https://github.com/doitintl/kube-no-trouble/tree/0.7.3}},
+  note         = {Software, README at tag 0.7.3. Accessed: 2026-12-24}
+}
+
+@misc{kubepug-kubepug,
+  author       = {{kubepug}},
+  title        = {{KubePug}: Pre-upgrade checker, release v1.7.1},
+  howpublished = {\url{https://github.com/kubepug/kubepug/tree/v1.7.1}},
+  note         = {Software, README at tag v1.7.1. Accessed: 2026-12-24}
+}
+
+@misc{coreweave-cks,
+  author       = {{CoreWeave}},
+  title        = {{CKS} {Kubernetes} upgrade support},
+  howpublished = {\url{https://docs.coreweave.com/changelog/release-notes/cks-kubernetes-upgrade}},
+  note         = {Release note, 31 Jul. 2025. Accessed: 2026-12-24},
+  year         = {2025}
+}
+
+@misc{dosek2023upgraderisks,
+  author       = {Tomas Dosek},
+  title        = {Red Hat Insights Upgrade Risks for Red Hat OpenShift},
+  howpublished = {\url{https://www.redhat.com/en/blog/red-hat-insights-upgrade-risks-red-hat-openshift}},
+  note         = {Blog post, 26 Apr. 2023. Accessed: 2026-12-24},
+  year         = {2023}
+}
+
+@misc{chkk-platform,
+  author       = {{Chkk}},
+  title        = {Chkk: Agentic lifecycle management platform for cloud native},
+  howpublished = {\url{https://www.chkk.io/}},
+  note         = {Product page; capabilities as documented there. Accessed: 2026-12-24}
+}
+
+@inproceedings{sun2020ctest,
+  author       = {Xudong Sun and Runxiang Cheng and Jianyan Chen and Elaine Ang and Owolabi Legunsen and Tianyin Xu},
+  title        = {Testing Configuration Changes in Context to Prevent Production Failures},
+  booktitle    = {Proc. 14th USENIX Symp. Operating Systems Design and Implementation (OSDI)},
+  pages        = {735--751},
+  year         = {2020},
+  url          = {https://www.usenix.org/conference/osdi20/presentation/sun},
+  note         = {Accessed: 2026-12-12}
+}
+
+@inproceedings{sun2022sieve,
+  author       = {Xudong Sun and Wenqing Luo and Jiawei Tyler Gu and Aishwarya Ganesan and Ramnatthan Alagappan and Michael Gasch and Lalith Suresh and Tianyin Xu},
+  title        = {Automatic Reliability Testing For Cluster Management Controllers},
+  booktitle    = {Proc. 16th USENIX Symp. Operating Systems Design and Implementation (OSDI)},
+  pages        = {143--159},
+  year         = {2022},
+  url          = {https://www.usenix.org/conference/osdi22/presentation/sun},
+  note         = {Accessed: 2026-12-12}
+}
+
+% ---------------------------------------------------------------- RQ2: detection during changes
+
+@inproceedings{li2020gandalf,
+  author       = {Ze Li and Qian Cheng and Ken Hsieh and Yingnong Dang and Peng Huang and Pankaj Singh and Xinsheng Yang and Qingwei Lin and Youjiang Wu and Sebastien Levy and Murali Chintalapati},
+  title        = {Gandalf: An Intelligent, End-To-End Analytics Service for Safe Deployment in Large-Scale Cloud Infrastructure},
+  booktitle    = {Proc. 17th USENIX Symp. Networked Systems Design and Implementation (NSDI)},
+  pages        = {389--402},
+  year         = {2020},
+  url          = {https://www.usenix.org/conference/nsdi20/presentation/li},
+  note         = {Accessed: 2026-12-24}
+}
+
+@inproceedings{zhao2021scwarn,
+  author       = {Nengwen Zhao and Junjie Chen and Zhaoyang Yu and Honglin Wang and Jiesong Li and Bin Qiu and Hongyu Xu and Wenchi Zhang and Kaixin Sui and Dan Pei},
+  title        = {Identifying Bad Software Changes via Multimodal Anomaly Detection for Online Service Systems},
+  booktitle    = {Proc. 29th ACM Joint Meeting on European Software Engineering Conf. and Symp. on the Foundations of Software Engineering (ESEC/FSE)},
+  pages        = {527--539},
+  year         = {2021},
+  doi          = {10.1145/3468264.3468543}
+}
+
+@misc{coroot-deploytracking,
+  author       = {{Coroot}},
+  title        = {Deployment tracking},
+  howpublished = {\url{https://docs.coroot.com/inspections/deployment-tracking}},
+  note         = {Coroot documentation. Accessed: 2026-12-24}
+}
+
+@misc{ansari2024chronos,
+  author       = {Abdul Fatir Ansari and Lorenzo Stella and Caner Turkmen and Xiyuan Zhang and Pedro Mercado and Huibin Shen and Oleksandr Shchur and Syama Sundar Rangapuram and Sebastian Pineda Arango and Shubham Kapoor and others},
+  title        = {Chronos: Learning the Language of Time Series},
+  howpublished = {arXiv:2403.07815v3},
+  year         = {2024},
+  url          = {https://arxiv.org/abs/2403.07815v3},
+  note         = {Accessed: 2026-12-12}
+}
+
+@misc{cohen2025toto,
+  author       = {Ben Cohen and Emaad Khwaja and Youssef Doubli and Salahidine Lemaachi and Chris Lettieri and Charles Masson and Hugo Miccinilli and Elise Ram{\'e} and Qiqi Ren and Afshin Rostamizadeh and others},
+  title        = {This Time is Different: An Observability Perspective on Time Series Foundation Models},
+  howpublished = {arXiv:2505.14766v2},
+  year         = {2025},
+  url          = {https://arxiv.org/abs/2505.14766},
+  note         = {Accessed: 2026-12-24}
+}
+
+% ---------------------------------------------------------------- RQ3 and RQ4: LLMs for operations
+
+@misc{k8sgpt,
+  author       = {{k8sgpt-ai}},
+  title        = {k8sgpt},
+  howpublished = {\url{https://github.com/k8sgpt-ai/k8sgpt}},
+  note         = {Software; README opened 2026-12-24, page links release v0.4.41 (to be pinned before E3). Accessed: 2026-12-24}
+}
+
+@misc{chen2025aiopslab,
+  author       = {Yinfang Chen and Manish Shetty and Gagan Somashekar and Minghua Ma and Yogesh Simmhan and Jonathan Mace and Chetan Bansal and Rujia Wang and Saravan Rajmohan},
+  title        = {{AIOpsLab}: A Holistic Framework to Evaluate {AI} Agents for Enabling Autonomous Clouds},
+  howpublished = {arXiv:2501.06706v1},
+  year         = {2025},
+  url          = {https://arxiv.org/abs/2501.06706},
+  note         = {Accessed: 2026-12-24}
+}
+
+@misc{jha2025itbench,
+  author       = {Saurabh Jha and Rohan Arora and Yuji Watanabe and Takumi Yanagawa and Yinfang Chen and Jackson Clark and Bhavya Bhavya and Mudit Verma and Harshit Kumar and Hirokuni Kitahara and others},
+  title        = {{ITBench}: Evaluating {AI} Agents across Diverse Real-World {IT} Automation Tasks},
+  howpublished = {arXiv:2502.05352v1},
+  year         = {2025},
+  url          = {https://arxiv.org/abs/2502.05352v1},
+  note         = {Accessed: 2026-12-12}
 }

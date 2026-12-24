@@ -428,14 +428,14 @@ def bgp_findings_when_the_peer_arrives_late(tmp_path: Path, settle_seconds: floa
         if settle_seconds:
             timer = threading.Timer(0.5, arrive)
         else:
-            read = h.running.cache.build_snapshot
+            read = h.running.cache.view
 
             def read_then_arrive(*args: Any, **kwargs: Any) -> Any:
-                snapshot = read(*args, **kwargs)
+                view = read(*args, **kwargs)
                 arrive()
-                return snapshot
+                return view
 
-            h.running.cache.build_snapshot = read_then_arrive  # type: ignore[method-assign]
+            h.running.cache.view = read_then_arrive  # type: ignore[method-assign]
             timer = threading.Timer(0.0, lambda: None)
         h.fake.request("POST", UA_PATH, body=ua("to-1-24"))
         await until(lambda: published(h, "to-1-24", "Running"))

@@ -1,0 +1,89 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="incident-investigation" name="incident-investigation">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="259" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="in_ev" value="&lt;b&gt;Kubernetes Events&lt;/b&gt; (stored by core)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="86" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="in_st" value="&lt;b&gt;Pod and node status&lt;/b&gt;: waiting and termination reasons, conditions" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="0" y="34" width="86" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="in_ls" value="&lt;b&gt;Agent Leases&lt;/b&gt;: silence" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="0" y="78" width="86" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="in_det" value="&lt;b&gt;Runtime detections&lt;/b&gt; at or above investigate" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="0" y="102" width="86" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="sig" value="&lt;b&gt;Signals&lt;/b&gt;, every 15 s: one condition on one object (ErrImagePull, CrashLoopBackOff, OOMKilled, Unschedulable, NodeReadyUnknown, AgentSilent, a detection, ...). A signal opens an incident after holding for openAfterSeconds; a detection opens one at once" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="98" y="0" width="84" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="grp" value="&lt;b&gt;Grouping&lt;/b&gt; into one entity" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F3F6FA;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="194" y="0" width="122" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="g_wl" value="&lt;b&gt;workload&lt;/b&gt;: its pods (ReplicaSet to Deployment, Job to CronJob); a node's pod-churn detection joins the failing workload there" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="grp">
+          <mxGeometry x="6" y="14" width="110" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="g_nd" value="&lt;b&gt;node&lt;/b&gt;: node signals; pods on a NotReady node roll up here; one node's probe drop is held first" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="grp">
+          <mxGeometry x="6" y="73" width="110" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="g_cl" value="&lt;b&gt;cluster&lt;/b&gt;: probe drops from two or more nodes (NetworkProbeDrop)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="grp">
+          <mxGeometry x="6" y="124" width="110" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="cause" value="&lt;b&gt;Cause&lt;/b&gt; (no LLM)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F3F6FA;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="328" y="0" width="104" height="254" as="geometry" />
+        </mxCell>
+        <mxCell id="c_rules" value="&lt;b&gt;Fixed cause rules&lt;/b&gt; (first match): image_pull.*, oom, crash_loop, config_error, unschedulable, probe_failure, node_down.*, node_pressure, network, unknown" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="cause">
+          <mxGeometry x="6" y="14" width="92" height="94" as="geometry" />
+        </mxCell>
+        <mxCell id="c_trig" value="&lt;b&gt;Likely trigger&lt;/b&gt;: the nearest linked change of a kind the rule accepts, made before the signal started; for DNS probe drops the DNS components first; restart-only changes rank after content changes" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;" vertex="1" parent="cause">
+          <mxGeometry x="6" y="113" width="92" height="135" as="geometry" />
+        </mxCell>
+        <mxCell id="inc" value="&lt;b&gt;Incident&lt;/b&gt;: type, likely cause and trigger change, severity, affected pods and nodes, linked changes; during_rollout when on an upgraded node" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="444" y="0" width="72" height="94" as="geometry" />
+        </mxCell>
+        <mxCell id="llm" value="&lt;b&gt;Incident analysis&lt;/b&gt; (optional): redacted evidence pack, audited; rollback computed from the change record, never by the model; advise only" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="444" y="116" width="72" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="in_cj" value="&lt;b&gt;Change journal&lt;/b&gt;: what changed, when, which tool (from managedFields)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="0" y="222" width="116" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="maint" value="&lt;b&gt;Planned maintenance&lt;/b&gt;: signals that start under a planned cordon (a human tool, or the watched rollout) tag the incident and lower its severity one level; never suppressed" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="188" y="174" width="128" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="e_in_ev" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.0915;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="in_ev" target="sig">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_in_st" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.3662;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="in_st" target="sig">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_in_ls" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.6056;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="in_ls" target="sig">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_in_det" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.8099;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="in_det" target="sig">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sig_grp" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.2113;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.1807;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="sig" target="grp">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_grp_cause" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.1807;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.1181;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="grp" target="cause">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_cause_inc" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.1181;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.3191;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="cause" target="inc">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_cj_trig" value="linked changes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.9407;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="in_cj" target="c_trig">
+          <mxGeometry x="0.55" relative="1" as="geometry">
+            <mxPoint x="0" y="-6" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_inc_llm" value="on request" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="inc" target="llm">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="-20.6" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

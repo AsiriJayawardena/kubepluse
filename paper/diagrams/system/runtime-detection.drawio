@@ -1,0 +1,99 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="runtime-detection" name="runtime-detection">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="273" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="ctx" value="&lt;b&gt;Rollout context&lt;/b&gt;, from core's node history (kubelet versions, cordons, Ready, NodeReport upgrade windows, static-pod images) and an optional RolloutMonitor. &lt;b&gt;Steps&lt;/b&gt; per node: cp_upgrade, node_cordon, node_drain, node_upgrade, node_uncordon, node_replace. &lt;b&gt;Cohorts&lt;/b&gt;: upgraded and pending, by kubelet version or a RolloutMonitor node-label selector." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="110" y="0" width="406" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="coll" value="&lt;b&gt;Collected series&lt;/b&gt;: canary and agent probes, kubelet stats (otelcol remote write), kube-state-metrics (scraped)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="96" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="feat" value="&lt;b&gt;Feature extraction&lt;/b&gt;: PromQL per feature and entity (node, workload, cluster) in 60 s windows; observed values only; windows missed during a store outage are scored late" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="110" y="64" width="126" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="mask" value="&lt;b&gt;Masking&lt;/b&gt; before any detector: pod-churn features while any node is cordoned or in an upgrade window; node_ready and agent_silent inside a node's own upgrade step" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="110" y="132" width="126" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="store" value="&lt;b&gt;Metrics store&lt;/b&gt;&lt;br&gt;VictoriaMetrics or Prometheus" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=4;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="10" y="66" width="76" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="nr" value="&lt;b&gt;NodeReport&lt;/b&gt; via the API server: fallback for the probe ratios when the store has no sample" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="0" y="132" width="96" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="modes" value="&lt;b&gt;Detectors&lt;/b&gt;, every window" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#F3F6FA;strokeColor=#1F5FAD;strokeWidth=1.25;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="252" y="64" width="136" height="138" as="geometry" />
+        </mxCell>
+        <mxCell id="step" value="&lt;b&gt;Step mode&lt;/b&gt; (mean-shift): robust z-score of the cluster series after each step start" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="modes">
+          <mxGeometry x="6" y="14" width="124" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="cohort" value="&lt;b&gt;Cohort mode&lt;/b&gt; (did): difference-in-differences, upgraded vs pending nodes; names the node" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="modes">
+          <mxGeometry x="6" y="55" width="124" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="base" value="&lt;b&gt;Baseline mode&lt;/b&gt; (always on): rules, Holt-Winters, Isolation Forest; optional Chronos and Toto" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="modes">
+          <mxGeometry x="6" y="96" width="124" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="attr" value="&lt;b&gt;Attribution&lt;/b&gt;: only tied detections count: step and cohort detections, and baseline detections on a node in or just after its own upgrade step. Others are still reported (incidents use them)." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="402" y="64" width="114" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="risk" value="&lt;b&gt;Window risk&lt;/b&gt;: maximum over tied detections of mode weight × detector risk" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="402" y="150" width="114" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="rec" value="&lt;b&gt;Recommendation&lt;/b&gt;: continue, investigate or pause, with hysteresis" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="1">
+          <mxGeometry x="402" y="198" width="114" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="out" value="RolloutMonitor status (advisory; never pauses anything)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="1">
+          <mxGeometry x="402" y="246" width="114" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="e_coll_store" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="coll" target="store">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_store_feat" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.4074;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="store" target="feat">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_nr_feat" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.2609;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.8148;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;dashPattern=3 2;" edge="1" parent="1" source="nr" target="feat">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="103" y="144" />
+              <mxPoint x="103" y="108" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_feat_mask" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="feat" target="mask">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_mask_modes" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.6481;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.7464;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="mask" target="modes">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ctx_mask" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.33;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.1852;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ctx" target="mask">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="244" y="142" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ctx_modes" value="steps, cohorts" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5172;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ctx" target="modes">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="25.8" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ctx_attr" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.8596;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ctx" target="attr">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_modes_attr" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.2174;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.4054;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="modes" target="attr">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_attr_risk" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="attr" target="risk">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_risk_rec" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="risk" target="rec">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_rec_out" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="rec" target="out">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

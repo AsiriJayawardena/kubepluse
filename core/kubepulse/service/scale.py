@@ -12,13 +12,18 @@ large-cluster mode off and on (config.md, "Large-cluster mode (core)"):
 - **memory**: the Python heap the cache holds, per resource and per object (tracemalloc: the
   allocations still live after the list; interpreter overhead is not included, so it is a lower
   bound for RSS);
-- **snapshot**: the time `build_snapshot` takes, and (with tracing) its transient heap peak;
+- **snapshot**: the time of each snapshot path, and (with `--trace-snapshot`) its heap peak above
+  the cache: `write` (the streamed directory a scheduled snapshot writes, `ClusterCache.write_snapshot`),
+  `take` (the same, keeping the reduced objects an UpgradeAssessment analyses) and `build` (in memory
+  only, for remediation packs); the snapshots go to a temporary directory that is removed;
 - **queries**: requests and points per window of the always-on frame and of a watched rollout's
   frame, through the real `FeatureExtractor` against a counting store that answers nothing.
 
 `--scale` builds that fraction of the cluster and extrapolates linearly per object, for machines
 that cannot hold the full size; the report says which figures were measured and which extrapolated.
-Nothing is written to disk except `--out`. Generated data is never kept.
+For `write` the linear figure is an upper bound: its peak is a fixed part (a 1 MiB write buffer, one
+object) plus a sort key and a reference per object. Nothing is kept on disk except `--out`.
+Generated data is never kept.
 """
 
 from __future__ import annotations
@@ -30,9 +35,10 @@ import json
 import math
 import platform
 import sys
+import tempfile
 import time
 import tracemalloc
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -100,25 +106,47 @@ def measure_memory(shape: ClusterShape, *, large: bool) -> dict[str, Any]:
     return {"total_bytes": total, "resources": per}
 
 
+SNAPSHOT_PATHS = ("write", "take", "build")
+STAMP = "2026-12-23T00:00:00Z"
+
+
 def measure_snapshot(shape: ClusterShape, *, large: bool, trace: bool) -> dict[str, Any]:
-    """`build_snapshot` time over a filled cache, and with `trace` its transient heap peak."""
+    """Each snapshot path's time over a filled cache, and with `trace` its transient heap peak.
+
+    Top-level `seconds` and `peak_bytes_above_cache` are the `write` path's (what a scheduled
+    snapshot costs); `paths` holds all three."""
     cache = ClusterCache(large=lambda: large)
     fill_cache(cache, shape)
-    gc.collect()
-    started = time.perf_counter()
-    snapshot = cache.build_snapshot(collected_at="2026-12-23T00:00:00Z")
-    seconds = time.perf_counter() - started
-    objects = len(snapshot.objects)
-    del snapshot
-    out: dict[str, Any] = {"seconds": seconds, "objects": objects}
-    if trace:
-        gc.collect()
-        tracemalloc.start()
-        base = tracemalloc.get_traced_memory()[0]
-        snapshot = cache.build_snapshot(collected_at="2026-12-23T00:00:00Z")
-        out["peak_bytes_above_cache"] = tracemalloc.get_traced_memory()[1] - base
-        del snapshot
-        tracemalloc.stop()
+    out: dict[str, Any] = {"paths": {}}
+    with tempfile.TemporaryDirectory(prefix="kubepulse-scale-") as tmp:
+        runs: dict[str, Callable[[str], Any]] = {
+            "write": lambda name: cache.write_snapshot(tmp, name=name, collected_at=STAMP),
+            "take": lambda name: cache.write_snapshot(tmp, name=name, collected_at=STAMP, keep=True),
+            "build": lambda name: cache.build_snapshot(collected_at=STAMP),
+        }
+        for path in SNAPSHOT_PATHS:
+            gc.collect()
+            started = time.perf_counter()
+            result = runs[path](f"{path}-timed")
+            entry: dict[str, Any] = {"seconds": time.perf_counter() - started}
+            if path == "write":
+                out["objects"] = result.objects
+                out["file_bytes"] = (result.path / "objects.jsonl").stat().st_size
+            del result
+            if trace:
+                gc.collect()
+                tracemalloc.start()
+                try:
+                    result = runs[path](f"{path}-traced")
+                    entry["peak_bytes_above_cache"] = tracemalloc.get_traced_memory()[1]
+                    del result
+                finally:
+                    tracemalloc.stop()
+            out["paths"][path] = entry
+    write = out["paths"]["write"]
+    out["seconds"] = write["seconds"]
+    if "peak_bytes_above_cache" in write:
+        out["peak_bytes_above_cache"] = write["peak_bytes_above_cache"]
     return out
 
 
@@ -209,9 +237,10 @@ def report(shape: ClusterShape, scale: float, *, snapshot: bool, trace_snapshot:
         if snapshot:
             timing = measure_snapshot(measured, large=large, trace=trace_snapshot)
             factor = 1.0 / scale if scale else 1.0
-            timing["full_shape_seconds_linear"] = timing["seconds"] * factor
-            if "peak_bytes_above_cache" in timing:
-                timing["full_shape_peak_bytes_linear"] = timing["peak_bytes_above_cache"] * factor
+            for entry in (timing, *timing["paths"].values()):
+                entry["full_shape_seconds_linear"] = entry["seconds"] * factor
+                if "peak_bytes_above_cache" in entry:
+                    entry["full_shape_peak_bytes_linear"] = entry["peak_bytes_above_cache"] * factor
             doc[f"snapshot_{mode}"] = timing
     doc["queries"] = measure_queries(shape.nodes)
     return doc
@@ -233,14 +262,26 @@ def markdown(doc: dict[str, Any]) -> str:
         )
     total_off, total_on = off["full_shape_bytes"]["total"] / MIB, on["full_shape_bytes"]["total"] / MIB
     lines.append(f"| total | | | | {total_off:.0f} | {total_on:.0f} |")
-    for mode in ("off", "on"):
-        snap = doc.get(f"snapshot_{mode}")
-        if snap:
-            peak = snap.get("full_shape_peak_bytes_linear")
+    snaps = [(mode, doc[f"snapshot_{mode}"]) for mode in ("off", "on") if doc.get(f"snapshot_{mode}")]
+    if snaps:
+        lines.append(
+            "\n| Snapshot | objects | s measured | s full (linear) "
+            "| peak MiB measured | peak MiB full (linear) |"
+        )
+        lines.append("|---|---|---|---|---|---|")
+    for mode, snap in snaps:
+        for path in SNAPSHOT_PATHS:
+            entry = snap["paths"][path]
+            peak = entry.get("peak_bytes_above_cache")
+            full = entry.get("full_shape_peak_bytes_linear")
             lines.append(
-                f"\nSnapshot ({mode}): {snap['seconds']:.2f} s for {snap['objects']} objects measured, "
-                f"about {snap['full_shape_seconds_linear']:.0f} s at the full shape"
-                + (f", transient peak about {peak / MIB:.0f} MiB" if peak else "")
+                f"| {path} ({mode}) | {snap['objects']} | {entry['seconds']:.2f} | "
+                f"{entry['full_shape_seconds_linear']:.0f} | "
+                + (
+                    f"{peak / MIB:.1f} | {full / MIB:.0f} |"
+                    if peak is not None and full is not None
+                    else "| |"
+                )
             )
     q = doc["queries"]
     lines.append("\n| Frame | requests/window | points/window |\n|---|---|---|")
@@ -260,7 +301,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out", help="write the JSON report here (default: markdown summary on stdout only)")
     parser.add_argument("--no-snapshot", action="store_true", help="skip the snapshot timing")
-    parser.add_argument("--trace-snapshot", action="store_true", help="also measure the snapshot's heap peak")
+    parser.add_argument(
+        "--trace-snapshot", action="store_true", help="also measure each snapshot path's heap peak"
+    )
     args = parser.parse_args(argv)
     if not 0 < args.scale <= 1 or math.isnan(args.scale):
         parser.error("--scale must be in (0, 1]")

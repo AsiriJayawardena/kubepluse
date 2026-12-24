@@ -1,0 +1,82 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="S7-memory-oom" name="S7-memory-oom">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="269" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;b&gt;S7. Memory pressure and OOM kills: a container over its memory limit&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="516" height="11" as="geometry" />
+        </mxCell>
+        <mxCell id="meta" value="Tier 1, kind, Kubernetes 1.31; kindnet; KubePulse installed; category runtime and incident (oom)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="12" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="c0" value="&lt;b&gt;kind cluster with KubePulse (core, agent, canary, VictoriaMetrics)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=10;dashed=1;dashPattern=4 2;fillColor=none;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="28" width="300" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="o0" value="&lt;b&gt;ConfigMap&lt;/b&gt; s7-alloc: target_mib, re-read by the container" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="o1" value="&lt;b&gt;Deployment&lt;/b&gt; s7-mem: 1 replica, memory request and limit 64Mi" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="153" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n0" value="&lt;b&gt;control-plane&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="44" width="92" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n0p0" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n0">
+          <mxGeometry x="4" y="12" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="&lt;b&gt;worker&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="104" y="44" width="92" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n1p0" value="s7-mem" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n1">
+          <mxGeometry x="4" y="12" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n1p1" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n1">
+          <mxGeometry x="4" y="30" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="&lt;b&gt;worker2&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="202" y="44" width="92" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n2p0" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n2">
+          <mxGeometry x="4" y="12" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_fault" value="&lt;b&gt;Fault&lt;/b&gt; (direct): kubectl patch configmap s7-alloc, target_mib 256; the container allocates past its limit" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="28" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_impact" value="&lt;b&gt;Impact&lt;/b&gt;: the container is OOMKilled, restarts and crash-loops: oom_kills" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="64" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_catch" value="&lt;b&gt;Caught by&lt;/b&gt;: an oom incident on apps/Deployment/s7/s7-mem, cause rule oom, likely trigger the change of ConfigMap s7-alloc; baseline and rules detections (oom_kills_rate, container_restarts_max, pod_restart_rate) on the pod's node" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="100" width="204" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_expected" value="&lt;b&gt;Expected&lt;/b&gt; (ground truth): no rollout, so no recommendation; every detection has rollout_id null and the incident has during_rollout null" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="164" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault_t" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="140" y="38" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="24" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp_t" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="185" y="80" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="60" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="equiv" value="&lt;b&gt;Fault equivalence.&lt;/b&gt; None needed: a workload's memory use outgrowing its limit (a load change), not a bad deploy (that is S8). Not reproduced: node MemoryPressure through evictionHard (the spec's second mechanism); a gradual leak." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="0" y="208" width="254" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="control" value="&lt;b&gt;Control run.&lt;/b&gt; Sets target_mib to 12, still under the limit: no impact and no incident on the workload." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="262" y="208" width="254" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="F marks where the fault (or control action) is applied; I marks where the impact is measured. KubePulse components have blue borders." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="258" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fault_impact" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ch_fault" target="ch_impact">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

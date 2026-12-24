@@ -1,14 +1,28 @@
 % Abstract: at most 300 words (venue rule; hack/paper.sh counts them). Aim for about 200:
 % the problem, the approach, then one result per research question with its number, all from
 % generated/macros.tex. No citations, no undefined acronyms.
+% Draft status: the evaluation (E1-E4) has not run, so the abstract states the status instead of
+% results. Rewrite it with numbers from generated/macros.tex once results exist.
 \begin{abstract}
-\authorwrites{Abstract: problem (upgrade-induced outages), approach (\sysname's four parts),
-results for RQ1 to RQ4 with numbers, and the open benchmark}
+\aidraft{Kubernetes upgrades can break clusters in ways that API-deprecation scanners do not
+model: a node label disappears, a taint appears or a flag is removed, and workloads that relied on
+it fail. We present \sysname, an in-cluster plugin that addresses such failures before, during and
+after a change. Its pre-change analyzer evaluates a typed, source-quoted knowledge base
+counterfactually against a cluster snapshot and reports only objects whose behaviour the target
+version would change. During a rollout, its detectors compare upgraded with pending nodes, test
+for cluster-wide shifts at each rollout step and compare nodes with their own history, fed by node
+agents that keep reporting through the API server when the pod network fails. Its remediation
+engine asks a local or hosted language model for a fix that cites its evidence, and shows it only
+after schema, evidence, dry-run, policy and sandbox checks that re-inject the fault; fixes are
+advised or proposed as pull requests, never applied. We describe the design,
+\ScenCatalogueCount reproducible fault scenarios with ground truth, and a pre-registered
+evaluation of four research questions against API scanners, static rules, ungrounded prompting
+and a model sweep. The evaluation is in progress, so we report no effectiveness results;
+development runs of \ScenWithRunsCount scenarios exposed defects in the plugin's own data path
+and incident grouping, which we describe with their fixes.}
 \end{abstract}
 
-% Keywords: at most 5, separated by commas (hack/paper.sh counts them). Candidates from the
-% scse-paper skill: Kubernetes, upgrade risk, change management, anomaly detection, large
-% language models.
+% Keywords: at most 5, separated by commas (hack/paper.sh counts them).
 \begin{IEEEkeywords}
-\authorwrites{keyword 1, keyword 2, keyword 3, keyword 4, keyword 5}
+\aidraft{Kubernetes, upgrade risk, change management, anomaly detection, large language models}
 \end{IEEEkeywords}

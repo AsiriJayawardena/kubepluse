@@ -414,6 +414,18 @@ def reduce_object(obj: Mapping[str, Any], *, manifest_identities: bool = False) 
     return reduced
 
 
+def drop_label(obj: Any) -> str | None:
+    """What `reduce_objects` counts `obj` as when reduction drops it (`group/kind`, or `unidentified`
+    for anything it cannot key), or None when `reduce_object` keeps it. Live collection only: no
+    manifest identities. Copies nothing (`snapshot.stream` orders references with it)."""
+    identity = _identity(obj) if isinstance(obj, Mapping) else None
+    if identity is None:
+        return UNIDENTIFIED
+    if is_excluded_kind(*identity):
+        return f"{identity[0]}/{identity[1]}"
+    return None
+
+
 def reduce_objects(objs: Iterable[Any], *, manifest_identities: bool = False) -> ReductionResult:
     """Flatten Lists and reduce every object, recording what was dropped. Idempotent.
 

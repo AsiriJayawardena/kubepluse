@@ -1,31 +1,88 @@
-% V. RESULTS (about 1.8 pages)
-% One subsection per research question. Every number comes from generated/macros.tex or a table
-% in tables/ (both generated from results/summary). An RQ whose runs are still in progress is
-% stated as such, with no projected numbers; planned work is never presented as a result.
+% V. RESULTS (about 1.8 pages once E1-E4 report)
+% One subsection per research question. Every number comes from generated/*.tex or a table in
+% tables/ (generated from results/). An RQ whose runs are still in progress is stated as such,
+% with no projected numbers; planned work is never presented as a result.
 % At most three figures and four tables in the whole paper.
+% Draft status (2026-12-24): no E1-E4 evaluation run exists. Subsections A-D state the status
+% only. Subsection E reports development runs through tables/scenario-runs.tex and
+% generated/scenario-macros.tex (python paper/tools/scenario_table.py); the engineering findings
+% are qualitative and checked against scenarios/S4, S5, S7, S15 READMEs and
+% docs/specs/agent-protocol.md ("Lifecycle and budgets").
 \section{Results}
 \label{sec:results}
 
 \subsection{RQ1: Pre-Change Prediction}
 \label{sec:results-rq1}
-\authorwrites{RQ1 result per breakage category against the scanners, and the incident study}
+\aidraft{E1 has not run. Its harness, the pinned baselines and the offline input views exist and
+have been exercised on synthetic snapshots only, and its pre-registration awaits the author's
+freeze. The fresh-cluster runs of the pre-change scenarios in Table~\ref{tab:scenario-runs}
+produced snapshots that E1 will analyse; the table uses only each run's own pass or fail, and the
+analysis of those snapshots waits for the freeze. We report no RQ1 result.}
 
-\begin{table}[htbp]
-\caption{\authorwrites{RQ1: detection per category}}
-\label{tab:rq1}
-\centering
-\IfFileExists{tables/rq1.tex}{\input{tables/rq1.tex}}%
-  {\authorwrites{tables/rq1.tex from results/summary (E1)}}
-\end{table}
+% When E1 has run: \input{tables/rq1.tex} from results/summary/e1 (make summary), as TABLE III.
 
 \subsection{RQ2: Runtime Detection During Rollouts}
 \label{sec:results-rq2}
-\authorwrites{RQ2 recall, time to detect and false positives per hour, by mode and detector}
+\aidraft{E2 has neither a pre-registration nor frozen detectors, and its repeated runs on fresh
+clusters have not started. The runtime rows of Table~\ref{tab:scenario-runs} are development runs
+on a reused cluster, not E2 runs. We report no RQ2 result.}
 
 \subsection{RQ3 and RQ4: Remediation and Model Choice}
 \label{sec:results-rq34}
-\authorwrites{RQ3 grounded vs ungrounded; RQ4 small local vs large hosted models}
+\aidraft{E3 and E4 have not run; the prompts and the model list are not yet frozen. We report no
+RQ3 or RQ4 result.}
 
 \subsection{Overhead}
 \label{sec:results-overhead}
-\authorwrites{Agent, collector and core overhead in one sentence or a small table}
+\aidraft{The overhead measurement has not run.}
+
+\subsection{Development Validation}
+\label{sec:results-dev}
+
+\begin{table*}[t]
+\caption{\aidraft{Development runs of the scenario suite on kind. Most ran on a reused cluster
+and are not reportable; none is part of the pre-registered evaluation (E1--E4). Generated from the
+run directories by a script, with a provenance file listing every run used.}}
+\label{tab:scenario-runs}
+\centering
+\IfFileExists{tables/scenario-runs.tex}{\input{tables/scenario-runs.tex}}%
+  {\authorwrites{Run python paper/tools/scenario\_table.py to generate tables/scenario-runs.tex}}
+\end{table*}
+
+\aidraft{Table~\ref{tab:scenario-runs} covers \ScenRunDirCount run directories for
+\ScenWithRunsCount scenarios. \ScenReusedRunCount of them reused an existing kind cluster and are
+therefore not reportable; the pre-change scenarios ran on fresh clusters. For each scenario
+and mode the table shows the latest passing run and only counts the others. The runs exposed
+defects in \sysname itself; we state them qualitatively, and most were fixed and re-run.}
+
+\aidraft{\emph{Blind during a DNS outage (S5).} In the first S5 fault run, \sysname stayed silent
+for the whole outage. Core and the collector both reached the metrics store by its DNS name, so
+every detector window was skipped and never scored afterwards, and the only incident, opened after
+recovery, blamed an unrelated Service deletion. We now reach the store through its Service's
+cluster IP from both sides, score skipped windows once the store answers, fall back to the probe
+ratios in the agents' \texttt{NodeReport}s, and rank cluster DNS components first as the likely
+trigger of DNS-only probe drops. In the later runs, detections covered every window of the outage
+and one network incident named the Corefile edit. S5 still fails one required ground-truth item, a
+step-mode detection aligned with that edit: step mode aligns only with rollout steps, so the miss
+is reported rather than removed. Of the other S5 fault runs, \ScenSFiveFaultEarlierFailed did not
+pass.}
+
+\aidraft{\emph{One OOM-killed container (S7).} At first, a single container in crash-loop back-off
+restarted too rarely to push its node's restart-rate feature past the detection thresholds, and the
+static rules had no OOM rule, so no detector fired, although the incident rules opened an OOM incident
+that named the injected ConfigMap change. Adding OOM-kill and worst-container restart features to
+the rules, and letting a node's OOM detections join the failing workload's incident, gave
+detections and exactly one incident in the re-run. \ScenSSevenFaultEarlierFailed earlier S7 fault
+run did not pass.}
+
+\aidraft{\emph{Other lessons.} The first S4 fault run missed because the rollout began before each
+node had the reference history that cohort mode needs; setup now waits, and the re-run raised a
+cohort-mode detection on the upgraded node alone. Outside the scenarios, a cold start of the
+collector sidecar under its original memory limit kept re-reading the binary's pages, spent its CPU
+quota in the kernel and never passed its startup probe; the limit was raised above the design's
+per-node budget, which the overhead measurement must report. In S15, an unrelated incident already
+open on the stopped node was escalated rather than a new one opened, and a planned drain left
+\sysname's own metrics store unschedulable, because its local volume was bound to the drained node.
+Finally, in \ScenLeadNegativeCount of the \ScenLeadMeasuredCount fault runs shown with a lead time,
+the first accepted signal came after the impact, consistent with the view that runtime detection
+shortens diagnosis while prevention needs pre-change analysis. E2 will test this properly.}

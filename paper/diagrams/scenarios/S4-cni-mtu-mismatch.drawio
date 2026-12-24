@@ -1,0 +1,88 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="S4-cni-mtu-mismatch" name="S4-cni-mtu-mismatch">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="309" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;b&gt;S4. CNI MTU mismatch on the upgraded node (cohort mode)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="516" height="11" as="geometry" />
+        </mxCell>
+        <mxCell id="meta" value="Tier 1, kind, kubelet patch upgrade 1.31.2 to 1.31.4 on one worker; kindnet (profile default; the spec asks for calico-rr); KubePulse installed; category runtime" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="12" width="516" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="c0" value="&lt;b&gt;kind cluster with KubePulse (core, agent, canary, VictoriaMetrics)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=10;dashed=1;dashPattern=4 2;fillColor=none;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="38" width="300" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="o0" value="&lt;b&gt;RolloutMonitor&lt;/b&gt; s4-&amp;lt;run id&amp;gt; (versions from the kubelet change)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="o1" value="&lt;b&gt;DaemonSet&lt;/b&gt; s4-probe (busybox httpd: small and large payloads)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="153" y="14" width="141" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n0" value="&lt;b&gt;control-plane&lt;/b&gt;&lt;br&gt;cohort: pending" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="44" width="92" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="n0p0" value="s4-probe" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n0">
+          <mxGeometry x="4" y="22" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n0p1" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n0">
+          <mxGeometry x="4" y="40" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="&lt;b&gt;worker&lt;/b&gt;&lt;br&gt;cohort: pending" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="104" y="44" width="92" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="n1p0" value="s4-probe" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n1">
+          <mxGeometry x="4" y="22" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n1p1" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n1">
+          <mxGeometry x="4" y="40" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="&lt;b&gt;worker2&lt;/b&gt;&lt;br&gt;cordon, kubelet 1.31.4, uncordon; cohort: upgraded" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="202" y="44" width="92" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="n2p0" value="s4-probe" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="n2">
+          <mxGeometry x="4" y="42" width="84" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="n2p1" value="KubePulse agent + canary" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;" vertex="1" parent="n2">
+          <mxGeometry x="4" y="60" width="84" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_fault" value="&lt;b&gt;Fault&lt;/b&gt; (fault-equivalent), after the upgraded node settles: iptables drops packets longer than 1200 bytes entering the canary and s4-probe pods on worker2, with no ICMP error" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="38" width="204" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_impact" value="&lt;b&gt;Impact&lt;/b&gt;: large fetches into worker2's pods hang while small ones work: large_payload_success_into_upgraded_node" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="94" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_catch" value="&lt;b&gt;Caught by&lt;/b&gt;: cohort mode (did) on probe_large_payload_success, naming worker2 only, tied to the RolloutMonitor's rollout; the recommendation rises to investigate or pause on cohort-mode evidence alone" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="140" width="204" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_expected" value="&lt;b&gt;Expected&lt;/b&gt; (ground truth): no cohort detection names another node; step mode silent; baseline detections reported with rollout_id null" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="196" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault_t" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="287" y="78" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="34" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp_t" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="283" y="120" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="90" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="equiv" value="&lt;b&gt;Fault equivalence.&lt;/b&gt; The upgrade is real, so core builds the cohorts from kubelet versions. The MTU mismatch is fault-equivalent: an IP-layer length drop without ICMP is a PMTUD black hole (RFC 2923). Not reproduced: an interface MTU change, every pod on the node, a node-pool replacement, the Calico profile. Tier 3 validation is pending." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="0" y="240" width="254" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="control" value="&lt;b&gt;Control run.&lt;/b&gt; The same rollout, then the same iptables rule on every node's probe pods without a target (it counts and drops nothing): no cohort-mode detection, and the recommendation stays continue." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="262" y="240" width="254" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="F marks where the fault (or control action) is applied; I marks where the impact is measured. KubePulse components have blue borders." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="298" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fault_impact" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ch_fault" target="ch_impact">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

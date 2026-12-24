@@ -740,7 +740,7 @@ class CoreService:
         while True:
             if self.cache.synced():
                 try:
-                    await asyncio.to_thread(self.snapshotter.take, "scheduled")
+                    await asyncio.to_thread(self.snapshotter.write, "scheduled")
                 except Exception:
                     log.exception("scheduled snapshot failed")
                 await asyncio.sleep(interval)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from kubepulse.service.cache import ClusterCache, write_cache_snapshot
+from kubepulse.service.cache import ClusterCache
 from kubepulse.service.scale import fill_cache, markdown, measure_memory, measure_queries, report
 from kubepulse.snapshot.reader import load_snapshot
 from kubepulse.snapshot.synthetic import ClusterShape
@@ -41,8 +41,7 @@ def test_a_trimmed_snapshot_is_valid_smaller_and_marked(tmp_path: Path) -> None:
         cache = ClusterCache(large=lambda large=large: large)
         fill_cache(cache, SHAPE)
         snapshot = cache.build_snapshot(collected_at="2026-12-23T00:00:00Z")
-        out = tmp_path / str(large)
-        write_cache_snapshot(snapshot, out, context=None)
+        out = cache.write_snapshot(tmp_path, name=str(large), collected_at="2026-12-23T00:00:00Z").path
         loaded = load_snapshot(out)  # what `kubepulse snapshot validate` checks
         assert loaded.id == snapshot.id
         assert len(loaded.objects) == sum(SHAPE.counts().values())

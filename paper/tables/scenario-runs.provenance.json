@@ -1,0 +1,1396 @@
+{
+  "format": "kubepulse-paper-provenance/v1",
+  "outputs": [
+    "paper/tables/scenario-runs.tex",
+    "paper/generated/scenario-macros.tex"
+  ],
+  "generator": "paper/tools/scenario_table.py",
+  "generator_sha256": "62db15bad3ab6d53febcb0e653e856fabd60e4b3886a761d6a401a83371b2735",
+  "git_sha": "4421dc5f2d2da290a167f8ceb6a30fcf72695db6",
+  "git_dirty": true,
+  "generated_at": "2026-12-24T06:39:39Z",
+  "status": "development runs on kind; not the pre-registered evaluation (E1-E4)",
+  "selection_rule": "Per scenario and mode, the latest run by written_at with pass true, no recorded errors and a passing ground truth (ground-truth.json status, else the pre-change status matched or clean). If none passes: the latest run with pass true and no errors, shown with its failing status, else the latest run. Other runs are counted only (total and not passing); none of their values enter the table.",
+  "reads_only": [
+    "result.json outcome fields (not prechange findings)",
+    "ground-truth.json",
+    "manifest.json",
+    "docs/specs/scenarios.md catalogue table"
+  ],
+  "selected": [
+    {
+      "scenario": "S1",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S1-reddit-rr/20261212T134325Z-fault",
+      "selection": "latest passing run",
+      "written_at": "2026-12-12T13:53:33.895Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": 13,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": "P",
+      "run_git_sha": "d51307c7a8894fc6f27df621ef4c5046392f4d55",
+      "run_git_dirty": false,
+      "kb_tag": null,
+      "profile": "calico-rr-v1-23"
+    },
+    {
+      "scenario": "S1",
+      "mode": "control",
+      "run_dir": "results/scenarios/S1-reddit-rr/20261212T135345Z-control",
+      "selection": "latest passing run",
+      "written_at": "2026-12-12T14:07:24.760Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "d51307c7a8894fc6f27df621ef4c5046392f4d55",
+      "run_git_dirty": false,
+      "kb_tag": null,
+      "profile": "calico-rr-v1-23"
+    },
+    {
+      "scenario": "S2",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S2-removed-apis/fault-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-23T08:05:48.607Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": 15,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": "P",
+      "run_git_sha": "e367f1d0de47467782a4c618a6b6e6251cdf5bd9",
+      "run_git_dirty": true,
+      "kb_tag": "kb-v1",
+      "profile": "single-v1-24"
+    },
+    {
+      "scenario": "S2",
+      "mode": "control",
+      "run_dir": "results/scenarios/S2-removed-apis/control-3",
+      "selection": "latest passing run",
+      "written_at": "2026-12-23T08:35:17.615Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "e367f1d0de47467782a4c618a6b6e6251cdf5bd9",
+      "run_git_dirty": true,
+      "kb_tag": "kb-v1",
+      "profile": "single-v1-24"
+    },
+    {
+      "scenario": "S3",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S3-webhook-fail-closed/fault-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-16T18:38:40.342Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": 12,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": "P",
+      "run_git_sha": "c7226d32fad0290449126a0dd761f983cbf3fd25",
+      "run_git_dirty": false,
+      "kb_tag": null,
+      "profile": "scn-default"
+    },
+    {
+      "scenario": "S3",
+      "mode": "control",
+      "run_dir": "results/scenarios/S3-webhook-fail-closed/control-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-13T15:40:27.526Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "bcaf7d16154e506f88ac54a446fb20cc83062e44",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "scn-default"
+    },
+    {
+      "scenario": "S4",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S4-cni-mtu-mismatch/token-fault-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-22T11:02:52.259Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": 22,
+      "detect_latency_s": 240.6,
+      "lead_time_s": -218.6,
+      "caught_by": "D (cohort)",
+      "run_git_sha": "246c2e24e26ebb8849c0f47609292319eeb419dc",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    },
+    {
+      "scenario": "S4",
+      "mode": "control",
+      "run_dir": "results/scenarios/S4-cni-mtu-mismatch/token-control-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-22T06:10:58.217Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "d550bc07455432f72e20cdd33f5a4c0bebc00db7",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    },
+    {
+      "scenario": "S5",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-fault-6",
+      "selection": "no passing run: latest run with pass true and no recorded errors",
+      "written_at": "2026-12-23T13:08:52.715Z",
+      "ground_truth_status": "fail",
+      "failed_required": [
+        "step_detection_aligned"
+      ],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": 21,
+      "detect_latency_s": 66.6,
+      "lead_time_s": -46.6,
+      "caught_by": "D (baseline), I",
+      "run_git_sha": "e996e69d78a3f5e5c408fa30231317953031bf67",
+      "run_git_dirty": false,
+      "kb_tag": "kb-v1",
+      "profile": "default"
+    },
+    {
+      "scenario": "S5",
+      "mode": "control",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-control-3",
+      "selection": "latest passing run",
+      "written_at": "2026-12-23T13:21:27.684Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "e996e69d78a3f5e5c408fa30231317953031bf67",
+      "run_git_dirty": true,
+      "kb_tag": "kb-v1",
+      "profile": "default"
+    },
+    {
+      "scenario": "S6",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S6-pdb-blocks-drain/fault-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-16T18:13:33.129Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": 138,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": "P",
+      "run_git_sha": "800d64a227a1c27957a739d53c9b270b74365f5d",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "scn-default"
+    },
+    {
+      "scenario": "S6",
+      "mode": "control",
+      "run_dir": "results/scenarios/S6-pdb-blocks-drain/control-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-16T18:27:19.477Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "800d64a227a1c27957a739d53c9b270b74365f5d",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "scn-default"
+    },
+    {
+      "scenario": "S7",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S7-memory-oom/token-fault-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-23T07:09:05.422Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": 55,
+      "detect_latency_s": 106.0,
+      "lead_time_s": -51.1,
+      "caught_by": "D (baseline), I",
+      "run_git_sha": "e367f1d0de47467782a4c618a6b6e6251cdf5bd9",
+      "run_git_dirty": false,
+      "kb_tag": "kb-v1",
+      "profile": "default"
+    },
+    {
+      "scenario": "S7",
+      "mode": "control",
+      "run_dir": "results/scenarios/S7-memory-oom/token-control-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-23T07:36:24.757Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "e367f1d0de47467782a4c618a6b6e6251cdf5bd9",
+      "run_git_dirty": false,
+      "kb_tag": "kb-v1",
+      "profile": "default"
+    },
+    {
+      "scenario": "S8",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S8-bad-app-rollout/token-fault-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-22T05:07:19.435Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": 125,
+      "detect_latency_s": 125.8,
+      "lead_time_s": -0.8,
+      "caught_by": "I",
+      "run_git_sha": "711beb637791c712693a1e8e28f9a2623e1770e1",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    },
+    {
+      "scenario": "S8",
+      "mode": "control",
+      "run_dir": "results/scenarios/S8-bad-app-rollout/token-control-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-22T04:54:53.314Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "0066e3a193db388a96a7a0ba017e83368b495cec",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    },
+    {
+      "scenario": "S11",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S11-control-plane-taint/fault-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-16T17:47:08.771Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": 26,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": "P",
+      "run_git_sha": "800d64a227a1c27957a739d53c9b270b74365f5d",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default-v1-23"
+    },
+    {
+      "scenario": "S11",
+      "mode": "control",
+      "run_dir": "results/scenarios/S11-control-plane-taint/control-2",
+      "selection": "latest passing run",
+      "written_at": "2026-12-16T17:59:13.856Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "800d64a227a1c27957a739d53c9b270b74365f5d",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default-v1-23"
+    },
+    {
+      "scenario": "S14",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S14-bad-image/token-fault-a-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-19T18:05:01.101Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": 124,
+      "detect_latency_s": 123.5,
+      "lead_time_s": null,
+      "caught_by": "I",
+      "run_git_sha": "f489f278569c1eaa23efd103c587e36629726c8d",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    },
+    {
+      "scenario": "S14",
+      "mode": "control",
+      "run_dir": "results/scenarios/S14-bad-image/token-control-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-19T17:57:36.081Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "f489f278569c1eaa23efd103c587e36629726c8d",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    },
+    {
+      "scenario": "S15",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S15-node-outage/dir-fault-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-20T12:34:04.328Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": 50,
+      "detect_latency_s": 160.7,
+      "lead_time_s": null,
+      "caught_by": "D (heartbeat), I",
+      "run_git_sha": "9dde901f48c0cc953fdb2e845710405a926c9d8b",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    },
+    {
+      "scenario": "S15",
+      "mode": "control",
+      "run_dir": "results/scenarios/S15-node-outage/dir-control-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-20T12:18:47.671Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": false,
+      "reportable": false,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "9dde901f48c0cc953fdb2e845710405a926c9d8b",
+      "run_git_dirty": true,
+      "kb_tag": null,
+      "profile": "default"
+    }
+  ],
+  "other_runs": [
+    {
+      "scenario": "S1",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault",
+      "written_at": "2026-12-12T12:47:58.614Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S1",
+      "mode": "control",
+      "run_dir": "results/scenarios/S1-reddit-rr/20261212T124808Z-control",
+      "written_at": "2026-12-12T13:03:53.311Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S2",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S2-removed-apis/fault-1",
+      "written_at": "2026-12-13T15:50:43.738Z",
+      "passing": false,
+      "result_pass": false,
+      "errors": 1,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S2",
+      "mode": "control",
+      "run_dir": "results/scenarios/S2-removed-apis/control-1",
+      "written_at": "2026-12-13T16:00:34.367Z",
+      "passing": false,
+      "result_pass": false,
+      "errors": 1,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S2",
+      "mode": "control",
+      "run_dir": "results/scenarios/S2-removed-apis/control-2",
+      "written_at": "2026-12-23T08:15:44.656Z",
+      "passing": false,
+      "result_pass": false,
+      "errors": 1,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S3",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S3-webhook-fail-closed/fault-1",
+      "written_at": "2026-12-13T15:33:48.707Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S3",
+      "mode": "control",
+      "run_dir": "results/scenarios/S3-webhook-fail-closed/control-2",
+      "written_at": "2026-12-16T18:52:48.408Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 1,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S4",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S4-cni-mtu-mismatch/token-fault-1",
+      "written_at": "2026-12-22T10:18:26.175Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S5",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-fault-1",
+      "written_at": "2026-12-22T05:35:03.932Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S5",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-fault-2",
+      "written_at": "2026-12-23T07:49:55.131Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S5",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-fault-3",
+      "written_at": "2026-12-23T09:53:51.432Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S5",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-fault-4",
+      "written_at": "2026-12-23T10:35:09.079Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S5",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-fault-5",
+      "written_at": "2026-12-23T12:41:49.874Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S5",
+      "mode": "control",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-control-1",
+      "written_at": "2026-12-22T05:21:04.808Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S5",
+      "mode": "control",
+      "run_dir": "results/scenarios/S5-coredns-misconfig/token-control-2",
+      "written_at": "2026-12-23T10:07:51.403Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S6",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S6-pdb-blocks-drain/dev-fault-1",
+      "written_at": "2026-12-13T10:47:47.221Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S6",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S6-pdb-blocks-drain/fault-1",
+      "written_at": "2026-12-13T15:16:36.479Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S6",
+      "mode": "control",
+      "run_dir": "results/scenarios/S6-pdb-blocks-drain/control-1",
+      "written_at": "2026-12-13T15:26:31.363Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S7",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S7-memory-oom/token-fault-1",
+      "written_at": "2026-12-22T11:29:51.115Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S7",
+      "mode": "control",
+      "run_dir": "results/scenarios/S7-memory-oom/token-control-1",
+      "written_at": "2026-12-22T11:15:34.343Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S11",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S11-control-plane-taint/fault-1",
+      "written_at": "2026-12-13T15:00:22.667Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S11",
+      "mode": "control",
+      "run_dir": "results/scenarios/S11-control-plane-taint/control-1",
+      "written_at": "2026-12-13T15:10:07.344Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S14",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S14-bad-image/dev-fault-a-1",
+      "written_at": "2026-12-19T17:24:43.356Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "partial"
+    },
+    {
+      "scenario": "S14",
+      "mode": "control",
+      "run_dir": "results/scenarios/S14-bad-image/dev-control-1",
+      "written_at": "2026-12-19T17:17:22.623Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S15",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S15-node-outage/dev-fault-1",
+      "written_at": "2026-12-19T17:50:05.367Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S15",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S15-node-outage/fix-fault-1",
+      "written_at": "2026-12-20T11:11:27.962Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "fail"
+    },
+    {
+      "scenario": "S15",
+      "mode": "fault",
+      "run_dir": "results/scenarios/S15-node-outage/token-fault-1",
+      "written_at": "2026-12-20T02:04:09.266Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S15",
+      "mode": "control",
+      "run_dir": "results/scenarios/S15-node-outage/dev-control-1",
+      "written_at": "2026-12-19T17:32:31.259Z",
+      "passing": false,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "partial"
+    },
+    {
+      "scenario": "S15",
+      "mode": "control",
+      "run_dir": "results/scenarios/S15-node-outage/fix-control-1",
+      "written_at": "2026-12-20T10:56:07.915Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    },
+    {
+      "scenario": "S15",
+      "mode": "control",
+      "run_dir": "results/scenarios/S15-node-outage/token-control-1",
+      "written_at": "2026-12-20T01:46:49.314Z",
+      "passing": true,
+      "result_pass": true,
+      "errors": 0,
+      "ground_truth_status": "pass"
+    }
+  ],
+  "not_run": [
+    {
+      "id": "S9",
+      "name": "Removed kubelet flag",
+      "category": "flag removed",
+      "tier": "2",
+      "reason": "not run: Tier 2 only, needs kubeadm VMs"
+    },
+    {
+      "id": "S10",
+      "name": "Clean upgrade (false-positive control)",
+      "category": "none",
+      "tier": "1 + 2",
+      "reason": "not run: its real upgrade is Tier 2 (VMs); its Tier 1 part is every control run"
+    },
+    {
+      "id": "S12",
+      "name": "containerd < 2.0 before 1.39 (blocked until 1.39 is released and swept)",
+      "category": "node requirement",
+      "tier": "1 (old node image), 2 to validate",
+      "reason": "not run: blocked until Kubernetes 1.39 is released and swept into the KB"
+    },
+    {
+      "id": "S13",
+      "name": "cgroup v1 before 1.35",
+      "category": "node requirement",
+      "tier": "2",
+      "reason": "not run: Tier 2 only, needs kubeadm VMs"
+    }
+  ],
+  "macros": {
+    "ScenSOneFaultRuns": "2",
+    "ScenSOneFaultEarlierFailed": "1",
+    "ScenSOneControlRuns": "2",
+    "ScenSOneControlEarlierFailed": "1",
+    "ScenSTwoFaultRuns": "2",
+    "ScenSTwoFaultEarlierFailed": "1",
+    "ScenSTwoControlRuns": "3",
+    "ScenSTwoControlEarlierFailed": "2",
+    "ScenSThreeFaultRuns": "2",
+    "ScenSThreeFaultEarlierFailed": "0",
+    "ScenSThreeControlRuns": "2",
+    "ScenSThreeControlEarlierFailed": "1",
+    "ScenSFourFaultRuns": "2",
+    "ScenSFourFaultEarlierFailed": "1",
+    "ScenSFourDetectSeconds": "241",
+    "ScenSFourLeadSeconds": "-219",
+    "ScenSFourControlRuns": "1",
+    "ScenSFourControlEarlierFailed": "0",
+    "ScenSFiveFaultRuns": "6",
+    "ScenSFiveFaultEarlierFailed": "5",
+    "ScenSFiveDetectSeconds": "67",
+    "ScenSFiveLeadSeconds": "-47",
+    "ScenSFiveControlRuns": "3",
+    "ScenSFiveControlEarlierFailed": "0",
+    "ScenSSixFaultRuns": "3",
+    "ScenSSixFaultEarlierFailed": "0",
+    "ScenSSixControlRuns": "2",
+    "ScenSSixControlEarlierFailed": "0",
+    "ScenSSevenFaultRuns": "2",
+    "ScenSSevenFaultEarlierFailed": "1",
+    "ScenSSevenDetectSeconds": "106",
+    "ScenSSevenLeadSeconds": "-51",
+    "ScenSSevenControlRuns": "2",
+    "ScenSSevenControlEarlierFailed": "0",
+    "ScenSEightFaultRuns": "1",
+    "ScenSEightFaultEarlierFailed": "0",
+    "ScenSEightDetectSeconds": "126",
+    "ScenSEightLeadSeconds": "-1",
+    "ScenSEightControlRuns": "1",
+    "ScenSEightControlEarlierFailed": "0",
+    "ScenSElevenFaultRuns": "2",
+    "ScenSElevenFaultEarlierFailed": "0",
+    "ScenSElevenControlRuns": "2",
+    "ScenSElevenControlEarlierFailed": "0",
+    "ScenSFourteenFaultRuns": "2",
+    "ScenSFourteenFaultEarlierFailed": "1",
+    "ScenSFourteenDetectSeconds": "124",
+    "ScenSFourteenControlRuns": "2",
+    "ScenSFourteenControlEarlierFailed": "0",
+    "ScenSFifteenFaultRuns": "4",
+    "ScenSFifteenFaultEarlierFailed": "2",
+    "ScenSFifteenDetectSeconds": "161",
+    "ScenSFifteenControlRuns": "4",
+    "ScenSFifteenControlEarlierFailed": "1",
+    "ScenCatalogueCount": "15",
+    "ScenWithRunsCount": "11",
+    "ScenNotRunCount": "4",
+    "ScenRunDirCount": "52",
+    "ScenFreshRunCount": "22",
+    "ScenReusedRunCount": "30",
+    "ScenSelectedRunCount": "22",
+    "ScenSelectedFreshCount": "10",
+    "ScenSelectedReusedCount": "12",
+    "ScenSelectedFaultPassCount": "10",
+    "ScenSelectedFaultCount": "11",
+    "ScenLeadMeasuredCount": "4",
+    "ScenLeadNegativeCount": "4",
+    "ScenNotRunList": "S9, S10, S12 and S13"
+  },
+  "inputs": [
+    {
+      "path": "docs/specs/scenarios.md",
+      "sha256": "55349d0d7505a51220da078a9ca85d300ccb7e1e2d41886e4368ff793ffec90e"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault/manifest.json",
+      "sha256": "8d1df1aa7e68e0dcf8207fc44c0b2a2d474104e22bf6521720f788f885fd0b3e"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault/result.json",
+      "sha256": "ad49143d593c945166d2711a45481b94d5a3dacd9be50100a9cba75bc460fdac"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T124808Z-control/manifest.json",
+      "sha256": "f316629d755f0a1978afcca04f9e015479eb47138fe0bf7d9bdd36ff4c47eb7e"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T124808Z-control/result.json",
+      "sha256": "69c30ab11269eeac40b24479b665f57428082e2f323bf76a5578d3dac09aa43a"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T134325Z-fault/manifest.json",
+      "sha256": "86593d7036e2cd66dcdc0228aed451f203e5cb4d4c8a2376381512e6609fe412"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T134325Z-fault/result.json",
+      "sha256": "8dd904570358759ef1c98da8fb2e10627bef7355a74af43800cc6d8d2313b2da"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T135345Z-control/manifest.json",
+      "sha256": "179806fb0e60dff946949f37a99b3e91293607a9a36d108af3b8b4524d2a7f72"
+    },
+    {
+      "path": "results/scenarios/S1-reddit-rr/20261212T135345Z-control/result.json",
+      "sha256": "8ced03398edab03e8c33d8ea4cb6247ae9bf30eedb3509b66b26a6570d85cfa6"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/control-1/manifest.json",
+      "sha256": "f1fb6090f1c3824b47b6ab8bb1ea9b04c8966369a61bc962e3ce2ed281772f14"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/control-1/result.json",
+      "sha256": "4af28419c7cf6f3b23a59dc48d15088366daad7ea09bef0e65f981768d46e91b"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/control-2/manifest.json",
+      "sha256": "25884ef85ed18e7d8046e6173e2db8b7f7d415f572fb994c03458829dee04540"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/control-2/result.json",
+      "sha256": "902c676ecbd1cd69ebd509efc371f7e5a07a60c3780c3697a3d89a61fc911c20"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/fault-1/manifest.json",
+      "sha256": "02891bef28462d0a2102de3429250b280232d071255b8ad5a626ea440a750f7b"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/fault-1/result.json",
+      "sha256": "50c38a154b96d3641f91d44fe6f2a342784b4990eb564d555451bc6a2e263690"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/fault-2/manifest.json",
+      "sha256": "063cbadb26f54e628150291a9a763309651f3d335f7903fb6638bc8cd242e785"
+    },
+    {
+      "path": "results/scenarios/S11-control-plane-taint/fault-2/result.json",
+      "sha256": "b4d3f0f0af35a525cfdb8f6648b40a32542d0ca41db62d97d14450c46e5f0469"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/dev-control-1/ground-truth.json",
+      "sha256": "01036f1662da48698a08efc596ea24dd6c289608b4149ed54a9bd7865ed07fe9"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/dev-control-1/manifest.json",
+      "sha256": "0694372cc121ad22841eb63fb8bb5f3f634553370b29a52e3bcf4ce61f7b2a7e"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/dev-control-1/result.json",
+      "sha256": "5efc77a752785279f52ac139869ca355599524edcbfff9fbc01cf25f03ffb533"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/dev-fault-a-1/ground-truth.json",
+      "sha256": "e4494002a4e40c0a60a00ded676e703cc055464a545ef00cdad90e37682761b3"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/dev-fault-a-1/manifest.json",
+      "sha256": "30166038550ff68861b6e7bb201ff9aa57257c9967b236bfd20226d4c373f9a5"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/dev-fault-a-1/result.json",
+      "sha256": "8283bbff63f83d98fab68bd2cd1f5aad7dacf731bb4510230e2fe2a4b12bc34a"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/token-control-1/ground-truth.json",
+      "sha256": "a40762aefc5ac2cca2bcd9a6be052208084140d452bc60dcdd3c77e8b6e7c78d"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/token-control-1/manifest.json",
+      "sha256": "21f920a49efc4c2960b767e136498b6fb92b7c66fbe84b5b6b8a487fa3bf488a"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/token-control-1/result.json",
+      "sha256": "37d880fa8f0e02972177922fa4fb3edf40f2b2916f08445aa9713bd00c97c993"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/token-fault-a-1/ground-truth.json",
+      "sha256": "b2c76acef7f3027c73378a67214240f9be63539820b4b247b63641a4889788b6"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/token-fault-a-1/manifest.json",
+      "sha256": "07ee84bc64ced476341f3e417a39999d77d24d2edead93dcee51ee81baa8cce1"
+    },
+    {
+      "path": "results/scenarios/S14-bad-image/token-fault-a-1/result.json",
+      "sha256": "c5ab8e52228536626425fcd9638f3bf16a17c2ff229c7e855c1f3e5bd8211966"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dev-control-1/ground-truth.json",
+      "sha256": "4bc08dadd1d14dfab333bcd19b7512d524a9c6f6cd5c817d8e3a5e8eb06aca4a"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dev-control-1/manifest.json",
+      "sha256": "5f64c02a0001787e2e93409ce2dfb2c47092ee933c218cd9977219d40ac5565a"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dev-control-1/result.json",
+      "sha256": "df2cdc0b059a10ae55c2dcad0377d966012b15c80bc1cdd5d75fbf1093d32081"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dev-fault-1/ground-truth.json",
+      "sha256": "e0e1fbf1c024d8522ba9dab799daaca2bbe3905004b213cbb7a581e44ef26b89"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dev-fault-1/manifest.json",
+      "sha256": "bcb8423106803e12a540235c75c5fe4f242ee6bb9abf123fad39389ddbfc473e"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dev-fault-1/result.json",
+      "sha256": "4ab53dfecac1e8b4013b557422639a13e4e429522144c0de627c635f83ecfca3"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dir-control-1/ground-truth.json",
+      "sha256": "1b470db22e4c20717c80273a029869bfc1aa33198d4c6a30cfb4a8b3875cf644"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dir-control-1/manifest.json",
+      "sha256": "3f77734f012be35d430d4739bc31c0363fed985f45b198413e0cee58581e85c3"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dir-control-1/result.json",
+      "sha256": "071414cac3dafc3980f258fc2e10426bc91e30d13019063cf47c00f1065282fd"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dir-fault-1/ground-truth.json",
+      "sha256": "9a7fe107ffb5bc4d24061663b02d5a05e4ddf9289ed71e074937db6ed0c118f1"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dir-fault-1/manifest.json",
+      "sha256": "fe406e62a725a905e30a628e0e508b6a8e7d1dfa3f11867f9b96dd31af924b83"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/dir-fault-1/result.json",
+      "sha256": "faf3c0187b90259ff71f535dff9574a86dc0c2851e28d55f79ff6203fab98a80"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/fix-control-1/ground-truth.json",
+      "sha256": "4db8df269dd6747793d9563d6f51eb569043fef5507a67d4929e868728440efb"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/fix-control-1/manifest.json",
+      "sha256": "520e8930d760d10f9d699e8b8e01c4bb481f431285a6707a9086f15d2f98b62d"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/fix-control-1/result.json",
+      "sha256": "056de1c12a27e5612a48657b7295664ceda5de6e7061aff354a6646953cbf2e2"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/fix-fault-1/ground-truth.json",
+      "sha256": "7c0d20ef6d09f23987a65d232809702318e150ca6fb621c4457d463254f72992"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/fix-fault-1/manifest.json",
+      "sha256": "3a68deeff92f78e17a498fe993587c5d490f4a41b0fe101fe31c79c44faf75fe"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/fix-fault-1/result.json",
+      "sha256": "709193207203786f9d59423bb3119b03291abc9dcb49b93569b0c09d595d6560"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/token-control-1/ground-truth.json",
+      "sha256": "0747ba654aba987d3cfc0961387b93cd26322a7954d7c9482fcb8cabab85a001"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/token-control-1/manifest.json",
+      "sha256": "a75b19301fd6d20456714c1f9a0ef9a6db49bfe1a4459e6df56786bd421a6042"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/token-control-1/result.json",
+      "sha256": "2e34f36c28b19e29be6ddbcf2b7ff92682943ca87c3dbc74b2c78a6bc26d3da9"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/token-fault-1/ground-truth.json",
+      "sha256": "ef4af59ad2f2bd890d54936cdeb3cf67a973caac715b9976ce0abab504bf7959"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/token-fault-1/manifest.json",
+      "sha256": "b87dc46f1a785593d707f1cb5c3725908c01833c1053052e0caed0c5f15d7d8b"
+    },
+    {
+      "path": "results/scenarios/S15-node-outage/token-fault-1/result.json",
+      "sha256": "e36883d00da963faef364416293d6d51d8a402cfc9ae3f16fbec923b23631bf9"
+    },
+    {
+      "path": "results/scenarios/S2-removed-apis/control-1/result.json",
+      "sha256": "8d8e31215a4c38f71d75d0a774f03abf48111ccf9307beebfb74ae72975ad99c"
+    },
+    {
+      "path": "results/scenarios/S2-removed-apis/control-2/result.json",
+      "sha256": "324111bcf1ef7991698a9206314798d03949a87c33ded8be9a61b61aa1050822"
+    },
+    {
+      "path": "results/scenarios/S2-removed-apis/control-3/manifest.json",
+      "sha256": "9b18a896ad7b333f7763d7cc9d2c8f6a7419ca355d4c43fa4bb3b18ae7850f1f"
+    },
+    {
+      "path": "results/scenarios/S2-removed-apis/control-3/result.json",
+      "sha256": "957173fe91c357d1fcc02adecb92fee7a969c7109a50450d2b05d8af35636431"
+    },
+    {
+      "path": "results/scenarios/S2-removed-apis/fault-1/result.json",
+      "sha256": "62fb51f2d7813c9ec233b03bee964213c971a9724ef319c3f113a843421756e0"
+    },
+    {
+      "path": "results/scenarios/S2-removed-apis/fault-2/manifest.json",
+      "sha256": "123d877d7ff1c04190624212c1b315fac2a406a58c3fc16261df28e7375d52ac"
+    },
+    {
+      "path": "results/scenarios/S2-removed-apis/fault-2/result.json",
+      "sha256": "a4173e9d7f2584b928f2247c5a91fd50908d802b9416cc566288dd4b3632826d"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/control-1/manifest.json",
+      "sha256": "f46a782ea78cbd85bac4c1811d7f3c202ae2bb9e2b1a1509c1bbeba61aa0a234"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/control-1/result.json",
+      "sha256": "986ca8b60929fef6329464eb21d3e574b0f87c4bcaba1b3ef124cf08249c20f9"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/control-2/manifest.json",
+      "sha256": "c4f89c75a70a7301e1f3dad8c4a1987225c95398e9e50099445b20641cd6e4a3"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/control-2/result.json",
+      "sha256": "7d6ad023b0d4cd46702cbf5c472ba4a5911a9d758451531251af037beddc8142"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/fault-1/manifest.json",
+      "sha256": "d1ba4516db63ec757a6855a78b5859427ed31f72ffda9a07d72076a65063935d"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/fault-1/result.json",
+      "sha256": "7f76ac986c44d160c8660613031862cf70a830440928a1873caf36509914fd69"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/fault-2/manifest.json",
+      "sha256": "d7bc20854a93bfb862042c93bb08c66b0686292ea27992586c0570261aa57f4f"
+    },
+    {
+      "path": "results/scenarios/S3-webhook-fail-closed/fault-2/result.json",
+      "sha256": "9f8389136e19189314eb338b4aadd20d6a7f9f57494d753fd5160576a5ef63cf"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-control-1/ground-truth.json",
+      "sha256": "56a406b9f477d2136724ef3a297b0d28ba2a26dfb5d69098604a628486a07999"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-control-1/manifest.json",
+      "sha256": "207ad8d9f310e4080481bfc9616f579fcfadd83347a708ca5c56a55bd86efe31"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-control-1/result.json",
+      "sha256": "4154c832810d8b8a90bd09ed667c005f39cce2ad6adde9b57940f934af59a4ca"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-fault-1/ground-truth.json",
+      "sha256": "bedc40f315cff408b98e3c84ec0f09014e564f0ea2bc463f86038fb9341e80c3"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-fault-1/manifest.json",
+      "sha256": "11f168a0c75cba78f3f46ab29e2f0490147524f387817c2d42b62d67693cec28"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-fault-1/result.json",
+      "sha256": "c6f3af99c4f282d9c0935fb46c1a60ae49e6845e7a4e00275da89d4bc54e7bb8"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-fault-2/ground-truth.json",
+      "sha256": "1b6f499f3c2cd24aae7fd602f8cc298932f4b44e9310580c8ce1e45137d846b3"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-fault-2/manifest.json",
+      "sha256": "595bf82fb2c31378085ae7084ccf6959e57a71358a9e7dab2f3d9dd8f16e6627"
+    },
+    {
+      "path": "results/scenarios/S4-cni-mtu-mismatch/token-fault-2/result.json",
+      "sha256": "a85108266cc942840a96d3c0c9c7aacde8dd887be7d08fc168d7790eefde21e9"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-1/ground-truth.json",
+      "sha256": "5f5532722b49e68f5ef6887f4b23d6c36d59aec7838ae38dd9f91cefd2ddd1dd"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-1/manifest.json",
+      "sha256": "adef66687e6e784957b4be08a9451ece6881423b89cf2b8444aa2bf06329b868"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-1/result.json",
+      "sha256": "48d418a1db5ca3fdf51b00dd7aecd64c8a8ce6b0ce399c7b469c0e02adf1a62b"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-2/ground-truth.json",
+      "sha256": "ff1d4f6c7e57281dd4fd3f7bf83c0438f95d96a5d83b94ef1f64e1d006755268"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-2/manifest.json",
+      "sha256": "bcbc42eea5f78860cdd111951e669c1393b83e110d1bda49678fe6ce168255ea"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-2/result.json",
+      "sha256": "7763a1e61f9efe4211a92b1a5f7c211f5d90d2d662894ebb747e30f36e2affab"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-3/ground-truth.json",
+      "sha256": "787bd66cb0c9c399656aebba9a46defaa5555aa4e8425ebd2d10fd0d5cafebc7"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-3/manifest.json",
+      "sha256": "3974084dcfea7b22fbc3cfc62706e1d08e1ff0c0e17cd151616a053b23d76525"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-control-3/result.json",
+      "sha256": "36b300dfc9d9917cdfda91f2df2e7760a6ec73101211e70834b12ff362e01ce0"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-1/ground-truth.json",
+      "sha256": "6a0ce281189b3ee848eb8bd8cbc29ae535459ac9f8f5988f523040c613db7bc7"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-1/manifest.json",
+      "sha256": "34911ecfa1dc668c1d5d07ed72a9918875da90cbad2cf3b30d175df32df48c5c"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-1/result.json",
+      "sha256": "a17538ebf60d2b841cc63ada93e1def476ae45a763a2db2d2d3248bace7339f4"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-2/ground-truth.json",
+      "sha256": "52fa951f511f26d98b2317731418eb9065ff0a1ab2b35ef705fba9ca8e978136"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-2/manifest.json",
+      "sha256": "488bf10ebb6ddaa68898941df85b09afd62f1225ff3705e7721370e81ec62541"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-2/result.json",
+      "sha256": "8518b8bcfa57024fecfd3a712816a8651549c6a25f90fe69dde2d7f8a1d8a24b"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-3/ground-truth.json",
+      "sha256": "0ad994ef9b3854908fb16678e51001192755753ce4b76c5c0f6b4b5217c9a180"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-3/manifest.json",
+      "sha256": "b2cfc999c1c5a86f4b75b7be3f3004235c65f73151246812b03bcee639bc37fc"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-3/result.json",
+      "sha256": "a93b4ad737bc046fa1508e3c51627e3232f7ede59579c6171354b9e04078f164"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-4/ground-truth.json",
+      "sha256": "9927186cd82ad2a966e0c07fa256f0019154feefed9f518069b96d91ae4da8ba"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-4/manifest.json",
+      "sha256": "04ced143e505875ceb56964031baccda6dd129028c69aa6cf1ae5a7b405a4dee"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-4/result.json",
+      "sha256": "9fe715619a2a6f5c5c27fae37b301c2210b87254b666bd4866b94c0ccaa73b42"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-5/ground-truth.json",
+      "sha256": "a4822afcb5a1704a85a11f644997188fd10a350e0af1d724cb000f63f679e8be"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-5/manifest.json",
+      "sha256": "6750179cf1be5f8e1156b53430a0ca11c12cb631e86e8dc02be2741ccbe4db77"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-5/result.json",
+      "sha256": "fd8ab9a3a343738ac94c5a66461c3da4a82ba63ce19eb293e33ae95f1bd42dee"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-6/ground-truth.json",
+      "sha256": "3c4fb09df4bb2098b6fb3a1e1363a0d8c4d8ac1839369a123ee1ff0fb55e7783"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-6/manifest.json",
+      "sha256": "167760a2ac71ebbd22a402c2f4a4163874077431e14fa64f401d80853354adba"
+    },
+    {
+      "path": "results/scenarios/S5-coredns-misconfig/token-fault-6/result.json",
+      "sha256": "6671fbf6537955d9ba77197b74e0313934011c25dae6747e30074f7f97e6417f"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/control-1/manifest.json",
+      "sha256": "c697fbdce5face50f785f72cd7feea5f86bbf97b3e1262d743012f1938aa5ad9"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/control-1/result.json",
+      "sha256": "b5784b7eac661ee5fce7b170f3d2bf9d3faaeab3d9d81663c21fadc2f10a81fe"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/control-2/manifest.json",
+      "sha256": "22f1a40e7d5beb7bba80c242116d8cd6dea63187d1222fe1d66a362df50dbca0"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/control-2/result.json",
+      "sha256": "94be7eb3d4ebc717c016f5359ee62196490dc783815a4c452b4846a04c175588"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/dev-fault-1/manifest.json",
+      "sha256": "0752645418ff99557c6c0b8f38677209bef10d2b518744112f1dffeee69ee55a"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/dev-fault-1/result.json",
+      "sha256": "3c0771137b991f702f6728b2379817810498089deadd522fa0d5533dadf8ba7c"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/fault-1/manifest.json",
+      "sha256": "4b4b948408cac32ae568cb13d5e880ebdb699b0c7e82fa40ae0b32ec2100ec9f"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/fault-1/result.json",
+      "sha256": "63abdf24fa23be31ff4903e6f8de14d866d9842c861d64e6a0e63d90ca4af488"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/fault-2/manifest.json",
+      "sha256": "ae81273888863fb411ea28e64453fb634ae0aba47da126318e7ec8d8887f0fb8"
+    },
+    {
+      "path": "results/scenarios/S6-pdb-blocks-drain/fault-2/result.json",
+      "sha256": "406ed49c212aedb292fc4ad1f32946ab609b226da3336a307288c621767dea41"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-control-1/ground-truth.json",
+      "sha256": "b1d9215d538c79abd51c90cea3556cc310f79fb55e05f378ef035db589edeeec"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-control-1/manifest.json",
+      "sha256": "54e6aab808d908876bed1868ae4a683535b43ff45ce3242292c887653057fe94"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-control-1/result.json",
+      "sha256": "51c5d737405e96b6c18253cce6b62520a72e5e16013021bea127bbd4c4c664b3"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-control-2/ground-truth.json",
+      "sha256": "d9d58b54cb86ed378d5846c1fe2df753f3269260eeab7640b8320e1b4129547f"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-control-2/manifest.json",
+      "sha256": "db2fec8a12aab8dc75b56d0cd84ac42b809361a0bb00496ff4373c94a5e0669e"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-control-2/result.json",
+      "sha256": "0cc4bc922453c8befd340a69ad91959ef92bb45455352454ad886c9c44db967d"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-fault-1/ground-truth.json",
+      "sha256": "8bfcd60df466211e95c7b5b4fff79464411d814a387c84851c6182eeee4f6e04"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-fault-1/manifest.json",
+      "sha256": "3a97a092dd2d0cda552adde39e6ca01057950cf289b6811263c372095fb209c6"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-fault-1/result.json",
+      "sha256": "fcd80322d2a0823ab1c678a190d78539dc147528273b8fb225870cf6c8906aa5"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-fault-2/ground-truth.json",
+      "sha256": "dbe16d076fe404c3622ee91112a5f1ebbb07c81cf1a8c2c0c9741ff43f787283"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-fault-2/manifest.json",
+      "sha256": "ed26f290618232dacdd1568dcf4b6c78234b87761a76955c8002b53e737e495d"
+    },
+    {
+      "path": "results/scenarios/S7-memory-oom/token-fault-2/result.json",
+      "sha256": "3387c316bf723018968033f16b2540ff480947b24882cebd1a434ffac3ac7cda"
+    },
+    {
+      "path": "results/scenarios/S8-bad-app-rollout/token-control-1/ground-truth.json",
+      "sha256": "3230023aca27a46599ed28dc8c94def3c69fd4b1990f0e007be7858eedac03f8"
+    },
+    {
+      "path": "results/scenarios/S8-bad-app-rollout/token-control-1/manifest.json",
+      "sha256": "43cba0906933199cc92c2f4e2d5530cbc66fe491d0c33da37f6ea1a7b75d7f23"
+    },
+    {
+      "path": "results/scenarios/S8-bad-app-rollout/token-control-1/result.json",
+      "sha256": "880e8fb4318ac99f85d3f75edb7fdef90546e6a5d5a4ae591715bacd8578fd05"
+    },
+    {
+      "path": "results/scenarios/S8-bad-app-rollout/token-fault-1/ground-truth.json",
+      "sha256": "42f5f6c9d0388533cc9290f9a5ceb6ea68a5a552d95269fce4b86065857ffba9"
+    },
+    {
+      "path": "results/scenarios/S8-bad-app-rollout/token-fault-1/manifest.json",
+      "sha256": "bbae74be0559387e5e48f0ebfe4b50fc41db2562dcd284a80a2ec223f18d015d"
+    },
+    {
+      "path": "results/scenarios/S8-bad-app-rollout/token-fault-1/result.json",
+      "sha256": "cd6be5a39edbe4bb91c8f192d88603bf76d1aeef5cd40c3f22505b1936046e66"
+    }
+  ]
+}

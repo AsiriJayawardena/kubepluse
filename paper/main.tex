@@ -4,9 +4,12 @@
 % tables, IEEE referencing, abstract <= 300 words, <= 5 keywords, similarity <= 30 % excluding
 % references, no review papers.
 %
-% The author writes the prose (AGENTS.md rule 11). This file and sections/ hold the structure,
-% the formatting and the placeholders only. Every number comes from results/summary through
-% generated/macros.tex or tables/, never typed by hand.
+% The author writes the prose (AGENTS.md rule 11). At the author's request, sections/ now hold a
+% first draft written with AI assistance: every drafted paragraph is wrapped in \aidraft{...},
+% which prints in dark blue in drafts and stops a submission build until the author has revised
+% the paragraph and removed the wrapper. \authorwrites{...} marks what only the author can supply.
+% Every number comes from results/summary or a generator in tools/ through generated/*.tex or
+% tables/, never typed by hand.
 %
 % Build: make paper (draft) or make paper-submit (fails on any placeholder, more than 6 pages,
 % undefined references, overfull boxes above 1 pt, a long abstract or too many keywords).
@@ -58,12 +61,24 @@
   \ifsubmission\errmessage{Placeholder left in the paper: #1}%
   \else{\color{gray}[#1]}\fi}
 
+% Text drafted with AI assistance, not yet revised by the author. Dark blue in drafts; an error in
+% submission mode, so no unrevised paragraph can be submitted. Robust, so it also works in
+% captions. The author rewrites each paragraph and then removes the wrapper.
+\definecolor{aidraftblue}{RGB}{0,45,140}
+\DeclareRobustCommand{\aidraft}[1]{%
+  \ifsubmission\errmessage{AI-drafted text not yet revised by the author}%
+  \else{\color{aidraftblue}#1}\fi}
+
 % Numbers generated from results/summary (make summary). Never type results by hand.
 \InputIfFileExists{generated/macros.tex}{}{}
+% Counts and latencies of the development scenario runs (python paper/tools/scenario_table.py;
+% provenance in tables/scenario-runs.provenance.json). Not evaluation results.
+\InputIfFileExists{generated/scenario-macros.tex}{}{}
 
 \begin{document}
 
-\title{\authorwrites{Title: problem, approach and the main result in one line; no sub-title}}
+\title{\aidraft{\sysname: Predicting and Detecting Upgrade-Induced Failures in Kubernetes,
+with Validated Remediation}}
 
 \ifanonymous
 \author{\IEEEauthorblockN{Anonymous Author(s)}

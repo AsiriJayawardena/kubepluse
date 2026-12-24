@@ -1,0 +1,79 @@
+<mxfile host="paper-diagrams-build" type="device" compressed="false">
+  <diagram id="S2-removed-apis" name="S2-removed-apis">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="287" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;b&gt;S2. Removed API versions in applied objects and manifests&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="0" width="516" height="11" as="geometry" />
+        </mxCell>
+        <mxCell id="meta" value="Tier 1, kind, Kubernetes 1.24 to 1.25 (source and target clusters); kindnet; category api_removed" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="12" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="c0" value="&lt;b&gt;source cluster (kind, 1.24)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=10;dashed=1;dashPattern=4 2;fillColor=none;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="28" width="146" height="151" as="geometry" />
+        </mxCell>
+        <mxCell id="o0" value="&lt;b&gt;CronJob&lt;/b&gt; s2-nightly, batch/v1beta1" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="14" width="134" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="o1" value="&lt;b&gt;PodDisruptionBudget&lt;/b&gt; s2-web, policy/v1beta1" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="33" width="134" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="o2" value="&lt;b&gt;PodSecurityPolicy&lt;/b&gt; s2-restricted, policy/v1beta1" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="62" width="134" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="o3" value="applied client-side, so managedFields and last-applied keep the old apiVersion" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="91" width="134" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="n0" value="&lt;b&gt;control-plane&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
+          <mxGeometry x="6" y="131" width="134" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="c1" value="&lt;b&gt;target cluster (kind, 1.25)&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=10;dashed=1;dashPattern=4 2;fillColor=none;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="1">
+          <mxGeometry x="154" y="28" width="146" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="o4" value="a real 1.25 API server: it no longer serves the three versions" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="c1">
+          <mxGeometry x="6" y="14" width="134" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="&lt;b&gt;control-plane&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c1">
+          <mxGeometry x="6" y="44" width="134" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_fault" value="&lt;b&gt;Fault&lt;/b&gt;: cutover from the 1.24 API server to the 1.25 one; verify.sh then runs a server-side dry-run apply of each manifest against 1.25" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="28" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_impact" value="&lt;b&gt;Impact&lt;/b&gt;: the 1.25 server rejects the manifests (no matches for kind in version): manifests_accepted_ratio" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="74" width="204" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_catch" value="&lt;b&gt;Caught by&lt;/b&gt;: kubepulse analyze on snapshot-pre, findings (api_removed), one per object: k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed, k8s-1.25-kube-apiserver-pdb-policy-v1beta1-removed, k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="110" width="204" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="ch_expected" value="&lt;b&gt;Expected&lt;/b&gt; (ground truth): the three findings, at least medium; no runtime detection. Pluto, kubent and kubepug should agree (E1)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="174" width="204" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault_t" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="293" y="24" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_fault" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="24" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp_t" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="280" y="24" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="b_imp" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="307" y="70" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="equiv" value="&lt;b&gt;Fault equivalence.&lt;/b&gt; The fault is the target API server no longer serving the old versions, and a real 1.25 kind cluster is that server, so the impact check is not an approximation. kind cannot upgrade in place, so the upgrade is a switch of the serving cluster. Not reproduced: migration of stored objects; the opt-in Helm-release input." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="0" y="218" width="254" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="control" value="&lt;b&gt;Control run.&lt;/b&gt; The same objects at current versions (batch/v1, policy/v1; the PodSecurityPolicy replaced by a Pod Security Admission namespace label), then the same cutover: no impact and no findings." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
+          <mxGeometry x="262" y="218" width="254" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="F marks where the fault (or control action) is applied; I marks where the impact is measured. KubePulse components have blue borders." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="276" width="516" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fault_impact" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ch_fault" target="ch_impact">
+          <mxGeometry x="0" relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
