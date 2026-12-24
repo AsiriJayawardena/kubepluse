@@ -8,6 +8,9 @@
 #   4. profiles, pinned checksums and scenario contracts (run.sh --check, static script rules)
 #   5. S1 verify.sh against a fake kubectl (healthy, degraded, impacted, probe error)
 #   6. scenario_tool.py ground-truth matching
+#   7. the Tier 2 VM recipe (testbed/vm/) against fake az, ssh, scp, ssh-keygen, multipass and kubectl:
+#      provider dispatch, kubepulse-t2-* name guards, T2_ALLOW_CIDR, teardown before any create,
+#      cost controls, down.sh, no account details printed, VXLAN on Azure, node facts over SSH
 # Run: make test-testbed   (or bash testbed/tests/run.sh)
 set -uo pipefail
 
@@ -313,6 +316,8 @@ for d in "$ROOT_POSIX"/scenarios/*/; do
   [ -f "$d/scenario.yaml" ] || continue
   s="$(basename "$d")"
   check "$s: run.sh --check" bash "$ROOT_POSIX/scenarios/run.sh" "$d" --check
+  # Tier 2 scenarios (TIER=2) use testbed/vm/lib-vm.sh: load_vm_env, t2_kc and the vm_* helpers.
+  tier="$(bash -c 'set +u; . "$1/scenario.env" >/dev/null 2>&1; printf "%s" "${TIER:-1}"' sh "$d")"
   for f in "$d"/*.sh "$d"/*.sh.example; do
     [ -f "$f" ] || continue
     rel="$s/$(basename "$f")"
@@ -320,17 +325,56 @@ for d in "$ROOT_POSIX"/scenarios/*/; do
       lib-*.sh) ;; # sourced libraries: they act only through the kubectl function they are given
       *)
         missing=""
-        grep -q 'testbed/lib.sh' "$f" || missing="$missing source-lib.sh"
-        grep -q 'scenario.env' "$f" || missing="$missing source-scenario.env"
-        grep -q '^load_profile ' "$f" || missing="$missing load_profile"
-        grep -q '^require_sandbox_context ' "$f" || missing="$missing require_sandbox_context"
-        eq "$rel: sources lib.sh, load_profile, require_sandbox_context" "" "$missing"
+        if [ "$tier" = 2 ]; then
+          grep -q 'testbed/vm/lib-vm.sh' "$f" || missing="$missing source-lib-vm.sh"
+          grep -q 'scenario.env' "$f" || missing="$missing source-scenario.env"
+          grep -q '^load_vm_env' "$f" || missing="$missing load_vm_env"
+          grep -q '^require_sandbox_context "\$T2_CONTEXT"' "$f" || missing="$missing require_sandbox_context"
+          eq "$rel: sources lib-vm.sh, load_vm_env, require_sandbox_context (Tier 2)" "" "$missing"
+        else
+          grep -q 'testbed/lib.sh' "$f" || missing="$missing source-lib.sh"
+          grep -q 'scenario.env' "$f" || missing="$missing source-scenario.env"
+          grep -q '^load_profile ' "$f" || missing="$missing load_profile"
+          grep -q '^require_sandbox_context ' "$f" || missing="$missing require_sandbox_context"
+          eq "$rel: sources lib.sh, load_profile, require_sandbox_context" "" "$missing"
+        fi
         ;;
     esac
     bare="$(grep -nE '(^|[;&|({[:space:]])kubectl[[:space:]]' "$f" | grep -vE '^[0-9]+:[[:space:]]*#')"
     eq "$rel: no bare kubectl (use kc)" "" "$bare"
+    if [ "$tier" = 2 ]; then
+      bare="$(grep -nE '(^|[;&|({[:space:]])(az|ssh|scp|multipass)[[:space:]]' "$f" | grep -vE '^[0-9]+:[[:space:]]*#')"
+      eq "$rel: no bare az, ssh, scp or multipass (use the vm_* helpers)" "" "$bare"
+    fi
   done
+  if [ "$tier" = 2 ]; then
+    # The expected findings name Tier 2 nodes; they must be nodes of this scenario's cluster.
+    t2_env="$(bash -c 'set +u; . "$1/scenario.env" >/dev/null 2>&1; printf "%s %s" "$T2_NAME" "$T2_WORKERS"' sh "$d")"
+    t2_name="${t2_env% *}"
+    t2_workers="${t2_env#* }"
+    names="$(kp_py -c '
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+for f in (d.get("ground_truth", {}).get("pre_change", {}).get("expected_findings") or []):
+    print((f.get("object") or {}).get("name", ""))
+' "$(kp_native_path "$d/scenario.yaml")" | tr -d '\r')"
+    bad=""
+    for n in $names; do
+      case "$n" in
+        "kubepulse-t2-$t2_name-cp") ;;
+        "kubepulse-t2-$t2_name-w"[1-9]) [ "${n##*-w}" -le "$t2_workers" ] || bad="$bad $n" ;;
+        *) bad="$bad $n" ;;
+      esac
+    done
+    eq "$s: expected findings name nodes of kubepulse-t2-$t2_name" "" "$bad"
+  fi
 done
+S10D="$ROOT_POSIX/scenarios/S10-clean-upgrade"
+if [ -d "$S10D" ]; then
+  eq "S10: workload image matches scenario.env PROBE_IMAGE" \
+    "$(bash -c '. "$1/scenario.env"; echo "$PROBE_IMAGE"' sh "$S10D")" \
+    "$(grep -h 'image:' "$S10D/manifests/workload.yaml" | awk '{print $2}' | sort -u)"
+fi
 
 # S1 cross-file consistency
 S1="$ROOT_POSIX/scenarios/S1-reddit-rr"
@@ -541,6 +585,494 @@ s8_render v2 8081 "$TMP/s8/v2.yaml"
 contains "S8: s8_render sets the version" "$(cat "$TMP/s8/v2.yaml")" 'value: "v2"'
 contains "S8: s8_render sets the readiness port" "$(cat "$TMP/s8/v2.yaml")" 'port: 8081'
 unset SCENARIO_DIR
+
+# ------------------------------------------------------------------ 7. Tier 2 VM recipe (fakes only)
+section "7. Tier 2 VM recipe: providers, Azure guards, node facts over SSH (fake az, ssh, scp, multipass, kubectl)"
+# Everything runs in a throwaway copy of the repository with fake binaries first on PATH. Nothing
+# reaches Azure, a VM or a cluster: the fakes refuse to run without their state directory, and every
+# call is logged to $T2LOG so the tests can check the order and the arguments.
+lacks() { # name haystack needle
+  case "$2" in
+    *"$3"*) nok "$1" "unexpected [$3] in:
+$2" ;;
+    *) ok "$1" ;;
+  esac
+}
+T2R="$TMP/t2repo"
+T2BIN="$TMP/t2bin"
+T2REMOTE="$TMP/t2remote"
+T2STATE="$TMP/t2state"
+T2LOG="$TMP/t2.log"
+mkdir -p "$T2R/testbed/vm" "$T2R/testbed/assets" "$T2R/core/kubepulse" "$T2R/scenarios/lib" "$T2BIN" "$T2REMOTE" "$T2STATE"
+cp "$ROOT_POSIX/testbed/lib.sh" "$ROOT_POSIX/testbed/kpjson.py" "$ROOT_POSIX/testbed/snapshot.py" "$T2R/testbed/"
+cp "$ROOT_POSIX"/testbed/vm/* "$T2R/testbed/vm/"
+cp -r "$ROOT_POSIX/testbed/assets/calico" "$T2R/testbed/assets/"
+cp "$ROOT_POSIX/core/kubepulse/__init__.py" "$T2R/core/kubepulse/"
+mkdir -p "$T2R/core/kubepulse/snapshot"
+cp "$ROOT_POSIX"/core/kubepulse/snapshot/*.py "$T2R/core/kubepulse/snapshot/"
+cp "$ROOT_POSIX/scenarios/run.sh" "$ROOT_POSIX/scenarios/run-t2.sh" "$T2R/scenarios/"
+cp "$ROOT_POSIX/scenarios/lib/scenario_tool.py" "$T2R/scenarios/lib/"
+for sd in S1-reddit-rr S9-removed-kubelet-flag; do cp -r "$ROOT_POSIX/scenarios/$sd" "$T2R/scenarios/"; done
+AGENT_FIXTURES="$ROOT_POSIX/agent/internal/facts/testdata"
+
+# Canary account details: GUID-shaped like real subscription and tenant ids. They must never appear
+# in any output.
+CANARY_SUB=0b1e2d3c-1111-4aaa-8bbb-c0ffee000001
+CANARY_TEN=7e2a9c4d-2222-4bbb-8ccc-c0ffee000002
+CANARY_MAIL=someone.canary@example.com
+
+cat >"$T2BIN/az" <<'FAKE_EOF'
+#!/usr/bin/env bash
+state="${FAKE_STATE:?fake az: no FAKE_STATE}"
+td=no
+[ -s "${FAKE_TEARDOWN_PATH:-/nonexistent}" ] && td=yes
+printf 'az %s [teardown=%s]\n' "$*" "$td" >>"${FAKE_LOG:?}"
+arg() { local want="$1"; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { printf '%s' "${2:-}"; return 0; }; shift; done; return 1; }
+name="$(arg --name "$@" || arg -n "$@" || true)"
+query="$(arg --query "$@" || true)"
+ip_index() { case "$1" in *-cp) echo 4 ;; *-w1) echo 5 ;; *-w2) echo 6 ;; *) echo 9 ;; esac; }
+case "$1 $2" in
+  "account show")
+    [ "${FAKE_AZ_LOGGED_OUT:-0}" = 1 ] && { echo "ERROR: Please run 'az login' to setup account." >&2; exit 1; }
+    printf '{"id": "%s", "tenantId": "%s", "user": {"name": "%s"}, "isDefault": true}\n' "$CANARY_SUB" "$CANARY_TEN" "$CANARY_MAIL"
+    ;;
+  "group exists") if [ -f "$state/rg-$name" ]; then echo true; else echo false; fi ;;
+  "group create") : >"$state/rg-$name"; printf '{"id": "/subscriptions/%s/resourceGroups/%s"}\n' "$CANARY_SUB" "$name" ;;
+  "group delete") rm -f "$state/rg-$name" ;;
+  "group list") ls "$state" 2>/dev/null | sed -n 's/^rg-\(kubepulse-t2-.*\)$/\1/p' ;;
+  "consumption budget")
+    if [ "${FAKE_AZ_BUDGET_FAIL:-0}" = 1 ]; then
+      echo "ERROR: (BudgetsNotSupported) Subscription $CANARY_SUB (tenant $CANARY_TEN) is not supported; owner $CANARY_MAIL" >&2
+      exit 1
+    fi
+    printf '{"id": "/subscriptions/%s/budgets/x"}\n' "$CANARY_SUB"
+    ;;
+  "network "*) printf '{"id": "/subscriptions/%s/x"}\n' "$CANARY_SUB" ;;
+  "vm create") : >"$state/vm-$name"; printf '{"id": "/subscriptions/%s/vm", "publicIpAddress": "x"}\n' "$CANARY_SUB" ;;
+  "vm auto-shutdown") printf '{"id": "/subscriptions/%s/schedule"}\n' "$CANARY_SUB" ;;
+  "vm show")
+    [ -f "$state/vm-$name" ] || exit 3
+    case "$query" in
+      name) echo "$name" ;;
+      privateIps) echo "10.240.0.$(ip_index "$name")" ;;
+      publicIps) echo "203.0.113.$(ip_index "$name")" ;;
+      *) printf '{"id": "/subscriptions/%s/vm"}\n' "$CANARY_SUB" ;;
+    esac
+    ;;
+  "vm delete") rm -f "$state/vm-$name" ;;
+  "vm image") printf '22.04.202511010\n22.04.202512100\n22.04.202509300\n' ;;
+  "vm list-skus") case "$query" in *name*) echo Standard_B2s ;; *) : ;; esac ;;
+  "vm list-usage") printf 'Total Regional vCPUs\t0\t10\nStandard BS Family vCPUs\t0\t10\n' ;;
+  "version "* | "version") echo 2.70.0 ;;
+  *) echo "fake az: unexpected call: $*" >&2; exit 2 ;;
+esac
+FAKE_EOF
+cat >"$T2BIN/ssh" <<'FAKE_EOF'
+#!/usr/bin/env bash
+cfg=""
+host=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -F) cfg="$2"; shift 2 ;;
+    -o) shift 2 ;;
+    -*) shift ;;
+    *) host="$1"; shift; break ;;
+  esac
+done
+cmd="$*"
+script=""
+case "$cmd" in *"bash -s"*) script="$(cat)" ;; esac
+printf 'ssh host=%s cfg=%s cmd=%s script=%s\n' "$host" "$cfg" "$cmd" "$(printf '%s' "$script" | tr '\n' ' ' | cut -c1-2000)" >>"${FAKE_LOG:?}"
+[ -s "$cfg" ] || { echo "fake ssh: no config '$cfg'" >&2; exit 255; }
+grep -qx "Host $host" "$cfg" || { echo "fake ssh: $host is not in $cfg" >&2; exit 255; }
+[ "${FAKE_SSH_DOWN:-}" = "$host" ] && { echo "ssh: connect to host $host port 22: Connection timed out" >&2; exit 255; }
+case "$script" in
+  *KPNF1*)
+    case "$host" in *-cp) root="${FAKE_ROOT_CP:?}" fs=cgroup2fs ;; *) root="${FAKE_ROOT_WORKER:?}" fs=tmpfs ;; esac
+    printf '%s\n' "$script" | KPNF_ROOT="$root" FAKE_CGROUP_FS="$fs" PATH="${FAKE_REMOTE_BIN:?}:$PATH" bash -s
+    exit $?
+    ;;
+esac
+exit 0
+FAKE_EOF
+cat >"$T2BIN/scp" <<'FAKE_EOF'
+#!/usr/bin/env bash
+printf 'scp %s\n' "$*" >>"${FAKE_LOG:?}"
+FAKE_EOF
+cat >"$T2BIN/ssh-keygen" <<'FAKE_EOF'
+#!/usr/bin/env bash
+printf 'ssh-keygen %s\n' "$*" >>"${FAKE_LOG:?}"
+f=""
+c=""
+while [ $# -gt 0 ]; do case "$1" in -f) f="$2"; shift 2 ;; -C) c="$2"; shift 2 ;; *) shift ;; esac; done
+[ -n "$f" ] || exit 1
+printf 'FAKE PRIVATE KEY\n' >"$f"
+printf 'ssh-ed25519 AAAAfakekey %s\n' "$c" >"$f.pub"
+FAKE_EOF
+cat >"$T2BIN/multipass" <<'FAKE_EOF'
+#!/usr/bin/env bash
+state="${FAKE_STATE:?}"
+printf 'multipass %s\n' "$*" >>"${FAKE_LOG:?}"
+case "$1" in
+  info) [ -f "$state/mp-$2" ] ;;
+  launch) shift; while [ $# -gt 0 ]; do [ "$1" = --name ] && : >"$state/mp-$2"; shift; done ;;
+  exec) [ "$4 $5" = "hostname -I" ] && echo "10.10.0.7 172.17.0.1"; exit 0 ;;
+  transfer | delete | version) exit 0 ;;
+  *) exit 2 ;;
+esac
+FAKE_EOF
+cat >"$T2BIN/kubectl" <<'FAKE_EOF'
+#!/usr/bin/env bash
+printf 'kubectl %s\n' "$*" >>"${FAKE_LOG:?}"
+ctx=""
+args=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --context) ctx="$2"; shift 2 ;;
+    --kubeconfig) shift 2 ;;
+    *) args="$args $1"; shift ;;
+  esac
+done
+case "$ctx" in kubepulse-t2-*) ;; *) echo "fake kubectl: refusing context '$ctx'" >&2; exit 99 ;; esac
+case "$args" in
+  " version -o json"*) echo '{"serverVersion": {"gitVersion": "v1.33.13"}}' ;;
+  " api-resources"*) echo nodes ;;
+  " get nodes -A -o json"*)
+    printf '{"apiVersion": "v1", "kind": "List", "items": [%s]}\n' \
+      '{"apiVersion": "v1", "kind": "Node", "metadata": {"name": "kubepulse-t2-x-cp"}, "status": {"nodeInfo": {"kubeletVersion": "v1.33.13"}}},
+       {"apiVersion": "v1", "kind": "Node", "metadata": {"name": "kubepulse-t2-x-w1"}, "status": {"nodeInfo": {"kubeletVersion": "v1.33.13"}}}'
+    ;;
+  *) echo "fake kubectl: unexpected call:$args" >&2; exit 98 ;;
+esac
+FAKE_EOF
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${FAKE_CGROUP_FS:-cgroup2fs}"\n' >"$T2REMOTE/stat"
+printf '#!/usr/bin/env bash\necho 6.8.0-45-generic\n' >"$T2REMOTE/uname"
+printf '#!/usr/bin/env bash\necho "Kubernetes v1.31.4"\n' >"$T2REMOTE/kubelet"
+printf '#!/usr/bin/env bash\necho "containerd github.com/containerd/containerd v2.1.4 0123abc"\n' >"$T2REMOTE/containerd"
+chmod +x "$T2BIN"/* "$T2REMOTE"/*
+
+# t2env: the environment of every test below. No caller's T2_* or sandbox settings leak in.
+t2env() {
+  env -u T2_PROVIDER -u T2_NAME -u T2_WORKERS -u T2_ALLOW_CIDR -u T2_AZURE_IMAGE_VERSION -u T2_AZURE_IMAGE_URN \
+    -u T2_SCENARIO_DIR -u T2_RUN_DIR -u T2_TEARDOWN_FILE -u T2_EXPIRES -u T2_AUTOSHUTDOWN_UTC -u T2_BUDGET_OK \
+    -u KUBEPULSE_SANDBOX_CONTEXTS \
+    PATH="$T2BIN:$PATH" FAKE_STATE="$T2STATE" FAKE_LOG="$T2LOG" FAKE_REMOTE_BIN="$T2REMOTE" \
+    CANARY_SUB="$CANARY_SUB" CANARY_TEN="$CANARY_TEN" CANARY_MAIL="$CANARY_MAIL" \
+    FAKE_ROOT_CP="$AGENT_FIXTURES/rootfs/cp-v2" FAKE_ROOT_WORKER="$AGENT_FIXTURES/rootfs/worker-v1" "$@"
+}
+# vm_lib CODE: run CODE in a bash that sourced the fake repo's lib-vm.sh (with t2env and any VAR=value
+# set before it, e.g. `vm_lib T2_PROVIDER=azure -- 'code'`).
+vm_lib() {
+  local pre=""
+  while [ $# -gt 1 ] && [ "$1" != -- ]; do pre="$pre $1"; shift; done
+  [ "${1:-}" = -- ] && shift
+  # shellcheck disable=SC2086 # one VAR=value word each
+  t2env $pre bash -c 'set -euo pipefail; . "$0/testbed/vm/lib-vm.sh"; eval "$1"' "$T2R" "$1"
+}
+t2_reset() {
+  rm -rf "$T2STATE" "$T2R/.cache" "$T2R/results"
+  mkdir -p "$T2STATE"
+  : >"$T2LOG"
+}
+T2_AZ="T2_PROVIDER=azure T2_NAME=x T2_ALLOW_CIDR=8.8.8.8/32 T2_AZURE_IMAGE_VERSION=22.04.202512100 KUBEPULSE_SANDBOX_CONTEXTS=kubepulse-t2-*"
+
+# --- provider dispatch
+t2_reset
+out="$(vm_lib T2_NAME=x -- 'load_vm_env; vm_sh kubepulse-t2-x-cp "echo hi"; vm_copy "$VM_DIR_POSIX/node-prep.sh" kubepulse-t2-x-w1 "$VM_HOME/node-prep.sh"; vm_ip kubepulse-t2-x-cp' 2>&1)"
+contains "dispatch multipass: vm_ip" "$out" "10.10.0.7"
+contains "dispatch multipass: vm_sh runs multipass exec as root" "$(cat "$T2LOG")" "multipass exec kubepulse-t2-x-cp -- sudo bash -c echo hi"
+contains "dispatch multipass: vm_copy uses multipass transfer into /home/ubuntu" "$(cat "$T2LOG")" "kubepulse-t2-x-w1:/home/ubuntu/node-prep.sh"
+lacks "dispatch multipass: no ssh or az" "$(cat "$T2LOG")" "ssh host="
+t2_reset
+mkdir -p "$T2R/.cache/vm/kubepulse-t2-x"
+printf 'kubepulse-t2-x-cp\t10.240.0.4\t203.0.113.4\nkubepulse-t2-x-w1\t10.240.0.5\t203.0.113.5\n' >"$T2R/.cache/vm/kubepulse-t2-x/hosts.tsv"
+out="$(vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_write_ssh_config; vm_sh kubepulse-t2-x-cp "echo hi"; vm_copy "$VM_DIR_POSIX/node-prep.sh" kubepulse-t2-x-w1 "$VM_HOME/node-prep.sh"; echo "ip=$(vm_ip kubepulse-t2-x-w1) pub=$(vm_public_ip kubepulse-t2-x-w1) home=$VM_HOME"' 2>&1)"
+contains "dispatch azure: private and public IPs from the cache, admin home" "$out" "ip=10.240.0.5 pub=203.0.113.5 home=/home/azureuser"
+log_now="$(cat "$T2LOG")"
+contains "dispatch azure: vm_sh sends the script over stdin to sudo bash -s" "$log_now" "host=kubepulse-t2-x-cp"
+contains "dispatch azure: vm_sh script content" "$log_now" "cmd=sudo bash -s script=echo hi"
+contains "dispatch azure: ssh uses the cluster's own config (-F)" "$log_now" "/.cache/vm/kubepulse-t2-x/ssh_config cmd="
+contains "dispatch azure: vm_copy uses scp into /home/azureuser" "$log_now" "kubepulse-t2-x-w1:/home/azureuser/node-prep.sh"
+scp_line="$(grep '^scp ' "$T2LOG" | head -n 1)"
+case "$scp_line" in *" "[A-Za-z]:/*) nok "dispatch azure: scp source is a POSIX path (scp reads C:/x as host C)" "$scp_line" ;; *) ok "dispatch azure: scp source is a POSIX path (scp reads C:/x as host C)" ;; esac
+lacks "dispatch azure: no multipass" "$log_now" "multipass "
+ssh_cfg="$(cat "$T2R/.cache/vm/kubepulse-t2-x/ssh_config")"
+contains "ssh config: admin user azureuser" "$ssh_cfg" "User azureuser"
+contains "ssh config: per-cluster key, IdentitiesOnly" "$ssh_cfg" "IdentitiesOnly yes"
+contains "ssh config: per-cluster known_hosts" "$ssh_cfg" "/.cache/vm/kubepulse-t2-x/known_hosts"
+check_fails "load_vm_env refuses an unknown provider" vm_lib T2_PROVIDER=gcp -- 'load_vm_env'
+
+# --- name guards
+for bad in prod-vm kubepulse-t2-X kubepulse-t2-a.b "kubepulse-t2-a;b" ""; do
+  check_fails "require_vm_name refuses '$bad'" vm_lib -- "require_vm_name '$bad'"
+done
+t2_reset
+check_fails "vm_sh refuses a VM not named kubepulse-t2-*" vm_lib T2_NAME=x -- 'load_vm_env; vm_sh prod-db-1 "echo never"'
+eq "vm_sh refusal makes no provider call" "" "$(cat "$T2LOG")"
+for bad in ../x PROD -x x- a_b; do
+  check_fails "load_vm_env refuses T2_NAME='$bad'" vm_lib "T2_NAME=$bad" -- 'load_vm_env'
+done
+check "azure_require_rg_name accepts kubepulse-t2-s9" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_require_rg_name kubepulse-t2-s9'
+for bad in prod-rg kubepulse-t2- kubepulse-t1-x Kubepulse-t2-x "kubepulse-t2-x y"; do
+  check_fails "azure_require_rg_name refuses '$bad'" vm_lib T2_PROVIDER=azure T2_NAME=x -- "load_vm_env; azure_require_rg_name '$bad'"
+done
+eq "azure: the resource group is kubepulse-t2-<T2_NAME>" "kubepulse-t2-s9" "$(vm_lib T2_PROVIDER=azure T2_NAME=s9 -- 'load_vm_env; echo "$T2_AZURE_RG"' 2>/dev/null)"
+t2_reset
+check_fails "azure_provider_prepare refuses before the teardown command is written" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_times; azure_provider_prepare'
+check_fails "azure_vm_launch refuses before the teardown command is written" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_times; azure_vm_launch kubepulse-t2-x-cp cp'
+eq "teardown refusals make no Azure call" "" "$(grep '^az ' "$T2LOG")"
+
+# --- T2_ALLOW_CIDR: required and validated, never echoed
+out="$(vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_validate_cidr ""' 2>&1)"
+contains "T2_ALLOW_CIDR is required" "$out" "T2_ALLOW_CIDR is required"
+for bad in 192.0.2.77 192.0.2.77/24 10.0.0.0/8 300.1.1.1/32 abc 192.0.2.0/33 ::1/128; do
+  out="$(vm_lib T2_PROVIDER=azure T2_NAME=x -- "load_vm_env; azure_validate_cidr '$bad'" 2>&1)"
+  rc=$?
+  eq "T2_ALLOW_CIDR '$bad' refused" 1 "$rc"
+  case "$bad" in */*) lacks "T2_ALLOW_CIDR '$bad': the address is not echoed" "$out" "${bad%/*}" ;; esac
+done
+check "T2_ALLOW_CIDR 8.8.8.8/32 accepted" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_validate_cidr 8.8.8.8/32'
+out="$(vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_validate_cidr 192.0.2.7/32' 2>&1)"
+contains "T2_ALLOW_CIDR in a non-public range: accepted with a warning" "$out" "not a public"
+check_fails "image version must be pinned (empty)" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_validate_urn "$T2_AZURE_IMAGE:"'
+check_fails "image version must be pinned (latest)" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_validate_urn "$T2_AZURE_IMAGE:latest"'
+check_fails "image must be Ubuntu 22.04" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_validate_urn Canonical:ubuntu-24_04-lts:server:24.04.202512010'
+check "image with a pinned version accepted" vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_validate_urn "$T2_AZURE_IMAGE:22.04.202512100"'
+eq "kp_redact_ids removes GUIDs, e-mail addresses and subscription paths" \
+  "id <id> in /subscriptions/<id>/resourceGroups/rg, mail <email>" \
+  "$(printf 'id %s in /subscriptions/%s/resourceGroups/rg, mail %s\n' "$CANARY_TEN" "$CANARY_SUB" "$CANARY_MAIL" | vm_lib -- 'kp_redact_ids')"
+
+# --- VXLAN on Azure, kubeadm init with the public IP
+eq "Calico Installation on azure: VXLAN" "installation-vxlan.yaml vxlan" \
+  "$(vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; printf "%s %s" "$(basename "$(t2_calico_installation)")" "$(t2_cni_mode)"' 2>/dev/null)"
+eq "Calico Installation on multipass: BGP + IPIP (S1)" "installation-bgp-ipip.yaml bgp-ipip" \
+  "$(vm_lib T2_NAME=x -- 'load_vm_env; printf "%s %s" "$(basename "$(t2_calico_installation)")" "$(t2_cni_mode)"' 2>/dev/null)"
+check "installation-vxlan.yaml: VXLAN, bgp Disabled, natOutgoing" sh -c 'grep -q "encapsulation: VXLAN" "$1" && grep -q "bgp: Disabled" "$1" && grep -q "natOutgoing: Enabled" "$1" && grep -q "cidr: 192.168.0.0/16" "$1"' sh "$ROOT_POSIX/testbed/assets/calico/installation-vxlan.yaml"
+contains "kubeadm init on azure adds the public IP to the certificate" \
+  "$(vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; t2_kubeadm_init_cmd 10.240.0.4 203.0.113.4' 2>/dev/null)" "--apiserver-cert-extra-sans 203.0.113.4"
+lacks "kubeadm init on multipass has no extra SANs" \
+  "$(vm_lib T2_NAME=x -- 'load_vm_env; t2_kubeadm_init_cmd 10.10.0.7' 2>/dev/null)" "cert-extra-sans"
+check "cluster-init.sh rewrites the kubeconfig server to the public IP, without printing it" \
+  grep -qF 'config set-cluster kubernetes --server "https://$CP_PUBLIC:6443" >/dev/null' "$ROOT_POSIX/testbed/vm/cluster-init.sh"
+check "cluster-init.sh picks the Installation through t2_calico_installation" grep -q 't2_calico_installation' "$ROOT_POSIX/testbed/vm/cluster-init.sh"
+check "testbed/vm scripts make no direct multipass call outside lib-vm.sh" sh -c '! grep -nE "(^|[;&|({[:space:]])multipass[[:space:]]" "$1"/create.sh "$1"/cluster-init.sh "$1"/upgrade.sh "$1"/down.sh "$1"/nodefacts.sh | grep -vE "^[^:]+:[0-9]+:[[:space:]]*#"' sh "$ROOT_POSIX/testbed/vm"
+
+# --- pins
+eq "binary pins: kubeadm v1.33.13" "0d7ba3cb4d8913305d0de966bdd9964f76942bc0274055eb7cb21f67bde4b2b9" "$(vm_lib -- 't2_binary_pin kubeadm v1.33.13')"
+check_fails "binary pins: an unpinned version is refused" vm_lib T2_NAME=x -- 'load_vm_env; vm_prep kubepulse-t2-x-cp binaries v1.99.1 kubeadm'
+for v in v1.23.17 v1.24.17 v1.33.13 v1.34.13 v1.35.12; do
+  for b in kubeadm kubelet kubectl; do
+    check "binary pin $b $v" vm_lib -- "t2_binary_pin $b $v >/dev/null"
+  done
+done
+
+# --- create.sh on Azure: teardown first, cost controls, NSG, no account details printed
+t2_reset
+TD="$T2R/results/tier2/_vm/kubepulse-t2-x/teardown.txt"
+# shellcheck disable=SC2086 # one VAR=value word each
+out="$(t2env $T2_AZ FAKE_TEARDOWN_PATH="$TD" bash "$T2R/testbed/vm/create.sh" 2>&1)"
+rc=$?
+eq "create.sh (azure, fakes) succeeds" 0 "$rc"
+[ "$rc" -eq 0 ] || printf '%s\n' "$out" | tail -n 15 | sed 's/^/        /'
+contains "create.sh writes teardown.txt with the exact command" "$(cat "$TD" 2>/dev/null)" "az group delete --name kubepulse-t2-x --yes"
+contains "create.sh prints the teardown command" "$out" "TEARDOWN"
+contains "create.sh prints the exact teardown command" "$out" "az group delete --name kubepulse-t2-x --yes"
+AZLOG="$(grep '^az ' "$T2LOG")"
+eq "create.sh: no Azure resource call before the teardown file exists" "" \
+  "$(printf '%s\n' "$AZLOG" | grep -E '^az (group create|network|vm create|vm auto-shutdown|consumption)' | grep -F '[teardown=no]')"
+first_vm_create="$(grep -n '^az vm create' "$T2LOG" | head -n 1 | cut -d: -f1)"
+first_teardown_yes="$(grep -n '\[teardown=yes\]' "$T2LOG" | head -n 1 | cut -d: -f1)"
+check "create.sh: teardown written before the first az vm create" test -n "$first_vm_create" -a -n "$first_teardown_yes" -a "${first_teardown_yes:-0}" -le "${first_vm_create:-0}"
+eq "create.sh: one az vm create per node (cp, w1, w2)" 3 "$(printf '%s\n' "$AZLOG" | grep -c '^az vm create')"
+eq "create.sh: auto-shutdown on every VM" 3 "$(printf '%s\n' "$AZLOG" | grep -E '^az vm auto-shutdown .*--time [0-2][0-9][0-5][0-9]' | grep -c .)"
+eq "create.sh: budget of 10 USD on the resource group" 1 "$(printf '%s\n' "$AZLOG" | grep '^az consumption budget create' | grep -- '--amount 10 ' | grep -c -- '--resource-group kubepulse-t2-x')"
+eq "create.sh: resource group tagged purpose and expires" 1 "$(printf '%s\n' "$AZLOG" | grep '^az group create --name kubepulse-t2-x' | grep -- 'purpose=kubepulse-tier2' | grep -c 'expires=20')"
+vmc="$(printf '%s\n' "$AZLOG" | grep '^az vm create' | head -n 1)"
+for want in "--image Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:22.04.202512100" "--size Standard_B2s" \
+  "--admin-username azureuser" "--public-ip-sku Standard" "--nsg kubepulse-t2-x-nsg" "--nsg-rule NONE" \
+  "--location southeastasia" "--authentication-type ssh" "--resource-group kubepulse-t2-x"; do
+  contains "az vm create has $want" "$vmc" "$want"
+done
+rules="$(printf '%s\n' "$AZLOG" | grep '^az network nsg rule create')"
+eq "NSG: exactly two inbound rules" 2 "$(printf '%s\n' "$rules" | grep -c .)"
+eq "NSG: both rules allow only T2_ALLOW_CIDR" 2 "$(printf '%s\n' "$rules" | grep -c -- '--source-address-prefixes 8.8.8.8/32 ')"
+eq "NSG: ports 22 and 6443" "22 6443" "$(printf '%s\n' "$rules" | sed -n 's/.*--destination-port-ranges \([0-9]*\).*/\1/p' | sort -n | tr '\n' ' ' | sed 's/ $//')"
+contains "NSG attached to the subnet" "$AZLOG" "network vnet subnet update --resource-group kubepulse-t2-x --vnet-name kubepulse-t2-x-vnet --name kubepulse-t2-x-subnet --network-security-group kubepulse-t2-x-nsg"
+contains "ssh-keygen: ed25519 key with a non-identifying comment" "$(grep '^ssh-keygen' "$T2LOG")" "-t ed25519 -N  -C kubepulse-t2-x"
+contains "create.sh copies node-prep.sh with scp" "$(grep '^scp ' "$T2LOG")" "kubepulse-t2-x-cp:/home/azureuser/node-prep.sh"
+contains "create.sh passes the pinned kubeadm sha256 to node-prep.sh" "$(grep '^ssh ' "$T2LOG")" "PIN_KUBEADM=6d3f732fe1eabd91c98ff0ee66c6c8b4fcbdee9e99c2c8606f0fa5ff57b4ea65"
+for c in "$CANARY_SUB" "$CANARY_TEN" "$CANARY_MAIL" 8.8.8.8; do
+  lacks "create.sh output holds no account detail or allowed address ($c)" "$out" "$c"
+done
+lacks "teardown.txt holds no account detail" "$(cat "$TD" 2>/dev/null)" "$CANARY_SUB"
+check "create.sh leaves no account details in the cache" sh -c '! grep -rqF -e "$2" -e "$3" "$1"' sh "$T2R/.cache" "$CANARY_SUB" "$CANARY_TEN"
+
+# create.sh refusals: nothing is created and no teardown file is needed
+t2_reset
+out="$(t2env T2_PROVIDER=azure T2_NAME=x T2_AZURE_IMAGE_VERSION=22.04.202512100 KUBEPULSE_SANDBOX_CONTEXTS='kubepulse-t2-*' bash "$T2R/testbed/vm/create.sh" 2>&1)"
+check_fails "create.sh refuses without T2_ALLOW_CIDR" test "$?" -eq 0
+contains "create.sh without T2_ALLOW_CIDR says why" "$out" "T2_ALLOW_CIDR is required"
+eq "create.sh without T2_ALLOW_CIDR makes no Azure call at all" "" "$(grep '^az ' "$T2LOG")"
+t2_reset
+# shellcheck disable=SC2086
+out="$(t2env $T2_AZ T2_AZURE_IMAGE_VERSION= bash "$T2R/testbed/vm/create.sh" 2>&1)"
+contains "create.sh refuses an unpinned image" "$out" "image version is not pinned"
+t2_reset
+# shellcheck disable=SC2086
+out="$(t2env $T2_AZ FAKE_AZ_LOGGED_OUT=1 bash "$T2R/testbed/vm/create.sh" 2>&1)"
+contains "create.sh refuses when az is not signed in" "$out" "not signed in"
+eq "create.sh not signed in: no create call" "" "$(grep -E '^az (group create|vm create)' "$T2LOG")"
+t2_reset
+# shellcheck disable=SC2086
+out="$(t2env $T2_AZ KUBEPULSE_SANDBOX_CONTEXTS= bash "$T2R/testbed/vm/create.sh" 2>&1)"
+contains "create.sh refuses until the user allows kubepulse-t2-* contexts" "$out" "not a sandbox context"
+eq "create.sh not allowed: no Azure call" "" "$(grep '^az ' "$T2LOG")"
+t2_reset
+# shellcheck disable=SC2086
+out="$(t2env $T2_AZ FAKE_AZ_BUDGET_FAIL=1 FAKE_TEARDOWN_PATH="$TD" bash "$T2R/testbed/vm/create.sh" 2>&1)"
+rc=$?
+eq "create.sh stops when the budget cannot be created" 1 "$rc"
+contains "budget failure: asks for a budget in the portal" "$out" "Cost Management > Budgets"
+contains "budget failure: names T2_BUDGET_OK=1" "$out" "T2_BUDGET_OK=1"
+eq "budget failure: no VM is created" "" "$(grep '^az vm create' "$T2LOG")"
+for c in "$CANARY_SUB" "$CANARY_TEN" "$CANARY_MAIL"; do
+  lacks "budget failure: the az error is shown without account details ($c)" "$out" "$c"
+done
+contains "budget failure: the az error is shown, redacted" "$out" "BudgetsNotSupported"
+t2_reset
+# shellcheck disable=SC2086
+out="$(t2env $T2_AZ FAKE_AZ_BUDGET_FAIL=1 T2_BUDGET_OK=1 FAKE_TEARDOWN_PATH="$TD" bash "$T2R/testbed/vm/create.sh" 2>&1)"
+eq "budget failure with T2_BUDGET_OK=1: continues (exit 0)" 0 "$?"
+eq "budget failure with T2_BUDGET_OK=1: the VMs are created" 3 "$(grep -c '^az vm create' "$T2LOG")"
+
+# --- down.sh on Azure deletes only kubepulse-t2-<name>, waits and confirms
+t2_reset
+: >"$T2STATE/rg-kubepulse-t2-x"
+: >"$T2STATE/rg-prod-rg"
+: >"$T2STATE/rg-kubepulse-t2-other"
+mkdir -p "$T2R/.cache/vm/kubepulse-t2-x"
+: >"$T2R/.cache/vm/kubepulse-t2-x/id_ed25519"
+out="$(t2env T2_PROVIDER=azure T2_NAME=x bash "$T2R/testbed/vm/down.sh" 2>&1)"
+eq "down.sh (azure) succeeds" 0 "$?"
+eq "down.sh deletes exactly one group, kubepulse-t2-x" "az group delete --name kubepulse-t2-x --yes" \
+  "$(grep '^az group delete' "$T2LOG" | sed 's/ -o none//; s/ \[teardown=[a-z]*\]//')"
+check "down.sh leaves other groups alone (prod-rg)" test -f "$T2STATE/rg-prod-rg"
+check "down.sh leaves other Tier 2 groups alone" test -f "$T2STATE/rg-kubepulse-t2-other"
+check_fails "down.sh deleted kubepulse-t2-x" test -f "$T2STATE/rg-kubepulse-t2-x"
+contains "down.sh confirms the deletion" "$out" "confirmed: resource group kubepulse-t2-x does not exist"
+check_fails "down.sh removes the cluster's cache (SSH key, kubeconfig)" test -e "$T2R/.cache/vm/kubepulse-t2-x"
+for c in "$CANARY_SUB" "$CANARY_TEN" "$CANARY_MAIL"; do lacks "down.sh prints no account details ($c)" "$out" "$c"; done
+t2_reset
+out="$(t2env T2_PROVIDER=azure T2_NAME=x bash "$T2R/testbed/vm/down.sh" 2>&1)"
+contains "down.sh without the group: nothing to delete, confirmed" "$out" "confirmed: resource group kubepulse-t2-x does not exist"
+eq "down.sh without the group: no delete call" "" "$(grep '^az group delete' "$T2LOG")"
+t2_reset
+: >"$T2STATE/rg-prod"
+out="$(t2env T2_PROVIDER=azure T2_NAME='../../prod' bash "$T2R/testbed/vm/down.sh" 2>&1)"
+check_fails "down.sh refuses an invalid T2_NAME" test "$?" -eq 0
+eq "down.sh invalid name: no Azure call" "" "$(grep '^az ' "$T2LOG")"
+t2_reset
+out="$(t2env T2_NAME=x bash "$T2R/testbed/vm/down.sh" 2>&1)"
+eq "down.sh (multipass) without VMs succeeds" 0 "$?"
+eq "down.sh (multipass) makes no Azure call" "" "$(grep '^az ' "$T2LOG")"
+
+# --- node facts over SSH: parity with the agent's golden record, redaction, snapshot validation
+t2_reset
+mkdir -p "$T2R/.cache/vm/kubepulse-t2-x"
+printf 'kubepulse-t2-x-cp\t10.240.0.4\t203.0.113.4\nkubepulse-t2-x-w1\t10.240.0.5\t203.0.113.5\n' >"$T2R/.cache/vm/kubepulse-t2-x/hosts.tsv"
+vm_lib T2_PROVIDER=azure T2_NAME=x -- 'load_vm_env; azure_write_ssh_config' >/dev/null 2>&1
+NF="$TMP/t2-nodefacts.jsonl"
+out="$(t2env T2_PROVIDER=azure T2_NAME=x T2_WORKERS=1 bash "$T2R/testbed/vm/nodefacts.sh" --out "$NF" 2>&1)"
+eq "nodefacts.sh succeeds" 0 "$?"
+eq "nodefacts.sh: one record per VM" 2 "$(grep -c . "$NF" 2>/dev/null)"
+nf_check="$(kp_py -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from kubepulse.snapshot.nodefacts import NodeFacts
+golden = json.load(open(sys.argv[3], encoding="utf-8"))
+recs = {}
+for line in open(sys.argv[2], encoding="utf-8"):
+    r = NodeFacts.from_dict(json.loads(line))
+    recs[r.node] = r.to_dict()
+cp, w1 = recs["kubepulse-t2-x-cp"], recs["kubepulse-t2-x-w1"]
+out = []
+out.append("source=" + cp["source"] + "," + w1["source"])
+out.append("parity=" + ",".join(k for k in ("cgroup", "runtime", "kernel", "boot_id", "kubelet", "static_pods", "cni", "kernel_modules") if cp[k] != golden[k]))
+out.append("w1cgroup=" + str(w1["cgroup"]["version"]))
+out.append("w1flags=" + " ".join(w1["kubelet"]["flags"] or []))
+print("\n".join(out))
+' "$(kp_native_path "$T2R/core")" "$(kp_native_path "$NF")" "$(kp_native_path "$AGENT_FIXTURES/golden/nodefacts-cp-v2.json")" 2>&1 | tr -d '\r')"
+contains "nodefacts.sh: records parse with the core reader, source vm-ssh" "$nf_check" "source=vm-ssh,vm-ssh"
+contains "nodefacts.sh: the control plane matches the agent's golden record (cgroup, runtime, kernel, boot_id, kubelet, static_pods, cni, kernel_modules)" "$nf_check" "parity="$'\n'
+contains "nodefacts.sh: cgroup v1 on the worker (tmpfs)" "$nf_check" "w1cgroup=v1"
+contains "nodefacts.sh: worker kubelet flags redacted like the agent (bootstrap token)" "$nf_check" "--bootstrap-token=<redacted>"
+contains "nodefacts.sh: worker kubelet flags from kubeadm-flags.env and /etc/default/kubelet" "$nf_check" "--node-ip=10.0.0.7"
+lacks "nodefacts.sh: no key or kubeconfig path reaches the file" "$(cat "$NF")" "/etc/kubernetes/pki"
+lacks "nodefacts.sh: the fixture's bootstrap token never reaches the file" "$(cat "$NF")" "FIXTURE-SECRET"
+lacks "nodefacts.sh: the fixture's bootstrap token never reaches the log" "$out" "FIXTURE-SECRET"
+bundle="$(KPNF_ROOT="$AGENT_FIXTURES/rootfs/cp-v2" PATH="$T2REMOTE:$PATH" bash "$ROOT_POSIX/testbed/vm/nodefacts-remote.sh")"
+eq "nodefacts-remote.sh never opens calico-kubeconfig (it holds a token)" 0 "$(printf '%s\n' "$bundle" | grep -c "$(printf 'cat\t/etc/cni/net.d/calico-kubeconfig')")"
+eq "nodefacts-remote.sh reads only the first CNI config" "/etc/cni/net.d/10-calico.conflist" \
+  "$(printf '%s\n' "$bundle" | awk -F'\t' '$2 == "cat" && $3 ~ /^\/etc\/cni\// {print $3}')"
+eq "nodefacts-remote.sh: one line per item, all KPNF1" "" "$(printf '%s\n' "$bundle" | grep -v "^KPNF1$(printf '\t')")"
+eq "nodefacts.sh reads over SSH only (no az, no kubectl)" "" "$(grep -E '^(az|kubectl) ' "$T2LOG")"
+: >"$T2LOG"
+out="$(t2env T2_PROVIDER=azure T2_NAME=x T2_WORKERS=1 FAKE_SSH_DOWN=kubepulse-t2-x-w1 bash "$T2R/testbed/vm/nodefacts.sh" --out "$NF.down" 2>&1)"
+eq "nodefacts.sh with one VM down still succeeds" 0 "$?"
+eq "nodefacts.sh with one VM down: only the reachable VM gets a record" "kubepulse-t2-x-cp" \
+  "$(kp_py "$KP_JSON_PY" get "$(kp_native_path "$NF.down")" node | tr -d '\r')"
+contains "nodefacts.sh with one VM down: says the analyzer will report missing_facts" "$out" "missing_facts"
+# A snapshot holding these records, written by the core writer (testbed/snapshot.py --nodefacts-file
+# itself is tested in core/tests/testbed with a fake kubectl), must load like `kubepulse snapshot validate`.
+check "nodefacts.sh output validates in a snapshot (the loader of kubepulse snapshot validate)" kp_py -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from kubepulse.snapshot.nodefacts import NodeFacts
+from kubepulse.snapshot.reader import load_snapshot
+from kubepulse.snapshot.writer import write_snapshot
+records = [NodeFacts.from_dict(json.loads(l)) for l in open(sys.argv[2], encoding="utf-8") if l.strip()]
+nodes = [{"apiVersion": "v1", "kind": "Node", "metadata": {"name": r.node}, "status": {"nodeInfo": {"kubeletVersion": "v1.33.13"}}} for r in records]
+write_snapshot(sys.argv[3], nodes, source="kubectl", nodefacts=records, server_version="v1.33.13", context="kubepulse-t2-x")
+s = load_snapshot(sys.argv[3])
+assert len(s.nodefacts) == 2 and {f.source for f in s.nodefacts} == {"vm-ssh"}, s.nodefacts
+assert s.nodefacts_by_node["kubepulse-t2-x-w1"].cgroup.version == "v1"
+' "$(kp_native_path "$T2R/core")" "$(kp_native_path "$NF")" "$(kp_native_path "$TMP/t2-snap")"
+
+# --- runner: refuses before anything is created
+t2_reset
+out="$(t2env bash "$T2R/scenarios/run-t2.sh" "$T2R/scenarios/S9-removed-kubelet-flag" 2>&1)"
+check_fails "run-t2.sh refuses without the user's kubepulse-t2-* sandbox pattern" test "$?" -eq 0
+contains "run-t2.sh refusal says not a sandbox context" "$out" "not a sandbox context"
+check_fails "run-t2.sh refusal creates no run directory" test -d "$T2R/results/tier2"
+eq "run-t2.sh refusal makes no provider call" "" "$(grep -E '^(az|multipass launch|ssh) ' "$T2LOG")"
+t2_reset
+out="$(t2env T2_PROVIDER=azure KUBEPULSE_SANDBOX_CONTEXTS='kubepulse-t2-*' T2_AZURE_IMAGE_VERSION=22.04.202512100 bash "$T2R/scenarios/run-t2.sh" "$T2R/scenarios/S9-removed-kubelet-flag" 2>&1)"
+contains "run-t2.sh on azure without T2_ALLOW_CIDR stops at the static checks" "$out" "T2_ALLOW_CIDR is required"
+check_fails "run-t2.sh static-check failure creates no run directory" test -d "$T2R/results/tier2"
+out="$(t2env bash "$T2R/scenarios/run.sh" "$T2R/scenarios/S9-removed-kubelet-flag" --with-kubepulse 2>&1)"
+contains "run.sh: Tier 2 scenarios refuse --with-kubepulse" "$out" "Tier 2 scenario"
+# run.sh --check on a broken Tier 2 scenario
+BADS="$TMP/S9-bad"
+rm -rf "$BADS"
+cp -r "$ROOT_POSIX/scenarios/S9-removed-kubelet-flag" "$BADS"
+sed -i 's/^K8S_TO=.*/K8S_TO=v1.34.99/' "$BADS/scenario.env"
+out="$(bash "$ROOT_POSIX/scenarios/run.sh" "$BADS" --check 2>&1)"
+contains "run.sh --check (Tier 2): an unpinned Kubernetes version is refused" "$out" "no pinned sha256 for kubeadm v1.34.99"
+sed -i 's/^K8S_TO=.*/K8S_TO=v1.35.12/' "$BADS/scenario.env"
+out="$(bash "$ROOT_POSIX/scenarios/run.sh" "$BADS" --check 2>&1)"
+contains "run.sh --check (Tier 2): K8S_TO must match TARGET_VERSION" "$out" "is not TARGET_VERSION"
+sed -i 's/^K8S_TO=.*/K8S_TO=v1.34.13/; s/^CALICO_VERSION=.*/CALICO_VERSION=v3.31.6/' "$BADS/scenario.env"
+out="$(bash "$ROOT_POSIX/scenarios/run.sh" "$BADS" --check 2>&1)"
+contains "run.sh --check (Tier 2): unpinned Calico manifests are refused" "$out" "is not pinned"
+
+# --- preflight is read-only and prints no account details
+t2_reset
+# shellcheck disable=SC2086
+out="$(t2env $T2_AZ T2_PREFLIGHT_PRICES=0 bash "$T2R/testbed/vm/azure-preflight.sh" 2>&1)"
+contains "azure-preflight.sh: newest image version" "$out" "22.04.202512100"
+eq "azure-preflight.sh makes only read-only az calls" "" \
+  "$(grep '^az ' "$T2LOG" | grep -vE '^az (account show|vm image list|vm list-skus|vm list-usage|group list|version)')"
+for c in "$CANARY_SUB" "$CANARY_TEN" "$CANARY_MAIL" 8.8.8.8; do lacks "azure-preflight.sh prints no account detail or allowed address ($c)" "$out" "$c"; done
 
 # ------------------------------------------------------------------ summary
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

@@ -62,8 +62,8 @@ Every workaround and every fact that is not verified yet goes here, with a date 
 
 **Not pinned:**
 - The Calico component images (`calico/node:v3.25.2` and others) that the operator deploys are referenced by tag, not digest.
-- Tier 2 containerd (Ubuntu apt) and the Ubuntu 22.04 Multipass image.
-- Tier 2 Kubernetes binaries are checked against the `.sha256` files that dl.k8s.io serves next to them. That catches corruption but not a compromised origin.
+- Tier 2 containerd (Ubuntu apt; held for a run with `apt-mark hold`, its version is in the node facts) and the Ubuntu 22.04 Multipass image.
+- Tier 2 Kubernetes binaries: until 2026-12-24 they were checked only against the `.sha256` files that dl.k8s.io serves next to them, which catches corruption but not a compromised origin. They are pinned now (`vm/k8s-binaries.sha256`, see "Tier 2 on Azure" below).
 
 ## Verified facts (2026-12-12)
 
@@ -76,6 +76,34 @@ Every workaround and every fact that is not verified yet goes here, with a date 
 - **Calico support.** Calico v3.25 is tested against Kubernetes v1.23–v1.28 (https://docs.tigera.io/calico/3.25/getting-started/kubernetes/requirements). Calico v3.29 is tested against v1.29–v1.32 (`.../3.29/...`).
 - **Installation fields.** The Installation CRD in tigera-operator v3.25.2 has `calicoNetwork.bgp`, `ipPools[].encapsulation` (with an `IPIP` enum value), `ipPools[].natOutgoing` and `nodeAddressAutodetectionV4.firstFound`.
 
+## Tier 2 on Azure, and the 1.33 to 1.35 pins (2026-12-24)
+
+Written offline for S9, S10 and S13 (plan: real-upgrade tests on Azure VMs). Nothing has run on Azure or on a VM. All checks so far are against fakes (`testbed/tests/run.sh`, section 7).
+
+| Item | Pin | Source (fetched 2026-12-24) |
+|---|---|---|
+| Kubernetes binaries (kubeadm, kubelet, kubectl; amd64) for v1.23.17, v1.24.17, v1.33.13, v1.34.13, v1.35.12 | sha256 in `vm/k8s-binaries.sha256` | the `.sha256` files dl.k8s.io publishes next to each binary. `node-prep.sh` refuses a binary without a pin, and stops when the pin differs from the published file on the day |
+| Newest patches | 1.33.13, 1.34.13, 1.35.12 | `https://dl.k8s.io/release/stable-1.NN.txt` |
+| Calico for 1.33 to 1.35 | v3.31.7, operator `quay.io/tigera/operator:v1.40.15` | GitHub tags (`git/matching-refs/tags/v3.31.`); v3.31 is tested with 1.32, 1.33, 1.34 and 1.35 (docs.tigera.io/calico/3.31/getting-started/kubernetes/requirements) |
+| `tigera-operator-v3.31.7.yaml`, `operator-crds-v3.31.7.yaml` | sha256 in `assets/calico/checksums.sha256` | **computed locally** from raw.githubusercontent.com. From 3.30 on, the operator CRDs ship separately ("kubectl create -f .../operator-crds.yaml", 3.31 on-premises install page); `cluster-init.sh` applies them when they are pinned |
+| crictl v1.34.0 (amd64), in the S9, S10 and S13 `scenario.env` | `a8ff2a3edb37a98daf3aba7c3b284fe0aa5bff24166d896ab9ef64c8913c9f51` | the release's `.tar.gz.sha256` |
+| Azure image | `Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2`; **the version is not pinned yet** | to be pinned from the read-only `vm/azure-preflight.sh` before the first run (`T2_AZURE_IMAGE_VERSION`); the scripts refuse empty and `latest` |
+| Azure prices, `southeastasia`, Linux pay-as-you-go | Standard_B2s 0.0528 USD/h; Standard static public IP 0.005 USD/h; E4 Standard SSD 2.40 USD/month | Azure Retail Prices API (`prices.azure.com/api/retail/prices`) |
+
+**Facts checked in the sources (2026-12-24):**
+- `--register-schedulable` is defined and deprecated in kubelet v1.33.13 (`cmd/kubelet/app/options/options.go`), absent in v1.34.13, and CHANGELOG-1.34 says it was removed. Kubelet v1.34.13 returns "failed to parse kubelet flag" on an unknown flag (`cmd/kubelet/app/server.go`).
+- On upgrade, kubeadm v1.34.13 (NodeLocalCRISocket, beta and on by default in `cmd/kubeadm/app/features/features.go`) rewrites `kubeadm-flags.env` without `--container-runtime-endpoint` and keeps the other flags (`cmd/kubeadm/app/phases/upgrade/postupgrade.go`).
+- kubeadm v1.34.13 writes `--pod-infra-container-image` (`cmd/kubeadm/app/phases/kubelet/flags.go`); v1.35.12 does not. CHANGELOG-1.35 says kubeadm removes the flag from `kubeadm-flags.env` during upgrade (PR #133778).
+- CHANGELOG-1.35: the kubeadm 1.35 SystemVerification preflight errors on cgroup v1 only when the detected kubelet is 1.35 or newer, and warns otherwise.
+- Ubuntu jammy ships systemd 249.11; its `systemd(1)` documents `systemd.unified_cgroup_hierarchy`.
+- Azure: "For the API released after March 31, 2026, new virtual networks default to using private subnets" (learn.microsoft.com, default outbound access). That is why every Tier 2 VM gets its own public IP.
+
+**Design notes:**
+- On Azure, everything lives in one resource group `kubepulse-t2-<name>`, so that one `az group delete` removes all of it. The teardown command is written before the first resource exists.
+- Azure CLI errors are shown only after `kp_redact_ids` removes GUIDs, e-mail addresses and `/subscriptions/<id>` paths, and they are never stored.
+- The scripts never print or record `T2_ALLOW_CIDR`. The manifest keeps its prefix length only.
+- Node facts over SSH read the host's own versions (`uname -r`, `/etc/os-release`, `kubelet --version`, `containerd --version`). The agent reads node status instead. During S9 and S13 the host's versions are the ones that matter, because the new kubelet never reports.
+
 ## UNVERIFIED (check on the first run, then move the item up with the date)
 
 1. kindest/node v1.23.17 boots under kind v0.20.0 on Docker Desktop (WSL 2 backend, cgroup v2) on this machine. If it does not, fall back to Tier 2 or the `calico-rr` profile (`S1_PROFILE=calico-rr`), and say which one the paper used.
@@ -86,3 +114,13 @@ Every workaround and every fact that is not verified yet goes here, with a date 
 6. After the label removal, BIRD drops the sessions and withdraws the routes within seconds, so impact comes well within the 300 s window. With graceful restart, stale routes could linger for up to 120 s; that is still within the window.
 7. `docker ps --filter 'name=^kubepulse-'` treats `^` as an anchor (`doctor.sh`).
 8. All of `testbed/vm/`, including the advice to use `T2_POD_CIDR=10.244.0.0/16` on macOS.
+9. Azure, all of `vm/lib-azure.sh`, never run against Azure:
+   - `az consumption budget create --resource-group` on this subscription type (preview command group);
+   - that `--nsg <existing> --nsg-rule NONE` attaches the NSG without adding an SSH-from-anywhere rule;
+   - that Trusted Launch, the CLI default for gen2 images, allows the S13 GRUB edit;
+   - that `az vm show --show-details --query privateIps|publicIps -o tsv` prints one address each;
+   - that Git Bash's ssh accepts the key on NTFS (OpenSSH skips the permission check without POSIX permissions);
+   - that cloud-init finishes before `apt-get` (`cloud-init status --wait`, plus `DPkg::Lock::Timeout=600`).
+10. Calico v3.31.7 with VXLAN and `bgp: Disabled` becomes Available on Azure VMs with no extra Felix settings.
+11. S9's kubelet log line ("failed to parse kubelet flag: unknown flag: --register-schedulable" is predicted); S13's kubelet log line (unknown); whether kubeadm 1.35 writes `failCgroupV1` into a cgroup v1 node's kubelet config.
+12. That `update-grub` on Azure's and Multipass's Ubuntu 22.04 images writes `/boot/grub/grub.cfg`, and that `systemd.unified_cgroup_hierarchy=0` gives `/sys/fs/cgroup` as `tmpfs` after the reboot.

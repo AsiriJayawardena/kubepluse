@@ -1,0 +1,24 @@
+# tigera-operator Installation: Calico VXLAN without BGP, for the Tier 2 VMs on Azure
+# (testbed/vm/, T2_PROVIDER=azure; selected by lib-vm.sh t2_calico_installation and recorded as
+# cni_mode=vxlan in the run manifest). Azure does not carry IP-in-IP: "VXLAN is supported in some
+# environments where IP in IP is not (for example, Azure)"
+# (https://docs.tigera.io/calico/3.31/networking/configuring/vxlan-ipip, retrieved 2026-12-24).
+# This is a deviation from S1's BGP + IPIP Installation, so S1 does not run on Azure (its fault
+# needs BGP in the data path). The fields exist in the Installation CRD of Calico v3.31.7
+# (operator-crds.yaml: bgp Enabled|Disabled; encapsulation includes VXLAN; natOutgoing).
+apiVersion: operator.tigera.io/v1
+kind: Installation
+metadata:
+  name: default
+spec:
+  calicoNetwork:
+    bgp: Disabled
+    ipPools:
+      - cidr: 192.168.0.0/16
+        blockSize: 26
+        encapsulation: VXLAN
+        natOutgoing: Enabled
+        nodeSelector: all()
+    # One NIC per node (eth0 on Azure); firstFound skips vxlan.calico, cali*, docker*.
+    nodeAddressAutodetectionV4:
+      firstFound: true

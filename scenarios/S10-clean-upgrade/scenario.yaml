@@ -1,0 +1,94 @@
+# S10: clean upgrade, the false-positive control (Tier 2, a real kubeadm upgrade). Spec:
+# docs/specs/scenarios.md (S10). Ground truth is written before the scripts and is never changed to
+# make the analyzer or a detector pass (report false positives instead).
+id: S10
+slug: S10-clean-upgrade
+name: "Clean upgrade 1.34 -> 1.35 (false-positive control)"
+summary: >-
+  A kubeadm cluster with standard workloads (a 3-replica Deployment behind a Service with a PDB, and a
+  probe DaemonSet on every node) gets the official kubeadm upgrade v1.34.13 -> v1.35.12 with nothing
+  wrong in it. Nothing should break, and the analyzer should raise no high-or-above finding that the
+  upgrade does not bear out. S10 feeds the false-positive rates of E1 (and of E2 once KubePulse runs on
+  the VMs).
+category: none
+detection_modes:
+  pre_change: true                    # the analyzer runs; the expectation is "nothing high or above"
+  runtime: []
+
+testbed:
+  tier: 2
+  profile: tier2-vm
+  recipe: testbed/vm/
+  provider: "multipass or azure (T2_PROVIDER; recorded in the run manifest)"
+  nodes: {control_plane: 1, workers: 2}
+  os: "Ubuntu 22.04 LTS (Azure: Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2, version pinned per run)"
+  azure: {size: Standard_B2s, location: southeastasia}
+  cni: {name: calico, version: v3.31.7, mode: "vxlan on azure (no BGP), bgp-ipip mesh on multipass (manifest cni_mode)"}
+  container_runtime: "containerd from Ubuntu 22.04 apt, held for the run; the version is in the node facts"
+  probe_image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+  node_facts: "testbed/vm/nodefacts.sh over SSH (source vm-ssh), into snapshot-pre and snapshot-post"
+
+versions:
+  current: "1.34"
+  target: "1.35"
+  from: v1.34.13
+  to: v1.35.12
+
+precondition:
+  - "setup.sh: testbed/vm/create.sh and cluster-init.sh, a kubeadm v1.34.13 cluster (kubepulse-t2-s10-cp, -w1, -w2) with Calico v3.31.7"
+  - "setup.sh: the S1 probe DaemonSet (scenarios/S1-reddit-rr/manifests/probe.yaml, namespace kubepulse-probe) and manifests/workload.yaml (namespace s10: Deployment s10-web with 3 replicas, Service, PodDisruptionBudget maxUnavailable 1)"
+  - "inject.sh and control.sh are documented no-ops: S10 has no fault"
+  - "the runner waits until verify.sh is healthy, then takes snapshot-pre with node facts"
+
+fault:
+  method: none
+  action: "none: the clean upgrade (testbed/vm/upgrade.sh, run by scenarios/run-t2.sh) is the only action, in both modes"
+  script: inject.sh
+  equivalence:
+    claim: n/a (no fault)
+    sources: []
+    not_reproduced:
+      - "no KubePulse on the VMs: the runtime half of S10 (no pause recommendation) is not run (ground_truth.runtime.recommendation)"
+      - "on Azure the CNI runs VXLAN without BGP, not the BGP mesh of the spec (Azure does not carry IP-in-IP)"
+  real_upgrade_validation:
+    status: not-needed                # the run is the real upgrade
+    tier: 2
+    recipe: testbed/vm/
+
+ground_truth:
+  pre_change:
+    expected_findings: []             # nothing in this cluster breaks on the upgrade
+    match: control                    # both modes are checked like a control run (scenario.env PRECHANGE_MATCH)
+  runtime:
+    impact:
+      metric: clean_upgrade_health    # verify.sh: cross-node pod-to-pod HTTP success ratio, plus nodes Ready and s10-web available
+      healthy_min: 0.9
+      impacted_below: 0.5
+      within_s: 300                   # polled during the upgrade and IMPACT_TIMEOUT_S after its last step
+      expected: false
+    recommendation:
+      expected: no_pause
+      status: not_run
+      reason: >-
+        needs KubePulse (core, agent, canary, metrics store) installed on the VMs, which means moving the
+        ~1 GB core image and the agent images to cloud VMs; that needs its own plan (Tier 2 plan, part B).
+        Recorded here so the S10 runtime row of E2 reads "not run", not "passed".
+    expected_detections: []
+
+control:
+  action: "none (identical to the fault run): the same clean upgrade"
+  script: control.sh
+  expected:
+    impact: false
+  expected_findings: []               # documented, allowed high-or-above findings: none
+
+references:
+  - https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+  - https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
+  - https://docs.tigera.io/calico/3.31/getting-started/kubernetes/requirements
+
+notes:
+  - "Version pair (2026-12-24): 1.34.13 -> 1.35.12, the newest patch of each minor (dl.k8s.io stable-1.34.txt and stable-1.35.txt), the pair S13 uses, both tested with Calico v3.31. Chosen before any run and not for the analyzer's sake."
+  - "Prediction, not ground truth, and deliberately not listed in control.expected_findings: kubeadm 1.34 writes --pod-infra-container-image into every node's kubeadm-flags.env (cmd/kubeadm/app/phases/kubelet/flags.go at v1.34.13), so the analyzer is expected to raise k8s-1.35-kubelet-pod-infra-container-image-flag-removed (critical) on all three nodes from their node facts. kubeadm 1.35 'will attempt to remove the flag from the file /var/lib/kubelet/kubeadm-flags.env' during upgrade (CHANGELOG-1.35, PR #133778), so on this kubeadm flow the upgrade should not break. If both happen, the run records unexpected_high: report it as a false positive for E1 (the author decides whether the KB entry should model kubeadm's cleanup); do not whitelist it here. snapshot-post's node facts show whether kubeadm removed the flag."
+  - "T2_NAME is fixed to s10 in scenario.env (VM names kubepulse-t2-s10-*)."
+  - "inject.sh and control.sh are no-ops, so fault and control runs are the same experiment; reported runs: 3 on fresh clusters (any mode), listed in README.md."

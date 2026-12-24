@@ -21,6 +21,9 @@
 # Optional scenario files read by the runner: recover.sh (restore the fault and observe recovery,
 # for example the S15 node restart) and ground-truth.json, written by the scenario into the run
 # directory (scenario-specific ground-truth checks), which result.json embeds as `ground_truth`.
+#
+# Tier 2 scenarios (scenario.env sets TIER=2: S9, S10, S13) run real kubeadm upgrades on VMs
+# (testbed/vm/). --check validates them here; a run is handed to scenarios/run-t2.sh.
 set -uo pipefail
 
 # shellcheck source=testbed/lib.sh
@@ -29,7 +32,7 @@ KP_LOG_TAG=run
 SCENARIO_TOOL="$KP_ROOT/scenarios/lib/scenario_tool.py"
 
 usage() {
-  sed -n '2,23p' "$KP_ROOT/scenarios/run.sh" | sed 's/^# \{0,1\}//'
+  sed -n '2,26p' "$KP_ROOT/scenarios/run.sh" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 
@@ -101,8 +104,43 @@ check_contract() {
     done
     case "$IMPACT_TIMEOUT_S$POLL_INTERVAL_S" in *[!0-9]*) die "$SLUG/scenario.env: IMPACT_TIMEOUT_S and POLL_INTERVAL_S must be integers" ;; esac
     case "$EXPECT_IMPACT" in true | false) ;; *) die "$SLUG/scenario.env: EXPECT_IMPACT must be true or false" ;; esac
-    [ -f "$KP_ROOT/testbed/profiles/$PROFILE.env" ] || die "$SLUG/scenario.env: unknown profile $PROFILE"
+    if [ "${TIER:-1}" = 2 ]; then
+      check_contract_tier2
+    else
+      [ -f "$KP_ROOT/testbed/profiles/$PROFILE.env" ] || die "$SLUG/scenario.env: unknown profile $PROFILE"
+    fi
   ) || exit 1
+}
+
+# check_contract_tier2: Tier 2 settings (runs in check_contract's subshell, after scenario.env).
+# The VM recipe's pins must cover the scenario: Kubernetes binaries for both versions and the
+# Calico operator manifests; the versions must match CURRENT_VERSION and TARGET_VERSION.
+check_contract_tier2() {
+  local v b minor
+  [ "$PROFILE" = tier2-vm ] || die "$SLUG/scenario.env: Tier 2 scenarios use PROFILE=tier2-vm (got $PROFILE)"
+  [ -f "$KP_ROOT/testbed/vm/vm.env" ] || die "testbed/vm/vm.env is missing"
+  for v in K8S_FROM K8S_TO T2_NAME T2_WORKERS CURRENT_VERSION CALICO_VERSION; do
+    eval "val=\${$v:-}"
+    [ -n "$val" ] || die "$SLUG/scenario.env does not set $v (Tier 2)"
+  done
+  case "$T2_NAME" in '' | -* | *- | *[!a-z0-9-]*) die "$SLUG/scenario.env: invalid T2_NAME '$T2_NAME'" ;; esac
+  case "$T2_WORKERS" in '' | *[!0-9]*) die "$SLUG/scenario.env: T2_WORKERS must be a number" ;; esac
+  for v in "$K8S_FROM" "$K8S_TO"; do
+    case "$v" in v1.[0-9]*.[0-9]*) ;; *) die "$SLUG/scenario.env: version '$v' must look like v1.NN.P" ;; esac
+    for b in kubeadm kubelet kubectl; do
+      awk -v n="$b-$v-linux-amd64" '$2 == n && length($1) == 64 {found = 1} END {exit found ? 0 : 1}' \
+        "$KP_ROOT/testbed/vm/k8s-binaries.sha256" || die "$SLUG: no pinned sha256 for $b $v in testbed/vm/k8s-binaries.sha256"
+    done
+  done
+  minor="$(printf '%s' "${K8S_FROM#v}" | cut -d. -f1-2)"
+  [ "$minor" = "$CURRENT_VERSION" ] || die "$SLUG/scenario.env: K8S_FROM $K8S_FROM is not CURRENT_VERSION $CURRENT_VERSION"
+  minor="$(printf '%s' "${K8S_TO#v}" | cut -d. -f1-2)"
+  [ "$minor" = "$TARGET_VERSION" ] || die "$SLUG/scenario.env: K8S_TO $K8S_TO is not TARGET_VERSION $TARGET_VERSION"
+  [ -n "$(calico_pin "tigera-operator-$CALICO_VERSION.yaml")" ] || die "$SLUG: tigera-operator-$CALICO_VERSION.yaml is not pinned in testbed/assets/calico/checksums.sha256"
+  case "$CALICO_VERSION" in
+    v3.2[0-9].*) ;;
+    *) [ -n "$(calico_pin "operator-crds-$CALICO_VERSION.yaml")" ] || die "$SLUG: operator-crds-$CALICO_VERSION.yaml is not pinned (Calico 3.30 and later ship the CRDs separately)" ;;
+  esac
 }
 check_contract
 if [ "$CHECK_ONLY" = true ]; then
@@ -112,6 +150,18 @@ fi
 case "$SLUG" in
   _*) die "$SLUG is a template; copy it to scenarios/S<N>-<slug>/ first" ;;
 esac
+
+# ------------------------------------------------------------------ Tier 2: hand over to run-t2.sh
+if [ "$(set +u; . "$SCN_DIR/scenario.env" >/dev/null 2>&1; printf '%s' "${TIER:-1}")" = 2 ]; then
+  [ "$WITH_KP" = false ] || die "$SLUG is a Tier 2 scenario: --with-kubepulse is not available there yet (KubePulse on the VMs needs its own plan)"
+  [ "$BASELINES" = false ] || die "$SLUG is a Tier 2 scenario: --baselines is not available there"
+  set -- "$SCN_DIR"
+  [ "$MODE" = fault ] || set -- "$@" --control
+  [ "$KEEP" = false ] || set -- "$@" --keep-cluster
+  [ "$REUSE" = false ] || set -- "$@" --reuse-cluster
+  [ -z "$RUN_ID" ] || set -- "$@" --run-id "$RUN_ID"
+  exec bash "$KP_ROOT/scenarios/run-t2.sh" "$@"
+fi
 
 # ------------------------------------------------------------------ load
 # shellcheck source=/dev/null

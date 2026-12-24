@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # testbed/vm/node-prep.sh: runs INSIDE a Tier 2 VM (Ubuntu 22.04) as root, via vm_prep in
-# lib-vm.sh. UNTESTED in Phase 0. Pins arrive as environment variables from vm.env.
+# lib-vm.sh. UNTESTED against real VMs. Pins arrive as environment variables from vm.env and
+# testbed/vm/k8s-binaries.sha256.
 #
-#   node-prep.sh base                          containerd, kernel settings, crictl, CNI plugins,
-#                                              kubelet unit and kubeadm drop-in
+#   node-prep.sh base                          containerd (then held), kernel settings, crictl,
+#                                              CNI plugins, kubelet unit and kubeadm drop-in
 #   node-prep.sh binaries VERSION NAME...      install kubeadm/kubelet/kubectl VERSION into
-#                                              /usr/local/bin, checked against dl.k8s.io .sha256
+#                                              /usr/local/bin, checked against the pinned sha256
+#                                              (PIN_KUBEADM, PIN_KUBELET, PIN_KUBECTL), which must
+#                                              also match the .sha256 dl.k8s.io publishes on the day
 set -euo pipefail
 
 BIN_DIR=/usr/local/bin
@@ -39,10 +42,16 @@ pin_for_arch() { # amd64-pin
 
 cmd_base() {
   : "${CRICTL_VERSION:?}" "${CNI_PLUGINS_VERSION:?}" "${K8S_RELEASE_TEMPLATES:?}"
+  # Cloud images run cloud-init (and its apt runs) on first boot; wait for it, and wait for the
+  # dpkg lock rather than failing on it (apt >= 1.9.11, Ubuntu 22.04 ships 2.4).
+  if command -v cloud-init >/dev/null 2>&1; then cloud-init status --wait >/dev/null 2>&1 || true; fi
   log "packages"
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -q
-  apt-get install -y -q containerd conntrack socat ebtables ethtool iptables curl ca-certificates
+  apt-get -o DPkg::Lock::Timeout=600 update -q
+  apt-get -o DPkg::Lock::Timeout=600 install -y -q containerd conntrack socat ebtables ethtool iptables curl ca-certificates
+  # Keep the runtime fixed for the whole run: unattended upgrades must not replace it mid-upgrade.
+  apt-mark hold containerd >/dev/null
+  log "containerd $(dpkg-query -W -f='${Version}' containerd 2>/dev/null) (held)"
 
   log "kernel modules, sysctls, swap"
   printf 'overlay\nbr_netfilter\n' >/etc/modules-load.d/k8s.conf
@@ -84,13 +93,24 @@ cmd_base() {
 }
 
 cmd_binaries() {
-  local version="${1:?version}" name want
+  local version="${1:?version}" name want published
   shift
   [ $# -gt 0 ] || die "binaries VERSION NAME..."
+  [ "$ARCH" = amd64 ] || die "no pinned checksums for $ARCH; add arm64 pins to testbed/vm/k8s-binaries.sha256 first"
   for name in "$@"; do
-    case "$name" in kubeadm | kubelet | kubectl) ;; *) die "unknown binary $name" ;; esac
-    want="$(curl -fsSL --retry 5 "https://dl.k8s.io/release/$version/bin/linux/$ARCH/$name.sha256" | awk '{print $1}')"
-    [ ${#want} -eq 64 ] || die "no published sha256 for $name $version"
+    case "$name" in
+      kubeadm) want="${PIN_KUBEADM:-}" ;;
+      kubelet) want="${PIN_KUBELET:-}" ;;
+      kubectl) want="${PIN_KUBECTL:-}" ;;
+      *) die "unknown binary $name" ;;
+    esac
+    [ ${#want} -eq 64 ] || die "no pinned sha256 for $name $version (testbed/vm/k8s-binaries.sha256)"
+    published="$(curl -fsSL --retry 5 "https://dl.k8s.io/release/$version/bin/linux/$ARCH/$name.sha256" | awk '{print $1}')" || published=""
+    if [ -z "$published" ]; then
+      log "WARN: could not fetch the published sha256 of $name $version; using the pin alone"
+    elif [ "$published" != "$want" ]; then
+      die "the pinned sha256 of $name $version ($want) differs from the one dl.k8s.io publishes today ($published). Check both before changing testbed/vm/k8s-binaries.sha256."
+    fi
     log "$name $version"
     fetch_verified "https://dl.k8s.io/release/$version/bin/linux/$ARCH/$name" "/tmp/$name" "$want"
     install -m 0755 "/tmp/$name" "$BIN_DIR/$name"

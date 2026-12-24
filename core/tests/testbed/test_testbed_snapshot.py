@@ -6,6 +6,7 @@ fixture makes the real subprocess runner fail loudly if anything reaches it.
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import subprocess
@@ -535,6 +536,233 @@ def test_parse_cni_mtu(text: str, mtu: int | None) -> None:
 )
 def test_cgroup_version(fs_type: str | None, version: str | None) -> None:
     assert tool.cgroup_version(fs_type) == version
+
+
+# ---------------------------------------------------------------- Tier 2 VMs: node facts over SSH
+
+AGENT_TESTDATA = REPO_ROOT / "agent" / "internal" / "facts" / "testdata"
+VM_CP = "kubepulse-t2-s9-cp"
+
+
+def kpnf_line(op: str, key: str, rc: int, data: str = "") -> str:
+    """One line as testbed/vm/nodefacts-remote.sh prints it."""
+    encoded = base64.b64encode(data.encode("utf-8")).decode("ascii") if data else ""
+    return f"KPNF1\t{op}\t{key}\t{rc}\t{encoded}"
+
+
+def bundle_from_rootfs(
+    root: Path,
+    *,
+    fs_type: str = "cgroup2fs",
+    kubelet: str = "Kubernetes v1.31.4",
+    containerd: str = "containerd github.com/containerd/containerd v2.1.4 abc",
+    kernel: str = "6.8.0-45-generic",
+) -> str:
+    """The bundle nodefacts-remote.sh would print for a host whose files are under `root`."""
+
+    def cat(path: str) -> str:
+        f = root / path.lstrip("/")
+        return (
+            kpnf_line("cat", path, 0, f.read_text(encoding="utf-8"))
+            if f.is_file()
+            else kpnf_line("cat", path, 1)
+        )
+
+    def ls(path: str) -> tuple[str, list[str]]:
+        d = root / path.lstrip("/")
+        if not d.is_dir():
+            return kpnf_line("ls", path, 2, "ls: cannot access: No such file or directory"), []
+        names = sorted(n.name for n in d.iterdir())
+        return kpnf_line("ls", path, 0, "".join(f"{n}\n" for n in names)), names
+
+    lines = [kpnf_line("stat", "/sys/fs/cgroup", 0, fs_type + "\n")]
+    lines += [
+        cat("/var/lib/kubelet/kubeadm-flags.env"),
+        cat("/etc/default/kubelet"),
+        cat("/var/lib/kubelet/config.yaml"),
+    ]
+    line, names = ls("/etc/kubernetes/manifests")
+    lines.append(line)
+    lines += [cat(f"/etc/kubernetes/manifests/{n}") for n in names if n.endswith((".yaml", ".yml", ".json"))]
+    line, names = ls("/etc/cni/net.d")
+    lines.append(line)
+    first = next((n for n in names if n.endswith((".conf", ".conflist", ".json"))), None)
+    if first:
+        lines.append(cat(f"/etc/cni/net.d/{first}"))
+    lines += [cat("/proc/sys/kernel/random/boot_id"), cat("/proc/modules"), cat("/etc/os-release")]
+    lines.append(kpnf_line("cmd", "uname_r", 0, kernel + "\n"))
+    lines.append(kpnf_line("cmd", "kubelet_version", 0, kubelet + "\n"))
+    lines.append(kpnf_line("cmd", "containerd_version", 0, containerd + "\n"))
+    return "\n".join(lines) + "\n"
+
+
+def test_vm_bundle_matches_the_agents_golden_record() -> None:
+    """Same files, same parsing and redaction as the agent (agent/internal/facts golden record)."""
+    golden = json.loads((AGENT_TESTDATA / "golden" / "nodefacts-cp-v2.json").read_text(encoding="utf-8"))
+    facts, notes = tool.nodefacts_from_vm_bundle(
+        bundle_from_rootfs(AGENT_TESTDATA / "rootfs" / "cp-v2"), "kp-control-plane", golden["collected_at"]
+    )
+    got = facts.to_dict()
+    assert got["source"] == "vm-ssh"
+    assert notes == []
+    for key in ("cgroup", "runtime", "kernel", "boot_id", "kubelet", "static_pods", "cni", "kernel_modules"):
+        assert got[key] == golden[key], key
+    # The agent reads the OS image from node status; the fixture tree has no /etc/os-release.
+    assert got["os_image"] is None
+
+
+def test_vm_bundle_versions_cgroup_v1_and_unknowns() -> None:
+    root_lines = [
+        kpnf_line("stat", "/sys/fs/cgroup", 0, "tmpfs\n"),
+        kpnf_line(
+            "cat",
+            "/var/lib/kubelet/kubeadm-flags.env",
+            0,
+            'KUBELET_KUBEADM_ARGS="--container-runtime-endpoint=unix:///run/containerd/containerd.sock '
+            "--pod-infra-container-image=registry.k8s.io/pause:3.10 --register-schedulable=true "
+            '--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf"\n',
+        ),
+        kpnf_line("cat", "/etc/default/kubelet", 1),
+        kpnf_line(
+            "cat",
+            "/var/lib/kubelet/config.yaml",
+            0,
+            "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\ncgroupDriver: systemd\n",
+        ),
+        kpnf_line("ls", "/etc/kubernetes/manifests", 0, ""),
+        kpnf_line("ls", "/etc/cni/net.d", 2, "ls: cannot access: No such file or directory"),
+        kpnf_line("cat", "/etc/os-release", 0, 'NAME="Ubuntu"\nPRETTY_NAME="Ubuntu 22.04.5 LTS"\n'),
+        kpnf_line("cmd", "uname_r", 0, "6.8.0-1041-azure\n"),
+        kpnf_line("cmd", "kubelet_version", 0, "Kubernetes v1.33.13\n"),
+        kpnf_line("cmd", "containerd_version", 0, "containerd github.com/containerd/containerd 1.7.27\n"),
+        "garbage line",
+        "KPNF1\tcat\t/x\tnot-a-number\t",
+        "KPNF1\tcat\t/y\t0\t!!!not-base64",
+    ]
+    facts, _ = tool.nodefacts_from_vm_bundle("\n".join(root_lines), VM_CP, "2026-12-24T10:00:00Z")
+    assert (facts.cgroup.fs_type, facts.cgroup.version) == ("tmpfs", "v1")
+    assert (facts.runtime.name, facts.runtime.version) == ("containerd", "1.7.27")
+    assert facts.kernel == "6.8.0-1041-azure"
+    assert facts.os_image == "Ubuntu 22.04.5 LTS"
+    assert facts.kubelet.version == "v1.33.13"
+    assert facts.kubelet.flags == (
+        "--container-runtime-endpoint=unix:///run/containerd/containerd.sock",
+        "--pod-infra-container-image=registry.k8s.io/pause:3.10",
+        "--register-schedulable=true",
+        f"--bootstrap-kubeconfig={REDACTED}",
+    )
+    assert facts.kubelet.config == {
+        "apiVersion": "kubelet.config.k8s.io/v1beta1",
+        "kind": "KubeletConfiguration",
+        "cgroupDriver": "systemd",
+    }
+    assert facts.static_pods == ()
+    assert facts.cni.config_files == ()
+    # Not in the bundle: unknown (null), never empty.
+    assert facts.boot_id is None
+    assert facts.kernel_modules is None
+
+
+def test_vm_bundle_missing_commands_leave_versions_unknown() -> None:
+    text = "\n".join(
+        [kpnf_line("stat", "/sys/fs/cgroup", 0, "cgroup2fs"), kpnf_line("cmd", "kubelet_version", 127)]
+    )
+    facts, _ = tool.nodefacts_from_vm_bundle(text, VM_CP, "2026-12-24T10:00:00Z")
+    assert facts.kubelet.version is None
+    assert facts.kubelet.flags is None  # no kubelet env file in the bundle: unknown
+    assert (facts.runtime.name, facts.runtime.version) == (None, None)
+    assert facts.static_pods is None
+
+
+def test_vm_bundle_without_lines_is_an_error() -> None:
+    with pytest.raises(tool.CollectionError):
+        tool.nodefacts_from_vm_bundle(
+            "ssh: connect to host x port 22: timed out\n", VM_CP, "2026-12-24T10:00:00Z"
+        )
+
+
+def write_nodefacts_file(path: Path, *names: str, source: str = "vm-ssh") -> Path:
+    lines = []
+    for name in names:
+        facts, _ = tool.nodefacts_from_vm_bundle(
+            bundle_from_rootfs(AGENT_TESTDATA / "rootfs" / "cp-v2"), name, "2026-12-24T10:00:00Z"
+        )
+        record = facts.to_dict()
+        record["source"] = source
+        # An unredacted value: --nodefacts-file must redact again before writing.
+        record["kubelet"]["flags"] = [*record["kubelet"]["flags"], "--tls-private-key-file=/etc/x.key"]
+        lines.append(json.dumps(record))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_nodefacts_file_end_to_end(tmp_path: Path) -> None:
+    facts_file = write_nodefacts_file(
+        tmp_path / "nodefacts.jsonl", "kubepulse-calico-rr-control-plane", "kubepulse-t2-s9-w9"
+    )
+    fake = FakeCluster()
+    code, out = run(tmp_path, fake, "--nodefacts-file", str(facts_file))
+    assert code == 0
+    assert fake.docker_calls() == []
+    snap = load_snapshot(out)  # what `kubepulse snapshot validate` does
+    facts = snap.nodefacts_by_node
+    assert sorted(facts) == ["kubepulse-calico-rr-control-plane", "kubepulse-t2-s9-w9"]
+    cp = facts["kubepulse-calico-rr-control-plane"]
+    assert cp.source == "vm-ssh"
+    assert cp.kubelet.flags is not None
+    assert f"--tls-private-key-file={REDACTED}" in cp.kubelet.flags
+    assert "/etc/x.key" not in (out / "nodefacts.jsonl").read_text(encoding="utf-8")
+    assert "nodefacts: record for kubepulse-t2-s9-w9 has no matching Node object" in snap.meta.warnings
+    assert (
+        "nodefacts: node kubepulse-calico-rr-worker has no record in the nodefacts file" in snap.meta.warnings
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("not json\n", "not a JSON object"),
+        ('{"format": "kubepulse-nodefacts/v1", "source": "vm-ssh"}\n', "without node"),
+        ('{"format": "kubepulse-nodefacts/v2", "node": "n", "source": "vm-ssh"}\n', ""),
+        ('{"node": "n", "source": "laptop"}\n', "unknown nodefacts source"),
+        ('{"node": "n", "source": "vm-ssh"}\n{"node": "n", "source": "vm-ssh"}\n', "a second record"),
+    ],
+)
+def test_nodefacts_file_rejects_bad_records(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str, message: str
+) -> None:
+    facts_file = tmp_path / "nodefacts.jsonl"
+    facts_file.write_text(content, encoding="utf-8")
+    fake = FakeCluster()
+    code, out = run(tmp_path, fake, "--nodefacts-file", str(facts_file))
+    assert code == 1
+    assert message in capsys.readouterr().err
+    assert fake.calls == []  # checked before any kubectl call
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_nodefacts_file_and_kind_cluster_are_exclusive(tmp_path: Path) -> None:
+    facts_file = write_nodefacts_file(tmp_path / "nodefacts.jsonl", "kubepulse-calico-rr-worker")
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main(
+            [
+                "--context",
+                CONTEXT,
+                "--out",
+                str(tmp_path / "s"),
+                "--kind-cluster",
+                CLUSTER,
+                "--nodefacts-file",
+                str(facts_file),
+            ],
+            runner=FakeCluster(),
+        )
+    assert excinfo.value.code == 2
+
+
+def test_missing_nodefacts_file_exits_1(tmp_path: Path) -> None:
+    code, _ = run(tmp_path, FakeCluster(), "--nodefacts-file", str(tmp_path / "absent.jsonl"))
+    assert code == 1
 
 
 # ---------------------------------------------------------------- plain-Python run without PyYAML

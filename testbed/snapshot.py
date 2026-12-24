@@ -2,7 +2,7 @@
 """Snapshot tool v1: write a `kubepulse-snapshot/v1` directory of a cluster (read-only).
 
 Usage:
-  python3 testbed/snapshot.py --context CTX --out DIR [--kind-cluster NAME]
+  python3 testbed/snapshot.py --context CTX --out DIR [--kind-cluster NAME | --nodefacts-file FILE]
                               [--kubectl BIN] [--docker BIN] [--workers N] [--request-timeout S]
 
 What it does (docs/specs/data-formats.md §1 and §2):
@@ -15,6 +15,10 @@ What it does (docs/specs/data-formats.md §1 and §2):
   5. With --kind-cluster NAME: node facts from read-only `docker exec` commands (`cat`, `stat`,
      `ls`) in the cluster's node containers, plus Node status. Flag values that name keys, certs or
      tokens are redacted before writing.
+     With --nodefacts-file FILE (Tier 2 VMs): node facts from a JSON-lines file of NodeFacts records,
+     as testbed/vm/nodefacts.sh writes it over SSH (source vm-ssh). Each record is parsed and checked
+     (kubepulse.snapshot.nodefacts) and redacted again; Nodes without a record, and records without a
+     Node, become warnings. nodefacts_from_vm_bundle below is the parser behind nodefacts.sh.
   6. kubepulse.snapshot.writer writes meta.json, objects.jsonl and nodefacts.jsonl.
 
 Every kubectl call pins `--context CTX`. Forbidden or failed resources become `warnings` in
@@ -32,6 +36,7 @@ and only used to parse the kubelet config and static pod manifests for node fact
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import json
 import re
@@ -48,6 +53,7 @@ if str(_CORE) not in sys.path:
     sys.path.insert(0, str(_CORE))
 
 from kubepulse.snapshot import formats  # noqa: E402
+from kubepulse.snapshot.formats import SnapshotError  # noqa: E402
 from kubepulse.snapshot.nodefacts import (  # noqa: E402
     CgroupFacts,
     CniFacts,
@@ -119,6 +125,7 @@ class Options:
     context: str
     out: Path
     kind_cluster: str | None = None
+    nodefacts_file: Path | None = None
     kubectl: str = "kubectl"
     docker: str = "docker"
     workers: int = 4
@@ -339,14 +346,17 @@ def cgroup_version(fs_type: str | None) -> str | None:
 
 
 class NodeProbe:
-    """Read-only facts from one kind node container."""
+    """Read-only facts from one kind node container (subclasses answer `run` another way)."""
 
-    def __init__(self, tools: Tools, container: str) -> None:
+    def __init__(self, tools: Tools | None, container: str, *, source: str = "kind-docker-exec") -> None:
         self.tools = tools
         self.container = container
+        self.source = source
         self.notes: list[str] = []
 
     def run(self, *command: str) -> CommandResult:
+        if self.tools is None:
+            raise RuntimeError("NodeProbe without tools")
         return self.tools.docker("exec", self.container, *command)
 
     def read(self, path: str) -> str | None:
@@ -412,7 +422,7 @@ class NodeProbe:
         info = _mapping(_mapping(node.get("status") if node else None).get("nodeInfo"))
         return NodeFacts(
             node=self.container,
-            source="kind-docker-exec",
+            source=self.source,
             collected_at=collected_at,
             cgroup=CgroupFacts(fs_type=fs_type, version=cgroup_version(fs_type)),
             runtime=parse_runtime_version(_str(info, "containerRuntimeVersion")),
@@ -428,6 +438,142 @@ class NodeProbe:
             cni=self.cni(),
             kernel_modules=parse_kernel_modules(modules) if modules is not None else None,
         )
+
+
+# ---------------------------------------------------------------- node facts (Tier 2 VMs, over SSH)
+
+# testbed/vm/nodefacts-remote.sh prints one line per item: KPNF1 <op> <path or id> <rc> <base64>.
+VM_BUNDLE_TAG = "KPNF1"
+VM_BUNDLE_OPS = frozenset({"stat", "cat", "ls", "cmd"})
+_VERSION_TOKEN = re.compile(r"^v?\d+\.\d+(\.\d+)?\S*$")
+
+
+def parse_vm_bundle(text: str) -> dict[tuple[str, str], CommandResult]:
+    """The bundle as {(op, path or id): CommandResult}; malformed lines are skipped."""
+    entries: dict[tuple[str, str], CommandResult] = {}
+    for raw in text.splitlines():
+        parts = raw.rstrip("\r").split("\t")
+        if len(parts) != 5 or parts[0] != VM_BUNDLE_TAG or parts[1] not in VM_BUNDLE_OPS:
+            continue
+        _, op, key, code_text, data = parts
+        try:
+            code = int(code_text)
+            payload = base64.b64decode(data, validate=True).decode("utf-8", errors="replace") if data else ""
+        except ValueError:
+            continue
+        if code == 0:
+            entries[(op, key)] = CommandResult(0, payload, "")
+        else:
+            # `ls` of a missing directory carries its error text, as docker exec would.
+            entries[(op, key)] = CommandResult(code, "", payload)
+    return entries
+
+
+def _version_token(text: str, index: int) -> str | None:
+    """The whitespace-separated token at `index` if it looks like a version, else the first that does."""
+    tokens = text.split()
+    if 0 <= index < len(tokens) and _VERSION_TOKEN.match(tokens[index]):
+        return tokens[index]
+    return next((t for t in tokens if _VERSION_TOKEN.match(t)), None)
+
+
+def _os_release_pretty_name(text: str) -> str | None:
+    for line in text.splitlines():
+        if line.startswith("PRETTY_NAME="):
+            try:
+                words = shlex.split(line[len("PRETTY_NAME=") :])
+            except ValueError:
+                return None
+            return " ".join(words) or None
+    return None
+
+
+class BundleProbe(NodeProbe):
+    """NodeProbe answered from a nodefacts-remote.sh bundle instead of docker exec (source vm-ssh)."""
+
+    def __init__(self, entries: Mapping[tuple[str, str], CommandResult], node: str) -> None:
+        super().__init__(None, node, source="vm-ssh")
+        self.entries = entries
+
+    def run(self, *command: str) -> CommandResult:
+        if len(command) == 2 and command[0] == "cat":
+            key = ("cat", command[1])
+        elif len(command) == 3 and command[:2] == ("ls", "-1"):
+            key = ("ls", command[2])
+        elif len(command) == 4 and command[:3] == ("stat", "-fc", "%T"):
+            key = ("stat", command[3])
+        else:
+            raise RuntimeError(f"BundleProbe cannot answer {command[:1]}")
+        return self.entries.get(key, CommandResult(1, "", "not in the bundle"))
+
+    def _cmd(self, ident: str) -> str | None:
+        result = self.entries.get(("cmd", ident))
+        if result is None or result.returncode != 0:
+            return None
+        return result.stdout.strip() or None
+
+    def node_info(self) -> dict[str, str]:
+        """Node status nodeInfo built from the host's own answers (the kubelet may be down)."""
+        info: dict[str, str] = {}
+        kernel = self._cmd("uname_r")
+        if kernel:
+            info["kernelVersion"] = kernel
+        os_release = self.read("/etc/os-release")
+        pretty = _os_release_pretty_name(os_release) if os_release is not None else None
+        if pretty:
+            info["osImage"] = pretty
+        kubelet = self._cmd("kubelet_version")  # "Kubernetes v1.33.13"
+        kubelet_version = _version_token(kubelet, 1) if kubelet else None
+        if kubelet_version:
+            info["kubeletVersion"] = (
+                kubelet_version if kubelet_version.startswith("v") else f"v{kubelet_version}"
+            )
+        containerd = self._cmd(
+            "containerd_version"
+        )  # "containerd github.com/containerd/containerd v1.7.12 <rev>"
+        containerd_version = _version_token(containerd, 2) if containerd else None
+        if containerd_version:
+            # The CRI reports containerd's version without the leading "v" (containerd://1.7.12).
+            info["containerRuntimeVersion"] = "containerd://" + containerd_version.lstrip("v")
+        return info
+
+
+def nodefacts_from_vm_bundle(text: str, node: str, collected_at: str) -> tuple[NodeFacts, list[str]]:
+    """One redacted NodeFacts record (source vm-ssh) and notes from a nodefacts-remote.sh bundle.
+
+    Raises CollectionError when the text holds no bundle line (the collection failed)."""
+    entries = parse_vm_bundle(text)
+    if not entries:
+        raise CollectionError("no KPNF1 lines in the input (the collection over SSH failed)")
+    probe = BundleProbe(entries, node)
+    facts = probe.facts({"status": {"nodeInfo": probe.node_info()}}, collected_at)
+    return facts.redacted(), probe.notes
+
+
+def load_nodefacts_file(path: Path) -> list[NodeFacts]:
+    """NodeFacts records from a JSON-lines file (testbed/vm/nodefacts.sh). Raises CollectionError."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CollectionError(f"cannot read --nodefacts-file {path}: {exc.strerror or exc}") from None
+    records: list[NodeFacts] = []
+    seen: set[str] = set()
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = NodeFacts.from_dict(json.loads(line))
+        except ValueError:
+            raise CollectionError(f"{path.name}:{number}: not a JSON object") from None
+        except SnapshotError as exc:
+            raise CollectionError(f"{path.name}:{number}: {exc}") from None
+        if record.source not in formats.NODEFACTS_SOURCES:
+            raise CollectionError(f"{path.name}:{number}: unknown nodefacts source {record.source!r}")
+        if record.node in seen:
+            raise CollectionError(f"{path.name}:{number}: a second record for node {record.node}")
+        seen.add(record.node)
+        records.append(record.redacted())
+    return records
 
 
 def kind_containers(tools: Tools, cluster: str) -> list[str] | None:
@@ -470,6 +616,9 @@ def take_snapshot(
     """
     if options.kind_cluster is not None and not _KIND_CLUSTER_NAME.match(options.kind_cluster):
         raise CollectionError(f"invalid kind cluster name {options.kind_cluster!r}")
+    if options.kind_cluster is not None and options.nodefacts_file is not None:
+        raise CollectionError("--kind-cluster and --nodefacts-file are mutually exclusive")
+    file_facts = load_nodefacts_file(options.nodefacts_file) if options.nodefacts_file is not None else None
     if (options.out / formats.META_FILE).exists() or (options.out / formats.OBJECTS_FILE).exists():
         raise FileExistsError(f"{options.out} already contains a snapshot")
     tools = Tools(options, runner)
@@ -490,6 +639,18 @@ def take_snapshot(
         }
         nodefacts, fact_warnings = collect_nodefacts(tools, options.kind_cluster, nodes, collected_at)
         warnings.extend(fact_warnings)
+    elif file_facts is not None:
+        node_names = {
+            o["metadata"]["name"]
+            for o in collected.objects
+            if o.get("kind") == "Node" and o.get("apiVersion") == "v1"
+        }
+        nodefacts = file_facts
+        for record in file_facts:
+            if record.node not in node_names:
+                warnings.append(f"nodefacts: record for {record.node} has no matching Node object")
+        for name in sorted(node_names - {r.node for r in file_facts}):
+            warnings.append(f"nodefacts: node {name} has no record in the nodefacts file")
 
     return write_snapshot(
         options.out,
@@ -510,8 +671,14 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--context", required=True, help="kube context; pinned on every kubectl call")
     parser.add_argument("--out", required=True, type=Path, help="output directory (must not hold a snapshot)")
-    parser.add_argument(
+    facts = parser.add_mutually_exclusive_group()
+    facts.add_argument(
         "--kind-cluster", help="kind cluster name: collect node facts with read-only docker exec"
+    )
+    facts.add_argument(
+        "--nodefacts-file",
+        type=Path,
+        help="JSON lines of NodeFacts records (testbed/vm/nodefacts.sh, over SSH) to include as node facts",
     )
     parser.add_argument("--kubectl", default="kubectl", help="kubectl binary (default: kubectl)")
     parser.add_argument("--docker", default="docker", help="docker binary (default: docker)")
@@ -533,6 +700,7 @@ def main(
         context=args.context,
         out=args.out,
         kind_cluster=args.kind_cluster,
+        nodefacts_file=args.nodefacts_file,
         kubectl=args.kubectl,
         docker=args.docker,
         workers=args.workers,

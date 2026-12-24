@@ -20,8 +20,8 @@ Every scenario needs:
 | S6 | PodDisruptionBudget blocks node drain | readiness + rollout | pre-change (readiness) + rollout monitor | 1 | 1–2 |
 | S7 | Memory pressure and OOM kills | runtime | baseline, rules | 1 | 2 |
 | S8 | Bad application rollout (failing readiness) | runtime + attribution | detection **not** attributed to a cluster upgrade | 1 | 2 |
-| S9 | Removed kubelet flag | flag removed | pre-change | 2 | 1 |
-| S10 | Clean upgrade (false-positive control) | none | all | 1 + 2 | 1–3 |
+| S9 | Removed kubelet flag (`--register-schedulable`, 1.33 → 1.34) | flag removed | pre-change | 2 | 1 |
+| S10 | Clean upgrade 1.34 → 1.35 (false-positive control) | none | all | 1 + 2 | 1–3 |
 | S11 | Control-plane taint added in 1.24 | taint added | pre-change + runtime | 1 | 1 |
 | S12 | containerd < 2.0 before 1.39 (blocked until 1.39 is released and swept) | node requirement | pre-change | 1 (old node image), 2 to validate | 1 |
 | S13 | cgroup v1 before 1.35 | node requirement | pre-change | 2 | 1 |
@@ -29,6 +29,28 @@ Every scenario needs:
 | S15 | Node outage: a worker stops | everyday incident | incident (`node_down`) with its affected pods | 1 | 2–3 |
 
 S1, S2, S3, S6 and S11 also feed E3, where each finding's suggested fix is applied in the sandbox and the fault is then re-injected (`scenarios/remediate.sh`, `fault-scenario` skill). S8 and S10 feed E2 (attribution and false positives). S7, S8, S14 and S15 feed the incident checks (`experiment-run` skill), which test the change journal and incidents (ADR-0009) outside RQ1–RQ4.
+
+## Tier 2: real upgrades on VMs
+
+The recipe is in `testbed/vm/`: kubeadm on VMs, with the official upgrade flow and step events (`upgrade-replay` skill). `T2_PROVIDER` selects Multipass (local, the default) or Azure (cloud, billable).
+
+Tier 2 scenarios set `TIER=2` and `PROFILE=tier2-vm` in `scenario.env`. `scenarios/run.sh --check` validates them: the binaries of `K8S_FROM` and `K8S_TO` must be pinned, the versions must match `CURRENT_VERSION` and `TARGET_VERSION`, and the Calico manifests must be pinned. A run is handed to `scenarios/run-t2.sh`.
+
+The timeline differs from Tier 1 in one way. `inject.sh` or `control.sh` applies the latent change **before** `snapshot-pre`, and the real upgrade is the trigger. The pre-change ground truth is about the state the upgrade meets, and `impact_latency_s` counts from the start of the upgrade. Node facts come over SSH (`testbed/vm/nodefacts.sh`, source `vm-ssh`), because the KubePulse agent is not installed on the VMs.
+
+**Azure and VXLAN.** The Azure fabric does not carry IP-in-IP. Tigera's Calico 3.31 docs: "VXLAN is supported in some environments where IP in IP is not (for example, Azure)" (https://docs.tigera.io/calico/3.31/networking/configuring/vxlan-ipip, retrieved 2026-12-24). On Azure, Calico therefore runs with VXLAN and no BGP (`testbed/assets/calico/installation-vxlan.yaml`), and the run manifest records `cni_mode: vxlan`.
+- S1's fault needs BGP in the data path, so the S1 and S11 validations stay on local VMs.
+- S9, S10 and S13 do not depend on the network and run on either provider.
+- S10's spec asks for a Calico mesh. On Azure it gets VXLAN without BGP instead; on Multipass it gets the BGP + IPIP mesh.
+
+| Scenario | Tier 2 use | Versions | Status (2026-12-24) |
+|---|---|---|---|
+| S1 | equivalence validation | 1.23.17 → 1.24.17 | recipe built, never run; Multipass only |
+| S11 | equivalence validation | 1.23.17 → 1.24.17 | pending, same recipe as S1 |
+| S9 | the scenario | 1.33.13 → 1.34.13 | built (`scenarios/S9-removed-kubelet-flag/`), passes `--check`, never run |
+| S10 | the scenario, pre-change part; the runtime part is deferred | 1.34.13 → 1.35.12 | built (`scenarios/S10-clean-upgrade/`), passes `--check`, never run |
+| S13 | the scenario | 1.34.13 → 1.35.12 | built (`scenarios/S13-cgroup-v1/`), passes `--check`, never run |
+| S12 | validation | 1.39 | blocked until 1.39 is released and swept |
 
 ## S1: Reddit replay (`scenarios/S1-reddit-rr/`)
 
@@ -151,6 +173,12 @@ Pick one mechanism and record which:
 - **Fault:** a real upgrade of that node's kubelet.
 - **Control:** the same upgrade on a node without the flag.
 - **Ground truth:** a pre-change `flag_removed` finding from node facts. Validation: the kubelet fails to start and the node goes NotReady.
+- **Flag chosen (2026-12-24): `--register-schedulable`**, KB entry `k8s-1.34-kubelet-register-schedulable-flag-removed` (high, verified at `kb-v1`).
+  - Versions: 1.33.13 → 1.34.13, on 1 control plane and 1 worker.
+  - CHANGELOG-1.34: "Removed the deprecated `--register-schedulable` command line argument from the kubelet." Kubelet v1.33.13 still defines the flag and marks it deprecated (`cmd/kubelet/app/options/options.go`). Kubelet v1.34.13 fails on an unknown flag (`cmd/kubelet/app/server.go`: "failed to parse kubelet flag").
+  - Why this flag: its value `true` is the kubelet default, so it does nothing on the 1.33 node. kubeadm neither writes nor removes it, unlike `--pod-infra-container-image`, which kubeadm 1.35 removes during upgrade. And the KB entry's note asks for the failure mode to be confirmed.
+  - The flag is appended to `KUBELET_KUBEADM_ARGS` in `/var/lib/kubelet/kubeadm-flags.env` on `kubepulse-t2-s9-w1`. The control appends `--v=2` the same way.
+  - Status: built, never run (`scenarios/S9-removed-kubelet-flag/`).
 
 ## S10: Clean upgrade (false-positive control)
 
@@ -162,6 +190,12 @@ Pick one mechanism and record which:
   - no impact
 
 S10 feeds the false-positive rates in E1 and E2.
+
+**Tier 2 build (2026-12-24, `scenarios/S10-clean-upgrade/`).**
+- **Setup:** 1.34.13 → 1.35.12, on 1 control plane and 2 workers, with Calico v3.31.7. The workloads are a Deployment `s10-web` with 3 replicas, a Service and a PDB with `maxUnavailable: 1`, plus the S1 probe DaemonSet. On Azure, Calico runs VXLAN without BGP (see "Tier 2").
+- **Pre-change check:** both modes are checked like a control run. `inject.sh` and `control.sh` are no-ops.
+- **The runtime part ("no `pause` recommendation") is deferred.** It needs KubePulse installed on the VMs, and moving the core image (about 1 GB) and the agent images to cloud VMs needs its own plan. `scenario.yaml` records it as `status: not_run`, with that reason.
+- **Predicted analyzer behaviour (not ground truth, not whitelisted).** kubeadm 1.34 writes `--pod-infra-container-image` into every node's flags file. The analyzer is therefore expected to raise `k8s-1.35-kubelet-pod-infra-container-image-flag-removed` on every node. kubeadm 1.35 removes the flag during upgrade (CHANGELOG-1.35, PR #133778). If both happen, S10 reports a false positive for E1, and the author decides whether the KB entry should model kubeadm's cleanup.
 
 ## S11: Control-plane taint (1.24)
 
@@ -184,6 +218,12 @@ S10 feeds the false-positive rates in E1 and E2.
 - **Testbed:** a VM booted in cgroup v1 mode on a distribution that still supports it (record the kernel parameters used).
 - **Ground truth:** `k8s-1.35-cgroup-v1-unsupported` from node facts.
 - **Validation:** kubelet 1.35 does not start by default. Record the kubelet log line.
+- **Tier 2 build (2026-12-24, `scenarios/S13-cgroup-v1/`):**
+  - **Cluster:** 1.34.13 → 1.35.12, on 1 control plane and 1 worker. Ubuntu 22.04 ships systemd 249, and its man page says `systemd.unified_cgroup_hierarchy` with a false argument falls back "to hybrid or full legacy cgroup hierarchy".
+  - **Kernel parameter:** the worker gets `systemd.unified_cgroup_hierarchy=0`. The file `/etc/default/grub.d/99-kubepulse-cgroup.cfg` contains `GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX systemd.unified_cgroup_hierarchy=0"`. Then `update-grub` and a reboot. Each run records the drop-in, the parameter in `/proc/cmdline`, and `/sys/fs/cgroup`'s file-system type. That type is `tmpfs` for v1, in both the hybrid and the legacy layout.
+  - **Control:** the same edit with `=1`.
+  - **Not yet known:** the kubelet's exact log line. The check was not found in the v1.35.12 sources read on 2026-12-24, so it is recorded on the first run.
+  - **Status:** built, never run.
 
 ## S14: Bad image (everyday incident)
 

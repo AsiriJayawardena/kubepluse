@@ -1,0 +1,117 @@
+# S9: removed kubelet flag (Tier 2, a real kubeadm upgrade). Spec: docs/specs/scenarios.md (S9).
+# Ground truth is written before the scripts and is never changed to make the analyzer or a
+# detector pass (report misses instead).
+id: S9
+slug: S9-removed-kubelet-flag
+name: "Removed kubelet flag: --register-schedulable at 1.34"
+summary: >-
+  A worker's kubelet runs with --register-schedulable=true, set in its kubeadm flags file
+  /var/lib/kubelet/kubeadm-flags.env. Kubelet 1.33 still accepts the flag (deprecated); kubelet 1.34
+  removed it. A real kubeadm upgrade 1.33.13 -> 1.34.13 replaces the worker's kubelet, the new kubelet
+  refuses the unknown flag at start, and the node goes NotReady. The analyzer should predict this from
+  the worker's node facts before the upgrade.
+category: flag_removed
+detection_modes:
+  pre_change: true
+  runtime: []
+
+testbed:
+  tier: 2
+  profile: tier2-vm                   # scenarios/run.sh hands TIER=2 scenarios to scenarios/run-t2.sh
+  recipe: testbed/vm/
+  provider: "multipass or azure (T2_PROVIDER; recorded in the run manifest)"
+  nodes: {control_plane: 1, workers: 1}
+  os: "Ubuntu 22.04 LTS (Azure: Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2, version pinned per run)"
+  azure: {size: Standard_B2s, location: southeastasia}
+  cni: {name: calico, version: v3.31.7, mode: "vxlan on azure, bgp-ipip on multipass (manifest cni_mode)"}
+  container_runtime: "containerd from Ubuntu 22.04 apt, held for the run; the version is in the node facts"
+  node_facts: "testbed/vm/nodefacts.sh over SSH (source vm-ssh), into snapshot-pre and snapshot-post"
+
+versions:
+  current: "1.33"
+  target: "1.34"
+  from: v1.33.13
+  to: v1.34.13
+
+precondition:
+  - "setup.sh: testbed/vm/create.sh and cluster-init.sh, a kubeadm v1.33.13 cluster (kubepulse-t2-s9-cp, kubepulse-t2-s9-w1) with Calico v3.31.7"
+  - "inject.sh (fault): append --register-schedulable=true to KUBELET_KUBEADM_ARGS in kubepulse-t2-s9-w1:/var/lib/kubelet/kubeadm-flags.env and restart its kubelet; kubelet 1.33 accepts it with a deprecation warning"
+  - "the runner waits until verify.sh is healthy (the worker Ready), then takes snapshot-pre with node facts"
+
+fault:
+  method: real-upgrade
+  action: >-
+    the precondition above (inject.sh), then the official kubeadm upgrade v1.33.13 -> v1.34.13 by
+    testbed/vm/upgrade.sh: control plane (kubeadm upgrade apply, drain, kubelet and kubectl, restart,
+    uncordon), then the worker (drain, kubeadm upgrade node, kubelet and kubectl v1.34.13, restart,
+    uncordon)
+  script: inject.sh
+  equivalence:
+    claim: >-
+      n/a: a real upgrade, not a fault-equivalent injection. The sources below support the expectation:
+      the flag is removed in 1.34, the 1.33 kubelet accepts it, the 1.34 kubelet fails on any flag it does
+      not know, and `kubeadm upgrade node` 1.34 keeps the other flags of kubeadm-flags.env when it
+      rewrites the file.
+    sources:
+      - url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.34.md
+        quote: "Removed the deprecated `--register-schedulable` command line argument from the kubelet."
+        retrieved: 2026-12-24
+      - url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.33.13/cmd/kubelet/app/options/options.go
+        quote: 'fs.MarkDeprecated("register-schedulable", "will be removed in a future version")'
+        retrieved: 2026-12-24
+      - url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.34.13/cmd/kubelet/app/server.go
+        quote: 'return fmt.Errorf("failed to parse kubelet flag: %w", err)'
+        retrieved: 2026-12-24
+      - url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.34.13/cmd/kubeadm/app/phases/upgrade/postupgrade.go
+        quote: "kubeletFlags = append(kubeletFlags, arg)"
+        retrieved: 2026-12-24
+    not_reproduced:
+      - the flag is set by a script; in a real cluster it would come from config management or a kubeadm extraArgs patch
+      - one worker only; a real cluster would lose every node that carries the flag, one by one as the rollout reaches it
+  real_upgrade_validation:
+    status: pending                   # pending | validated | failed (this scenario IS the real upgrade)
+    tier: 2
+    recipe: testbed/vm/
+    record: the worker's kubelet journal after its kubelet upgrade (artifacts/post/kubelet-failure.json, kubelet-journal.txt), its Ready condition and systemd state, and whether kubeadm kept the flag (snapshot-post node facts)
+    expect: >-
+      the kubelet exits at start and systemd restarts it in a loop; the node goes NotReady. Predicted log
+      line (from the v1.34.13 source, not yet observed): "failed to parse kubelet flag: unknown flag:
+      --register-schedulable". Record the real line here after the first run.
+
+ground_truth:
+  pre_change:
+    expected_findings:
+      - kb_id: k8s-1.34-kubelet-register-schedulable-flag-removed
+        object: {apiVersion: v1, kind: Node, name: kubepulse-t2-s9-w1}
+        field: kubelet.flags
+        min_severity: high            # the KB entry is high
+        source: node facts over SSH (vm-ssh), kubelet.flags from kubeadm-flags.env
+  runtime:
+    impact:
+      metric: node_ready              # verify.sh: kubepulse-t2-s9-w1's Ready condition, 1 True, 0 otherwise
+      healthy_min: 1
+      within_s: 300                   # IMPACT_TIMEOUT_S after the last upgrade step (polled during the upgrade too)
+      expected: true
+    evidence: artifacts/post/kubelet-failure.json (the first journal line matching S9_FAILURE_PATTERN), kubelet-journal.txt, kubelet-systemd.txt
+    expected_detections: []           # pre-change scenario; KubePulse is not installed on the VMs
+
+control:
+  action: >-
+    control.sh: the same edit of the same file and the same restart, with a flag that kubelet 1.34 still
+    accepts (--v=2), then the same upgrade
+  script: control.sh
+  expected:
+    impact: false
+  expected_findings: []               # no high-or-above finding is expected on the control
+
+references:
+  - https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.34.md
+  - kb/k8s/1.34/k8s-1.34-kubelet-register-schedulable-flag-removed.yaml
+  - https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+
+notes:
+  - "Flag choice (2026-12-24): of the verified flag_removed KB entries for the kubelet with both versions at 1.24 or later, --register-schedulable (1.34) was chosen because its value true is the kubelet default (no side effect on the 1.33 node), kubeadm neither writes nor removes it (unlike --pod-infra-container-image, which kubeadm 1.35 removes from kubeadm-flags.env during upgrade, CHANGELOG-1.35 PR #133778), the KB entry's note asks for the failure mode to be confirmed, and 1.33 -> 1.34 shares Calico v3.31.7 and crictl v1.34.0 with S10 and S13."
+  - "T2_NAME is fixed to s9 in scenario.env because the expected finding names the Node kubepulse-t2-s9-w1."
+  - "Prediction, not ground truth: on the control the analyzer should report no high-or-above finding at 1.34 (k8s-1.34-kubelet-cgroup-driver-config-deprecated and k8s-1.34-containerd-v1-support-ending are low)."
+  - "The latent change is applied before snapshot-pre (scenarios/run-t2.sh); the upgrade is the trigger. impact_latency_s counts from the start of the upgrade."
+  - Runs (3 fault, 3 control on fresh clusters) are listed in README.md.

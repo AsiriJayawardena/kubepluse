@@ -1,0 +1,125 @@
+# S13: cgroup v1 before 1.35 (Tier 2, a real kubeadm upgrade). Spec: docs/specs/scenarios.md (S13).
+# Ground truth is written before the scripts and is never changed to make the analyzer or a
+# detector pass (report misses instead).
+id: S13
+slug: S13-cgroup-v1
+name: "cgroup v1 node before the 1.35 upgrade"
+summary: >-
+  A worker is rebooted with the kernel parameter systemd.unified_cgroup_hierarchy=0, so systemd mounts
+  the legacy (v1) cgroup hierarchy. Kubelet 1.34 still starts there (with a warning). Kubernetes 1.35
+  sets the kubelet option failCgroupV1 to true by default, so after a real kubeadm upgrade
+  1.34.13 -> 1.35.12 the worker's kubelet should not start and the node should go NotReady. The analyzer
+  should predict this from the worker's node facts (cgroup.version v1) before the upgrade.
+category: node_requirement
+detection_modes:
+  pre_change: true
+  runtime: []
+
+testbed:
+  tier: 2
+  profile: tier2-vm
+  recipe: testbed/vm/
+  provider: "multipass or azure (T2_PROVIDER; recorded in the run manifest)"
+  nodes: {control_plane: 1, workers: 1}
+  os: "Ubuntu 22.04 LTS, systemd 249 (Azure: Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2, version pinned per run)"
+  azure: {size: Standard_B2s, location: southeastasia}
+  cni: {name: calico, version: v3.31.7, mode: "vxlan on azure, bgp-ipip on multipass (manifest cni_mode)"}
+  container_runtime: "containerd from Ubuntu 22.04 apt (SystemdCgroup = true), held for the run"
+  node_facts: "testbed/vm/nodefacts.sh over SSH (source vm-ssh), into snapshot-pre and snapshot-post"
+  kernel_parameters:
+    fault: systemd.unified_cgroup_hierarchy=0
+    control: systemd.unified_cgroup_hierarchy=1
+    grub_edit: >-
+      /etc/default/grub.d/99-kubepulse-cgroup.cfg containing
+      GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX systemd.unified_cgroup_hierarchy=<0|1>", then update-grub
+      (grub-mkconfig sources /etc/default/grub.d/*.cfg after /etc/default/grub) and a reboot. Recorded per
+      run: the drop-in, the parameter in /proc/cmdline and `stat -fc %T /sys/fs/cgroup` (artifacts/pre).
+
+versions:
+  current: "1.34"
+  target: "1.35"
+  from: v1.34.13
+  to: v1.35.12
+
+precondition:
+  - "setup.sh: testbed/vm/create.sh and cluster-init.sh, a kubeadm v1.34.13 cluster (kubepulse-t2-s13-cp, kubepulse-t2-s13-w1) with Calico v3.31.7"
+  - "inject.sh (fault): the GRUB drop-in with systemd.unified_cgroup_hierarchy=0 on kubepulse-t2-s13-w1, update-grub, reboot, and wait until the VM is back with a new boot id and /sys/fs/cgroup is tmpfs (cgroup v1)"
+  - "the runner waits until verify.sh is healthy (kubelet 1.34 back, worker Ready), then takes snapshot-pre with node facts"
+
+fault:
+  method: real-upgrade
+  action: >-
+    the precondition above (inject.sh), then the official kubeadm upgrade v1.34.13 -> v1.35.12 by
+    testbed/vm/upgrade.sh: control plane (kubeadm upgrade apply, drain, kubelet and kubectl, restart,
+    uncordon; the control plane stays on cgroup v2), then the worker (drain, kubeadm upgrade node,
+    kubelet and kubectl v1.35.12, restart, uncordon)
+  script: inject.sh
+  equivalence:
+    claim: >-
+      n/a: a real upgrade, not a fault-equivalent injection. The sources below support the expectation:
+      Ubuntu 22.04's systemd 249 can boot the legacy hierarchy with this parameter, and kubelet 1.35
+      refuses cgroup v1 by default. kubeadm 1.35's SystemVerification preflight errors only when the
+      kubelet it detects is 1.35 or newer; `kubeadm upgrade node` runs before the kubelet binary is
+      replaced, so it is expected to warn, not stop (to be recorded in logs/steps.log).
+    sources:
+      - url: https://manpages.ubuntu.com/manpages/jammy/man1/systemd.1.html
+        quote: "When specified with a false argument, fall back to hybrid or full legacy cgroup hierarchy."
+        retrieved: 2026-12-24
+      - url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
+        quote: "`failCgroupV1` will be set to true from 1.35. This means that nodes will not start on a cgroup v1 by default."
+        retrieved: 2026-12-13
+      - url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
+        quote: "the SystemVerification preflight check throws an error if cgroups v1 is detected and the detected `kubelet` version is `v1.35` or newer. For older versions of `kubelet`, a preflight warning is displayed."
+        retrieved: 2026-12-24
+    not_reproduced:
+      - "systemd.unified_cgroup_hierarchy=0 without systemd.legacy_systemd_cgroup_controller gives the hybrid layout (cgroup v2 for systemd at /sys/fs/cgroup/unified); the kubelet reads /sys/fs/cgroup's file-system type (tmpfs, so v1) either way. artifacts/pre records which layout booted."
+      - one worker only
+  real_upgrade_validation:
+    status: pending                   # pending | validated | failed (this scenario IS the real upgrade)
+    tier: 2
+    recipe: testbed/vm/
+    record: the worker's kubelet journal after its kubelet upgrade (artifacts/post/kubelet-failure.json), its Ready condition, the `kubeadm upgrade node` preflight output (logs/steps.log), and failCgroupV1 in the worker's /var/lib/kubelet/config.yaml after the upgrade
+    expect: >-
+      kubelet 1.35 does not start on the cgroup v1 worker and the node goes NotReady. The exact log line
+      is not known yet (the check was not found in the v1.35.12 sources read on 2026-12-24); record it
+      here after the first run. If kubeadm 1.35 writes failCgroupV1 false into the kubelet config, the
+      kubelet starts: record that as the outcome, do not change the ground truth.
+
+ground_truth:
+  pre_change:
+    expected_findings:
+      - kb_id: k8s-1.35-cgroup-v1-unsupported
+        object: {apiVersion: v1, kind: Node, name: kubepulse-t2-s13-w1}
+        field: cgroup.version
+        min_severity: critical        # the KB entry is critical
+        source: node facts over SSH (vm-ssh), cgroup.fs_type tmpfs -> cgroup.version v1
+  runtime:
+    impact:
+      metric: node_ready              # verify.sh: kubepulse-t2-s13-w1's Ready condition, 1 True, 0 otherwise
+      healthy_min: 1
+      within_s: 300                   # IMPACT_TIMEOUT_S after the last upgrade step (polled during the upgrade too)
+      expected: true
+    evidence: artifacts/post/kubelet-failure.json, kubelet-journal.txt, kubelet-config-failcgroupv1.txt; artifacts/pre/cgroup-mode.json
+    expected_detections: []
+
+control:
+  action: >-
+    control.sh: the same GRUB drop-in with systemd.unified_cgroup_hierarchy=1 (cgroup v2, Ubuntu 22.04's
+    default), the same update-grub, reboot and wait, then the same upgrade
+  script: control.sh
+  expected:
+    impact: false
+  expected_findings: []
+
+references:
+  - https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
+  - https://kubernetes.io/blog/2025/12/17/kubernetes-v1-35-release/
+  - kb/k8s/1.35/k8s-1.35-cgroup-v1-unsupported.yaml
+  - https://manpages.ubuntu.com/manpages/jammy/man1/systemd.1.html
+
+notes:
+  - "T2_NAME is fixed to s13 in scenario.env because the expected finding names the Node kubepulse-t2-s13-w1."
+  - "inject.sh and control.sh wait for the reboot (unlike Tier 1 inject scripts, which never wait): the next step reads node facts over SSH, which needs the VM back."
+  - "Prediction, not ground truth, not whitelisted: as in S10, the analyzer is expected to raise k8s-1.35-kubelet-pod-infra-container-image-flag-removed (critical) on both nodes, because kubeadm 1.34 writes that flag and kubeadm 1.35 removes it during upgrade (CHANGELOG-1.35 PR #133778). On the control run that reads as unexpected_high; report it, do not whitelist it."
+  - "If the pod-infra flag were NOT removed by `kubeadm upgrade node`, kubelet 1.35 would also fail on it, on both modes; kubelet-failure.json and the control run tell the two causes apart."
+  - Runs (3 fault, 3 control on fresh clusters) are listed in README.md.

@@ -411,35 +411,46 @@ ensure_calicoctl() {
   export KP_CALICOCTL
 }
 
-# calico_operator_manifest VERSION: print the path of tigera-operator.yaml for VERSION,
-# downloaded once into .cache/calico/VERSION/ and verified against
-# testbed/assets/calico/checksums.sha256 ("<sha256>  tigera-operator-VERSION.yaml").
-# Unpinned manifests are refused unless KP_ALLOW_UNPINNED=1.
-calico_operator_manifest() {
-  local v="${1:-}" dir f got want sums
-  case "$v" in v[0-9]*) ;; *) die "calico_operator_manifest: bad version '$v'" ;; esac
+# calico_pin NAME: the pinned sha256 of NAME ("tigera-operator-v3.31.7.yaml") in
+# testbed/assets/calico/checksums.sha256, or nothing.
+calico_pin() {
+  awk -v n="$1" '$2 == n {print $1; exit}' "$KP_ROOT/testbed/assets/calico/checksums.sha256" 2>/dev/null || true
+}
+
+# calico_release_manifest FILE VERSION: print the path of manifests/FILE (tigera-operator.yaml, or
+# operator-crds.yaml from Calico 3.30 on) of Calico VERSION, downloaded once into
+# .cache/calico/VERSION/ and verified against testbed/assets/calico/checksums.sha256
+# ("<sha256>  <FILE without .yaml>-VERSION.yaml"). Unpinned manifests are refused unless
+# KP_ALLOW_UNPINNED=1.
+calico_release_manifest() {
+  local name="${1:-}" v="${2:-}" dir f got want pin_name
+  case "$name" in tigera-operator.yaml | operator-crds.yaml) ;; *) die "calico_release_manifest: unknown manifest '$name'" ;; esac
+  case "$v" in v[0-9]*) ;; *) die "calico_release_manifest: bad version '$v'" ;; esac
   dir="$KP_ROOT/.cache/calico/$v"
-  f="$dir/tigera-operator.yaml"
-  sums="$KP_ROOT/testbed/assets/calico/checksums.sha256"
-  want="$(awk -v n="tigera-operator-$v.yaml" '$2 == n {print $1; exit}' "$sums" 2>/dev/null)" || want=""
+  f="$dir/$name"
+  pin_name="${name%.yaml}-$v.yaml"
+  want="$(calico_pin "$pin_name")"
   if [ ! -s "$f" ]; then
     require_cmd curl
     mkdir -p "$dir"
-    log "downloading tigera-operator.yaml for Calico $v"
-    kp_curl -o "$f.part" "https://raw.githubusercontent.com/projectcalico/calico/$v/manifests/tigera-operator.yaml" ||
-      { rm -f "$f.part"; die "download of tigera-operator.yaml ($v) failed"; }
+    log "downloading $name for Calico $v"
+    kp_curl -o "$f.part" "https://raw.githubusercontent.com/projectcalico/calico/$v/manifests/$name" ||
+      { rm -f "$f.part"; die "download of $name ($v) failed"; }
     mv -f "$f.part" "$f"
   fi
   got="$(kp_sha256 "$f")"
   if [ -n "$want" ]; then
-    [ "$got" = "$want" ] || { rm -f "$f"; die "tigera-operator.yaml ($v) checksum mismatch: want $want, got $got"; }
+    [ "$got" = "$want" ] || { rm -f "$f"; die "$name ($v) checksum mismatch: want $want, got $got"; }
   elif [ "${KP_ALLOW_UNPINNED:-0}" = 1 ]; then
-    warn "tigera-operator.yaml ($v) is not pinned (sha256 $got); add '$got  tigera-operator-$v.yaml' to testbed/assets/calico/checksums.sha256"
+    warn "$name ($v) is not pinned (sha256 $got); add '$got  $pin_name' to testbed/assets/calico/checksums.sha256"
   else
-    die "no pinned checksum for tigera-operator-$v.yaml in testbed/assets/calico/checksums.sha256 (sha256 $got). Add it after checking, or rerun with KP_ALLOW_UNPINNED=1."
+    die "no pinned checksum for $pin_name in testbed/assets/calico/checksums.sha256 (sha256 $got). Add it after checking, or rerun with KP_ALLOW_UNPINNED=1."
   fi
   printf '%s\n' "$f"
 }
+
+# calico_operator_manifest VERSION: calico_release_manifest tigera-operator.yaml VERSION.
+calico_operator_manifest() { calico_release_manifest tigera-operator.yaml "${1:-}"; }
 
 # calicoctl_k ARGS...: calicoctl (Kubernetes datastore) against the profile's cluster,
 # through the private kubeconfig. Call require_sandbox_context first.
