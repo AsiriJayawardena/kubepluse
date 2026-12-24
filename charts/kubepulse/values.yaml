@@ -160,9 +160,14 @@ agent:
     queueDir: /var/lib/kubepulse/otel-queue
     # Not enforced by the pinned collector: its remote-write WAL has no size cap (chart README).
     queueSizeMiB: 256
+    # The 413 MB otelcol-contrib binary's pages count against the memory limit: about 220 MiB in
+    # use on kind. At 128Mi a cold start after a node reboot thrashed and never became ready
+    # (2026-12-24). cpuLimit lets that start burst; the CPU request stays 100m, so the pod is
+    # Burstable (docs/specs/agent-protocol.md, "Lifecycle and budgets").
     resources:
       cpu: 100m
-      memory: 128Mi
+      memory: 256Mi
+      cpuLimit: 500m
 
 canary:
   enabled: true

@@ -25,9 +25,8 @@ platform:
 agent:
   otelcol:
     enabled: true
-    resources:
-      cpu: 100m
-      memory: 128Mi
+    # Resources come from the chart default (256Mi, cpuLimit 500m). The 128Mi this file used to set
+    # crash-looped the sidecar on kind after a Docker restart (agent-protocol.md, "Lifecycle and budgets").
 core:
   # SQLite lives on a ReadWriteOnce PVC; one replica on kind.
   replicas: 1

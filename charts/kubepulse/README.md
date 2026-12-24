@@ -233,6 +233,12 @@ collector, contrib 0.166.0, and runs as shown on kind:
 | Processors | `memory_limiter` (80% of the container limit; `GOMEMLIMIT` is set to 80% too), `resource` (`node` = this node; `namespace` and `pod` from the kubelet stats), `batch` |
 | Exporter | `prometheus_remote_write` with `retry_on_failure` and its write-ahead log at `agent.otelcol.queueDir`; endpoint `${file:/run/kubepulse/otelcol/remote-write-url}` with the bundled store and `collection.storeAddress.mode: auto`, the literal URL otherwise |
 | Extensions | `health_check` at `127.0.0.1:13133` (the probes) |
+| Resources | `agent.otelcol.resources`: request 100m CPU, 256Mi memory; limits 500m CPU (`cpuLimit`), 256Mi memory |
+
+- **Resources and QoS.** The memory limit is 256Mi because the 413 MB `otelcol-contrib` binary's pages count against it: on kind the sidecar uses about 220 MiB, 46 MiB of it anonymous. At the earlier 128Mi, a cold start after a Docker restart (the same as a node reboot) refaulted the binary millions of times, used its CPU quota in kernel time, and never answered its startup probe (2026-12-24). The 500m CPU limit lets a cold start through.
+  - The CPU request stays 100m, so the agent pod is **Burstable**, not Guaranteed. On a node short of memory, Burstable pods are evicted before Guaranteed ones; the agent's PriorityClass (`agent.priorityClass`) keeps it ahead of ordinary workloads.
+  - To keep it Guaranteed, set `cpuLimit` equal to `cpu`, for example 200m for both, and expect slower cold starts.
+  - A slim collector build would shrink the binary and this budget (agent-protocol.md, "Lifecycle and budgets").
 
 - **Buffering.** The pinned collector's remote-write exporter does not support `sending_queue`,
   so the `file_storage` extension cannot back it. Its write-ahead log on the agent's

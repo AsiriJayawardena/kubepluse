@@ -136,7 +136,11 @@ class OtelcolConfig(_Model):
     image: str = ""
     queue_dir: str = "/var/lib/kubepulse/otel-queue"
     queue_size_mi_b: int = Field(default=256, ge=1, alias="queueSizeMiB")
-    resources: Resources = Field(default_factory=Resources)
+    # 256Mi: the otelcol-contrib binary's pages count against the limit
+    # (agent-protocol.md, "Lifecycle and budgets").
+    resources: Resources = Field(
+        default_factory=lambda: Resources(cpu="100m", memory="256Mi", cpu_limit="500m")
+    )
 
 
 class AgentConfig(_Model):

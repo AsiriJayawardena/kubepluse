@@ -41,7 +41,7 @@ agent:
     image: otel/opentelemetry-collector-contrib:<pinned>
     queueDir: /var/lib/kubepulse/otel-queue    # the remote-write write-ahead log (agent-protocol.md, Channels)
     queueSizeMiB: 256             # not enforced by the pinned collector: its remote-write WAL has no size cap
-    resources: {cpu: 100m, memory: 128Mi}
+    resources: {cpu: 100m, memory: 256Mi, cpuLimit: 500m}  # the 413 MB otelcol-contrib binary's pages count against the memory limit: about 220 MiB in use (46 MiB anonymous), and at 128Mi a cold start (node reboot) thrashed and never became ready (kind, 2026-12-24). cpuLimit lets that start through; the pod is Burstable
 
 canary:
   enabled: true
