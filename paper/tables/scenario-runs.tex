@@ -16,16 +16,16 @@ S5 & runtime & 1 & yes, 21 s & 67 s & fail$^{\dagger}$ & reused & D (baseline), 
 S6 & readiness + rollout & 1 & yes, 138 s & -- & pass & fresh & P & no & pass & fresh & 3 (0) \\
 S7 & runtime & 1 & yes, 55 s & 106 s & pass & reused & D (baseline), I & no & pass & reused & 2 (1) \\
 S8 & runtime + attribution & 1 & yes, 125 s & 126 s & pass & reused & I & no & pass & reused & 0 (0) \\
+S9 & flag removed & 2 & yes, 360 s & -- & pass & fresh & P & -- & -- & -- & 2 (2) \\
 S11 & taint added & 1 & yes, 26 s & -- & pass & fresh & P & no & pass & fresh & 2 (0) \\
 S14 & everyday incident & 1 & yes, 124 s (A) & 124 s & pass & reused & I & no & pass & reused & 2 (1) \\
 S15 & everyday incident & 1 & yes, 50 s & 161 s & pass & reused & D (heartbeat), I & no & pass & reused & 6 (3) \\
 \midrule
 \multicolumn{12}{@{}l}{\emph{Planned, not run}} \\
-S9 & flag removed & 2 & \multicolumn{9}{l}{not run: Tier 2 only, needs kubeadm VMs} \\
 S10 & none & 1 + 2 & \multicolumn{9}{l}{not run: its real upgrade is Tier 2 (VMs); its Tier 1 part is every control run} \\
 S12 & node requirement & 1, 2 (val.) & \multicolumn{9}{l}{not run: blocked until Kubernetes 1.39 is released and swept into the KB} \\
 S13 & node requirement & 2 & \multicolumn{9}{l}{not run: Tier 2 only, needs kubeadm VMs} \\
 \bottomrule
 \end{tabular}
 \par\smallskip
-\parbox{\textwidth}{\raggedright Impact: the scenario's verify script saw the expected impact (seconds from inject; variant in brackets). Detect: seconds from inject to the first KubePulse signal that the ground truth accepts. GT: ground-truth status (for S1, S2, S3, S6 and S11, the pre-change part's own status). Cluster: fresh (reportable), fresh* (fresh but not reportable) or reused. Caught by: P pre-change finding, D runtime detection (mode), I incident. Other: further runs of the scenario, with how many did not pass in brackets. Shown: the latest passing run per scenario and mode. $^{\dagger}$S5 fault: failed required item(s) step\_detection\_aligned.}
+\parbox{\textwidth}{\raggedright Impact: the scenario's verify script saw the expected impact (seconds from inject; variant in brackets). Detect: seconds from inject to the first KubePulse signal that the ground truth accepts. GT: ground-truth status (for S1, S2, S3, S6, S9 and S11, the pre-change part's own status). Cluster: fresh (reportable), fresh* (fresh but not reportable) or reused. Caught by: P pre-change finding, D runtime detection (mode), I incident. Other: further runs of the scenario, with how many did not pass in brackets. Shown: the latest passing run per scenario and mode. $^{\dagger}$S5 fault: failed required item(s) step\_detection\_aligned.}

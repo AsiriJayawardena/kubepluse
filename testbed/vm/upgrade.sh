@@ -123,11 +123,36 @@ cp_upgrade() {
   vm_prep "$VM_CP" binaries "$K8S_TO" kubeadm || return
   vm_sh "$VM_CP" 'kubeadm upgrade plan' >"$RUN_DIR/kubeadm-upgrade-plan.txt" 2>&1 || warn "kubeadm upgrade plan failed (see kubeadm-upgrade-plan.txt)"
   vm_sh "$VM_CP" "kubeadm upgrade apply -y $K8S_TO" || return
+  api_ready
 }
-drain() { t2_kc drain "$1" --ignore-daemonsets --delete-emptydir-data --timeout=300s; }
+# The API server restarts during `kubeadm upgrade apply` and again when the control plane's kubelet
+# restarts its static pods; the first Azure run (2026-12-24, S9 fault-1) failed its uncordon right
+# then with "connection forcibly closed". Wait for /readyz before the next API call, and retry the
+# idempotent kubectl steps on transient errors.
+api_ready_once() { t2_kc get --raw=/readyz >/dev/null 2>&1; }
+api_ready() {
+  wait_until 180 5 api_ready_once || { warn "API server not ready after 180s"; return 1; }
+}
+kc_retry() { # cmd... : up to 6 attempts, 10 s apart, for idempotent kubectl calls
+  local i=1
+  while :; do
+    "$@" && return 0
+    [ "$i" -ge 6 ] && return 1
+    warn "attempt $i of 6 failed: $*; retrying in 10s"
+    i=$((i + 1))
+    sleep 10
+    api_ready || true
+  done
+}
+drain() { kc_retry t2_kc drain "$1" --ignore-daemonsets --delete-emptydir-data --timeout=300s; }
+uncordon() { kc_retry t2_kc uncordon "$1"; }
 kubelet_upgrade() { # vm
   vm_prep "$1" binaries "$K8S_TO" kubelet kubectl || return
   vm_sh "$1" 'systemctl daemon-reload && systemctl restart kubelet' || return
+}
+cp_kubelet_upgrade() { # vm: the control plane's kubelet restarts the API server's static pod
+  kubelet_upgrade "$1" || return
+  api_ready
 }
 worker_upgrade() { # vm
   vm_prep "$1" binaries "$K8S_TO" kubeadm || return
@@ -139,12 +164,12 @@ worker_upgrade() { # vm
 evidence "00-before"
 step cp_upgrade "$VM_CP" cp_upgrade
 step node_drain "$VM_CP" drain "$VM_CP"
-step node_upgrade "$VM_CP" kubelet_upgrade "$VM_CP"
-step node_uncordon "$VM_CP" t2_kc uncordon "$VM_CP"
+step node_upgrade "$VM_CP" cp_kubelet_upgrade "$VM_CP"
+step node_uncordon "$VM_CP" uncordon "$VM_CP"
 for vm in $VM_WORKERS; do
   step node_drain "$vm" drain "$vm"
   step node_upgrade "$vm" worker_upgrade "$vm"
-  step node_uncordon "$vm" t2_kc uncordon "$vm"
+  step node_uncordon "$vm" uncordon "$vm"
 done
 if [ "$STEPS_ONLY" = false ]; then
   if ! grep -q '"event": *"impact"' "$EVENTS" 2>/dev/null; then emit_event "$EVENTS" no_impact "after=all-steps"; fi

@@ -47,7 +47,7 @@ The timeline differs from Tier 1 in one way. `inject.sh` or `control.sh` applies
 |---|---|---|---|
 | S1 | equivalence validation | 1.23.17 → 1.24.17 | recipe built, never run; Multipass only |
 | S11 | equivalence validation | 1.23.17 → 1.24.17 | pending, same recipe as S1 |
-| S9 | the scenario | 1.33.13 → 1.34.13 | built (`scenarios/S9-removed-kubelet-flag/`), passes `--check`, never run |
+| S9 | the scenario | 1.33.13 → 1.34.13 | **fault passed on Azure, 2026-12-24** (`results/tier2/S9-removed-kubelet-flag/fault-2`, reportable): pre-change finding matched; after the real upgrade the kubelet refused the flag and the worker went NotReady. The control has not run |
 | S10 | the scenario, pre-change part; the runtime part is deferred | 1.34.13 → 1.35.12 | built (`scenarios/S10-clean-upgrade/`), passes `--check`, never run |
 | S13 | the scenario | 1.34.13 → 1.35.12 | built (`scenarios/S13-cgroup-v1/`), passes `--check`, never run |
 | S12 | validation | 1.39 | blocked until 1.39 is released and swept |

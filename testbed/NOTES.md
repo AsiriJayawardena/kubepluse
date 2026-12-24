@@ -78,7 +78,14 @@ Every workaround and every fact that is not verified yet goes here, with a date 
 
 ## Tier 2 on Azure, and the 1.33 to 1.35 pins (2026-12-24)
 
-Written offline for S9, S10 and S13 (plan: real-upgrade tests on Azure VMs). Nothing has run on Azure or on a VM. All checks so far are against fakes (`testbed/tests/run.sh`, section 7).
+Written offline for S9, S10 and S13 (plan: real-upgrade tests on Azure VMs). Checked against fakes first (`testbed/tests/run.sh`, section 7). **S9 then ran on Azure on 2026-12-24 and passed** (`results/tier2/S9-removed-kubelet-flag/fault-2`; see that scenario's README).
+
+**Fixes found on the first Azure runs (2026-12-24):**
+- **VM size and region.** On this Pay-As-You-Go subscription, `Standard_B2s`, B2ms, B2as_v2, D2s_v5 and D2as_v5 were `NotAvailableForSubscription`, or their family quota was 0, in every region tried. `Standard_D2als_v6` (2 vCPU, 4 GiB) in `southindia` had a 10 vCPU quota, at 0.113 USD/h. `vm.env` defaults to it.
+- **NVMe.** The v6 sizes support only NVMe disk controllers, so `az vm create` gets `--disk-controller-type NVMe` (`T2_AZURE_DISK_CONTROLLER`).
+- **Preflight.** `az vm list-skus` downloads the whole catalogue (over 10 minutes here), matches `--size` by prefix, and an empty answer from a failed call read as "not offered". The preflight now uses one location-filtered resource-SKU REST call with an exact name match, and reports "COULD NOT CHECK" when it fails. It also shows the size's own quota family.
+- **Budget.** `az consumption budget create --resource-group` (preview) was rejected ("please use filter interface with 2019-05-01-preview version"). The budget now goes through the Budgets REST API (2023-05-01) with alerts to the subscription's Owner role at 80% actual and 100% forecast, so no e-mail address is stored. It falls back to no alerts if roles alone are refused.
+- **Upgrade race.** `kubectl uncordon` right after the control plane's kubelet restart hit the restarting API server ("connection forcibly closed"). `upgrade.sh` now waits for `/readyz` after `kubeadm upgrade apply` and after the control-plane kubelet restart, and retries drain and uncordon (`kc_retry`).
 
 | Item | Pin | Source (fetched 2026-12-24) |
 |---|---|---|
@@ -87,8 +94,9 @@ Written offline for S9, S10 and S13 (plan: real-upgrade tests on Azure VMs). Not
 | Calico for 1.33 to 1.35 | v3.31.7, operator `quay.io/tigera/operator:v1.40.15` | GitHub tags (`git/matching-refs/tags/v3.31.`); v3.31 is tested with 1.32, 1.33, 1.34 and 1.35 (docs.tigera.io/calico/3.31/getting-started/kubernetes/requirements) |
 | `tigera-operator-v3.31.7.yaml`, `operator-crds-v3.31.7.yaml` | sha256 in `assets/calico/checksums.sha256` | **computed locally** from raw.githubusercontent.com. From 3.30 on, the operator CRDs ship separately ("kubectl create -f .../operator-crds.yaml", 3.31 on-premises install page); `cluster-init.sh` applies them when they are pinned |
 | crictl v1.34.0 (amd64), in the S9, S10 and S13 `scenario.env` | `a8ff2a3edb37a98daf3aba7c3b284fe0aa5bff24166d896ab9ef64c8913c9f51` | the release's `.tar.gz.sha256` |
-| Azure image | `Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2`; **the version is not pinned yet** | to be pinned from the read-only `vm/azure-preflight.sh` before the first run (`T2_AZURE_IMAGE_VERSION`); the scripts refuse empty and `latest` |
+| Azure image | `Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2`, version `22.04.202612120` (used for S9 on 2026-12-24) | the read-only `vm/azure-preflight.sh` (`T2_AZURE_IMAGE_VERSION`); the scripts refuse empty and `latest` |
 | Azure prices, `southeastasia`, Linux pay-as-you-go | Standard_B2s 0.0528 USD/h; Standard static public IP 0.005 USD/h; E4 Standard SSD 2.40 USD/month | Azure Retail Prices API (`prices.azure.com/api/retail/prices`) |
+| Azure prices, `southindia`, Linux pay-as-you-go | Standard_D2als_v6 0.113 USD/h (the size used) | Azure Retail Prices API |
 
 **Facts checked in the sources (2026-12-24):**
 - `--register-schedulable` is defined and deprecated in kubelet v1.33.13 (`cmd/kubelet/app/options/options.go`), absent in v1.34.13, and CHANGELOG-1.34 says it was removed. Kubelet v1.34.13 returns "failed to parse kubelet flag" on an unknown flag (`cmd/kubelet/app/server.go`).

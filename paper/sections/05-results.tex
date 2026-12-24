@@ -40,9 +40,10 @@ RQ3 or RQ4 result.}
 \label{sec:results-dev}
 
 \begin{table*}[t]
-\caption{\aidraft{Development runs of the scenario suite on kind. Most ran on a reused cluster
-and are not reportable; none is part of the pre-registered evaluation (E1--E4). Generated from the
-run directories by a script, with a provenance file listing every run used.}}
+\caption{\aidraft{Development runs of the scenario suite on kind (Tier 1) and, for S9, on kubeadm
+virtual machines (Tier 2, a real upgrade). Most kind runs used a reused cluster and are not
+reportable; none is part of the pre-registered evaluation (E1--E4). Generated from the run
+directories by a script, with a provenance file listing every run used.}}
 \label{tab:scenario-runs}
 \centering
 \IfFileExists{tables/scenario-runs.tex}{\input{tables/scenario-runs.tex}}%
@@ -54,6 +55,15 @@ run directories by a script, with a provenance file listing every run used.}}
 therefore not reportable; the pre-change scenarios ran on fresh clusters. For each scenario
 and mode the table shows the latest passing run and only counts the others. The runs exposed
 defects in \sysname itself; we state them qualitatively, and most were fixed and re-run.}
+
+\aidraft{\emph{A real upgrade (S9, Tier 2).} On two cloud virtual machines running kubeadm, one
+worker carried the kubelet flag \texttt{--register-schedulable}, which 1.33 deprecates and 1.34
+removes. Before the upgrade, the analyzer reported the knowledge-base entry for the removed flag on
+that node, from node facts collected over SSH. After the official kubeadm upgrade to 1.34, the
+worker's kubelet refused to start (``unknown flag: \texttt{--register-schedulable}'') and the node
+became NotReady, as the entry predicted. The two earlier attempts failed in the test harness (a
+cloud budget call, and a command sent while the API server restarted), not in \sysname; both were
+fixed.}
 
 \aidraft{\emph{Blind during a DNS outage (S5).} In the first S5 fault run, \sysname stayed silent
 for the whole outage. Core and the collector both reached the metrics store by its DNS name, so

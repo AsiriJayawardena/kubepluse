@@ -1,6 +1,6 @@
 # S9: removed kubelet flag (Tier 2)
 
-> **Built, never run** (2026-12-24). Everything here was checked offline only: `bash scenarios/run.sh scenarios/S9-removed-kubelet-flag --check` and `bash testbed/tests/run.sh`, with fake `az`, `ssh`, `scp` and `kubectl`. Expect to fix things on the first run, and record every fix in `testbed/NOTES.md`.
+> **Fault run passed on Azure, 2026-12-24** (`fault-2`, fresh VMs, reportable; see "Runs"). The control run has not run yet. The fixes found on the first runs are recorded in `testbed/NOTES.md` ("Tier 2 on Azure").
 
 ## What it reproduces
 
@@ -50,7 +50,7 @@ After the first run, copy the real kubelet log line into `scenario.yaml` (`fault
 
 ## Known gaps
 
-- **Not run yet.** The predicted log line, `failed to parse kubelet flag: unknown flag: --register-schedulable`, comes from the v1.34.13 source, not from a run.
+- **The control run has not run yet.** The fault passed on 2026-12-24 (`fault-2`, below).
 - One worker only. In a real cluster every node with the flag would fail in turn as the rollout reached it.
 - The flag is written by a script. In a real cluster it would come from config management or kubeadm `extraArgs`.
 - `kubeadm upgrade node` 1.34 rewrites `kubeadm-flags.env` once, to move `--container-runtime-endpoint` into the instance config, and keeps the other flags (`postupgrade.go` at v1.34.13). If it dropped the flag, the fault would not reproduce. `kubeadm-flags-names.txt` and the snapshot-post node facts show what happened.
@@ -59,6 +59,18 @@ After the first run, copy the real kubelet log line into `scenario.yaml` (`fault
 
 ## Runs
 
+All on Azure `southindia`: 2 × `Standard_D2als_v6` (2 vCPU, 4 GiB, NVMe disk controller), image `Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:22.04.202612120`, Calico v3.31.7 in VXLAN mode. Each run deleted its resource group at the end; teardown was confirmed every time, and no `kubepulse-t2-*` group was left. The three runs together used about 1.5 VM-hours, roughly 0.20 USD.
+
 | Run | Mode | Fresh | Pre-change | Impact | Notes |
 |---|---|---|---|---|---|
-| none yet | | | | | |
+| `results/tier2/S9-removed-kubelet-flag/first-fault` | fault | yes | not run | none | `setup_failed`: `az consumption budget create` (preview) was rejected on this Pay-As-You-Go subscription. The script stopped **before any VM was created**, and the empty group was deleted. Fixed: the budget now uses the Budgets REST API with alerts to the Owner role |
+| `results/tier2/S9-removed-kubelet-flag/fault-1` | fault | yes | **matched** (`k8s-1.34-kubelet-register-schedulable-flag-removed` on `Node/kubepulse-t2-s9-w1`) | none | `upgrade_failed`: the control plane upgraded to v1.34.13, then `kubectl uncordon` hit the API server while it restarted ("connection forcibly closed"). The worker was never upgraded. Fixed in `testbed/vm/upgrade.sh` (`api_ready` after control-plane restarts, `kc_retry` for drain and uncordon). Not reportable |
+| `results/tier2/S9-removed-kubelet-flag/fault-2` | fault | yes | **matched** (same finding) | **yes**, 360 s after the upgrade started | **pass, reportable** |
+
+**fault-2, 2026-12-24.** Setup (VMs, kubeadm v1.33.13, Calico) took 15:13–15:20 UTC. The flag was set on the worker, and the pre-change snapshot and analysis came next.
+
+- **Pre-change analysis:** 3 findings, including the expected `k8s-1.34-kubelet-register-schedulable-flag-removed` on `Node/kubepulse-t2-s9-w1` (from node facts collected over SSH).
+- **On v1.33.13:** the kubelet only warned: `Flag --register-schedulable has been deprecated, will be removed in a future version`.
+- **The real upgrade** (official kubeadm flow, 15:21–15:26): `cp_upgrade`, then drain, kubelet upgrade and uncordon of the control plane, then the same for the worker.
+- **After the worker's kubelet restart:** `kubelet[7870]: E1224 15:26:02 ... "command failed" err="failed to parse kubelet flag: unknown flag: --register-schedulable"`. kubeadm v1.34.13 kept the flag in `kubeadm-flags.env`. The kubelet restarted in a loop, and the worker went NotReady. Verify reported impact at 15:27:05, 360 s after the upgrade started.
+- **The predicted log line matched the real one.** `scenario.yaml` `fault.real_upgrade_validation` is `validated`.

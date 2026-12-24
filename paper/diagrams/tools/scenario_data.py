@@ -1,5 +1,5 @@
 """What each scenario diagram shows, taken from scenarios/<id>/scenario.yaml and README.md, and for the
-planned scenarios (S9, S10, S12, S13) from docs/specs/scenarios.md only. No measured numbers.
+planned scenarios (S10, S12, S13) from docs/specs/scenarios.md only. No measured numbers.
 
 Element ids inside a cluster: nodes are n0, n1, ... and pods n0p0, ...; objects o0, o1, ...; the
 cluster itself is c0 (c1 for a second cluster). `fault_on` and `impact_on` name the element that gets
@@ -405,30 +405,37 @@ RUN = [
         "control": "**Control run.** Planned maintenance on the same worker: cordon, drain, wait, "
                    "uncordon. No node_down incident; change records for the cordon and the uncordon.",
     },
-]
-
-PLANNED = [
     {
         "id": "S9", "file": "S9-removed-kubelet-flag",
-        "title": "S9 (planned, not run). Removed kubelet flag",
-        "meta": "Tier 2: kubeadm on VMs; category flag removed; no scenario directory or runs yet",
-        "reason": "Not run: needs Tier 2 VMs (a real kubelet upgrade)",
+        "title": "S9. Removed kubelet flag (Tier 2, a real kubeadm upgrade)",
+        "meta": "Tier 2, kubeadm on cloud VMs, Kubernetes 1.33 to 1.34; Calico (VXLAN); category "
+                "flag_removed; node facts collected over SSH",
         "clusters": [{
             "label": "kubeadm cluster on VMs (Tier 2)",
             "objects": [],
             "nodes": [
-                ("VM node A", "kubelet flag removed in the target version, set through the kubeadm "
-                              "flags file", []),
-                ("VM node B", "no such flag (control)", []),
+                ("control plane", "", []),
+                ("worker", "kubelet flag --register-schedulable (deprecated in 1.33, removed in "
+                           "1.34), set in kubeadm-flags.env", []),
             ],
         }],
-        "fault_on": "n0", "impact_on": "n0",
-        "fault": "**Fault**: a real upgrade of node A's kubelet (the flag is picked from a verified "
-                 "inventory item)",
-        "impact": "**Validation**: the kubelet fails to start and the node goes NotReady",
-        "catch": "**Expected catch**: a pre-change flag_removed finding from node facts",
-        "expected": "**Control**: the same upgrade on node B, without the flag",
+        "fault_on": "n1", "impact_on": "n1",
+        "fault": "**Fault** (a real upgrade): the official kubeadm flow to 1.34: control plane, "
+                 "then drain, upgrade and uncordon of the worker",
+        "impact": "**Impact**: the worker's 1.34 kubelet refuses the unknown flag and does not "
+                  "start; the node goes NotReady",
+        "catch": "**Caught by**: kubepulse analyze on snapshot-pre (before the upgrade), finding "
+                 "k8s-1.34-kubelet-register-schedulable-flag-removed (flag_removed) on the worker",
+        "expected": "**Expected** (ground truth): the finding before the upgrade; after it, the "
+                    "kubelet failure and NotReady",
+        "equiv": "**Equivalence**: none needed. This is the real upgrade on kubeadm VMs (Tier 2), "
+                 "not a fault-equivalent injection.",
+        "control": "**Control run.** The same upgrade with a harmless flag (--v=2) instead: no "
+                   "finding, and the worker stays Ready.",
     },
+]
+
+PLANNED = [
     {
         "id": "S10", "file": "S10-clean-upgrade",
         "title": "S10 (planned, not run). Clean upgrade: false-positive control",
@@ -498,8 +505,8 @@ OVERVIEW = [
          "pdb_blocks_drain", False),
         ("S11", "Control-plane taint", "kubeadm 1.24 adds a taint that a DaemonSet does not tolerate",
          "toleration_missing_for_taint", False),
-        ("S9", "Removed kubelet flag", "planned, not run: needs Tier 2 VMs (a real kubelet upgrade)",
-         "flag_removed (node facts)", True),
+        ("S9", "Removed kubelet flag", "real upgrade: kubelet 1.34 rejects a removed flag",
+         "flag_removed (node facts)", False),
         ("S12", "containerd before 2.0", "planned, blocked until Kubernetes 1.39 is released",
          "KB entry pending (id provisional)", True),
         ("S13", "cgroup v1 before 1.35", "planned, not run: needs a Tier 2 VM booted in cgroup v1 mode",

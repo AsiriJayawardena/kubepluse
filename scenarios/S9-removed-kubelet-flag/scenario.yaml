@@ -69,7 +69,12 @@ fault:
       - the flag is set by a script; in a real cluster it would come from config management or a kubeadm extraArgs patch
       - one worker only; a real cluster would lose every node that carries the flag, one by one as the rollout reaches it
   real_upgrade_validation:
-    status: pending                   # pending | validated | failed (this scenario IS the real upgrade)
+    status: validated                 # pending | validated | failed (this scenario IS the real upgrade)
+    validated_by_run: results/tier2/S9-removed-kubelet-flag/fault-2   # 2026-12-24, Azure southindia, 2 x Standard_D2als_v6, fresh VMs
+    observed:
+      - 'on v1.33.13 the kubelet only warned: "Flag --register-schedulable has been deprecated, will be removed in a future version"'
+      - 'after the worker''s upgrade to v1.34.13: kubelet[7870]: E1224 15:26:02 run.go:72 "command failed" err="failed to parse kubelet flag: unknown flag: --register-schedulable"'
+      - kubeadm v1.34.13 kept the flag in kubeadm-flags.env; the worker went NotReady and verify saw impact 360 s after the upgrade started
     tier: 2
     recipe: testbed/vm/
     record: the worker's kubelet journal after its kubelet upgrade (artifacts/post/kubelet-failure.json, kubelet-journal.txt), its Ready condition and systemd state, and whether kubeadm kept the flag (snapshot-post node facts)
