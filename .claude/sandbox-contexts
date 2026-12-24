@@ -3,3 +3,4 @@
 # ONLY THE USER EDITS THIS FILE. Agents never add contexts here (AGENTS.md, CLAUDE.md).
 # Spec: docs/specs/cluster-guard.md
 kind-kubepulse-*
+kubepulse-t2-*

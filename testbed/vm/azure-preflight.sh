@@ -69,24 +69,32 @@ print(max(vs, key=key) if vs else "")
     problems=$((problems + 1))
   fi
 
-  restrictions="$(azure_query vm list-skus --location "$T2_AZURE_LOCATION" --size "$T2_AZURE_SIZE" \
-    --resource-type virtualMachines --query '[0].restrictions[].reasonCode')"
-  offered="$(azure_query vm list-skus --location "$T2_AZURE_LOCATION" --size "$T2_AZURE_SIZE" \
-    --resource-type virtualMachines --query '[0].name')"
-  if [ -z "$offered" ]; then
-    say "  $T2_AZURE_SIZE:    NOT OFFERED in $T2_AZURE_LOCATION"
-    problems=$((problems + 1))
-  elif [ -n "$restrictions" ]; then
-    say "  $T2_AZURE_SIZE:    RESTRICTED for this subscription ($(printf '%s' "$restrictions" | tr '\n' ' '))"
-    problems=$((problems + 1))
+  # One server-side-filtered resource-SKU query with an exact name match (azure_sku_status).
+  # `az vm list-skus` downloads the whole catalogue (minutes on a slow link) and `--size` matches
+  # by prefix, and an empty answer from a failed query read as "not offered" (2026-12-24).
+  if sku="$(azure_sku_status "$T2_AZURE_LOCATION" "$T2_AZURE_SIZE")"; then
+    case "$sku" in
+      offered) say "  $T2_AZURE_SIZE:    offered in $T2_AZURE_LOCATION" ;;
+      not-offered)
+        say "  $T2_AZURE_SIZE:    NOT OFFERED in $T2_AZURE_LOCATION"
+        problems=$((problems + 1))
+        ;;
+      *)
+        say "  $T2_AZURE_SIZE:    RESTRICTED for this subscription in $T2_AZURE_LOCATION (${sku#restricted })"
+        problems=$((problems + 1))
+        ;;
+    esac
   else
-    say "  $T2_AZURE_SIZE:    offered in $T2_AZURE_LOCATION"
+    say "  $T2_AZURE_SIZE:    COULD NOT CHECK (the resource-SKU query failed; retry)"
+    problems=$((problems + 1))
   fi
 
   need=$((2 * (1 + T2_WORKERS)))
-  say "  vCPU quota (need $need; name, used, limit):"
+  # The size's own quota family (for example standardDalv6Family), not a fixed B-series family.
+  family="$(azure_sku_family "$T2_AZURE_LOCATION" "$T2_AZURE_SIZE" || true)"
+  say "  vCPU quota (need $need; name, used, limit; size family ${family:-unknown}):"
   azure_query vm list-usage --location "$T2_AZURE_LOCATION" \
-    --query "[?name.value=='cores' || name.value=='standardBSFamily'].[name.localizedValue, currentValue, limit]" |
+    --query "[?name.value=='cores' || name.value=='${family:-standardBSFamily}'].[name.localizedValue, currentValue, limit]" |
     awk -F'\t' -v need="$need" '{ free = $3 - $2; flag = (free < need) ? "  NOT ENOUGH" : ""; printf "                    %s: %s used of %s%s\n", $1, $2, $3, flag }'
 
   groups="$(azure_query group list --query "[?starts_with(name, 'kubepulse-t2-')].name")"

@@ -662,6 +662,26 @@ case "$1 $2" in
   "vm delete") rm -f "$state/vm-$name" ;;
   "vm image") printf '22.04.202511010\n22.04.202512100\n22.04.202509300\n' ;;
   "vm list-skus") case "$query" in *name*) echo Standard_B2s ;; *) : ;; esac ;;
+  "rest --method")
+    case "$*" in
+      *Microsoft.Consumption/budgets*)
+        if [ "${FAKE_AZ_BUDGET_FAIL:-0}" = 1 ]; then
+          echo "ERROR: (BudgetsNotSupported) Subscription $CANARY_SUB (tenant $CANARY_TEN) is not supported; owner $CANARY_MAIL" >&2
+          exit 1
+        fi
+        case "$*" in
+          *contactRoles*) [ "${FAKE_AZ_BUDGET_ROLES_FAIL:-0}" = 1 ] && { echo "ERROR: (400) contactEmails required" >&2; exit 1; } ;;
+        esac
+        printf '{"id": "/subscriptions/%s/budgets/x"}\n' "$CANARY_SUB"
+        exit 0
+        ;;
+    esac
+    [ "${FAKE_AZ_REST_FAIL:-0}" = 1 ] && { echo "ERROR: request failed" >&2; exit 1; }
+    case "$query" in
+      *'.family') echo "${FAKE_AZ_SKU_FAMILY:-standardDalv6Family}" ;;
+      *) printf '%s\t%s\n' "${FAKE_AZ_SKU_NAME:-Standard_D2als_v6}" "${FAKE_AZ_SKU_RESTRICTED:-}" ;;
+    esac
+    ;;
   "vm list-usage") printf 'Total Regional vCPUs\t0\t10\nStandard BS Family vCPUs\t0\t10\n' ;;
   "version "* | "version") echo 2.70.0 ;;
   *) echo "fake az: unexpected call: $*" >&2; exit 2 ;;
@@ -885,12 +905,14 @@ first_teardown_yes="$(grep -n '\[teardown=yes\]' "$T2LOG" | head -n 1 | cut -d: 
 check "create.sh: teardown written before the first az vm create" test -n "$first_vm_create" -a -n "$first_teardown_yes" -a "${first_teardown_yes:-0}" -le "${first_vm_create:-0}"
 eq "create.sh: one az vm create per node (cp, w1, w2)" 3 "$(printf '%s\n' "$AZLOG" | grep -c '^az vm create')"
 eq "create.sh: auto-shutdown on every VM" 3 "$(printf '%s\n' "$AZLOG" | grep -E '^az vm auto-shutdown .*--time [0-2][0-9][0-5][0-9]' | grep -c .)"
-eq "create.sh: budget of 10 USD on the resource group" 1 "$(printf '%s\n' "$AZLOG" | grep '^az consumption budget create' | grep -- '--amount 10 ' | grep -c -- '--resource-group kubepulse-t2-x')"
+eq "create.sh: budget of 10 USD on the resource group (Budgets REST API)" 1 "$(printf '%s\n' "$AZLOG" | grep '^az rest --method put --url https://management.azure.com/subscriptions/.*/resourceGroups/kubepulse-t2-x/providers/Microsoft.Consumption/budgets/kubepulse-t2-x-budget?api-version=2023-05-01' | grep -c '"amount": 10,')"
+eq "create.sh: budget alerts go to the Owner role, with no e-mail address" 1 "$(printf '%s\n' "$AZLOG" | grep 'Microsoft.Consumption/budgets' | grep -c '"contactEmails": \[\], "contactRoles": \["Owner"\]')"
 eq "create.sh: resource group tagged purpose and expires" 1 "$(printf '%s\n' "$AZLOG" | grep '^az group create --name kubepulse-t2-x' | grep -- 'purpose=kubepulse-tier2' | grep -c 'expires=20')"
 vmc="$(printf '%s\n' "$AZLOG" | grep '^az vm create' | head -n 1)"
-for want in "--image Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:22.04.202512100" "--size Standard_B2s" \
+for want in "--image Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:22.04.202512100" "--size Standard_D2als_v6" \
+  "--disk-controller-type NVMe" \
   "--admin-username azureuser" "--public-ip-sku Standard" "--nsg kubepulse-t2-x-nsg" "--nsg-rule NONE" \
-  "--location southeastasia" "--authentication-type ssh" "--resource-group kubepulse-t2-x"; do
+  "--location southindia" "--authentication-type ssh" "--resource-group kubepulse-t2-x"; do
   contains "az vm create has $want" "$vmc" "$want"
 done
 rules="$(printf '%s\n' "$AZLOG" | grep '^az network nsg rule create')"
@@ -927,6 +949,12 @@ t2_reset
 out="$(t2env $T2_AZ KUBEPULSE_SANDBOX_CONTEXTS= bash "$T2R/testbed/vm/create.sh" 2>&1)"
 contains "create.sh refuses until the user allows kubepulse-t2-* contexts" "$out" "not a sandbox context"
 eq "create.sh not allowed: no Azure call" "" "$(grep '^az ' "$T2LOG")"
+# Role-only alerts refused: the budget is created without alerts, and the run goes on.
+t2_reset
+# shellcheck disable=SC2086
+out="$(t2env $T2_AZ FAKE_AZ_BUDGET_ROLES_FAIL=1 FAKE_TEARDOWN_PATH="$TD" bash "$T2R/testbed/vm/create.sh" 2>&1)"
+contains "budget: role-only alerts refused, created without alerts" "$out" "WITHOUT e-mail alerts"
+eq "budget: then the VMs are still created" 3 "$(grep -c '^az vm create' "$T2LOG")"
 t2_reset
 # shellcheck disable=SC2086
 out="$(t2env $T2_AZ FAKE_AZ_BUDGET_FAIL=1 FAKE_TEARDOWN_PATH="$TD" bash "$T2R/testbed/vm/create.sh" 2>&1)"
@@ -1071,8 +1099,18 @@ t2_reset
 out="$(t2env $T2_AZ T2_PREFLIGHT_PRICES=0 bash "$T2R/testbed/vm/azure-preflight.sh" 2>&1)"
 contains "azure-preflight.sh: newest image version" "$out" "22.04.202512100"
 eq "azure-preflight.sh makes only read-only az calls" "" \
-  "$(grep '^az ' "$T2LOG" | grep -vE '^az (account show|vm image list|vm list-skus|vm list-usage|group list|version)')"
+  "$(grep '^az ' "$T2LOG" | grep -vE '^az (account show|vm image list|vm list-skus|vm list-usage|group list|version|rest --method get )')"
 for c in "$CANARY_SUB" "$CANARY_TEN" "$CANARY_MAIL" 8.8.8.8; do lacks "azure-preflight.sh prints no account detail or allowed address ($c)" "$out" "$c"; done
+contains "azure-preflight.sh: the default size is offered" "$out" "Standard_D2als_v6:    offered in southindia"
+contains "azure-preflight.sh: quota shown for the size's own family" "$out" "size family standardDalv6Family"
+eq "azure-preflight.sh: server-side-filtered SKU queries only (status and family)" 2 "$(grep -c "^az rest --method get --url https://management.azure.com/subscriptions/.*/providers/Microsoft.Compute/skus?api-version=2021-07-01&\$filter=location eq 'southindia'" "$T2LOG")"
+out="$(FAKE_AZ_SKU_RESTRICTED=NotAvailableForSubscription t2env $T2_AZ T2_PREFLIGHT_PRICES=0 bash "$T2R/testbed/vm/azure-preflight.sh" 2>&1)"
+contains "azure-preflight.sh: a restricted size is reported with its reason" "$out" "RESTRICTED for this subscription in southindia (NotAvailableForSubscription)"
+out="$(FAKE_AZ_SKU_NAME=Standard_Other t2env $T2_AZ T2_PREFLIGHT_PRICES=0 bash "$T2R/testbed/vm/azure-preflight.sh" 2>&1)"
+contains "azure-preflight.sh: a missing size is NOT OFFERED (exact name match)" "$out" "NOT OFFERED in southindia"
+out="$(FAKE_AZ_REST_FAIL=1 t2env $T2_AZ T2_PREFLIGHT_PRICES=0 bash "$T2R/testbed/vm/azure-preflight.sh" 2>&1)"
+contains "azure-preflight.sh: a failed SKU query is not read as not offered" "$out" "COULD NOT CHECK"
+lacks "azure-preflight.sh: a failed SKU query does not say NOT OFFERED" "$out" "NOT OFFERED"
 
 # ------------------------------------------------------------------ summary
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

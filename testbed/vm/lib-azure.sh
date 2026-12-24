@@ -195,10 +195,25 @@ print(d.isoformat() + " " + d.replace(year=d.year + 1).isoformat())
   dates="$(printf '%s' "$dates" | tr -d '\r')"
   start="${dates%% *}"
   end="${dates#* }"
-  if azure_run "consumption budget create" consumption budget create --budget-name "$T2_AZURE_RG-budget" \
-    --amount "$T2_BUDGET_USD" --category cost --time-grain monthly --start-date "$start" --end-date "$end" \
-    --resource-group "$T2_AZURE_RG"; then
-    log "budget: $T2_BUDGET_USD USD per month on resource group $T2_AZURE_RG (no e-mail alert is configured; add one in the portal, Cost Management > Budgets, if you want notifications)"
+  # The Budgets REST API directly: `az consumption budget create` (a preview command group) was
+  # rejected on a Pay-As-You-Go subscription with "please use filter interface with
+  # 2019-05-01-preview version" (2026-12-24). Alerts go to the subscription's Owner role, so no
+  # e-mail address is needed or stored; if the API refuses role-only alerts, the budget is created
+  # without them and the log says so. The subscription id stays inside the request URL.
+  local sub url notif body
+  sub="$(az account show --query id -o tsv 2>/dev/null | tr -d '\r')"
+  url="https://management.azure.com/subscriptions/$sub/resourceGroups/$T2_AZURE_RG/providers/Microsoft.Consumption/budgets/$T2_AZURE_RG-budget?api-version=2023-05-01"
+  notif='"notifications": {"actual80": {"enabled": true, "operator": "GreaterThan", "threshold": 80, "thresholdType": "Actual", "contactEmails": [], "contactRoles": ["Owner"]}, "forecast100": {"enabled": true, "operator": "GreaterThan", "threshold": 100, "thresholdType": "Forecasted", "contactEmails": [], "contactRoles": ["Owner"]}}'
+  body() {
+    printf '{"properties": {"category": "Cost", "amount": %s, "timeGrain": "Monthly", "timePeriod": {"startDate": "%sT00:00:00Z", "endDate": "%sT00:00:00Z"}%s}}' \
+      "$T2_BUDGET_USD" "$start" "$end" "${1:+, $1}"
+  }
+  if [ -n "$sub" ] && azure_run "budget (REST, alerts to Owner)" rest --method put --url "$url" --body "$(body "$notif")"; then
+    log "budget: $T2_BUDGET_USD USD per month on resource group $T2_AZURE_RG, with e-mail alerts to the subscription Owner at 80% actual and 100% forecast"
+    return 0
+  fi
+  if [ -n "$sub" ] && azure_run "budget (REST, no alerts)" rest --method put --url "$url" --body "$(body "")"; then
+    log "budget: $T2_BUDGET_USD USD per month on resource group $T2_AZURE_RG, WITHOUT e-mail alerts (the API refused role-only alerts); add an alert in the portal, Cost Management > Budgets, if you want notifications"
     return 0
   fi
   warn "could not create a budget on $T2_AZURE_RG. Some subscription types do not allow budgets from the CLI. Set one yourself in the Azure portal: Cost Management > Budgets, scope resource group $T2_AZURE_RG (or the subscription), monthly, $T2_BUDGET_USD USD."
@@ -239,6 +254,42 @@ azure_provider_prepare() {
     --name "$T2_AZURE_SUBNET" --network-security-group "$T2_AZURE_NSG" || die "cannot attach the NSG to the subnet"
 }
 
+# azure_sku_status LOCATION SIZE: "offered", "not-offered" or "restricted <reason codes>" for an
+# exact VM size in one region, from the resource-SKU API filtered by location on the server. Returns 1
+# when the query itself fails, so a failure never reads as "not offered". The subscription id is
+# used only inside the request URL; it is never printed.
+azure_sku_status() {
+  local sub out name codes
+  sub="$(az account show --query id -o tsv 2>/dev/null | tr -d '\r')"
+  [ -n "$sub" ] || return 1
+  out="$(az rest --method get \
+    --url "https://management.azure.com/subscriptions/$sub/providers/Microsoft.Compute/skus?api-version=2021-07-01&\$filter=location eq '$1'" \
+    --query "value[?resourceType=='virtualMachines' && name=='$2'] | [0].[name, join(',', restrictions[].reasonCode)]" \
+    -o tsv 2>/dev/null)" || return 1
+  out="$(printf '%s' "$out" | tr -d '\r' | head -n 1)"
+  name="${out%%$'\t'*}"
+  codes=""
+  case "$out" in *$'\t'*) codes="${out#*$'\t'}" ;; esac
+  if [ "$name" != "$2" ]; then
+    echo not-offered
+  elif [ -n "$codes" ]; then
+    echo "restricted $codes"
+  else
+    echo offered
+  fi
+}
+
+# azure_sku_family LOCATION SIZE: the quota family of an exact VM size (for example
+# standardDalv6Family), from the same location-filtered resource-SKU API; empty on failure.
+azure_sku_family() {
+  local sub
+  sub="$(az account show --query id -o tsv 2>/dev/null | tr -d '\r')"
+  [ -n "$sub" ] || return 1
+  az rest --method get \
+    --url "https://management.azure.com/subscriptions/$sub/providers/Microsoft.Compute/skus?api-version=2021-07-01&\$filter=location eq '$1'" \
+    --query "value[?resourceType=='virtualMachines' && name=='$2'] | [0].family" -o tsv 2>/dev/null | tr -d '\r' | head -n 1
+}
+
 azure_vm_exists() { [ -n "$(azure_query vm show --resource-group "$T2_AZURE_RG" --name "$1" --query name)" ]; }
 
 # azure_vm_launch VM ROLE: the VM, its public IP and its auto-shutdown schedule.
@@ -247,9 +298,11 @@ azure_vm_launch() {
     die "refusing to create $1: write the teardown command first (t2_write_teardown)"
   azure_require_rg_name "$T2_AZURE_RG"
   [ -s "$T2_SSH_KEY.pub" ] || die "no SSH key (azure_provider_prepare first)"
-  log "az vm create $1 ($T2_AZURE_SIZE, $T2_AZURE_IMAGE_URN, public IP $1-pip)"
+  local disk_ctrl=()
+  [ -n "${T2_AZURE_DISK_CONTROLLER:-}" ] && disk_ctrl=(--disk-controller-type "$T2_AZURE_DISK_CONTROLLER")
+  log "az vm create $1 ($T2_AZURE_SIZE, $T2_AZURE_IMAGE_URN, disk controller ${T2_AZURE_DISK_CONTROLLER:-default}, public IP $1-pip)"
   azure_run "vm create $1" vm create --resource-group "$T2_AZURE_RG" --name "$1" --location "$T2_AZURE_LOCATION" \
-    --image "$T2_AZURE_IMAGE_URN" --size "$T2_AZURE_SIZE" --admin-username "$T2_AZURE_ADMIN" \
+    --image "$T2_AZURE_IMAGE_URN" --size "$T2_AZURE_SIZE" "${disk_ctrl[@]}" --admin-username "$T2_AZURE_ADMIN" \
     --authentication-type ssh --ssh-key-values "$(kp_native_path "$T2_SSH_KEY.pub")" \
     --vnet-name "$T2_AZURE_VNET" --subnet "$T2_AZURE_SUBNET" --nsg "$T2_AZURE_NSG" --nsg-rule NONE \
     --public-ip-address "$1-pip" --public-ip-sku Standard --os-disk-size-gb "$T2_AZURE_OS_DISK_GB" \
