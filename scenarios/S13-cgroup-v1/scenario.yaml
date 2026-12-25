@@ -75,19 +75,20 @@ fault:
       - "systemd.unified_cgroup_hierarchy=0 without systemd.legacy_systemd_cgroup_controller gives the hybrid layout (cgroup v2 for systemd at /sys/fs/cgroup/unified); the kubelet reads /sys/fs/cgroup's file-system type (tmpfs, so v1) either way. artifacts/pre records which layout booted."
       - one worker only
   real_upgrade_validation:
-    status: pending                   # pending | validated | failed (this scenario IS the real upgrade)
-    # Observed 2026-12-25 (results/tier2/S13-cgroup-v1/fault-1, Azure): kubeadm v1.35.12 `upgrade node` on the
-    # cgroup v1 worker failed its preflight: "[ERROR SystemVerification]: cgroups v1 support is deprecated and will
-    # be removed in a future release. Please migrate to cgroups v2. To explicitly enable cgroups v1 support for
-    # kubelet v1.35 or newer, you must set the kubelet configuration option 'FailCgroupV1'". The node stayed on
-    # v1.34.13; kubelet 1.35 never ran. Left pending: the expectation below differs; the author decides.
+    status: validated                 # pending | validated | failed (this scenario IS the real upgrade)
+    validated_by_run: results/tier2/S13-cgroup-v1/fault-ignorepreflight-1   # 2026-12-25, Azure southindia, 2 x Standard_D2als_v6, fresh VMs, S13_IGNORE_PREFLIGHT=1
+    observed:
+      - 'default flow (fault-1): kubeadm v1.35.12 `upgrade node` stopped at its preflight on the cgroup v1 worker, before kubelet 1.35 was installed: "[ERROR SystemVerification]: cgroups v1 support is deprecated and will be removed in a future release. Please migrate to cgroups v2. To explicitly enable cgroups v1 support for kubelet v1.35 or newer, you must set the kubelet configuration option ''FailCgroupV1''"; the node stayed on v1.34.13 and Ready'
+      - 'variant (fault-ignorepreflight-1, --ignore-preflight-errors=SystemVerification): kubeadm printed the same text as a WARNING and completed; failCgroupV1 was absent from the worker''s /var/lib/kubelet/config.yaml'
+      - 'kubelet v1.35.12 then refused to start: kubelet[6037]: E1225 11:03:20 run.go:72 "command failed" err="failed to validate kubelet configuration, error: kubelet is configured to not run on a host using cgroup v1. cgroup v1 support is unsupported and will be removed in a future release"; systemd restarted it 14 times'
+      - the worker went NotReady and verify saw impact 319 s after the upgrade started
     tier: 2
     recipe: testbed/vm/
     record: the worker's kubelet journal after its kubelet upgrade (artifacts/post/kubelet-failure.json), its Ready condition, the `kubeadm upgrade node` preflight output (logs/steps.log), and failCgroupV1 in the worker's /var/lib/kubelet/config.yaml after the upgrade
     expect: >-
       kubelet 1.35 does not start on the cgroup v1 worker and the node goes NotReady. The exact log line
-      is not known yet (the check was not found in the v1.35.12 sources read on 2026-12-24); record it
-      here after the first run. If kubeadm 1.35 writes failCgroupV1 false into the kubelet config, the
+      was not known before the runs (the check was not found in the v1.35.12 sources read on 2026-12-24);
+      it is in `observed` above. If kubeadm 1.35 writes failCgroupV1 false into the kubelet config, the
       kubelet starts: record that as the outcome, do not change the ground truth.
 
 ground_truth:

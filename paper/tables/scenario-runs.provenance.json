@@ -6,9 +6,9 @@
   ],
   "generator": "paper/tools/scenario_table.py",
   "generator_sha256": "bf01236f2123704ad1c5b1e70e5eef022d70bc6a16588f3f7e50ee24b293c202",
-  "git_sha": "ff594d3354f2b7585500292e256e8846e62b8c71",
+  "git_sha": "18d6d1c43c2105a769d2468770fb0b99cbe091a2",
   "git_dirty": true,
-  "generated_at": "2026-12-25T10:12:56Z",
+  "generated_at": "2026-12-25T11:15:36Z",
   "status": "development runs on kind; not the pre-registered evaluation (E1-E4)",
   "selection_rule": "Per scenario and mode, the latest run by written_at with pass true, no recorded errors and a passing ground truth (ground-truth.json status, else the pre-change status matched or clean). If none passes: the latest run with pass true and no errors, shown with its failing status, else the latest run. Other runs are counted only (total and not passing); none of their values enter the table.",
   "reads_only": [
@@ -445,20 +445,20 @@
     {
       "scenario": "S13",
       "mode": "fault",
-      "run_dir": "results/tier2/S13-cgroup-v1/fault-1",
-      "selection": "no passing run: latest run",
-      "written_at": "2026-12-25T06:27:07.593Z",
+      "run_dir": "results/tier2/S13-cgroup-v1/fault-ignorepreflight-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-25T11:06:10.685Z",
       "ground_truth_status": "pass",
       "failed_required": [],
-      "result_pass": false,
+      "result_pass": true,
       "fresh_cluster": true,
-      "reportable": false,
-      "impact_latency_s": null,
+      "reportable": true,
+      "impact_latency_s": 319,
       "detect_latency_s": null,
       "lead_time_s": null,
       "caught_by": "P",
-      "run_git_sha": "ff594d3354f2b7585500292e256e8846e62b8c71",
-      "run_git_dirty": false,
+      "run_git_sha": "9f75231152f1fd248224ce493c19bacb1f64f964",
+      "run_git_dirty": true,
       "kb_tag": "kb-v1",
       "profile": "tier2-azure"
     },
@@ -807,6 +807,16 @@
       "ground_truth_status": "pass"
     },
     {
+      "scenario": "S13",
+      "mode": "fault",
+      "run_dir": "results/tier2/S13-cgroup-v1/fault-1",
+      "written_at": "2026-12-25T06:27:07.593Z",
+      "passing": false,
+      "result_pass": false,
+      "errors": 1,
+      "ground_truth_status": "pass"
+    },
+    {
       "scenario": "S14",
       "mode": "fault",
       "run_dir": "results/scenarios/S14-bad-image/dev-fault-a-1",
@@ -949,8 +959,8 @@
     "ScenSElevenFaultEarlierFailed": "0",
     "ScenSElevenControlRuns": "2",
     "ScenSElevenControlEarlierFailed": "0",
-    "ScenSThirteenFaultRuns": "1",
-    "ScenSThirteenFaultEarlierFailed": "0",
+    "ScenSThirteenFaultRuns": "2",
+    "ScenSThirteenFaultEarlierFailed": "1",
     "ScenSThirteenControlRuns": "1",
     "ScenSThirteenControlEarlierFailed": "0",
     "ScenSFourteenFaultRuns": "2",
@@ -966,11 +976,11 @@
     "ScenCatalogueCount": "15",
     "ScenWithRunsCount": "14",
     "ScenNotRunCount": "1",
-    "ScenRunDirCount": "59",
-    "ScenFreshRunCount": "29",
+    "ScenRunDirCount": "60",
+    "ScenFreshRunCount": "30",
     "ScenReusedRunCount": "30",
     "ScenSelectedRunCount": "27",
-    "ScenSelectedFreshCount": "14",
+    "ScenSelectedFreshCount": "15",
     "ScenSelectedReusedCount": "12",
     "ScenSelectedFaultPassCount": "12",
     "ScenSelectedFaultCount": "13",
@@ -981,7 +991,7 @@
   "inputs": [
     {
       "path": "docs/specs/scenarios.md",
-      "sha256": "5132c3ceef65262a61a9ca4534d6f70a12a2efbba2a5c7a2cc98c40f40a1d873"
+      "sha256": "a3846974e2f6f1d22205027e133b6ec2d32258e40c7d54d4d12fc4db85d79994"
     },
     {
       "path": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault/manifest.json",
@@ -1530,6 +1540,14 @@
     {
       "path": "results/tier2/S13-cgroup-v1/fault-1/result.json",
       "sha256": "87858aa6cab01e6b6e567fe9567b60d92a35ff1ba748a5bfdd195e67e44e16ad"
+    },
+    {
+      "path": "results/tier2/S13-cgroup-v1/fault-ignorepreflight-1/manifest.json",
+      "sha256": "363ba10206696f6ed9d730997fdc9ed073f06c4bf9eec3ad97c94153fd8e562c"
+    },
+    {
+      "path": "results/tier2/S13-cgroup-v1/fault-ignorepreflight-1/result.json",
+      "sha256": "8b5772844e3d844be9c6e4e4514352c4d453fea21a765f512815f62d51827bbd"
     },
     {
       "path": "results/tier2/S9-removed-kubelet-flag/control-1/manifest.json",

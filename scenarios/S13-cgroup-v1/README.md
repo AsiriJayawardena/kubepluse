@@ -1,6 +1,6 @@
 # S13: cgroup v1 before 1.35 (Tier 2)
 
-> **Ran on Azure, 2026-12-25** (see "Runs"): the pre-change finding matched; the fault's real upgrade was blocked earlier than expected, by kubeadm's preflight. Originally built offline on 2026-12-24. Everything here was checked offline only (`bash scenarios/run.sh scenarios/S13-cgroup-v1 --check`, `bash testbed/tests/run.sh` with fake `az`, `ssh`, `scp` and `kubectl`). Expect to fix things on the first run, and record every fix in `testbed/NOTES.md`.
+> **Ran on Azure, 2026-12-25; validated** (see "Runs"). The pre-change finding matched in every fault run. In the default flow, kubeadm's own preflight stops the worker's upgrade before kubelet 1.35 runs (`fault-1`). With that check skipped (`fault-ignorepreflight-1`), kubelet 1.35 refuses to start on cgroup v1 and the node goes NotReady, as the ground truth expects. Built offline on 2026-12-24; the fixes from the first runs are in `testbed/NOTES.md`.
 
 ## What it reproduces
 
@@ -56,10 +56,10 @@ After the first run, copy the real kubelet log line and the `kubeadm upgrade nod
 
 ## Known gaps
 
-- **Not run yet.** The kubelet's refusal line is unknown: the check was not found in the v1.35.12 sources read on 2026-12-24, so `S13_FAILURE_PATTERN` is broad.
-- **`kubeadm upgrade node` preflight.** CHANGELOG-1.35 says SystemVerification "throws an error if cgroups v1 is detected and the detected `kubelet` version is `v1.35` or newer", and warns for older kubelets. The recipe upgrades kubeadm and runs `kubeadm upgrade node` before it replaces the kubelet, so a warning is expected. If kubeadm stops the step instead, the upgrade step fails and the run says so. Either outcome is evidence, but it is a different failure from "the kubelet does not start".
+- **The kubelet's refusal line** was unknown before the runs, so `S13_FAILURE_PATTERN` is broad. The real line is now in `scenario.yaml` (`observed`).
+- **`kubeadm upgrade node` preflight.** CHANGELOG-1.35 says SystemVerification "throws an error if cgroups v1 is detected and the detected `kubelet` version is `v1.35` or newer", and warns for older kubelets. On the real run it errored although the worker still ran kubelet v1.34.13 (`fault-1`), so a default run stops at kubeadm and never reaches the kubelet. `S13_IGNORE_PREFLIGHT=1` skips that check to observe the kubelet itself.
 - **Two flags could fail the kubelet.** As in S10, `--pod-infra-container-image` is in the flags file from kubeadm 1.34, and kubeadm 1.35 should remove it during upgrade. If it did not, kubelet 1.35 would fail on the flag too, in both modes. `kubelet-failure.json` and the control run tell the two causes apart.
-- **The Azure image's GRUB setup is unverified.** It is assumed that `update-grub` writes `/boot/grub/grub.cfg` and that a gen2 (UEFI) VM boots it.
+- **The Azure image's GRUB setup** worked: `update-grub` wrote `/boot/grub/grub.cfg`, and the gen2 (UEFI) VM booted with the parameter (`artifacts/pre/cgroup-mode.json`: `tmpfs`, hybrid layout).
 - `inject.sh` and `control.sh` wait for the reboot, unlike Tier 1 inject scripts.
 - `T2_NAME` is fixed to `s13`.
 
@@ -71,6 +71,7 @@ All on Azure `southindia`, `Standard_D2als_v6` VMs (NVMe), image `22.04.20261212
 |---|---|---|---|---|---|
 | `results/tier2/S13-cgroup-v1/fault-1` | fault | yes | **matched**: `k8s-1.35-cgroup-v1-unsupported` (critical) on `Node/kubepulse-t2-s13-w1`; also the `pod-infra-container-image` false positive on both nodes (see below) | none (by the impact check) | **not passed**: `upgrade_failed`. The control plane upgraded to v1.35.12. On the cgroup v1 worker, kubeadm v1.35.12's `upgrade node` preflight stopped the upgrade (quoted below), so the node stayed on v1.34.13, Ready, and the impact check (kubelet 1.35 failing) never fired |
 | `results/tier2/S13-cgroup-v1/control-1` | control | yes | `unexpected_high`: `k8s-1.35-kubelet-pod-infra-container-image-flag-removed` (critical) on both nodes; no cgroup finding | none | **pass, reportable** for impact: both nodes upgraded to v1.35.12 on cgroup v2. The two critical findings were false positives (below) |
+| `results/tier2/S13-cgroup-v1/fault-ignorepreflight-1` | fault, variant `S13_IGNORE_PREFLIGHT=1` | yes | **matched**: `k8s-1.35-cgroup-v1-unsupported` (critical) on `Node/kubepulse-t2-s13-w1`; the same `pod-infra-container-image` false positive on both nodes | **yes**, 319 s after the upgrade started | **pass, reportable**; validates the KB entry. kubeadm printed its cgroup v1 check as a warning and completed, kubelet v1.35.12 refused to start (quoted below), and the worker went NotReady |
 
 **What the real upgrade showed (fault-1).** The prediction was right, but the failure came earlier than the ground truth expected. kubeadm itself refused to upgrade the cgroup v1 node, before kubelet 1.35 was installed:
 
@@ -81,5 +82,20 @@ All on Azure `southindia`, `Standard_D2als_v6` VMs (NVMe), image `22.04.20261212
 
 The offline note ("the kubeadm 1.35 SystemVerification preflight errors on cgroup v1 only when the detected kubelet is 1.35 or newer, and warns otherwise", from CHANGELOG-1.35) did not match `upgrade node` here: the worker still ran kubelet v1.34.13 when the preflight failed.
 
-- **Ground truth not changed.** `scenario.yaml` expects "kubelet 1.35 does not start by default"; what happened is "kubeadm refuses the node upgrade". Whether that counts as validating the entry, and whether to add a variant run with `--ignore-preflight-errors=SystemVerification` to reach the kubelet, is the author's decision. `fault.real_upgrade_validation.status` stays `pending`, with the observation recorded.
-- **False positive in both runs:** see S10's README. kubeadm v1.35 removed `--pod-infra-container-image` from every node's `kubeadm-flags.env` during the upgrade (node facts before and after), so the critical finding does not apply to kubeadm-managed clusters.
+- **Ground truth not changed.** `scenario.yaml` expects "kubelet 1.35 does not start by default"; what happened in `fault-1` is "kubeadm refuses the node upgrade". The variant run below reaches the kubelet.
+
+**What the variant showed (fault-ignorepreflight-1).** The author asked for this run on 2026-12-25. The worker's `kubeadm upgrade node` got `--ignore-preflight-errors=SystemVerification` (the manifest's `kubeadm_upgrade_node_args`). kubeadm printed the same check as a warning, upgraded the node's configuration and left `failCgroupV1` out of `/var/lib/kubelet/config.yaml`:
+
+```
+[WARNING SystemVerification]: cgroups v1 support is deprecated and will be removed in a future release. Please migrate to cgroups v2. To explicitly enable cgroups v1 support for kubelet v1.35 or newer, you must set the kubelet configuration option 'FailCgroupV1' to 'false'. You must also explicitly skip this validation. ...
+```
+
+Kubelet v1.35.12 then exited at start, and systemd restarted it in a loop (14 restarts by collection time):
+
+```
+kubelet[6037]: E1225 11:03:20.648099 6037 run.go:72] "command failed" err="failed to validate kubelet configuration, error: kubelet is configured to not run on a host using cgroup v1. cgroup v1 support is unsupported and will be removed in a future release, path: &TypeMeta{Kind:,APIVersion:,}"
+```
+
+The node went NotReady. Its Node object still shows v1.34.13, because the new kubelet never registered. `fault.real_upgrade_validation` is now `validated` by this run, with both observations recorded. kubeadm's error says that to keep cgroup v1 you need both `failCgroupV1: false` and an explicit skip of this check.
+
+- **False positive in all three runs:** see S10's README. kubeadm v1.35 removed `--pod-infra-container-image` from every node's `kubeadm-flags.env` during the upgrade (node facts before and after), so the critical finding does not apply to kubeadm-managed clusters.

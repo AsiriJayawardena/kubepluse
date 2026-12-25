@@ -66,10 +66,12 @@ cloud budget call, and a command sent while the API server restarted), not in \s
 fixed.}
 
 \aidraft{\emph{Two more real upgrades (S13, S10).} On a worker booted with cgroup~v1, the analyzer
-reported the entry for cgroup~v1 support ending in 1.35, as expected. The real upgrade failed
-earlier than the ground truth predicted: kubeadm~1.35 itself refused to upgrade that node in its
-preflight check, so the expected kubelet failure was never reached; we report the run as not
-passed and leave its interpretation to the authors' pre-registered rules. The clean upgrades (the
+reported the entry for cgroup~v1 support ending in 1.35, as expected. In the default upgrade the
+failure came earlier than the ground truth predicted: kubeadm~1.35 itself refused to upgrade that
+node in its preflight check, so the kubelet failure was never reached, and we report that run as
+not passed. In a second run we skipped that one check, as kubeadm's message allows. kubeadm then
+completed, the 1.35 kubelet refused to start on cgroup~v1 (``kubelet is configured to not run on a
+host using cgroup v1''), and the node became NotReady, as the entry predicted. The clean upgrades (the
 S10 control and the S13 control) exposed a false positive: on every node the analyzer raised a
 critical finding for a kubelet flag that 1.35 removes, yet kubeadm deleted that flag from each
 node's configuration during the upgrade and every node stayed healthy. The entry is right for

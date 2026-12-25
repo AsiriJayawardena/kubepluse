@@ -1,6 +1,6 @@
 <mxfile host="paper-diagrams-build" type="device" compressed="false">
   <diagram id="S13-cgroup-v1-before-1-35" name="S13-cgroup-v1-before-1-35">
-    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="221" math="0" shadow="0" background="#FFFFFF">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="241" math="0" shadow="0" background="#FFFFFF">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -19,17 +19,17 @@
         <mxCell id="n1" value="&lt;b&gt;worker&lt;/b&gt;&lt;br&gt;booted with systemd.unified_cgroup_hierarchy=0 (cgroup v1)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;verticalAlign=top;align=left;spacingLeft=4;spacingTop=-2;container=1;collapsible=0;recursiveResize=0;" vertex="1" parent="c0">
           <mxGeometry x="153" y="15" width="141" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="ch_fault" value="&lt;b&gt;Change&lt;/b&gt; (a real upgrade): the official kubeadm flow to 1.35" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
-          <mxGeometry x="312" y="28" width="204" height="26" as="geometry" />
+        <mxCell id="ch_fault" value="&lt;b&gt;Fault&lt;/b&gt; (a real upgrade): the official kubeadm flow to 1.35; in the variant run the worker's kubeadm skips its own cgroup v1 preflight check" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="28" width="204" height="36" as="geometry" />
         </mxCell>
-        <mxCell id="ch_impact" value="&lt;b&gt;Validation&lt;/b&gt; (ground truth): kubelet 1.35 does not start by default on the cgroup v1 node" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
-          <mxGeometry x="312" y="64" width="204" height="26" as="geometry" />
+        <mxCell id="ch_impact" value="&lt;b&gt;Impact&lt;/b&gt;: kubelet 1.35 refuses to start on cgroup v1; the node goes NotReady (in the default flow kubeadm's preflight stops the node upgrade first)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
+          <mxGeometry x="312" y="74" width="204" height="36" as="geometry" />
         </mxCell>
         <mxCell id="ch_catch" value="&lt;b&gt;Caught by&lt;/b&gt;: kubepulse analyze on snapshot-pre, finding k8s-1.35-cgroup-v1-unsupported (node_requirement) on the worker" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
-          <mxGeometry x="312" y="100" width="204" height="36" as="geometry" />
+          <mxGeometry x="312" y="120" width="204" height="36" as="geometry" />
         </mxCell>
         <mxCell id="ch_expected" value="&lt;b&gt;Expected&lt;/b&gt; (ground truth): the finding before the upgrade; the kubelet failure after it" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;align=left;verticalAlign=top;spacingLeft=6;" vertex="1" parent="1">
-          <mxGeometry x="312" y="146" width="204" height="26" as="geometry" />
+          <mxGeometry x="312" y="166" width="204" height="26" as="geometry" />
         </mxCell>
         <mxCell id="b_fault_t" value="F" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#000000;strokeColor=#000000;strokeWidth=0.75;fontColor=#FFFFFF;fontStyle=1;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="287" y="39" width="10" height="10" as="geometry" />
@@ -41,16 +41,16 @@
           <mxGeometry x="274" y="39" width="10" height="10" as="geometry" />
         </mxCell>
         <mxCell id="b_imp" value="I" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;ellipse;shape=ellipse;perimeter=ellipsePerimeter;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;fontStyle=1;spacing=0;" vertex="1" parent="1">
-          <mxGeometry x="307" y="60" width="10" height="10" as="geometry" />
+          <mxGeometry x="307" y="70" width="10" height="10" as="geometry" />
         </mxCell>
         <mxCell id="equiv" value="&lt;b&gt;Equivalence&lt;/b&gt;: none needed. This is the real upgrade on kubeadm VMs (Tier 2)." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
-          <mxGeometry x="0" y="180" width="254" height="26" as="geometry" />
+          <mxGeometry x="0" y="200" width="254" height="26" as="geometry" />
         </mxCell>
         <mxCell id="control" value="&lt;b&gt;Control run.&lt;/b&gt; The same upgrade with the worker on cgroup v2: no cgroup finding, and the node upgrades." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#A6A6A6;strokeWidth=0.75;align=left;verticalAlign=top;spacingLeft=4;spacingTop=-1;" vertex="1" parent="1">
-          <mxGeometry x="262" y="180" width="254" height="26" as="geometry" />
+          <mxGeometry x="262" y="200" width="254" height="26" as="geometry" />
         </mxCell>
         <mxCell id="legend" value="F marks where the fault (or control action) is applied; I marks where the impact is measured. KubePulse components have blue borders." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
-          <mxGeometry x="0" y="210" width="516" height="10" as="geometry" />
+          <mxGeometry x="0" y="230" width="516" height="10" as="geometry" />
         </mxCell>
         <mxCell id="e_fault_impact" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;html=1;endArrow=block;endFill=1;endSize=4;startSize=4;strokeColor=#000000;strokeWidth=0.75;fontFamily=Times New Roman;fontSize=8;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="ch_fault" target="ch_impact">
           <mxGeometry x="0" relative="1" as="geometry" />

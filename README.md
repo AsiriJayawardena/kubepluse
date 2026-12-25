@@ -63,7 +63,7 @@ Each scenario injects a fault, or makes a harmless change as a control, and chec
 | S10 | Clean 1.34 → 1.35 upgrade (false-positive control) | 2 | nothing expected | no impact, but one false positive per node (a flag kubeadm removes itself during the upgrade) |
 | S11 | Control-plane taint added in 1.24 | 1 | pre-change | pass |
 | S12 | containerd older than 2.0 before 1.39 | – | – | not run: waits for Kubernetes 1.39 |
-| S13 | cgroup v1 node, real 1.34 → 1.35 upgrade | 2 | pre-change | finding matched; kubeadm's own preflight check stopped the upgrade before kubelet 1.35 ran |
+| S13 | cgroup v1 node, real 1.34 → 1.35 upgrade | 2 | pre-change | pass: kubelet 1.35 refused to start on cgroup v1 and the node went NotReady, as predicted (in a default upgrade, kubeadm's own check stops it first) |
 | S14 | Bad image: a missing tag, and an image that crashes at start | 1 | incident | pass |
 | S15 | Node outage: a worker stops | 1 | runtime (heartbeat), incident | pass |
 

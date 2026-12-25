@@ -464,9 +464,10 @@ RUN = [
                       ("worker", "booted with systemd.unified_cgroup_hierarchy=0 (cgroup v1)", [])],
         }],
         "fault_on": "n1", "impact_on": "n1",
-        "fault": "**Change** (a real upgrade): the official kubeadm flow to 1.35",
-        "impact": "**Validation** (ground truth): kubelet 1.35 does not start by default on the "
-                  "cgroup v1 node",
+        "fault": "**Fault** (a real upgrade): the official kubeadm flow to 1.35; in the variant "
+                 "run the worker's kubeadm skips its own cgroup v1 preflight check",
+        "impact": "**Impact**: kubelet 1.35 refuses to start on cgroup v1; the node goes NotReady "
+                  "(in the default flow kubeadm's preflight stops the node upgrade first)",
         "catch": "**Caught by**: kubepulse analyze on snapshot-pre, finding "
                  "k8s-1.35-cgroup-v1-unsupported (node_requirement) on the worker",
         "expected": "**Expected** (ground truth): the finding before the upgrade; the kubelet failure "
