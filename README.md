@@ -1,88 +1,104 @@
-# KubePulse: instruction kit for coding agents
+# KubePulse
 
-This kit holds only Markdown. It contains everything a coding agent needs to build the complete KubePulse system described in `docs/design.md`:
-- the pre-change analyzer (RQ1)
-- the node agent, canary and collection
-- the runtime detectors (RQ2)
-- grounded and validated remediation (RQ3, RQ4)
-- everyday incident investigation: a live change history, incidents for bad images, crash loops and node outages, rule-based causes and optional AI explanations (ADR-0009)
-- the eight-view dashboard and API, on IBM Carbon: dark by default, blue-first, borderless notifications (`docs/specs/ui-design.md`)
-- Helm packaging
-- the full evaluation (E1–E4 plus overhead) and the SCSE 2027 paper
+**Predicting, detecting and fixing change-induced failures in Kubernetes clusters.**
 
-Nothing is parked; `docs/roadmap.md` orders the work into phases.
+KubePulse is an installable Kubernetes plugin. It models a cluster's configuration and runtime behaviour and warns about risk, especially risk introduced by version upgrades:
 
-## What's inside
+- **Before an upgrade**, it predicts what will break.
+- **During a rollout**, it detects failures as they start.
+- **Afterwards**, it suggests fixes that have been checked first.
 
-| Path | Purpose |
+It never changes the cluster by itself, and it installs with one Helm command on cloud or local clusters.
+
+**The motivating incident.** In Reddit's March 2023 Pi-Day outage, a 1.23 → 1.24 upgrade removed the node label `node-role.kubernetes.io/master`. Calico route reflectors were selected by that label, so pod networking failed cluster-wide for 314 minutes. Scenario S1 replays it.
+
+![KubePulse architecture](docs/diagrams/architecture.drawio.svg)
+
+<sub>The diagram is a draw.io file. To change it, open `docs/diagrams/architecture.drawio.svg` in draw.io desktop, diagrams.net or the VS Code Draw.io Integration extension, edit it, and save. The saved file is both the draw.io source and the image shown here.</sub>
+
+## What it does
+
+| Part | What it does |
 |---|---|
-| `AGENTS.md` | Main instructions for any agent: architecture, repository map, commands, 24 hard rules, definition of done, glossary |
-| `CLAUDE.md` | Claude Code entry point (imports `AGENTS.md`), plus the subagent table, skills list and guard-hook rules |
-| `.github/copilot-instructions.md` | GitHub Copilot entry point, mapping areas to skills |
-| `.claude/agents/` | 12 subagents. Ten build components or run experiments; `reviewer` and `research-critic` are read-only |
-| `.claude/skills/` | 16 skills: the how-to for each area, loaded on demand or preloaded by subagents |
-| `docs/specs/` | Contracts: data formats, CRDs, API, Helm values, agent protocol, scenarios S1–S15, cluster guard, UI design |
-| `docs/adr/` | Nine accepted decisions: scope, analysis model, testbed tiers, runtime data path, remediation safety, technology stack, name and design language, manifest input identities, change journal and incidents |
-| `docs/roadmap.md` | Phases 0–4 with deliverables and exit criteria |
-| `docs/research/` | Design review and the related-work table (verified vs unverified) |
-| `docs/design.md` | Your original design document |
+| Pre-change analyzer | Checks a cluster snapshot against a knowledge base of version changes before an upgrade. It covers removed labels, APIs, fields and kubelet flags, new taints, changed defaults, node requirements (cgroup v2, containerd), add-on compatibility and drain blockers |
+| Runtime detectors | Watch a rollout while it runs. They compare upgraded nodes with those not yet upgraded, line changes up with rollout steps, and learn per-entity baselines. Each detection comes with a recommendation: continue, pause or investigate |
+| Remediation | Suggests fixes with an LLM, grounded in the finding, the cluster state and release notes. Each fix is validated (schema, evidence, kubeconform, server dry-run, policy) before anyone sees it, and is delivered as advice or as a pull request, never applied |
+| Node agent and canary | A small Go DaemonSet that keeps reporting over the node network when the pod network fails. Metrics travel through an OpenTelemetry Collector sidecar |
+| Incident investigation | Records every configuration change (what, when, which tool) and groups the signals about one failing workload or node into an incident. Fixed rules name the likely cause; an LLM explanation is available on request |
+| Dashboard and API | Eight views: overview, upgrade readiness, rollout monitor, incidents, nodes and workloads, timeline, finding detail and settings |
 
-## Set up in VS Code
+**Safety rules:** KubePulse never reads Secrets, applies nothing automatically, redacts everything that leaves the cluster, and writes every LLM call to an audit log.
 
-1. Create the repository and copy the kit's contents to its root, keeping `.claude/` and `.github/`. Commit.
-2. **Claude Code** (the VS Code extension or the CLI in the integrated terminal) picks up `CLAUDE.md`, `.claude/agents/` and `.claude/skills/` from the project. Start a session at the repository root and ask it to list its agents and skills to confirm they loaded.
-3. **GitHub Copilot** reads `.github/copilot-instructions.md`. Recent versions can also use `AGENTS.md`; check your Copilot settings.
-4. **Do this first:** install the cluster guard. Either reuse the tested files from the earlier `sentinel-agent-kit.zip`, or have Claude implement them from `docs/specs/cluster-guard.md`:
-   - `.claude/hooks/guard_kube_context.py` and its tests
-   - `.claude/settings.json`
-   - `.claude/sandbox-contexts`
+## Key technologies
 
-   Until the guard exists, nothing technically blocks a mutating command against your cloud contexts.
-5. Optional reuse from the same zip: `testbed/`, `scenarios/` (runner, template, S1), the `kb/` schema and validator, `Makefile`, `.gitignore`. Use only the code. That zip's agents and skills had a reduced scope, and these replace them.
-6. **Rename reused code.** That zip predates the name KubePulse. Replace `sentinel` with `kubepulse` in everything you bring over (kind contexts `kind-kubepulse-*`, variable `KUBEPULSE_SANDBOX_CONTEXTS`, cluster names, paths), then run its tests. For example: `Rename every sentinel identifier in testbed/, scenarios/ and .claude/hooks/ to kubepulse per ADR-0007 and rerun the tests.`
+| Area | Technologies |
+|---|---|
+| Core service | Python 3.12, FastAPI, SQLAlchemy with Alembic, SQLite on a PVC (or Postgres), the Kubernetes Python client |
+| Detection | Rules, Holt-Winters (statsmodels), Isolation Forest (scikit-learn); optional Chronos-Bolt forecasting |
+| Node agent and canary | Go 1.23 |
+| Collection | OpenTelemetry Collector (contrib 0.166.0) with an on-disk queue; VictoriaMetrics v1.158.0 or an existing Prometheus; kube-state-metrics v2.21.0 |
+| Dashboard | React 18, TypeScript, Vite, IBM Carbon (dark theme by default), TanStack Query; the API client is generated from OpenAPI |
+| LLM | Any OpenAI-compatible endpoint: a hosted model, or an in-cluster llama.cpp server with Qwen2.5 |
+| Packaging | Helm chart with four CRDs: `UpgradeAssessment`, `RolloutMonitor`, `NodeReport` and `NodeFacts` |
+| Knowledge base | Declarative YAML entries with typed checks, each quoting a primary source; frozen as `kb-v1` |
+| Testbed | kind (Tier 1); kubeadm on Multipass or Azure VMs for real upgrades (Tier 2); Calico |
 
-## Starter prompts (paste into Claude Code)
+## Scenarios tested
 
-**Phase 0**
-1. `Read AGENTS.md and docs/roadmap.md. Set "ACTIVE: Phase 0". Install the cluster guard per docs/specs/cluster-guard.md and show me the test results.`
-2. `Use the platform-engineer subagent to scaffold core/, agent/, ui/, charts/kubepulse/, the Makefile and CI per Phase 0 and ADR-0006. Plan first.`
-3. `Use the scenario-engineer subagent to build the kind profiles and S1 (kind-testbed and fault-scenario skills), then run S1 fault and control on kind and give me the run directories.`
-4. `Use the graph-engineer subagent to implement the snapshot tool v1 (data-formats §1) with the privacy rules and tests.`
-5. `Load the related-work-check skill and verify the first 12 items in docs/research/related-work.md, keeping a search log.`
+Each scenario injects a fault, or makes a harmless change as a control, and checks KubePulse against ground truth written before the run.
+- **Tier 1** runs on kind and reproduces the state change an upgrade causes.
+- **Tier 2** runs real kubeadm upgrades on Azure VMs.
 
-**Phase 1:** use `kb-curator` for the 1.24–1.37 inventory, then entries, then `kb-v1`; `graph-engineer` for the graph, the 12 check kinds and `kubepulse analyze`; `scenario-engineer` for S2, S3, S6, S9, S11, S12 and S13; `eval-analyst` for E1.
+| ID | Scenario | Tier | Caught by | Result |
+|---|---|---|---|---|
+| S1 | Reddit replay: route reflectors selected by a removed node label | 1 | pre-change | pass |
+| S2 | Removed API versions in applied objects and manifests | 1 | pre-change | pass |
+| S3 | Admission webhook fails closed while its backend is down | 1 | pre-change | pass |
+| S4 | CNI MTU mismatch on some nodes | 1 | runtime (cohort) | pass |
+| S5 | CoreDNS misconfiguration | 1 | runtime (baseline), incident | detected, but not aligned with the rollout step as required |
+| S6 | PodDisruptionBudget blocks a node drain | 1 | pre-change | pass |
+| S7 | Memory pressure and OOM kills | 1 | runtime (baseline), incident | pass |
+| S8 | Bad application rollout, not blamed on an upgrade | 1 | incident | pass |
+| S9 | Removed kubelet flag, real 1.33 → 1.34 upgrade | 2 | pre-change | pass: the worker went NotReady after the upgrade, as predicted |
+| S10 | Clean 1.34 → 1.35 upgrade (false-positive control) | 2 | nothing expected | no impact, but one false positive per node (a flag kubeadm removes itself during the upgrade) |
+| S11 | Control-plane taint added in 1.24 | 1 | pre-change | pass |
+| S12 | containerd older than 2.0 before 1.39 | – | – | not run: waits for Kubernetes 1.39 |
+| S13 | cgroup v1 node, real 1.34 → 1.35 upgrade | 2 | pre-change | finding matched; kubeadm's own preflight check stopped the upgrade before kubelet 1.35 ran |
+| S14 | Bad image: a missing tag, and an image that crashes at start | 1 | incident | pass |
+| S15 | Node outage: a worker stops | 1 | runtime (heartbeat), incident | pass |
 
-**Phase 2:** use `node-agent-engineer` (agent, canary, otelcol), `platform-engineer` (VictoriaMetrics, kube-state-metrics, chart), `core-service-engineer` (informers, controllers, change journal, incident controller, store, API) and `detector-engineer` (features, modes, detectors); then `scenario-engineer` for S14 and S15, and `eval-analyst` for E2 and overhead.
+The scenario definitions are in [`docs/specs/scenarios.md`](docs/specs/scenarios.md). The full results table, with impact and detection times, is generated into `paper/tables/scenario-runs.tex` from the run directories.
 
-**Phase 3:** use `remediation-engineer` (providers, grounding, redaction, validation chain, PR mode, incident analysis) and `scenario-engineer` (`remediate.sh`); then `eval-analyst` for E3, E4 and the incident checks.
+## Quick start on kind
 
-**Phase 4:** use `ui-engineer`. Start with `Build the theme system, --kp-* tokens, palette, feedback wrappers and the /__design route per docs/specs/ui-design.md, with the contrast and computed-style tests`, then the eight views. Also use `platform-engineer` (installs on kind and one cloud), the `scse-paper` skill, and `research-critic` on every draft.
+```bash
+make doctor                                   # check prerequisites
+make tools                                    # pinned helm, kind, kubeconform into bin/
+make testbed-up PROFILE=default               # kind cluster kind-kubepulse-default
+make images CONTEXT=kind-kubepulse-default    # build core, agent and canary, load them into kind
+make install CONTEXT=kind-kubepulse-default DASHBOARD_TOKEN=1
+kubectl --context kind-kubepulse-default -n kubepulse-system port-forward svc/kubepulse-core 18080:8080
+```
 
-**Every phase:**
-- Run `reviewer` before commits.
-- Use plan mode for changes that cross components.
-- Keep `docs/specs/` ahead of the code.
+Then open http://localhost:18080. Without a cluster, the analyzer also runs on a stored snapshot:
 
-## Reading order for you
+```bash
+cd core && uv run kubepulse analyze --snapshot DIR --target 1.35 --format md
+```
 
-1. `AGENTS.md`
-2. `docs/roadmap.md`
-3. ADRs 0001–0009
-4. `docs/specs/data-formats.md`
-5. The skill for the area you're about to build
+To run a scenario: `make scenario S=S1-reddit-rr` (add `ARGS=--control` for its control run). [`docs/manual-verification.md`](docs/manual-verification.md) lists manual checks with their expected results.
 
-## Facts marked "verify" or "confirm"
+## Repository
 
-These were not settled from a primary source in this kit. Check each before relying on it:
-- Whether references count toward SCSE 2027's six pages
-- Flags of Pluto, kubent, kubepug and K8sGPT at the versions you pin
-- Cilium and MetalLB node-selector fields for the adapter registry
-- `request.dryRun` in ValidatingAdmissionPolicy CEL, and the node-name claim used by the own-node policy
-- The kind version and node image for 1.23; the `pkgs.k8s.io` start version for Tier 2 VMs
-- otelcol receiver and exporter keys at the pinned collector version
-- Argo CD and Flux tracking metadata keys
-- The IEEE AI-disclosure wording at submission time
-- Carbon details at the pinned `@carbon/styles` version: theme module paths, the option that turns off CDN fonts, and the classes behind the notification stripe and outline
-- The name: "KubePulse" is already used by other Kubernetes projects (ADR-0007). Confirm or change it before a public release
+| Path | Contents |
+|---|---|
+| `core/` | Core service and `kubepulse` CLI (Python): analyzer, detectors, incidents, remediation, API |
+| `agent/` | Node agent and canary (Go) |
+| `ui/` | Dashboard (React, TypeScript) |
+| `charts/kubepulse/` | Helm chart and CRDs |
+| `kb/` | Knowledge base entries, schema and fixtures |
+| `testbed/`, `scenarios/` | kind and VM testbeds; scenarios S1–S15 |
+| `experiments/`, `paper/` | Experiments E1–E4 and the paper |
+| `docs/` | Design, specs, decisions (ADRs), roadmap |
 
-When you replace this README with the product README in Phase 4, keep this section in `docs/` so the checks aren't lost.
+For coding agents, start with [`AGENTS.md`](AGENTS.md) (and `CLAUDE.md` for Claude Code). The original agent-kit README, with its list of facts still to verify, is in [`docs/agent-kit.md`](docs/agent-kit.md).

@@ -53,6 +53,14 @@ done
 [ -n "${T2_SCENARIO_DIR:-}" ] || t2_use_scenario "$KP_ROOT/scenarios/S1-reddit-rr"
 load_vm_env
 SLUG="$(basename "$T2_SCENARIO_DIR")"
+# T2_KUBEADM_UPGRADE_NODE_ARGS: extra arguments for each worker's `kubeadm upgrade node`, set only by
+# a scenario variant (S13_IGNORE_PREFLIGHT=1: --ignore-preflight-errors=SystemVerification); the run
+# manifest records it. It goes into a remote shell command, so only letters, digits, spaces and
+# = , . _ - are accepted.
+KUBEADM_NODE_ARGS="${T2_KUBEADM_UPGRADE_NODE_ARGS:-}"
+case "$KUBEADM_NODE_ARGS" in
+  *[!A-Za-z0-9=,._\ -]*) die "T2_KUBEADM_UPGRADE_NODE_ARGS may hold only letters, digits, spaces and = , . _ -" ;;
+esac
 t2_require_provider_tools
 require_cmd kubectl
 require_sandbox_context "$T2_CONTEXT"
@@ -156,7 +164,7 @@ cp_kubelet_upgrade() { # vm: the control plane's kubelet restarts the API server
 }
 worker_upgrade() { # vm
   vm_prep "$1" binaries "$K8S_TO" kubeadm || return
-  vm_sh "$1" 'kubeadm upgrade node' || return
+  vm_sh "$1" "kubeadm upgrade node${KUBEADM_NODE_ARGS:+ $KUBEADM_NODE_ARGS}" || return
   kubelet_upgrade "$1" || return
 }
 

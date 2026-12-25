@@ -612,7 +612,7 @@ mkdir -p "$T2R/core/kubepulse/snapshot"
 cp "$ROOT_POSIX"/core/kubepulse/snapshot/*.py "$T2R/core/kubepulse/snapshot/"
 cp "$ROOT_POSIX/scenarios/run.sh" "$ROOT_POSIX/scenarios/run-t2.sh" "$T2R/scenarios/"
 cp "$ROOT_POSIX/scenarios/lib/scenario_tool.py" "$T2R/scenarios/lib/"
-for sd in S1-reddit-rr S9-removed-kubelet-flag; do cp -r "$ROOT_POSIX/scenarios/$sd" "$T2R/scenarios/"; done
+for sd in S1-reddit-rr S9-removed-kubelet-flag S13-cgroup-v1; do cp -r "$ROOT_POSIX/scenarios/$sd" "$T2R/scenarios/"; done
 AGENT_FIXTURES="$ROOT_POSIX/agent/internal/facts/testdata"
 
 # Canary account details: GUID-shaped like real subscription and tenant ids. They must never appear
@@ -775,7 +775,7 @@ chmod +x "$T2BIN"/* "$T2REMOTE"/*
 t2env() {
   env -u T2_PROVIDER -u T2_NAME -u T2_WORKERS -u T2_ALLOW_CIDR -u T2_AZURE_IMAGE_VERSION -u T2_AZURE_IMAGE_URN \
     -u T2_SCENARIO_DIR -u T2_RUN_DIR -u T2_TEARDOWN_FILE -u T2_EXPIRES -u T2_AUTOSHUTDOWN_UTC -u T2_BUDGET_OK \
-    -u KUBEPULSE_SANDBOX_CONTEXTS \
+    -u T2_KUBEADM_UPGRADE_NODE_ARGS -u S13_IGNORE_PREFLIGHT -u KUBEPULSE_SANDBOX_CONTEXTS \
     PATH="$T2BIN:$PATH" FAKE_STATE="$T2STATE" FAKE_LOG="$T2LOG" FAKE_REMOTE_BIN="$T2REMOTE" \
     CANARY_SUB="$CANARY_SUB" CANARY_TEN="$CANARY_TEN" CANARY_MAIL="$CANARY_MAIL" \
     FAKE_ROOT_CP="$AGENT_FIXTURES/rootfs/cp-v2" FAKE_ROOT_WORKER="$AGENT_FIXTURES/rootfs/worker-v1" "$@"
@@ -876,6 +876,26 @@ check "cluster-init.sh rewrites the kubeconfig server to the public IP, without 
   grep -qF 'config set-cluster kubernetes --server "https://$CP_PUBLIC:6443" >/dev/null' "$ROOT_POSIX/testbed/vm/cluster-init.sh"
 check "cluster-init.sh picks the Installation through t2_calico_installation" grep -q 't2_calico_installation' "$ROOT_POSIX/testbed/vm/cluster-init.sh"
 check "testbed/vm scripts make no direct multipass call outside lib-vm.sh" sh -c '! grep -nE "(^|[;&|({[:space:]])multipass[[:space:]]" "$1"/create.sh "$1"/cluster-init.sh "$1"/upgrade.sh "$1"/down.sh "$1"/nodefacts.sh | grep -vE "^[^:]+:[0-9]+:[[:space:]]*#"' sh "$ROOT_POSIX/testbed/vm"
+
+# --- extra arguments for the workers' `kubeadm upgrade node` (S13 variant, S13_IGNORE_PREFLIGHT=1)
+S13ENV="$T2R/scenarios/S13-cgroup-v1/scenario.env"
+eq "S13_IGNORE_PREFLIGHT=1 skips kubeadm's SystemVerification preflight" "--ignore-preflight-errors=SystemVerification" \
+  "$(t2env S13_IGNORE_PREFLIGHT=1 bash -c '. "$0"; printf "%s" "${T2_KUBEADM_UPGRADE_NODE_ARGS:-}"' "$S13ENV")"
+eq "S13 by default keeps kubeadm's preflight (no extra arguments)" "" \
+  "$(t2env bash -c '. "$0"; printf "%s" "${T2_KUBEADM_UPGRADE_NODE_ARGS:-}"' "$S13ENV")"
+check_fails "S13_IGNORE_PREFLIGHT other than 0 or 1 is refused" t2env S13_IGNORE_PREFLIGHT=yes bash -c '. "$0"' "$S13ENV"
+contains "the run manifest records the kubeadm upgrade node arguments" \
+  "$(vm_lib T2_NAME=x T2_KUBEADM_UPGRADE_NODE_ARGS=--ignore-preflight-errors=SystemVerification -- 'load_vm_env; t2_manifest_args' 2>/dev/null)" \
+  "kubeadm_upgrade_node_args=--ignore-preflight-errors=SystemVerification"
+check "upgrade.sh appends the extra arguments to the workers' kubeadm upgrade node" \
+  grep -qF '"kubeadm upgrade node${KUBEADM_NODE_ARGS:+ $KUBEADM_NODE_ARGS}"' "$ROOT_POSIX/testbed/vm/upgrade.sh"
+t2_reset
+out="$(t2env T2_PROVIDER=azure T2_ALLOW_CIDR=8.8.8.8/32 T2_AZURE_IMAGE_VERSION=22.04.202512100 'T2_KUBEADM_UPGRADE_NODE_ARGS=--x;reboot' \
+  bash "$T2R/testbed/vm/upgrade.sh" --scenario "$T2R/scenarios/S13-cgroup-v1" --steps-only --run-dir "$T2R/results/args" 2>&1)"
+rc=$?
+check_fails "upgrade.sh refuses shell characters in T2_KUBEADM_UPGRADE_NODE_ARGS" test "$rc" -eq 0
+contains "upgrade.sh says which characters are allowed" "$out" "may hold only letters, digits, spaces"
+eq "upgrade.sh refuses before any ssh, az or kubectl call" "" "$(cat "$T2LOG")"
 
 # --- pins
 eq "binary pins: kubeadm v1.33.13" "0d7ba3cb4d8913305d0de966bdd9964f76942bc0274055eb7cb21f67bde4b2b9" "$(vm_lib -- 't2_binary_pin kubeadm v1.33.13')"

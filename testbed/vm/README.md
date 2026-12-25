@@ -170,6 +170,8 @@ Upgrade steps, in order. The step kinds come from `docs/specs/data-formats.md` Â
 | 4 | `node_uncordon` | control plane | `kubectl uncordon` |
 | 5â€“7 | `node_drain`, `node_upgrade`, `node_uncordon` | each worker | drain; kubeadm `K8S_TO` and `kubeadm upgrade node`; kubelet and kubectl, then restart; uncordon |
 
+`T2_KUBEADM_UPGRADE_NODE_ARGS` adds arguments to each worker's `kubeadm upgrade node`. Only a scenario variant sets it: S13 with `S13_IGNORE_PREFLIGHT=1` sets `--ignore-preflight-errors=SystemVerification`. `upgrade.sh` accepts only letters, digits, spaces and `= , . _ -` in it, because it goes into a remote shell command, and the run manifest records it as `kubeadm_upgrade_node_args`.
+
 ## Known gaps and unverified points
 
 - None of these scripts has run against a VM or Azure (see the top of this file).

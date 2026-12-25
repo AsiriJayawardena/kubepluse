@@ -37,7 +37,11 @@ bash scenarios/run.sh scenarios/S13-cgroup-v1 --check
 T2_PROVIDER=azure bash testbed/vm/azure-preflight.sh --scenario scenarios/S13-cgroup-v1   # read-only
 T2_PROVIDER=azure bash scenarios/run.sh scenarios/S13-cgroup-v1              # fault
 T2_PROVIDER=azure bash scenarios/run.sh scenarios/S13-cgroup-v1 --control    # control
+# Variant: skip kubeadm's own cgroup v1 preflight on the worker, so the kubelet 1.35 itself meets cgroup v1
+T2_PROVIDER=azure S13_IGNORE_PREFLIGHT=1 bash scenarios/run.sh scenarios/S13-cgroup-v1 --run-id fault-ignorepreflight-1
 ```
+
+`S13_IGNORE_PREFLIGHT=1` passes `--ignore-preflight-errors=SystemVerification` to the worker's `kubeadm upgrade node` (through `T2_KUBEADM_UPGRADE_NODE_ARGS`, `testbed/vm/README.md`). The manifest records it as `kubeadm_upgrade_node_args`. Runs without it keep kubeadm's check, as a real operator would meet it.
 
 Expected cost on Azure: 2 x Standard_B2s for about 1.5 h a run, about 3 VM-hours, or about 0.20 USD at the prices of 2026-12-24.
 

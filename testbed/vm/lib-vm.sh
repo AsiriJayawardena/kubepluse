@@ -312,7 +312,8 @@ t2_manifest_args() {
   printf '%s\n' "tier:=2" "provider=$T2_PROVIDER" "profile=tier2-$T2_PROVIDER" "cluster=$T2_PREFIX" \
     "context=$T2_CONTEXT" "kind_version:=null" "cni=calico" "cni_version=calico $CALICO_VERSION" \
     "cni_mode=$(t2_cni_mode)" "versions.from=$K8S_FROM" "versions.to=$K8S_TO" "pod_cidr=$T2_POD_CIDR" \
-    "nodes.control_plane:=1" "nodes.workers:=$T2_WORKERS" "teardown_command=$(t2_teardown_cmd)"
+    "nodes.control_plane:=1" "nodes.workers:=$T2_WORKERS" "teardown_command=$(t2_teardown_cmd)" \
+    "kubeadm_upgrade_node_args=${T2_KUBEADM_UPGRADE_NODE_ARGS:-}"
   "${T2_PROVIDER}_manifest_args"
 }
 
