@@ -65,6 +65,17 @@ became NotReady, as the entry predicted. The two earlier attempts failed in the 
 cloud budget call, and a command sent while the API server restarted), not in \sysname; both were
 fixed.}
 
+\aidraft{\emph{Two more real upgrades (S13, S10).} On a worker booted with cgroup~v1, the analyzer
+reported the entry for cgroup~v1 support ending in 1.35, as expected. The real upgrade failed
+earlier than the ground truth predicted: kubeadm~1.35 itself refused to upgrade that node in its
+preflight check, so the expected kubelet failure was never reached; we report the run as not
+passed and leave its interpretation to the authors' pre-registered rules. The clean upgrades (the
+S10 control and the S13 control) exposed a false positive: on every node the analyzer raised a
+critical finding for a kubelet flag that 1.35 removes, yet kubeadm deleted that flag from each
+node's configuration during the upgrade and every node stayed healthy. The entry is right for
+kubelets whose flags kubeadm does not manage and wrong for kubeadm-managed ones; the knowledge base
+is frozen, so the finding is reported rather than tuned away.}
+
 \aidraft{\emph{Blind during a DNS outage (S5).} In the first S5 fault run, \sysname stayed silent
 for the whole outage. Core and the collector both reached the metrics store by its DNS name, so
 every detector window was skipped and never scored afterwards, and the only incident, opened after

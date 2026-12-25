@@ -42,10 +42,9 @@ control (S10), the control-plane taint added in 1.24 (S11), a container-runtime 
 ground-truth file written before its scripts and never edited to make a tool pass, fault and
 control runs, and a verify script that keeps working during the fault. The runner records
 injection and impact times, snapshots and a manifest with the git revision, KB tag, tool versions
-and image digests. \ScenNotRunList have not run: S13 needs a Tier~2 machine booted in cgroup~v1 mode, S10's real
-upgrade is Tier~2 (its Tier~1 part is every control run), and S12 waits for the Kubernetes release
-that enforces its requirement. S9 ran on Tier~2 cloud virtual machines with kubeadm
-(Section~\ref{sec:results-dev}).}
+and image digests. \ScenNotRunList{} has not run: it waits for the Kubernetes release that enforces its requirement.
+S9, S10 and S13 ran on Tier~2 cloud virtual machines with kubeadm (Section~\ref{sec:results-dev});
+S10's runtime part needs \sysname on those machines and is deferred.}
 
 \subsection{Baselines}
 \label{sec:method-baselines}

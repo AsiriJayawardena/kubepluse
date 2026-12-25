@@ -1,6 +1,6 @@
 # S13: cgroup v1 before 1.35 (Tier 2)
 
-> **Built, never run** (2026-12-24). Everything here was checked offline only (`bash scenarios/run.sh scenarios/S13-cgroup-v1 --check`, `bash testbed/tests/run.sh` with fake `az`, `ssh`, `scp` and `kubectl`). Expect to fix things on the first run, and record every fix in `testbed/NOTES.md`.
+> **Ran on Azure, 2026-12-25** (see "Runs"): the pre-change finding matched; the fault's real upgrade was blocked earlier than expected, by kubeadm's preflight. Originally built offline on 2026-12-24. Everything here was checked offline only (`bash scenarios/run.sh scenarios/S13-cgroup-v1 --check`, `bash testbed/tests/run.sh` with fake `az`, `ssh`, `scp` and `kubectl`). Expect to fix things on the first run, and record every fix in `testbed/NOTES.md`.
 
 ## What it reproduces
 
@@ -61,6 +61,21 @@ After the first run, copy the real kubelet log line and the `kubeadm upgrade nod
 
 ## Runs
 
+All on Azure `southindia`, `Standard_D2als_v6` VMs (NVMe), image `22.04.202612120`, Calico v3.31.7 (VXLAN), 2026-12-25. Each run deleted its resource group at the end (teardown confirmed).
+
 | Run | Mode | Fresh | Pre-change | Impact | Notes |
 |---|---|---|---|---|---|
-| none yet | | | | | |
+| `results/tier2/S13-cgroup-v1/fault-1` | fault | yes | **matched**: `k8s-1.35-cgroup-v1-unsupported` (critical) on `Node/kubepulse-t2-s13-w1`; also the `pod-infra-container-image` false positive on both nodes (see below) | none (by the impact check) | **not passed**: `upgrade_failed`. The control plane upgraded to v1.35.12. On the cgroup v1 worker, kubeadm v1.35.12's `upgrade node` preflight stopped the upgrade (quoted below), so the node stayed on v1.34.13, Ready, and the impact check (kubelet 1.35 failing) never fired |
+| `results/tier2/S13-cgroup-v1/control-1` | control | yes | `unexpected_high`: `k8s-1.35-kubelet-pod-infra-container-image-flag-removed` (critical) on both nodes; no cgroup finding | none | **pass, reportable** for impact: both nodes upgraded to v1.35.12 on cgroup v2. The two critical findings were false positives (below) |
+
+**What the real upgrade showed (fault-1).** The prediction was right, but the failure came earlier than the ground truth expected. kubeadm itself refused to upgrade the cgroup v1 node, before kubelet 1.35 was installed:
+
+```
+[ERROR SystemVerification]: cgroups v1 support is deprecated and will be removed in a future release. Please migrate to cgroups v2. To explicitly enable cgroups v1 support for kubelet v1.35 or newer, you must set the kubelet configuration option 'FailCgroupV1' ...
+[preflight] Some fatal errors occurred
+```
+
+The offline note ("the kubeadm 1.35 SystemVerification preflight errors on cgroup v1 only when the detected kubelet is 1.35 or newer, and warns otherwise", from CHANGELOG-1.35) did not match `upgrade node` here: the worker still ran kubelet v1.34.13 when the preflight failed.
+
+- **Ground truth not changed.** `scenario.yaml` expects "kubelet 1.35 does not start by default"; what happened is "kubeadm refuses the node upgrade". Whether that counts as validating the entry, and whether to add a variant run with `--ignore-preflight-errors=SystemVerification` to reach the kubelet, is the author's decision. `fault.real_upgrade_validation.status` stays `pending`, with the observation recorded.
+- **False positive in both runs:** see S10's README. kubeadm v1.35 removed `--pod-infra-container-image` from every node's `kubeadm-flags.env` during the upgrade (node facts before and after), so the critical finding does not apply to kubeadm-managed clusters.

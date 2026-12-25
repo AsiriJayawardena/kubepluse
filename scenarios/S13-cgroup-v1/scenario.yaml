@@ -76,6 +76,11 @@ fault:
       - one worker only
   real_upgrade_validation:
     status: pending                   # pending | validated | failed (this scenario IS the real upgrade)
+    # Observed 2026-12-25 (results/tier2/S13-cgroup-v1/fault-1, Azure): kubeadm v1.35.12 `upgrade node` on the
+    # cgroup v1 worker failed its preflight: "[ERROR SystemVerification]: cgroups v1 support is deprecated and will
+    # be removed in a future release. Please migrate to cgroups v2. To explicitly enable cgroups v1 support for
+    # kubelet v1.35 or newer, you must set the kubelet configuration option 'FailCgroupV1'". The node stayed on
+    # v1.34.13; kubelet 1.35 never ran. Left pending: the expectation below differs; the author decides.
     tier: 2
     recipe: testbed/vm/
     record: the worker's kubelet journal after its kubelet upgrade (artifacts/post/kubelet-failure.json), its Ready condition, the `kubeadm upgrade node` preflight output (logs/steps.log), and failCgroupV1 in the worker's /var/lib/kubelet/config.yaml after the upgrade

@@ -6,9 +6,9 @@
   ],
   "generator": "paper/tools/scenario_table.py",
   "generator_sha256": "bf01236f2123704ad1c5b1e70e5eef022d70bc6a16588f3f7e50ee24b293c202",
-  "git_sha": "bda26c16177305b19fd872124df8f3d85d4d48a9",
+  "git_sha": "ff594d3354f2b7585500292e256e8846e62b8c71",
   "git_dirty": true,
-  "generated_at": "2026-12-24T17:05:14Z",
+  "generated_at": "2026-12-25T10:12:56Z",
   "status": "development runs on kind; not the pre-registered evaluation (E1-E4)",
   "selection_rule": "Per scenario and mode, the latest run by written_at with pass true, no recorded errors and a passing ground truth (ground-truth.json status, else the pre-change status matched or clean). If none passes: the latest run with pass true and no errors, shown with its failing status, else the latest run. Other runs are counted only (total and not passing); none of their values enter the table.",
   "reads_only": [
@@ -361,6 +361,48 @@
       "profile": "tier2-azure"
     },
     {
+      "scenario": "S9",
+      "mode": "control",
+      "run_dir": "results/tier2/S9-removed-kubelet-flag/control-1",
+      "selection": "latest passing run",
+      "written_at": "2026-12-25T05:59:42.048Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "ff594d3354f2b7585500292e256e8846e62b8c71",
+      "run_git_dirty": false,
+      "kb_tag": "kb-v1",
+      "profile": "tier2-azure"
+    },
+    {
+      "scenario": "S10",
+      "mode": "control",
+      "run_dir": "results/tier2/S10-clean-upgrade/control-1",
+      "selection": "no passing run: latest run with pass true and no recorded errors",
+      "written_at": "2026-12-25T10:01:31.150Z",
+      "ground_truth_status": "fail",
+      "failed_required": [
+        "pre-change status unexpected_high"
+      ],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "ff594d3354f2b7585500292e256e8846e62b8c71",
+      "run_git_dirty": false,
+      "kb_tag": "kb-v1",
+      "profile": "tier2-azure"
+    },
+    {
       "scenario": "S11",
       "mode": "fault",
       "run_dir": "results/scenarios/S11-control-plane-taint/fault-2",
@@ -399,6 +441,48 @@
       "run_git_dirty": true,
       "kb_tag": null,
       "profile": "default-v1-23"
+    },
+    {
+      "scenario": "S13",
+      "mode": "fault",
+      "run_dir": "results/tier2/S13-cgroup-v1/fault-1",
+      "selection": "no passing run: latest run",
+      "written_at": "2026-12-25T06:27:07.593Z",
+      "ground_truth_status": "pass",
+      "failed_required": [],
+      "result_pass": false,
+      "fresh_cluster": true,
+      "reportable": false,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": "P",
+      "run_git_sha": "ff594d3354f2b7585500292e256e8846e62b8c71",
+      "run_git_dirty": false,
+      "kb_tag": "kb-v1",
+      "profile": "tier2-azure"
+    },
+    {
+      "scenario": "S13",
+      "mode": "control",
+      "run_dir": "results/tier2/S13-cgroup-v1/control-1",
+      "selection": "no passing run: latest run with pass true and no recorded errors",
+      "written_at": "2026-12-25T06:53:52.866Z",
+      "ground_truth_status": "fail",
+      "failed_required": [
+        "pre-change status unexpected_high"
+      ],
+      "result_pass": true,
+      "fresh_cluster": true,
+      "reportable": true,
+      "impact_latency_s": null,
+      "detect_latency_s": null,
+      "lead_time_s": null,
+      "caught_by": null,
+      "run_git_sha": "ff594d3354f2b7585500292e256e8846e62b8c71",
+      "run_git_dirty": false,
+      "kb_tag": "kb-v1",
+      "profile": "tier2-azure"
     },
     {
       "scenario": "S14",
@@ -805,25 +889,11 @@
   ],
   "not_run": [
     {
-      "id": "S10",
-      "name": "Clean upgrade 1.34 \u2192 1.35 (false-positive control)",
-      "category": "none",
-      "tier": "1 + 2",
-      "reason": "not run: its real upgrade is Tier 2 (VMs); its Tier 1 part is every control run"
-    },
-    {
       "id": "S12",
       "name": "containerd < 2.0 before 1.39 (blocked until 1.39 is released and swept)",
       "category": "node requirement",
       "tier": "1 (old node image), 2 to validate",
       "reason": "not run: blocked until Kubernetes 1.39 is released and swept into the KB"
-    },
-    {
-      "id": "S13",
-      "name": "cgroup v1 before 1.35",
-      "category": "node requirement",
-      "tier": "2",
-      "reason": "not run: Tier 2 only, needs kubeadm VMs"
     }
   ],
   "macros": {
@@ -869,12 +939,20 @@
     "ScenSEightControlEarlierFailed": "0",
     "ScenSNineFaultRuns": "3",
     "ScenSNineFaultEarlierFailed": "2",
-    "ScenSNineControlRuns": "0",
+    "ScenSNineControlRuns": "1",
     "ScenSNineControlEarlierFailed": "0",
+    "ScenSTenFaultRuns": "0",
+    "ScenSTenFaultEarlierFailed": "0",
+    "ScenSTenControlRuns": "1",
+    "ScenSTenControlEarlierFailed": "0",
     "ScenSElevenFaultRuns": "2",
     "ScenSElevenFaultEarlierFailed": "0",
     "ScenSElevenControlRuns": "2",
     "ScenSElevenControlEarlierFailed": "0",
+    "ScenSThirteenFaultRuns": "1",
+    "ScenSThirteenFaultEarlierFailed": "0",
+    "ScenSThirteenControlRuns": "1",
+    "ScenSThirteenControlEarlierFailed": "0",
     "ScenSFourteenFaultRuns": "2",
     "ScenSFourteenFaultEarlierFailed": "1",
     "ScenSFourteenDetectSeconds": "124",
@@ -886,24 +964,24 @@
     "ScenSFifteenControlRuns": "4",
     "ScenSFifteenControlEarlierFailed": "1",
     "ScenCatalogueCount": "15",
-    "ScenWithRunsCount": "12",
-    "ScenNotRunCount": "3",
-    "ScenRunDirCount": "55",
-    "ScenFreshRunCount": "25",
+    "ScenWithRunsCount": "14",
+    "ScenNotRunCount": "1",
+    "ScenRunDirCount": "59",
+    "ScenFreshRunCount": "29",
     "ScenReusedRunCount": "30",
-    "ScenSelectedRunCount": "23",
-    "ScenSelectedFreshCount": "11",
+    "ScenSelectedRunCount": "27",
+    "ScenSelectedFreshCount": "14",
     "ScenSelectedReusedCount": "12",
-    "ScenSelectedFaultPassCount": "11",
-    "ScenSelectedFaultCount": "12",
+    "ScenSelectedFaultPassCount": "12",
+    "ScenSelectedFaultCount": "13",
     "ScenLeadMeasuredCount": "4",
     "ScenLeadNegativeCount": "4",
-    "ScenNotRunList": "S10, S12 and S13"
+    "ScenNotRunList": "S12"
   },
   "inputs": [
     {
       "path": "docs/specs/scenarios.md",
-      "sha256": "1c9c3c3341941ed461af65d586eb25e8ef1f717156330704df9dc0b9eb05d386"
+      "sha256": "5132c3ceef65262a61a9ca4534d6f70a12a2efbba2a5c7a2cc98c40f40a1d873"
     },
     {
       "path": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault/manifest.json",
@@ -1428,6 +1506,38 @@
     {
       "path": "results/scenarios/S8-bad-app-rollout/token-fault-1/result.json",
       "sha256": "cd6be5a39edbe4bb91c8f192d88603bf76d1aeef5cd40c3f22505b1936046e66"
+    },
+    {
+      "path": "results/tier2/S10-clean-upgrade/control-1/manifest.json",
+      "sha256": "310bbb2819e474cd478787d2179d89051a27fffa123fea7bd5102d3de8684bb0"
+    },
+    {
+      "path": "results/tier2/S10-clean-upgrade/control-1/result.json",
+      "sha256": "9964373b5da5915138bdd637774b42c553603514e76c194a01cd1443a8d91622"
+    },
+    {
+      "path": "results/tier2/S13-cgroup-v1/control-1/manifest.json",
+      "sha256": "3f65708d92a1a5c135b08b8f6f29dbd8b74fa9ec520ab55bcdd02350b778b214"
+    },
+    {
+      "path": "results/tier2/S13-cgroup-v1/control-1/result.json",
+      "sha256": "9a41474e81467422bed18f82bb1d20c87dc95f608ed2bb670a7ebb64585e4213"
+    },
+    {
+      "path": "results/tier2/S13-cgroup-v1/fault-1/manifest.json",
+      "sha256": "5f43e0b5833a6d81982ca32885960a404272ee0a64f3c254ddf2c5dd127f26fe"
+    },
+    {
+      "path": "results/tier2/S13-cgroup-v1/fault-1/result.json",
+      "sha256": "87858aa6cab01e6b6e567fe9567b60d92a35ff1ba748a5bfdd195e67e44e16ad"
+    },
+    {
+      "path": "results/tier2/S9-removed-kubelet-flag/control-1/manifest.json",
+      "sha256": "6b4212d9be7597b6cdbf8ce465cdfb3b4d1049a0393450d9d470395850cfa636"
+    },
+    {
+      "path": "results/tier2/S9-removed-kubelet-flag/control-1/result.json",
+      "sha256": "4dbb35d840151d764d562a1133ae2932df9269433adecf98a281beddcdb61490"
     },
     {
       "path": "results/tier2/S9-removed-kubelet-flag/fault-1/manifest.json",

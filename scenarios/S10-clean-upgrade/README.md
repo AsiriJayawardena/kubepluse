@@ -1,6 +1,6 @@
 # S10: clean upgrade, the false-positive control (Tier 2)
 
-> **Built, never run** (2026-12-24). Everything here was checked offline only (`bash scenarios/run.sh scenarios/S10-clean-upgrade --check`, `bash testbed/tests/run.sh` with fake `az`, `ssh`, `scp` and `kubectl`). Expect to fix things on the first run, and record every fix in `testbed/NOTES.md`.
+> **Ran on Azure, 2026-12-25** (see "Runs"): a clean real upgrade with no impact; the pre-change analysis raised one critical false positive per node. Originally built offline on 2026-12-24. Everything here was checked offline only (`bash scenarios/run.sh scenarios/S10-clean-upgrade --check`, `bash testbed/tests/run.sh` with fake `az`, `ssh`, `scp` and `kubectl`). Expect to fix things on the first run, and record every fix in `testbed/NOTES.md`.
 
 ## What it reproduces
 
@@ -46,6 +46,14 @@ If both happen, the run records `unexpected_high`. Report it as a false positive
 
 ## Runs
 
+All on Azure `southindia`, `Standard_D2als_v6` VMs (NVMe), image `22.04.202612120`, Calico v3.31.7 (VXLAN), 2026-12-25. Each run deleted its resource group at the end (teardown confirmed). 1 control plane and 2 workers.
+
 | Run | Mode | Fresh | Pre-change | Impact | Notes |
 |---|---|---|---|---|---|
-| none yet | | | | | |
+| `results/tier2/S10-clean-upgrade/control-1` | control | yes | `unexpected_high`: `k8s-1.35-kubelet-pod-infra-container-image-flag-removed` (critical) on all 3 nodes | none | **pass, reportable** for impact: all nodes upgraded to v1.35.12 and stayed Ready. The 3 critical findings were **false positives**: kubeadm removed the flag during the upgrade (below). The post-upgrade observation took 2 h 44 min instead of 5 min because the host laptop slept during the run (one verify call spanned 07:20 to 10:00 UTC); the VMs kept running, about 0.95 USD extra |
+
+**The false positive.** The pre-change analysis flagged `--pod-infra-container-image` (removed from the kubelet in 1.35) as critical on every node. The node facts show the flag on all 3 nodes before the upgrade (kubeadm 1.34 writes it into `kubeadm-flags.env`) and on none after it. kubeadm 1.35 removed it during `kubeadm upgrade`, as CHANGELOG-1.35 says (PR #133778), and every kubelet 1.35 started.
+
+- The entry is right for clusters whose kubelet flags are not managed by kubeadm, and wrong for kubeadm-managed ones.
+- **The KB is frozen at `kb-v1`.** Changing the entry (for example, skipping it, or lowering its severity, when the flag comes from `kubeadm-flags.env` and kubeadm will clean it) needs a new KB version. That is the author's decision.
+- For E1 this is a measured precision problem, reported, not tuned away.

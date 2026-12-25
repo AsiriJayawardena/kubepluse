@@ -1,6 +1,6 @@
 # S9: removed kubelet flag (Tier 2)
 
-> **Fault run passed on Azure, 2026-12-24** (`fault-2`, fresh VMs, reportable; see "Runs"). The control run has not run yet. The fixes found on the first runs are recorded in `testbed/NOTES.md` ("Tier 2 on Azure").
+> **Fault and control passed on Azure** (`fault-2` on 2026-12-24 and `control-1` on 2026-12-25, fresh VMs, reportable; see "Runs"). The fixes found on the first runs are recorded in `testbed/NOTES.md` ("Tier 2 on Azure").
 
 ## What it reproduces
 
@@ -50,7 +50,6 @@ After the first run, copy the real kubelet log line into `scenario.yaml` (`fault
 
 ## Known gaps
 
-- **The control run has not run yet.** The fault passed on 2026-12-24 (`fault-2`, below).
 - One worker only. In a real cluster every node with the flag would fail in turn as the rollout reached it.
 - The flag is written by a script. In a real cluster it would come from config management or kubeadm `extraArgs`.
 - `kubeadm upgrade node` 1.34 rewrites `kubeadm-flags.env` once, to move `--container-runtime-endpoint` into the instance config, and keeps the other flags (`postupgrade.go` at v1.34.13). If it dropped the flag, the fault would not reproduce. `kubeadm-flags-names.txt` and the snapshot-post node facts show what happened.
@@ -66,6 +65,7 @@ All on Azure `southindia`: 2 × `Standard_D2als_v6` (2 vCPU, 4 GiB, NVMe disk co
 | `results/tier2/S9-removed-kubelet-flag/first-fault` | fault | yes | not run | none | `setup_failed`: `az consumption budget create` (preview) was rejected on this Pay-As-You-Go subscription. The script stopped **before any VM was created**, and the empty group was deleted. Fixed: the budget now uses the Budgets REST API with alerts to the Owner role |
 | `results/tier2/S9-removed-kubelet-flag/fault-1` | fault | yes | **matched** (`k8s-1.34-kubelet-register-schedulable-flag-removed` on `Node/kubepulse-t2-s9-w1`) | none | `upgrade_failed`: the control plane upgraded to v1.34.13, then `kubectl uncordon` hit the API server while it restarted ("connection forcibly closed"). The worker was never upgraded. Fixed in `testbed/vm/upgrade.sh` (`api_ready` after control-plane restarts, `kc_retry` for drain and uncordon). Not reportable |
 | `results/tier2/S9-removed-kubelet-flag/fault-2` | fault | yes | **matched** (same finding) | **yes**, 360 s after the upgrade started | **pass, reportable** |
+| `results/tier2/S9-removed-kubelet-flag/control-1` | control | yes | **clean**: 2 findings, none high (`k8s-1.34-kubelet-cgroup-driver-config-deprecated`, low, on both nodes) | none | **pass, reportable** (2026-12-25). The same upgrade with `--v=2` instead of the removed flag: no false alarm, and both nodes upgraded to v1.34.13 and stayed Ready |
 
 **fault-2, 2026-12-24.** Setup (VMs, kubeadm v1.33.13, Calico) took 15:13–15:20 UTC. The flag was set on the worker, and the pre-change snapshot and analysis came next.
 

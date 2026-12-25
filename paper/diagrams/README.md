@@ -52,7 +52,7 @@ After exporting, check the fonts: IEEE needs every font embedded, and `pdffonts 
   | External system | Cloud, or a thin grey rounded box |
   | Run artifact | Document with a folded corner |
   | KubePulse component | Blue border |
-  | Planned and not run (S10, S12, S13) | Grey and dashed |
+  | Planned and not run (S12) | Grey and dashed |
 
 - **Arrows** are labelled with what flows. A dashed arrow is a lookup, a fallback or an optional path.
 - **Scenario diagrams:** a black **F** marks where the fault (or the control action) is applied, and a white **I** marks where the impact is measured.
@@ -76,7 +76,7 @@ After exporting, check the fonts: IEEE needs every font embedded, and `pdffonts 
 
 ### Scenarios (`scenarios/`)
 
-Every scenario with run directories under `results/scenarios/` or `results/tier2/` has a diagram: S1, S2, S3, S4, S5, S6, S7, S8, S9, S11, S14 and S15. The diagrams show each scenario's design and ground truth, not run results: many of the runs so far reused a development cluster and are marked not reportable in the scenario READMEs. S9, S10, S12 and S13 have no directory and no runs. Their diagrams come from `docs/specs/scenarios.md` only and say "planned" in the title.
+Every scenario with run directories under `results/scenarios/` or `results/tier2/` has a diagram: S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S13, S14 and S15. The diagrams show each scenario's design and ground truth, not run results: many of the runs so far reused a development cluster and are marked not reportable in the scenario READMEs. S9, S10, S12 and S13 have no directory and no runs. Their diagrams come from `docs/specs/scenarios.md` only and say "planned" in the title.
 
 Each run scenario's diagram shows the cluster (nodes, CNI or profile), the precondition objects, the fault and its fault-equivalence claim, the impact metric from `verify.sh`, what is expected to catch it (KB id, detection mode and feature, or incident type) and the expected outcome from the ground truth, and how the control run differs. The sources are `scenarios/<id>/scenario.yaml`, `scenarios/<id>/README.md` and the scenario's section of `docs/specs/scenarios.md`.
 
@@ -95,9 +95,9 @@ Each run scenario's diagram shows the cluster (nodes, CNI or profile), the preco
 | `S14-bad-image.drawio` | Fig. N. Scenario S14: a missing image tag (A) or an image that crashes at start (B), linked to the change that caused it. | no |
 | `S15-node-outage.drawio` | Fig. N. Scenario S15: a worker stops; one node_down incident covers its pods, and planned maintenance is the control. | no |
 | `S9-removed-kubelet-flag.drawio` | Fig. N. Scenario S9 (Tier 2, a real kubeadm upgrade on VMs): a kubelet flag that 1.33 deprecates and 1.34 removes; the analyzer flags it before the upgrade, and the upgraded kubelet then refuses to start. | no |
-| `S10-clean-upgrade.drawio` | Fig. N. Planned scenario S10: a clean upgrade as the false-positive control; its Tier 1 part is every scenario's control run. | no |
+| `S10-clean-upgrade.drawio` | Fig. N. Scenario S10 (Tier 2, a real kubeadm upgrade on VMs): a clean upgrade from 1.34 to 1.35 used as a false-positive control. | no |
 | `S12-containerd-before-1-39.drawio` | Fig. N. Planned scenario S12: containerd older than 2.0, blocked until Kubernetes 1.39 is released. | no |
-| `S13-cgroup-v1-before-1-35.drawio` | Fig. N. Planned scenario S13 (Tier 2): a node booted in cgroup v1 mode before the upgrade to 1.35. | no |
+| `S13-cgroup-v1-before-1-35.drawio` | Fig. N. Scenario S13 (Tier 2, a real kubeadm upgrade on VMs): a worker on cgroup v1 meets the 1.35 upgrade; the analyzer flags it before the upgrade. | no |
 
 ## Facts checked
 

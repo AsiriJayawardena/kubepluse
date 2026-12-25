@@ -1,5 +1,5 @@
 """What each scenario diagram shows, taken from scenarios/<id>/scenario.yaml and README.md, and for the
-planned scenarios (S10, S12, S13) from docs/specs/scenarios.md only. No measured numbers.
+planned scenarios (S12) from docs/specs/scenarios.md only. No measured numbers.
 
 Element ids inside a cluster: nodes are n0, n1, ... and pods n0p0, ...; objects o0, o1, ...; the
 cluster itself is c0 (c1 for a second cluster). `fault_on` and `impact_on` name the element that gets
@@ -433,27 +433,51 @@ RUN = [
         "control": "**Control run.** The same upgrade with a harmless flag (--v=2) instead: no "
                    "finding, and the worker stays Ready.",
     },
+    {
+        "id": "S10", "file": "S10-clean-upgrade",
+        "title": "S10. Clean upgrade (Tier 2, a real kubeadm upgrade): false-positive control",
+        "meta": "Tier 2, kubeadm on cloud VMs, Kubernetes 1.34 to 1.35; Calico (VXLAN); feeds the "
+                "false-positive rates of E1 and E2; the runtime part is deferred",
+        "clusters": [{
+            "label": "kubeadm cluster on VMs (Tier 2)",
+            "objects": [("step", "standard workloads and probes; nothing wrong in the cluster")],
+            "nodes": [("control plane", "", []), ("worker", "", []), ("worker2", "", [])],
+        }],
+        "fault_on": "c0", "impact_on": "c0",
+        "fault": "**Action**: the official kubeadm upgrade to 1.35, with no fault",
+        "impact": "**Validation**: no impact; every node upgraded and Ready",
+        "catch": "**Expected**: no finding at high or above apart from those documented in "
+                 "scenario.yaml",
+        "expected": "**Tier 1 part**: every scenario's control run is a clean-change control",
+        "equiv": "**Equivalence**: none needed. This is the real upgrade on kubeadm VMs (Tier 2).",
+        "control": "**Run as a control.** Any high finding here is a false alarm, counted in E1.",
+    },
+    {
+        "id": "S13", "file": "S13-cgroup-v1-before-1-35",
+        "title": "S13. cgroup v1 before 1.35 (Tier 2, a real kubeadm upgrade)",
+        "meta": "Tier 2, kubeadm on cloud VMs, Kubernetes 1.34 to 1.35; category node requirement; "
+                "node facts collected over SSH",
+        "clusters": [{
+            "label": "kubeadm cluster on VMs (Tier 2)",
+            "objects": [],
+            "nodes": [("control plane", "cgroup v2", []),
+                      ("worker", "booted with systemd.unified_cgroup_hierarchy=0 (cgroup v1)", [])],
+        }],
+        "fault_on": "n1", "impact_on": "n1",
+        "fault": "**Change** (a real upgrade): the official kubeadm flow to 1.35",
+        "impact": "**Validation** (ground truth): kubelet 1.35 does not start by default on the "
+                  "cgroup v1 node",
+        "catch": "**Caught by**: kubepulse analyze on snapshot-pre, finding "
+                 "k8s-1.35-cgroup-v1-unsupported (node_requirement) on the worker",
+        "expected": "**Expected** (ground truth): the finding before the upgrade; the kubelet failure "
+                    "after it",
+        "equiv": "**Equivalence**: none needed. This is the real upgrade on kubeadm VMs (Tier 2).",
+        "control": "**Control run.** The same upgrade with the worker on cgroup v2: no cgroup finding, "
+                   "and the node upgrades.",
+    },
 ]
 
 PLANNED = [
-    {
-        "id": "S10", "file": "S10-clean-upgrade",
-        "title": "S10 (planned, not run). Clean upgrade: false-positive control",
-        "meta": "Tier 2 (kubeadm on VMs) plus Tier 1 (every scenario's control run); feeds the "
-                "false-positive rates of E1 and E2",
-        "reason": "Not run as a scenario: the Tier 2 part needs VMs; the Tier 1 part is every control run",
-        "clusters": [{
-            "label": "kubeadm cluster on VMs (Tier 2)",
-            "objects": [("step", "standard workloads, Calico mesh (no legacy labels), probes")],
-            "nodes": [("nodes", "upgraded from 1.N to 1.N+1", [])],
-        }],
-        "fault_on": "c0", "impact_on": "c0",
-        "fault": "**Action**: a real kubeadm upgrade 1.N to 1.N+1, with no fault",
-        "impact": "**Validation**: no impact",
-        "catch": "**Expected**: no findings at high or above apart from those documented in "
-                 "scenario.yaml; no pause recommendation",
-        "expected": "**Tier 1**: every scenario's control run is a clean-change control",
-    },
     {
         "id": "S12", "file": "S12-containerd-before-1-39",
         "title": "S12 (planned, blocked). containerd older than 2.0 before 1.39",
@@ -472,22 +496,6 @@ PLANNED = [
                  "id until the 1.39 sweep)",
         "expected": "**Why the target moved**: CHANGELOG-1.36, 1.37 and 1.38 each deferred the removal "
                     "of the kubelet's legacy cgroup-driver fallback",
-    },
-    {
-        "id": "S13", "file": "S13-cgroup-v1-before-1-35",
-        "title": "S13 (planned, not run). cgroup v1 before 1.35",
-        "meta": "Tier 2: a VM booted in cgroup v1 mode; category node requirement",
-        "reason": "Not run: needs a Tier 2 VM booted in cgroup v1 mode",
-        "clusters": [{
-            "label": "VM (Tier 2)",
-            "objects": [],
-            "nodes": [("VM node", "booted in cgroup v1 mode (kernel parameters recorded)", [])],
-        }],
-        "fault_on": "n0", "impact_on": "n0",
-        "fault": "**Change**: upgrade to 1.35",
-        "impact": "**Validation**: kubelet 1.35 does not start by default; record the kubelet log line",
-        "catch": "**Expected catch**: k8s-1.35-cgroup-v1-unsupported (node_requirement) from node facts",
-        "expected": "**Control**: none written in the spec yet",
     },
 ]
 
@@ -509,8 +517,8 @@ OVERVIEW = [
          "flag_removed (node facts)", False),
         ("S12", "containerd before 2.0", "planned, blocked until Kubernetes 1.39 is released",
          "KB entry pending (id provisional)", True),
-        ("S13", "cgroup v1 before 1.35", "planned, not run: needs a Tier 2 VM booted in cgroup v1 mode",
-         "node_requirement (node facts)", True),
+        ("S13", "cgroup v1 before 1.35", "real upgrade: a cgroup v1 node meets 1.35",
+         "node_requirement (node facts)", False),
     ]),
     ("Runtime detection", [
         ("S4", "CNI MTU mismatch", "large packets into the upgraded node's pods are dropped",
@@ -529,7 +537,7 @@ OVERVIEW = [
          "node_down with its pods", False),
     ]),
     ("False-positive control", [
-        ("S10", "Clean upgrade", "planned, not run: Tier 2 VMs; its Tier 1 part is every control run",
-         "no high finding, no pause", True),
+        ("S10", "Clean upgrade", "real upgrade with no fault (1.34 to 1.35)",
+         "no high finding, no pause", False),
     ]),
 ]
