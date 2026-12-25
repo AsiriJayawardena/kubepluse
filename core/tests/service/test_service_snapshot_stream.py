@@ -176,7 +176,9 @@ def files(path: Path) -> dict[str, bytes]:
 # ---------------------------------------------------------------- caches
 
 
-def nodefacts_cr(name: str, *, flag: str = "t0k3n", status: bool = True) -> dict[str, Any]:
+def nodefacts_cr(
+    name: str, *, flag: str = "t0k3n", status: bool = True, flag_files: bool = False
+) -> dict[str, Any]:
     cr: dict[str, Any] = {
         "apiVersion": NODE_FACTS.api_version,
         "kind": "NodeFacts",
@@ -190,6 +192,15 @@ def nodefacts_cr(name: str, *, flag: str = "t0k3n", status: bool = True) -> dict
             "kubelet": {"version": "v1.33.5", "config": None, "flags": [f"--token-file={flag}", "--v=2"]},
             "static_pods": [{"component": "kube-apiserver", "image": "k8s/apiserver:v1.33.5", "flags": None}],
         }
+        if flag_files:  # data-formats §2: where each kubelet flag comes from
+            cr["status"]["kubelet"]["flag_files"] = [
+                {
+                    "file": "/var/lib/kubelet/kubeadm-flags.env",
+                    "var": "KUBELET_KUBEADM_ARGS",
+                    "flags": [f"--token-file={flag}"],
+                },
+                {"file": "/etc/default/kubelet", "var": "KUBELET_EXTRA_ARGS", "flags": ["--v=2"]},
+            ]
     return cr
 
 
@@ -281,6 +292,7 @@ NODEFACTS = [
     nodefacts_cr("w-1"),
     nodefacts_cr("cp-1"),
     nodefacts_cr("w-3", status=False),
+    nodefacts_cr("w-4", flag_files=True),
 ]
 
 

@@ -124,7 +124,7 @@ The agent updates it at start and every `agent.facts.intervalMinutes` (default 1
 
 - **Writes only on change.** The agent writes the status only when its content, everything except `collected_at`, differs from what the object holds. `collected_at` is therefore the time of the collection that produced the current content, not of the last check. The check cadence and request costs are in `docs/specs/agent-protocol.md` ("Control-channel writes").
 - **Nulls are omitted.** Null fields are left out of the status (structural schemas prune them anyway). Readers treat an absent field as `null` (unknown), which is what the Python reader already does; an empty list `[]` is kept and still means "known to be empty".
-- **Schema.** `status.kubelet.config` is an arbitrary map (the node's redacted kubelet config) and needs `x-kubernetes-preserve-unknown-fields: true`. Every other field has the fixed shape of data-formats §2.
+- **Schema.** `status.kubelet.config` is an arbitrary map (the node's redacted kubelet config) and needs `x-kubernetes-preserve-unknown-fields: true`. Every other field has the fixed shape of data-formats §2. That includes `status.kubelet.flag_files`: at most 16 items, each with `file` (at most 256 characters), `var` (at most 64) and `flags`, bounded like `status.kubelet.flags`.
 - **Metadata.** Label `app.kubernetes.io/name: kubepulse-agent`. The owner reference to the Node is set when the agent creates the object.
 
 ## NodeReport

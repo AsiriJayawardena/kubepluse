@@ -135,6 +135,27 @@ spec:
                       items:
                         type: string
                         maxLength: 4096
+                    flag_files:
+                      description: Where each kubelet flag comes from, one item per KUBELET_KUBEADM_ARGS or KUBELET_EXTRA_ARGS assignment read (data-formats section 2).
+                      type: array
+                      nullable: true
+                      maxItems: 16
+                      items:
+                        type: object
+                        required: [file, var, flags]
+                        properties:
+                          file:
+                            type: string
+                            maxLength: 256
+                          var:
+                            type: string
+                            maxLength: 64
+                          flags:
+                            type: array
+                            maxItems: 512
+                            items:
+                              type: string
+                              maxLength: 4096
                 static_pods:
                   type: array
                   nullable: true

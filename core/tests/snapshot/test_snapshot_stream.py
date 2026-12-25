@@ -97,11 +97,29 @@ def facts(node_name: str, collected_at: str, *, flag: str = "t0k3n") -> dict[str
     }
 
 
+def facts_with_flag_files(node_name: str, collected_at: str, *, flag: str = "t0k3n") -> dict[str, Any]:
+    """`facts` with the env-file assignment of each flag (data-formats §2, `kubelet.flag_files`)."""
+    record = facts(node_name, collected_at, flag=flag)
+    record["kubelet"]["flag_files"] = [
+        {
+            "file": "/var/lib/kubelet/kubeadm-flags.env",
+            "var": "KUBELET_KUBEADM_ARGS",
+            "flags": [f"--token-file={flag}"],
+        },
+        {"file": "/etc/default/kubelet", "var": "KUBELET_EXTRA_ARGS", "flags": []},
+        {"file": "/etc/default/kubelet", "var": "KUBELET_EXTRA_ARGS", "flags": ["--v=2"]},
+    ]
+    return record
+
+
 NODEFACTS: list[Any] = [
     facts("w-2", "2026-12-24T00:00:00Z"),
     facts("w-1", "2026-12-24T00:00:01Z"),
     facts("w-1", "2026-12-24T00:00:00Z"),  # a duplicate node: the smaller text is kept
     NodeFacts.from_dict(facts("cp-1", "2026-12-24T00:00:00Z")),
+    facts_with_flag_files("w-3", "2026-12-24T00:00:00Z"),
+    NodeFacts.from_dict(facts_with_flag_files("w-4", "2026-12-24T00:00:00Z")),
+    facts_with_flag_files("w-4", "2026-12-24T00:00:01Z"),  # the duplicate with provenance
 ]
 
 INPUTS = {
@@ -154,6 +172,22 @@ def test_input_order_does_not_change_the_bytes() -> None:
         records = list(NODEFACTS)
         random.Random(seed).shuffle(records)
         assert streamed(shuffled, records)[:2] == (first, facts_first)
+
+
+def test_flag_files_are_streamed_redacted_and_only_where_known() -> None:
+    _, nodefacts_bytes, payload = streamed([], NODEFACTS)
+    lines = {
+        json.loads(line)["node"]: json.loads(line) for line in nodefacts_bytes.decode("utf-8").splitlines()
+    }
+    assert "t0k3n" not in nodefacts_bytes.decode("utf-8")
+    assert "flag_files" not in lines["w-1"]["kubelet"]
+    for name in ("w-3", "w-4"):
+        kubelet = lines[name]["kubelet"]
+        assert kubelet["flag_files"][0]["flags"] == [f"--token-file={REDACTED}"]
+        assert [f for item in kubelet["flag_files"] for f in item["flags"]] == kubelet["flags"]
+    kept = {record.node: record for record in payload.kept_nodefacts}
+    assert kept["w-3"].kubelet.flag_files is not None
+    assert kept["w-1"].kubelet.flag_files is None
 
 
 def test_without_keep_nothing_is_held() -> None:

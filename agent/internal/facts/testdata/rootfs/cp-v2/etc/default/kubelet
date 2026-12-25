@@ -1,0 +1,3 @@
+# Fixture: an empty assignment, then the operator's flags (nested quoting, the two-item form).
+KUBELET_EXTRA_ARGS=
+KUBELET_EXTRA_ARGS="--v=2 --max-pods='110' --image-credential-provider-config /etc/kubernetes/image-credential-provider.yaml"

@@ -113,6 +113,41 @@
               ],
               "x-kubernetes-preserve-unknown-fields": true
             },
+            "flag_files": {
+              "description": "Where each kubelet flag comes from, one item per KUBELET_KUBEADM_ARGS or KUBELET_EXTRA_ARGS assignment read (data-formats section 2).",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "maxLength": 256,
+                    "type": "string"
+                  },
+                  "flags": {
+                    "items": {
+                      "maxLength": 4096,
+                      "type": "string"
+                    },
+                    "maxItems": 512,
+                    "type": "array"
+                  },
+                  "var": {
+                    "maxLength": 64,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "var",
+                  "flags"
+                ],
+                "type": "object"
+              },
+              "maxItems": 16,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "flags": {
               "description": "Kubelet flags; values that name key, cert or token files are \"<redacted>\".",
               "items": {

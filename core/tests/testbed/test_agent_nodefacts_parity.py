@@ -1,7 +1,9 @@
 """Cross-language parity with the Go node agent (agent/internal/facts).
 
 - The golden NodeFacts record the Go collector produces from its control-plane fixture parses
-  with the Python reader, round-trips, and is already redacted the way Python would redact it.
+  with the Python reader, round-trips, and is already redacted the way Python would redact it,
+  `kubelet.flag_files` included: one item per env-file assignment, named by the node path (never
+  the agent's `/host` mount), concatenating to `kubelet.flags`.
 - The NodeFacts *status* form the agent publishes (the record without `node` and `format`, with
   null fields omitted) reads back as the same record (data-formats §2, crds.md).
 - The shared redaction cases hold for the Python implementation exactly as they hold for the Go
@@ -18,10 +20,13 @@ import pytest
 
 from kubepulse.snapshot.formats import REDACTED
 from kubepulse.snapshot.nodefacts import (
+    FlagFile,
     NodeFacts,
     _kebab,
+    joined_flags,
     normalize_flags,
     redact_config,
+    redact_flag_files,
     redact_flags,
 )
 
@@ -77,11 +82,38 @@ def test_golden_record_content() -> None:
     assert facts.kubelet.config["tlsPrivateKeyFile"] == REDACTED
 
 
+def test_golden_record_flag_files() -> None:
+    """data-formats §2 `kubelet.flag_files`: the reader already checks that the items concatenate to
+    `kubelet.flags`; here, that the agent names the files and variables as the spec does, and keeps
+    the env files' order."""
+    facts = NodeFacts.from_dict(_golden())
+    assert facts.kubelet.flag_files is not None, "the golden record has no kubelet.flag_files"
+    assert facts.kubelet.flags is not None
+    assert joined_flags(facts.kubelet.flag_files) == facts.kubelet.flags
+    env_files = ["/var/lib/kubelet/kubeadm-flags.env", "/etc/default/kubelet"]
+    for item in facts.kubelet.flag_files:
+        assert item.file in env_files, item.file  # the node path, never a mount prefix
+        assert item.var in ("KUBELET_KUBEADM_ARGS", "KUBELET_EXTRA_ARGS"), item.var
+    order = [env_files.index(item.file) for item in facts.kubelet.flag_files]
+    assert order == sorted(order)
+    assert facts.kubelet.flag_files[0].file == "/var/lib/kubelet/kubeadm-flags.env"
+    assert "--pod-infra-container-image=registry.k8s.io/pause:3.10" in facts.kubelet.flag_files[0].flags
+    # Each item is redacted the way Python redacts it (flag names kept, key and token values not).
+    assert redact_flag_files(facts.kubelet.flag_files) == facts.kubelet.flag_files
+    assert "--kubeconfig=" + REDACTED in facts.kubelet.flag_files[0].flags
+
+
 def test_status_form_reads_back_as_the_record() -> None:
     record = _golden()
     status = _strip_nulls({k: v for k, v in record.items() if k not in ("node", "format")})
     reread = NodeFacts.from_dict({**status, "node": record["node"], "format": record["format"]})
     assert reread == NodeFacts.from_dict(record)
+    # Without provenance (an agent from before the field, or one that cannot tell), the status
+    # still reads, with flag_files unknown.
+    del status["kubelet"]["flag_files"]
+    older = NodeFacts.from_dict({**status, "node": record["node"], "format": record["format"]})
+    assert older.kubelet.flag_files is None
+    assert older.kubelet.flags == reread.kubelet.flags
 
 
 # ---------------------------------------------------------------- shared redaction cases
@@ -95,6 +127,19 @@ def test_shared_kebab(name: str, want: str) -> None:
 @pytest.mark.parametrize("case", CASES["flags"], ids=lambda c: " ".join(c["in"])[:60])
 def test_shared_flags(case: dict[str, list[str]]) -> None:
     assert list(redact_flags(case["in"])) == case["out"]
+
+
+@pytest.mark.parametrize("case", CASES["flags"], ids=lambda c: " ".join(c["in"])[:60])
+def test_shared_flags_inside_flag_files(case: dict[str, list[str]]) -> None:
+    """kubelet.flag_files items are redacted like kubelet.flags (data-formats §2): one item holding a
+    case's flags, and the same flags behind an empty assignment, give the case's output."""
+    items = (
+        FlagFile("/etc/default/kubelet", "KUBELET_EXTRA_ARGS", ()),
+        FlagFile("/etc/default/kubelet", "KUBELET_EXTRA_ARGS", tuple(case["in"])),
+    )
+    redacted = redact_flag_files(items)
+    assert [list(item.flags) for item in redacted] == [[], case["out"]]
+    assert [(item.file, item.var) for item in redacted] == [(item.file, item.var) for item in items]
 
 
 @pytest.mark.parametrize("case", CASES["normalize"])

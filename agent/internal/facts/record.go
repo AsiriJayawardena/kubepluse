@@ -43,11 +43,25 @@ type Runtime struct {
 	Version *string `json:"version"`
 }
 
-// Kubelet holds the kubelet version, its redacted config file and its redacted flags.
+// Kubelet holds the kubelet version, its redacted config file, its redacted flags and where each
+// flag comes from. Flags is FlagFiles' flags concatenated in order whenever FlagFiles is known;
+// FlagFiles is nil whenever Flags is.
 type Kubelet struct {
-	Version *string        `json:"version"`
-	Config  map[string]any `json:"config"`
-	Flags   []string       `json:"flags"`
+	Version   *string        `json:"version"`
+	Config    map[string]any `json:"config"`
+	Flags     []string       `json:"flags"`
+	FlagFiles []FlagFile     `json:"flag_files"`
+}
+
+// FlagFile is one KUBELET_KUBEADM_ARGS or KUBELET_EXTRA_ARGS assignment in a kubelet environment
+// file (kubelet.flag_files, data-formats §2).
+type FlagFile struct {
+	// File is the file's path on the node, never the collector's mount path.
+	File string `json:"file"`
+	// Var is the assigned variable.
+	Var string `json:"var"`
+	// Flags are the assignment's flags, normalized and redacted like kubelet.flags; never nil.
+	Flags []string `json:"flags"`
 }
 
 // StaticPod is one static pod manifest: component, image and redacted flags.

@@ -8,9 +8,9 @@ import (
 )
 
 // This file ports the flag and config redaction of core/kubepulse/snapshot/nodefacts.py
-// (redact_flag, redact_flags, redact_config, normalize_flags and their helpers). The two must
-// agree on every input; testdata/redaction-cases.json is checked by both languages
-// (redact_test.go here and core/tests/testbed/test_agent_nodefacts_parity.py).
+// (redact_flag, redact_flags, redact_flag_files, redact_config, normalize_flags and their
+// helpers). The two must agree on every input; testdata/redaction-cases.json is checked by both
+// languages (redact_test.go here and core/tests/testbed/test_agent_nodefacts_parity.py).
 //
 // Python regular expressions are translated to RE2 as follows: Python's `$` (without MULTILINE)
 // also matches before a final newline, so it becomes `\n?$` here, where `$` matches only at the
@@ -187,6 +187,32 @@ func redactFlags(flags []string) []string {
 			}
 		}
 		out = append(out, redactFlag(item))
+	}
+	return out
+}
+
+// redactFlagFiles redacts the kubelet.flag_files items with redactFlags, the rule kubelet.flags
+// gets (redact_flag_files in core). The items' flags are redacted as one list and cut back at the
+// same places: for flags that start with `-` (all the collector keeps) that is the same as
+// redacting each item alone, and it keeps the items equal to the redacted kubelet.flags even when
+// a value opens an item right after a sensitive two-item flag ending the one before. Items' flags
+// are never nil; nil stays nil.
+func redactFlagFiles(items []FlagFile) []FlagFile {
+	if items == nil {
+		return nil
+	}
+	joined := []string{}
+	for _, item := range items {
+		joined = append(joined, item.Flags...)
+	}
+	redacted := redactFlags(joined)
+	out := make([]FlagFile, len(items))
+	start := 0
+	for i, item := range items {
+		end := start + len(item.Flags)
+		item.Flags = slices.Clip(redacted[start:end])
+		out[i] = item
+		start = end
 	}
 	return out
 }

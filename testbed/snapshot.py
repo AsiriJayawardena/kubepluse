@@ -13,7 +13,8 @@ What it does (docs/specs/data-formats.md §1 and §2):
      ControllerRevisions, ComponentStatuses, metrics.k8s.io) are never requested at all.
   4. Each response is reduced in memory (kubepulse.snapshot.reduce) before anything touches disk.
   5. With --kind-cluster NAME: node facts from read-only `docker exec` commands (`cat`, `stat`,
-     `ls`) in the cluster's node containers, plus Node status. Flag values that name keys, certs or
+     `ls`) in the cluster's node containers, plus Node status. Kubelet flags come with the env-file
+     assignment each was read from (`kubelet.flag_files`). Flag values that name keys, certs or
      tokens are redacted before writing.
      With --nodefacts-file FILE (Tier 2 VMs): node facts from a JSON-lines file of NodeFacts records,
      as testbed/vm/nodefacts.sh writes it over SSH (source vm-ssh). Each record is parsed and checked
@@ -57,9 +58,11 @@ from kubepulse.snapshot.formats import SnapshotError  # noqa: E402
 from kubepulse.snapshot.nodefacts import (  # noqa: E402
     CgroupFacts,
     CniFacts,
+    FlagFile,
     KubeletFacts,
     NodeFacts,
     StaticPodFacts,
+    joined_flags,
     normalize_flags,
     parse_runtime_version,
 )
@@ -275,19 +278,30 @@ def _load_yaml(text: str) -> Any:
     return json.loads(json.dumps(value, default=str))
 
 
-def parse_kubelet_env(text: str) -> list[str]:
-    """Flags from kubeadm-flags.env / /etc/default/kubelet (`KUBELET_KUBEADM_ARGS="--a=b --c=d"`)."""
-    flags: list[str] = []
+def parse_kubelet_env_assignments(text: str) -> list[tuple[str, list[str]]]:
+    """(variable, flags) per KUBELET_KUBEADM_ARGS / KUBELET_EXTRA_ARGS assignment, in line order
+    (data-formats §2, `kubelet.flag_files`).
+
+    A line that does not split cleanly has no item; an assignment without flags has an empty one.
+    Each assignment's flags are normalized on their own, as the agent does (agent/internal/facts),
+    so a flag ending one assignment never takes a value from the next."""
+    items: list[tuple[str, list[str]]] = []
     for line in text.splitlines():
         match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
         if not match or match.group(1) not in KUBELET_ENV_VARS:
             continue
         try:
             unquoted = " ".join(shlex.split(match.group(2)))
-            flags.extend(shlex.split(unquoted))
+            tokens = shlex.split(unquoted)
         except ValueError:
             continue
-    return [f for f in normalize_flags(flags) if f.startswith("-")]
+        items.append((match.group(1), [f for f in normalize_flags(tokens) if f.startswith("-")]))
+    return items
+
+
+def parse_kubelet_env(text: str) -> list[str]:
+    """Flags from kubeadm-flags.env / /etc/default/kubelet (`KUBELET_KUBEADM_ARGS="--a=b --c=d"`)."""
+    return [flag for _, flags in parse_kubelet_env_assignments(text) for flag in flags]
 
 
 def parse_static_pod(document: Any) -> StaticPodFacts | None:
@@ -370,11 +384,23 @@ class NodeProbe:
             return [] if "no such file" in result.stderr.lower() else None
         return sorted(n.strip() for n in result.stdout.splitlines() if _SAFE_FILE_NAME.match(n.strip()))
 
+    def kubelet_flag_files(self) -> tuple[FlagFile, ...] | None:
+        """One item per assignment in the kubelet env files, in file then line order; None when no
+        file could be read (the flags are unknown), () when none holds an assignment."""
+        items: list[FlagFile] = []
+        read_any = False
+        for path in KUBELET_ENV_FILES:
+            text = self.read(path)
+            if text is None:
+                continue
+            read_any = True
+            # `path` is the path on the node: docker exec and the VM bundle both name files that way.
+            items.extend(FlagFile(path, var, tuple(f)) for var, f in parse_kubelet_env_assignments(text))
+        return tuple(items) if read_any else None
+
     def kubelet_flags(self) -> tuple[str, ...] | None:
-        texts = [t for t in (self.read(p) for p in KUBELET_ENV_FILES) if t is not None]
-        if not texts:
-            return None
-        return tuple(flag for text in texts for flag in parse_kubelet_env(text))
+        flag_files = self.kubelet_flag_files()
+        return joined_flags(flag_files) if flag_files is not None else None
 
     def kubelet_config(self) -> dict[str, Any] | None:
         text = self.read(KUBELET_CONFIG_FILE)
@@ -420,6 +446,8 @@ class NodeProbe:
         boot_id = self.read("/proc/sys/kernel/random/boot_id")
         modules = self.read("/proc/modules")
         info = _mapping(_mapping(node.get("status") if node else None).get("nodeInfo"))
+        config = self.kubelet_config()
+        flag_files = self.kubelet_flag_files()
         return NodeFacts(
             node=self.container,
             source=self.source,
@@ -431,8 +459,10 @@ class NodeProbe:
             boot_id=(boot_id.strip() or None) if boot_id is not None else None,
             kubelet=KubeletFacts(
                 version=_str(info, "kubeletVersion"),
-                config=self.kubelet_config(),
-                flags=self.kubelet_flags(),
+                config=config,
+                # kubelet.flags is the items' flags concatenated, so the two always agree (§2).
+                flags=joined_flags(flag_files) if flag_files is not None else None,
+                flag_files=flag_files,
             ),
             static_pods=self.static_pods(),
             cni=self.cni(),

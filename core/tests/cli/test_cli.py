@@ -67,6 +67,42 @@ def test_snapshot_validate_rejects_unknown_major(tmp_path: Path, capsys: pytest.
     assert "unsupported format" in capsys.readouterr().err
 
 
+def _record_with_flag_files(flags: list[str]) -> dict[str, object]:
+    return {
+        "node": "cp-1",
+        "source": "vm-ssh",
+        "kubelet": {
+            "flags": flags,
+            "flag_files": [
+                {
+                    "file": "/var/lib/kubelet/kubeadm-flags.env",
+                    "var": "KUBELET_KUBEADM_ARGS",
+                    "flags": ["--v=2"],
+                },
+                {"file": "/etc/default/kubelet", "var": "KUBELET_EXTRA_ARGS", "flags": []},
+            ],
+        },
+    }
+
+
+def test_snapshot_validate_accepts_kubelet_flag_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_snapshot(tmp_path, [node("cp-1")], source="kubectl", nodefacts=[_record_with_flag_files(["--v=2"])])
+    assert main(["snapshot", "validate", str(tmp_path)]) == 0
+    assert "1 records" in capsys.readouterr().out
+
+
+def test_snapshot_validate_rejects_flag_files_that_disagree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "meta.yaml").write_text('current_version: "1.23"\n', encoding="utf-8")
+    record = json.dumps(_record_with_flag_files(["--v=3"]))
+    (tmp_path / "nodefacts.yaml").write_text(f"- {record}\n", encoding="utf-8")
+    assert main(["snapshot", "validate", str(tmp_path)]) == 2
+    assert "kubelet.flag_files" in capsys.readouterr().err
+
+
 def test_snapshot_validate_missing_dir(tmp_path: Path) -> None:
     assert main(["snapshot", "validate", str(tmp_path / "nope")]) == 2
 

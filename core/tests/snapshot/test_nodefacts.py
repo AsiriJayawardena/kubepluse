@@ -2,24 +2,31 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import pytest
 
-from kubepulse.snapshot.formats import REDACTED, SnapshotFormatError, UnsupportedFormatError
+from kubepulse.snapshot.formats import REDACTED, SnapshotFormatError, UnsupportedFormatError, dumps_line
 from kubepulse.snapshot.nodefacts import (
     CgroupFacts,
+    FlagFile,
     KubeletFacts,
     NodeFacts,
     StaticPodFacts,
     is_sensitive_name,
     is_sensitive_value,
+    joined_flags,
     normalize_flags,
     parse_runtime_version,
     redact_config,
     redact_flag,
+    redact_flag_files,
     redact_flags,
 )
+
+KUBEADM_ENV = "/var/lib/kubelet/kubeadm-flags.env"
+DEFAULT_ENV = "/etc/default/kubelet"
 
 SPEC_EXAMPLE: dict[str, Any] = {
     "node": "worker-1",
@@ -30,7 +37,15 @@ SPEC_EXAMPLE: dict[str, Any] = {
     "kernel": "6.8.0-45-generic",
     "os_image": "Ubuntu 24.04 LTS",
     "boot_id": "0f1e2d3c-0000-4000-8000-000000000000",
-    "kubelet": {"version": "v1.35.2", "config": {"cgroupDriver": "systemd"}, "flags": ["--node-ip=10.0.0.5"]},
+    "kubelet": {
+        "version": "v1.35.2",
+        "config": {"cgroupDriver": "systemd"},
+        "flags": ["--node-ip=10.0.0.5", "--v=2"],
+        "flag_files": [
+            {"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": ["--node-ip=10.0.0.5"]},
+            {"file": DEFAULT_ENV, "var": "KUBELET_EXTRA_ARGS", "flags": ["--v=2"]},
+        ],
+    },
     "static_pods": [
         {
             "component": "kube-apiserver",
@@ -47,6 +62,10 @@ def test_spec_example_round_trips() -> None:
     facts = NodeFacts.from_dict(SPEC_EXAMPLE)
     assert facts.to_dict() == {"format": "kubepulse-nodefacts/v1", **SPEC_EXAMPLE}
     assert NodeFacts.from_dict(facts.to_dict()) == facts
+    assert facts.kubelet.flag_files == (
+        FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", ("--node-ip=10.0.0.5",)),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("--v=2",)),
+    )
 
 
 def test_unknown_values_are_null() -> None:
@@ -75,6 +94,175 @@ def test_known_empty_differs_from_unknown() -> None:
     assert facts.static_pods == ()
     assert facts.kubelet.flags == ()
     assert NodeFacts.from_dict({"node": "w", "source": "fixture"}).static_pods is None
+
+
+# ---------------------------------------------------------------- kubelet.flag_files
+
+
+def kubelet_record(kubelet: dict[str, Any]) -> dict[str, Any]:
+    return {"format": "kubepulse-nodefacts/v1", "node": "w", "source": "agent", "kubelet": kubelet}
+
+
+def test_flag_files_absent_or_null_is_unknown_and_left_out() -> None:
+    """Records written before the field existed read as None; None is not written, so their bytes
+    (and the ids of snapshots holding them) do not change."""
+    for kubelet in ({"flags": ["--v=2"]}, {"flags": ["--v=2"], "flag_files": None}, {"flags": None}):
+        facts = NodeFacts.from_dict(kubelet_record(kubelet))
+        assert facts.kubelet.flag_files is None
+        assert "flag_files" not in facts.to_dict()["kubelet"]
+        assert facts.redacted().kubelet.flag_files is None
+
+
+def test_flag_files_known_empty_differs_from_unknown() -> None:
+    """[]: the env files were read and hold no assignment. An empty assignment is an item."""
+    empty = NodeFacts.from_dict(kubelet_record({"flags": [], "flag_files": []}))
+    assert empty.kubelet.flag_files == ()
+    assert empty.to_dict()["kubelet"]["flag_files"] == []
+    assert NodeFacts.from_dict(empty.to_dict()) == empty
+
+    assignment = {"file": DEFAULT_ENV, "var": "KUBELET_EXTRA_ARGS", "flags": []}
+    one = NodeFacts.from_dict(kubelet_record({"flags": [], "flag_files": [assignment]}))
+    assert one.kubelet.flag_files == (FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ()),)
+    assert one.to_dict()["kubelet"]["flag_files"] == [assignment]
+
+
+@pytest.mark.parametrize(
+    "flag_files",
+    [
+        "--v=2",
+        {"file": KUBEADM_ENV},
+        ["KUBELET_KUBEADM_ARGS"],
+        [{"var": "KUBELET_KUBEADM_ARGS", "flags": []}],
+        [{"file": "", "var": "KUBELET_KUBEADM_ARGS", "flags": []}],
+        [{"file": 1, "var": "KUBELET_KUBEADM_ARGS", "flags": []}],
+        [{"file": KUBEADM_ENV, "flags": []}],
+        [{"file": KUBEADM_ENV, "var": None, "flags": []}],
+        [{"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS"}],
+        [{"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": None}],
+        [{"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": "--v=2"}],
+        [{"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": [2]}],
+    ],
+)
+def test_malformed_flag_files_are_rejected(flag_files: Any) -> None:
+    with pytest.raises(SnapshotFormatError, match=r"kubelet\.flag_files"):
+        NodeFacts.from_dict(kubelet_record({"flags": [], "flag_files": flag_files}))
+
+
+@pytest.mark.parametrize(
+    ("flags", "flag_files"),
+    [
+        (None, []),  # flag_files is null whenever kubelet.flags is null
+        (None, [{"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": ["--v=2"]}]),
+        (["--v=2"], []),
+        (["--v=2"], [{"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": ["--v=3"]}]),
+        (
+            ["--v=2", "--node-ip=10.0.0.5"],  # the items' order is the flags' order
+            [
+                {"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": ["--node-ip=10.0.0.5"]},
+                {"file": DEFAULT_ENV, "var": "KUBELET_EXTRA_ARGS", "flags": ["--v=2"]},
+            ],
+        ),
+        ([], [{"file": KUBEADM_ENV, "var": "KUBELET_KUBEADM_ARGS", "flags": ["--v=2"]}]),
+    ],
+)
+def test_flag_files_must_concatenate_to_the_kubelet_flags(
+    flags: list[str] | None, flag_files: list[dict[str, Any]]
+) -> None:
+    with pytest.raises(SnapshotFormatError, match="concatenated in order"):
+        NodeFacts.from_dict(kubelet_record({"flags": flags, "flag_files": flag_files}))
+
+
+def test_kubelet_facts_cannot_be_built_with_flag_files_that_disagree() -> None:
+    item = FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", ("--v=2",))
+    with pytest.raises(ValueError, match="concatenated in order"):
+        KubeletFacts(flags=None, flag_files=(item,))
+    with pytest.raises(ValueError, match="concatenated in order"):
+        KubeletFacts(flags=("--v=3",), flag_files=(item,))
+    assert KubeletFacts(flags=("--v=2",), flag_files=(item,)).flag_files == (item,)
+    assert KubeletFacts(flags=None, flag_files=None).flag_files is None
+    assert joined_flags((item, FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("--a", "--b=1")))) == (
+        "--v=2",
+        "--a",
+        "--b=1",
+    )
+
+
+def test_flag_files_are_redacted_like_kubelet_flags() -> None:
+    record = kubelet_record(
+        {
+            "flags": [
+                "--kubeconfig=/etc/kubernetes/kubelet.conf",
+                "--node-ip=10.0.0.5",
+                "--bootstrap-token=abcdef.0123456789abcdef",
+                "--v=2",
+                "--image-credential-provider-config=/etc/kubernetes/credential-provider.yaml",
+            ],
+            "flag_files": [
+                {
+                    "file": KUBEADM_ENV,
+                    "var": "KUBELET_KUBEADM_ARGS",
+                    "flags": ["--kubeconfig=/etc/kubernetes/kubelet.conf", "--node-ip=10.0.0.5"],
+                },
+                {"file": DEFAULT_ENV, "var": "KUBELET_EXTRA_ARGS", "flags": []},
+                {
+                    "file": DEFAULT_ENV,
+                    "var": "KUBELET_EXTRA_ARGS",
+                    "flags": [
+                        "--bootstrap-token=abcdef.0123456789abcdef",
+                        "--v=2",
+                        "--image-credential-provider-config=/etc/kubernetes/credential-provider.yaml",
+                    ],
+                },
+            ],
+        }
+    )
+    before = copy.deepcopy(record)
+    facts = NodeFacts.from_dict(record)
+    redacted = facts.redacted()
+    assert redacted.kubelet.flag_files == (
+        FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", (f"--kubeconfig={REDACTED}", "--node-ip=10.0.0.5")),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ()),
+        FlagFile(
+            DEFAULT_ENV,
+            "KUBELET_EXTRA_ARGS",
+            (f"--bootstrap-token={REDACTED}", "--v=2", f"--image-credential-provider-config={REDACTED}"),
+        ),
+    )
+    assert redacted.kubelet.flag_files is not None
+    assert joined_flags(redacted.kubelet.flag_files) == redacted.kubelet.flags
+    assert redacted.redacted() == redacted
+    text = dumps_line(redacted.to_dict()).decode("utf-8")
+    assert "abcdef.0123456789abcdef" not in text
+    assert "/etc/kubernetes/kubelet.conf" not in text
+    assert record == before
+    assert facts.kubelet.flag_files is not None
+    assert facts.kubelet.flag_files[0].flags[0] == "--kubeconfig=/etc/kubernetes/kubelet.conf"  # unchanged
+
+
+def test_a_value_never_escapes_redaction_by_opening_the_next_item() -> None:
+    """The two-item form split over two assignments: the value is redacted in flag_files exactly as in
+    kubelet.flags, where it follows the sensitive flag."""
+    items = (
+        FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", ("--node-ip=10.0.0.5", "--token")),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("s3cr3t", "--v=2")),
+    )
+    facts = NodeFacts(
+        node="w", source="agent", kubelet=KubeletFacts(flags=joined_flags(items), flag_files=items)
+    )
+    redacted = facts.redacted()
+    assert redacted.kubelet.flags == ("--node-ip=10.0.0.5", "--token", REDACTED, "--v=2")
+    assert redacted.kubelet.flag_files == (
+        FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", ("--node-ip=10.0.0.5", "--token")),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", (REDACTED, "--v=2")),
+    )
+    # Each item alone, as for flags that all start with `-`, gives the same as the joined list.
+    dashed = (
+        FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", ("--token-file=/etc/t.token", "--v=2")),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("--kubeconfig=/k.conf",)),
+    )
+    assert redact_flag_files(dashed) == tuple(
+        FlagFile(item.file, item.var, redact_flags(item.flags)) for item in dashed
+    )
 
 
 def test_default_source_for_fixtures() -> None:

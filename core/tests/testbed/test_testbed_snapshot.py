@@ -21,11 +21,14 @@ from typing import Any
 import pytest
 
 from kubepulse.snapshot.formats import REDACTED, is_excluded_resource
+from kubepulse.snapshot.nodefacts import FlagFile, joined_flags
 from kubepulse.snapshot.reader import load_snapshot
 
 from conftest import DATA_DIR, REPO_ROOT
 
 TESTBED_SNAPSHOT = REPO_ROOT / "testbed" / "snapshot.py"
+KUBEADM_ENV = "/var/lib/kubelet/kubeadm-flags.env"
+DEFAULT_ENV = "/etc/default/kubelet"
 CONTEXT = "kind-kubepulse-calico-rr"
 CLUSTER = "kubepulse-calico-rr"
 KUBECTL = json.loads((DATA_DIR / "testbed" / "kubectl.json").read_text(encoding="utf-8"))
@@ -331,6 +334,28 @@ def test_node_facts(tmp_path: Path) -> None:
     )
 
 
+def test_node_facts_say_which_env_file_each_kubelet_flag_comes_from(tmp_path: Path) -> None:
+    code, out = run(tmp_path, FakeCluster(), "--kind-cluster", CLUSTER)
+    assert code == 0
+    facts = load_snapshot(out).nodefacts_by_node
+    # The control plane has kubeadm-flags.env only: /etc/default/kubelet is absent, so it has no item.
+    cp = facts["kubepulse-calico-rr-control-plane"]
+    assert cp.kubelet.flag_files == (FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", cp.kubelet.flags),)
+    # The worker has both files, read in that order.
+    worker = facts["kubepulse-calico-rr-worker"]
+    assert worker.kubelet.flag_files == (
+        FlagFile(
+            KUBEADM_ENV,
+            "KUBELET_KUBEADM_ARGS",
+            ("--container-runtime-endpoint=unix:///run/containerd/containerd.sock", "--node-ip=172.18.0.4"),
+        ),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", (f"--bootstrap-kubeconfig={REDACTED}",)),
+    )
+    for record in facts.values():
+        assert record.kubelet.flag_files is not None
+        assert joined_flags(record.kubelet.flag_files) == record.kubelet.flags
+
+
 def test_without_kind_cluster_there_are_no_docker_calls_and_no_nodefacts(tmp_path: Path) -> None:
     fake = FakeCluster()
     code, out = run(tmp_path, fake)
@@ -508,6 +533,82 @@ def test_parse_kubelet_env() -> None:
     assert tool.parse_kubelet_env('KUBELET_KUBEADM_ARGS="unterminated') == []
 
 
+@pytest.mark.parametrize(
+    ("text", "items"),
+    [
+        (
+            "KUBELET_KUBEADM_ARGS=\"--a=1 --b='two words' --c\"\n"
+            'export KUBELET_EXTRA_ARGS=--d=4\nOTHER="--x=1"\n',
+            [("KUBELET_KUBEADM_ARGS", ["--a=1", "--b=two words", "--c"]), ("KUBELET_EXTRA_ARGS", ["--d=4"])],
+        ),
+        ("", []),
+        ("# nothing here\nOTHER=--x\n", []),
+        # An empty assignment is an item; a line that does not split is none.
+        ('KUBELET_EXTRA_ARGS=\nKUBELET_EXTRA_ARGS="--v=2\n', [("KUBELET_EXTRA_ARGS", [])]),
+        # The same variable twice: one item per assignment, in line order.
+        (
+            "KUBELET_EXTRA_ARGS=--v=2\nKUBELET_EXTRA_ARGS='--max-pods=110 positional'\n",
+            [("KUBELET_EXTRA_ARGS", ["--v=2"]), ("KUBELET_EXTRA_ARGS", ["--max-pods=110"])],
+        ),
+        # The two-item form is joined inside one assignment, never across two (as in the agent): a
+        # flag ending one assignment takes no value from the next, and that value is no flag.
+        (
+            'KUBELET_KUBEADM_ARGS="--kubeconfig /etc/k.conf --token"\nKUBELET_EXTRA_ARGS="s3cr3t --v=2"\n',
+            [
+                ("KUBELET_KUBEADM_ARGS", ["--kubeconfig=/etc/k.conf", "--token"]),
+                ("KUBELET_EXTRA_ARGS", ["--v=2"]),
+            ],
+        ),
+    ],
+)
+def test_parse_kubelet_env_assignments(text: str, items: list[tuple[str, list[str]]]) -> None:
+    assert tool.parse_kubelet_env_assignments(text) == items
+    # A file's share of kubelet.flags is its items' flags concatenated.
+    assert tool.parse_kubelet_env(text) == [flag for _, flags in items for flag in flags]
+
+
+def env_probe(files: dict[str, str | None]) -> Any:
+    """A probe whose `cat` answers from `files` (None: the file is absent or unreadable)."""
+    entries = {
+        ("cat", path): tool.CommandResult(0, text, "")
+        if text is not None
+        else tool.CommandResult(1, "", "absent")
+        for path, text in files.items()
+    }
+    return tool.BundleProbe(entries, "n")
+
+
+def test_kubelet_flag_files_null_empty_and_both_files() -> None:
+    # Neither file readable: the flags are unknown, and so is where they come from.
+    assert env_probe({KUBEADM_ENV: None, DEFAULT_ENV: None}).kubelet_flag_files() is None
+    assert env_probe({KUBEADM_ENV: None, DEFAULT_ENV: None}).kubelet_flags() is None
+    # Read, but no assignment: known to be empty.
+    probe = env_probe({KUBEADM_ENV: "# kubeadm\n", DEFAULT_ENV: None})
+    assert probe.kubelet_flag_files() == ()
+    assert probe.kubelet_flags() == ()
+    # Both files: kubeadm-flags.env first, then /etc/default/kubelet, each in line order.
+    probe = env_probe(
+        {
+            KUBEADM_ENV: 'KUBELET_KUBEADM_ARGS="--node-ip=10.0.0.5 --pod-infra-container-image=pause:3.10"\n',
+            DEFAULT_ENV: "KUBELET_EXTRA_ARGS=\nKUBELET_EXTRA_ARGS=--pod-infra-container-image=pause:3.9\n",
+        }
+    )
+    assert probe.kubelet_flag_files() == (
+        FlagFile(
+            KUBEADM_ENV,
+            "KUBELET_KUBEADM_ARGS",
+            ("--node-ip=10.0.0.5", "--pod-infra-container-image=pause:3.10"),
+        ),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ()),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("--pod-infra-container-image=pause:3.9",)),
+    )
+    assert probe.kubelet_flags() == (
+        "--node-ip=10.0.0.5",
+        "--pod-infra-container-image=pause:3.10",
+        "--pod-infra-container-image=pause:3.9",
+    )
+
+
 def test_parse_static_pod_edge_cases() -> None:
     assert tool.parse_static_pod(None) is None
     assert tool.parse_static_pod(["x"]) is None
@@ -651,6 +752,8 @@ def test_vm_bundle_versions_cgroup_v1_and_unknowns() -> None:
         "--register-schedulable=true",
         f"--bootstrap-kubeconfig={REDACTED}",
     )
+    # /etc/default/kubelet is absent (rc 1): one item, from kubeadm-flags.env, redacted the same way.
+    assert facts.kubelet.flag_files == (FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", facts.kubelet.flags),)
     assert facts.kubelet.config == {
         "apiVersion": "kubelet.config.k8s.io/v1beta1",
         "kind": "KubeletConfiguration",
@@ -670,6 +773,7 @@ def test_vm_bundle_missing_commands_leave_versions_unknown() -> None:
     facts, _ = tool.nodefacts_from_vm_bundle(text, VM_CP, "2026-12-24T10:00:00Z")
     assert facts.kubelet.version is None
     assert facts.kubelet.flags is None  # no kubelet env file in the bundle: unknown
+    assert facts.kubelet.flag_files is None  # and so is where they come from
     assert (facts.runtime.name, facts.runtime.version) == (None, None)
     assert facts.static_pods is None
 
@@ -689,8 +793,10 @@ def write_nodefacts_file(path: Path, *names: str, source: str = "vm-ssh") -> Pat
         )
         record = facts.to_dict()
         record["source"] = source
-        # An unredacted value: --nodefacts-file must redact again before writing.
+        # An unredacted value: --nodefacts-file must redact again before writing. It goes into the
+        # last assignment too, so that kubelet.flag_files still concatenates to kubelet.flags.
         record["kubelet"]["flags"] = [*record["kubelet"]["flags"], "--tls-private-key-file=/etc/x.key"]
+        record["kubelet"]["flag_files"][-1]["flags"].append("--tls-private-key-file=/etc/x.key")
         lines.append(json.dumps(record))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -711,6 +817,8 @@ def test_nodefacts_file_end_to_end(tmp_path: Path) -> None:
     assert cp.source == "vm-ssh"
     assert cp.kubelet.flags is not None
     assert f"--tls-private-key-file={REDACTED}" in cp.kubelet.flags
+    assert cp.kubelet.flag_files is not None
+    assert cp.kubelet.flag_files[-1].flags[-1] == f"--tls-private-key-file={REDACTED}"
     assert "/etc/x.key" not in (out / "nodefacts.jsonl").read_text(encoding="utf-8")
     assert "nodefacts: record for kubepulse-t2-s9-w9 has no matching Node object" in snap.meta.warnings
     assert (

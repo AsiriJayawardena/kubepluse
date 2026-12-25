@@ -40,6 +40,8 @@ With the `store-endpoint` init container the pod also has an emptyDir `otelcol-e
 
 Kernel version, OS image, container runtime version and kubelet version come from Node `status.nodeInfo` through the API. The agent never mounts the CRI socket. `kernel_modules` comes from the agent container's own `/proc/modules`, which lists the host kernel's modules because the kernel is shared; it needs no mount.
 
+`kubelet.flags` and `kubelet.flag_files` (data-formats §2) come from the two kubelet environment files above, read in that order. Each `flag_files` item names the file by its node path (`/var/lib/kubelet/kubeadm-flags.env`), never by the `KUBEPULSE_HOST_ROOT` path the agent opens. A file whose mount is turned off in values reads as absent and gives no item. More than 16 assignments (the CRD's `maxItems`) make `flag_files` null, so the status write is not rejected; `kubelet.flags` is kept.
+
 ## Control-channel writes
 
 | Object | When | Requests |
@@ -171,7 +173,7 @@ Flags win over environment variables, which win over defaults. An invalid config
 | agent | `KUBEPULSE_METRICS_ADDR` | `127.0.0.1:9469` | |
 | agent | `KUBEPULSE_HOST_ROOT` | `/host` | a clean absolute path; where the read-only hostPaths are mounted |
 | agent | `KUBEPULSE_FACTS_INTERVAL_MINUTES` | 10 (`agent.facts.intervalMinutes`) | 1–1440 |
-| agent | `KUBEPULSE_FACTS_READ_KUBELET_CONFIG` | `true` (`agent.facts.readKubeletConfig`) | boolean; `false` makes `kubelet.config` and `kubelet.flags` null |
+| agent | `KUBEPULSE_FACTS_READ_KUBELET_CONFIG` | `true` (`agent.facts.readKubeletConfig`) | boolean; `false` makes `kubelet.config`, `kubelet.flags` and `kubelet.flag_files` null |
 | agent | `KUBEPULSE_FACTS_READ_STATIC_PODS` | `true` (`agent.facts.readStaticPods`) | boolean; `false` makes `static_pods` null |
 | agent | `KUBEPULSE_STATE_DIR` | `/var/lib/kubepulse` | a clean absolute path; the read-write hostPath. Holds `window.json` (upgrade-window state). When it is not writable the agent keeps the state in memory and logs a warning |
 | agent | `KUBEPULSE_CANARY_ENABLED` | `true` (`canary.enabled`) | boolean; `false` turns off canary discovery, `PUT /peers` and the probes (the chart then grants no `pods` access) |

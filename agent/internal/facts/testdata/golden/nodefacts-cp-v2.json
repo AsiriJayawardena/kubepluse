@@ -61,7 +61,39 @@
       "--pod-infra-container-image=registry.k8s.io/pause:3.10",
       "--provider-id=kind://docker/kp/kp-control-plane",
       "--bootstrap-kubeconfig=<redacted>",
-      "--kubeconfig=<redacted>"
+      "--kubeconfig=<redacted>",
+      "--v=2",
+      "--max-pods=110",
+      "--image-credential-provider-config=<redacted>"
+    ],
+    "flag_files": [
+      {
+        "file": "/var/lib/kubelet/kubeadm-flags.env",
+        "var": "KUBELET_KUBEADM_ARGS",
+        "flags": [
+          "--container-runtime-endpoint=unix:///run/containerd/containerd.sock",
+          "--node-ip=172.18.0.3",
+          "--node-labels=",
+          "--pod-infra-container-image=registry.k8s.io/pause:3.10",
+          "--provider-id=kind://docker/kp/kp-control-plane",
+          "--bootstrap-kubeconfig=<redacted>",
+          "--kubeconfig=<redacted>"
+        ]
+      },
+      {
+        "file": "/etc/default/kubelet",
+        "var": "KUBELET_EXTRA_ARGS",
+        "flags": []
+      },
+      {
+        "file": "/etc/default/kubelet",
+        "var": "KUBELET_EXTRA_ARGS",
+        "flags": [
+          "--v=2",
+          "--max-pods=110",
+          "--image-credential-provider-config=<redacted>"
+        ]
+      }
     ]
   },
   "static_pods": [

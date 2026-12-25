@@ -32,7 +32,7 @@ type Paths struct {
 	KubeletConfig string
 	// KubeletEnv are environment files whose KUBELET_KUBEADM_ARGS and KUBELET_EXTRA_ARGS hold
 	// kubelet flags, read in order.
-	KubeletEnv []string
+	KubeletEnv []KubeletEnvFile
 	// StaticPods is the static pod manifest directory.
 	StaticPods string
 	// CNI is the CNI config directory. Only *.conf, *.conflist and *.json names are listed, and
@@ -46,14 +46,30 @@ type Paths struct {
 	Modules string
 }
 
+// KubeletEnvFile is a kubelet environment file: the path the collector opens and the file's path
+// on the node, which kubelet.flag_files reports.
+type KubeletEnvFile struct {
+	// Path is where the collector reads the file (under the host root in the agent).
+	Path string
+	// NodePath is the file's path on the node, without the host root.
+	NodePath string
+}
+
+// Kubelet environment files on the node, in the order they are read (data-formats §2).
+const (
+	KubeadmFlagsEnv   = "/var/lib/kubelet/kubeadm-flags.env"
+	EtcDefaultKubelet = "/etc/default/kubelet"
+)
+
 // HostPaths returns the paths of the agent's mounts under root (KUBEPULSE_HOST_ROOT, "/host" in
 // the chart). /proc/modules is read from the container's own /proc.
 func HostPaths(root string) Paths {
 	j := func(p string) string { return filepath.Join(root, filepath.FromSlash(p)) }
+	env := func(p string) KubeletEnvFile { return KubeletEnvFile{Path: j(p), NodePath: p} }
 	return Paths{
 		Cgroup:        j("/sys/fs/cgroup"),
 		KubeletConfig: j("/var/lib/kubelet/config.yaml"),
-		KubeletEnv:    []string{j("/var/lib/kubelet/kubeadm-flags.env"), j("/etc/default/kubelet")},
+		KubeletEnv:    []KubeletEnvFile{env(KubeadmFlagsEnv), env(EtcDefaultKubelet)},
 		StaticPods:    j("/etc/kubernetes/manifests"),
 		CNI:           j("/etc/cni/net.d"),
 		BootID:        j("/proc/sys/kernel/random/boot_id"),
@@ -67,6 +83,10 @@ const (
 	DefaultMaxFileBytes = 1 << 20
 	// maxStaticPodFiles caps the manifests read. More makes static_pods unknown (null).
 	maxStaticPodFiles = 64
+	// maxKubeletFlagFiles is the CRD's maxItems for status.kubelet.flag_files (crds.md). More
+	// assignments make flag_files unknown (null), so the status write is not rejected; kubelet.flags
+	// is kept.
+	maxKubeletFlagFiles = 16
 )
 
 var (
@@ -121,7 +141,7 @@ func (c *Collector) Collect(nodeName string, node *corev1.Node, now time.Time) (
 	}
 	if c.ReadKubeletConfig {
 		rec.Kubelet.Config = c.kubeletConfig(n)
-		rec.Kubelet.Flags = c.kubeletFlags()
+		rec.Kubelet.Flags, rec.Kubelet.FlagFiles = c.kubeletFlags(n)
 	}
 	if c.ReadStaticPods {
 		rec.StaticPods = c.staticPods(n)
@@ -182,10 +202,11 @@ func (c *Collector) BootID() *string {
 	return nonEmpty(pyStrip(string(b)))
 }
 
-// redactRecord redacts kubelet flags, the kubelet config and static pod flags, like the Python
-// reader's NodeFacts.redacted(). It is idempotent.
+// redactRecord redacts kubelet flags (also in each flag_files item), the kubelet config and
+// static pod flags, like the Python reader's NodeFacts.redacted(). It is idempotent.
 func redactRecord(r Record) Record {
 	r.Kubelet.Flags = redactFlags(r.Kubelet.Flags)
+	r.Kubelet.FlagFiles = redactFlagFiles(r.Kubelet.FlagFiles)
 	if r.Kubelet.Config != nil {
 		r.Kubelet.Config, _ = redactConfig(r.Kubelet.Config).(map[string]any)
 	}
@@ -240,31 +261,45 @@ func (c *Collector) kubeletConfig(n *notesList) map[string]any {
 	return m
 }
 
-// kubeletFlags returns the flags from the kubelet environment files; nil when none is readable.
-func (c *Collector) kubeletFlags() []string {
-	var flags []string
+// kubeletFlags returns the flags from the kubelet environment files and the assignments they come
+// from (kubelet.flag_files), in file order and then line order. The flags are the items' flags
+// concatenated. Both are nil when no file is readable, and both are [] when the files read hold
+// no assignment. More than maxKubeletFlagFiles assignments leave the items nil (unknown).
+func (c *Collector) kubeletFlags(n *notesList) ([]string, []FlagFile) {
+	items := []FlagFile{}
 	read := false
-	for _, p := range c.Paths.KubeletEnv {
-		b, err := c.read(p)
+	for _, f := range c.Paths.KubeletEnv {
+		b, err := c.read(f.Path)
 		if err != nil {
 			continue
 		}
 		read = true
-		flags = append(flags, parseKubeletEnv(string(b))...)
+		for _, item := range parseKubeletEnv(string(b)) {
+			item.File = f.NodePath
+			items = append(items, item)
+		}
 	}
 	if !read {
-		return nil
+		return nil, nil
 	}
-	if flags == nil {
-		flags = []string{}
+	flags := []string{}
+	for _, item := range items {
+		flags = append(flags, item.Flags...)
 	}
-	return flags
+	if len(items) > maxKubeletFlagFiles {
+		n.add("more than %d kubelet flag assignments; kubelet.flag_files unknown", maxKubeletFlagFiles)
+		return flags, nil
+	}
+	return flags, items
 }
 
-// parseKubeletEnv returns the flags in KUBELET_KUBEADM_ARGS and KUBELET_EXTRA_ARGS assignments
-// (`KUBELET_KUBEADM_ARGS="--a=b --c=d"`). Lines that do not split cleanly are skipped.
-func parseKubeletEnv(text string) []string {
-	var tokens []string
+// parseKubeletEnv returns one item per KUBELET_KUBEADM_ARGS or KUBELET_EXTRA_ARGS assignment
+// (`KUBELET_KUBEADM_ARGS="--a=b --c=d"`), in line order, with File unset. An empty assignment
+// gives an item without flags. Lines that do not split cleanly are skipped. Each assignment's
+// flags are normalized on their own, so a flag at the end of one assignment never takes a value
+// from the next.
+func parseKubeletEnv(text string) []FlagFile {
+	items := []FlagFile{}
 	for _, line := range pySplitLines(text) {
 		m := envAssignmentRE.FindStringSubmatch(line)
 		if m == nil || !slices.Contains(kubeletEnvVars, m[1]) {
@@ -279,9 +314,9 @@ func parseKubeletEnv(text string) []string {
 		if err != nil {
 			continue
 		}
-		tokens = append(tokens, split...)
+		items = append(items, FlagFile{Var: m[1], Flags: startsWithDash(normalizeFlags(split))})
 	}
-	return startsWithDash(normalizeFlags(tokens))
+	return items
 }
 
 // staticPods returns the static pods sorted by (component, image): [] when the directory is

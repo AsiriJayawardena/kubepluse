@@ -17,6 +17,12 @@ Flag redaction keeps every flag **name** (`flag_removed` needs them) and replace
 
 The same rules apply to the keys and string values of the kubelet config (camelCase keys are
 split into words first, so `tlsPrivateKeyFile` and `clientCAFile` are caught).
+
+`kubelet.flag_files` (optional) says where each kubelet flag comes from: one `FlagFile` per
+`KUBELET_KUBEADM_ARGS` or `KUBELET_EXTRA_ARGS` assignment, whose flags concatenated in order are
+`kubelet.flags`. The reader rejects a record where the two disagree. `to_dict` leaves the key out
+while it is None (unknown), so records without provenance keep the bytes, and snapshots the ids,
+they had before the field existed; an absent key reads back as None.
 """
 
 from __future__ import annotations
@@ -153,6 +159,29 @@ def redact_flags(flags: Iterable[str]) -> tuple[str, ...]:
     return tuple(out)
 
 
+def redact_flag_files(items: Sequence[FlagFile]) -> tuple[FlagFile, ...]:
+    """Redact each item's flags with `redact_flags`, the rule `kubelet.flags` gets.
+
+    The items are redacted as one list and cut back at the same places. For flags that start with
+    `-` (all a collector keeps) that is the same as redacting each item alone; it also redacts a
+    value that opens an item right after a sensitive flag in the two-item form ending the one
+    before, as `kubelet.flags` would, and it keeps the items' flags equal to the redacted
+    `kubelet.flags`."""
+    joined = redact_flags(flag for item in items for flag in item.flags)
+    out: list[FlagFile] = []
+    start = 0
+    for item in items:
+        end = start + len(item.flags)
+        out.append(replace(item, flags=joined[start:end]))
+        start = end
+    return tuple(out)
+
+
+def joined_flags(items: Iterable[FlagFile]) -> tuple[str, ...]:
+    """The items' flags concatenated in order: what `kubelet.flags` must be (data-formats §2)."""
+    return tuple(flag for item in items for flag in item.flags)
+
+
 def _redact_all_strings(value: Any) -> Any:
     if isinstance(value, str):
         return REDACTED
@@ -198,6 +227,8 @@ def normalize_flags(tokens: Sequence[str]) -> list[str]:
 
 # ---------------------------------------------------------------- record model
 
+FLAG_FILES_MISMATCH = "kubelet.flag_files: the items' flags, concatenated in order, must be kubelet.flags"
+
 
 def _opt_str(data: Mapping[str, Any], key: str, where: str) -> str | None:
     value = data.get(key)
@@ -233,6 +264,32 @@ def _opt_mapping(data: Mapping[str, Any], key: str, where: str) -> Mapping[str, 
     raise SnapshotFormatError(f"{where}.{key}: expected an object or null")
 
 
+def _req_str(data: Mapping[str, Any], key: str, where: str) -> str:
+    value = data.get(key)
+    if isinstance(value, str) and value:
+        return value
+    raise SnapshotFormatError(f"{where}.{key}: expected a non-empty string")
+
+
+def _opt_flag_files(data: Mapping[str, Any], key: str, where: str) -> tuple[FlagFile, ...] | None:
+    """`kubelet.flag_files`: None when absent or null, else a list of `{file, var, flags}` objects."""
+    value = data.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise SnapshotFormatError(f"{where}.{key}: expected a list of objects or null")
+    items: list[FlagFile] = []
+    for index, item in enumerate(value):
+        at = f"{where}.{key}[{index}]"
+        if not isinstance(item, Mapping):
+            raise SnapshotFormatError(f"{at}: expected an object")
+        flags = item.get("flags")
+        if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
+            raise SnapshotFormatError(f"{at}.flags: expected a list of strings")
+        items.append(FlagFile(_req_str(item, "file", at), _req_str(item, "var", at), tuple(flags)))
+    return tuple(items)
+
+
 @dataclass(frozen=True)
 class CgroupFacts:
     fs_type: str | None = None
@@ -246,10 +303,34 @@ class RuntimeFacts:
 
 
 @dataclass(frozen=True)
+class FlagFile:
+    """One `KUBELET_KUBEADM_ARGS` or `KUBELET_EXTRA_ARGS` assignment the kubelet's flags come from.
+
+    `file` is the path on the node (never a collector's mount prefix), `var` the variable name and
+    `flags` that assignment's flags, normalized and redacted like `kubelet.flags` (data-formats §2).
+    """
+
+    file: str
+    var: str
+    flags: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class KubeletFacts:
+    """The kubelet's version, config file and flags. `flag_files`, when known, says which env file
+    assignment each flag comes from; its flags concatenated in order are `flags`, so it is None
+    whenever `flags` is None (construction raises ValueError otherwise)."""
+
     version: str | None = None
     config: dict[str, Any] | None = None
     flags: tuple[str, ...] | None = None
+    flag_files: tuple[FlagFile, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if self.flag_files is not None and (
+            self.flags is None or joined_flags(self.flag_files) != tuple(self.flags)
+        ):
+            raise ValueError(FLAG_FILES_MISMATCH)
 
 
 @dataclass(frozen=True)
@@ -284,10 +365,12 @@ class NodeFacts:
 
     def redacted(self) -> NodeFacts:
         """A copy with flag values and kubelet config values redacted. Idempotent."""
+        flag_files = self.kubelet.flag_files
         kubelet = replace(
             self.kubelet,
             flags=redact_flags(self.kubelet.flags) if self.kubelet.flags is not None else None,
             config=redact_config(self.kubelet.config) if self.kubelet.config is not None else None,
+            flag_files=redact_flag_files(flag_files) if flag_files is not None else None,
         )
         static_pods = (
             tuple(
@@ -300,7 +383,18 @@ class NodeFacts:
         return replace(self, kubelet=kubelet, static_pods=static_pods)
 
     def to_dict(self) -> dict[str, Any]:
-        """The JSON form, with every key present and unknown values as None."""
+        """The JSON form, with every key present and unknown values as None, except the optional
+        `kubelet.flag_files`, which is left out while None (module docstring)."""
+        kubelet: dict[str, Any] = {
+            "version": self.kubelet.version,
+            "config": self.kubelet.config,
+            "flags": list(self.kubelet.flags) if self.kubelet.flags is not None else None,
+        }
+        if self.kubelet.flag_files is not None:
+            kubelet["flag_files"] = [
+                {"file": item.file, "var": item.var, "flags": list(item.flags)}
+                for item in self.kubelet.flag_files
+            ]
         return {
             "format": NODEFACTS_FORMAT,
             "node": self.node,
@@ -311,11 +405,7 @@ class NodeFacts:
             "kernel": self.kernel,
             "os_image": self.os_image,
             "boot_id": self.boot_id,
-            "kubelet": {
-                "version": self.kubelet.version,
-                "config": self.kubelet.config,
-                "flags": list(self.kubelet.flags) if self.kubelet.flags is not None else None,
-            },
+            "kubelet": kubelet,
             "static_pods": (
                 [
                     {
@@ -357,6 +447,10 @@ class NodeFacts:
         config = kubelet.get("config")
         if config is not None and not isinstance(config, Mapping):
             raise SnapshotFormatError(f"{where}.kubelet.config: expected an object or null")
+        kubelet_flags = _opt_str_list(kubelet, "flags", f"{where}.kubelet")
+        flag_files = _opt_flag_files(kubelet, "flag_files", f"{where}.kubelet")
+        if flag_files is not None and (kubelet_flags is None or joined_flags(flag_files) != kubelet_flags):
+            raise SnapshotFormatError(f"{where}.{FLAG_FILES_MISMATCH}")
 
         static_pods: tuple[StaticPodFacts, ...] | None = None
         raw_pods = data.get("static_pods")
@@ -390,7 +484,8 @@ class NodeFacts:
             kubelet=KubeletFacts(
                 version=_opt_str(kubelet, "version", f"{where}.kubelet"),
                 config=dict(config) if config is not None else None,
-                flags=_opt_str_list(kubelet, "flags", f"{where}.kubelet"),
+                flags=kubelet_flags,
+                flag_files=flag_files,
             ),
             static_pods=static_pods,
             cni=CniFacts(

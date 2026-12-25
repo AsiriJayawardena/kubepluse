@@ -80,6 +80,11 @@ func TestCollectGolden(t *testing.T) {
 	if strings.Contains(string(got), "FIXTURE-SECRET") {
 		t.Errorf("a fixture secret survived redaction:\n%s", got)
 	}
+	// Both environment files, an empty assignment and two assignments in one file.
+	checkFlagFiles(t, rec.Kubelet)
+	if len(rec.Kubelet.FlagFiles) != 3 {
+		t.Errorf("kubelet.flag_files = %+v, want 3 items", rec.Kubelet.FlagFiles)
+	}
 	// Collecting the same host twice gives the same content hash, whatever the time.
 	again, _ := fixture("cp-v2", "cgroup2fs").Collect("kp-control-plane", nodeWith("kp-control-plane", "containerd://2.1.4"), collectedAt.Add(time.Hour))
 	if h1, h2 := hashOf(t, rec), hashOf(t, again); h1 != h2 {
@@ -132,6 +137,16 @@ func TestCollectFixtures(t *testing.T) {
 				if !slices.Equal(r.Kubelet.Flags, wantFlags) {
 					t.Errorf("kubelet.flags = %q, want %q", r.Kubelet.Flags, wantFlags)
 				}
+				// The unterminated KUBELET_EXTRA_ARGS and OTHER_VAR give no item; the token is
+				// redacted inside flag_files as in kubelet.flags.
+				wantItems := []FlagFile{
+					{File: KubeadmFlagsEnv, Var: "KUBELET_KUBEADM_ARGS", Flags: wantFlags[:2]},
+					{File: EtcDefaultKubelet, Var: "KUBELET_EXTRA_ARGS", Flags: wantFlags[2:]},
+				}
+				if !reflect.DeepEqual(r.Kubelet.FlagFiles, wantItems) {
+					t.Errorf("kubelet.flag_files = %+v, want %+v", r.Kubelet.FlagFiles, wantItems)
+				}
+				checkFlagFiles(t, r.Kubelet)
 				if r.StaticPods == nil || len(r.StaticPods) != 0 {
 					t.Errorf("static_pods = %#v, want known-empty []", r.StaticPods)
 				}
@@ -155,8 +170,8 @@ func TestCollectFixtures(t *testing.T) {
 				if r.Cgroup.FSType != nil || r.Cgroup.Version != nil {
 					t.Errorf("cgroup = %+v, want nulls when statfs fails", r.Cgroup)
 				}
-				if r.Kubelet.Config != nil || r.Kubelet.Flags != nil {
-					t.Errorf("kubelet = %+v, want null config and flags when the files are absent", r.Kubelet)
+				if r.Kubelet.Config != nil || r.Kubelet.Flags != nil || r.Kubelet.FlagFiles != nil {
+					t.Errorf("kubelet = %+v, want null config, flags and flag_files when the files are absent", r.Kubelet)
 				}
 				if r.CNI.ConfigFiles == nil || len(r.CNI.ConfigFiles) != 0 || r.CNI.MTU != nil {
 					t.Errorf("cni = %+v, want known-empty config_files", r.CNI)
@@ -183,7 +198,7 @@ func TestCollectOptionsAndLimits(t *testing.T) {
 	c := fixture("cp-v2", "cgroup2fs")
 	c.ReadKubeletConfig, c.ReadStaticPods = false, false
 	r, _ := c.Collect("n", nil, collectedAt)
-	if r.Kubelet.Config != nil || r.Kubelet.Flags != nil || r.StaticPods != nil {
+	if r.Kubelet.Config != nil || r.Kubelet.Flags != nil || r.Kubelet.FlagFiles != nil || r.StaticPods != nil {
 		t.Errorf("disabled sources were read: kubelet %+v, static_pods %v", r.Kubelet, r.StaticPods)
 	}
 	if r.Runtime.Name != nil || r.Kernel != nil || r.Kubelet.Version != nil {
@@ -314,8 +329,15 @@ func TestParseRuntimeVersion(t *testing.T) {
 
 func TestParseKubeletEnvAndLines(t *testing.T) {
 	text := "KUBELET_KUBEADM_ARGS=\"--a=1 --b 2\"\r\nexport KUBELET_EXTRA_ARGS='--c=3'\rIGNORED=\"--d=4\"\n  KUBELET_EXTRA_ARGS=\"--bad\n"
-	if got, want := parseKubeletEnv(text), []string{"--a=1", "--b=2", "--c=3"}; !slices.Equal(got, want) {
-		t.Errorf("parseKubeletEnv = %q, want %q", got, want)
+	want := []FlagFile{
+		{Var: "KUBELET_KUBEADM_ARGS", Flags: []string{"--a=1", "--b=2"}},
+		{Var: "KUBELET_EXTRA_ARGS", Flags: []string{"--c=3"}},
+	}
+	if got := parseKubeletEnv(text); !reflect.DeepEqual(got, want) {
+		t.Errorf("parseKubeletEnv = %+v, want %+v", got, want)
+	}
+	if got := parseKubeletEnv(""); got == nil || len(got) != 0 {
+		t.Errorf("parseKubeletEnv(\"\") = %#v, want []", got)
 	}
 	if got := pySplitLines("a\nb\r\nc\rd\n"); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
 		t.Errorf("pySplitLines = %q", got)

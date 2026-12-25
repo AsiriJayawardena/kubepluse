@@ -19,7 +19,7 @@ from kubepulse.snapshot.formats import (
     object_sort_key,
     snapshot_id,
 )
-from kubepulse.snapshot.nodefacts import KubeletFacts, NodeFacts
+from kubepulse.snapshot.nodefacts import FlagFile, KubeletFacts, NodeFacts, joined_flags
 from kubepulse.snapshot.reader import load_snapshot
 from kubepulse.snapshot.writer import write_snapshot
 
@@ -206,6 +206,87 @@ def test_round_trip(tmp_path: Path) -> None:
     again = write_snapshot(tmp_path / "again", snap.objects, source="kubectl", nodefacts=snap.nodefacts)
     assert again["id"] == snap.id
     assert (tmp_path / "again" / "objects.jsonl").read_bytes() == (out / "objects.jsonl").read_bytes()
+
+
+KUBEADM_ENV = "/var/lib/kubelet/kubeadm-flags.env"
+DEFAULT_ENV = "/etc/default/kubelet"
+PROVENANCE = (
+    FlagFile(
+        KUBEADM_ENV,
+        "KUBELET_KUBEADM_ARGS",
+        ("--kubeconfig=/etc/kubernetes/kubelet.conf", "--node-ip=10.0.0.5"),
+    ),
+    FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ()),
+    FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("--pod-infra-container-image=registry.k8s.io/pause:3.10",)),
+)
+
+
+def facts_with_provenance(name: str = "worker-2") -> NodeFacts:
+    return NodeFacts(
+        node=name,
+        source="vm-ssh",
+        kubelet=KubeletFacts(version="v1.34.3", flags=joined_flags(PROVENANCE), flag_files=PROVENANCE),
+    )
+
+
+def test_flag_files_round_trip(tmp_path: Path) -> None:
+    out, meta = write(
+        tmp_path, [node("worker-1"), node("worker-2")], nodefacts=[*FACTS, facts_with_provenance()]
+    )
+    snap = load_snapshot(out)
+    assert snap.id == meta["id"]
+    loaded = snap.nodefacts_by_node["worker-2"]
+    assert loaded.kubelet.flag_files == (
+        FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", (f"--kubeconfig={REDACTED}", "--node-ip=10.0.0.5")),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ()),
+        FlagFile(
+            DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("--pod-infra-container-image=registry.k8s.io/pause:3.10",)
+        ),
+    )
+    assert loaded.kubelet.flag_files is not None
+    assert joined_flags(loaded.kubelet.flag_files) == loaded.kubelet.flags
+    lines = {
+        json.loads(line)["node"]: json.loads(line)
+        for line in (out / "nodefacts.jsonl").read_text(encoding="utf-8").splitlines()
+    }
+    assert lines["worker-2"]["kubelet"]["flag_files"][1] == {
+        "file": DEFAULT_ENV,
+        "var": "KUBELET_EXTRA_ARGS",
+        "flags": [],
+    }
+    # A record without provenance is written as before, without the key.
+    assert "flag_files" not in lines["worker-1"]["kubelet"]
+    assert snap.nodefacts_by_node["worker-1"].kubelet.flag_files is None
+    assert "/etc/kubernetes/kubelet.conf" not in (out / "nodefacts.jsonl").read_text(encoding="utf-8")
+
+    again = write_snapshot(tmp_path / "again", snap.objects, source="kubectl", nodefacts=snap.nodefacts)
+    assert again["id"] == snap.id
+    assert (tmp_path / "again" / "nodefacts.jsonl").read_bytes() == (out / "nodefacts.jsonl").read_bytes()
+
+
+def test_records_without_flag_files_keep_their_bytes_and_ids(tmp_path: Path) -> None:
+    """The field is optional: a snapshot of records that do not carry it hashes as it always did."""
+    out, meta = write(tmp_path, [node("worker-1")], nodefacts=FACTS)
+    text = (out / "nodefacts.jsonl").read_text(encoding="utf-8")
+    assert "flag_files" not in text
+    assert text.splitlines()[1] == (
+        '{"boot_id":null,"cgroup":{"fs_type":null,"version":null},"cni":{"config_files":null,"mtu":null},'
+        '"collected_at":null,"format":"kubepulse-nodefacts/v1","kernel":null,"kernel_modules":null,'
+        '"kubelet":{"config":null,"flags":["--kubeconfig=<redacted>"],"version":"v1.23.17"},"node":"worker-1",'
+        '"os_image":null,"runtime":{"name":null,"version":null},"source":"kind-docker-exec","static_pods":null}'
+    )
+    assert load_snapshot(out).id == meta["id"]
+
+
+def test_a_record_whose_flag_files_disagree_with_its_flags_does_not_load(tmp_path: Path) -> None:
+    out, _ = write(tmp_path, [node("worker-2")], nodefacts=[facts_with_provenance()])
+    path = out / "nodefacts.jsonl"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["kubelet"]["flags"] = record["kubelet"]["flags"][:-1]
+    path.write_bytes((json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
+    rewrite_meta(out, id=snapshot_id((out / "objects.jsonl").read_bytes(), path.read_bytes()))
+    with pytest.raises(SnapshotFormatError, match=r"kubelet\.flag_files"):
+        load_snapshot(out)
 
 
 def test_tampered_objects_fail_id_verification(tmp_path: Path) -> None:
@@ -424,6 +505,27 @@ def test_fixture_and_directory_forms_load_into_the_same_model(tmp_path: Path) ->
     assert directory.nodefacts == fixture.nodefacts
 
 
+def test_fixture_nodefacts_with_flag_files(tmp_path: Path) -> None:
+    nodefacts = """\
+        - node: cp-1
+          kubelet:
+            flags: ["--kubeconfig=/etc/kubernetes/kubelet.conf", "--v=2"]
+            flag_files:
+              - {file: /var/lib/kubelet/kubeadm-flags.env, var: KUBELET_KUBEADM_ARGS,
+                 flags: ["--kubeconfig=/etc/kubernetes/kubelet.conf"]}
+              - {file: /etc/default/kubelet, var: KUBELET_EXTRA_ARGS, flags: ["--v=2"]}
+    """
+    fixture = load_snapshot(write_fixture(tmp_path / "fx", S1_META, S1_OBJECTS, nodefacts))
+    assert fixture.nodefacts[0].kubelet.flag_files == (
+        FlagFile(KUBEADM_ENV, "KUBELET_KUBEADM_ARGS", (f"--kubeconfig={REDACTED}",)),
+        FlagFile(DEFAULT_ENV, "KUBELET_EXTRA_ARGS", ("--v=2",)),
+    )
+    write_snapshot(tmp_path / "dir", fixture.objects, source="fixture", nodefacts=fixture.nodefacts)
+    directory = load_snapshot(tmp_path / "dir")
+    assert directory.id == fixture.id
+    assert directory.nodefacts == fixture.nodefacts
+
+
 def test_fixture_without_objects_or_nodefacts(tmp_path: Path) -> None:
     snap = load_snapshot(write_fixture(tmp_path / "fx", S1_META))
     assert snap.objects == ()
@@ -468,6 +570,8 @@ def test_fixture_with_unknown_major_is_rejected(tmp_path: Path) -> None:
         ),
         (None, "node: a\n", "one list"),
         (None, "- {source: fixture}\n", "without node"),
+        (None, '- {node: a, kubelet: {flags: ["--v=2"], flag_files: []}}\n', "concatenated in order"),
+        (None, "- {node: a, kubelet: {flag_files: [{file: /etc/default/kubelet}]}}\n", "flag_files"),
     ],
 )
 def test_malformed_fixture_content(

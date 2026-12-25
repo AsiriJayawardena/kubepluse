@@ -119,7 +119,10 @@ A fixture needs `meta.yaml` and `expect.yaml`. Each of `objects.yaml`, `nodefact
   "kernel": "6.8.0-45-generic",
   "os_image": "Ubuntu 24.04 LTS",
   "boot_id": "…",
-  "kubelet": {"version": "v1.35.2", "config": {"cgroupDriver": "systemd"}, "flags": ["--node-ip=10.0.0.5"]},
+  "kubelet": {"version": "v1.35.2", "config": {"cgroupDriver": "systemd"},
+              "flags": ["--node-ip=10.0.0.5", "--v=2"],
+              "flag_files": [{"file": "/var/lib/kubelet/kubeadm-flags.env", "var": "KUBELET_KUBEADM_ARGS", "flags": ["--node-ip=10.0.0.5"]},
+                             {"file": "/etc/default/kubelet", "var": "KUBELET_EXTRA_ARGS", "flags": ["--v=2"]}]},
   "static_pods": [{"component": "kube-apiserver", "image": "registry.k8s.io/kube-apiserver:v1.35.2", "flags": ["--secure-port=6443"]}],
   "cni": {"config_files": ["10-calico.conflist"], "mtu": 1440},
   "kernel_modules": ["br_netfilter", "overlay"]
@@ -127,6 +130,16 @@ A fixture needs `meta.yaml` and `expect.yaml`. Each of `objects.yaml`, `nodefact
 ```
 
 - Unknown values are `null`. An empty list `[]` means known to be empty. If any static-pod manifest can't be parsed, `static_pods` is `null`, not a partial list, so the analyzer reports `missing_facts` and not a false negative.
+- **Where each kubelet flag comes from (`kubelet.flag_files`, optional, added 2026-12-25).** Collectors read the kubelet's flags from two environment files, in this order:
+  - `/var/lib/kubelet/kubeadm-flags.env`, written by kubeadm;
+  - `/etc/default/kubelet`, set by the operator.
+
+  In each file they read the `KUBELET_KUBEADM_ARGS` and `KUBELET_EXTRA_ARGS` assignments.
+  - **Items.** `flag_files` has one item per assignment read, in file order and then line order: `{file, var, flags}`.
+  - **Fields.** `file` is the path on the node, never a collector's mount prefix (the agent reads `/host/...`). `var` is the variable name. `flags` holds that assignment's flags, normalized and redacted exactly like `kubelet.flags`.
+  - **The link to `kubelet.flags`.** `kubelet.flags` is the items' `flags` concatenated in order, so the two always agree.
+  - **Empty and null.** A file that is absent, unreadable, or has no such assignment has no item. `flag_files` is `[]` when the files were read but hold no assignment, and `null` when `kubelet.flags` is `null` or provenance is unknown. Records written before this field existed are `null`.
+  - **Why.** Upgrades treat the two files differently: `kubeadm upgrade node` rewrites `kubeadm-flags.env`, for example to drop a flag the new kubelet no longer takes, and never touches `/etc/default/kubelet`. The analyzer does not read this field yet.
 - Flag values that look like paths to keys or tokens are replaced by `"<redacted>"`. Flag names are always kept. A flag or config key is sensitive by name when its name (camelCase split, `_` as `-`) matches `^oidc-`, `ca-file$`, `ca-cert`, `auth-file$`, `encryption-provider-config` or `webhook-config-file$`, or any `-`/`.`-separated segment is one of: `key keys keyfile cert certs certfile certificate certificates cafile token tokens password passwd pwd pass secret secrets credential credentials kubeconfig header headers apikey apikeys apikeyfile` (so `--apikey`, `--api-key`, `--api_key`, `--api-key-file`, `--pass` and `--pwd` all are). The Go agent must carry the same list. The rule errs towards over-redaction: some harmless values (for example under `--requestheader-*-headers`) are redacted too.
 - On kind, every node reports the host's `boot_id`, because kind nodes are containers sharing one kernel. Upgrade-window detection from boot-id changes needs the VM tier.
 - The agent publishes this record as the `status` of a `NodeFacts` object (`docs/specs/crds.md`), without `node` and `format`: the object name gives the node and the object's `apiVersion` versions the shape. Null fields are omitted there, and an absent field reads as `null`. Readers that turn a `NodeFacts` object back into a record add both fields.

@@ -11,6 +11,7 @@
 //	cgroup                                      statfs of the /sys/fs/cgroup mount
 //	kubelet.config                              /var/lib/kubelet/config.yaml (redacted)
 //	kubelet.flags                               /var/lib/kubelet/kubeadm-flags.env, /etc/default/kubelet (redacted)
+//	kubelet.flag_files                          the same files: one {file, var, flags} item per assignment
 //	static_pods                                 /etc/kubernetes/manifests/*.{yaml,yml,json} (flags redacted)
 //	cni                                         names in /etc/cni/net.d; mtu from the first config file
 //	boot_id                                     /proc/sys/kernel/random/boot_id
