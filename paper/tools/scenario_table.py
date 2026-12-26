@@ -20,6 +20,8 @@ Outputs:
 - paper/tables/scenario-runs.tex: the booktabs tabular (the section file adds table*, caption
   and label);
 - paper/generated/scenario-macros.tex: counts and latencies the text may quote;
+- paper/tables/runtime-runs.tex: the one-column table of the six runtime scenarios that the paper
+  includes (S4, S5, S7, S8, S14, S15), with its note;
 - paper/tables/scenario-runs.provenance.json: git SHA, every run directory used, the selection
   rule and the sha256 of every input file.
 

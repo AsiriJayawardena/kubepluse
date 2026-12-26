@@ -6,10 +6,10 @@
     "paper/generated/scenario-macros.tex"
   ],
   "generator": "paper/tools/scenario_table.py",
-  "generator_sha256": "b32592828cf6b121b321cdcc0bfb7426dfae350e8f9cab6fdf7170a60286bdaa",
+  "generator_sha256": "c6eccc851b310348c459931077a20c23882977dcd03715cb418f992509e488e9",
   "git_sha": "a13a10802e63300476d3f9452e56e27d8448a48b",
   "git_dirty": true,
-  "generated_at": "2026-12-26T12:45:45Z",
+  "generated_at": "2026-12-26T12:47:51Z",
   "status": "development runs on kind; not the pre-registered evaluation (E1-E4)",
   "selection_rule": "Per scenario and mode, the latest run by written_at with pass true, no recorded errors and a passing ground truth (ground-truth.json status, else the pre-change status matched or clean). If none passes: the latest run with pass true and no errors, shown with its failing status, else the latest run. Other runs are counted only (total and not passing); none of their values enter the table.",
   "reads_only": [
