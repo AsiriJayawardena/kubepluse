@@ -71,4 +71,4 @@ Opened with WebFetch while drafting the SCSE paper. The first part adds a locati
 
 ## Search log
 
-Start `docs/research/search-log.md` on the first literature search. Record the date, query, source, how many results were scanned, and which were relevant.
+Searches are recorded in [`search-log.md`](search-log.md): date, query, source, number of results, and which were relevant.
