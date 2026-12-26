@@ -11,8 +11,9 @@ check:
   params:
     component: kubelet
     flag: --pod-infra-container-image
-message: The kubelet on {node} runs with --pod-infra-container-image, which is removed in Kubernetes {version}. The release note says the flag must be removed before upgrading the kubelet to prevent startup failures.
-remediation_hint: Remove --pod-infra-container-image from the kubelet command line, service unit or kubeadm extraArgs before upgrading the kubelet. On kubeadm clusters the flag may sit in /var/lib/kubelet/kubeadm-flags.env and in extraArgs of the kubelet configuration; kubeadm does not remove it from extraArgs during init or join.
+    flag_source: not_kubeadm_flags_env
+message: The kubelet on {node} runs with --pod-infra-container-image, which is removed in Kubernetes {version}, and the flag is set outside the assignment kubeadm cleans up, or its source is unknown. The release note says the flag must be removed before upgrading the kubelet to prevent startup failures.
+remediation_hint: Remove --pod-infra-container-image from the kubelet command line, service unit, /etc/default/kubelet or /etc/sysconfig/kubelet before upgrading the kubelet. kubeadm 1.35 removes it only from KUBELET_KUBEADM_ARGS in /var/lib/kubelet/kubeadm-flags.env, during kubeadm upgrade. If the evidence says the flag's source is unknown, check that file first. Also remove the flag from kubeletExtraArgs in any kubeadm configuration used for init or join.
 sources:
 - url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
   kind: changelog
@@ -25,8 +26,8 @@ sources:
 review:
   status: verified
   verified_by: author
-  verified_on: "2026-12-22"
+  verified_on: "2026-12-26"
 fixtures:
   positive: fixtures/k8s-1.35-kubelet-pod-infra-container-image-flag-removed/positive
   negative: fixtures/k8s-1.35-kubelet-pod-infra-container-image-flag-removed/negative
-notes: 'Urgent Upgrade Notes, PR #133779; the kubeadm side is in Other (Cleanup or Flake), PR #133778 ("During upgrade, kubeadm will attempt to remove the flag from the file /var/lib/kubelet/kubeadm-flags.env"). Severity critical because the note says the flag causes startup failures (the node does not come back); this departs from the high used for earlier flag entries, whose failure mode was unconfirmed. The note says the flag no longer served a purpose in the kubelet because the logic moved to CRI. The 1.36 changelog (PR #135807) says the kubeadm cleanup of this flag was only needed when upgrading to 1.35. The remediation sentence about kubeadm-flags.env and extraArgs paraphrases the note.'
+notes: 'Urgent Upgrade Notes, PR #133779; the kubeadm side is in Other (Cleanup or Flake), PR #133778 ("During upgrade, kubeadm will attempt to remove the flag from the file /var/lib/kubelet/kubeadm-flags.env"). Severity critical because the note says the flag causes startup failures (the node does not come back); this departs from the high used for earlier flag entries, whose failure mode was unconfirmed. The note says the flag no longer served a purpose in the kubelet because the logic moved to CRI. The 1.36 changelog (PR #135807) says the kubeadm cleanup of this flag was only needed when upgrading to 1.35. The remediation sentence about kubeadm-flags.env and extraArgs paraphrases the note. Changed in kb-v1.1: flag_source limits this entry to flags outside kubeadm''s own assignment, or of unknown source. At kb-v1 it also fired on every kubeadm node and was a false positive in real kubeadm upgrades from 1.34.13 to 1.35.12 (S10 control-1 and S13 control-1, 2026-12-25). The kubeadm case is now k8s-1.35-kubelet-pod-infra-container-image-flag-kubeadm-cleanup.'

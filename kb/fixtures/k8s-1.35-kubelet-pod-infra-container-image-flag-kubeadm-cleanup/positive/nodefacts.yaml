@@ -1,0 +1,15 @@
+- format: kubepulse-nodefacts/v1
+  node: worker-1
+  source: fixture
+  collected_at: '2026-12-26T00:00:00Z'
+  kubelet:
+    version: v1.34.0
+    flags:
+    - --node-ip=172.18.0.4
+    - --pod-infra-container-image=registry.k8s.io/pause:3.10
+    flag_files:
+    - file: /var/lib/kubelet/kubeadm-flags.env
+      var: KUBELET_KUBEADM_ARGS
+      flags:
+      - --node-ip=172.18.0.4
+      - --pod-infra-container-image=registry.k8s.io/pause:3.10

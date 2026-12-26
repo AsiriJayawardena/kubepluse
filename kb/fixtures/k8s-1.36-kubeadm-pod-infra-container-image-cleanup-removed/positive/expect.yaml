@@ -1,0 +1,8 @@
+findings:
+- kb_id: k8s-1.36-kubeadm-pod-infra-container-image-cleanup-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-1
+  min_severity: critical
+  field: kubelet.flags

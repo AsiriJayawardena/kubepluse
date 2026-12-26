@@ -44,7 +44,7 @@ from kubepulse.remediation.relnotes.build_index import (
 from kubepulse.remediation.relnotes.parse import Passage, parse_changelog
 from kubepulse.remediation.validate import ChainConfig, run_chain
 
-from conftest import DATA_DIR
+from conftest import DATA_DIR, make_entry
 from remediationfixtures import as_content, s1_answer, s1_entry, s1_finding, s1_snapshot
 
 DATA = DATA_DIR / "relnotes"
@@ -394,6 +394,13 @@ def test_query_terms_come_from_the_kb_entry() -> None:
     for expected in ("kubeadm", "master", "label", "control", "plane", "node", "role"):
         assert expected in terms
     assert len(terms) == len(set(terms))
+
+
+def test_flag_source_does_not_change_the_query() -> None:
+    params = {"component": "kubelet", "flag": "--pod-infra-container-image"}
+    plain = make_entry("k8s-1.35-x", "flag_removed", params)
+    sourced = make_entry("k8s-1.35-x", "flag_removed", {**params, "flag_source": "not_kubeadm_flags_env"})
+    assert query_terms(sourced) == query_terms(plain)
 
 
 # ---------------------------------------------------------------- S1 retrieval

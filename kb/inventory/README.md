@@ -451,4 +451,18 @@ Phase 1 "Ecosystems" rows. Facts and decisions per project are in `kb/inventory/
 
 The author reviewed the KB and accepted all 213 entries as written, including the open questions in this file (the 1.38 questions 38 to 43 and the ecosystem questions 1 to 10), which stay as recorded. Every entry now has `review.status: verified`, `verified_by: author` and `verified_on: 2026-12-22`. `verified_by` names the role, not the person, so the repository stays anonymizable for double-blind review (AGENTS.md rule 12).
 
-The KB is frozen as git tag `kb-v1` for E1 (AGENTS.md rule 8). Later KB changes go into a new tag (`kb-v2`), never into `kb-v1`.
+The KB is frozen as git tag `kb-v1` for E1 (AGENTS.md rule 8). Later KB changes go into a new tag (`kb-v1.1`, below), never into `kb-v1`.
+
+## kb-v1.1, 2026-12-26: kubeadm's cleanup of `--pod-infra-container-image`
+
+Real kubeadm upgrades from 1.34 to 1.35 (S10 control; S13 control and fault runs) showed that the `kb-v1` entry for this flag reports critical on every node although kubeadm 1.35 removes the flag from `/var/lib/kubelet/kubeadm-flags.env` itself. `kb-v1.1` uses the `flag_source` param (data-formats §3.2) to separate the cases:
+
+| Entry | Severity | When | Change |
+|---|---|---|---|
+| `k8s-1.35-kubelet-pod-infra-container-image-flag-removed` | critical | The flag is set outside kubeadm's assignment, or its source is unknown | Edited |
+| `k8s-1.35-kubelet-pod-infra-container-image-flag-kubeadm-cleanup` | low | Every collected occurrence is in kubeadm's assignment | New |
+| `k8s-1.36-kubeadm-pod-infra-container-image-cleanup-removed` | critical | As above, on a node going to 1.36, where kubeadm no longer cleans up | New |
+
+- **Reporting.** S10 and S13 motivated this change, so their results with `kb-v1.1` are in-sample. Report them separately from the `kb-v1` results of E1.
+- **Not verified:** the kubelet's startup failure with the flag was not observed in a run. The severity follows the 1.35 release note.
+- **Verified:** the author verified the three entries on 2026-12-26. The KB, with `kb/VERSION`, is tagged `kb-v1.1`. `kb-v1` stays as tagged, and E1 used it.

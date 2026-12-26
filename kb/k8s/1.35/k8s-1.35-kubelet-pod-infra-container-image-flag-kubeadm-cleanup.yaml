@@ -1,0 +1,33 @@
+id: k8s-1.35-kubelet-pod-infra-container-image-flag-kubeadm-cleanup
+title: kubeadm removes --pod-infra-container-image from kubeadm-flags.env when upgrading to 1.35
+component: kubelet
+change_type: flag_removed
+applies:
+  version: '1.35'
+  trigger: upgrade_crosses_version
+severity: low
+check:
+  kind: flag_removed
+  params:
+    component: kubelet
+    flag: --pod-infra-container-image
+    flag_source: kubeadm_flags_env
+message: The kubelet on {node} gets --pod-infra-container-image from /var/lib/kubelet/kubeadm-flags.env. Kubernetes {version} removes the flag, and kubeadm {version} tries to delete it from that file during kubeadm upgrade, so a standard kubeadm upgrade should need no action. KubePulse reads only that file and /etc/default/kubelet. If the flag is also set in /etc/sysconfig/kubelet, a systemd drop-in or the kubelet unit, kubeadm leaves it there and the kubelet may fail to start.
+remediation_hint: Run systemctl cat kubelet and check /etc/sysconfig/kubelet for the flag, and remove it there. Then run kubeadm 1.35 upgrade on every node (apply on the first control plane, node elsewhere) before replacing its kubelet, without skipping the post-upgrade phase. kubeadm 1.36 no longer does this cleanup, so do not take a node from 1.34 straight to 1.36. If you upgrade the kubelet another way, delete the flag from /var/lib/kubelet/kubeadm-flags.env first. Also remove it from kubeletExtraArgs in any kubeadm configuration used for init or join.
+sources:
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.35.md
+  kind: changelog
+  retrieved: '2026-12-26'
+  quote: During upgrade, kubeadm will attempt to remove the flag from the file `/var/lib/kubelet/kubeadm-flags.env`.
+- url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.35.12/cmd/kubeadm/app/cmd/phases/upgrade/postupgrade.go
+  kind: source-code
+  retrieved: '2026-12-26'
+  quote: '// Rewrite the kubelet env file without unwanted flags to disk and print the remaining flags instead of dry-running.'
+review:
+  status: verified
+  verified_by: author
+  verified_on: "2026-12-26"
+fixtures:
+  positive: fixtures/k8s-1.35-kubelet-pod-infra-container-image-flag-kubeadm-cleanup/positive
+  negative: fixtures/k8s-1.35-kubelet-pod-infra-container-image-flag-kubeadm-cleanup/negative
+notes: 'Added in kb-v1.1 as the partner of k8s-1.35-kubelet-pod-infra-container-image-flag-removed, which covers every other source of the flag. Changelog section Other (Cleanup or Flake), PR #133778. In the kubeadm v1.35.12 source, the post-upgrade phase calls RemoveKubeletArgsFromFile with pod-infra-container-image; both kubeadm upgrade apply and kubeadm upgrade node run that phase, and it does nothing in dry-run and can be skipped with --skip-phases=post-upgrade or skipPhases. It reads and rewrites KUBELET_KUBEADM_ARGS in kubeadm-flags.env and nothing else. kubeadm 1.36 removes the cleanup (PR #135807); k8s-1.36-kubeadm-pod-infra-container-image-cleanup-removed covers targets of 1.36 and later. The init and join advice follows PR #133779 (Urgent Upgrade Notes). Severity low because the standard flow needs no action. Observed in real upgrades from 1.34.13 to 1.35.12 (S10 control-1 and S13 control-1, 2026-12-25): the flag was gone from every node and all stayed Ready.'

@@ -1,6 +1,7 @@
 """`flag_removed` params and flag matching (data-formats §3.2, "Flag families and values").
 
-Params: `component`, exactly one of `flag` or `flags[]`, and an optional `value_regex`.
+Params: `component`, exactly one of `flag` or `flags[]`, an optional `value_regex`, and for the kubelet an
+optional `flag_source` (where the flag is set).
 `FlagSpec.from_params` validates them once, so a malformed entry is a KB `params` problem when the KB
 loads. This module has no KB or graph imports, so the loader can use it.
 
@@ -19,7 +20,12 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
+
+ANY_SOURCE: Final = "any"
+KUBEADM_SOURCE: Final = "kubeadm_flags_env"
+NOT_KUBEADM_SOURCE: Final = "not_kubeadm_flags_env"
+FLAG_SOURCES: Final = (ANY_SOURCE, KUBEADM_SOURCE, NOT_KUBEADM_SOURCE)
 
 
 class FlagParamsError(ValueError):
@@ -39,6 +45,7 @@ class FlagSpec:
     flags: tuple[str, ...]
     family: bool  # `flags[]` was used, so finding ids carry the flag
     value_regex: re.Pattern[str] | None = None
+    flag_source: str = ANY_SOURCE
 
     @classmethod
     def from_params(cls, params: Mapping[str, Any]) -> FlagSpec:
@@ -59,7 +66,14 @@ class FlagSpec:
                 value_regex = re.compile(pattern)
             except re.error as exc:
                 raise FlagParamsError(f"value_regex: invalid regex {pattern!r}: {exc}") from exc
-        return cls(str(params.get("component") or ""), tuple(raw), has_flags, value_regex)
+        component = str(params.get("component") or "")
+        flag_source = params.get("flag_source")
+        if flag_source is not None:
+            if flag_source not in FLAG_SOURCES:
+                raise FlagParamsError(f"flag_source: expected one of {', '.join(FLAG_SOURCES)}")
+            if component != "kubelet":
+                raise FlagParamsError("flag_source: only valid with component kubelet")
+        return cls(component, tuple(raw), has_flags, value_regex, flag_source or ANY_SOURCE)
 
 
 def find_flag(
