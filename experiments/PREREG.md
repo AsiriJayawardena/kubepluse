@@ -12,7 +12,7 @@ To freeze a section, the author resolves every `AUTHOR: confirm` item (keep, cha
 
 ## E1: pre-change analysis (RQ1)
 
-**Status:** DRAFT for the author's review, written 2026-12-23 by the eval-analyst agent. Not frozen. No E1 evaluation run exists; development used synthetic inputs only.
+**Status:** DRAFT, not frozen. Drafted 2026-12-23; the author decided every open item on 2026-12-26 and added the real-upgrade group (E1.3). No E1 evaluation run exists; development used synthetic inputs only.
 
 ### E1.1 Question and hypotheses
 
@@ -24,9 +24,9 @@ Operational hypotheses (Tier 1). Each is stated per category; nothing is pooled 
 
 - **H1a, semantic coverage.** In every scored category other than `api_removed` that has Tier 1 ground truth (`label_removed`: S1; `taint_added`: S11; `readiness`: S3, S6), KubePulse reports each expected unit in every replicate run, and Pluto, kubent and kubepug report none of them.
 - **H1b, API parity.** On `api_removed` units (S2 snapshots and manifests), KubePulse's recall is at least that of each baseline. Every unit on which the four tools disagree is listed with its cause; the hypothesis concerns recall only, and the disagreement list is reported whatever it shows.
-- **H1c, low false-positive rate.** KubePulse reports no unit on a negative condition (E1.3), and no unit at `high` or above outside the ground truth on any condition. AUTHOR: confirm this operational meaning of "low"; the alternative is to report the counts and adjudicated precision (E1.7, M5) with no threshold.
+- **H1c, low false-positive rate.** KubePulse reports no unit on a negative condition (E1.3), and no unit at `high` or above outside the ground truth on any condition. This is the operational meaning of "low". The counts and the adjudicated precision (E1.7, M5) are reported beside it. H1c is judged for each input group separately (E1.3), and the paper states both verdicts. On the real-upgrade group it is known, before the freeze, not to hold at `kb-v1`.
 
-The hypothesis names "changed defaults", but no Tier 1 input carries a `default_changed` risk. That category can only be informed by the held-out incident study (E1.10) unless a scenario is added. AUTHOR: confirm (add a scenario before the freeze, or narrow the claim in the paper to the categories E1 covers).
+The hypothesis names "changed defaults", but no Tier 1 input carries a `default_changed` risk. That category can only be informed by the held-out incident study (E1.10). No scenario is added: the paper narrows its claim to the categories E1 covers and says that `default_changed` was not tested by a scenario.
 
 ### E1.2 Evaluation units and categories
 
@@ -59,7 +59,7 @@ The hypothesis names "changed defaults", but no Tier 1 input carries a `default_
 | `deprecation_warning` | any | `deprecation` (unscored) |
 | anything else (`taint_removed`) | any | `other` (unscored) |
 
-AUTHOR: confirm this mapping (it follows the KB author's `change_type`, splitting `behavior_changed` by check kind).
+The mapping follows the KB author's `change_type` and splits `behavior_changed` by check kind.
 
 ### E1.3 Inputs
 
@@ -78,13 +78,32 @@ AUTHOR: confirm this mapping (it follows the KB author's `change_type`, splittin
 | S11 `S11-control-plane-taint` | 1.24 | `pre` | `fault-1`, `fault-2`, `control-1`, `control-2`; `snapshot-pre` | `ground_truth.pre_change.expected_findings` |
 | S11 | 1.24 | `post-tolerated` (negative) | `control-1`, `control-2`; `snapshot-post` | none: after the control action the DaemonSet tolerates the control-plane taint |
 
+**Real-upgrade group (Tier 2).** Real kubeadm upgrades on Azure VMs, run on 2026-12-24 and 2026-12-25. The run directories are under `results/tier2/`, and the config marks them `group: real-upgrade`.
+
+| Scenario | Target | Condition | Input (run / snapshot) | Ground truth (from `scenario.yaml`) |
+|---|---|---|---|---|
+| S9 `S9-removed-kubelet-flag` | 1.34 | `pre-removed-flag` | `fault-2/snapshot-pre` | `ground_truth.pre_change.expected_findings` (`flag_removed`) |
+| S9 | 1.34 | `pre-accepted-flag` (negative) | `control-1/snapshot-pre` | `control.expected_findings` (empty) |
+| S10 `S10-clean-upgrade` | 1.35 | `pre-clean` (negative) | `control-1/snapshot-pre` | `control.expected_findings` (empty) |
+| S13 `S13-cgroup-v1` | 1.35 | `pre-cgroup-v1` | `fault-ignorepreflight-1/snapshot-pre` | `ground_truth.pre_change.expected_findings` (`node_requirement`) |
+| S13 | 1.35 | `pre-cgroup-v2` (negative) | `control-1/snapshot-pre` | `control.expected_findings` (empty) |
+
+**The outcomes of this group were known before the freeze**, so it cannot confirm a hypothesis:
+- KubePulse's findings on these runs had been read. The expected findings of S9 and S13 matched.
+- `k8s-1.35-kubelet-pod-infra-container-image-flag-removed` (critical) fired on every node of S10 and S13, although kubeadm 1.35 removes that flag itself during the upgrade. At `kb-v1` these are false positives.
+- The baselines had not been run on these snapshots.
+- The KB did not change in response: `kb-v1` was tagged on 2026-12-22, before the first of these runs, and is the version E1 scores. A corrected entry is prepared as `kb-v1.1`. Any `kb-v1.1` result is reported separately, as a change made after seeing these runs.
+- S9's flag was chosen from the KB's own entries (its `scenario.yaml` notes), and S13 also replays a change that has a KB entry. Their recall shows that the finding matches what a real upgrade does, not how complete the KB is.
+
+This group is reported in its own tables, labelled "outcomes known before the freeze". It is never pooled with Tier 1, and H1a and H1b are not judged on it.
+
 Notes on the choice:
-- Control runs analyse the same precondition as fault runs (the analysis runs before the control action, `scenario.yaml` `control`), so for S1, S3, S6 and S11 their `snapshot-pre` is a replicate of the fault condition, not a negative. The only negative Tier 1 inputs are S2's current-API control and the `snapshot-post` of the S3 and S11 controls, where the control action removed the risk. AUTHOR: confirm the two `snapshot-post` negatives; the S3 one is supported by the `scenario.yaml` note ("the post-action state ... should not trigger it"), the S11 one by the control action itself.
-- Fault-run `snapshot-post` directories record the state after the fault, not a pre-change state, and are not inputs. The S1 and S6 control `snapshot-post` directories hold the same configuration as `pre` and are not added as further replicates. AUTHOR: confirm.
+- Control runs analyse the same precondition as fault runs (the analysis runs before the control action, `scenario.yaml` `control`), so for S1, S3, S6 and S11 their `snapshot-pre` is a replicate of the fault condition, not a negative. The only negative Tier 1 inputs are S2's current-API control and the `snapshot-post` of the S3 and S11 controls, where the control action removed the risk. The S3 one is supported by the `scenario.yaml` note ("the post-action state ... should not trigger it"), the S11 one by the control action itself.
+- Fault-run `snapshot-post` directories record the state after the fault, not a pre-change state, and are not inputs. The S1 and S6 control `snapshot-post` directories hold the same configuration as `pre` and are not added as further replicates.
 - S2 manifests are read at the git SHA of the final run. The S2 Helm-release part was never built (`scenario.yaml` notes), so no Helm input exists; the `helm` view (E1.5) is empty wherever a snapshot has no `helm-releases.jsonl`, and an empty view is recorded as skipped.
 - Runs added after the freeze enter only through an amendment.
 
-**Waiting or pending:** S12 waits for Kubernetes 1.39 (`docs/specs/scenarios.md`). Tier 2 runs (S9 `flag_removed`, S13 `node_requirement`, S10 clean upgrade, S1 validation) are pending VMs and will be added by amendment with their run ids. Tier 3 read-only snapshots, when any exist, are used for precision review (E1.7, M5) and cost only, and reported separately.
+**Withdrawn or pending:** S12 was withdrawn on 2026-12-26, before any run (`docs/specs/scenarios.md`). The Tier 2 validation of S1 has not run; if it does, it is added by amendment with its run ids. Tier 3 read-only snapshots, when any exist, are used for precision review (E1.7, M5) and cost only, and reported separately.
 
 **Synthetic snapshots (cost only):** `experiments/e1/synth.py`, seeded, sizes and seeds in E1.9.
 
@@ -119,17 +138,18 @@ A tool's units on one input are the union over views. KubePulse reads the snapsh
 - **Data currency.** The kubepug database (generated, downloaded at run time by default) is pinned: fetched once on 2026-12-23 from `https://kubepug.xyz/data/data.json` (Last-Modified 2025-01-15, sha256 `c1f1dfaf…c101`). It has no `PodSecurityPolicy` entry, so kubepug cannot report S2's PSP. kubent 0.7.3's rule sets end at `deprecated-1-32.rego` (plus `deprecated-future.rego`). Both are properties of the released tools and are not corrected.
 - Flags are each tool's defaults except output format, target version, the offline switches and the pinned database. Pluto checks its default components (k8s, istio, cert-manager); non-Kubernetes items are `addon_api`.
 
-KubePulse runs with `--include-readiness`, without which `analyze` does not evaluate the readiness rules that the S3 and S6 ground truth names. AUTHOR: confirm.
+KubePulse runs with `--include-readiness`, without which `analyze` does not evaluate the readiness rules that the S3 and S6 ground truth names.
 
 ### E1.6 Metrics
 
-Per tool and per scored category, with no aggregate across categories:
+Per tool and per scored category, with no aggregate across categories and none across the two input groups (E1.3):
 - TP, FP and FN per condition, summed over conditions; precision and recall with Wilson 95% intervals. A category without expected units and without predictions is shown as "no inputs";
 - the same per scenario condition (all scored categories of that condition);
 - false positives on negative conditions, per category;
 - API parity: every `api_removed` unit named by any tool or by the ground truth, per condition, with the tools that report it in every run, in some runs and in none. Each disagreement is listed with KubePulse's evidence (`via`: apiVersion, managedFields, last-applied, Helm) and the views in which each baseline found it;
 - KubePulse only: severity at or above `min_severity`, and `kb_id` equal to the expected one;
-- unscored classes and unmapped tool output (`unmapped.jsonl`), per tool;
+- KubePulse only: every unit outside the ground truth at severity `high` or above, per condition (H1c);
+- unscored classes and unmapped tool output (`unmapped.jsonl`), per tool, over all processed inputs;
 - KubePulse analyzer errors per input (`missing_facts`, `unparsed_value`, ...);
 - KB coverage at the tag: entries per category, checkable vs `manual`;
 - determinism (E1.8) and cost (E1.9).
@@ -139,10 +159,10 @@ Baselines are API scanners by design. Their rows in the other categories show wh
 ### E1.7 Matching rules
 
 - **M1, unit key.** `(category, kind, namespace, name)` within a condition (E1.2).
-- **M2, replicates.** A ground-truth unit is a TP for a tool when the tool reports it in **every** processed run of the condition. A reported unit outside the ground truth is a FP when it appears in **any** run. Units reported in some runs but not all are listed as inconsistent. A per-run table is also written. AUTHOR: confirm (the alternative is counting each run as a unit, which treats near-identical replicate snapshots as independent).
+- **M2, replicates.** A ground-truth unit is a TP for a tool when the tool reports it in **every** processed run of the condition. A reported unit outside the ground truth is a FP when it appears in **any** run. Units reported in some runs but not all are listed as inconsistent. A per-run table is also written. Runs are not counted as separate units, because near-identical replicate snapshots are not independent.
 - **M3, manifests without a namespace.** On manifest inputs, a unit whose namespace is `""` matches the single expected unit with the same category, kind and name, whatever that unit's namespace. With several candidates it matches none.
 - **M4, category, not entry.** A KubePulse finding matches by unit. Its `kb_id` and severity are reported (E1.6) but do not change TP/FP/FN.
-- **M5, adjudication of unplanned units.** `analysis/adjudication-todo.csv` lists every unplanned unit per condition **without the tool that reported it**. The author labels each `true_risk`, `false_alarm` or `unclear`, with a one-line reason, before opening the per-tool tables. Labels are committed to `experiments/e1/adjudication/<run-id>.csv` and changed afterwards only by amendment. Decision rules: `true_risk` means the target version's change would break or degrade that object as stated, judged from the primary source the KB entry or the tool's rule cites; `false_alarm` means it would not (for example the selector also matches a label that stays, or the toleration uses `operator: Exists`); `unclear` means the snapshot cannot decide it. The adjudicated table counts `true_risk` as TP and `false_alarm` as FP, and leaves `unclear` out of both with its count shown. The strict table (every unplanned unit a FP) is the primary result. AUTHOR: confirm the decision rules and that a single rater is acceptable. The labeller knows the KB, which is a threat to validity (E1.11).
+- **M5, adjudication of unplanned units.** `analysis/adjudication-todo.csv` lists every unplanned unit per condition **without the tool that reported it**. The author labels each `true_risk`, `false_alarm` or `unclear`, with a one-line reason, before opening the per-tool tables. Labels are committed to `experiments/e1/adjudication/<run-id>.csv` and changed afterwards only by amendment. Decision rules: `true_risk` means the target version's change would break or degrade that object as stated, judged from the primary source the KB entry or the tool's rule cites; `false_alarm` means it would not (for example the selector also matches a label that stays, or the toleration uses `operator: Exists`); `unclear` means the snapshot cannot decide it. The adjudicated table counts `true_risk` as TP and `false_alarm` as FP, and leaves `unclear` out of both with its count shown. The strict table (every unplanned unit a FP) is the primary result. There is one rater, the author, who knows the KB; no inter-rater agreement can be reported. The paper states this as a limitation (E1.11).
 - **M6, baseline classes.** Pluto: `removed: true` is `api_removed`, `deprecated: true` without removal is `deprecation`, a component other than `k8s` is `addon_api`. kubent: the removal minor in `RuleSet` ("Deprecated APIs removed in 1.NN") at or below the target is `api_removed`, otherwise `deprecation`. kubepug: `deleted_apis` is `api_removed`, `deprecated_apis` is `deprecation`. Items without kind or name, and output that is not the documented JSON, go to `unmapped.jsonl` and are counted.
 - **M7, views.** A baseline's units on an input are the union over its views (E1.5), de-duplicated by M1.
 
@@ -156,10 +176,10 @@ Baselines are API scanners by design. Their rows in the other categories show wh
 
 ### E1.9 Cost protocol
 
-- **C1, synthetic series.** `experiments/e1/synth.py`: sizes 1,000, 5,000, 20,000 and 50,000 objects with seeds 1001, 5001, 20001 and 50001; server v1.24.17; about one node per 150 objects with NodeFacts; no planted risks. Each size is analysed at target 1.25 (one minor) and at 1.38 (the widest span the KB covers) with `--include-readiness`. AUTHOR: confirm both targets.
+- **C1, synthetic series.** `experiments/e1/synth.py`: sizes 1,000, 5,000, 20,000 and 50,000 objects with seeds 1001, 5001, 20001 and 50001; server v1.24.17; about one node per 150 objects with NodeFacts; no planted risks. Each size is analysed at target 1.25 (one minor) and at 1.38 (the widest span the KB covers) with `--include-readiness`.
 - **C2, measures.** In-process time of `kubepulse.cli.main` (load, analyse, write the report), the process's peak resident set (Windows `PeakWorkingSetSize`, Linux `ru_maxrss`), and the process wall time, which adds interpreter start and `uv run`. Five repetitions plus one warm-up (repetition 0, recorded and excluded), reported as median and IQR.
 - **C3, real snapshots.** Every snapshot input of E1.3, with the same five repetitions plus warm-up.
-- **C4, machine.** One machine for every measurement, recorded in the manifest (`platform`), with no other heavy load. AUTHOR: confirm which machine. Development measurements used at most 5,000 objects; the 20k and 50k sizes run only in `--final`.
+- **C4, machine.** One machine for every measurement, recorded in the manifest (`platform`), with no other heavy load: the development laptop (Intel Core i5-10300H, 4 cores and 8 threads, 16 GB RAM, Windows 11), with the kind cluster stopped and no other agent session or test run active. Development measurements used at most 5,000 objects; the 20k and 50k sizes run only in `--final`.
 
 ### E1.10 Held-out incident study
 
@@ -167,7 +187,7 @@ Selection criteria, fixed before any search (none has been run):
 - **I1, source.** A public postmortem or incident report by the affected organisation or by the provider: an engineering blog, a provider status page or postmortem, a written conference talk, or an entry in the kubernetes-failure-stories collection that links to such a report.
 - **I2, trigger.** The outage was triggered by an upgrade of Kubernetes (control plane, kubelet, kubeadm, or a managed-service version) or of a cluster add-on (CNI, CSI, DNS, ingress controller, admission controller, service mesh). Application rollouts, configuration changes unrelated to an upgrade, capacity and hardware are excluded.
 - **I3, detail.** The report gives enough configuration detail to rebuild the trigger as a snapshot: which objects, selectors, flags, fields or versions were involved.
-- **I4, language.** English, or a report with a reliable English translation. AUTHOR: confirm.
+- **I4, language.** English, or a report with a reliable English translation.
 - **Exclusions.** The Reddit Pi-Day outage of March 2023 is excluded because it motivated the design and is replayed by S1, so it is in-sample. So is any incident cited by a KB entry at `kb-v1`.
 
 Procedure:
@@ -195,14 +215,16 @@ No other comparison is reported as a result.
 - **X1.** A listed run whose snapshot or manifest directory does not exist is excluded (S2 `fault-1`, `control-1`, `control-2`; S3 `control-2` for `snapshot-post`).
 - **X2.** Runs whose id starts with `dev-` are development runs (S6 `dev-fault-1`).
 - **X3.** An input the harness could not process (status `failed`) is listed and not scored. A tool that fails on a processed input simply reported nothing there. A final run aborted by a harness defect may be repeated after the fix only with a dated amendment naming the defect; the aborted run stays in `results/e1/final/` and is listed.
+- **X4.** A Tier 2 run that its own `result.json` marks not reportable is excluded: S9 `first-fault` (setup failed), S9 `fault-1` (upgrade failed), and S13 `fault-1` (kubeadm's preflight stopped the worker's upgrade before kubelet 1.35 ran).
 
 **Threats specific to E1** (the experiment-run skill's general table applies too):
 - The ground truth names only the planted risk. Findings on the testbed's own components are unplanned, so strict precision is a lower bound; M5 adjudicates them.
 - Tier 1 inputs are fault-equivalent kind clusters (S1, S11), so Tier 1 results are labelled as such.
-- The author wrote the KB, the scenarios and the adjudication. Mitigations: the frozen tag, ground truth fixed before the scripts, and the held-out incidents.
+- The real-upgrade group's outcomes were known before the freeze, and it has one run per condition. It is reported apart and cannot confirm a hypothesis (E1.3).
+- The author wrote the KB, the scenarios and the adjudication, and is the only rater. Mitigations: the frozen tag, ground truth fixed before the scripts, and the held-out incidents.
 - Baselines run offline (E1.5 limitations) with release data of different ages.
 - Very small n: one or two conditions per category. Intervals are wide, and no claim goes beyond them.
-- The KB tag `kb-v1` has no `kb/VERSION` file, so findings carry `kb_version: unversioned+<sha12>`. The run manifest records the tag and its commit, and the gate checks `kb/` against the tag. AUTHOR: confirm (adding `kb/VERSION` changes `kb/` and needs a new tag).
+- The KB tag `kb-v1` has no `kb/VERSION` file, so findings carry `kb_version: unversioned+<sha12>`. The run manifest records the tag and its commit, and the gate checks `kb/` against the tag. The file is not added, because that would change `kb/` and need a new tag.
 - The synthetic cost snapshots follow a generator, not a real cluster. The real snapshots (C3) are timed too.
 
 ### Amendments

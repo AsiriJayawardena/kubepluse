@@ -284,6 +284,65 @@ def test_nodefacts_come_from_nodefacts_objects() -> None:
     assert snapshot.meta.node_versions == {"w-1": "v1.23.17"}
 
 
+def test_nodefacts_with_disagreeing_flag_files_are_dropped_and_reported_missing() -> None:
+    # data-formats §2: a record whose kubelet.flag_files do not concatenate to kubelet.flags is
+    # dropped with a warning, and a check that needs node facts then reports missing_facts for that
+    # node instead of passing silently.
+    from kubepulse.prechange.analyzer import analyze
+
+    from conftest import make_entry
+
+    record = {
+        "source": "agent",
+        "collected_at": "2026-12-25T10:00:00Z",
+        "kubelet": {
+            "version": "v1.34.13",
+            "config": None,
+            "flags": ["--pod-infra-container-image=registry.k8s.io/pause:3.10"],
+            "flag_files": [
+                {
+                    "file": "/var/lib/kubelet/kubeadm-flags.env",
+                    "var": "KUBELET_KUBEADM_ARGS",
+                    "flags": ["--v=2"],
+                }
+            ],
+        },
+        "static_pods": None,
+    }
+    objects = [
+        {
+            "apiVersion": "v1",
+            "kind": "Node",
+            "metadata": {"name": "w-1"},
+            "status": {"nodeInfo": {"kubeletVersion": "v1.34.13"}},
+        },
+        {
+            "apiVersion": "kubepulse.example.io/v1alpha1",
+            "kind": "NodeFacts",
+            "metadata": {"name": "w-1"},
+            "status": record,
+        },
+    ]
+    fake = FakeKubeClient(objects, extra_resources=KUBEPULSE_CRDS)
+    with Running(fake) as running:
+        snapshot = running.cache.build_snapshot()
+    assert snapshot.nodefacts == ()
+    assert "nodefacts: w-1: skipped (SnapshotFormatError)" in snapshot.meta.warnings
+
+    entry = make_entry(
+        "k8s-1.35-kubelet-test-flag-removed",
+        "flag_removed",
+        {"component": "kubelet", "flag": "--pod-infra-container-image"},
+        version="1.35",
+        message="{object} {value}",
+    )
+    result = analyze(snapshot, [entry], current="1.34", target="1.35", generated_at="2026-12-25T00:00:00Z")
+    doc = result.to_dict()
+    assert doc["findings"] == []
+    errors = [(e["error"], e["detail"]) for e in doc["errors"]]
+    assert errors == [("missing_facts", "no NodeFacts record for node w-1")]
+
+
 def test_extra_config_exclusions_are_recorded_in_meta(tmp_path: Path) -> None:
     fake = FakeKubeClient([{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p", "namespace": "n"}}])
     with Running(fake, excluded=["pods"]) as running:

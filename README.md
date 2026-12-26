@@ -62,7 +62,6 @@ Each scenario injects a fault, or makes a harmless change as a control, and chec
 | S9 | Removed kubelet flag, real 1.33 → 1.34 upgrade | 2 | pre-change | pass: the worker went NotReady after the upgrade, as predicted |
 | S10 | Clean 1.34 → 1.35 upgrade (false-positive control) | 2 | nothing expected | no impact, but one false positive per node (a flag kubeadm removes itself during the upgrade) |
 | S11 | Control-plane taint added in 1.24 | 1 | pre-change | pass |
-| S12 | containerd older than 2.0 before 1.39 | – | – | not run: waits for Kubernetes 1.39 |
 | S13 | cgroup v1 node, real 1.34 → 1.35 upgrade | 2 | pre-change | pass: kubelet 1.35 refused to start on cgroup v1 and the node went NotReady, as predicted (in a default upgrade, kubeadm's own check stops it first) |
 | S14 | Bad image: a missing tag, and an image that crashes at start | 1 | incident | pass |
 | S15 | Node outage: a worker stops | 1 | runtime (heartbeat), incident | pass |
@@ -97,7 +96,7 @@ To run a scenario: `make scenario S=S1-reddit-rr` (add `ARGS=--control` for its 
 | `ui/` | Dashboard (React, TypeScript) |
 | `charts/kubepulse/` | Helm chart and CRDs |
 | `kb/` | Knowledge base entries, schema and fixtures |
-| `testbed/`, `scenarios/` | kind and VM testbeds; scenarios S1–S15 |
+| `testbed/`, `scenarios/` | kind and VM testbeds; the 14 scenarios (S1–S15; S12 was withdrawn) |
 | `experiments/`, `paper/` | Experiments E1–E4 and the paper |
 | `docs/` | Design, specs, decisions (ADRs), roadmap |
 

@@ -168,7 +168,7 @@ def overview() -> Diagram:
         y += bh
     d.box("legend", "note", 0, y + 4, 516, 20,
           "The last column is each scenario's ground truth: a check kind (pre-change), a detection "
-          "mode (runtime) or an incident type. Grey dashed rows are planned and have not run. S1, S3 "
+          "mode (runtime) or an incident type. S1, S3 "
           "and S6 also expect runtime evidence in Phase 2 (step mode, rollout monitor).")
     d.height = y + 25
     return d

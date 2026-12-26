@@ -264,17 +264,27 @@ func (c *Collector) kubeletConfig(n *notesList) map[string]any {
 // kubeletFlags returns the flags from the kubelet environment files and the assignments they come
 // from (kubelet.flag_files), in file order and then line order. The flags are the items' flags
 // concatenated. Both are nil when no file is readable, and both are [] when the files read hold
-// no assignment. More than maxKubeletFlagFiles assignments leave the items nil (unknown).
+// no assignment. The items are nil (unknown) when they would be incomplete: a file that exists but
+// cannot be read, an assignment that does not split, or more than maxKubeletFlagFiles assignments.
 func (c *Collector) kubeletFlags(n *notesList) ([]string, []FlagFile) {
 	items := []FlagFile{}
-	read := false
+	read, complete := false, true
 	for _, f := range c.Paths.KubeletEnv {
 		b, err := c.read(f.Path)
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				n.add("%s unreadable; kubelet.flag_files unknown", f.NodePath)
+				complete = false
+			}
 			continue
 		}
 		read = true
-		for _, item := range parseKubeletEnv(string(b)) {
+		parsed, ok := parseKubeletEnv(string(b))
+		if !ok {
+			n.add("%s has an assignment that does not split; kubelet.flag_files unknown", f.NodePath)
+			complete = false
+		}
+		for _, item := range parsed {
 			item.File = f.NodePath
 			items = append(items, item)
 		}
@@ -290,16 +300,20 @@ func (c *Collector) kubeletFlags(n *notesList) ([]string, []FlagFile) {
 		n.add("more than %d kubelet flag assignments; kubelet.flag_files unknown", maxKubeletFlagFiles)
 		return flags, nil
 	}
+	if !complete {
+		return flags, nil
+	}
 	return flags, items
 }
 
 // parseKubeletEnv returns one item per KUBELET_KUBEADM_ARGS or KUBELET_EXTRA_ARGS assignment
 // (`KUBELET_KUBEADM_ARGS="--a=b --c=d"`), in line order, with File unset. An empty assignment
-// gives an item without flags. Lines that do not split cleanly are skipped. Each assignment's
+// gives an item without flags. An assignment that does not split cleanly (such as one continued
+// on the next line) is skipped, and the second result is then false. Each assignment's
 // flags are normalized on their own, so a flag at the end of one assignment never takes a value
 // from the next.
-func parseKubeletEnv(text string) []FlagFile {
-	items := []FlagFile{}
+func parseKubeletEnv(text string) ([]FlagFile, bool) {
+	items, complete := []FlagFile{}, true
 	for _, line := range pySplitLines(text) {
 		m := envAssignmentRE.FindStringSubmatch(line)
 		if m == nil || !slices.Contains(kubeletEnvVars, m[1]) {
@@ -308,15 +322,17 @@ func parseKubeletEnv(text string) []FlagFile {
 		// Unquote the assignment's value, then split the result, as the testbed does.
 		first, err := shlexSplit(m[2])
 		if err != nil {
+			complete = false
 			continue
 		}
 		split, err := shlexSplit(strings.Join(first, " "))
 		if err != nil {
+			complete = false
 			continue
 		}
 		items = append(items, FlagFile{Var: m[1], Flags: startsWithDash(normalizeFlags(split))})
 	}
-	return items
+	return items, complete
 }
 
 // staticPods returns the static pods sorted by (component, image): [] when the directory is

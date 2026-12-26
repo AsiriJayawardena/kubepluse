@@ -146,9 +146,11 @@ spec:
                         properties:
                           file:
                             type: string
+                            minLength: 1
                             maxLength: 256
                           var:
                             type: string
+                            minLength: 1
                             maxLength: 64
                           flags:
                             type: array

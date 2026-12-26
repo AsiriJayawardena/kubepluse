@@ -609,6 +609,21 @@ def test_kubelet_flag_files_null_empty_and_both_files() -> None:
     )
 
 
+def test_an_assignment_that_does_not_split_leaves_flag_files_unknown() -> None:
+    # systemd accepts a value continued on the next line; the collector reads line by line. The flags it
+    # did read stay, but it must not claim to know where every flag is set (data-formats §2).
+    probe = env_probe(
+        {
+            KUBEADM_ENV: 'KUBELET_KUBEADM_ARGS="--pod-infra-container-image=pause:3.10"\n',
+            DEFAULT_ENV: 'KUBELET_EXTRA_ARGS="--v=2 \\\n  --pod-infra-container-image=pause:3.9"\n',
+        }
+    )
+    assert probe.kubelet_flag_files() is None
+    assert probe.kubelet_flags() == ("--pod-infra-container-image=pause:3.10",)
+    record = probe.facts(None, "2026-12-26T00:00:00Z").kubelet
+    assert (record.flags, record.flag_files) == (("--pod-infra-container-image=pause:3.10",), None)
+
+
 def test_parse_static_pod_edge_cases() -> None:
     assert tool.parse_static_pod(None) is None
     assert tool.parse_static_pod(["x"]) is None

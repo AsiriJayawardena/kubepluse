@@ -1,8 +1,7 @@
 # E1 frozen parameters (RQ1: pre-change analysis vs Pluto, kubent and kubepug).
 # Pre-registration: experiments/PREREG.md, section "E1". After the E1 section is frozen, a change here
 # needs a dated amendment there (the run manifest records this file's sha256).
-# Items still open for the author are marked "AUTHOR: confirm" in PREREG.md (the --final gate refuses
-# while the committed PREREG section carries that marker).
+# The --final gate refuses while the committed PREREG section is a draft.
 format: kubepulse-e1-config/v1
 experiment: E1
 kb_tag: kb-v1
@@ -47,6 +46,9 @@ views: [stored, last-applied, helm]
 # missing is reported as excluded with reason "snapshot missing" (PREREG E1 exclusion X1).
 # A *condition* is one configuration state; its runs are replicates (PREREG E1 "Evaluation units").
 # `negative: true` marks a condition in which the scenario's risk is absent (the control inputs).
+# `runs_root` is where the scenario's run directories are (default results/scenarios).
+# `group` keeps inputs apart in every scored table (default tier1). `real-upgrade` holds the Tier 2 runs,
+# whose outcomes were known before the freeze (PREREG E1.3); it is never pooled with tier1.
 scenarios:
   S1-reddit-rr:
     target: "1.24"
@@ -94,6 +96,41 @@ scenarios:
       - {condition: pre, snapshot: snapshot-pre, roles: [fault, control], ground_truth: ground_truth.pre_change.expected_findings}
       # After the control action the DaemonSet tolerates the control-plane taint: a negative input.
       - {condition: post-tolerated, snapshot: snapshot-post, roles: [control], ground_truth: [], negative: true}
+
+  # Tier 2: real kubeadm upgrades on VMs. Only reportable runs are inputs (PREREG E1 exclusion X4).
+  S9-removed-kubelet-flag:
+    target: "1.34"
+    group: real-upgrade
+    runs_root: results/tier2
+    runs:
+      fault: [fault-2]
+      control: [control-1]
+    excluded_runs:
+      first-fault: "not reportable: the run recorded setup_failed (PREREG E1 exclusion X4)"
+      fault-1: "not reportable: the run recorded upgrade_failed (PREREG E1 exclusion X4)"
+    inputs:
+      - {condition: pre-removed-flag, snapshot: snapshot-pre, roles: [fault], ground_truth: ground_truth.pre_change.expected_findings}
+      - {condition: pre-accepted-flag, snapshot: snapshot-pre, roles: [control], ground_truth: control.expected_findings, negative: true}
+  S10-clean-upgrade:
+    target: "1.35"
+    group: real-upgrade
+    runs_root: results/tier2
+    runs:
+      control: [control-1]
+    inputs:
+      - {condition: pre-clean, snapshot: snapshot-pre, roles: [control], ground_truth: control.expected_findings, negative: true}
+  S13-cgroup-v1:
+    target: "1.35"
+    group: real-upgrade
+    runs_root: results/tier2
+    runs:
+      fault: [fault-ignorepreflight-1]
+      control: [control-1]
+    excluded_runs:
+      fault-1: "not reportable: kubeadm's preflight stopped the worker's upgrade, upgrade_failed (PREREG E1 exclusion X4)"
+    inputs:
+      - {condition: pre-cgroup-v1, snapshot: snapshot-pre, roles: [fault], ground_truth: ground_truth.pre_change.expected_findings}
+      - {condition: pre-cgroup-v2, snapshot: snapshot-pre, roles: [control], ground_truth: control.expected_findings, negative: true}
 
 # Manifest inputs: an object written without metadata.namespace matches the expected object of the
 # same category, kind and name in any namespace (PREREG E1 matching rule M3).

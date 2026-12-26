@@ -46,7 +46,7 @@ A tested implementation of `lib.sh`, `up.sh`, `down.sh`, `doctor.sh`, `snapshot.
 
 | Profile | Cluster (context `kind-<cluster>`) | Nodes | CNI | Use |
 |---|---|---|---|---|
-| `default` | `kubepulse-default` | 1 control plane + 2 workers | kindnet | Analyzer and service development; S2, S3, S5–S8, S11, S12 |
+| `default` | `kubepulse-default` | 1 control plane + 2 workers | kindnet | Analyzer and service development; S2, S3, S5–S8, S11 |
 | `calico-rr` | `kubepulse-calico-rr` | 1 control plane + 3 workers | Calico BGP + IPIP | S1 on current Kubernetes; S4 |
 | `calico-rr-v1-23` | `kubepulse-calico-rr-v1-23` | 1 control plane + 3 workers | Calico 3.25 | S1 replay at 1.23 → 1.24 |
 

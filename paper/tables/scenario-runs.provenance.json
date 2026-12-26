@@ -5,10 +5,10 @@
     "paper/generated/scenario-macros.tex"
   ],
   "generator": "paper/tools/scenario_table.py",
-  "generator_sha256": "bf01236f2123704ad1c5b1e70e5eef022d70bc6a16588f3f7e50ee24b293c202",
-  "git_sha": "18d6d1c43c2105a769d2468770fb0b99cbe091a2",
+  "generator_sha256": "c4b03ad00d4138d3466e521942ac14ac6116873d6fc6a2db93edb6950ed65e23",
+  "git_sha": "8c255ac2d15df1ec0e4ff2b05e2074abd2f03590",
   "git_dirty": true,
-  "generated_at": "2026-12-25T11:15:36Z",
+  "generated_at": "2026-12-26T07:04:01Z",
   "status": "development runs on kind; not the pre-registered evaluation (E1-E4)",
   "selection_rule": "Per scenario and mode, the latest run by written_at with pass true, no recorded errors and a passing ground truth (ground-truth.json status, else the pre-change status matched or clean). If none passes: the latest run with pass true and no errors, shown with its failing status, else the latest run. Other runs are counted only (total and not passing); none of their values enter the table.",
   "reads_only": [
@@ -897,15 +897,7 @@
       "ground_truth_status": "pass"
     }
   ],
-  "not_run": [
-    {
-      "id": "S12",
-      "name": "containerd < 2.0 before 1.39 (blocked until 1.39 is released and swept)",
-      "category": "node requirement",
-      "tier": "1 (old node image), 2 to validate",
-      "reason": "not run: blocked until Kubernetes 1.39 is released and swept into the KB"
-    }
-  ],
+  "not_run": [],
   "macros": {
     "ScenSOneFaultRuns": "2",
     "ScenSOneFaultEarlierFailed": "1",
@@ -973,9 +965,9 @@
     "ScenSFifteenDetectSeconds": "161",
     "ScenSFifteenControlRuns": "4",
     "ScenSFifteenControlEarlierFailed": "1",
-    "ScenCatalogueCount": "15",
+    "ScenCatalogueCount": "14",
     "ScenWithRunsCount": "14",
-    "ScenNotRunCount": "1",
+    "ScenNotRunCount": "0",
     "ScenRunDirCount": "60",
     "ScenFreshRunCount": "30",
     "ScenReusedRunCount": "30",
@@ -986,12 +978,12 @@
     "ScenSelectedFaultCount": "13",
     "ScenLeadMeasuredCount": "4",
     "ScenLeadNegativeCount": "4",
-    "ScenNotRunList": "S12"
+    "ScenNotRunList": "none"
   },
   "inputs": [
     {
       "path": "docs/specs/scenarios.md",
-      "sha256": "a3846974e2f6f1d22205027e133b6ec2d32258e40c7d54d4d12fc4db85d79994"
+      "sha256": "dbf156fa27642b15fcc46bf5934bc5f6b3a72310ffca579810c80ee46d42e1ff"
     },
     {
       "path": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault/manifest.json",

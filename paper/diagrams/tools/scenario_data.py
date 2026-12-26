@@ -1,5 +1,5 @@
-"""What each scenario diagram shows, taken from scenarios/<id>/scenario.yaml and README.md, and for the
-planned scenarios (S12) from docs/specs/scenarios.md only. No measured numbers.
+"""What each scenario diagram shows, taken from scenarios/<id>/scenario.yaml and README.md, and for
+planned scenarios (none at present) from docs/specs/scenarios.md only. No measured numbers.
 
 Element ids inside a cluster: nodes are n0, n1, ... and pods n0p0, ...; objects o0, o1, ...; the
 cluster itself is c0 (c1 for a second cluster). `fault_on` and `impact_on` name the element that gets
@@ -478,27 +478,7 @@ RUN = [
     },
 ]
 
-PLANNED = [
-    {
-        "id": "S12", "file": "S12-containerd-before-1-39",
-        "title": "S12 (planned, blocked). containerd older than 2.0 before 1.39",
-        "meta": "Tier 1 (old kind node image), Tier 2 to validate; category node requirement",
-        "reason": "Blocked until Kubernetes 1.39 is released and its KB sweep writes the entry",
-        "clusters": [{
-            "label": "kind cluster, node image with containerd 1.7.x",
-            "objects": [],
-            "nodes": [("node", "container runtime containerd 1.7.x", [])],
-        }],
-        "fault_on": "n0", "impact_on": "n0",
-        "fault": "**Change**: target version 1.39",
-        "impact": "**Validation** (Tier 2): kubelet 1.39 on a containerd 1.7 node, recording what "
-                  "fails; kubelet 1.38 on the same node as the negative case (it should only warn)",
-        "catch": "**Expected catch**: k8s-1.39-containerd-v2-required on every such node (provisional "
-                 "id until the 1.39 sweep)",
-        "expected": "**Why the target moved**: CHANGELOG-1.36, 1.37 and 1.38 each deferred the removal "
-                    "of the kubelet's legacy cgroup-driver fallback",
-    },
-]
+PLANNED: list[dict] = []
 
 # The overview figure: one line per scenario, grouped by what is expected to catch it.
 # (id, name, fault, expected catch, planned)
@@ -516,8 +496,6 @@ OVERVIEW = [
          "toleration_missing_for_taint", False),
         ("S9", "Removed kubelet flag", "real upgrade: kubelet 1.34 rejects a removed flag",
          "flag_removed (node facts)", False),
-        ("S12", "containerd before 2.0", "planned, blocked until Kubernetes 1.39 is released",
-         "KB entry pending (id provisional)", True),
         ("S13", "cgroup v1 before 1.35", "real upgrade: a cgroup v1 node meets 1.35",
          "node_requirement (node facts)", False),
     ]),

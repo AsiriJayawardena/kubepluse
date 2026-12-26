@@ -52,7 +52,7 @@ After exporting, check the fonts: IEEE needs every font embedded, and `pdffonts 
   | External system | Cloud, or a thin grey rounded box |
   | Run artifact | Document with a folded corner |
   | KubePulse component | Blue border |
-  | Planned and not run (S12) | Grey and dashed |
+  | Planned and not run (none at present) | Grey and dashed |
 
 - **Arrows** are labelled with what flows. A dashed arrow is a lookup, a fallback or an optional path.
 - **Scenario diagrams:** a black **F** marks where the fault (or the control action) is applied, and a white **I** marks where the impact is measured.
@@ -76,13 +76,13 @@ After exporting, check the fonts: IEEE needs every font embedded, and `pdffonts 
 
 ### Scenarios (`scenarios/`)
 
-Every scenario with run directories under `results/scenarios/` or `results/tier2/` has a diagram: S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S13, S14 and S15. The diagrams show each scenario's design and ground truth, not run results: many of the runs so far reused a development cluster and are marked not reportable in the scenario READMEs. S9, S10, S12 and S13 have no directory and no runs. Their diagrams come from `docs/specs/scenarios.md` only and say "planned" in the title.
+Every scenario with run directories under `results/scenarios/` or `results/tier2/` has a diagram: S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S13, S14 and S15. The diagrams show each scenario's design and ground truth, not run results: many of the runs so far reused a development cluster and are marked not reportable in the scenario READMEs. S12 was withdrawn before any run and has no diagram.
 
 Each run scenario's diagram shows the cluster (nodes, CNI or profile), the precondition objects, the fault and its fault-equivalence claim, the impact metric from `verify.sh`, what is expected to catch it (KB id, detection mode and feature, or incident type) and the expected outcome from the ground truth, and how the control run differs. The sources are `scenarios/<id>/scenario.yaml`, `scenarios/<id>/README.md` and the scenario's section of `docs/specs/scenarios.md`.
 
 | File | Suggested caption | Paper |
 |---|---|---|
-| `scenario-overview.drawio` (516 × 227) | Fig. N. The fault scenarios, grouped by the KubePulse part expected to catch each fault, with the check kind, detection mode or incident type from each scenario's ground truth. Grey dashed rows are planned and have not run (S9 and S13 need Tier 2 VMs, S10's Tier 2 part needs VMs, and S12 waits for Kubernetes 1.39). | yes: `scenarios.pdf` |
+| `scenario-overview.drawio` (516 × 215) | Fig. N. The fault scenarios, grouped by the KubePulse part expected to catch each fault, with the check kind, detection mode or incident type from each scenario's ground truth. | yes: `scenarios.pdf` |
 | `S1-reddit-rr.drawio` | Fig. N. Scenario S1, the Reddit replay: Calico route reflectors are selected by the `node-role.kubernetes.io/master` label, which kubeadm 1.24 removes. | no |
 | `S2-removed-apis.drawio` | Fig. N. Scenario S2: objects applied at API versions that 1.25 stops serving, checked against a real 1.25 API server. | no |
 | `S3-webhook-fail-closed.drawio` | Fig. N. Scenario S3: a fail-closed admission webhook loses its only backend and blocks every pod creation. | no |
@@ -96,7 +96,6 @@ Each run scenario's diagram shows the cluster (nodes, CNI or profile), the preco
 | `S15-node-outage.drawio` | Fig. N. Scenario S15: a worker stops; one node_down incident covers its pods, and planned maintenance is the control. | no |
 | `S9-removed-kubelet-flag.drawio` | Fig. N. Scenario S9 (Tier 2, a real kubeadm upgrade on VMs): a kubelet flag that 1.33 deprecates and 1.34 removes; the analyzer flags it before the upgrade, and the upgraded kubelet then refuses to start. | no |
 | `S10-clean-upgrade.drawio` | Fig. N. Scenario S10 (Tier 2, a real kubeadm upgrade on VMs): a clean upgrade from 1.34 to 1.35 used as a false-positive control. | no |
-| `S12-containerd-before-1-39.drawio` | Fig. N. Planned scenario S12: containerd older than 2.0, blocked until Kubernetes 1.39 is released. | no |
 | `S13-cgroup-v1-before-1-35.drawio` | Fig. N. Scenario S13 (Tier 2, a real kubeadm upgrade on VMs): a worker on cgroup v1 meets the 1.35 upgrade; the analyzer flags it before the upgrade. | no |
 
 ## Facts checked
@@ -125,7 +124,6 @@ These fixed facts appear in the diagrams and were checked in the repository on 2
 
 ## Left out, or not confirmed
 
-- **S12's KB entry and check kind:** `k8s-1.39-containerd-v2-required` does not exist yet, and its id is provisional (scenarios spec). The overview says "KB entry pending (id provisional)" rather than guessing a check kind.
 - **S10's node count** is not in the spec, so its diagram shows one generic "nodes" box.
 - **S13 has no control** in the spec, and its diagram says so.
 - **Phase 2 runtime expectations** (S1 step mode, S3 step mode on webhook_failures and pending_pods, S6 rollout monitor "drain blocked") are drawn as expectations. The scenario files say the current runners do not check them.

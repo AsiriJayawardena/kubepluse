@@ -20,6 +20,11 @@ and name. Within a condition (one configuration state, replicate runs), a ground
 tool when the tool reports it in **every** processed run, and a reported unit outside the ground truth is a
 FP when the tool reports it in **any** run. Inputs the harness could not process (`failed`) and excluded
 inputs are listed, not scored; a tool that failed on a processed input simply reported nothing there.
+
+Every condition belongs to one group (`tier1`, or `real-upgrade` for the Tier 2 runs whose outcomes were
+known before the freeze). The top-level category, negative and adjudicated tallies cover `tier1` only;
+`groups` holds the same tallies for each other group, and no tally pools two groups (PREREG E1.3).
+`unplanned_high` lists KubePulse's units outside the ground truth at severity high or above (H1c).
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ from experiments.common.normalize import (
 from experiments.common.stats import Confusion, median_iqr
 
 Key = tuple[str, str, str, str]  # (category, kind, namespace, name)
+PRIMARY_GROUP = "tier1"
 ADJUDICATION_LABELS = ("true_risk", "false_alarm", "unclear")
 
 
@@ -170,6 +176,7 @@ def analyze_run(run_dir: Path, *, adjudication: Path | None = None) -> dict[str,
             "scenario": rec0["scenario"],
             "kind": rec0["kind"],
             "negative": bool(rec0.get("negative")),
+            "group": str(rec0.get("group") or PRIMARY_GROUP),
             "namespace_wildcard": bool(rec0.get("namespace_wildcard")),
             "target": rec0["target"],
             "runs": [r["record"]["id"] for r in runs],
@@ -223,21 +230,43 @@ def analyze_run(run_dir: Path, *, adjudication: Path | None = None) -> dict[str,
             out["unclear"] = unclear
         return out
 
-    all_conds = list(conditions)
-    categories = {tool: {cat: tally(all_conds, tool, cat) for cat in SCORED_CATEGORIES} for tool in TOOLS}
-    categories_adjudicated = (
-        {
-            tool: {cat: tally(all_conds, tool, cat, adjudicated=True) for cat in SCORED_CATEGORIES}
-            for tool in TOOLS
+    # KubePulse units outside the ground truth at high or above, in any run of the condition (H1c).
+    unplanned_high = []
+    for cond, runs in sorted(cond_runs.items()):
+        for fp_key in conditions[cond]["tools"]["kubepulse"]["fp"]:
+            k = (fp_key[0], fp_key[1], fp_key[2], fp_key[3])
+            found = [u for r in runs if (u := unit_info.get((r["record"]["id"], "kubepulse", k)))]
+            high = [u for u in found if severity_at_least(u.severity, "high")]
+            if high:
+                unplanned_high.append(
+                    {
+                        "condition": cond,
+                        "group": conditions[cond]["group"],
+                        "negative": conditions[cond]["negative"],
+                        "unit": list(k),
+                        "severities": sorted({str(u.severity) for u in high}),
+                        "kb_ids": sorted({kb_id for u in high for kb_id in u.kb_ids}),
+                    }
+                )
+
+    def group_tallies(group: str) -> dict[str, Any]:
+        conds = [c for c in conditions if conditions[c]["group"] == group]
+        neg = [c for c in conds if conditions[c]["negative"]]
+        return {
+            "categories": {t: {cat: tally(conds, t, cat) for cat in SCORED_CATEGORIES} for t in TOOLS},
+            "categories_adjudicated": {
+                t: {cat: tally(conds, t, cat, adjudicated=True) for cat in SCORED_CATEGORIES} for t in TOOLS
+            }
+            if adj
+            else None,
+            "negatives_fp": {t: {cat: tally(neg, t, cat)["fp"] for cat in SCORED_CATEGORIES} for t in TOOLS},
+            "negative_conditions": neg,
+            "scenarios": sorted({conditions[c]["scenario"] for c in conds}),
         }
-        if adj
-        else None
-    )
-    negative_conds = [c for c in all_conds if conditions[c]["negative"]]
-    negatives = {
-        tool: {cat: tally(negative_conds, tool, cat)["fp"] for cat in SCORED_CATEGORIES} for tool in TOOLS
-    }
-    scenarios = sorted({conditions[c]["scenario"] for c in all_conds})
+
+    all_conds = list(conditions)
+    primary = group_tallies(PRIMARY_GROUP)
+    other_groups = sorted({conditions[c]["group"] for c in all_conds} - {PRIMARY_GROUP})
     per_condition = {cond: {tool: tally([cond], tool, None) for tool in TOOLS} for cond in all_conds}
 
     # KubePulse severity on TPs (M4: reported, does not change TP).
@@ -293,6 +322,7 @@ def analyze_run(run_dir: Path, *, adjudication: Path | None = None) -> dict[str,
                 {
                     "condition": cond,
                     "scenario": entry["scenario"],
+                    "group": entry["group"],
                     "category": k[0],
                     "kind": k[1],
                     "namespace": k[2],
@@ -372,11 +402,9 @@ def analyze_run(run_dir: Path, *, adjudication: Path | None = None) -> dict[str,
         "kb_tag": data["manifest"].get("kb_tag"),
         "tool_versions": data["manifest"].get("tool_versions"),
         "adjudication": str(adjudication) if adj else None,
-        "categories": categories,
-        "categories_adjudicated": categories_adjudicated,
-        "negatives_fp": negatives,
-        "negative_conditions": negative_conds,
-        "scenarios": scenarios,
+        **primary,
+        "groups": {g: group_tallies(g) for g in other_groups},
+        "unplanned_high": unplanned_high,
         "per_condition": per_condition,
         "conditions": conditions,
         "severity": sev_rows,

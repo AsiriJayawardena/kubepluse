@@ -1,6 +1,6 @@
 # E1: pre-change analysis (RQ1)
 
-KubePulse's pre-change analyzer against three API-deprecation scanners, Pluto, kubent and kubepug, per category, on the same Tier 1 inputs. It also covers the held-out incident study, determinism and cost. The pre-registration is `experiments/PREREG.md`, section E1: hypotheses, units, matching rules, exclusions and protocols. The frozen parameters are in `config.yaml`.
+KubePulse's pre-change analyzer against three API-deprecation scanners, Pluto, kubent and kubepug, per category, on the same inputs: Tier 1 scenario runs and, in separate tables, the real kubeadm upgrades of S9, S10 and S13, whose outcomes were known before the freeze (PREREG E1.3). It also covers the held-out incident study, determinism and cost. The pre-registration is `experiments/PREREG.md`, section E1: hypotheses, units, matching rules, exclusions and protocols. The frozen parameters are in `config.yaml`.
 
 No E1 step contacts a cluster. Every tool runs with an empty kubeconfig (`baselines.offline_env`), and kubent also gets `--cluster=false --helm3=false`.
 

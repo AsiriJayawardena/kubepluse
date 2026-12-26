@@ -1,6 +1,6 @@
 <mxfile host="paper-diagrams-build" type="device" compressed="false">
   <diagram id="scenario-overview" name="scenario-overview">
-    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="227" math="0" shadow="0" background="#FFFFFF">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="2" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="516" pageHeight="215" math="0" shadow="0" background="#FFFFFF">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -20,7 +20,7 @@
           <mxGeometry x="390" y="0" width="126" height="12" as="geometry" />
         </mxCell>
         <mxCell id="band0" value="&lt;b&gt;Pre-change analyzer&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#808080;" vertex="1" parent="1">
-          <mxGeometry x="0" y="12" width="62" height="96" as="geometry" />
+          <mxGeometry x="0" y="12" width="62" height="84" as="geometry" />
         </mxCell>
         <mxCell id="S1_id" value="&lt;b&gt;S1&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
           <mxGeometry x="62" y="12" width="20" height="12" as="geometry" />
@@ -94,125 +94,113 @@
         <mxCell id="S9_catch" value="&lt;i&gt;flag_removed (node facts)&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
           <mxGeometry x="390" y="72" width="126" height="12" as="geometry" />
         </mxCell>
-        <mxCell id="S12_id" value="&lt;b&gt;S12&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.5;dashed=1;dashPattern=3 2;fontColor=#595959;" vertex="1" parent="1">
+        <mxCell id="S13_id" value="&lt;b&gt;S13&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
           <mxGeometry x="62" y="84" width="20" height="12" as="geometry" />
         </mxCell>
-        <mxCell id="S12_name" value="containerd before 2.0" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.5;dashed=1;dashPattern=3 2;fontColor=#595959;" vertex="1" parent="1">
+        <mxCell id="S13_name" value="cgroup v1 before 1.35" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
           <mxGeometry x="82" y="84" width="86" height="12" as="geometry" />
         </mxCell>
-        <mxCell id="S12_fault" value="planned, blocked until Kubernetes 1.39 is released" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.5;dashed=1;dashPattern=3 2;fontColor=#595959;" vertex="1" parent="1">
+        <mxCell id="S13_fault" value="real upgrade: a cgroup v1 node meets 1.35" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
           <mxGeometry x="168" y="84" width="222" height="12" as="geometry" />
         </mxCell>
-        <mxCell id="S12_catch" value="&lt;i&gt;KB entry pending (id provisional)&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;fillColor=#F2F2F2;strokeColor=#808080;strokeWidth=0.5;dashed=1;dashPattern=3 2;fontColor=#595959;" vertex="1" parent="1">
+        <mxCell id="S13_catch" value="&lt;i&gt;node_requirement (node facts)&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
           <mxGeometry x="390" y="84" width="126" height="12" as="geometry" />
         </mxCell>
-        <mxCell id="S13_id" value="&lt;b&gt;S13&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="96" width="20" height="12" as="geometry" />
-        </mxCell>
-        <mxCell id="S13_name" value="cgroup v1 before 1.35" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="96" width="86" height="12" as="geometry" />
-        </mxCell>
-        <mxCell id="S13_fault" value="real upgrade: a cgroup v1 node meets 1.35" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="96" width="222" height="12" as="geometry" />
-        </mxCell>
-        <mxCell id="S13_catch" value="&lt;i&gt;node_requirement (node facts)&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="96" width="126" height="12" as="geometry" />
-        </mxCell>
         <mxCell id="band1" value="&lt;b&gt;Runtime detection&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#808080;" vertex="1" parent="1">
-          <mxGeometry x="0" y="108" width="62" height="36" as="geometry" />
+          <mxGeometry x="0" y="96" width="62" height="36" as="geometry" />
         </mxCell>
         <mxCell id="S4_id" value="&lt;b&gt;S4&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="108" width="20" height="12" as="geometry" />
+          <mxGeometry x="62" y="96" width="20" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S4_name" value="CNI MTU mismatch" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="108" width="86" height="12" as="geometry" />
+          <mxGeometry x="82" y="96" width="86" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S4_fault" value="large packets into the upgraded node's pods are dropped" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="108" width="222" height="12" as="geometry" />
+          <mxGeometry x="168" y="96" width="222" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S4_catch" value="&lt;i&gt;cohort mode (did)&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="108" width="126" height="12" as="geometry" />
+          <mxGeometry x="390" y="96" width="126" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S5_id" value="&lt;b&gt;S5&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="120" width="20" height="12" as="geometry" />
+          <mxGeometry x="62" y="108" width="20" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S5_name" value="CoreDNS misconfig" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="120" width="86" height="12" as="geometry" />
+          <mxGeometry x="82" y="108" width="86" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S5_fault" value="the Corefile serves the wrong zone; DNS fails on every node" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="120" width="222" height="12" as="geometry" />
+          <mxGeometry x="168" y="108" width="222" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S5_catch" value="&lt;i&gt;baseline mode (step: a miss)&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="120" width="126" height="12" as="geometry" />
+          <mxGeometry x="390" y="108" width="126" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S7_id" value="&lt;b&gt;S7&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="132" width="20" height="12" as="geometry" />
+          <mxGeometry x="62" y="120" width="20" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S7_name" value="Memory, OOM kills" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="132" width="86" height="12" as="geometry" />
+          <mxGeometry x="82" y="120" width="86" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S7_fault" value="a container outgrows its memory limit and crash-loops" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="132" width="222" height="12" as="geometry" />
+          <mxGeometry x="168" y="120" width="222" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S7_catch" value="&lt;i&gt;baseline, rules; oom incident&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="132" width="126" height="12" as="geometry" />
+          <mxGeometry x="390" y="120" width="126" height="12" as="geometry" />
         </mxCell>
         <mxCell id="band2" value="&lt;b&gt;Incident investigation&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#808080;" vertex="1" parent="1">
-          <mxGeometry x="0" y="144" width="62" height="36" as="geometry" />
+          <mxGeometry x="0" y="132" width="62" height="36" as="geometry" />
         </mxCell>
         <mxCell id="S8_id" value="&lt;b&gt;S8&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="144" width="20" height="12" as="geometry" />
+          <mxGeometry x="62" y="132" width="20" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S8_name" value="Bad application rollout" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="144" width="86" height="12" as="geometry" />
+          <mxGeometry x="82" y="132" width="86" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S8_fault" value="a readiness probe on the wrong port stalls the rollout" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="144" width="222" height="12" as="geometry" />
+          <mxGeometry x="168" y="132" width="222" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S8_catch" value="&lt;i&gt;probe_failure; no upgrade blamed&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="144" width="126" height="12" as="geometry" />
+          <mxGeometry x="390" y="132" width="126" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S14_id" value="&lt;b&gt;S14&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="156" width="20" height="12" as="geometry" />
+          <mxGeometry x="62" y="144" width="20" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S14_name" value="Bad image" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="156" width="86" height="12" as="geometry" />
+          <mxGeometry x="82" y="144" width="86" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S14_fault" value="a never-pushed tag (A) or an image that exits at start (B)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="156" width="222" height="12" as="geometry" />
+          <mxGeometry x="168" y="144" width="222" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S14_catch" value="&lt;i&gt;image_pull or crash_loop&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="156" width="126" height="12" as="geometry" />
+          <mxGeometry x="390" y="144" width="126" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S15_id" value="&lt;b&gt;S15&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="168" width="20" height="12" as="geometry" />
+          <mxGeometry x="62" y="156" width="20" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S15_name" value="Node outage" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="168" width="86" height="12" as="geometry" />
+          <mxGeometry x="82" y="156" width="86" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S15_fault" value="a worker stops; the control is planned maintenance" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="168" width="222" height="12" as="geometry" />
+          <mxGeometry x="168" y="156" width="222" height="12" as="geometry" />
         </mxCell>
         <mxCell id="S15_catch" value="&lt;i&gt;node_down with its pods&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="168" width="126" height="12" as="geometry" />
+          <mxGeometry x="390" y="156" width="126" height="12" as="geometry" />
         </mxCell>
         <mxCell id="band3" value="&lt;b&gt;False-positive control&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#F2F2F2;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#808080;" vertex="1" parent="1">
-          <mxGeometry x="0" y="180" width="62" height="22" as="geometry" />
+          <mxGeometry x="0" y="168" width="62" height="22" as="geometry" />
         </mxCell>
         <mxCell id="S10_id" value="&lt;b&gt;S10&lt;/b&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="62" y="180" width="20" height="22" as="geometry" />
+          <mxGeometry x="62" y="168" width="20" height="22" as="geometry" />
         </mxCell>
         <mxCell id="S10_name" value="Clean upgrade" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="82" y="180" width="86" height="22" as="geometry" />
+          <mxGeometry x="82" y="168" width="86" height="22" as="geometry" />
         </mxCell>
         <mxCell id="S10_fault" value="real upgrade with no fault (1.34 to 1.35)" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=0.75;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;" vertex="1" parent="1">
-          <mxGeometry x="168" y="180" width="222" height="22" as="geometry" />
+          <mxGeometry x="168" y="168" width="222" height="22" as="geometry" />
         </mxCell>
         <mxCell id="S10_catch" value="&lt;i&gt;no high finding, no pause&lt;/i&gt;" style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;rounded=1;absoluteArcSize=1;arcSize=6;fillColor=#FFFFFF;strokeColor=#1F5FAD;strokeWidth=1.25;align=left;align=left;spacingLeft=3;strokeColor=#BFBFBF;strokeWidth=0.5;strokeColor=#1F5FAD;strokeWidth=0.75;rounded=0;" vertex="1" parent="1">
-          <mxGeometry x="390" y="180" width="126" height="22" as="geometry" />
+          <mxGeometry x="390" y="168" width="126" height="22" as="geometry" />
         </mxCell>
-        <mxCell id="legend" value="The last column is each scenario's ground truth: a check kind (pre-change), a detection mode (runtime) or an incident type. Grey dashed rows are planned and have not run. S1, S3 and S6 also expect runtime evidence in Phase 2 (step mode, rollout monitor)." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
-          <mxGeometry x="0" y="206" width="516" height="20" as="geometry" />
+        <mxCell id="legend" value="The last column is each scenario's ground truth: a check kind (pre-change), a detection mode (runtime) or an incident type. S1, S3 and S6 also expect runtime evidence in Phase 2 (step mode, rollout monitor)." style="fontFamily=Times New Roman;fontSize=8;fontColor=#000000;html=1;whiteSpace=wrap;text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacing=0;fontColor=#404040;" vertex="1" parent="1">
+          <mxGeometry x="0" y="194" width="516" height="20" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

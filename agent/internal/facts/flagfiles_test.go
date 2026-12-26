@@ -166,12 +166,14 @@ func TestKubeletFlagFiles(t *testing.T) {
 			},
 		},
 		{
-			name: "an assignment that does not split is skipped",
+			// The flags that were read stay, but where every flag is set is unknown.
+			name: "an assignment that does not split leaves the items unknown",
 			files: map[string]string{
-				EtcDefaultKubelet: "KUBELET_EXTRA_ARGS=\"--unterminated\nKUBELET_EXTRA_ARGS='--ok=1'\n",
+				KubeadmFlagsEnv:   `KUBELET_KUBEADM_ARGS="--a=1"`,
+				EtcDefaultKubelet: "KUBELET_EXTRA_ARGS=\"--v=2 \\\n  --a=3\"\n",
 			},
-			wantFlags: []string{"--ok=1"},
-			wantItems: []FlagFile{item(EtcDefaultKubelet, "KUBELET_EXTRA_ARGS", "--ok=1")},
+			wantFlags: []string{"--a=1"},
+			wantItems: nil,
 		},
 		{
 			name: "normalization stays inside one assignment",
@@ -195,8 +197,26 @@ func TestKubeletFlagFiles(t *testing.T) {
 			if !reflect.DeepEqual(rec.Kubelet.FlagFiles, tc.wantItems) {
 				t.Errorf("kubelet.flag_files = %#v, want %#v", rec.Kubelet.FlagFiles, tc.wantItems)
 			}
-			checkFlagFiles(t, rec.Kubelet)
+			if tc.wantItems != nil || tc.wantFlags == nil {
+				checkFlagFiles(t, rec.Kubelet)
+			}
 		})
+	}
+}
+
+// A file that exists but cannot be read (here a directory in its place) is not the same as an
+// absent one: its flags are missing from kubelet.flags, so the items are unknown and noted.
+func TestKubeletFlagFilesUnreadableFile(t *testing.T) {
+	c := envCollector(t, map[string]string{
+		KubeadmFlagsEnv:                    `KUBELET_KUBEADM_ARGS="--a=1"`,
+		EtcDefaultKubelet + "/placeholder": "",
+	})
+	rec, notes := c.Collect("n", nil, collectedAt)
+	if !reflect.DeepEqual(rec.Kubelet.Flags, []string{"--a=1"}) || rec.Kubelet.FlagFiles != nil {
+		t.Errorf("kubelet = %+v, want the readable file's flags and null flag_files", rec.Kubelet)
+	}
+	if !slices.ContainsFunc(notes, func(s string) bool { return strings.Contains(s, EtcDefaultKubelet+" unreadable") }) {
+		t.Errorf("notes = %q, want one naming the unreadable file", notes)
 	}
 }
 

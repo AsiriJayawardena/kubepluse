@@ -66,6 +66,8 @@ kubectl apply --server-side -f charts/kubepulse/crds/     # Helm never upgrades 
 helm upgrade kubepulse charts/kubepulse --namespace default [-f your-values.yaml]
 ```
 
+Apply the CRDs first on every upgrade, not only when you know they changed. An agent newer than its `NodeFacts` CRD writes status fields the API server prunes, for example `status.kubelet.flag_files` (added 2026-12-25). Each collection then differs from what the object holds, so the agent rewrites the status every `agent.facts.intervalMinutes`, and core sees those fields as unknown.
+
 An upgrade keeps data: namespaces, the core PVC `kubepulse-core-data`, the metrics PVC
 `kubepulse-vm-data` and every custom resource stay in place. CI checks this on kind
 (`hack/smoke-chart.sh`): an `UpgradeAssessment` created before the upgrade still exists after it,

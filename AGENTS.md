@@ -65,7 +65,7 @@ Details: ADR-0004 (runtime data path) and ADR-0006 (technology stack).
 | `kb/` | KB entries (`k8s/`, `addons/`, `readiness/`), schema, fixtures, inventory | YAML |
 | `charts/kubepulse/` | Helm chart, CRDs, values schema | Helm |
 | `testbed/` | kind profiles and scripts, VM tier, snapshot tool | Bash, Python |
-| `scenarios/` | S1–S15, template, runner | Bash, YAML |
+| `scenarios/` | S1–S15 (14 scenarios; S12 withdrawn), template, runner | Bash, YAML |
 | `experiments/` | E1–E4, overhead measurement, analysis scripts | Python |
 | `results/` | Run outputs (gitignored except `results/summary/`) | n/a |
 | `paper/` | Paper sources (IEEE template) | LaTeX |

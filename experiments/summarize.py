@@ -35,6 +35,11 @@ SCOPE_NOTE = (
     "API scanner leaves uncovered, not a defect of the tool."
 )
 
+KNOWN_NOTE = (
+    "Real kubeadm upgrades (Tier 2) whose outcomes were known before the pre-registration was frozen; "
+    "never pooled with the Tier 1 tables (PREREG E1.3)."
+)
+
 
 def latest_final(exp: str) -> Path | None:
     root = RESULTS / exp / "final"
@@ -83,101 +88,113 @@ def summarize_e1(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
     dev_note = ["DEV RUN: synthetic inputs, not reportable."] if manifest.get("mode") != "final" else []
     tables: list[Table] = []
 
-    # ---------------------------------------------------------------- categories
-    expected_n = {
-        cat: m["categories"]["kubepulse"][cat]["tp"] + m["categories"]["kubepulse"][cat]["fn"]
-        for cat in SCORED_CATEGORIES
-    }
-    rows, csv_rows = [], []
-    for cat in SCORED_CATEGORIES:
-        row: list[Any] = [cat, expected_n[cat]]
-        for tool in TOOLS:
-            c = m["categories"][tool][cat]
-            row += [_cell(c), fmt_ci(c["recall"], c["recall_ci"]), fmt_ci(c["precision"], c["precision_ci"])]
-            csv_rows.append(
-                [
-                    cat,
-                    tool,
-                    expected_n[cat],
-                    c["tp"],
-                    c["fp"],
-                    c["fn"],
-                    c["precision"],
-                    *c["precision_ci"],
-                    c["recall"],
-                    *c["recall_ci"],
-                    "api" if tool in BASELINES else "all",
-                ]
-            )
-        rows.append(row)
-    cols = ["Category", "Expected"]
-    for tool in TOOLS:
-        cols += [
-            f"{TOOL_LABEL[tool]} TP/FP/FN",
-            f"{TOOL_LABEL[tool]} recall",
-            f"{TOOL_LABEL[tool]} precision",
-        ]
-    tables.append(
-        Table(
-            "e1-categories",
-            "E1: TP/FP/FN, recall and precision (Wilson 95% CI) per category and tool",
-            cols,
-            rows,
-            notes=[
-                *dev_note,
-                "Units are (object, category, target version) per condition; replicate runs of a "
-                "condition count once (PREREG E1 M2).",
-                "Strict scoring: every reported unit outside the scenario ground truth is a false positive.",
-                SCOPE_NOTE,
-            ],
-            align="lr" + "rll" * len(TOOLS),
-            csv_columns=[
-                "category",
-                "tool",
-                "expected",
-                "tp",
-                "fp",
-                "fn",
-                "precision",
-                "precision_low",
-                "precision_high",
-                "recall",
-                "recall_low",
-                "recall_high",
-                "tool_scope",
-            ],
-            csv_rows=csv_rows,
-        )
-    )
-    if m.get("categories_adjudicated"):
-        rows = []
+    # ---------------------------------------------------------------- categories, one table per group
+    groups = [("", "", m)] + [(f"-{name}", f" ({name} group)", g) for name, g in m["groups"].items()]
+    for suffix, label, g in groups:
+        group_note = [KNOWN_NOTE] if suffix else []
+        expected_n = {
+            cat: g["categories"]["kubepulse"][cat]["tp"] + g["categories"]["kubepulse"][cat]["fn"]
+            for cat in SCORED_CATEGORIES
+        }
+        rows, csv_rows = [], []
         for cat in SCORED_CATEGORIES:
-            row = [cat]
+            row: list[Any] = [cat, expected_n[cat]]
             for tool in TOOLS:
-                c = m["categories_adjudicated"][tool][cat]
-                row += [_cell(c), c.get("unclear", 0), fmt_ci(c["precision"], c["precision_ci"])]
+                c = g["categories"][tool][cat]
+                row += [
+                    _cell(c),
+                    fmt_ci(c["recall"], c["recall_ci"]),
+                    fmt_ci(c["precision"], c["precision_ci"]),
+                ]
+                csv_rows.append(
+                    [
+                        cat,
+                        tool,
+                        expected_n[cat],
+                        c["tp"],
+                        c["fp"],
+                        c["fn"],
+                        c["precision"],
+                        *c["precision_ci"],
+                        c["recall"],
+                        *c["recall_ci"],
+                        "api" if tool in BASELINES else "all",
+                    ]
+                )
             rows.append(row)
-        cols = ["Category"] + [
-            f"{TOOL_LABEL[t]} {x}" for t in TOOLS for x in ("TP/FP/FN", "unclear", "precision")
-        ]
+        cols = ["Category", "Expected"]
+        for tool in TOOLS:
+            cols += [
+                f"{TOOL_LABEL[tool]} TP/FP/FN",
+                f"{TOOL_LABEL[tool]} recall",
+                f"{TOOL_LABEL[tool]} precision",
+            ]
         tables.append(
             Table(
-                "e1-categories-adjudicated",
-                "E1: precision after the author's adjudication of unplanned units",
+                "e1-categories" + suffix,
+                "E1: TP/FP/FN, recall and precision (Wilson 95% CI) per category and tool" + label,
                 cols,
                 rows,
                 notes=[
                     *dev_note,
-                    "true_risk counts as TP, false_alarm as FP; unclear is left out of both (PREREG E1 M5).",
+                    *group_note,
+                    "Units are (object, category, target version) per condition; replicate runs of a "
+                    "condition count once (PREREG E1 M2).",
+                    "Strict scoring: every reported unit outside the scenario ground truth is a false "
+                    "positive.",
+                    SCOPE_NOTE,
                 ],
+                align="lr" + "rll" * len(TOOLS),
+                csv_columns=[
+                    "category",
+                    "tool",
+                    "expected",
+                    "tp",
+                    "fp",
+                    "fn",
+                    "precision",
+                    "precision_low",
+                    "precision_high",
+                    "recall",
+                    "recall_low",
+                    "recall_high",
+                    "tool_scope",
+                ],
+                csv_rows=csv_rows,
             )
         )
+        if g["categories_adjudicated"]:
+            rows = []
+            for cat in SCORED_CATEGORIES:
+                row = [cat]
+                for tool in TOOLS:
+                    c = g["categories_adjudicated"][tool][cat]
+                    row += [_cell(c), c.get("unclear", 0), fmt_ci(c["precision"], c["precision_ci"])]
+                rows.append(row)
+            cols = ["Category"] + [
+                f"{TOOL_LABEL[t]} {x}" for t in TOOLS for x in ("TP/FP/FN", "unclear", "precision")
+            ]
+            tables.append(
+                Table(
+                    "e1-categories-adjudicated" + suffix,
+                    "E1: precision after the author's adjudication of unplanned units" + label,
+                    cols,
+                    rows,
+                    notes=[
+                        *dev_note,
+                        *group_note,
+                        "true_risk counts as TP, false_alarm as FP; unclear is left out of both "
+                        "(PREREG E1 M5).",
+                    ],
+                )
+            )
 
     # ---------------------------------------------------------------- conditions
     rows = []
     for cond, entry in m["conditions"].items():
         row = [
             entry["scenario"],
+            entry["group"],
             cond.split("/", 1)[-1],
             len(entry["runs"]),
             "yes" if entry["negative"] else "no",
@@ -192,6 +209,7 @@ def summarize_e1(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
             "E1: TP/FP/FN per scenario condition and tool (all scored categories)",
             [
                 "Scenario",
+                "Group",
                 "Condition",
                 "Runs",
                 "Negative",
@@ -204,7 +222,7 @@ def summarize_e1(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
                 *dev_note,
                 "A condition is one configuration state; its runs are replicates (PREREG E1 units).",
             ],
-            align="llrlrr" + "r" * len(TOOLS),
+            align="lllrlrr" + "r" * len(TOOLS),
         )
     )
 
@@ -282,16 +300,53 @@ def summarize_e1(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
         )
     )
 
-    # ---------------------------------------------------------------- negatives
-    neg = m["negatives_fp"]
-    rows = [[cat, *[neg[t][cat] for t in TOOLS]] for cat in SCORED_CATEGORIES]
+    # ---------------------------------------------------------------- negatives, one table per group
+    for suffix, label, g in groups:
+        neg = g["negatives_fp"]
+        rows = [[cat, *[neg[t][cat] for t in TOOLS]] for cat in SCORED_CATEGORIES]
+        tables.append(
+            Table(
+                "e1-negatives" + suffix,
+                "E1: false positives on negative conditions (the scenario's risk is absent)" + label,
+                ["Category", *[TOOL_LABEL[t] for t in TOOLS]],
+                rows,
+                notes=[
+                    *dev_note,
+                    *([KNOWN_NOTE] if suffix else []),
+                    "Negative conditions: " + (", ".join(g["negative_conditions"]) or "none"),
+                ],
+            )
+        )
     tables.append(
         Table(
-            "e1-negatives",
-            "E1: false positives on negative conditions (the scenario's risk is absent)",
-            ["Category", *[TOOL_LABEL[t] for t in TOOLS]],
-            rows,
-            notes=[*dev_note, "Negative conditions: " + (", ".join(m["negative_conditions"]) or "none")],
+            "e1-unplanned-high",
+            "E1: KubePulse units outside the ground truth at severity high or above (H1c)",
+            [
+                "Group",
+                "Condition",
+                "Negative",
+                "Category",
+                "Kind",
+                "Namespace",
+                "Name",
+                "Severity",
+                "KB entry",
+            ],
+            [
+                [
+                    u["group"],
+                    u["condition"],
+                    "yes" if u["negative"] else "no",
+                    u["unit"][0],
+                    u["unit"][1],
+                    u["unit"][2] or "-",
+                    u["unit"][3],
+                    ", ".join(u["severities"]),
+                    ", ".join(u["kb_ids"]),
+                ]
+                for u in m["unplanned_high"]
+            ],
+            notes=[*dev_note, "Strict scoring, before adjudication. An empty table means none."],
         )
     )
 

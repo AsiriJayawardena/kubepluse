@@ -216,6 +216,59 @@ def test_category_totals_and_negatives(run_dir: Path) -> None:
     assert m["kb_coverage"]["other"] == {"entries": 1, "checkable": 0, "manual": 1}
 
 
+def test_other_groups_are_never_pooled_with_tier1(run_dir: Path, tmp_path: Path) -> None:
+    from experiments.summarize import summarize_e1
+
+    before = analyze_run(run_dir)
+    assert before["groups"] == {}
+    flag = ("flag_removed", "Node", "", "w1")
+    inputs = json.loads((run_dir / "inputs.json").read_text(encoding="utf-8"))
+    inputs += [
+        {**_input("S9/f", "S9/pre", "fault"), "group": "real-upgrade"},
+        {**_input("S10/c", "S10/clean", "control", negative=True), "group": "real-upgrade"},
+    ]
+    write_json(run_dir / "inputs.json", inputs)
+    with (run_dir / "units.jsonl").open("a", encoding="utf-8") as fh:
+        for iid in ("S9/f", "S10/c"):
+            fh.write(json.dumps(_unit(iid, "kubepulse", flag, kb_ids=["f"], severity="critical")) + "\n")
+    with (run_dir / "ground-truth.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(_expected("S9/f", flag, "f", "high")) + "\n")
+
+    m = analyze_run(run_dir)
+    for key in ("categories", "negatives_fp", "negative_conditions", "scenarios"):
+        assert m[key] == before[key], key
+    real = m["groups"]["real-upgrade"]
+    cell = real["categories"]["kubepulse"]["flag_removed"]
+    assert (cell["tp"], cell["fp"], cell["fn"]) == (1, 1, 0)
+    assert real["categories"]["kubepulse"]["api_removed"]["tp"] == 0
+    assert real["negatives_fp"]["kubepulse"]["flag_removed"] == 1
+    assert real["negative_conditions"] == ["S10/clean"]
+    summarize_e1(run_dir, tmp_path / "s", adjudication=None, command="test")
+    real_md = (tmp_path / "s" / "e1-categories-real-upgrade.md").read_text(encoding="utf-8")
+    assert "known before the pre-registration" in real_md
+    assert "flag_removed | 1 | 1/1/0" in real_md
+    tier1_md = (tmp_path / "s" / "e1-categories.md").read_text(encoding="utf-8")
+    assert "flag_removed | 0 | 0/0/0" in tier1_md
+    assert "known before the pre-registration" not in tier1_md
+
+
+def test_unplanned_high_lists_only_high_kubepulse_units_outside_the_ground_truth(run_dir: Path) -> None:
+    assert analyze_run(run_dir)["unplanned_high"] == []  # the fixture's units are planned, or a baseline's
+    with (run_dir / "units.jsonl").open("a", encoding="utf-8") as fh:
+        for iid, name, severity in (
+            ("S2/f2", "one-run-only", "high"),
+            ("S2/c1", "on-a-negative", "critical"),
+            ("S2/f1", "too-low", "medium"),
+        ):
+            key = ("api_removed", "CronJob", "x", name)
+            fh.write(json.dumps(_unit(iid, "kubepulse", key, kb_ids=["k"], severity=severity)) + "\n")
+    rows = analyze_run(run_dir)["unplanned_high"]
+    assert [(r["condition"], r["unit"][3], r["severities"], r["negative"]) for r in rows] == [
+        ("S2/neg", "on-a-negative", ["critical"], True),
+        ("S2/pre", "one-run-only", ["high"], False),
+    ]
+
+
 def test_parity_lists_every_disagreement(run_dir: Path) -> None:
     analyze_run(run_dir)
     rows = [
@@ -296,6 +349,7 @@ def test_summary_tables(run_dir: Path, tmp_path: Path) -> None:
         "e1-conditions",
         "e1-api-parity",
         "e1-negatives",
+        "e1-unplanned-high",
         "e1-determinism",
         "e1-cost",
         "e1-kb-coverage",

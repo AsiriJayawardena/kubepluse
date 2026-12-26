@@ -42,6 +42,29 @@ def test_final_is_refused_by_the_gates_and_the_refusal_is_recorded(
     assert not (tmp_path / "final" / "refused" / "inputs.json").exists()  # nothing was analysed
 
 
+def test_final_inputs_keep_the_real_upgrades_in_their_own_group() -> None:
+    """Only the input list is built here: no snapshot is read and no tool runs."""
+    specs = e1run.final_inputs(CFG, nz.kb_categories(REPO / "kb"))
+    real = [s for s in specs if s.group == "real-upgrade"]
+    assert {s.scenario.split("-")[0] for s in real} == {"S9", "S10", "S13"}
+    assert {s.group for s in specs} == {"tier1", "real-upgrade"}
+    for s in specs:
+        root = "tier2" if s.group == "real-upgrade" else "scenarios"
+        if s.kind == "snapshot":
+            assert s.path.is_relative_to(REPO / "results" / root)
+        assert s.record()["group"] == s.group
+    assert {(s.scenario.split("-")[0], s.run) for s in real if s.role == "excluded"} == {
+        ("S9", "first-fault"),
+        ("S9", "fault-1"),
+        ("S13", "fault-1"),
+    }
+    assert {s.condition for s in real if s.negative} == {
+        "S9-removed-kubelet-flag/pre-accepted-flag",
+        "S10-clean-upgrade/pre-clean",
+        "S13-cgroup-v1/pre-cgroup-v2",
+    }
+
+
 def test_dev_inputs_are_generated_inside_the_run_directory(tmp_path: Path) -> None:
     kb = nz.kb_categories(REPO / "kb")
     specs = e1run.dev_inputs(

@@ -1,6 +1,6 @@
 ---
 name: upgrade-replay
-description: How to perform or emulate Kubernetes upgrades for KubePulse experiments - fault-equivalent injection on kind (Tier 1), real kubeadm upgrades on VMs (Tier 2, including the 1.23 to 1.24 S1 validation, S9, S10, S12, S13), and managed-cloud runs (Tier 3 GKE/EKS/AKS, including node-pool upgrades for cohort mode) with budget and teardown rules. Use when a scenario needs a real upgrade, when validating an equivalence claim, or before touching any cloud cluster.
+description: How to perform or emulate Kubernetes upgrades for KubePulse experiments - fault-equivalent injection on kind (Tier 1), real kubeadm upgrades on VMs (Tier 2, including the 1.23 to 1.24 S1 validation, S9, S10, S13), and managed-cloud runs (Tier 3 GKE/EKS/AKS, including node-pool upgrades for cohort mode) with budget and teardown rules. Use when a scenario needs a real upgrade, when validating an equivalence claim, or before touching any cloud cluster.
 ---
 
 # Upgrade replay
@@ -11,7 +11,7 @@ description: How to perform or emulate Kubernetes upgrades for KubePulse experim
 |---|---|---|---|---|
 | 0 | Fixtures and synthetic signals | no | Unit tests | free |
 | 1 | kind | no (fault-equivalent) | Most runs, all repetitions | free |
-| 2 | kubeadm on local or cloud VMs | yes | Equivalence validation (S1, S11); S9, S10, S12 validation, S13 | low |
+| 2 | kubeadm on local or cloud VMs | yes | Equivalence validation (S1, S11); S9, S10, S13 | low |
 | 3 | Managed cloud | yes, provider-driven | Read-only scans, portability, node-pool upgrades (cohort mode), overhead at scale | money and time |
 
 ## Fault-equivalence table
@@ -22,7 +22,6 @@ description: How to perform or emulate Kubernetes upgrades for KubePulse experim
 | kubeadm 1.24 adds the control-plane taint | Adds `node-role.kubernetes.io/control-plane:NoSchedule` | `kc taint nodes -l node-role.kubernetes.io/control-plane node-role.kubernetes.io/control-plane:NoSchedule` | Tier 2 (S11) |
 | API removal | The API server stops serving the group/version | A second kind cluster at the target version plus `kubectl apply --dry-run=server` of the old manifests | Tier 1 at the target version (S2) |
 | Removed kubelet flag | The kubelet refuses to start | Not injectable on kind | Tier 2 (S9) |
-| containerd 1.x on 1.39 (retargeted from 1.36; enforcement was deferred three times, see scenarios.md S12) | The kubelet requires containerd ≥ 2.0 | Not injectable (the node image bundles the runtime) | Tier 2 (S12) |
 | cgroup v1 on 1.35 | The kubelet does not start by default | Not injectable (kind inherits the host's cgroup mode) | Tier 2 (S13) |
 | Node-pool image change (MTU, runtime) | New nodes differ from old ones | A per-node change on one kind worker (S4) | Tier 3 node pool |
 

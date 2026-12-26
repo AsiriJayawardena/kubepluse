@@ -14,7 +14,7 @@
 |---|---|---|
 | 0 | KB fixtures and synthetic signals | Unit tests for check kinds, detectors and providers (recorded responses) |
 | 1 | kind (`default`, `calico-rr`, `calico-rr-v1-23`) | Most scenario runs and all repetitions; fault-equivalent injection |
-| 2 | kubeadm on VMs (local or small cloud VMs) | One real upgrade per scenario that claims equivalence; node-level scenarios (S9, S12 validation, S13); the S10 clean upgrade |
+| 2 | kubeadm on VMs (local or small cloud VMs) | One real upgrade per scenario that claims equivalence; node-level scenarios (S9, S13); the S10 clean upgrade |
 | 3 | Managed cloud (GKE Standard; EKS or AKS) | Read-only scans of real clusters (false-positive rate), install portability, node-pool upgrade runs for cohort mode, overhead at realistic scale |
 
 Procedures and the cloud checklist live in the `upgrade-replay` skill. The guard hook plus `.claude/sandbox-contexts` stop agents from changing any cluster the user has not listed.

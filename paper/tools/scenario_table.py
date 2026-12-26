@@ -52,11 +52,10 @@ CATALOGUE = "docs/specs/scenarios.md"
 RUNS = ("results/scenarios", "results/tier2")
 
 # Scenarios in the catalogue with no run directory: why they have not run. Status text only, no
-# result. Source: docs/specs/scenarios.md (tiers, S12's block) and ADR-0003 (Tier 2 is kubeadm VMs).
+# result. Source: docs/specs/scenarios.md (tiers) and ADR-0003 (Tier 2 is kubeadm VMs).
 NOT_RUN_REASON = {
     "S9": "not run: Tier 2 only, needs kubeadm VMs",
     "S10": "not run: its real upgrade is Tier 2 (VMs); its Tier 1 part is every control run",
-    "S12": "not run: blocked until Kubernetes 1.39 is released and swept into the KB",
     "S13": "not run: Tier 2 only, needs kubeadm VMs",
 }
 

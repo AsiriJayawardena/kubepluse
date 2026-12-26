@@ -52,7 +52,7 @@ Nothing is parked; `docs/roadmap.md` orders the work into phases.
 4. `Use the graph-engineer subagent to implement the snapshot tool v1 (data-formats §1) with the privacy rules and tests.`
 5. `Load the related-work-check skill and verify the first 12 items in docs/research/related-work.md, keeping a search log.`
 
-**Phase 1:** use `kb-curator` for the 1.24–1.37 inventory, then entries, then `kb-v1`; `graph-engineer` for the graph, the 12 check kinds and `kubepulse analyze`; `scenario-engineer` for S2, S3, S6, S9, S11, S12 and S13; `eval-analyst` for E1.
+**Phase 1:** use `kb-curator` for the 1.24–1.37 inventory, then entries, then `kb-v1`; `graph-engineer` for the graph, the 12 check kinds and `kubepulse analyze`; `scenario-engineer` for S2, S3, S6, S9, S11 and S13; `eval-analyst` for E1.
 
 **Phase 2:** use `node-agent-engineer` (agent, canary, otelcol), `platform-engineer` (VictoriaMetrics, kube-state-metrics, chart), `core-service-engineer` (informers, controllers, change journal, incident controller, store, API) and `detector-engineer` (features, modes, detectors); then `scenario-engineer` for S14 and S15, and `eval-analyst` for E2 and overhead.
 

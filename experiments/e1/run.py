@@ -74,6 +74,7 @@ class InputSpec:
     namespace_wildcard: bool = False
     negative: bool = False
     excluded: str | None = None
+    group: str = "tier1"
     expected: list[dict[str, Any]] = field(default_factory=list)
 
     def record(self) -> dict[str, Any]:
@@ -94,6 +95,7 @@ class InputSpec:
             else None,
             "namespace_wildcard": self.namespace_wildcard,
             "negative": self.negative,
+            "group": self.group,
             "excluded": self.excluded,
         }
 
@@ -220,6 +222,8 @@ def final_inputs(cfg: Mapping[str, Any], kb: Mapping[str, KBInfo]) -> list[Input
     for slug, sc in cfg["scenarios"].items():
         scenario_yaml = REPO / "scenarios" / slug / "scenario.yaml"
         target = str(sc["target"])
+        group = str(sc.get("group") or "tier1")
+        runs_root = REPO / str(sc.get("runs_root") or "results/scenarios")
         for run, reason in (sc.get("excluded_runs") or {}).items():
             specs.append(
                 InputSpec(
@@ -228,18 +232,19 @@ def final_inputs(cfg: Mapping[str, Any], kb: Mapping[str, KBInfo]) -> list[Input
                     run,
                     "excluded",
                     "snapshot",
-                    REPO / "results" / "scenarios" / slug / run,
+                    runs_root / slug / run,
                     target,
                     f"{slug}/excluded",
                     [],
                     scenario_yaml,
                     excluded=str(reason),
+                    group=group,
                 )
             )
         for item in sc.get("inputs") or []:
             for role in item["roles"]:
                 for run in sc["runs"].get(role) or []:
-                    path = REPO / "results" / "scenarios" / slug / run / item["snapshot"]
+                    path = runs_root / slug / run / item["snapshot"]
                     spec = InputSpec(
                         f"{slug}/{run}/{item['snapshot']}",
                         slug,
@@ -252,6 +257,7 @@ def final_inputs(cfg: Mapping[str, Any], kb: Mapping[str, KBInfo]) -> list[Input
                         item["ground_truth"],
                         scenario_yaml,
                         negative=bool(item.get("negative")),
+                        group=group,
                     )
                     if not (path / "meta.json").is_file():
                         spec.excluded = f"snapshot missing: {_rel(path)} has no meta.json (exclusion X1)"
@@ -272,6 +278,7 @@ def final_inputs(cfg: Mapping[str, Any], kb: Mapping[str, KBInfo]) -> list[Input
                 current=str(item["current"]),
                 namespace_wildcard=bool(cfg.get("manifest_namespace_wildcard")),
                 negative=bool(item.get("negative")),
+                group=group,
             )
             if not path.is_dir():
                 spec.excluded = f"manifests missing: {_rel(path)} (exclusion X1)"

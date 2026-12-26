@@ -137,16 +137,11 @@ func TestCollectFixtures(t *testing.T) {
 				if !slices.Equal(r.Kubelet.Flags, wantFlags) {
 					t.Errorf("kubelet.flags = %q, want %q", r.Kubelet.Flags, wantFlags)
 				}
-				// The unterminated KUBELET_EXTRA_ARGS and OTHER_VAR give no item; the token is
-				// redacted inside flag_files as in kubelet.flags.
-				wantItems := []FlagFile{
-					{File: KubeadmFlagsEnv, Var: "KUBELET_KUBEADM_ARGS", Flags: wantFlags[:2]},
-					{File: EtcDefaultKubelet, Var: "KUBELET_EXTRA_ARGS", Flags: wantFlags[2:]},
+				// The fixture's unterminated KUBELET_EXTRA_ARGS does not split, so where every
+				// flag is set is unknown.
+				if r.Kubelet.FlagFiles != nil {
+					t.Errorf("kubelet.flag_files = %+v, want null", r.Kubelet.FlagFiles)
 				}
-				if !reflect.DeepEqual(r.Kubelet.FlagFiles, wantItems) {
-					t.Errorf("kubelet.flag_files = %+v, want %+v", r.Kubelet.FlagFiles, wantItems)
-				}
-				checkFlagFiles(t, r.Kubelet)
 				if r.StaticPods == nil || len(r.StaticPods) != 0 {
 					t.Errorf("static_pods = %#v, want known-empty []", r.StaticPods)
 				}
@@ -333,11 +328,11 @@ func TestParseKubeletEnvAndLines(t *testing.T) {
 		{Var: "KUBELET_KUBEADM_ARGS", Flags: []string{"--a=1", "--b=2"}},
 		{Var: "KUBELET_EXTRA_ARGS", Flags: []string{"--c=3"}},
 	}
-	if got := parseKubeletEnv(text); !reflect.DeepEqual(got, want) {
-		t.Errorf("parseKubeletEnv = %+v, want %+v", got, want)
+	if got, ok := parseKubeletEnv(text); ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("parseKubeletEnv = %+v (complete %v), want %+v and not complete", got, ok, want)
 	}
-	if got := parseKubeletEnv(""); got == nil || len(got) != 0 {
-		t.Errorf("parseKubeletEnv(\"\") = %#v, want []", got)
+	if got, ok := parseKubeletEnv(""); !ok || got == nil || len(got) != 0 {
+		t.Errorf("parseKubeletEnv(\"\") = %#v (complete %v), want [] and complete", got, ok)
 	}
 	if got := pySplitLines("a\nb\r\nc\rd\n"); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
 		t.Errorf("pySplitLines = %q", got)

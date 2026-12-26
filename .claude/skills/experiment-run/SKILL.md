@@ -40,8 +40,8 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
 
 - **Unit:** an (object, category, target version) triple. Categories: `api_removed`, `label_removed`, `taint_added`, `flag_removed`, `node_requirement`, `field_removed`, `default_changed`, `config_value`, `component_version`, `readiness`.
 - **Inputs:**
-  - Tier 1 snapshots from S1, S2, S11 and S12, fault and control, plus the readiness pre-change parts of S3 and S6 (the frozen list is `experiments/e1/config.yaml` and PREREG E1.3)
-  - Tier 2 runs of S9, S13, S10 and S1 validation
+  - Tier 1 snapshots from S1, S2 and S11, fault and control, plus the readiness pre-change parts of S3 and S6 (the frozen list is `experiments/e1/config.yaml` and PREREG E1.3)
+  - Tier 2 runs of S9, S13 and S10 (config `group: real-upgrade`): outcomes known before the freeze, so they get their own tables and are never pooled with Tier 1 (PREREG E1.3). S1 validation joins by amendment if it runs
   - read-only Tier 3 snapshots, used for precision review and cost only
   - synthetic snapshots for cost
 - **Ground truth:** `scenario.yaml`. For Tier 3 (no upgrade happens), the author judges each finding true risk, false alarm or unclear, with a one-line reason, using a written protocol. Report these separately as precision estimates.

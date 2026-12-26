@@ -11,7 +11,7 @@ from kubepulse import __version__
 from kubepulse.cli import main
 from kubepulse.snapshot.writer import write_snapshot
 
-from conftest import node
+from conftest import SCHEMA_PATH, TEST_KB, node
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -100,6 +100,16 @@ def test_snapshot_validate_rejects_flag_files_that_disagree(
     record = json.dumps(_record_with_flag_files(["--v=3"]))
     (tmp_path / "nodefacts.yaml").write_text(f"- {record}\n", encoding="utf-8")
     assert main(["snapshot", "validate", str(tmp_path)]) == 2
+    assert "kubelet.flag_files" in capsys.readouterr().err
+
+
+def test_analyze_rejects_flag_files_that_disagree(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # data-formats §2: `analyze` refuses a snapshot whose flag_files do not concatenate to kubelet.flags.
+    (tmp_path / "meta.yaml").write_text('current_version: "1.23"\n', encoding="utf-8")
+    record = json.dumps(_record_with_flag_files(["--v=3"]))
+    (tmp_path / "nodefacts.yaml").write_text(f"- {record}\n", encoding="utf-8")
+    argv = ["analyze", "--snapshot", str(tmp_path), "--target", "1.24"]
+    assert main([*argv, "--kb", str(TEST_KB), "--schema", str(SCHEMA_PATH)]) == 2
     assert "kubelet.flag_files" in capsys.readouterr().err
 
 
