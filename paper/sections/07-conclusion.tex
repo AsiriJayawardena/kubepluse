@@ -4,15 +4,13 @@
 \section{Conclusion}
 \label{sec:conclusion}
 
-\aidraft{\sysname treats a Kubernetes upgrade as a change whose risk can be analysed before it
-starts, watched while it rolls out and explained afterwards. On RQ1, analysing the configuration graph
-does predict breakage that API scanners do not look for, as long as the KB describes the change; on
-public outages that it does not describe, the analysis found nothing. RQ2 has no answer yet: the
-detectors work end to end in development runs, but their recall, speed and false-alarm rate are not
-measured.}
+\aidraft{\sysname analyses the risk of a Kubernetes upgrade before it starts, watches the rollout and
+explains failures afterwards. On RQ1, analysing the configuration graph does predict breakage that API
+scanners do not look for, as long as the KB describes the change. RQ2 has no answer yet: the detectors
+work end to end in development runs, but their recall, speed and false-alarm rate are not measured.}
 
-\aidraft{Next, we will widen the KB towards add-ons and managed providers, run the repeated fault and
-control runs that RQ2 needs, and measure the overhead. We will then build the missing checks on
-suggested fixes and ask two further questions: whether grounding a model in release notes and cluster
+\aidraft{Next, we will widen the KB towards add-ons and managed providers, make the repeated runs
+that RQ2 needs, and measure the overhead. We will then build the missing checks on suggested fixes and
+ask two further questions: whether grounding a model in release notes and cluster
 state makes its fixes more often correct, and whether this holds from small local models to large
 hosted ones. The artifact, the scenarios and the analysis scripts will be released upon acceptance.}

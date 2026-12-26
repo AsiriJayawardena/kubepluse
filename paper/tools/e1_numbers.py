@@ -48,14 +48,14 @@ CATEGORY_TEXT = {
 }
 # What each check kind reports, in the order of data-formats section 3.2, and the scenario that plants it.
 CHECK_KINDS = (
-    ("selector_depends_on_label", "its nodes change once a label is gone", "S1"),
+    ("selector_depends_on_label", "its nodes change when a label goes", "S1"),
     ("toleration_missing_for_taint", "it loses nodes that gain a taint", "S11"),
     ("pdb_blocks_drain", "it allows no eviction during a drain", "S6"),
     ("webhook_blocks_on_failure", "it fails closed, backend fragile", "S3"),
     ("api_removed", "written with a removed API version", "S2"),
     ("field_removed", "it sets a removed or ignored field", None),
     ("default_changed", "it relies on a changing default", None),
-    ("flag_removed", "a component runs with a removed flag", "S9"),
+    ("flag_removed", "a component uses a removed flag", "S9"),
     ("node_requirement", "a node fails a new requirement", "S13"),
     ("config_value", "a value is no longer valid", None),
     ("component_version", "an add-on version is unsupported", None),

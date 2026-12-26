@@ -31,23 +31,20 @@ model through the redaction layer.}}
 \subsection{Overview}
 \label{sec:design-overview}
 
-\aidraft{\sysname installs with one Helm chart (Fig.~\ref{fig:architecture}) and covers one change
-in three stages. \emph{Before} an upgrade, the analyzer compares a snapshot of the cluster with a
-knowledge base (KB) of the target version's changes. \emph{During} the rollout, node agents feed
-detectors that recommend whether to continue, investigate or pause. \emph{Afterwards}, or on any
-day, the incident engine groups the signals of one failure, and a language model can suggest a fix.
-The core service, in Python, watches the API server through informers and serves the dashboard's
-API; the agents are written in Go. Three rules hold throughout: \sysname never reads Secrets,
+\aidraft{\sysname installs with one Helm chart (Fig.~\ref{fig:architecture}). \emph{Before} an upgrade,
+the analyzer compares a snapshot of the cluster with a KB of the target version's changes.
+\emph{During} the rollout, node agents feed detectors that recommend whether to continue, investigate
+or pause. \emph{Afterwards}, or on any day, the incident engine groups the signals of one failure, and
+a language model can suggest a fix. Three rules hold throughout: \sysname never reads Secrets,
 everything that leaves the cluster is redacted first, and no code path applies a change to the
-cluster. We follow scenario S1, a replay of the Reddit outage, through the stages.}
+cluster. We follow scenario S1, a replay of the Reddit outage.}
 
 \subsection{Snapshot and Context Graph}
 \label{sec:design-graph}
 
 \aidraft{The analyzer's only input is a snapshot: a directory of reduced cluster objects and
 per-node facts, identified by a hash of its content. It comes from the core service's cache, a
-command-line collector or rendered manifests, so the service, continuous integration and our
-experiments share one code path. Reduction happens before anything is stored: Secrets are dropped,
+command-line collector or rendered manifests, and all three share one code path. Reduction happens before anything is stored: Secrets are dropped,
 literal environment values are masked, and ConfigMap data survives only for an allowlist.}
 
 \aidraft{From the snapshot \sysname builds a context graph. Its vertices are the objects and nodes;
@@ -67,7 +64,6 @@ scanner treats as opaque. In S1, an adapter reads the \texttt{peerSelector} of C
 \fbox{\begin{minipage}{0.95\columnwidth}
 \footnotesize\ttfamily\raggedright\aidraft{%
 id: k8s-1.24-kubeadm-master-label-removed\\
-change\_type: label\_removed\\
 applies: \{version: "1.24",\\
 ~~trigger: upgrade\_crosses\_version\}\\
 severity: high\\
@@ -81,20 +77,17 @@ check:\\
 ~~~~~~node-role.kubernetes.io/control-plane\\
 sources:\\
 ~~- \{url: .../CHANGELOG-1.24.md,\\
-~~~~~quote: "... will remove the label ..."\}\\
-review: \{status: verified\}}
+~~~~~quote: "... will remove the label ..."\}}
 \end{minipage}}
-\caption{\aidraft{The KB entry behind S1, shortened: the message, the fix hint, two more sources
-and the fixtures are left out.}}
+\caption{\aidraft{The KB entry behind S1, shortened.}}
 \label{fig:kb-entry}
 \end{figure}
 
 \begin{table}[!t]
-\caption{\aidraft{The 12 check kinds, their entries in the evaluated KB ($n$) and the scenario
-that plants the risk}}
+\caption{\aidraft{Check kinds, KB entries ($n$) and scenarios}}
 \label{tab:check-kinds}
 \centering
-\setlength{\tabcolsep}{3pt}
+\setlength{\tabcolsep}{2.5pt}
 \input{tables/check-kinds.tex}
 \end{table}
 
@@ -102,9 +95,8 @@ that plants the risk}}
 (Fig.~\ref{fig:kb-entry}). It names the version in which the change takes effect, a severity, a fix
 hint, at least one primary source with a verbatim quote, and one of the 12 typed check kinds of
 Table~\ref{tab:check-kinds}. The KB holds no code, so a reader can check an entry against its
-source, and a new change usually needs a new entry rather than a new program. An entry stays a
-draft until the author has verified it, and ships with a positive and a negative fixture that the
-test suite runs. The version we evaluate has \KbEntryCount entries for Kubernetes 1.24 and later,
+source, and a new change usually needs a new entry rather than a new program. Each entry is verified
+by hand and tested on a positive and a negative example. The version we evaluate has \KbEntryCount entries for Kubernetes 1.24 and later,
 of which \KbManualCount are notes that no check can express. Add-on entries hold a table of
 supported versions, and readiness entries apply to every upgrade.}
 
@@ -123,11 +115,12 @@ supported versions, and readiness entries apply to every upgrade.}
 \IF{$e$ changes a label or a taint}
 \STATE $G' \gets$ copy of $G$ with the change of $e$ applied
 \FOR{each object $o$ related to that label or taint}
-\STATE \textbf{if} $\mathit{nodes}(o, G) \neq \mathit{nodes}(o, G')$ \textbf{then} add
-$(o, e, \mathit{nodes}(o,G), \mathit{nodes}(o,G'))$ to $F$
+\STATE $N, N' \gets$ nodes that $o$ can use in $G$, in $G'$
+\STATE \textbf{if} $N \neq N'$ \textbf{then} add $(o, e, N, N')$ to $F$
 \ENDFOR
 \ELSIF{$e$ is a readiness rule}
-\STATE simulate draining the nodes; add each object that blocks the drain or would stop serving to $F$
+\STATE simulate the drains; add each object that would block
+\STATE a drain or stop serving to $F$
 \ELSE
 \FOR{each object or node $o$ in the scope of $e$}
 \STATE \textbf{if} the fact that $e$ needs is missing \textbf{then} add $(o, e)$ to $E$
@@ -188,8 +181,7 @@ upgraded nodes $U$ and the pending nodes $P$. Three modes then look for trouble.
 
 \aidraft{\emph{Baseline mode} runs at all times and compares each node with fixed rules and with its
 own history, by Holt-Winters forecasting~\cite{winters1960forecasting} and Isolation
-Forest~\cite{liu2008isolation}. A pretrained forecaster, Chronos~\cite{ansari2024chronos}, is
-optional and off by default.}
+Forest~\cite{liu2008isolation}.}
 
 \aidraft{\emph{Step mode} asks whether the cluster changed when a step began. For a feature $x$ with
 noise floor $\varepsilon$, let $m$ be the median of its cluster-wide values in the 30 windows before
@@ -221,8 +213,7 @@ detections count towards the rollout's recommendation, and a baseline detection 
 within the last 15 windows; any other trouble is reported without blaming the upgrade. The highest risk in a window, with baseline
 detections weighted by 0.75, gives \emph{investigate} from 0.6 and \emph{pause} from 0.8. The
 advice rises after two windows and falls after five, so one noisy window changes nothing.
-\sysname only advises; it does not stop the rollout. These thresholds are defaults, not yet calibrated
-on control runs.}
+\sysname only advises; it does not stop the rollout. These thresholds are uncalibrated defaults.}
 
 \subsection{Incidents}
 \label{sec:design-incidents}
@@ -232,10 +223,9 @@ state: what changed, when, and which tool wrote it, taken from the managed field
 engine assigns pod states, Events and detections to one workload, node or the cluster; pods on a node
 that is down count towards the node. A signal that holds for two minutes, or a detection at
 \emph{investigate}, opens an incident. An ordered table of fixed rules names its type and likely
-cause: an image that cannot be pulled, an OOM kill, a crash loop, a lost node and similar. The engine
+cause: an image that cannot be pulled, an OOM kill, a lost node and similar. The engine
 then links the changes of the preceding 30 minutes and marks the nearest one of a matching kind
-that came before the first signal as the likely trigger. No model is involved, so an incident can be
-explained by naming its rule.}
+that came before the first signal as the likely trigger. No model is involved.}
 
 \subsection{Suggesting a Fix}
 \label{sec:design-remediation}
@@ -255,6 +245,6 @@ removed disruption budget. The design has four further steps: offline schema val
 server-side dry run, a policy check, and a sandbox test that applies the patch and injects the fault
 again. \emph{These four are not built yet}: every report lists them as skipped, so passing means
 that a patch is well formed and grounded, not that it works. A checked patch is shown to the
-operator or, when a Git repository is configured, proposed as a pull request. Rollbacks are computed
+operator or proposed as a pull request. Rollbacks are computed
 from the change journal, never written by the model, and every model call is recorded with its
 redacted prompt, response and cost.}

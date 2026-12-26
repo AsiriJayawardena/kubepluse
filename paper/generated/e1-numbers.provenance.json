@@ -1,6 +1,6 @@
 {
   "generated_by": "python paper/tools/e1_numbers.py",
-  "git_sha": "c5d351bfbe40969980b745edd54525aed885222a",
+  "git_sha": "052e2e012f3f97704fa0171f2186109f1ac7111c",
   "inputs": {
     "results/summary/e1/e1-categories-real-upgrade.csv": "c642ca47a885915a94b3664365c9dd8a846d346ac28835df1498401e70576fa2",
     "results/summary/e1/e1-categories.csv": "ff8cd447a17a880ae8adca73fd65a6e2cc9bfdb327fac4fcc754c76a9a608022",

@@ -4,14 +4,14 @@
 \toprule
 Check kind & Reports an object when & $n$ & Scen. \\
 \midrule
-selector\_depends\_on\_label & its nodes change once a label is gone & 1 & S1 \\
+selector\_depends\_on\_label & its nodes change when a label goes & 1 & S1 \\
 toleration\_missing\_for\_taint & it loses nodes that gain a taint & 1 & S11 \\
 pdb\_blocks\_drain & it allows no eviction during a drain & 1 & S6 \\
 webhook\_blocks\_on\_failure & it fails closed, backend fragile & 1 & S3 \\
 api\_removed & written with a removed API version & 40 & S2 \\
 field\_removed & it sets a removed or ignored field & 47 & -- \\
 default\_changed & it relies on a changing default & 1 & -- \\
-flag\_removed & a component runs with a removed flag & 78 & S9 \\
+flag\_removed & a component uses a removed flag & 78 & S9 \\
 node\_requirement & a node fails a new requirement & 17 & S13 \\
 config\_value & a value is no longer valid & 6 & -- \\
 component\_version & an add-on version is unsupported & 8 & -- \\

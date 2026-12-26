@@ -10,30 +10,26 @@
 \label{sec:related}
 
 \aidraft{\emph{Pre-change analysis.} Pluto, kubent and kubepug find objects that use
-deprecated or removed API versions, reading manifest files, Helm releases or a live
-cluster~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}. Platform vendors gate upgrades in
-a similar way: CoreWeave's managed service refuses an upgrade while deprecated APIs are in
-use~\cite{coreweave-cks}, and Red Hat Insights shows OpenShift users a checklist of known upgrade
-risks learned from its fleet~\cite{dosek2023upgraderisks}. Chkk describes a commercial platform
-that validates safety before, during and after lifecycle actions~\cite{chkk-platform}; its method
-is not documented, so we compare it only qualitatively. Research has tested configuration changes
-against a system's own code (ctest~\cite{sun2020ctest}) and perturbed the cluster state that
+deprecated or removed API versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}. Among
+vendors, CoreWeave refuses an upgrade while deprecated APIs are in use~\cite{coreweave-cks}, Red Hat
+Insights lists known upgrade risks learned from its fleet~\cite{dosek2023upgraderisks}, and Chkk
+describes a commercial platform that validates safety around lifecycle
+actions~\cite{chkk-platform}, without documenting its method. Research has tested configuration
+changes against a system's own code (ctest~\cite{sun2020ctest}) and perturbed the cluster state that
 Kubernetes controllers observe (Sieve~\cite{sun2022sieve}). \sysname instead checks a cluster's
 objects against the documented changes of a target version, without a test suite.}
 
 \aidraft{\emph{Detection during changes.} Gandalf correlates failure signals with ongoing
 rollouts in a large cloud and decides whether each rollout may proceed~\cite{li2020gandalf}.
 SCWarn identifies bad software changes through multimodal anomaly detection~\cite{zhao2021scwarn}.
-Coroot audits each application about half an hour after a new version is deployed and compares it
-with the previous version~\cite{coroot-deploytracking}. These systems target application or
-service rollouts; \sysname targets node-by-node Kubernetes upgrades, where the upgraded and the
-pending nodes form natural cohorts.}
+Coroot compares each newly deployed application version with the previous
+one~\cite{coroot-deploytracking}. These systems target application or service rollouts; \sysname
+targets node-by-node Kubernetes upgrades, where upgraded and pending nodes form natural cohorts.}
 
 \aidraft{\emph{LLMs for operations.} K8sGPT scans clusters and explains problems in
 plain language~\cite{k8sgpt}. AIOpsLab~\cite{chen2025aiopslab} and ITBench~\cite{jha2025itbench}
-evaluate AI agents on injected faults and real-world scenarios. \sysname gives the model a narrower
-role: it suggests a fix from numbered evidence, and code checks the answer.
-Table~\ref{tab:related} summarises the documented capabilities.}
+evaluate AI agents on injected faults and real-world scenarios. In \sysname the model has a narrower
+role: it suggests a fix from numbered evidence, and code checks the answer (Table~\ref{tab:related}).}
 
 \begin{table}[!t]
 \caption{\aidraft{Documented capabilities of related tools and work}}
@@ -44,9 +40,7 @@ Table~\ref{tab:related} summarises the documented capabilities.}
 \toprule
 Tool or work & API & Config. & Change & LLM & Form \\
 \midrule
-Pluto~\cite{fairwinds-pluto} & $\checkmark$ & -- & -- & -- & CLI \\
-kubent~\cite{doitintl-kubent} & $\checkmark$ & -- & -- & -- & CLI \\
-kubepug~\cite{kubepug-kubepug} & $\checkmark$ & -- & -- & -- & kubectl plugin \\
+Pluto, kubent, kubepug & $\checkmark$ & -- & -- & -- & CLI \\
 ctest~\cite{sun2020ctest} & -- & $\checkmark^{a}$ & -- & -- & tests \\
 Gandalf~\cite{li2020gandalf} & -- & -- & $\checkmark$ & -- & provider service \\
 SCWarn~\cite{zhao2021scwarn} & -- & -- & $\checkmark$ & -- & n/c \\
@@ -56,9 +50,8 @@ K8sGPT~\cite{k8sgpt} & -- & -- & -- & diagnosis & CLI \\
 \bottomrule
 \end{tabular}
 \par\smallskip
-\parbox{\columnwidth}{\raggedright\aidraft{API: removed API versions. Config.: semantic
-pre-change analysis of configuration. Change: detection tied to a change or rollout. LLM: what a
-model produces. $\checkmark$: documented in the cited source or, for \sysname, implemented; --: not
-documented there; n/c: not checked. $^{a}$Software configuration, through the system's tests.
+\parbox{\columnwidth}{\raggedright\aidraft{API: removed API versions. Config.: semantic analysis of
+configuration before a change. Change: detection tied to a rollout. $\checkmark$: documented or, for
+\sysname, implemented; --: not documented; n/c: not checked. $^{a}$Software configuration.
 $^{b}$Application releases. $^{c}$Not yet evaluated.}}
 \end{table}

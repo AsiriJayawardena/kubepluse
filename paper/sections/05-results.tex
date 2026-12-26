@@ -14,8 +14,7 @@
 \label{sec:results-rq1}
 
 \begin{table}[!t]
-\caption{\aidraft{RQ1: planted risks and, for each tool, risks found\,/\,false positives. The three
-scanners target removed APIs by design}}
+\caption{\aidraft{RQ1: risks found\,/\,false positives per tool}}
 \label{tab:rq1}
 \centering
 \setlength{\tabcolsep}{4pt}
@@ -37,11 +36,10 @@ upgrade earlier. The same runs exposed \EoneRealFalsePositives false positives:
 \EoneRealFlagFalsePositives from one entry, about a kubelet flag that kubeadm itself deletes during
 the upgrade, and \EoneRealReadinessFalsePositives from the disruption-budget rule. The low
 false-positive rate thus holds on injected faults but not on real upgrades. A later KB version tells
-apart who set the flag; it has not been tried on a new upgrade.}
+apart who set the flag, but has not been tried on a new upgrade.}
 
 \begin{table}[!t]
-\caption{\aidraft{Held-out public outages. No tool detected any. A check kind that fits means a KB
-gap}}
+\caption{\aidraft{Held-out public outages (none detected by any tool)}}
 \label{tab:incidents}
 \centering
 \setlength{\tabcolsep}{3pt}
@@ -52,10 +50,10 @@ gap}}
 outages, and neither did the scanners (Table~\ref{tab:incidents}). For \IncidentKbGaps, the KB lacks
 the entry but has the check kind: a trial entry written afterwards made the check fire on the
 snapshot, in two cases only after we had adapted it. The other \IncidentModelGaps need something no
-check kind can express, such as simulating the scheduler or knowing a provider's internal rules. Age
-explains only part of this, because the \IncidentInRange outages within the KB's version range were
-missed too. \sysname finds what its KB describes, and the KB still lacks much of what breaks clusters
-in public reports, above all add-ons and managed providers.}
+check kind can express, such as simulating the scheduler or knowing a provider's internal rules. The
+\IncidentInRange outages within the KB's version range were missed too, so age is not the only reason:
+the KB lacks much of what breaks clusters in public reports, above all add-ons and managed
+providers.}
 
 \aidraft{\emph{Cost and determinism.} Analysis took at most \EoneCostRealMax~s on real snapshots, and
 \EoneCostBigLow to \EoneCostBigHigh~s with \EoneCostBigMemory~MiB of memory on 50,000 synthetic
@@ -65,15 +63,15 @@ objects. Two runs gave identical findings on all \EoneDeterminismInputs inputs.}
 \label{sec:results-rq2}
 
 \begin{table}[!t]
-\caption{\aidraft{Development runs of the runtime scenarios on kind. Not an evaluation}}
+\caption{\aidraft{Development runs of the runtime scenarios on kind}}
 \label{tab:runtime-runs}
 \centering
 \setlength{\tabcolsep}{3pt}
 \input{tables/runtime-runs.tex}
 \end{table}
 
-\aidraft{Table~\ref{tab:runtime-runs} shows the latest passing run of each scenario, so it says what
-\sysname can do, not how often it does it. \emph{The mechanism works end to end.} In S4, only the upgraded node dropped large packets;
+\aidraft{Table~\ref{tab:runtime-runs} shows the latest run of each scenario, a passing one if there is
+any, so it says what \sysname can do, not how often it does it. \emph{The mechanism works end to end.} In S4, only the upgraded node dropped large packets;
 cohort mode named that node and no other, and the recommendation rose to \emph{pause}. In S7, one
 incident gathered the OOM kills and named the injected ConfigMap change as the likely trigger. In S8,
 the incident named the bad release and blamed no upgrade. In S15, the stopped node was reported down

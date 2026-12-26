@@ -12,13 +12,13 @@
 \label{sec:method-testbed}
 
 \aidraft{We built \ScenCatalogueCount scenarios, each with a ground-truth file written before its
-scripts, a fault run, a control run and a check that keeps working during the fault: a removed label
+scripts, a fault run and a control run: a removed label
 (S1), removed APIs (S2), a fail-closed webhook (S3), an MTU mismatch on the upgraded node (S4), broken
 cluster DNS (S5), a disruption budget that blocks drains (S6), OOM kills (S7), a bad application release
 with no upgrade running (S8), a removed kubelet flag (S9), a clean upgrade (S10), a new control-plane taint
 (S11), cgroup~v1 nodes (S13), a bad image (S14) and a node outage (S15). S12 was withdrawn before
-any run. \emph{Tier~1} runs on kind, whose clusters cannot be upgraded in place, so a scenario injects
-the state change that the upgrade causes; S1 removes the \texttt{master} label and nothing else.
+any run. \emph{Tier~1} runs on kind and injects the state change that an upgrade causes; S1 removes the
+\texttt{master} label and nothing else.
 \emph{Tier~2} (S9, S10, S13) upgrades real kubeadm clusters on cloud virtual machines.}
 
 \subsection{RQ1: Pre-Change Analysis}
@@ -28,16 +28,16 @@ the state change that the upgrade causes; S1 removes the \texttt{master} label a
 defaults) that Pluto and kubent miss, with a low false-positive rate.'' The baselines are Pluto
 v5.24.7, kubent 0.7.3 and kubepug
 v1.7.1~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}, which scan API versions by design.
-Every tool gets the same snapshot, offline. We count (object, category, target version) units and
-report each category on its own. A unit outside the ground truth is a false positive. No Tier~1
+Every tool gets the same snapshot. We count (object, category, target version) units;
+one outside the ground truth is a false positive. No Tier~1
 scenario plants a changed default, so that part of the hypothesis is not tested here.}
 
 \aidraft{Hypotheses, units, matching rules and exclusions were frozen in version control before the
 first evaluation run, and the KB was frozen under a tag. The Tier~2 outcomes were known before that
-freeze; we report them apart and draw no confirmation from them.}
+freeze, so we report them apart.}
 
-\aidraft{\emph{Held-out incidents.} Scenarios written by the KB's author can flatter the KB. We
-therefore searched for public reports of outages that an upgrade of Kubernetes or an add-on
+\aidraft{\emph{Held-out incidents.} Scenarios written by the KB's author can flatter the KB, so we
+searched for public reports of outages that an upgrade of Kubernetes or an add-on
 triggered~\cite{hjacobs-failurestories}, with criteria fixed before the search, and rebuilt
 \IncidentCount of them as snapshots. The Reddit outage is excluded, because it shaped the design. The
 snapshots, and the label that a miss would get, were committed before any tool ran on them:
@@ -48,6 +48,5 @@ snapshots, and the label that a miss would get, were committed before any tool r
 
 \aidraft{The hypothesis is that ``comparing upgraded and not-yet-upgraded node cohorts detects
 failures faster than static thresholds.'' Testing it needs repeated fault and control runs on fresh
-clusters with calibrated thresholds, which have not been done. We report development runs instead:
-they show whether the mechanism works end to end, and support no claim about recall, false-alarm rate
-or speed against the static rules.}
+clusters with calibrated thresholds, which have not been done. We report development runs instead,
+which support no claim about recall, false-alarm rate or speed against the static rules.}
