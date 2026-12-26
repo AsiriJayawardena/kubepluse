@@ -11,9 +11,9 @@ selector inside a custom resource, and none of the outages that it does not. Clo
 writing, since \IncidentKbGaps of the \IncidentCount outages fit an existing check kind. Until then an
 operator should read an empty report as ``no known risk'', not as ``safe''.}
 
-\aidraft{\emph{A monitor must not share the dependencies of what it monitors.} Cluster DNS silenced
-part of \sysname until the data path stopped using it, and its metrics store, bound to one node's
-volume, could not be scheduled while that node was drained.}
+\aidraft{\emph{A monitor must not share the dependencies of what it monitors.} Besides cluster DNS, the
+metrics store failed this rule: bound to one node's volume, it could not run while that node was
+drained.}
 
 \aidraft{\emph{Limits of the artifact.} Detection thresholds are not calibrated, the agents' overhead
 is not measured, four of the six planned checks on a suggested fix are not built, and the quality of
@@ -22,14 +22,11 @@ the suggestions is not evaluated.}
 \aidraft{\emph{Construct validity.} Tier~1 injects the state change that an upgrade causes instead of
 running the upgrade. Only S9, S10 and S13 ran on real upgrades; for the others, S1 included, the
 equivalence is argued, not shown. S4 emulates its MTU fault with packet-length filters.
-\emph{Internal validity.} The author wrote the KB and the scenarios and judged the findings outside the
-ground truth. Freezing the KB and the protocol before the runs limits this bias but does not remove
-it. The incident snapshots were rebuilt by someone who knew the KB, and each gap label is a judgement,
-though committed before the run.}
+\emph{Internal validity.} The author wrote the KB and the scenarios, judged the findings outside the
+ground truth, and knew the KB when the incidents were rebuilt. Freezing the KB, the protocol and the
+gap labels before the runs limits this bias but does not remove it.}
 
 \aidraft{\emph{Baselines.} The scanners ran offline on files derived from each snapshot, so their live
-collectors were not exercised. \emph{Conclusion validity.} Each category has one or two fault
-conditions, so intervals are wide. \emph{External validity.} The runs use few network plugins, versions
+collectors were not exercised. \emph{External validity.} The runs use few network plugins, versions
 and platforms. The incidents come from one search in English, some candidate reports could not be read,
-and published reports favour unusual causes, so our counts describe these outages, not how often
-upgrades fail.}
+and published reports favour unusual causes, so our counts do not say how often upgrades fail.}

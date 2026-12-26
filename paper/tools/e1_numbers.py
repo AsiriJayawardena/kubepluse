@@ -75,7 +75,20 @@ INCIDENT_TEXT = {
     "H10": "Workload no longer fits its GKE node",
     "H11": "Rook volumes no longer attach",
 }
-NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven")
+NUMBER_WORDS = (
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+)
 
 
 def rows(root: Path, name: str) -> list[dict[str, str]]:
@@ -84,7 +97,9 @@ def rows(root: Path, name: str) -> list[dict[str, str]]:
 
 
 def git(root: Path, *args: str) -> str:
-    res = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", check=True)
+    res = subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", check=True
+    )
     return res.stdout
 
 
@@ -93,7 +108,11 @@ def kb_kinds(root: Path) -> Counter[str]:
     paths = ("kb/k8s", "kb/addons", "kb/readiness")
     out = git(root, "grep", "-h", "-A1", "-E", "^check:", KB_TAG, "--", *paths)
     kinds = Counter(re.findall(r"^\s+kind: (\S+)$", out, re.M))
-    entries = [p for p in git(root, "ls-tree", "-r", "--name-only", KB_TAG, "--", *paths).split() if p.endswith(".yaml")]
+    entries = [
+        p
+        for p in git(root, "ls-tree", "-r", "--name-only", KB_TAG, "--", *paths).split()
+        if p.endswith(".yaml")
+    ]
     if sum(kinds.values()) != len(entries):
         sys.exit(f"read {sum(kinds.values())} check kinds from {len(entries)} entries at {KB_TAG}")
     unknown = set(kinds) - {k for k, _, _ in CHECK_KINDS}
@@ -202,7 +221,9 @@ def main() -> int:
     text = HEADER + "".join(f"\\newcommand{{\\{k}}}{{{v}\\xspace}}\n" for k, v in values.items())
     outputs = {
         "paper/generated/e1-macros.tex": text,
-        "paper/tables/e1-rq1.tex": rq1_table(rows(root, "e1-categories"), rows(root, "e1-categories-real-upgrade")),
+        "paper/tables/e1-rq1.tex": rq1_table(
+            rows(root, "e1-categories"), rows(root, "e1-categories-real-upgrade")
+        ),
         "paper/tables/incidents.tex": incident_table(rows(root, "e1-incidents")),
         "paper/tables/check-kinds.tex": kinds_table(kinds),
     }

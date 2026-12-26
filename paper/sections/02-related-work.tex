@@ -28,14 +28,14 @@ targets node-by-node Kubernetes upgrades, where upgraded and pending nodes form 
 
 \aidraft{\emph{LLMs for operations.} K8sGPT scans clusters and explains problems in
 plain language~\cite{k8sgpt}. AIOpsLab~\cite{chen2025aiopslab} and ITBench~\cite{jha2025itbench}
-evaluate AI agents on injected faults and real-world scenarios. In \sysname the model has a narrower
-role: it suggests a fix from numbered evidence, and code checks the answer (Table~\ref{tab:related}).}
+evaluate AI agents on injected faults and real-world scenarios. In \sysname the model only suggests a
+fix from numbered evidence, and code checks the answer (Table~\ref{tab:related}).}
 
 \begin{table}[!t]
 \caption{\aidraft{Documented capabilities of related tools and work}}
 \label{tab:related}
 \centering
-\setlength{\tabcolsep}{3pt}
+\setlength{\tabcolsep}{2pt}
 \begin{tabular}{@{}lcccll@{}}
 \toprule
 Tool or work & API & Config. & Change & LLM & Form \\

@@ -1,6 +1,6 @@
 ---
 name: scse-paper
-description: Venue rules and writing workflow for KubePulse's paper at the 10th IEEE SCSE 2027 (University of Kelaniya) - format (4-6 pages, A4, IEEE conference template, Times 10 pt, 8 pt in figures and tables), double-blind anonymization, similarity limit, abstract and keyword limits, IEEE references and AI-use disclosure, a page budget that covers RQ1-RQ4, generated tables and figures, the pre-submission checklist, camera-ready and the talk. Use for anything in paper/ or slides for the presentation.
+description: Venue rules and writing workflow for KubePulse's paper at the 10th IEEE SCSE 2027 (University of Kelaniya) - format (4-6 pages, A4, IEEE conference template, Times 10 pt, 8 pt in figures and tables), double-blind anonymization, similarity limit, abstract and keyword limits, IEEE references and AI-use disclosure, a page budget built around the methodology (RQ1 and RQ2 in the paper, RQ3 and RQ4 as future work), generated tables and figures, the pre-submission checklist, camera-ready and the talk. Use for anything in paper/ or slides for the presentation.
 ---
 
 # SCSE 2027 paper
@@ -29,8 +29,10 @@ Re-check this table on the site when the author asks, and record the access date
 - **Layout:**
   - `paper/main.tex`
   - `paper/sections/*.tex`
-  - `paper/figures/`: symlinks or copies of `results/summary/**/figures/*.pdf`
-  - `paper/tables/`: `\input` of `results/summary/**/*.tex`
+  - `paper/figures/architecture.pdf`: exported from `paper/diagrams/system/architecture.drawio`
+  - `paper/tables/` and `paper/generated/`: written only by two generators, each with a provenance file:
+    - `python -I paper/tools/e1_numbers.py`: RQ1 table, held-out incidents, check kinds and their numbers (from `results/summary/e1` and the KB at tag `kb-v1`)
+    - `python paper/tools/scenario_table.py`: development runs (from `results/scenarios` and `results/tier2`)
 - `make paper` builds with latexmk. It fails on undefined references, overfull boxes above 1 pt, missing figures, or more than 6 pages.
 - **Anonymous mode** sets the author block and acknowledgments to placeholders. `\hypersetup{pdfauthor={}, pdftitle={...}}` keeps metadata clean.
 
@@ -41,28 +43,30 @@ Re-check this table on the site when the author asks, and record the access date
 - Code and benchmark link: use an anonymized mirror, choosing the service at submission time and checking it hides the account, or write "will be released upon acceptance". Never link the real repository during review.
 - Check: `pdfinfo`, `exiftool` on the PDF and every figure, plus `pdftotext main.pdf - | grep -i -E '<your name>|<university>|<github user>'`.
 
-## Page budget for six pages (all four RQs)
+## Page budget for six pages
+
+The author decided the scope on 2026-12-26: the paper proposes the plugin, so the methodology section explains in detail how it works. RQ1 is evaluated, RQ2 is reported through development runs, and RQ3 and RQ4 are future work.
 
 | Section | Pages | Content |
 |---|---|---|
-| Title, abstract, keywords | 0.3 | Abstract around 200 words: problem, approach, results per RQ with numbers. Keywords such as Kubernetes; upgrade risk; change management; anomaly detection; large language models |
-| I. Introduction | 0.6 | Upgrade-induced outages (the Reddit case, cited); gap; contributions C1–C5 (analyzer, rollout-aware detection, grounded and validated remediation, model sweep, open benchmark) |
-| II. Background and related work | 0.6 | The comparison table (`related-work-check` skill) plus one paragraph per RQ area |
-| III. Design | 1.2 | Architecture figure; counterfactual analysis with the KB check kinds; agent and canary data path; detection modes; grounding pack and validation chain |
-| IV. Method | 0.7 | Testbed tiers; compact scenario table; baselines; metrics; pre-registration and freezes |
-| V. Results | 1.8 | RQ1 table (per category vs scanners, plus the incident study); RQ2 table or figure (recall, time to detect, false positives per hour; the S1 step or S4 cohort chart); RQ3/RQ4 table (success, unsafe rate, model gap); overhead in one sentence or a small table |
-| VI. Discussion and threats | 0.4 | From the `experiment-run` threats table |
-| VII. Conclusion | 0.2 | |
-| References | about 0.6 | About 20–30 entries |
+| Title, abstract, keywords | 0.4 | Abstract around 200 words: problem, how the plugin works, results that exist with their numbers |
+| I. Introduction | 0.6 | The Reddit outage (cited); gap; RQ1 and RQ2; contributions C1–C4 |
+| II. Background and related work | 0.5 | The comparison table (`related-work-check` skill) plus one paragraph per area |
+| III. Methodology | 2.4 | Architecture figure (half a page); snapshot and graph; KB with one entry and the check kinds; the analysis as an algorithm; agents and data path; detection modes with their equations; incidents; fix suggestions, naming the validation steps that are not built |
+| IV. Evaluation setup | 0.5 | Scenarios and tiers; baselines, freezes and held-out incidents; what RQ2 still needs |
+| V. Results | 0.9 | RQ1 table, incident table, cost; the development runs of the runtime scenarios |
+| VI. Discussion and threats | 0.3 | From the `experiment-run` threats table |
+| VII. Conclusion | 0.2 | One answer per RQ, then future work with RQ3 and RQ4 |
+| References | 0.5 | About 20 entries; more than six authors become "et al." (`IEEEtranBSTCTL` in `refs.bib`) |
 
-- Use at most three figures and four tables, and merge where possible.
+- At most three figures and five small tables. Table rows stay on one line.
 - Hypotheses and RQs use the exact wording from `docs/design.md` §5.
 - Report every RQ that has results. An RQ whose runs are still in progress is stated as such, with no projected numbers. Planned work is never presented as a result.
 
 ## Writing rules
 
 - The author writes the prose. Agents outline, check consistency, tighten, format and critique (AGENTS.md rule 11).
-- Every number comes from `results/summary` through `\input` or a macro file generated by `make summary`. Never type numbers by hand.
+- Every number comes from the two generators above, through `\input` or a macro. Never type numbers by hand.
 - Claims stay within the CIs and are scoped to the tiers they were measured on (for example, "on kind with fault-equivalent injection").
 - Terms follow the AGENTS.md glossary: one name per concept.
 - Dashboard screenshots in the paper use the light theme, which prints better and stays legible at 8 pt. The talk uses the dark theme. Crop to the relevant panel and anonymize cluster names.

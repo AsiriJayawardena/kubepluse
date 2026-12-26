@@ -113,6 +113,7 @@ Create directories as work lands, following this map.
 | Experiments | `make e1` (E1 dev run on synthetic inputs; `make e1 FINAL=1` runs the gates, then the pre-registered inputs; `experiments/e1/README.md`); `make e2`, `make e3`, `make e4`, `make overhead` are not available yet |
 | Rebuild every table in `results/summary/` from run directories (latest `--final` run per experiment) | `make summary` (one run: `VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 results/e1/final/<run-id>`) |
 | Paper (SCSE 2027, IEEE conference template, A4, double-blind; latexmk, or TeX Live through Docker) | `make paper` (anonymous draft, `paper/build/main.pdf`) or `make paper-submit` (fails on placeholders, more than 6 pages, undefined references, overfull boxes, UNVERIFIED references, the git identity in the sources) |
+| Paper tables and numbers (each writes a provenance file; run after `make summary`) | `python -I paper/tools/e1_numbers.py` (RQ1, held-out incidents, check kinds) and `python paper/tools/scenario_table.py` (development runs) |
 | Guard hook tests | `make guard-test` |
 
 When you add a component, add its commands to the Makefile `test` target and to this table in the same change.

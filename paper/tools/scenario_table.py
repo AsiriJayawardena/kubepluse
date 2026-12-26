@@ -265,10 +265,10 @@ def runtime_table(selected: list[dict], others: dict[str, str]) -> tuple[str, di
     lines += [r"\bottomrule", r"\end{tabular}", r"\par\smallskip"]
     note = (
         "Impact, Signal: time from the injection to the impact and to the first accepted signal. By: "
-        "detection mode, I = incident. Other: further runs (not passed). "
+        "detection mode; I: incident. Other: further runs (not passed). "
     ) + " ".join(notes)
     failed = [sid for sid in RUNTIME_FAULTS if by[(sid, "control")]["ground_truth_status"] != "pass"]
-    note += " Control runs that did not pass: " + (", ".join(failed) if failed else "none") + "."
+    note += " Failed controls: " + (", ".join(failed) if failed else "none") + "."
     lines.append(r"\parbox{\columnwidth}{\raggedright %s}" % note.strip())
     later = [lag for lag in lags if lag > 1]
     return "\n".join(lines) + "\n", {

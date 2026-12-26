@@ -26,7 +26,7 @@ fault conditions (Table~\ref{tab:rq1}). On removed APIs it matches Pluto and kub
 data has no PodSecurityPolicy entry, found \EoneKubepugApiFound of \EoneApiPlanted. The label, taint
 and readiness risks lie outside the scanners' scope, and none reported them. \sysname raised
 \EoneInjectedFalsePositives false positives, including on the \EoneNegativeConditions conditions
-without the risk. The samples are small: the 95\% interval for recall is \EoneApiRecallCi for removed
+without the risk. Samples are small: the 95\% interval for recall is \EoneApiRecallCi for removed
 APIs and \EoneSingleRecallCi for a single planted risk.}
 
 \aidraft{\emph{Real upgrades.} Both planted risks were found, and both nodes failed as predicted. A
@@ -57,7 +57,7 @@ providers.}
 
 \aidraft{\emph{Cost and determinism.} Analysis took at most \EoneCostRealMax~s on real snapshots, and
 \EoneCostBigLow to \EoneCostBigHigh~s with \EoneCostBigMemory~MiB of memory on 50,000 synthetic
-objects. Two runs gave identical findings on all \EoneDeterminismInputs inputs.}
+objects. Two runs agreed on all \EoneDeterminismInputs inputs.}
 
 \subsection{RQ2: Runtime Detection, Development Runs}
 \label{sec:results-rq2}
@@ -66,7 +66,7 @@ objects. Two runs gave identical findings on all \EoneDeterminismInputs inputs.}
 \caption{\aidraft{Development runs of the runtime scenarios on kind}}
 \label{tab:runtime-runs}
 \centering
-\setlength{\tabcolsep}{3pt}
+\setlength{\tabcolsep}{2.5pt}
 \input{tables/runtime-runs.tex}
 \end{table}
 
@@ -79,13 +79,12 @@ through its missing heartbeat, although the metrics store had stopped with it.}
 
 \aidraft{\emph{No run gave an early warning.} In \ScenRuntimeTogetherCount of the
 \ScenRuntimeCount scenarios the first signal came together with the impact, and in the other
-\ScenRuntimeLaterCount it came \ScenRuntimeLagLow to \ScenRuntimeLagHigh~s later. These runs suggest
-that runtime detection shortens the diagnosis, while prevention needs the analysis before the
-change.}
+\ScenRuntimeLaterCount it came \ScenRuntimeLagLow to \ScenRuntimeLagHigh~s later. Runtime
+detection thus shortens the diagnosis at best; prevention needs pre-change analysis.}
 
 \aidraft{\emph{The runs also found defects in \sysname.} In the first DNS outage (S5) it was blind,
-because core and the collector reached the metrics store by its DNS name. Both now use its address,
-missed windows are scored late, and the agents' reports serve as a fallback. S5 still fails one
-required item, since step mode aligns only with rollout steps and not with a configuration edit. In
-the first S7 run no detector fired: a container in back-off restarts too rarely to move its node's
-average, so we added features for OOM kills and for the worst container.}
+because it reached the metrics store by its DNS name; it now uses the address, scores missed windows
+late and falls back on the agents' reports. S5 still misses one required item, since step mode aligns
+only with rollout steps, not with a configuration edit. In the first S7 run no detector fired, because
+a container in back-off restarts too rarely to move its node's average; we added features for OOM
+kills and for the worst container.}

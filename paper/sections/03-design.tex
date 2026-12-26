@@ -19,12 +19,10 @@
 \centering
 \IfFileExists{figures/architecture.pdf}%
   {\includegraphics[width=\textwidth]{figures/architecture}}%
-  {\fbox{\parbox[c][330bp][c]{0.97\textwidth}{\centering\authorwrites{Export
+  {\fbox{\parbox[c][333bp][c]{0.97\textwidth}{\centering\authorwrites{Export
    paper/diagrams/system/architecture.drawio to figures/architecture.pdf (this box has its size)}}}}
-\caption{\aidraft{Architecture of \sysname. Each node runs the agent on the host network, with its
-collector sidecar, and a canary on the pod network. The leader-elected core service watches the
-API server, analyses snapshots, scores runtime features, groups incidents and calls the language
-model through the redaction layer.}}
+\caption{\aidraft{Architecture of \sysname: a leader-elected core service, and an agent and a canary on
+every node.}}
 \label{fig:architecture}
 \end{figure*}
 
@@ -36,7 +34,7 @@ the analyzer compares a snapshot of the cluster with a KB of the target version'
 \emph{During} the rollout, node agents feed detectors that recommend whether to continue, investigate
 or pause. \emph{Afterwards}, or on any day, the incident engine groups the signals of one failure, and
 a language model can suggest a fix. Three rules hold throughout: \sysname never reads Secrets,
-everything that leaves the cluster is redacted first, and no code path applies a change to the
+everything that leaves the cluster is redacted first, and no code path applies a fix to the
 cluster. We follow scenario S1, a replay of the Reddit outage.}
 
 \subsection{Snapshot and Context Graph}
@@ -96,7 +94,7 @@ sources:\\
 hint, at least one primary source with a verbatim quote, and one of the 12 typed check kinds of
 Table~\ref{tab:check-kinds}. The KB holds no code, so a reader can check an entry against its
 source, and a new change usually needs a new entry rather than a new program. Each entry is verified
-by hand and tested on a positive and a negative example. The version we evaluate has \KbEntryCount entries for Kubernetes 1.24 and later,
+by hand, and its check is tested on a positive and a negative example. The version we evaluate has \KbEntryCount entries for Kubernetes 1.24 and later,
 of which \KbManualCount are notes that no check can express. Add-on entries hold a table of
 supported versions, and readiness entries apply to every upgrade.}
 
@@ -131,8 +129,7 @@ supported versions, and readiness entries apply to every upgrade.}
 \STATE \textbf{return} $F$ sorted by severity, and $E$
 \end{algorithmic}}
 \end{minipage}}
-\caption{\aidraft{Pre-change analysis. The function reads no cluster, so equal inputs give equal
-findings.}}
+\caption{\aidraft{Pre-change analysis, a pure function of its inputs.}}
 \label{fig:algorithm}
 \end{figure}
 
@@ -149,8 +146,7 @@ last-applied annotation.}
 \aidraft{In S1, renaming the label on the copy empties the peer selection, from one node to none.
 The entry's severity is high; since the selection becomes empty and the object belongs to the
 network control plane, a fixed rule raises it to critical. The finding names the object, the field,
-the node sets before and after, and the entry with its quotes, so an operator can check the claim.
-A fact that was not collected is reported as a gap and never read as safe.}
+both node sets and the entry with its quotes, so an operator can check it. A fact that was not collected is reported as a gap and never read as safe.}
 
 \subsection{Node Agents and the Data Path}
 \label{sec:design-agent}
@@ -159,7 +155,7 @@ A fact that was not collected is reported as a gap and never read as safe.}
 every node collects them from read-only host files. The agent keeps two channels apart. The
 \emph{control channel} goes to the API server over the node network and carries a heartbeat every
 10~s, the node facts and a report with the latest probe results. It does not depend on the pod
-network, and a heartbeat older than three intervals marks the node as silent. The \emph{data
+network, and three missed heartbeats mark the node as silent. The \emph{data
 channel} is an OpenTelemetry Collector beside the agent, which writes metrics to VictoriaMetrics or
 an existing Prometheus through a log on disk that is replayed after an outage. It reaches the
 store by address rather than by name, so a cluster DNS failure does not stop it.}
@@ -168,7 +164,7 @@ store by address rather than by name, so a cluster DNS failure does not stop it.
 canary pod on each node therefore calls the canaries on other nodes, resolves a cluster DNS name and
 fetches a 64~KiB payload, which exposes MTU faults that small requests hide. The agent itself probes
 the remote canaries from the host, which exercises the node routes that broke in the Reddit
-outage. Raw log lines stay on the node; only masked templates are counted.}
+outage.}
 
 \subsection{Rollout-Aware Detection}
 \label{sec:design-detection}
@@ -193,7 +189,7 @@ z_{\mathrm{step}} = \min\left( \frac{\bar{x}_{\mathrm{post}} - m}{s},\;
 \end{equation}
 signed so that only a change for the worse is positive. Here $\bar{x}_{\mathrm{post}}$ is the mean
 of up to 15 windows after the step and $x_{\mathrm{now}}$ the milder of the last two, so the change
-must have begun near the step and still hold.}
+must begin near the step and still hold.}
 
 \aidraft{\emph{Cohort mode} asks whether upgraded nodes now behave worse than pending ones. With
 $\delta_i$ the change in a feature's median on node $i$ since before the rollout, it computes the
@@ -205,8 +201,8 @@ z_{\mathrm{cohort}} = \frac{\operatorname{mean}_{i \in U} \delta_i -
 \end{equation}
 where $s_P$ is the robust spread of the pending nodes' changes. A permutation test backs the score
 when the cluster has enough nodes, and a per-node version names the node. When the pending nodes
-have moved as well, by $4 s_P$ or more, the fault is cluster-wide, and cohort mode leaves it to the
-other two. This is the S1 case, in which every node loses its routes at once.}
+have moved as well, by $4 s_P$ or more, the fault is cluster-wide, as in S1, and is left to the
+other two.}
 
 \aidraft{A score maps to a risk between 0 and 1 (0.6 at $4\sigma$, 0.8 at $6\sigma$). Step and cohort
 detections count towards the rollout's recommendation, and a baseline detection only on a node upgraded
@@ -239,12 +235,11 @@ say that the evidence is insufficient.}
 
 \aidraft{The answer is then checked by code. The \emph{schema} check rejects malformed patches and
 deletions of other objects. The \emph{evidence} check rejects a patch that uses any label, field,
-object, namespace or kind absent from the pack, which blocks invented names and patches aimed at
-another object. Separately, a fixed list flags unsafe patches, such as wider permissions or a
+object, namespace or kind absent from the pack, which blocks invented names. Separately, a fixed list flags unsafe patches, such as wider permissions or a
 removed disruption budget. The design has four further steps: offline schema validation, a
 server-side dry run, a policy check, and a sandbox test that applies the patch and injects the fault
-again. \emph{These four are not built yet}: every report lists them as skipped, so passing means
-that a patch is well formed and grounded, not that it works. A checked patch is shown to the
+again. \emph{These four are not built yet}, so passing means that a patch is well formed and grounded, not
+that it works. A checked patch is shown to the
 operator or proposed as a pull request. Rollbacks are computed
 from the change journal, never written by the model, and every model call is recorded with its
-redacted prompt, response and cost.}
+redacted prompt and response.}

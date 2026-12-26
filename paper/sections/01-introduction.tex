@@ -22,9 +22,8 @@ and the team had to restore from backup~\cite{reddit-piday}.}
 configuration, as a selector that depended on a label, rather than in an API version or in any
 metric that looked abnormal before the upgrade. Second, once the first control-plane node was
 upgraded, routes were lost on every node within minutes~\cite{reddit-piday}, leaving almost no
-rollout left to pause; runtime signals can shorten diagnosis, but prevention needs analysis before
-the change. Third, monitoring that reports over the pod network goes dark exactly when the pod
-network fails.}
+rollout to pause: prevention needs analysis before the change. Third, monitoring that reports over
+the pod network goes dark exactly when that network fails.}
 
 \aidraft{Existing tools cover parts of this space. The scanners Pluto, kubent and kubepug check
 for deprecated API versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}, so a removed
@@ -52,7 +51,7 @@ against a cluster graph (Sections~\ref{sec:design-graph}--\ref{sec:design-precha
 (Sections~\ref{sec:design-agent}, \ref{sec:design-detection});
 \item[C3] rule-based incidents linked to recorded changes, and evidence-checked fix suggestions
 (Sections~\ref{sec:design-incidents}, \ref{sec:design-remediation});
-\item[C4] \ScenCatalogueCount fault scenarios, and a pre-registered evaluation of C1 that includes
+\item[C4] \ScenCatalogueCount scenarios with ground truth, and a pre-registered evaluation of C1 that includes
 \IncidentCount held-out public outages (Sections~\ref{sec:method}, \ref{sec:results}).
 \end{itemize}}
 
