@@ -1,0 +1,1307 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: splunk-otel-collector-otel-agent
+  labels:
+    app.kubernetes.io/name: splunk-otel-collector
+    helm.sh/chart: splunk-otel-collector-0.62.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: splunk-otel-collector
+    app.kubernetes.io/version: 0.62.0
+    app: splunk-otel-collector
+    chart: splunk-otel-collector-0.62.1
+    release: splunk-otel-collector
+    heritage: Helm
+  namespace: splunk
+data:
+  relay: |
+    exporters:
+      sapm:
+        access_token: ${SPLUNK_OBSERVABILITY_ACCESS_TOKEN}
+        endpoint: https://ingest.us0.signalfx.com/v2/trace
+      signalfx:
+        access_token: ${SPLUNK_OBSERVABILITY_ACCESS_TOKEN}
+        api_url: https://api.us0.signalfx.com
+        correlation: null
+        ingest_url: https://ingest.us0.signalfx.com
+        sync_host_metadata: true
+    extensions:
+      health_check: null
+      k8s_observer:
+        auth_type: serviceAccount
+        node: ${K8S_NODE_NAME}
+      memory_ballast:
+        size_mib: ${SPLUNK_BALLAST_SIZE_MIB}
+      zpages: null
+    processors:
+      batch: null
+      filter/logs:
+        logs:
+          exclude:
+            match_type: strict
+            resource_attributes:
+            - key: splunk.com/exclude
+              value: "true"
+      groupbyattrs/logs:
+        keys:
+        - com.splunk.source
+        - com.splunk.sourcetype
+        - container.id
+        - fluent.tag
+        - istio_service_name
+        - k8s.container.name
+        - k8s.namespace.name
+        - k8s.pod.name
+        - k8s.pod.uid
+      k8sattributes:
+        extract:
+          annotations:
+          - from: pod
+            key: splunk.com/sourcetype
+          - from: namespace
+            key: splunk.com/exclude
+            tag_name: splunk.com/exclude
+          - from: pod
+            key: splunk.com/exclude
+            tag_name: splunk.com/exclude
+          - from: namespace
+            key: splunk.com/index
+            tag_name: com.splunk.index
+          - from: pod
+            key: splunk.com/index
+            tag_name: com.splunk.index
+          labels:
+          - key: app
+          metadata:
+          - k8s.namespace.name
+          - k8s.node.name
+          - k8s.pod.name
+          - k8s.pod.uid
+          - container.id
+          - container.image.name
+          - container.image.tag
+        filter:
+          node_from_env_var: K8S_NODE_NAME
+        pod_association:
+        - sources:
+          - from: resource_attribute
+            name: k8s.pod.uid
+        - sources:
+          - from: resource_attribute
+            name: k8s.pod.ip
+        - sources:
+          - from: resource_attribute
+            name: ip
+        - sources:
+          - from: connection
+        - sources:
+          - from: resource_attribute
+            name: host.name
+      memory_limiter:
+        check_interval: 2s
+        limit_mib: ${SPLUNK_MEMORY_LIMIT_MIB}
+      resource:
+        attributes:
+        - action: insert
+          key: k8s.node.name
+          value: ${K8S_NODE_NAME}
+        - action: upsert
+          key: k8s.cluster.name
+          value: c
+      resource/add_agent_k8s:
+        attributes:
+        - action: insert
+          key: k8s.pod.name
+          value: ${K8S_POD_NAME}
+        - action: insert
+          key: k8s.pod.uid
+          value: ${K8S_POD_UID}
+        - action: insert
+          key: k8s.namespace.name
+          value: ${K8S_NAMESPACE}
+      resource/logs:
+        attributes:
+        - action: upsert
+          from_attribute: k8s.pod.annotations.splunk.com/sourcetype
+          key: com.splunk.sourcetype
+        - action: delete
+          key: k8s.pod.annotations.splunk.com/sourcetype
+        - action: delete
+          key: splunk.com/exclude
+      resourcedetection:
+        detectors:
+        - env
+        - gke
+        - system
+        override: true
+        timeout: 10s
+    receivers:
+      hostmetrics:
+        collection_interval: 10s
+        scrapers:
+          cpu: null
+          disk: null
+          filesystem: null
+          load: null
+          memory: null
+          network: null
+          paging: null
+          processes: null
+      jaeger:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:14250
+          thrift_http:
+            endpoint: 0.0.0.0:14268
+      kubeletstats:
+        auth_type: none
+        collection_interval: 10s
+        endpoint: ${K8S_NODE_IP}:10255
+        extra_metadata_labels:
+        - container.id
+        metric_groups:
+        - container
+        - pod
+        - node
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+      prometheus/agent:
+        config:
+          scrape_configs:
+          - job_name: otel-agent
+            scrape_interval: 10s
+            static_configs:
+            - targets:
+              - ${K8S_POD_IP}:8889
+      receiver_creator:
+        receivers: null
+        watch_observers:
+        - k8s_observer
+      signalfx:
+        endpoint: 0.0.0.0:9943
+      smartagent/signalfx-forwarder:
+        listenAddress: 0.0.0.0:9080
+        type: signalfx-forwarder
+      zipkin:
+        endpoint: 0.0.0.0:9411
+    service:
+      extensions:
+      - health_check
+      - k8s_observer
+      - memory_ballast
+      - zpages
+      pipelines:
+        metrics:
+          exporters:
+          - signalfx
+          processors:
+          - memory_limiter
+          - batch
+          - resourcedetection
+          - resource
+          receivers:
+          - hostmetrics
+          - kubeletstats
+          - otlp
+          - receiver_creator
+          - signalfx
+        metrics/agent:
+          exporters:
+          - signalfx
+          processors:
+          - memory_limiter
+          - batch
+          - resource/add_agent_k8s
+          - resourcedetection
+          - resource
+          receivers:
+          - prometheus/agent
+        traces:
+          exporters:
+          - sapm
+          - signalfx
+          processors:
+          - memory_limiter
+          - k8sattributes
+          - batch
+          - resourcedetection
+          - resource
+          receivers:
+          - otlp
+          - jaeger
+          - smartagent/signalfx-forwarder
+          - zipkin
+      telemetry:
+        metrics:
+          address: 0.0.0.0:8889
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: splunk-otel-collector-otel-k8s-cluster-receiver
+  labels:
+    app.kubernetes.io/name: splunk-otel-collector
+    helm.sh/chart: splunk-otel-collector-0.62.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: splunk-otel-collector
+    app.kubernetes.io/version: 0.62.0
+    app: splunk-otel-collector
+    chart: splunk-otel-collector-0.62.1
+    release: splunk-otel-collector
+    heritage: Helm
+  namespace: splunk
+data:
+  relay: |
+    exporters:
+      signalfx:
+        access_token: ${SPLUNK_OBSERVABILITY_ACCESS_TOKEN}
+        api_url: https://api.us0.signalfx.com
+        ingest_url: https://ingest.us0.signalfx.com
+        timeout: 10s
+    extensions:
+      health_check: null
+      memory_ballast:
+        size_mib: ${SPLUNK_BALLAST_SIZE_MIB}
+    processors:
+      batch: null
+      memory_limiter:
+        check_interval: 2s
+        limit_mib: ${SPLUNK_MEMORY_LIMIT_MIB}
+      resource:
+        attributes:
+        - action: insert
+          key: metric_source
+          value: kubernetes
+        - action: upsert
+          key: k8s.cluster.name
+          value: c
+      resource/add_collector_k8s:
+        attributes:
+        - action: insert
+          key: k8s.node.name
+          value: ${K8S_NODE_NAME}
+        - action: insert
+          key: k8s.pod.name
+          value: ${K8S_POD_NAME}
+        - action: insert
+          key: k8s.pod.uid
+          value: ${K8S_POD_UID}
+        - action: insert
+          key: k8s.namespace.name
+          value: ${K8S_NAMESPACE}
+      resource/k8s_cluster:
+        attributes:
+        - action: insert
+          key: receiver
+          value: k8scluster
+      resourcedetection:
+        detectors:
+        - env
+        - gke
+        - system
+        override: true
+        timeout: 10s
+    receivers:
+      k8s_cluster:
+        auth_type: serviceAccount
+        metadata_exporters:
+        - signalfx
+      prometheus/k8s_cluster_receiver:
+        config:
+          scrape_configs:
+          - job_name: otel-k8s-cluster-receiver
+            scrape_interval: 10s
+            static_configs:
+            - targets:
+              - ${K8S_POD_IP}:8889
+    service:
+      extensions:
+      - health_check
+      - memory_ballast
+      pipelines:
+        metrics:
+          exporters:
+          - signalfx
+          processors:
+          - memory_limiter
+          - batch
+          - resource
+          - resource/k8s_cluster
+          receivers:
+          - k8s_cluster
+        metrics/collector:
+          exporters:
+          - signalfx
+          processors:
+          - memory_limiter
+          - batch
+          - resource/add_collector_k8s
+          - resourcedetection
+          - resource
+          receivers:
+          - prometheus/k8s_cluster_receiver
+      telemetry:
+        metrics:
+          address: 0.0.0.0:8889
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: splunk
+  labels:
+    kubernetes.io/metadata.name: splunk
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: twistlock
+  labels:
+    kubernetes.io/metadata.name: twistlock
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gk3-node-1
+  labels:
+    kubernetes.io/hostname: gk3-node-1
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+spec: {}
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.22.0
+    operatingSystem: linux
+    architecture: amd64
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gk3-node-2
+  labels:
+    kubernetes.io/hostname: gk3-node-2
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+spec: {}
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.22.0
+    operatingSystem: linux
+    architecture: amd64
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: splunk-otel-collector-agent-0
+  namespace: splunk
+  labels:
+    app: splunk-otel-collector
+    release: splunk-otel-collector
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: splunk-otel-collector-agent
+spec:
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  serviceAccountName: splunk-otel-collector
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations:
+  - effect: NoSchedule
+    key: node-role.kubernetes.io/master
+  containers:
+  - name: otel-collector
+    command:
+    - /otelcol
+    - --config=/conf/relay.yaml
+    ports:
+    - name: jaeger-grpc
+      containerPort: 14250
+      hostPort: 14250
+      protocol: TCP
+    - name: jaeger-thrift
+      containerPort: 14268
+      hostPort: 14268
+      protocol: TCP
+    - name: otlp
+      containerPort: 4317
+      hostPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      containerPort: 4318
+      protocol: TCP
+    - name: otlp-http-old
+      containerPort: 55681
+      protocol: TCP
+    - name: sfx-forwarder
+      containerPort: 9080
+      hostPort: 9080
+      protocol: TCP
+    - name: signalfx
+      containerPort: 9943
+      hostPort: 9943
+      protocol: TCP
+    - name: zipkin
+      containerPort: 9411
+      hostPort: 9411
+      protocol: TCP
+    image: quay.io/signalfx/splunk-otel-collector:0.62.0
+    imagePullPolicy: IfNotPresent
+    env:
+    - name: SPLUNK_MEMORY_TOTAL_MIB
+      value: '500'
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+    - name: K8S_NODE_IP
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: status.hostIP
+    - name: K8S_POD_IP
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: status.podIP
+    - name: K8S_POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    - name: K8S_POD_UID
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.uid
+    - name: K8S_NAMESPACE
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.namespace
+    - name: SPLUNK_OBSERVABILITY_ACCESS_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: splunk-otel-collector
+          key: splunk_observability_access_token
+    - name: HOST_PROC
+      value: /hostfs/proc
+    - name: HOST_SYS
+      value: /hostfs/sys
+    - name: HOST_ETC
+      value: /hostfs/etc
+    - name: HOST_VAR
+      value: /hostfs/var
+    - name: HOST_RUN
+      value: /hostfs/run
+    - name: HOST_DEV
+      value: /hostfs/dev
+    - name: HOST_PROC_MOUNTINFO
+      value: /proc/self/mountinfo
+    readinessProbe:
+      httpGet:
+        path: /
+        port: 13133
+    livenessProbe:
+      httpGet:
+        path: /
+        port: 13133
+    resources:
+      limits:
+        cpu: 200m
+        memory: 500Mi
+    volumeMounts:
+    - mountPath: /conf
+      name: otel-configmap
+    - mountPath: /hostfs/dev
+      name: host-dev
+      readOnly: true
+    - mountPath: /hostfs/etc
+      name: host-etc
+      readOnly: true
+    - mountPath: /hostfs/proc
+      name: host-proc
+      readOnly: true
+    - mountPath: /hostfs/run/udev/data
+      name: host-run-udev-data
+      readOnly: true
+    - mountPath: /hostfs/sys
+      name: host-sys
+      readOnly: true
+    - mountPath: /hostfs/var/run/utmp
+      name: host-var-run-utmp
+      readOnly: true
+  terminationGracePeriodSeconds: 600
+  volumes:
+  - name: host-dev
+    hostPath:
+      path: /dev
+  - name: host-etc
+    hostPath:
+      path: /etc
+  - name: host-proc
+    hostPath:
+      path: /proc
+  - name: host-run-udev-data
+    hostPath:
+      path: /run/udev/data
+  - name: host-sys
+    hostPath:
+      path: /sys
+  - name: host-var-run-utmp
+    hostPath:
+      path: /var/run/utmp
+  - name: otel-configmap
+    configMap:
+      name: splunk-otel-collector-otel-agent
+      items:
+      - key: relay
+        path: relay.yaml
+  nodeName: gk3-node-1
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: splunk-otel-collector-agent-1
+  namespace: splunk
+  labels:
+    app: splunk-otel-collector
+    release: splunk-otel-collector
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: splunk-otel-collector-agent
+spec:
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  serviceAccountName: splunk-otel-collector
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations:
+  - effect: NoSchedule
+    key: node-role.kubernetes.io/master
+  containers:
+  - name: otel-collector
+    command:
+    - /otelcol
+    - --config=/conf/relay.yaml
+    ports:
+    - name: jaeger-grpc
+      containerPort: 14250
+      hostPort: 14250
+      protocol: TCP
+    - name: jaeger-thrift
+      containerPort: 14268
+      hostPort: 14268
+      protocol: TCP
+    - name: otlp
+      containerPort: 4317
+      hostPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      containerPort: 4318
+      protocol: TCP
+    - name: otlp-http-old
+      containerPort: 55681
+      protocol: TCP
+    - name: sfx-forwarder
+      containerPort: 9080
+      hostPort: 9080
+      protocol: TCP
+    - name: signalfx
+      containerPort: 9943
+      hostPort: 9943
+      protocol: TCP
+    - name: zipkin
+      containerPort: 9411
+      hostPort: 9411
+      protocol: TCP
+    image: quay.io/signalfx/splunk-otel-collector:0.62.0
+    imagePullPolicy: IfNotPresent
+    env:
+    - name: SPLUNK_MEMORY_TOTAL_MIB
+      value: '500'
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+    - name: K8S_NODE_IP
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: status.hostIP
+    - name: K8S_POD_IP
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: status.podIP
+    - name: K8S_POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    - name: K8S_POD_UID
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.uid
+    - name: K8S_NAMESPACE
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.namespace
+    - name: SPLUNK_OBSERVABILITY_ACCESS_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: splunk-otel-collector
+          key: splunk_observability_access_token
+    - name: HOST_PROC
+      value: /hostfs/proc
+    - name: HOST_SYS
+      value: /hostfs/sys
+    - name: HOST_ETC
+      value: /hostfs/etc
+    - name: HOST_VAR
+      value: /hostfs/var
+    - name: HOST_RUN
+      value: /hostfs/run
+    - name: HOST_DEV
+      value: /hostfs/dev
+    - name: HOST_PROC_MOUNTINFO
+      value: /proc/self/mountinfo
+    readinessProbe:
+      httpGet:
+        path: /
+        port: 13133
+    livenessProbe:
+      httpGet:
+        path: /
+        port: 13133
+    resources:
+      limits:
+        cpu: 200m
+        memory: 500Mi
+    volumeMounts:
+    - mountPath: /conf
+      name: otel-configmap
+    - mountPath: /hostfs/dev
+      name: host-dev
+      readOnly: true
+    - mountPath: /hostfs/etc
+      name: host-etc
+      readOnly: true
+    - mountPath: /hostfs/proc
+      name: host-proc
+      readOnly: true
+    - mountPath: /hostfs/run/udev/data
+      name: host-run-udev-data
+      readOnly: true
+    - mountPath: /hostfs/sys
+      name: host-sys
+      readOnly: true
+    - mountPath: /hostfs/var/run/utmp
+      name: host-var-run-utmp
+      readOnly: true
+  terminationGracePeriodSeconds: 600
+  volumes:
+  - name: host-dev
+    hostPath:
+      path: /dev
+  - name: host-etc
+    hostPath:
+      path: /etc
+  - name: host-proc
+    hostPath:
+      path: /proc
+  - name: host-run-udev-data
+    hostPath:
+      path: /run/udev/data
+  - name: host-sys
+    hostPath:
+      path: /sys
+  - name: host-var-run-utmp
+    hostPath:
+      path: /var/run/utmp
+  - name: otel-configmap
+    configMap:
+      name: splunk-otel-collector-otel-agent
+      items:
+      - key: relay
+        path: relay.yaml
+  nodeName: gk3-node-2
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: splunk-otel-collector-k8s-cluster-receiver-0
+  namespace: splunk
+  labels:
+    app: splunk-otel-collector
+    component: otel-k8s-cluster-receiver
+    release: splunk-otel-collector
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: ReplicaSet
+    name: splunk-otel-collector-k8s-cluster-receiver-0
+spec:
+  serviceAccountName: splunk-otel-collector
+  nodeSelector:
+    kubernetes.io/os: linux
+  containers:
+  - name: otel-collector
+    command:
+    - /otelcol
+    - --config=/conf/relay.yaml
+    image: quay.io/signalfx/splunk-otel-collector:0.62.0
+    imagePullPolicy: IfNotPresent
+    env:
+    - name: SPLUNK_MEMORY_TOTAL_MIB
+      value: '500'
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+    - name: K8S_POD_IP
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: status.podIP
+    - name: K8S_POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    - name: K8S_POD_UID
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.uid
+    - name: K8S_NAMESPACE
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.namespace
+    - name: SPLUNK_OBSERVABILITY_ACCESS_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: splunk-otel-collector
+          key: splunk_observability_access_token
+    readinessProbe:
+      httpGet:
+        path: /
+        port: 13133
+    livenessProbe:
+      httpGet:
+        path: /
+        port: 13133
+    resources:
+      limits:
+        cpu: 200m
+        memory: 500Mi
+    volumeMounts:
+    - mountPath: /conf
+      name: collector-configmap
+  terminationGracePeriodSeconds: 600
+  volumes:
+  - name: collector-configmap
+    configMap:
+      name: splunk-otel-collector-otel-k8s-cluster-receiver
+      items:
+      - key: relay
+        path: relay.yaml
+  nodeName: gk3-node-1
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: twistlock-defender-ds-0
+  namespace: twistlock
+  labels:
+    app: twistlock-defender-ds
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: twistlock-defender-ds
+spec:
+  containers:
+  - name: twistlock-defender
+    image: registry.twistlock.com/twistlock/defender:version-not-in-report
+    securityContext:
+      privileged: false
+  nodeName: gk3-node-1
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: twistlock-defender-ds-1
+  namespace: twistlock
+  labels:
+    app: twistlock-defender-ds
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: twistlock-defender-ds
+spec:
+  containers:
+  - name: twistlock-defender
+    image: registry.twistlock.com/twistlock/defender:version-not-in-report
+    securityContext:
+      privileged: false
+  nodeName: gk3-node-2
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: splunk-otel-collector
+  labels:
+    app.kubernetes.io/name: splunk-otel-collector
+    helm.sh/chart: splunk-otel-collector-0.62.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: splunk-otel-collector
+    app.kubernetes.io/version: 0.62.0
+    app: splunk-otel-collector
+    chart: splunk-otel-collector-0.62.1
+    release: splunk-otel-collector
+    heritage: Helm
+  namespace: splunk
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: splunk-otel-collector-agent
+  labels:
+    app.kubernetes.io/name: splunk-otel-collector
+    helm.sh/chart: splunk-otel-collector-0.62.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: splunk-otel-collector
+    app.kubernetes.io/version: 0.62.0
+    app: splunk-otel-collector
+    chart: splunk-otel-collector-0.62.1
+    release: splunk-otel-collector
+    heritage: Helm
+  namespace: splunk
+spec:
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: splunk-otel-collector
+      release: splunk-otel-collector
+  template:
+    metadata:
+      labels:
+        app: splunk-otel-collector
+        release: splunk-otel-collector
+      annotations:
+        checksum/config: 65c90222256a2aa34969b628813abb85c5508556932ef52627afe918fbaae4fc
+        kubectl.kubernetes.io/default-container: otel-collector
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: splunk-otel-collector
+      nodeSelector:
+        kubernetes.io/os: linux
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/master
+      containers:
+      - name: otel-collector
+        command:
+        - /otelcol
+        - --config=/conf/relay.yaml
+        ports:
+        - name: jaeger-grpc
+          containerPort: 14250
+          hostPort: 14250
+          protocol: TCP
+        - name: jaeger-thrift
+          containerPort: 14268
+          hostPort: 14268
+          protocol: TCP
+        - name: otlp
+          containerPort: 4317
+          hostPort: 4317
+          protocol: TCP
+        - name: otlp-http
+          containerPort: 4318
+          protocol: TCP
+        - name: otlp-http-old
+          containerPort: 55681
+          protocol: TCP
+        - name: sfx-forwarder
+          containerPort: 9080
+          hostPort: 9080
+          protocol: TCP
+        - name: signalfx
+          containerPort: 9943
+          hostPort: 9943
+          protocol: TCP
+        - name: zipkin
+          containerPort: 9411
+          hostPort: 9411
+          protocol: TCP
+        image: quay.io/signalfx/splunk-otel-collector:0.62.0
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: SPLUNK_MEMORY_TOTAL_MIB
+          value: '500'
+        - name: K8S_NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        - name: K8S_NODE_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.hostIP
+        - name: K8S_POD_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.podIP
+        - name: K8S_POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: K8S_POD_UID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.uid
+        - name: K8S_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: SPLUNK_OBSERVABILITY_ACCESS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: splunk-otel-collector
+              key: splunk_observability_access_token
+        - name: HOST_PROC
+          value: /hostfs/proc
+        - name: HOST_SYS
+          value: /hostfs/sys
+        - name: HOST_ETC
+          value: /hostfs/etc
+        - name: HOST_VAR
+          value: /hostfs/var
+        - name: HOST_RUN
+          value: /hostfs/run
+        - name: HOST_DEV
+          value: /hostfs/dev
+        - name: HOST_PROC_MOUNTINFO
+          value: /proc/self/mountinfo
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 13133
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 13133
+        resources:
+          limits:
+            cpu: 200m
+            memory: 500Mi
+        volumeMounts:
+        - mountPath: /conf
+          name: otel-configmap
+        - mountPath: /hostfs/dev
+          name: host-dev
+          readOnly: true
+        - mountPath: /hostfs/etc
+          name: host-etc
+          readOnly: true
+        - mountPath: /hostfs/proc
+          name: host-proc
+          readOnly: true
+        - mountPath: /hostfs/run/udev/data
+          name: host-run-udev-data
+          readOnly: true
+        - mountPath: /hostfs/sys
+          name: host-sys
+          readOnly: true
+        - mountPath: /hostfs/var/run/utmp
+          name: host-var-run-utmp
+          readOnly: true
+      terminationGracePeriodSeconds: 600
+      volumes:
+      - name: host-dev
+        hostPath:
+          path: /dev
+      - name: host-etc
+        hostPath:
+          path: /etc
+      - name: host-proc
+        hostPath:
+          path: /proc
+      - name: host-run-udev-data
+        hostPath:
+          path: /run/udev/data
+      - name: host-sys
+        hostPath:
+          path: /sys
+      - name: host-var-run-utmp
+        hostPath:
+          path: /var/run/utmp
+      - name: otel-configmap
+        configMap:
+          name: splunk-otel-collector-otel-agent
+          items:
+          - key: relay
+            path: relay.yaml
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: twistlock-defender-ds
+  namespace: twistlock
+  labels:
+    app: twistlock-defender-ds
+spec:
+  selector:
+    matchLabels:
+      app: twistlock-defender-ds
+  template:
+    metadata:
+      labels:
+        app: twistlock-defender-ds
+    spec:
+      containers:
+      - name: twistlock-defender
+        image: registry.twistlock.com/twistlock/defender:version-not-in-report
+        securityContext:
+          privileged: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: splunk-otel-collector-k8s-cluster-receiver
+  labels:
+    app.kubernetes.io/name: splunk-otel-collector
+    helm.sh/chart: splunk-otel-collector-0.62.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: splunk-otel-collector
+    app.kubernetes.io/version: 0.62.0
+    app: splunk-otel-collector
+    component: otel-k8s-cluster-receiver
+    chart: splunk-otel-collector-0.62.1
+    release: splunk-otel-collector
+    heritage: Helm
+    app.kubernetes.io/component: otel-k8s-cluster-receiver
+  namespace: splunk
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: splunk-otel-collector
+      component: otel-k8s-cluster-receiver
+      release: splunk-otel-collector
+  template:
+    metadata:
+      labels:
+        app: splunk-otel-collector
+        component: otel-k8s-cluster-receiver
+        release: splunk-otel-collector
+      annotations:
+        checksum/config: 8be1277c67ec340cdc9ca5ff8c9ecc7a61da78501d89b656f4a87d2d9db5ab26
+    spec:
+      serviceAccountName: splunk-otel-collector
+      nodeSelector:
+        kubernetes.io/os: linux
+      containers:
+      - name: otel-collector
+        command:
+        - /otelcol
+        - --config=/conf/relay.yaml
+        image: quay.io/signalfx/splunk-otel-collector:0.62.0
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: SPLUNK_MEMORY_TOTAL_MIB
+          value: '500'
+        - name: K8S_NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        - name: K8S_POD_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.podIP
+        - name: K8S_POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: K8S_POD_UID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.uid
+        - name: K8S_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: SPLUNK_OBSERVABILITY_ACCESS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: splunk-otel-collector
+              key: splunk_observability_access_token
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 13133
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 13133
+        resources:
+          limits:
+            cpu: 200m
+            memory: 500Mi
+        volumeMounts:
+        - mountPath: /conf
+          name: collector-configmap
+      terminationGracePeriodSeconds: 600
+      volumes:
+      - name: collector-configmap
+        configMap:
+          name: splunk-otel-collector-otel-k8s-cluster-receiver
+          items:
+          - key: relay
+            path: relay.yaml
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: splunk-otel-collector
+  labels:
+    app.kubernetes.io/name: splunk-otel-collector
+    helm.sh/chart: splunk-otel-collector-0.62.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: splunk-otel-collector
+    app.kubernetes.io/version: 0.62.0
+    app: splunk-otel-collector
+    chart: splunk-otel-collector-0.62.1
+    release: splunk-otel-collector
+    heritage: Helm
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - events
+  - namespaces
+  - namespaces/status
+  - nodes
+  - nodes/spec
+  - nodes/stats
+  - nodes/proxy
+  - pods
+  - pods/status
+  - persistentvolumeclaims
+  - persistentvolumes
+  - replicationcontrollers
+  - replicationcontrollers/status
+  - resourcequotas
+  - services
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - apps
+  resources:
+  - daemonsets
+  - deployments
+  - replicasets
+  - statefulsets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - extensions
+  resources:
+  - daemonsets
+  - deployments
+  - replicasets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  - cronjobs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - autoscaling
+  resources:
+  - horizontalpodautoscalers
+  verbs:
+  - get
+  - list
+  - watch
+- nonResourceURLs:
+  - /metrics
+  verbs:
+  - get
+  - list
+  - watch
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: splunk-otel-collector
+  labels:
+    app.kubernetes.io/name: splunk-otel-collector
+    helm.sh/chart: splunk-otel-collector-0.62.1
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: splunk-otel-collector
+    app.kubernetes.io/version: 0.62.0
+    app: splunk-otel-collector
+    chart: splunk-otel-collector-0.62.1
+    release: splunk-otel-collector
+    heritage: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: splunk-otel-collector
+subjects:
+- kind: ServiceAccount
+  name: splunk-otel-collector
+  namespace: splunk

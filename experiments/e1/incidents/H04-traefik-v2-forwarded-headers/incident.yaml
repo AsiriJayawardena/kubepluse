@@ -1,0 +1,43 @@
+id: H04
+title: 'DFDS: logins broke after the move to Traefik v2'
+date: '2021-08-26'
+organisation: DFDS
+sources:
+- url: https://github.com/dfds/postmortems/blob/master/PM2021-008%20-%20Kubernetes%20ingress%20controller%20Traefik%20v2%20configuration%20caused%20outage.md
+  quotes:
+  - we changed the main Kubernetes ingress controller to v2 of Traefik
+  - A misconfiguration didn't allow insecure headers
+  retrieved: '2026-12-26'
+- url: https://github.com/dfds/postmortems/blob/master/PM2021-006%20-%20All%20services%20returning%20503%20in%20Kubernetes.md
+  note: the same organisation's upgrade to Kubernetes 1.20 on 2021-06-30
+  retrieved: '2026-12-26'
+trigger:
+  type: addon
+  change: Traefik v1 to v2 (ingress controller)
+  objects:
+  - apps/Deployment/traefik/traefik
+  category: default_changed
+  counts_as_detected: a finding on the Traefik Deployment about untrusted X-Forwarded headers
+run:
+  current: '1.20'
+  target: '1.20'
+facts:
+- The main ingress controller changed from Traefik v1 to v2 behind AWS load balancers.
+- X-FORWARDED- headers were not passed on, x-forwarded-proto changed from https to http, and the Okta login flow
+  broke.
+assumptions:
+- 'Add-on upgrade: the snapshot is the cluster as the change would leave it, before any pod of the new version runs.
+  The Kubernetes version does not change, so target equals current.'
+- 'Traefik''s minor version is not stated. Chart 10.2.0 (Traefik 2.4.13) is used, the last chart before Traefik
+  2.5: the same organisation''s report of 2021-09-06 describes a bug it ran into that 2.5 fixes.'
+- Default chart values. They do not set forwardedHeaders, which matches the reported symptom.
+- Kubernetes 1.20 comes from the same organisation's report on its June 2021 upgrade.
+- CRD schemas are left out to keep the file readable.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+rendered_with:
+- helm template traefik traefik --repo https://traefik.github.io/charts --version 10.2.0 --kube-version 1.20 --namespace
+  traefik --include-crds
+if_not_detected:
+  label: model_gap
+  check_kind: null
+  reason: The risk is an argument that is missing from a list, which no check kind can test.

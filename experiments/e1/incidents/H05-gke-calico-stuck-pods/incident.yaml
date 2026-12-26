@@ -1,0 +1,37 @@
+id: H05
+title: 'GKE: pods stuck after upgrading Calico clusters to 1.22 or later'
+date: '2022-09-15'
+organisation: Google Cloud (provider)
+sources:
+- url: https://status.cloud.google.com/incidents/urNR4xD4gBNsyaZj3W1i
+  quotes:
+  - The following GKE versions are vulnerable to a race condition when using the Calico Network Policy, resulting
+    in pods stuck Terminating or Pending
+  - The issue was introduced in the Calico component
+  retrieved: '2026-12-26'
+- url: https://status.cloud.google.com/incidents/CAbbaRV5dc3LdkjJ8mt3
+  note: the second status entry of the same incident
+  retrieved: '2026-12-26'
+trigger:
+  type: kubernetes
+  change: GKE to 1.22 or later with Calico network policy
+  objects:
+  - apps/DaemonSet/kube-system/calico-node
+  category: component_version
+  counts_as_detected: a finding on calico-node about its version or a known fault at the target version
+run:
+  current: '1.21'
+  target: '1.22'
+facts:
+- All 1.22 and 1.23 versions, and 1.24 before 1.24.4-gke.800, were affected when Calico network policy was in use.
+- The cluster autoscaler raised the chance of hitting the race.
+assumptions:
+- The upgrade is modelled as 1.21 to 1.22, the first affected minor. Patch version v1.21.0 is used.
+- The report gives no Calico version, so the image tag says so. A tool that needs the version cannot get it from
+  the report.
+- Network policy is represented by calico-node and one NetworkPolicy; names are invented except myclient-pod.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+if_not_detected:
+  label: kb_gap
+  check_kind: component_version
+  reason: A Calico compatibility entry with a row for 1.22 could express it, given the image version.

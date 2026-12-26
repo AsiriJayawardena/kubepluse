@@ -1,0 +1,38 @@
+id: H09
+title: 'Raytha: no traffic after an AKS upgrade past 1.24.3'
+date: 2023-04
+organisation: Raytha
+sources:
+- url: https://raytha.com/blog/AKS-lost-ingress-connection-after-cluster-upgrade
+  quotes:
+  - a breaking change that AKS introduced after Kubernetes v1.24.3 where they now require an annotation in your
+    nginx ingress controller
+  - 'service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path: /healthz'
+  retrieved: '2026-12-26'
+trigger:
+  type: kubernetes
+  change: AKS from before 1.24.3 to a later version
+  objects:
+  - /Service/ingress-nginx/ingress-nginx-controller
+  category: default_changed
+  counts_as_detected: a finding on the ingress-nginx Service about the missing health-probe annotation
+run:
+  current: '1.23'
+  target: '1.24'
+facts:
+- The cluster was upgraded from a version before 1.24.3.
+- The ingress-nginx Service lacked the health-probe annotation, so the load balancer sent no traffic.
+- Other clusters, installed with the annotation, were not affected.
+assumptions:
+- Neither version is stated exactly. The step that crosses 1.24.3 is modelled as 1.23 to 1.24.
+- 'ingress-nginx: Chart version chosen by rule: the newest release published before the report. Default values unless
+  the report says otherwise. The defaults do not set the annotation, as in the report.'
+- Release name and namespace follow the installation command in the report.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+rendered_with:
+- helm template ingress-nginx ingress-nginx --repo https://kubernetes.github.io/ingress-nginx --version 4.6.0 --kube-version
+  1.23 --namespace ingress-nginx --no-hooks
+if_not_detected:
+  label: kb_gap
+  check_kind: default_changed
+  reason: A default_changed entry on Services without the annotation could express it.

@@ -1,0 +1,39 @@
+id: H10
+title: 'gke-labs: a workload no longer fits after a GKE auto-upgrade'
+date: '2026-09-08'
+organisation: gke-labs (kube-agents)
+sources:
+- url: https://github.com/gke-labs/kube-agents/issues/1278
+  quotes:
+  - recreated 2026-09-08T04:59Z by GKE auto-upgrade
+  - Node recreation re-ran scheduling with system pods first.
+  retrieved: '2026-12-26'
+trigger:
+  type: kubernetes
+  change: GKE auto-upgrade to 1.35.7
+  objects:
+  - apps/Deployment/seeded-debug/payments-api
+  - /Node//default-pool-node
+  category: null
+  counts_as_detected: a finding on payments-api or its node about CPU requests leaving no room after the node is
+    recreated
+run:
+  current: '1.34'
+  target: '1.35'
+facts:
+- The only node without a taint was an e2-medium with 940m of allocatable CPU, in a pool that could not grow.
+- 'Requests named in the report: kube-proxy 100m, two kube-dns replicas at about 270m each, gke-metadata-server
+  100m, fluentbit about 105m, node-local-dns 30m, payments-api 10m.'
+- After the upgrade the system pods filled the node and payments-api stayed Pending.
+assumptions:
+- 'The version before the upgrade is not stated for this cluster. 1.34 is used: the sister cluster that was not
+  upgraded ran it.'
+- The snapshot is the state before the upgrade, with payments-api running. The system pods whose requests are not
+  listed share 45m, so that everything just fits in 940m, as the report says it did.
+- Two further nodes carry a taint whose key the report does not give; a placeholder is used.
+- Images are placeholders. The pool's size limit is not a cluster object and is not in the snapshot.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+if_not_detected:
+  label: model_gap
+  check_kind: null
+  reason: It needs a scheduling simulation, which no check kind does.

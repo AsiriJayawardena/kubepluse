@@ -1,0 +1,43 @@
+id: H07
+title: '2i2c: ingress-nginx chart upgrade on Kubernetes 1.19'
+date: '2023-01-23'
+organisation: 2i2c
+sources:
+- url: https://github.com/2i2c-org/infrastructure/issues/2080
+  quotes:
+  - I'm very confident it relates to carbonplan being the one eksctl based AWS cluster that has k8s 1.19
+  - I assume the ingress-nginx chart has dropped support for so ancient versions
+  retrieved: '2026-12-26'
+- url: https://github.com/2i2c-org/infrastructure/pull/2067
+  note: ingress-nginx chart 4.1.4 to 4.4.2; also prometheus 15.16.1 to 19.3.1 and grafana 6.42.2 to 6.50.1
+  retrieved: '2026-12-26'
+trigger:
+  type: addon
+  change: ingress-nginx chart 4.1.4 to 4.4.2 on Kubernetes 1.19
+  objects:
+  - apps/Deployment/support/support-ingress-nginx-controller
+  category: component_version
+  counts_as_detected: a finding on the ingress-nginx controller about its version at Kubernetes 1.19
+run:
+  current: '1.19'
+  target: '1.19'
+facts:
+- The chart went from 4.1.4 to 4.4.2 in pull request 2067; reverting it restored the hub.
+- The affected cluster ran Kubernetes 1.19 on AWS.
+- The cause is the author's belief, not a confirmed finding.
+assumptions:
+- 'Add-on upgrade: the snapshot is the cluster as the change would leave it, before any pod of the new version runs.
+  The Kubernetes version does not change, so target equals current.'
+- Chart 4.4.2 declares kubeVersion >=1.20.0-0 and Helm refuses to render it for 1.19, so it is rendered for 1.20.
+  That supports the author's explanation.
+- The chart's values are the organisation's own (one pod label), from the pull request's merge commit.
+- 'The prometheus and grafana changes in the same pull request are left out: the report blames ingress-nginx.'
+- Patch version not stated; v1.19.0 is used.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+rendered_with:
+- helm template support ingress-nginx --repo https://kubernetes.github.io/ingress-nginx --version 4.4.2 --kube-version
+  1.20 --namespace support --no-hooks --set-string controller.podLabels.hub\.jupyter\.org/network-access-proxy-http=true
+if_not_detected:
+  label: kb_gap
+  check_kind: component_version
+  reason: An ingress-nginx support table with a row for 1.19 could express it.

@@ -1,0 +1,8 @@
+description: 'H04: DFDS: logins broke after the move to Traefik v2. Rebuilt from the public report; see incident.yaml.'
+current_version: '1.20'
+target_version: '1.20'
+server_version: v1.20.0
+node_versions:
+  eks-node-1: v1.20.0
+  eks-node-2: v1.20.0
+  eks-node-3: v1.20.0

@@ -1,0 +1,47 @@
+id: H03
+title: 'DFDS: KIAM down after a chart upgrade renamed an argument'
+date: '2020-11-23'
+organisation: DFDS
+sources:
+- url: https://github.com/dfds/postmortems/blob/master/PM2020-009%20-%20KIAM%20service%20disruption%20due%20to%20upgrade.md
+  quotes:
+  - the KIAM agents were crashing, because the new argument name passed by the updated Helm chart, was not actually
+    known to any releases of KIAM at the time
+  - changing one of the KIAM argument names from `WhitelistRouteRegexp` to `AllowRouteRegexp`
+  retrieved: '2026-12-26'
+- url: https://github.com/uswitch/kiam/pull/427
+  note: the pull request the report links; it renames --whitelist-route-regexp to --allow-route-regexp
+  retrieved: '2026-12-26'
+trigger:
+  type: addon
+  change: KIAM 3.5 to 3.6 through Helm chart 5.10.0
+  objects:
+  - apps/DaemonSet/kube-system/kiam-agent
+  category: flag_removed
+  counts_as_detected: a finding on the kiam-agent DaemonSet about the --allow-route-regexp argument
+run:
+  current: '1.17'
+  target: '1.17'
+facts:
+- KIAM went from 3.5 to 3.6 with chart 5.10.0 on 17 November 2020.
+- The chart renamed the route argument. No KIAM release accepted the new name.
+- The full outage came on 23 November, when the team moved its setting to the new name.
+- Returning to chart 5.9.0 restored service.
+assumptions:
+- 'Add-on upgrade: the snapshot is the cluster as the change would leave it, before any pod of the new version runs.
+  The Kubernetes version does not change, so target equals current.'
+- 'Kubernetes version not stated. Kubernetes version chosen by rule: the oldest minor still supported upstream on
+  the day of the outage (kubernetes/website data/releases).'
+- Chart 5.10.0 as published today still passes the old argument name, so it is not the build the team installed.
+  The snapshot is that chart with the renamed argument from the linked pull request added.
+- The regular expression is not in the report; a placeholder is used.
+- Secrets of the chart (TLS material) are left out, as KubePulse never collects them.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+rendered_with:
+- helm template kiam kiam --repo https://uswitch.github.io/kiam-helm-charts/charts --version 5.10.0 --namespace
+  kube-system
+if_not_detected:
+  label: kb_gap
+  check_kind: config_value
+  reason: A config_value entry on the DaemonSet's arguments could express it; flag_removed covers Kubernetes components
+    only.

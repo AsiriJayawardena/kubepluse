@@ -1,0 +1,9 @@
+description: 'H05: GKE: pods stuck after upgrading Calico clusters to 1.22 or later. Rebuilt from the public report;
+  see incident.yaml.'
+current_version: '1.21'
+target_version: '1.22'
+server_version: v1.21.0
+node_versions:
+  gke-node-1: v1.21.0
+  gke-node-2: v1.21.0
+  gke-node-3: v1.21.0

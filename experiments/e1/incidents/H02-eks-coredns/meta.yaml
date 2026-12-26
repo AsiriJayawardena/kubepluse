@@ -1,0 +1,8 @@
+description: 'H02: DFDS: CoreDNS crash-looped after the EKS 1.14 upgrade. Rebuilt from the public report; see incident.yaml.'
+current_version: '1.13'
+target_version: '1.14'
+server_version: v1.13.0
+node_versions:
+  eks-node-1: v1.13.0
+  eks-node-2: v1.13.0
+  eks-node-3: v1.13.0

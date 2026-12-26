@@ -1,0 +1,9 @@
+description: 'H08: CircleCI: kubelet and kube-proxy at different versions during an upgrade. Rebuilt from the public
+  report; see incident.yaml.'
+current_version: '1.23'
+target_version: '1.24'
+server_version: v1.24.0
+node_versions:
+  node-1: v1.24.0
+  node-2: v1.24.0
+  node-3: v1.23.0

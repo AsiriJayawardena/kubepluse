@@ -1,0 +1,617 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kube-system
+  labels:
+    kubernetes.io/metadata.name: kube-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: seeded-debug
+  labels:
+    kubernetes.io/metadata.name: seeded-debug
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: default-pool-node
+  labels:
+    kubernetes.io/hostname: default-pool-node
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    cloud.google.com/gke-nodepool: default-pool
+    node.kubernetes.io/instance-type: e2-medium
+spec: {}
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.34.0
+    operatingSystem: linux
+    architecture: amd64
+  allocatable:
+    cpu: 940m
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: tainted-node-1
+  labels:
+    kubernetes.io/hostname: tainted-node-1
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+spec:
+  taints:
+  - key: example.com/dedicated
+    value: 'true'
+    effect: NoSchedule
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.34.0
+    operatingSystem: linux
+    architecture: amd64
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: tainted-node-2
+  labels:
+    kubernetes.io/hostname: tainted-node-2
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+spec:
+  taints:
+  - key: example.com/dedicated
+    value: 'true'
+    effect: NoSchedule
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.34.0
+    operatingSystem: linux
+    architecture: amd64
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fluentbit-gke-0
+  namespace: kube-system
+  labels:
+    k8s-app: fluentbit-gke
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: fluentbit-gke
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: fluentbit-gke
+    image: gke.gcr.io/fluentbit-gke:version-not-in-report
+    resources:
+      requests:
+        cpu: 105m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gke-metadata-server-0
+  namespace: kube-system
+  labels:
+    k8s-app: gke-metadata-server
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: gke-metadata-server
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: gke-metadata-server
+    image: gke.gcr.io/gke-metadata-server:version-not-in-report
+    resources:
+      requests:
+        cpu: 100m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gke-metrics-agent-0
+  namespace: kube-system
+  labels:
+    k8s-app: gke-metrics-agent
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: gke-metrics-agent
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: gke-metrics-agent
+    image: gke.gcr.io/gke-metrics-agent:version-not-in-report
+    resources:
+      requests:
+        cpu: 10m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: konnectivity-agent-0
+  namespace: kube-system
+  labels:
+    k8s-app: konnectivity-agent
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: ReplicaSet
+    name: konnectivity-agent-0
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: konnectivity-agent
+    image: gke.gcr.io/konnectivity-agent:version-not-in-report
+    resources:
+      requests:
+        cpu: 10m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kube-dns-0
+  namespace: kube-system
+  labels:
+    k8s-app: kube-dns
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: ReplicaSet
+    name: kube-dns-0
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: kube-dns
+    image: gke.gcr.io/kube-dns:version-not-in-report
+    resources:
+      requests:
+        cpu: 270m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kube-dns-1
+  namespace: kube-system
+  labels:
+    k8s-app: kube-dns
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: ReplicaSet
+    name: kube-dns-0
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: kube-dns
+    image: gke.gcr.io/kube-dns:version-not-in-report
+    resources:
+      requests:
+        cpu: 270m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kube-proxy-0
+  namespace: kube-system
+  labels:
+    k8s-app: kube-proxy
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: kube-proxy
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: kube-proxy
+    image: gke.gcr.io/kube-proxy:version-not-in-report
+    resources:
+      requests:
+        cpu: 100m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netd-0
+  namespace: kube-system
+  labels:
+    k8s-app: netd
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: netd
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: netd
+    image: gke.gcr.io/netd:version-not-in-report
+    resources:
+      requests:
+        cpu: 15m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: node-local-dns-0
+  namespace: kube-system
+  labels:
+    k8s-app: node-local-dns
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: node-local-dns
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: node-local-dns
+    image: gke.gcr.io/node-local-dns:version-not-in-report
+    resources:
+      requests:
+        cpu: 30m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pdcsi-node-0
+  namespace: kube-system
+  labels:
+    k8s-app: pdcsi-node
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: DaemonSet
+    name: pdcsi-node
+spec:
+  priorityClassName: system-node-critical
+  containers:
+  - name: pdcsi-node
+    image: gke.gcr.io/pdcsi-node:version-not-in-report
+    resources:
+      requests:
+        cpu: 10m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: payments-api-0
+  namespace: seeded-debug
+  labels:
+    app: payments-api
+  ownerReferences:
+  - apiVersion: apps/v1
+    controller: true
+    kind: ReplicaSet
+    name: payments-api-0
+spec:
+  containers:
+  - name: app
+    image: example.com/payments-api:1
+    resources:
+      requests:
+        cpu: 10m
+  nodeName: default-pool-node
+status:
+  phase: Running
+  conditions:
+  - type: Ready
+    status: 'True'
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fluentbit-gke
+  namespace: kube-system
+  labels:
+    k8s-app: fluentbit-gke
+spec:
+  selector:
+    matchLabels:
+      k8s-app: fluentbit-gke
+  template:
+    metadata:
+      labels:
+        k8s-app: fluentbit-gke
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: fluentbit-gke
+        image: gke.gcr.io/fluentbit-gke:version-not-in-report
+        resources:
+          requests:
+            cpu: 105m
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gke-metadata-server
+  namespace: kube-system
+  labels:
+    k8s-app: gke-metadata-server
+spec:
+  selector:
+    matchLabels:
+      k8s-app: gke-metadata-server
+  template:
+    metadata:
+      labels:
+        k8s-app: gke-metadata-server
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: gke-metadata-server
+        image: gke.gcr.io/gke-metadata-server:version-not-in-report
+        resources:
+          requests:
+            cpu: 100m
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gke-metrics-agent
+  namespace: kube-system
+  labels:
+    k8s-app: gke-metrics-agent
+spec:
+  selector:
+    matchLabels:
+      k8s-app: gke-metrics-agent
+  template:
+    metadata:
+      labels:
+        k8s-app: gke-metrics-agent
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: gke-metrics-agent
+        image: gke.gcr.io/gke-metrics-agent:version-not-in-report
+        resources:
+          requests:
+            cpu: 10m
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-proxy
+  namespace: kube-system
+  labels:
+    k8s-app: kube-proxy
+spec:
+  selector:
+    matchLabels:
+      k8s-app: kube-proxy
+  template:
+    metadata:
+      labels:
+        k8s-app: kube-proxy
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: kube-proxy
+        image: gke.gcr.io/kube-proxy:version-not-in-report
+        resources:
+          requests:
+            cpu: 100m
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: netd
+  namespace: kube-system
+  labels:
+    k8s-app: netd
+spec:
+  selector:
+    matchLabels:
+      k8s-app: netd
+  template:
+    metadata:
+      labels:
+        k8s-app: netd
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: netd
+        image: gke.gcr.io/netd:version-not-in-report
+        resources:
+          requests:
+            cpu: 15m
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-local-dns
+  namespace: kube-system
+  labels:
+    k8s-app: node-local-dns
+spec:
+  selector:
+    matchLabels:
+      k8s-app: node-local-dns
+  template:
+    metadata:
+      labels:
+        k8s-app: node-local-dns
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: node-local-dns
+        image: gke.gcr.io/node-local-dns:version-not-in-report
+        resources:
+          requests:
+            cpu: 30m
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: pdcsi-node
+  namespace: kube-system
+  labels:
+    k8s-app: pdcsi-node
+spec:
+  selector:
+    matchLabels:
+      k8s-app: pdcsi-node
+  template:
+    metadata:
+      labels:
+        k8s-app: pdcsi-node
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: pdcsi-node
+        image: gke.gcr.io/pdcsi-node:version-not-in-report
+        resources:
+          requests:
+            cpu: 10m
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: konnectivity-agent
+  namespace: kube-system
+  labels:
+    k8s-app: konnectivity-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      k8s-app: konnectivity-agent
+  template:
+    metadata:
+      labels:
+        k8s-app: konnectivity-agent
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: konnectivity-agent
+        image: gke.gcr.io/konnectivity-agent:version-not-in-report
+        resources:
+          requests:
+            cpu: 10m
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kube-dns
+  namespace: kube-system
+  labels:
+    k8s-app: kube-dns
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
+  template:
+    metadata:
+      labels:
+        k8s-app: kube-dns
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: kube-dns
+        image: gke.gcr.io/kube-dns:version-not-in-report
+        resources:
+          requests:
+            cpu: 270m
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-api
+  namespace: seeded-debug
+  labels:
+    app: payments-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: payments-api
+  template:
+    metadata:
+      labels:
+        app: payments-api
+    spec:
+      containers:
+      - name: app
+        image: example.com/payments-api:1
+        resources:
+          requests:
+            cpu: 10m

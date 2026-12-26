@@ -1,0 +1,9 @@
+description: 'H11: ai-cfia: volumes no longer attach after the Rook 1.21 upgrade. Rebuilt from the public report;
+  see incident.yaml.'
+current_version: '1.35'
+target_version: '1.35'
+server_version: v1.35.0
+node_versions:
+  node-1: v1.35.0
+  node-2: v1.35.0
+  node-3: v1.35.0

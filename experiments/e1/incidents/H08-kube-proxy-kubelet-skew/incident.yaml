@@ -1,0 +1,41 @@
+id: H08
+title: 'CircleCI: kubelet and kube-proxy at different versions during an upgrade'
+date: '2023-03-14'
+organisation: CircleCI
+sources:
+- url: https://status.circleci.com/incidents/dcqb3fykhgvg
+  quotes:
+  - an ongoing Kubernetes upgrade created a version mismatch between kubelet and kubeproxy
+  - when we rolled back the kube-proxy version on March 13th, a very small amount of Sync-failure errors started
+    showing up
+  retrieved: '2026-12-26'
+trigger:
+  type: kubernetes
+  change: a staged Kubernetes upgrade (versions not stated)
+  objects:
+  - apps/DaemonSet/kube-system/kube-proxy
+  - /Node//node-1
+  - /Node//node-2
+  category: component_version
+  counts_as_detected: a finding on kube-proxy, or on an upgraded node, about the version difference between them
+run:
+  current: '1.23'
+  target: '1.24'
+facts:
+- The upgrade was carried out in stages over a week.
+- kube-proxy was updated and rolled back on 13 March.
+- On 14 March kube-proxy's rule updates failed on many nodes, which broke networking until every node was restarted.
+- The format of kube-proxy's rules changed between the two versions. kube-proxy ran in its default iptables mode.
+assumptions:
+- 'Neither version is stated. Kubernetes version chosen by rule: the oldest minor still supported upstream on the
+  day of the outage (kubernetes/website data/releases). That gives 1.24 as the target and 1.23 as the version before
+  it.'
+- 'The snapshot is the mid-upgrade state after the rollback: control plane and two kubelets at 1.24, one kubelet
+  and kube-proxy at 1.23. The report does not say which side was newer.'
+- The run passes current 1.23 explicitly, because the upgrade is not finished.
+- kube-proxy's DaemonSet and settings follow kubeadm's defaults.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+if_not_detected:
+  label: kb_gap
+  check_kind: component_version
+  reason: A kube-proxy version table per minor could express it, although not the comparison with each kubelet.

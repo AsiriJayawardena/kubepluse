@@ -1,0 +1,45 @@
+id: H11
+title: 'ai-cfia: volumes no longer attach after the Rook 1.21 upgrade'
+date: '2026-12-21'
+organisation: ai-cfia (howard-on-prem)
+sources:
+- url: https://github.com/ai-cfia/howard-on-prem/issues/508
+  quotes:
+  - Rook v1.20+ moved CSI driver configuration, ServiceAccounts, and RBAC out of the `rook-ceph` chart into a separately
+    required `ceph-csi-drivers` chart.
+  - After upgrading the Rook Ceph operator to v1.21, workloads fail to attach RBD volumes with
+  retrieved: '2026-12-26'
+trigger:
+  type: addon
+  change: Rook Ceph operator to v1.21
+  objects:
+  - storage.k8s.io/CSIDriver//rook-ceph.rbd.csi.ceph.com
+  - storage.k8s.io/CSIDriver//rook-ceph.cephfs.csi.ceph.com
+  - apps/Deployment/rook-ceph/rook-ceph-operator
+  category: default_changed
+  counts_as_detected: a finding on the CSIDriver objects or the Rook operator about the CSI set-up that v1.20 moved
+    out of the chart
+run:
+  current: '1.35'
+  target: '1.35'
+facts:
+- Rook moved its CSI drivers' ServiceAccounts and RBAC to a second chart, which was not installed.
+- The existing CSIDriver objects lack the csi.ceph.io/ownerref annotation, so the new operator does not adopt them.
+- Argo CD manages the rook-ceph chart.
+assumptions:
+- 'Add-on upgrade: the snapshot is the cluster as the change would leave it, before any pod of the new version runs.
+  The Kubernetes version does not change, so target equals current.'
+- 'Kubernetes version not stated. Kubernetes version chosen by rule: the oldest minor still supported upstream on
+  the day of the outage (kubernetes/website data/releases).'
+- 'The report says v1.21 without a patch version. Chart version chosen by rule: the newest release published before
+  the report. Default values unless the report says otherwise. That is v1.21.5.'
+- 'The CSI attacher Deployment is left out: the operator creates it after the upgrade, so it cannot be seen beforehand.'
+- The old image overrides the report mentions are left out, because it gives no values.
+- CRD schemas are left out to keep the file readable.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+rendered_with:
+- helm template rook-ceph rook-ceph --repo https://charts.rook.io/release --version v1.21.5 --namespace rook-ceph
+if_not_detected:
+  label: kb_gap
+  check_kind: default_changed
+  reason: A default_changed entry on CSIDriver objects without the annotation could express it.

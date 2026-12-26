@@ -1,0 +1,8 @@
+description: 'H01: loveholidays: ingress lost after a GKE upgrade. Rebuilt from the public report; see incident.yaml.'
+current_version: '1.10'
+target_version: '1.12'
+server_version: v1.10.0
+node_versions:
+  gke-node-1: v1.10.0
+  gke-node-2: v1.10.0
+  gke-node-3: v1.10.0

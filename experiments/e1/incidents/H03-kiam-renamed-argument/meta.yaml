@@ -1,0 +1,9 @@
+description: 'H03: DFDS: KIAM down after a chart upgrade renamed an argument. Rebuilt from the public report; see
+  incident.yaml.'
+current_version: '1.17'
+target_version: '1.17'
+server_version: v1.17.0
+node_versions:
+  eks-node-1: v1.17.0
+  eks-node-2: v1.17.0
+  eks-node-3: v1.17.0

@@ -1,0 +1,394 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kube-system
+  labels:
+    kubernetes.io/metadata.name: kube-system
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: eks-node-1
+  labels:
+    kubernetes.io/hostname: eks-node-1
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+spec: {}
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.17.0
+    operatingSystem: linux
+    architecture: amd64
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: eks-node-2
+  labels:
+    kubernetes.io/hostname: eks-node-2
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+spec: {}
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.17.0
+    operatingSystem: linux
+    architecture: amd64
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: eks-node-3
+  labels:
+    kubernetes.io/hostname: eks-node-3
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+spec: {}
+status:
+  conditions:
+  - type: Ready
+    status: 'True'
+  nodeInfo:
+    kubeletVersion: v1.17.0
+    operatingSystem: linux
+    architecture: amd64
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kiam-agent
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: agent
+    heritage: Helm
+    release: kiam
+  annotations:
+    prometheus.io/scrape: 'true'
+    prometheus.io/port: '9620'
+  namespace: kube-system
+spec:
+  clusterIP: None
+  selector:
+    app: kiam
+    component: agent
+    release: kiam
+  ports:
+  - name: metrics
+    port: 9620
+    targetPort: 9620
+    protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kiam-server
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: server
+    heritage: Helm
+    release: kiam
+  annotations:
+    prometheus.io/scrape: 'true'
+    prometheus.io/port: '9620'
+  namespace: kube-system
+spec:
+  clusterIP: None
+  selector:
+    app: kiam
+    component: server
+    release: kiam
+  ports:
+  - name: metrics
+    port: 9620
+    targetPort: 9620
+    protocol: TCP
+  - name: grpclb
+    port: 443
+    targetPort: 443
+    protocol: TCP
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: agent
+    heritage: Helm
+    release: kiam
+  name: kiam-agent
+  namespace: kube-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: server
+    heritage: Helm
+    release: kiam
+  name: kiam-server
+  namespace: kube-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: agent
+    heritage: Helm
+    release: kiam
+  name: kiam-agent
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: kiam
+      component: agent
+      release: kiam
+  template:
+    metadata:
+      labels:
+        app: kiam
+        component: agent
+        release: kiam
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: kiam-agent
+      tolerations: []
+      volumes:
+      - name: tls
+        secret:
+          secretName: kiam-agent
+      - name: xtables
+        hostPath:
+          path: /run/xtables.lock
+          type: FileOrCreate
+      containers:
+      - name: kiam-agent
+        image: quay.io/uswitch/kiam:v3.6
+        imagePullPolicy: IfNotPresent
+        command:
+        - /kiam
+        - agent
+        args:
+        - --no-iptables-remove
+        - --host-interface=cali+
+        - --json-log
+        - --level=info
+        - --port=8181
+        - --cert=/etc/kiam/tls/cert
+        - --key=/etc/kiam/tls/key
+        - --ca=/etc/kiam/tls/ca
+        - --server-address=kiam-server:443
+        - --prometheus-listen-addr=0.0.0.0:9620
+        - --prometheus-sync-interval=5s
+        - --gateway-timeout-creation=1s
+        - --allow-route-regexp=^VALUE-NOT-IN-REPORT$
+        env:
+        - name: HOST_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        volumeMounts:
+        - mountPath: /etc/kiam/tls
+          name: tls
+        - mountPath: /var/run/xtables.lock
+          name: xtables
+        livenessProbe:
+          httpGet:
+            path: /ping
+            port: 8181
+          initialDelaySeconds: 3
+          periodSeconds: 3
+          timeoutSeconds: 1
+          successThreshold: 1
+          failureThreshold: 3
+  updateStrategy:
+    type: OnDelete
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: server
+    heritage: Helm
+    release: kiam
+  name: kiam-server
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: kiam
+      component: server
+      release: kiam
+  template:
+    metadata:
+      labels:
+        app: kiam
+        component: server
+        release: kiam
+    spec:
+      serviceAccountName: kiam-server
+      hostNetwork: false
+      tolerations: []
+      volumes:
+      - name: tls
+        secret:
+          secretName: kiam-server
+      - name: ssl-certs
+        hostPath:
+          path: /usr/share/ca-certificates
+      containers:
+      - name: kiam-server
+        image: quay.io/uswitch/kiam:v3.6
+        imagePullPolicy: IfNotPresent
+        command:
+        - /kiam
+        - server
+        args:
+        - --json-log
+        - --level=info
+        - --bind=0.0.0.0:443
+        - --cert=/etc/kiam/tls/cert
+        - --key=/etc/kiam/tls/key
+        - --ca=/etc/kiam/tls/ca
+        - --role-base-arn-autodetect
+        - --session-duration=15m
+        - --sync=1m
+        - --prometheus-listen-addr=0.0.0.0:9620
+        - --prometheus-sync-interval=5s
+        env: null
+        volumeMounts:
+        - mountPath: /etc/kiam/tls
+          name: tls
+        - mountPath: /etc/ssl/certs
+          name: ssl-certs
+          readOnly: true
+        livenessProbe:
+          exec:
+            command:
+            - /kiam
+            - health
+            - --cert=/etc/kiam/tls/cert
+            - --key=/etc/kiam/tls/key
+            - --ca=/etc/kiam/tls/ca
+            - --server-address=127.0.0.1:443
+            - --server-address-refresh=2s
+            - --timeout=5s
+            - --gateway-timeout-creation=1s
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - /kiam
+            - health
+            - --cert=/etc/kiam/tls/cert
+            - --key=/etc/kiam/tls/key
+            - --ca=/etc/kiam/tls/ca
+            - --server-address=127.0.0.1:443
+            - --server-address-refresh=2s
+            - --timeout=5s
+            - --gateway-timeout-creation=1s
+          initialDelaySeconds: 3
+          periodSeconds: 10
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 3
+  updateStrategy:
+    type: OnDelete
+---
+apiVersion: rbac.authorization.k8s.io/v1beta1
+kind: ClusterRole
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: server
+    heritage: Helm
+    release: kiam
+  name: kiam-read
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - namespaces
+  - pods
+  verbs:
+  - watch
+  - get
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1beta1
+kind: ClusterRole
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: server
+    heritage: Helm
+    release: kiam
+  name: kiam-write
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1beta1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: server
+    heritage: Helm
+    release: kiam
+  name: kiam-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kiam-read
+subjects:
+- kind: ServiceAccount
+  name: kiam-server
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1beta1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app: kiam
+    chart: kiam-5.10.0
+    component: server
+    heritage: Helm
+    release: kiam
+  name: kiam-write
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kiam-write
+subjects:
+- kind: ServiceAccount
+  name: kiam-server
+  namespace: kube-system

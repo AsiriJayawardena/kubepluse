@@ -1,0 +1,8 @@
+description: 'H06: GKE Autopilot: partner workloads blocked after upgrading to 1.23. Rebuilt from the public report;
+  see incident.yaml.'
+current_version: '1.22'
+target_version: '1.23'
+server_version: v1.22.0
+node_versions:
+  gk3-node-1: v1.22.0
+  gk3-node-2: v1.22.0

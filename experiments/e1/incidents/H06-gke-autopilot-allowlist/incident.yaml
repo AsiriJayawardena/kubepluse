@@ -1,0 +1,40 @@
+id: H06
+title: 'GKE Autopilot: partner workloads blocked after upgrading to 1.23'
+date: '2022-11-08'
+organisation: Google Cloud (provider)
+sources:
+- url: https://status.cloud.google.com/incidents/7wwcABbumVD2AhRmdBPX
+  quotes:
+  - Customer may experience workloads admitted in 1.22, unable to create/schedule new pods as part of deployment
+    after upgrading to 1.23+
+  - migrating from allowlistv1 to allowlistv2
+  retrieved: '2026-12-26'
+trigger:
+  type: kubernetes
+  change: GKE Autopilot 1.22 to 1.23 or later
+  objects:
+  - apps/DaemonSet/splunk/splunk-otel-collector-agent
+  - apps/DaemonSet/twistlock/twistlock-defender-ds
+  category: null
+  counts_as_detected: a finding on a partner workload about Autopilot admission at 1.23
+run:
+  current: '1.22'
+  target: '1.23'
+facts:
+- Partner workloads (Twistlock and the Splunk OpenTelemetry collector) could not be applied.
+- Workloads admitted at 1.22 could not create new pods after the upgrade to 1.23 or later.
+assumptions:
+- 'Splunk collector: Chart version chosen by rule: the newest release published before the report. Default values
+  unless the report says otherwise. The chart''s own setting for Autopilot (distribution=gke/autopilot) is used.'
+- 'Twistlock: a minimal DaemonSet, because its manifest is generated per customer and is not public.'
+- The allowlist itself is held by Google and appears in no cluster object.
+- Patch version not stated; v1.22.0 is used.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+rendered_with:
+- helm template splunk-otel-collector splunk-otel-collector --repo https://signalfx.github.io/splunk-otel-collector-chart
+  --version 0.62.1 --kube-version 1.22 --namespace splunk --skip-schema-validation --set distribution=gke/autopilot
+  --set clusterName=c --set splunkObservability.realm=us0 --set splunkObservability.accessToken=none
+if_not_detected:
+  label: model_gap
+  check_kind: null
+  reason: The allowlist is provider data that snapshots do not hold.

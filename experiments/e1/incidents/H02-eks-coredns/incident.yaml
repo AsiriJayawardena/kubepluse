@@ -1,0 +1,38 @@
+id: H02
+title: 'DFDS: CoreDNS crash-looped after the EKS 1.14 upgrade'
+date: '2020-02-03'
+organisation: DFDS
+sources:
+- url: https://github.com/dfds/postmortems/blob/master/PM2020-004%20-%20CoreDNS%20upgrade%20issue.md
+  quotes:
+  - had additional vendor specific changes which differed from the standard open source notes of the upgrade
+  - EKS 1.14 upgrade cause CoreDNS pods to crash loop
+  retrieved: '2026-12-26'
+- url: https://amazon-eks.s3-us-west-2.amazonaws.com/cloudformation/2019-10-08/dns.yaml
+  note: Amazon's published default CoreDNS manifest for EKS, dated 2019-10-08
+  retrieved: '2026-12-26'
+trigger:
+  type: kubernetes
+  change: EKS 1.13 to 1.14, with CoreDNS
+  objects:
+  - extensions/Deployment/kube-system/coredns
+  - /ConfigMap/kube-system/coredns
+  category: component_version
+  counts_as_detected: a finding on the CoreDNS Deployment or ConfigMap about its version or configuration at 1.14
+run:
+  current: '1.13'
+  target: '1.14'
+facts:
+- The cluster went from 1.13 to 1.14 on EKS.
+- CoreDNS needed vendor-specific changes; without them it crash-looped.
+- Downgrading the CoreDNS Deployment restored service.
+assumptions:
+- The report does not say which vendor changes were missing, so none is pointed at.
+- CoreDNS is Amazon's published default manifest for EKS, unchanged except its two placeholders (region, cluster
+  IP). Its image tag (v1.1.3) is the manifest's; the cluster may have run a newer one.
+- Patch versions are not stated; v1.13.0 is used.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+if_not_detected:
+  label: kb_gap
+  check_kind: component_version
+  reason: A table of CoreDNS versions per EKS minor could express it.

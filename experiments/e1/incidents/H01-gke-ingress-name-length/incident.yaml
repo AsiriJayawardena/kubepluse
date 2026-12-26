@@ -1,0 +1,37 @@
+id: H01
+title: 'loveholidays: ingress lost after a GKE upgrade'
+date: 2019-03
+organisation: loveholidays
+sources:
+- url: https://deploy.live/blog/the-shipwreck-of-gke-cluster-upgrade/
+  quotes:
+  - there was a known bug which only affects ingresses which have between 44 and 47 characters in the namespace
+    + name
+  - I've chosen the latest available 1.12.5-gke.10 and went for it.
+  retrieved: '2026-12-26'
+trigger:
+  type: kubernetes
+  change: GKE 1.10.x to 1.12.5-gke.10
+  objects:
+  - extensions/Ingress/platform-pr/internal-convenience-dashboard-web
+  category: null
+  counts_as_detected: a finding on the Ingress about its name length or the GKE ingress bug
+run:
+  current: '1.10'
+  target: '1.12'
+facts:
+- The cluster went from 1.10.x to 1.12.5-gke.10.
+- An Ingress stopped working because its namespace plus name was 44 to 47 characters long.
+- Some applications had 5 to 10 minute grace periods and emptyDir volumes, which slowed the drains.
+assumptions:
+- Patch version of 1.10 is not stated; v1.10.0 is used.
+- Names are invented. Only their total length (45 characters) comes from the report.
+- The Ingress uses extensions/v1beta1, the API that Kubernetes 1.10 serves for Ingress.
+- Three nodes stand in for a cluster whose size is not needed for the trigger.
+- The report also lists slow drains, a stuck node group and a confused autoscaler. Only the lost ingress is the
+  trigger; the slow-draining application is included because the report describes it.
+- 'No node facts: the report gives none, so the snapshot has none (nothing is invented for the node level).'
+if_not_detected:
+  label: model_gap
+  check_kind: null
+  reason: No check kind tests the length of a name.
