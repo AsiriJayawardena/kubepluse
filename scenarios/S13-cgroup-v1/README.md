@@ -98,4 +98,4 @@ kubelet[6037]: E1225 11:03:20.648099 6037 run.go:72] "command failed" err="faile
 
 The node went NotReady. Its Node object still shows v1.34.13, because the new kubelet never registered. `fault.real_upgrade_validation` is now `validated` by this run, with both observations recorded. kubeadm's error says that to keep cgroup v1 you need both `failCgroupV1: false` and an explicit skip of this check.
 
-- **False positive in all three runs:** see S10's README. kubeadm v1.35 removed `--pod-infra-container-image` from every node's `kubeadm-flags.env` during the upgrade (node facts before and after), so the critical finding does not apply to kubeadm-managed clusters.
+- **False positive in all three runs:** see S10's README. kubeadm v1.35 removed `--pod-infra-container-image` from every node's `kubeadm-flags.env` during the upgrade (node facts before and after), so the critical finding does not apply to kubeadm-managed clusters. Fixed in `kb-v1.1`, with the same limit for these older snapshots (S10's README).

@@ -198,8 +198,12 @@ def _strings(value: Any) -> Iterable[str]:
 
 def query_terms(entry: KBEntry) -> list[str]:
     """Search terms from the KB entry: title, component, change type, and every string value of the
-    check params (field paths, flag names, label keys, API group, version and kind). Unique, in order."""
-    parts = [entry.title, entry.component, entry.change_type.replace("_", " "), *_strings(entry.params)]
+    check params (field paths, flag names, label keys, API group, version and kind). Unique, in order.
+
+    `flag_source` is left out: it says where on the node to look, and its words (`kubeadm`, `env`) would rank
+    notes about kubeadm's cleanup first for exactly the flags kubeadm does not clean up."""
+    params = {key: value for key, value in entry.params.items() if key != "flag_source"}
+    parts = [entry.title, entry.component, entry.change_type.replace("_", " "), *_strings(params)]
     terms: list[str] = []
     for part in parts:
         terms.extend(tokenize(part))

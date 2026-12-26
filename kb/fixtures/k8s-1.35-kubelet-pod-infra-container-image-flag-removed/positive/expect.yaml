@@ -6,3 +6,24 @@ findings:
     name: worker-1
   min_severity: critical
   field: kubelet.flags
+- kb_id: k8s-1.35-kubelet-pod-infra-container-image-flag-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-2
+  min_severity: critical
+  field: kubelet.flags
+- kb_id: k8s-1.35-kubelet-pod-infra-container-image-flag-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-3
+  min_severity: critical
+  field: kubelet.flags
+- kb_id: k8s-1.35-kubelet-pod-infra-container-image-flag-removed
+  object:
+    apiVersion: v1
+    kind: Node
+    name: worker-4
+  min_severity: critical
+  field: kubelet.flags

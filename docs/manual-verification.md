@@ -306,7 +306,7 @@ cd ..
 - [ ] `analyze` exits 3 only if a finding is high or critical; otherwise 0.
 - [ ] Running `analyze` twice gives identical findings.
 - [ ] `diff` shows the Deployment's `spec.replicas` change from 1 to 2.
-- [ ] `kb validate` reports 213 entries and no errors.
+- [ ] `kb validate` reports 215 entries and no errors.
 
 **Cleanup:** `kubectl --context kind-kubepulse-default -n kp-manual scale deploy/web --replicas=1`, and delete `results/snapshots/manual-*` when done.
 

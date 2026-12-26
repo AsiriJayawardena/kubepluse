@@ -54,6 +54,8 @@ All on Azure `southindia`, `Standard_D2als_v6` VMs (NVMe), image `22.04.20261212
 
 **The false positive.** The pre-change analysis flagged `--pod-infra-container-image` (removed from the kubelet in 1.35) as critical on every node. The node facts show the flag on all 3 nodes before the upgrade (kubeadm 1.34 writes it into `kubeadm-flags.env`) and on none after it. kubeadm 1.35 removed it during `kubeadm upgrade`, as CHANGELOG-1.35 says (PR #133778), and every kubelet 1.35 started.
 
+**Fixed in `kb-v1.1` (2026-12-26).** The critical entry now covers only flags set outside kubeadm's own assignment, or of unknown source. A flag that is only in kubeadm's assignment gives a low finding (`k8s-1.35-kubelet-pod-infra-container-image-flag-kubeadm-cleanup`). This run was recorded at `kb-v1`, and E1 scores it at `kb-v1`. Its snapshots predate `kubelet.flag_files`, so analysing them with `kb-v1.1` still gives the critical finding, with the source `unknown`; a new run is needed to show the fix on a real upgrade.
+
 - The entry is right for clusters whose kubelet flags are not managed by kubeadm, and wrong for kubeadm-managed ones.
 - **The KB is frozen at `kb-v1`.** Changing the entry (for example, skipping it, or lowering its severity, when the flag comes from `kubeadm-flags.env` and kubeadm will clean it) needs a new KB version. That is the author's decision.
 - For E1 this is a measured precision problem, reported, not tuned away.

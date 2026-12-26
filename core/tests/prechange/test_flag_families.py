@@ -108,6 +108,12 @@ class TestFlagSpec:
             ({"component": "kubelet", "flags": ["--a", "--a"]}, "duplicate"),
             ({"component": "kubelet", "flag": "--a", "value_regex": "(["}, "invalid regex"),
             ({"component": "kubelet", "flag": "--a", "value_regex": ""}, "non-empty"),
+            (
+                {"component": "kubelet", "flag": "--a", "flag_source": "systemd"},
+                "flag_source: expected one of",
+            ),
+            ({"component": "kubelet", "flag": "--a", "flag_source": ""}, "flag_source: expected one of"),
+            ({"component": "kube-apiserver", "flag": "--a", "flag_source": "any"}, "only valid with"),
         ],
     )
     def test_problems(self, params: dict[str, Any], needle: str) -> None:
@@ -355,3 +361,122 @@ class TestValueRegex:
         kb_entry = entry("kubelet", flag="--a", value_regex="x")
         doc = run(kb_entry, [k8s_node("w-1")], [kubelet_facts("w-1", None)])
         assert [e["error"] for e in doc["errors"]] == ["missing_facts"]
+
+
+# ======================================================================= flag_source (kubelet)
+
+KUBEADM = ("/var/lib/kubelet/kubeadm-flags.env", "KUBELET_KUBEADM_ARGS")
+KUBEADM_EXTRA = ("/var/lib/kubelet/kubeadm-flags.env", "KUBELET_EXTRA_ARGS")
+DEFAULT = ("/etc/default/kubelet", "KUBELET_EXTRA_ARGS")
+KUBEADM_TEXT = "/var/lib/kubelet/kubeadm-flags.env (KUBELET_KUBEADM_ARGS)"
+KUBEADM_EXTRA_TEXT = "/var/lib/kubelet/kubeadm-flags.env (KUBELET_EXTRA_ARGS)"
+DEFAULT_TEXT = "/etc/default/kubelet (KUBELET_EXTRA_ARGS)"
+
+
+def sourced_facts(*items: tuple[tuple[str, str], list[str]]) -> dict[str, Any]:
+    return facts(
+        "w-1",
+        kubelet={
+            "flags": [flag for _, flags in items for flag in flags],
+            "flag_files": [{"file": file, "var": var, "flags": flags} for (file, var), flags in items],
+        },
+    )
+
+
+def sourced(record: dict[str, Any], flag_source: str | None, **params: Any) -> list[tuple[Any, Any]]:
+    """(`evidence.flag_source`, `evidence.matched`) per finding; no errors expected."""
+    params = params or {"flag": "--a"}
+    if flag_source is not None:
+        params["flag_source"] = flag_source
+    doc = run(entry("kubelet", **params), [k8s_node("w-1")], [record])
+    assert doc["errors"] == []
+    return [(f["evidence"].get("flag_source"), f["evidence"]["matched"]) for f in doc["findings"]]
+
+
+class TestFlagSource:
+    @pytest.mark.parametrize(
+        ("record", "kubeadm", "other"),
+        [
+            pytest.param(sourced_facts((KUBEADM, ["--a=1"])), [(KUBEADM_TEXT, ["--a=1"])], [], id="kubeadm"),
+            pytest.param(
+                sourced_facts((KUBEADM, ["--z"]), (DEFAULT, ["--a=1"])),
+                [],
+                [(DEFAULT_TEXT, ["--a=1"])],
+                id="default-file",
+            ),
+            pytest.param(
+                sourced_facts((KUBEADM, ["--a=1"]), (DEFAULT, ["--a=2"])),
+                [],
+                [(DEFAULT_TEXT, ["--a=2"])],
+                id="both-is-one-finding",
+            ),
+            pytest.param(
+                sourced_facts((KUBEADM, ["--z"]), (KUBEADM, ["--a=1"])),
+                [],
+                [(KUBEADM_TEXT, ["--a=1"])],
+                id="repeated-kubeadm-assignment",
+            ),
+            pytest.param(
+                sourced_facts((("/etc/default/kubelet", "KUBELET_KUBEADM_ARGS"), ["--a=1"])),
+                [],
+                [("/etc/default/kubelet (KUBELET_KUBEADM_ARGS)", ["--a=1"])],
+                id="kubeadm-variable-in-the-other-file",
+            ),
+            pytest.param(
+                sourced_facts((KUBEADM_EXTRA, ["--a=1"])),
+                [],
+                [(KUBEADM_EXTRA_TEXT, ["--a=1"])],
+                id="other-variable-in-kubeadm-file",
+            ),
+            pytest.param(
+                sourced_facts((KUBEADM_EXTRA, ["--a=1"]), (DEFAULT, ["--a=2"])),
+                [],
+                [(f"{KUBEADM_EXTRA_TEXT}, {DEFAULT_TEXT}", ["--a=1", "--a=2"])],
+                id="two-other-places",
+            ),
+            pytest.param(kubelet_facts("w-1", ["--a=1"]), [], [("unknown", ["--a=1"])], id="unknown"),
+            pytest.param(sourced_facts((KUBEADM, ["--z"])), [], [], id="absent"),
+        ],
+    )
+    def test_partner_values_split_the_matches(
+        self, record: dict[str, Any], kubeadm: list[Any], other: list[Any]
+    ) -> None:
+        assert sourced(record, "kubeadm_flags_env") == kubeadm
+        assert sourced(record, "not_kubeadm_flags_env") == other
+
+    @pytest.mark.parametrize("flag_source", [None, "any"])
+    def test_any_reports_every_flag_without_flag_source_evidence(self, flag_source: str | None) -> None:
+        record = sourced_facts((KUBEADM, ["--a=1"]), (DEFAULT, ["--a=2"]))
+        assert sourced(record, flag_source) == [(None, ["--a=1", "--a=2"])]
+
+    @pytest.mark.parametrize("flag_source", ["any", "kubeadm_flags_env", "not_kubeadm_flags_env"])
+    @pytest.mark.parametrize("records", [[kubelet_facts("w-1", None)], []])
+    def test_missing_facts_for_every_value(self, flag_source: str, records: list[dict[str, Any]]) -> None:
+        doc = run(entry("kubelet", flag="--a", flag_source=flag_source), [k8s_node("w-1")], records)
+        assert doc["findings"] == []
+        assert [e["error"] for e in doc["errors"]] == ["missing_facts"]
+
+    def test_finding_id_does_not_depend_on_flag_source(self) -> None:
+        record = sourced_facts((DEFAULT, ["--a=1"]))
+        ids = {
+            run(entry("kubelet", flag="--a", **extra), [k8s_node("w-1")], [record])["findings"][0]["id"]
+            for extra in ({}, {"flag_source": "any"}, {"flag_source": "not_kubeadm_flags_env"})
+        }
+        assert len(ids) == 1
+
+    def test_combines_with_a_family_and_value_regex(self) -> None:
+        # `--b=y` does not match the regex, so only the other file's `--b=x` counts for --b.
+        record = sourced_facts((KUBEADM, ["--a=x", "--b=y"]), (DEFAULT, ["--b=x"]))
+        params: dict[str, Any] = {"flags": ["--a", "--b"], "value_regex": "^x$"}
+        assert sourced(record, "kubeadm_flags_env", **params) == [(KUBEADM_TEXT, ["--a=x"])]
+        assert sourced(record, "not_kubeadm_flags_env", **params) == [(DEFAULT_TEXT, ["--b=x"])]
+
+    def test_bad_value_is_a_schema_problem(self, tmp_path: Path) -> None:
+        doc = kb_entry_dict(ID, "flag_removed", {"component": "kubelet", "flag": "--a", "flag_source": "x"})
+        write_entry(tmp_path, f"k8s/1.24/{ID}.yaml", doc)
+        assert [p.code for p in load_kb(tmp_path, schema_path=SCHEMA_PATH).problems] == ["schema"]
+
+    def test_other_component_is_a_params_problem(self, tmp_path: Path) -> None:
+        params = {"component": "kube-apiserver", "flag": "--a", "flag_source": "any"}
+        write_entry(tmp_path, f"k8s/1.24/{ID}.yaml", kb_entry_dict(ID, "flag_removed", params))
+        assert [p.code for p in load_kb(tmp_path, schema_path=SCHEMA_PATH).problems] == ["params"]
