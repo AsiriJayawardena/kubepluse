@@ -1,37 +1,37 @@
-% VI. DISCUSSION AND THREATS TO VALIDITY (about 0.4 page)
-% From the experiment-run skill's threats table and the E1 threats and limitations in
-% experiments/PREREG.md (E1.5, E1.11).
-% Draft status: AI-drafted. The H1 scope item below is the author's decision.
+% VI. DISCUSSION AND THREATS TO VALIDITY (about 0.45 page)
+% From the experiment-run skill's threats table, the E1 threats and limitations in
+% experiments/PREREG.md (E1.5, E1.11), experiments/e1/incidents/README.md and the limits listed in
+% docs/research/search-log.md.
+% Draft status: AI-drafted (2026-12-26).
 \section{Discussion and Threats to Validity}
 \label{sec:discussion}
 
-\aidraft{The development runs carry one lesson already: a monitor must not share the
-dependencies of what it monitors. Cluster DNS silenced part of \sysname until the data path
-stopped using it, and a store bound to one node's volume became unschedulable while that node was
-drained. We expect pre-change analysis to carry
-prevention and runtime detection to shorten diagnosis; E1 and E2 will test both.}
+\aidraft{\emph{Coverage decides.} On the faults that the KB describes, the analysis did what it was
+designed for, including for a label selector inside a custom resource. On outages that others
+reported, it found nothing. The step from one to the other is mostly writing: \IncidentKbGaps of the
+\IncidentCount outages fit an existing check kind. An operator should therefore read an empty report
+as ``no known risk'', not as ``safe''; the plugin supports this reading by listing the facts it could not
+collect.}
 
-\aidraft{\emph{Construct validity.} Tier~1 injects the state change an upgrade causes rather than
-running the upgrade, and S4 emulates its MTU fault with packet-length filters on kindnet instead
-of a smaller interface MTU on Calico. The Tier~2 upgrades that validate these equivalences are
-still pending, so every Tier~1 result will be labelled as such. \emph{Internal validity.} The
-author wrote the KB, the scenarios and the adjudication protocol. As mitigations, an
-inventory lists every upgrade note whether or not it is checkable, the KB is frozen under a tag,
-ground truth precedes the scripts, a held-out incident study is planned, and git history dates
-each step; detectors never see evaluation runs while they are fitted or calibrated.}
+\aidraft{\emph{A monitor must not share the dependencies of what it monitors.} Cluster DNS silenced
+part of \sysname until the data path stopped using it, and its metrics store, bound to one node's
+volume, could not be scheduled while that node was drained.}
 
-\aidraft{\emph{Baseline fairness.} The scanners run offline on files derived from each snapshot,
-not against a live cluster, so their own cluster and Helm collectors are not exercised, and
-kubepug's live listing through still-served deprecated versions cannot be reproduced. Their
-release data also differ in age, for example kubepug's database has no PodSecurityPolicy entry;
-we report these properties rather than correct them. \emph{Conclusion validity.} Each breakage
-category has one or two conditions, and only S2's current-API snapshot and manifests and the
-post-action states of the S3 and S11 controls are negative inputs, so intervals will be wide and the false-positive
-evidence thin. \emph{External validity.} The runs use few CNIs, versions and platforms on one
-host; Tier~3 read-only snapshots will estimate precision on real clusters. \emph{Models.} Hosted
-models drift and sampling is non-deterministic, so model identifiers, seeds and recorded responses
-are kept for re-analysis.}
+\aidraft{\emph{Limits of the artifact.} Detection thresholds are defaults that have not been
+calibrated, and the agents' overhead has not been measured. Four of the six planned checks on a
+suggested fix are not built, and the quality of the suggestions has not been evaluated.}
 
-\authorwrites{H1 names changed defaults, but no Tier~1 input carries a changed-default risk:
-either add a scenario before the E1 freeze or narrow the claim to the categories E1 covers
-(PREREG E1.1)}
+\aidraft{\emph{Construct validity.} Tier~1 injects the state change that an upgrade causes instead of
+running the upgrade. Only S9, S10 and S13 ran on real upgrades; for the others, S1 included, the
+equivalence is argued, not shown. S4 emulates its MTU fault with packet-length filters.
+\emph{Internal validity.} The author wrote the KB and the scenarios and judged the findings outside the
+ground truth. Freezing the KB and the protocol before the runs, and studying held-out incidents, limit
+this bias but do not remove it. The incident snapshots were rebuilt from public reports by someone who knew
+the KB, and each gap label is a judgement, though committed before the run.}
+
+\aidraft{\emph{Baselines.} The scanners ran offline on files derived from each snapshot, so their live
+collectors were not exercised. \emph{Conclusion validity.} Each category has one or two fault
+conditions, so intervals are wide. \emph{External validity.} The runs use few network plugins, versions
+and platforms. The incidents come from one search in English, some candidate reports could not be read,
+and published reports favour unusual causes, so our counts describe these outages, not how often
+upgrades fail.}

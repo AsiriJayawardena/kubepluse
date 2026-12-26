@@ -2,13 +2,14 @@
   "format": "kubepulse-paper-provenance/v1",
   "outputs": [
     "paper/tables/scenario-runs.tex",
+    "paper/tables/runtime-runs.tex",
     "paper/generated/scenario-macros.tex"
   ],
   "generator": "paper/tools/scenario_table.py",
-  "generator_sha256": "c4b03ad00d4138d3466e521942ac14ac6116873d6fc6a2db93edb6950ed65e23",
-  "git_sha": "8c255ac2d15df1ec0e4ff2b05e2074abd2f03590",
+  "generator_sha256": "b96610ea28edc13330ab73a12125c7f9215300069dacc4841d347ca1b3a5241a",
+  "git_sha": "c5d351bfbe40969980b745edd54525aed885222a",
   "git_dirty": true,
-  "generated_at": "2026-12-26T07:04:01Z",
+  "generated_at": "2026-12-26T12:41:04Z",
   "status": "development runs on kind; not the pre-registered evaluation (E1-E4)",
   "selection_rule": "Per scenario and mode, the latest run by written_at with pass true, no recorded errors and a passing ground truth (ground-truth.json status, else the pre-change status matched or clean). If none passes: the latest run with pass true and no errors, shown with its failing status, else the latest run. Other runs are counted only (total and not passing); none of their values enter the table.",
   "reads_only": [
@@ -978,12 +979,18 @@
     "ScenSelectedFaultCount": "13",
     "ScenLeadMeasuredCount": "4",
     "ScenLeadNegativeCount": "4",
-    "ScenNotRunList": "none"
+    "ScenNotRunList": "none",
+    "ScenRuntimeCount": "six",
+    "ScenRuntimeEarlyCount": "zero",
+    "ScenRuntimeTogetherCount": "two",
+    "ScenRuntimeLaterCount": "four",
+    "ScenRuntimeLagLow": "46",
+    "ScenRuntimeLagHigh": "219"
   },
   "inputs": [
     {
       "path": "docs/specs/scenarios.md",
-      "sha256": "dbf156fa27642b15fcc46bf5934bc5f6b3a72310ffca579810c80ee46d42e1ff"
+      "sha256": "e739218f19e8dd6d61591a250a7169ecc0d4d79e940e59fd78082ca8c6fa5922"
     },
     {
       "path": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault/manifest.json",

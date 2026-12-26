@@ -1,28 +1,26 @@
-% Abstract: at most 300 words (venue rule; hack/paper.sh counts them). Aim for about 200:
-% the problem, the approach, then one result per research question with its number, all from
-% generated/macros.tex. No citations, no undefined acronyms.
-% Draft status: the evaluation (E1-E4) has not run, so the abstract states the status instead of
-% results. Rewrite it with numbers from generated/macros.tex once results exist.
+% Abstract: at most 300 words (venue rule; hack/paper_check.py counts them). Aim for about 200:
+% the problem, the approach, then the results that exist. No citations, no undefined acronyms.
+% Numbers come from generated/e1-macros.tex (python paper/tools/e1_numbers.py).
 \begin{abstract}
 \aidraft{Kubernetes upgrades can break clusters in ways that API-deprecation scanners do not
 model: a node label disappears, a taint appears or a flag is removed, and workloads that relied on
 it fail. We present \sysname, an in-cluster plugin that addresses such failures before, during and
-after a change. Its pre-change analyzer evaluates a typed, source-quoted knowledge base
-counterfactually against a cluster snapshot and reports only objects whose behaviour the target
-version would change. During a rollout, its detectors compare upgraded with pending nodes, test
-for cluster-wide shifts at each rollout step and compare nodes with their own history, fed by node
-agents that keep reporting through the API server when the pod network fails. Its remediation
-engine asks a local or hosted language model for a fix that cites its evidence, and shows it only
-after schema, evidence, dry-run, policy and sandbox checks that re-inject the fault; fixes are
-advised or proposed as pull requests, never applied. We describe the design,
-\ScenCatalogueCount reproducible fault scenarios with ground truth, and a pre-registered
-evaluation of four research questions against API scanners, static rules, ungrounded prompting
-and a model sweep. The evaluation is in progress, so we report no effectiveness results;
-development runs of \ScenWithRunsCount scenarios exposed defects in the plugin's own data path
-and incident grouping, which we describe with their fixes.}
+after a change. Before an upgrade, it evaluates typed, source-quoted entries about the target version
+against a graph of the cluster; label and taint changes are applied to a copy of the graph, and only
+objects whose behaviour would change are reported. During the rollout, it compares upgraded with
+pending nodes, looks for shifts at each step, and is fed by node agents that keep reporting when the
+pod network fails. Afterwards, it groups the signals of a failure into one incident with a likely
+cause, and a language model can suggest a fix whose names and citations are checked; nothing is
+applied automatically. In a pre-registered evaluation on injected faults, the analysis found every
+planted risk, including label, taint and readiness risks that three API scanners do not cover,
+without false positives. Real kubeadm upgrades exposed \EoneRealFalsePositives false positives, and
+the analysis detected \IncidentDetected of \IncidentCount held-out public outages:
+\IncidentKbGaps lacked an entry, and \IncidentModelGaps would need a new kind of check. The method
+works where the knowledge base has an entry, so coverage is its main limit. Runtime detection has
+been exercised in development runs only.}
 \end{abstract}
 
-% Keywords: at most 5, separated by commas (hack/paper.sh counts them).
+% Keywords: at most 5, separated by commas (hack/paper_check.py counts them).
 \begin{IEEEkeywords}
 \aidraft{Kubernetes, upgrade risk, change management, anomaly detection, large language models}
 \end{IEEEkeywords}

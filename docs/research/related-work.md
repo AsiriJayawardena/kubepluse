@@ -57,6 +57,16 @@ Opened with WebFetch while drafting the SCSE paper. The first part adds a locati
 | kubepug, v1.7.1 | Open-source kubectl plugin | Checks a cluster or input files against generated API-deprecation data | raw.githubusercontent.com/kubepug/kubepug/v1.7.1/README.md, title and bullet 2: "Deprecations  AKA KubePug - Pre UpGrade (Checker)"; "Verifies the current Kubernetes cluster or input files checking whether exists objects in this deprecated API Versions" | E1 baseline (API category) | API versions only |
 | K8sGPT | Open-source CLI (Apache-2.0) | LLM-assisted scanning and triage of cluster problems | github.com/k8sgpt-ai/k8sgpt, README first sentence: "`k8sgpt` is a tool for scanning your Kubernetes clusters, diagnosing, and triaging issues in simple English." Page links release v0.4.41 (pin before E3) | E3 reference; incidents (product) | Explains rather than validates patches; capability checked only at this level |
 
+## Verified (sources opened 2026-12-26)
+
+Methods the paper names. Bibliographic details from Crossref; the papers themselves were not opened, so cite them only as the origin of the method.
+
+| Name | URL, location | Verbatim quote | Bibliographic details |
+|---|---|---|---|
+| Isolation Forest | api.crossref.org/works/10.1109/icdm.2008.17, title | "Isolation Forest" | Liu, Ting, Zhou; 2008 Eighth IEEE International Conference on Data Mining, pp. 413–422 |
+| Holt-Winters | api.crossref.org/works/10.1287/mnsc.6.3.324, title | "Forecasting Sales by Exponentially Weighted Moving Averages" | Winters; Management Science 6(3), 1960, pp. 324–342 |
+| BM25 | api.crossref.org/works/10.1561/1500000019, title | "The Probabilistic Relevance Framework: BM25 and Beyond" | Robertson, Zaragoza; Foundations and Trends in Information Retrieval 4(1–2), 2009, pp. 1–174 |
+
 ## UNVERIFIED (from memory; open before citing)
 
 - **API scanners:** Pluto, kubent and kubepug are verified above at their pinned tags (2026-12-24) for scope only. Their flags were checked from each version's `--help` in `experiments/e1/README.md`.

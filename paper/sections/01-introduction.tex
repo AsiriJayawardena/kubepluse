@@ -1,9 +1,10 @@
 % I. INTRODUCTION (about 0.6 page)
 % - Upgrade-induced outages, opening with the motivating incident (cite it; see refs.bib).
 % - The gap: API-deprecation scanners miss semantic breakage; runtime alerting is not
-%   rollout-aware; LLM fixes are unvalidated.
-% - The research questions, in the exact wording of docs/design.md section 5.
-% - Contributions C1 to C5, each scoped to what was actually measured.
+%   rollout-aware.
+% - RQ1 and RQ2 in the exact wording of docs/design.md section 5. RQ3 and RQ4 (remediation) moved to
+%   future work by the author's decision of 2026-12-26.
+% - Contributions C1 to C4, each scoped to what was built or measured.
 % Draft status: every paragraph below is AI-drafted (\aidraft) and must be rewritten by the
 % author. RQ wording is verbatim from docs/design.md section 5; keep it verbatim.
 \section{Introduction}
@@ -30,42 +31,33 @@ for deprecated API versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepu
 node label lies outside their stated scope; safe-deployment analytics judge software rollouts by
 their runtime effects~\cite{li2020gandalf,zhao2021scwarn}; and LLM tools such as
 K8sGPT~\cite{k8sgpt} diagnose cluster problems in natural language.}
-\authorwrites{Novelty sentence: what no reviewed tool combines. Write it only after a logged
-search (related-work-check skill), phrased as ``to our knowledge, among the tools and papers we
-reviewed (searched DATE), none \ldots''}
+\authorwrites{Novelty sentence: what no reviewed tool combines, after a logged search}
 
 \aidraft{We present \sysname, an installable plugin that asks three questions about a change.
 \emph{Before} an upgrade, which objects will the target version break? \emph{During} the rollout,
 is it failing, and should the operator continue, investigate or pause? \emph{Afterwards}, what
-minimal, checked fix can be proposed? Our research questions are:}
+happened, and what is a minimal fix? Our research questions concern the first two:}
 
-\aidraft{\begin{itemize}[\IEEEsetlabelwidth{RQ4}]
+\aidraft{\begin{itemize}[\IEEEsetlabelwidth{RQ2}]
 \item[RQ1] Can configuration-graph analysis predict upgrade breakage before the upgrade, compared
 with API-deprecation scanners?
 \item[RQ2] Can rollout-aware anomaly detection catch a failing upgrade before it spreads, and at
 what false-positive cost?
-\item[RQ3] Does grounding LLM remediation in release notes and cluster state improve fix
-correctness?
-\item[RQ4] Do results hold across model choices, from small local models to large hosted ones?
 \end{itemize}}
 
-\aidraft{This paper contributes the design of \sysname and the evaluation that will answer these
-questions:
-\begin{itemize}[\IEEEsetlabelwidth{C5}]
-\item[C1] counterfactual pre-change analysis of snapshots with a typed, source-quoted knowledge
-base (KB) (Section~\ref{sec:design-prechange});
+\aidraft{The paper contributes:
+\begin{itemize}[\IEEEsetlabelwidth{C4}]
+\item[C1] a pre-change analysis that evaluates typed, source-quoted knowledge-base (KB) entries
+against a cluster graph, counterfactually for labels and taints
+(Sections~\ref{sec:design-graph}--\ref{sec:design-prechange});
 \item[C2] step, cohort and baseline detection on a data path that survives pod-network failure
 (Sections~\ref{sec:design-agent}, \ref{sec:design-detection});
-\item[C3] remediation grounded in cited evidence and validated by re-injecting the fault
-(Section~\ref{sec:design-remediation});
-\item[C4] a model-sweep protocol for whether grounding narrows the small-to-large model gap
-(Section~\ref{sec:method-metrics});
-\item[C5] a benchmark of \ScenCatalogueCount fault scenarios with ground truth and a
-pre-registered protocol, to be released upon acceptance (Section~\ref{sec:method}).
+\item[C3] rule-based incidents linked to recorded changes, and fix suggestions that are checked for
+evidence and never applied (Sections~\ref{sec:design-incidents}, \ref{sec:design-remediation});
+\item[C4] \ScenCatalogueCount fault scenarios with ground truth, and a pre-registered evaluation of C1
+that includes \IncidentCount held-out public outages (Sections~\ref{sec:method}, \ref{sec:results}).
 \end{itemize}}
-\authorwrites{Confirm the contribution framing; once E1--E4 report, scope each contribution to
-what was measured}
 
-\aidraft{The evaluation is in progress: no run of E1--E4 has taken place, and
-Section~\ref{sec:results} states each research question's status without projected numbers. It
-also reports what development runs taught us about the artifact.}
+\aidraft{RQ1 gets a two-sided answer: the analysis found every planted risk that its KB describes, and
+\IncidentDetected of the held-out outages. RQ2 stays open: we report development runs, not an
+evaluation. How good the suggested fixes are is future work.}

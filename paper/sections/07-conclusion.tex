@@ -1,16 +1,18 @@
 % VII. CONCLUSION (about 0.2 page)
-% Answer each research question in one sentence, then future work. No new results here.
-% Draft status: AI-drafted; no research question has an answer yet, so each sentence states the
-% status. Rewrite with one answer per RQ once E1-E4 report.
+% One answer per research question, then future work. No new results here.
+% RQ3 and RQ4 (docs/design.md section 5) are future work by the author's decision of 2026-12-26.
 \section{Conclusion}
 \label{sec:conclusion}
 
 \aidraft{\sysname treats a Kubernetes upgrade as a change whose risk can be analysed before it
-starts, watched while it rolls out and answered with a checked fix afterwards. This paper
-described its counterfactual analyzer, its failure-aware data path and rollout-aware detection,
-its grounded and validated remediation, and a pre-registered evaluation on a suite of
-\ScenCatalogueCount reproducible scenarios. None of RQ1--RQ4 has an answer yet: E1 waits for its
-frozen pre-registration, E2 for repeated runs on fresh clusters, and E3 and E4 for frozen prompts
-and models. Next, we will run E1, validate the fault-equivalent scenarios with real upgrades on
-virtual machines and run the remaining Tier~2 scenarios. The artifact, the scenarios and the
-analysis scripts will be released upon acceptance.}
+starts, watched while it rolls out and explained afterwards. On RQ1, analysing the configuration graph
+does predict breakage that API scanners do not look for, as long as the KB describes the change; on
+public outages that it does not describe, the analysis found nothing. RQ2 has no answer yet: the
+detectors work end to end in development runs, but their recall, speed and false-alarm rate are not
+measured.}
+
+\aidraft{Next, we will widen the KB towards add-ons and managed providers, run the repeated fault and
+control runs that RQ2 needs, and measure the overhead. We will then build the missing checks on
+suggested fixes and ask two further questions: whether grounding a model in release notes and cluster
+state makes its fixes more often correct, and whether this holds from small local models to large
+hosted ones. The artifact, the scenarios and the analysis scripts will be released upon acceptance.}

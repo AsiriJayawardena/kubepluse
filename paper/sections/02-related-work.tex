@@ -1,44 +1,41 @@
-% II. BACKGROUND AND RELATED WORK (about 0.6 page)
+% II. BACKGROUND AND RELATED WORK (about 0.5 page)
 % - One comparison table (related-work-check skill). Every row needs a verified entry in
 %   docs/research/related-work.md and a BibTeX entry in refs.bib before it is cited.
-% - One short paragraph per research-question area.
+% - One short paragraph per area.
 % - No review-paper framing: this is a system and evaluation paper.
-% Draft status: AI-drafted from the verified rows of docs/research/related-work.md (2026-12-11,
-% 2026-12-12 and 2026-12-24). No absence or novelty claim is made: none is allowed before a
-% logged search (docs/research/search-log.md does not exist yet).
+% Draft status: AI-drafted from the verified rows of docs/research/related-work.md. No absence or
+% novelty claim is made: none is allowed before a logged novelty search. docs/research/search-log.md
+% so far logs only the search for the held-out incidents.
 \section{Background and Related Work}
 \label{sec:related}
 
-\aidraft{\emph{Pre-change analysis (RQ1).} Pluto, kubent and kubepug find objects that use
+\aidraft{\emph{Pre-change analysis.} Pluto, kubent and kubepug find objects that use
 deprecated or removed API versions, reading manifest files, Helm releases or a live
 cluster~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}. Platform vendors gate upgrades in
 a similar way: CoreWeave's managed service refuses an upgrade while deprecated APIs are in
 use~\cite{coreweave-cks}, and Red Hat Insights shows OpenShift users a checklist of known upgrade
 risks learned from its fleet~\cite{dosek2023upgraderisks}. Chkk describes a commercial platform
 that validates safety before, during and after lifecycle actions~\cite{chkk-platform}; its method
-is not documented, so we compare it only qualitatively. Research on configuration changes has
-tested them against a system's own code (ctest~\cite{sun2020ctest}) and has perturbed the cluster
-state that Kubernetes controllers observe (Sieve~\cite{sun2022sieve}). \sysname instead analyses
-the configuration of cluster objects against the documented changes of a target version, without a
-test suite.}
+is not documented, so we compare it only qualitatively. Research has tested configuration changes
+against a system's own code (ctest~\cite{sun2020ctest}) and perturbed the cluster state that
+Kubernetes controllers observe (Sieve~\cite{sun2022sieve}). \sysname instead checks a cluster's
+objects against the documented changes of a target version, without a test suite.}
 
-\aidraft{\emph{Detection during changes (RQ2).} Gandalf correlates failure signals with ongoing
+\aidraft{\emph{Detection during changes.} Gandalf correlates failure signals with ongoing
 rollouts in a large cloud and decides whether each rollout may proceed~\cite{li2020gandalf}.
 SCWarn identifies bad software changes through multimodal anomaly detection~\cite{zhao2021scwarn}.
 Coroot audits each application about half an hour after a new version is deployed and compares it
 with the previous version~\cite{coroot-deploytracking}. These systems target application or
 service rollouts; \sysname targets node-by-node Kubernetes upgrades, where the upgraded and the
-pending nodes form natural cohorts. Pretrained time-series forecasters such as
-Chronos~\cite{ansari2024chronos} and Toto~\cite{cohen2025toto} serve as optional detectors.}
+pending nodes form natural cohorts.}
 
-\aidraft{\emph{LLMs for operations (RQ3, RQ4).} K8sGPT scans clusters and explains problems in
-plain language~\cite{k8sgpt}. AIOpsLab deploys microservice environments, injects faults and
-evaluates AI agents end to end~\cite{chen2025aiopslab}, and ITBench offers real-world scenarios
-for IT automation agents~\cite{jha2025itbench}. Our evaluation follows the same idea of injected
-faults, but scores a remediation by applying it in a sandbox and re-injecting the original fault.
+\aidraft{\emph{LLMs for operations.} K8sGPT scans clusters and explains problems in
+plain language~\cite{k8sgpt}. AIOpsLab~\cite{chen2025aiopslab} and ITBench~\cite{jha2025itbench}
+evaluate AI agents on injected faults and real-world scenarios. \sysname gives the model a narrower
+role: it suggests a fix from numbered evidence, and code checks the answer.
 Table~\ref{tab:related} summarises the documented capabilities.}
 
-\begin{table}[htbp]
+\begin{table}[!t]
 \caption{\aidraft{Documented capabilities of related tools and work}}
 \label{tab:related}
 \centering
@@ -55,13 +52,13 @@ Gandalf~\cite{li2020gandalf} & -- & -- & $\checkmark$ & -- & provider service \\
 SCWarn~\cite{zhao2021scwarn} & -- & -- & $\checkmark$ & -- & n/c \\
 Coroot~\cite{coroot-deploytracking} & -- & -- & $\checkmark^{b}$ & n/c & n/c \\
 K8sGPT~\cite{k8sgpt} & -- & -- & -- & diagnosis & CLI \\
-\sysname & $\checkmark$ & $\checkmark$ & $\checkmark$ & validated fix & in-cluster, CLI \\
+\sysname & $\checkmark$ & $\checkmark$ & $\checkmark^{c}$ & suggested fix & in-cluster, CLI \\
 \bottomrule
 \end{tabular}
 \par\smallskip
 \parbox{\columnwidth}{\raggedright\aidraft{API: removed API versions. Config.: semantic
 pre-change analysis of configuration. Change: detection tied to a change or rollout. LLM: what a
-model produces. $\checkmark$: documented in the cited source; --: not documented there; n/c: not
-checked. $^{a}$Software configuration, through the system's tests. $^{b}$Application releases.
-\sysname's marks show what the artifact implements; their evaluation is in progress.}}
+model produces. $\checkmark$: documented in the cited source or, for \sysname, implemented; --: not
+documented there; n/c: not checked. $^{a}$Software configuration, through the system's tests.
+$^{b}$Application releases. $^{c}$Not yet evaluated.}}
 \end{table}

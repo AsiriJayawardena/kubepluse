@@ -1,0 +1,45 @@
+{
+  "generated_by": "python paper/tools/e1_numbers.py",
+  "git_sha": "c5d351bfbe40969980b745edd54525aed885222a",
+  "inputs": {
+    "results/summary/e1/e1-categories-real-upgrade.csv": "c642ca47a885915a94b3664365c9dd8a846d346ac28835df1498401e70576fa2",
+    "results/summary/e1/e1-categories.csv": "ff8cd447a17a880ae8adca73fd65a6e2cc9bfdb327fac4fcc754c76a9a608022",
+    "results/summary/e1/e1-conditions.csv": "08917ca691a19dad643bf68cd6c92c68cc8c37dc55b1e405e02135409245a490",
+    "results/summary/e1/e1-cost.csv": "a269cb0c50e1057043b7b13ca46d631eb3c77388f0c54527d4aca4236527a869",
+    "results/summary/e1/e1-determinism.csv": "de700912819dd1bf0d7703dc7e76d4450d33ec7d51e7827fe091780f44f6c8ee",
+    "results/summary/e1/e1-incidents.csv": "03e63ded4e8d4c965784bb2c2e90ce9db87f8ffaf212882dfa6776466e739fa2"
+  },
+  "kb_tag": "kb-v1",
+  "kb_tag_commit": "d8c30d71c7110701b969797b8210df6ee2b4995f",
+  "outputs": [
+    "paper/generated/e1-macros.tex",
+    "paper/tables/check-kinds.tex",
+    "paper/tables/e1-rq1.tex",
+    "paper/tables/incidents.tex"
+  ],
+  "values": {
+    "EoneApiPlanted": "6",
+    "EoneApiRecallCi": "[0.61, 1.00]",
+    "EoneCostBigHigh": "9.0",
+    "EoneCostBigLow": "4.8",
+    "EoneCostBigMemory": "571",
+    "EoneCostRealMax": "0.25",
+    "EoneDeterminismEqual": "28",
+    "EoneDeterminismInputs": "28",
+    "EoneInjectedFalsePositives": "zero",
+    "EoneKubepugApiFound": "4",
+    "EoneNegativeConditions": "four",
+    "EonePlantedConditions": "six",
+    "EoneRealFalsePositives": "nine",
+    "EoneRealFlagFalsePositives": "seven",
+    "EoneRealReadinessFalsePositives": "two",
+    "EoneSingleRecallCi": "[0.21, 1.00]",
+    "IncidentCount": "eleven",
+    "IncidentDetected": "none",
+    "IncidentInRange": "four",
+    "IncidentKbGaps": "seven",
+    "IncidentModelGaps": "four",
+    "KbEntryCount": "213",
+    "KbManualCount": "12"
+  }
+}

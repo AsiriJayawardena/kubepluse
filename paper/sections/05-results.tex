@@ -1,111 +1,93 @@
-% V. RESULTS (about 1.8 pages once E1-E4 report)
-% One subsection per research question. Every number comes from generated/*.tex or a table in
-% tables/ (generated from results/). An RQ whose runs are still in progress is stated as such,
-% with no projected numbers; planned work is never presented as a result.
-% At most three figures and four tables in the whole paper.
-% Draft status (2026-12-24): no E1-E4 evaluation run exists. Subsections A-D state the status
-% only. Subsection E reports development runs through tables/scenario-runs.tex and
-% generated/scenario-macros.tex (python paper/tools/scenario_table.py); the engineering findings
-% are qualitative and checked against scenarios/S4, S5, S7, S15 READMEs and
-% docs/specs/agent-protocol.md ("Lifecycle and budgets").
+% V. RESULTS (about 1.2 pages)
+% - A. RQ1: the pre-registered E1 run and the held-out incident study.
+% - B. RQ2: development runs only; no E2 run exists.
+% RQ3 and RQ4 moved to future work by the author's decision of 2026-12-26 (07-conclusion.tex).
+% Every number comes from a generator: tables/e1-rq1.tex, tables/incidents.tex and
+% generated/e1-macros.tex (python -I paper/tools/e1_numbers.py, from results/summary/e1), and
+% tables/runtime-runs.tex and generated/scenario-macros.tex (python paper/tools/scenario_table.py).
+% The adjudicated false positives and their reasons: experiments/e1/adjudication/. The development
+% findings are qualitative and checked against the READMEs of scenarios/S4, S5, S7, S8 and S15.
 \section{Results}
 \label{sec:results}
 
-\subsection{RQ1: Pre-Change Prediction}
+\subsection{RQ1: Pre-Change Analysis}
 \label{sec:results-rq1}
-\aidraft{E1 has not run. Its harness, the pinned baselines and the offline input views exist and
-have been exercised on synthetic snapshots only, and its pre-registration awaits the author's
-freeze. The fresh-cluster runs of the pre-change scenarios in Table~\ref{tab:scenario-runs}
-produced snapshots that E1 will analyse; the table uses only each run's own pass or fail, and the
-analysis of those snapshots waits for the freeze. We report no RQ1 result.}
 
-% When E1 has run: \input{tables/rq1.tex} from results/summary/e1 (make summary), as TABLE III.
-
-\subsection{RQ2: Runtime Detection During Rollouts}
-\label{sec:results-rq2}
-\aidraft{E2 has neither a pre-registration nor frozen detectors, and its repeated runs on fresh
-clusters have not started. The runtime rows of Table~\ref{tab:scenario-runs} are development runs
-on a reused cluster, not E2 runs. We report no RQ2 result.}
-
-\subsection{RQ3 and RQ4: Remediation and Model Choice}
-\label{sec:results-rq34}
-\aidraft{E3 and E4 have not run; the prompts and the model list are not yet frozen. We report no
-RQ3 or RQ4 result.}
-
-\subsection{Overhead}
-\label{sec:results-overhead}
-\aidraft{The overhead measurement has not run.}
-
-\subsection{Development Validation}
-\label{sec:results-dev}
-
-\begin{table*}[t]
-\caption{\aidraft{Development runs of the scenario suite on kind (Tier 1) and, for S9, S10 and S13,
-on kubeadm virtual machines (Tier 2, a real upgrade). Most kind runs used a reused cluster and are not
-reportable; none is part of the pre-registered evaluation (E1--E4). Generated from the run
-directories by a script, with a provenance file listing every run used.}}
-\label{tab:scenario-runs}
+\begin{table}[!t]
+\caption{\aidraft{RQ1: planted risks and, for each tool, risks found\,/\,false positives. The three
+scanners target removed APIs by design}}
+\label{tab:rq1}
 \centering
-\IfFileExists{tables/scenario-runs.tex}{\input{tables/scenario-runs.tex}}%
-  {\authorwrites{Run python paper/tools/scenario\_table.py to generate tables/scenario-runs.tex}}
-\end{table*}
+\setlength{\tabcolsep}{4pt}
+\input{tables/e1-rq1.tex}
+\end{table}
 
-\aidraft{Table~\ref{tab:scenario-runs} covers \ScenRunDirCount run directories for
-\ScenWithRunsCount scenarios. \ScenReusedRunCount of them reused an existing kind cluster and are
-therefore not reportable; the pre-change scenarios ran on fresh clusters. For each scenario
-and mode the table shows the latest passing run and only counts the others. The runs exposed
-defects in \sysname itself; we state them qualitatively, and most were fixed and re-run.}
+\aidraft{\emph{Injected faults.} \sysname found every planted risk in the \EonePlantedConditions
+fault conditions (Table~\ref{tab:rq1}). On removed APIs it matches Pluto and kubent; kubepug, whose
+data has no PodSecurityPolicy entry, found \EoneKubepugApiFound of \EoneApiPlanted. The label, taint
+and readiness risks lie outside the scanners' scope, and none reported them. \sysname raised
+\EoneInjectedFalsePositives false positives, including on the \EoneNegativeConditions conditions
+without the risk. The samples are small: the 95\% interval for recall is \EoneApiRecallCi for removed
+APIs and \EoneSingleRecallCi for a single planted risk.}
 
-\aidraft{\emph{A real upgrade (S9, Tier 2).} On two cloud virtual machines running kubeadm, one
-worker carried the kubelet flag \texttt{--register-schedulable}, which 1.33 deprecates and 1.34
-removes. Before the upgrade, the analyzer reported the knowledge-base entry for the removed flag on
-that node, from node facts collected over SSH. After the official kubeadm upgrade to 1.34, the
-worker's kubelet refused to start (``unknown flag: \texttt{--register-schedulable}'') and the node
-became NotReady, as the entry predicted. The two earlier attempts failed in the test harness (a
-cloud budget call, and a command sent while the API server restarted), not in \sysname; both were
-fixed.}
+\aidraft{\emph{Real upgrades.} Both planted risks were found, and both nodes failed as predicted. A
+kubelet started with a flag that 1.34 removes did not come back after the upgrade, and a 1.35 kubelet
+refused to start on cgroup~v1, once we had skipped the kubeadm preflight check that stops such an
+upgrade earlier. The same runs exposed \EoneRealFalsePositives false positives:
+\EoneRealFlagFalsePositives from one entry, about a kubelet flag that kubeadm itself deletes during
+the upgrade, and \EoneRealReadinessFalsePositives from the disruption-budget rule. The low
+false-positive rate thus holds on injected faults but not on real upgrades. A later KB version tells
+apart who set the flag; it has not been tried on a new upgrade.}
 
-\aidraft{\emph{Two more real upgrades (S13, S10).} On a worker booted with cgroup~v1, the analyzer
-reported the entry for cgroup~v1 support ending in 1.35, as expected. In the default upgrade the
-failure came earlier than the ground truth predicted: kubeadm~1.35 itself refused to upgrade that
-node in its preflight check, so the kubelet failure was never reached, and we report that run as
-not passed. In a second run we skipped that one check, as kubeadm's message allows. kubeadm then
-completed, the 1.35 kubelet refused to start on cgroup~v1 (``kubelet is configured to not run on a
-host using cgroup v1''), and the node became NotReady, as the entry predicted. The clean upgrades (the
-S10 control and the S13 control) exposed a false positive: on every node the analyzer raised a
-critical finding for a kubelet flag that 1.35 removes, yet kubeadm deleted that flag from each
-node's configuration during the upgrade and every node stayed healthy. The entry is right for
-kubelets whose flags kubeadm does not manage and wrong for kubeadm-managed ones; the knowledge base
-is frozen, so the finding is reported rather than tuned away.}
+\begin{table}[!t]
+\caption{\aidraft{Held-out public outages. No tool detected any. A check kind that fits means a KB
+gap}}
+\label{tab:incidents}
+\centering
+\setlength{\tabcolsep}{3pt}
+\input{tables/incidents.tex}
+\end{table}
 
-\aidraft{\emph{Blind during a DNS outage (S5).} In the first S5 fault run, \sysname stayed silent
-for the whole outage. Core and the collector both reached the metrics store by its DNS name, so
-every detector window was skipped and never scored afterwards, and the only incident, opened after
-recovery, blamed an unrelated Service deletion. We now reach the store through its Service's
-cluster IP from both sides, score skipped windows once the store answers, fall back to the probe
-ratios in the agents' \texttt{NodeReport}s, and rank cluster DNS components first as the likely
-trigger of DNS-only probe drops. In the later runs, detections covered every window of the outage
-and one network incident named the Corefile edit. S5 still fails one required ground-truth item, a
-step-mode detection aligned with that edit: step mode aligns only with rollout steps, so the miss
-is reported rather than removed. Of the other S5 fault runs, \ScenSFiveFaultEarlierFailed did not
-pass.}
+\aidraft{\emph{Held-out incidents.} \sysname detected \IncidentDetected of the \IncidentCount
+outages, and neither did the scanners (Table~\ref{tab:incidents}). For \IncidentKbGaps, the KB lacks
+the entry but has the check kind: a trial entry written afterwards made the check fire on the
+snapshot, in two cases only after we had adapted it. The other \IncidentModelGaps need something no
+check kind can express, such as simulating the scheduler or knowing a provider's internal rules. Age
+explains only part of this, because the \IncidentInRange outages within the KB's version range were
+missed too. \sysname finds what its KB describes, and the KB still lacks much of what breaks clusters
+in public reports, above all add-ons and managed providers.}
 
-\aidraft{\emph{One OOM-killed container (S7).} At first, a single container in crash-loop back-off
-restarted too rarely to push its node's restart-rate feature past the detection thresholds, and the
-static rules had no OOM rule, so no detector fired, although the incident rules opened an OOM incident
-that named the injected ConfigMap change. Adding OOM-kill and worst-container restart features to
-the rules, and letting a node's OOM detections join the failing workload's incident, gave
-detections and exactly one incident in the re-run. \ScenSSevenFaultEarlierFailed earlier S7 fault
-run did not pass.}
+\aidraft{\emph{Cost and determinism.} Analysis took at most \EoneCostRealMax~s on real snapshots, and
+\EoneCostBigLow to \EoneCostBigHigh~s with \EoneCostBigMemory~MiB of memory on 50,000 synthetic
+objects. Two runs gave identical findings on all \EoneDeterminismInputs inputs.}
 
-\aidraft{\emph{Other lessons.} The first S4 fault run missed because the rollout began before each
-node had the reference history that cohort mode needs; setup now waits, and the re-run raised a
-cohort-mode detection on the upgraded node alone. Outside the scenarios, a cold start of the
-collector sidecar under its original memory limit kept re-reading the binary's pages, spent its CPU
-quota in the kernel and never passed its startup probe; the limit was raised above the design's
-per-node budget, which the overhead measurement must report. In S15, an unrelated incident already
-open on the stopped node was escalated rather than a new one opened, and a planned drain left
-\sysname's own metrics store unschedulable, because its local volume was bound to the drained node.
-Finally, in \ScenLeadNegativeCount of the \ScenLeadMeasuredCount fault runs shown with a lead time,
-the first accepted signal came after the impact, consistent with the view that runtime detection
-shortens diagnosis while prevention needs pre-change analysis. E2 will test this properly.}
+\subsection{RQ2: Runtime Detection, Development Runs}
+\label{sec:results-rq2}
+
+\begin{table}[!t]
+\caption{\aidraft{Development runs of the runtime scenarios on kind. Not an evaluation}}
+\label{tab:runtime-runs}
+\centering
+\setlength{\tabcolsep}{3pt}
+\input{tables/runtime-runs.tex}
+\end{table}
+
+\aidraft{Table~\ref{tab:runtime-runs} shows the latest passing run of each scenario, so it says what
+\sysname can do, not how often it does it. \emph{The mechanism works end to end.} In S4, only the upgraded node dropped large packets;
+cohort mode named that node and no other, and the recommendation rose to \emph{pause}. In S7, one
+incident gathered the OOM kills and named the injected ConfigMap change as the likely trigger. In S8,
+the incident named the bad release and blamed no upgrade. In S15, the stopped node was reported down
+through its missing heartbeat, although the metrics store had stopped with it.}
+
+\aidraft{\emph{No run gave an early warning.} In \ScenRuntimeTogetherCount of the
+\ScenRuntimeCount scenarios the first signal came together with the impact, and in the other
+\ScenRuntimeLaterCount it came \ScenRuntimeLagLow to \ScenRuntimeLagHigh~s later. These runs suggest
+that runtime detection shortens the diagnosis, while prevention needs the analysis before the
+change.}
+
+\aidraft{\emph{The runs also found defects in \sysname.} In the first DNS outage (S5) it was blind,
+because core and the collector reached the metrics store by its DNS name. Both now use its address,
+missed windows are scored late, and the agents' reports serve as a fallback. S5 still fails one
+required item, since step mode aligns only with rollout steps and not with a configuration edit. In
+the first S7 run no detector fired: a container in back-off restarts too rarely to move its node's
+average, so we added features for OOM kills and for the worst container.}

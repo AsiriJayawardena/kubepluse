@@ -74,11 +74,15 @@
 % Counts and latencies of the development scenario runs (python paper/tools/scenario_table.py;
 % provenance in tables/scenario-runs.provenance.json). Not evaluation results.
 \InputIfFileExists{generated/scenario-macros.tex}{}{}
+% The RQ1 results: E1 and the held-out incident study (python -I paper/tools/e1_numbers.py;
+% provenance in generated/e1-numbers.provenance.json).
+\InputIfFileExists{generated/e1-macros.tex}{}{}
 
 \begin{document}
 
 % Title chosen by the author (2026-12-24). "Change-induced" covers upgrades and everyday changes, so
-% the incident checks (S7, S8, S14, S15) are to be reported as a result alongside RQ1-RQ4.
+% the incident scenarios (S7, S8, S14, S15) are reported beside RQ1 and RQ2. RQ3 and RQ4 are future
+% work (author, 2026-12-26): the plugin suggests fixes, but their quality is not evaluated yet.
 \title{\sysname: Predicting, Detecting and Fixing Change-Induced Failures in Kubernetes Clusters}
 
 \ifanonymous
@@ -92,6 +96,7 @@
 \fi
 
 \maketitle
+\bstctlcite{IEEEexample:BSTcontrol}
 
 \input{sections/00-abstract}
 \input{sections/01-introduction}
