@@ -70,6 +70,24 @@ app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
 {{/*
+Prefer the node of another component's pod. Core and the bundled metrics store use it for each other
+(ADR-0004): pods on one node reach each other while the routes between nodes are gone, so core keeps
+reading the store during the pod-network failure it must report. A preference, not a requirement:
+neither pod waits for room on the other's node.
+Usage: include "kubepulse.preferNodeOf" (dict "root" $ "component" "victoriametrics")
+*/}}
+{{- define "kubepulse.preferNodeOf" -}}
+podAffinity:
+  preferredDuringSchedulingIgnoredDuringExecution:
+    - weight: 100
+      podAffinityTerm:
+        topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+            {{- include "kubepulse.selectorLabels" . | nindent 12 }}
+{{- end -}}
+
+{{/*
 Label selector of the canary pods as the agent's KUBEPULSE_CANARY_SELECTOR expects it
 ("k=v,k=v", keys sorted), built from the canary DaemonSet's own selector labels so they cannot drift.
 */}}

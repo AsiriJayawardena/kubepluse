@@ -1085,6 +1085,33 @@ FORBIDDEN_HOST_PATHS = ("/var/run/docker.sock", "/run/containerd", "/var/run/con
 FORBIDDEN_EXACT_HOST_PATHS = ("/", "/var/lib/kubelet")
 
 
+# Core and the bundled metrics store prefer one node (ADR-0004): core must still read the store
+# when the routes between nodes are gone (S1, 2026-12-26).
+STORE_NEIGHBOURS = {"core": "victoriametrics", "victoriametrics": "core"}
+
+
+def store_neighbour_problems(doc: dict[str, Any], docs: list[dict[str, Any]]) -> list[str]:
+    def component(d: dict[str, Any]) -> str | None:
+        labels = (((d.get("spec") or {}).get("template") or {}).get("metadata") or {}).get("labels") or {}
+        return labels.get("app.kubernetes.io/component")
+
+    wanted = STORE_NEIGHBOURS.get(component(doc) or "")
+    bundled = any(d.get("kind") == "StatefulSet" and component(d) == "victoriametrics" for d in docs)
+    affinity = doc["spec"]["template"]["spec"].get("affinity") or {}
+    if wanted is None or not bundled:
+        return ["an affinity without the bundled store beside it"] if affinity else []
+    terms = (affinity.get("podAffinity") or {}).get("preferredDuringSchedulingIgnoredDuringExecution") or []
+    for t in terms:
+        term = t.get("podAffinityTerm") or {}
+        labels = (term.get("labelSelector") or {}).get("matchLabels") or {}
+        if (
+            term.get("topologyKey") == "kubernetes.io/hostname"
+            and labels.get("app.kubernetes.io/component") == wanted
+        ):
+            return []
+    return [f"no preferred podAffinity to the {wanted} pod's node"]
+
+
 def check_workloads(paths: list[str]) -> list[str]:
     """Pod security of rendered Deployments and DaemonSets: no privileged containers, no added
     capabilities, read-only root filesystem, no runtime sockets, read-only hostPath mounts (one
@@ -1103,6 +1130,7 @@ def check_workloads(paths: list[str]) -> list[str]:
                 spec.get("nodeSelector") or {}
             ).get("kubernetes.io/os") != "linux":
                 problems.append(f"{who}: nodeSelector kubernetes.io/os: linux is missing (images are linux-only)")
+            problems += [f"{who}: {p}" for p in store_neighbour_problems(doc, load_docs(path))]
             for name, vol in volumes.items():
                 host = (vol.get("hostPath") or {}).get("path")
                 if host is None:

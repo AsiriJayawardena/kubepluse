@@ -45,6 +45,10 @@ spec:
       # The images are linux/amd64 only for now (README, Platform notes).
       nodeSelector:
         kubernetes.io/os: linux
+      {{- if include "kubepulse.bundled" . }}
+      affinity:
+        {{- include "kubepulse.preferNodeOf" (dict "root" . "component" "victoriametrics") | nindent 8 }}
+      {{- end }}
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true

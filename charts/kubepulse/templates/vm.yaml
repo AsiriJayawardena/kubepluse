@@ -75,6 +75,8 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/os: linux
+      affinity:
+        {{- include "kubepulse.preferNodeOf" (dict "root" . "component" "core") | nindent 8 }}
       # VictoriaMetrics flushes its in-memory parts on SIGTERM.
       terminationGracePeriodSeconds: 60
       securityContext:

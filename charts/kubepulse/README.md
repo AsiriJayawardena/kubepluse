@@ -694,6 +694,8 @@ unless your CNI loses the SNAT path to the API server.
 
 ## Platform limits
 
+**Core and the bundled metrics store share a node when they can.** Both pods carry a preferred pod affinity to the other's node (`collection.mode: bundled`), because core has to read the store while the pod network between nodes is down (ADR-0004, item 6). It is a preference: neither pod waits for room there. An existing Prometheus gets no affinity, so core cannot score windows from it during such a failure; they are scored late, after the network is back.
+
 **Operating system and architecture.** Every workload (core, agent and canary, VictoriaMetrics, kube-state-metrics) sets `nodeSelector: {kubernetes.io/os: linux}` (a fixed value; the chart has no nodeSelector value), so none lands on Windows nodes, and `hack/chart_checks.py` asserts it. The third-party images are multi-arch. The core, agent and canary images are **linux/amd64 only** for now. On arm64 nodes (Graviton, Ampere, Apple-silicon kind) the pods fail with `exec format error`; multi-arch builds are still to do. The chart does not set a `kubernetes.io/arch` selector, so on a mixed-architecture cluster the pods can still be scheduled onto arm64 nodes and fail there.
 
 | Platform | Values and limits |
