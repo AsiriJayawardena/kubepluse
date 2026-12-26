@@ -119,10 +119,13 @@ e1: ## E1 (RQ1): dev run on synthetic inputs; FINAL=1 runs the gates, then the p
 	bash hack/tools.sh baselines
 	VIRTUAL_ENV= uv run --project core python -m experiments.e1.run $(if $(FINAL),--final,--dev)
 
+e2: ## E2 (RQ2): print the schedule; SLOT=n runs the gates, then that slot (creates and deletes kind clusters, ~14 h)
+	VIRTUAL_ENV= uv run --project core python -m experiments.e2.run $(if $(SLOT),--final --slot $(SLOT),--plan)
+
 summary: ## Rebuild results/summary/ from the latest --final run of each experiment
 	VIRTUAL_ENV= uv run --project core python -m experiments.summarize
 
-e2 e3 e4 overhead: ## Experiments (Phases 2-3)
+e3 e4 overhead: ## Experiments (Phases 2-3)
 	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2
 
 # ---------------------------------------------------------------- paper (scse-paper skill)

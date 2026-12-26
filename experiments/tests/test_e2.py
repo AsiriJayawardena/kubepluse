@@ -309,3 +309,28 @@ def test_frozen_detectors_gate(git_repo) -> None:  # type: ignore[no-untyped-def
     overlap = (repo / gates.E2_DETECTORS_REL).read_text()
     git_repo({gates.PREREG_REL: f"## E2: runtime\n\n{gates._sha256_text(overlap)}\n"}, "names it")
     assert "evaluation runs" in gates.gate_frozen_detectors(repo).detail
+
+
+def test_summary_tables_from_final_slots(tmp_path: Path) -> None:
+    from experiments import summarize
+    from experiments.e2 import tables
+
+    history = [{"ts": iso(300), "action": "pause", "reasons": ["d_did_cohort_240"]}]
+    dets = [det(60), det(240, "did", "cohort"), det(-7200)]
+    write_run(tmp_path, "S4", "e2-s4-fault-1", "fault", dets=dets, history=history)
+    slot = tmp_path / "results" / "e2" / "final" / "slot-7"
+    slot.mkdir(parents=True)
+    (slot / "manifest.json").write_text(json.dumps({"mode": "final", "slot": 7}), encoding="utf-8")
+    row = {"id": "e2-s4-fault-1", "duration_s": 16200}
+    (slot / "runs.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    root = slot.parent
+    assert summarize.run_mode("e2", root) == "final"
+    out = tmp_path / "s"
+    tables.summarize_e2(root, out, adjudication=None, command="test")
+    paired = (out / "e2-ttd-paired.csv").read_text(encoding="utf-8")
+    assert "e2-s4-fault-1,did/cohort,+180" in paired
+    assert "rules/baseline" in (out / "e2-alarm-episodes.csv").read_text(encoding="utf-8")
+    assert (out / "e2-runs.csv").read_text(encoding="utf-8").endswith(",270\n")  # minutes
+    assert (out / "e2-excluded.csv").read_text(encoding="utf-8").count("not run") == 29
+    provenance = json.loads((out / "e2-recall.provenance.json").read_text(encoding="utf-8"))
+    assert provenance["run_ids"] == ["e2-s4-fault-1"]

@@ -6,10 +6,10 @@
     "paper/generated/scenario-macros.tex"
   ],
   "generator": "paper/tools/scenario_table.py",
-  "generator_sha256": "c6eccc851b310348c459931077a20c23882977dcd03715cb418f992509e488e9",
-  "git_sha": "a13a10802e63300476d3f9452e56e27d8448a48b",
+  "generator_sha256": "4c97b863b53682beef8d7286057f99f1f133738e786203b51964662a4b19eec5",
+  "git_sha": "0135045f0c9420f75883d936332966efb5a941da",
   "git_dirty": true,
-  "generated_at": "2026-12-26T12:47:51Z",
+  "generated_at": "2026-12-26T14:09:49Z",
   "status": "development runs on kind; not the pre-registered evaluation (E1-E4)",
   "selection_rule": "Per scenario and mode, the latest run by written_at with pass true, no recorded errors and a passing ground truth (ground-truth.json status, else the pre-change status matched or clean). If none passes: the latest run with pass true and no errors, shown with its failing status, else the latest run. Other runs are counted only (total and not passing); none of their values enter the table.",
   "reads_only": [
@@ -990,7 +990,7 @@
   "inputs": [
     {
       "path": "docs/specs/scenarios.md",
-      "sha256": "e739218f19e8dd6d61591a250a7169ecc0d4d79e940e59fd78082ca8c6fa5922"
+      "sha256": "06d1d9d72f70ccb1ba05012470e31ee5442099348493b009c0f28f4b54e3cfb6"
     },
     {
       "path": "results/scenarios/S1-reddit-rr/20261212T123448Z-fault/manifest.json",

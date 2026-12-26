@@ -321,6 +321,8 @@ def main() -> int:
     result_paths = sorted(p for runs_root in RUNS for p in (root / runs_root).glob("*/*/result.json"))
     for result_path in result_paths:
         run_dir = result_path.parent
+        if run_dir.name.startswith("e2-"):  # evaluation runs: results/summary/e2/, never this table
+            continue
         sid = run_dir.parent.name.split("-", 1)[0]
         run = {
             "dir": run_dir.relative_to(root).as_posix(),

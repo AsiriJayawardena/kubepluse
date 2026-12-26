@@ -230,3 +230,138 @@ No other comparison is reported as a result.
 ### Amendments
 
 (none)
+
+## E2: runtime detection during an upgrade (RQ2)
+
+**Status:** DRAFT, not frozen. No evaluation run has been started.
+
+### E2.1 Question
+
+RQ2, verbatim from `docs/design.md` §5: "Can rollout-aware anomaly detection catch a failing upgrade before it spreads, and at what false-positive cost?"
+
+Hypothesis, verbatim from the same table: "Comparing upgraded and not-yet-upgraded node cohorts detects failures faster than static thresholds."
+
+E2 runs the shipped product on fresh clusters, injects one fault per run, and scores what KubePulse stored. Two scenarios happen during an upgrade (S1, S4). Three are everyday failures with no upgrade (S5, S7, S8): they test the baseline mode, and whether KubePulse wrongly blames an upgrade.
+
+### E2.2 Hypotheses
+
+Each is judged on every reportable run it names, and holds only when every one of those runs meets it (`experiments/e2/analyze.py`, `verdicts`).
+
+- **H2a, speed.** In every S4 fault run, a cohort-mode detection matches (E2.6) sooner than the first matching `rules` detection, or `rules` never matches. This is the design's hypothesis in measurable form. **It is expected not to hold:** in the one passing development run (`token-fault-2`), `rules` flagged the window at 10:44 and cohort mode the window at 10:47. A static rule reads one window; the cohort test needs five windows after the upgrade.
+- **H2b, warning and attribution.** In every S1 and S4 fault run, the recommendation rises above `continue` for a window within 900 s after the action, and what carries it is right:
+  - S4: the detections behind the raised windows name the upgraded node and no other node;
+  - S1: at least one of them is a step-mode detection, and every step they name is the control-plane upgrade.
+- **H2c, quiet on healthy upgrades.** In every S1 and S4 run whose rollout was scored at least once in healthy time, the recommendation stays `continue` for all of the rollout's healthy time (E2.7): up to the action in fault runs, up to the end of the check window in control runs.
+- **H2d, no false attribution.** In every S5, S7 and S8 run, no detection is tied to a rollout, no recommendation is raised, and the scenario's incident is not marked `during_rollout`. This is weak by construction, because these runs contain no rollout. It guards against a regression and is not evidence of discrimination.
+
+False alarms per hour have no hypothesis. They are reported per detector and mode as the "cost" half of RQ2.
+
+### E2.3 Units, runs and schedule
+
+**Unit:** one run on a cluster that the run itself creates and deletes. No cluster is reused.
+
+| Scenario | What happens | Upgrade watched | Fault run | Control run |
+|---|---|---|---|---|
+| S1 (live variant) | A real `kubeadm upgrade apply` of the control plane, 1.31.2 to 1.31.4, on the Calico route-reflector profile | yes, step `cp_upgrade` | the removed master label is reproduced when the upgrade finishes | a no-op label instead |
+| S4 | A worker's kubelet moves from 1.31.2 to 1.31.4 | yes, cohorts | large packets into that worker are dropped | the drop rules count and drop nothing |
+| S5 | CoreDNS configuration edit | no | the edit breaks cluster DNS | a comment is added |
+| S7 | A ConfigMap raises a container's memory use | no | above its limit (OOM kill) | within its limit |
+| S8 | An application rollout | no | the new version's readiness probe fails | a good version |
+
+Each scenario has 3 fault and 3 control runs: **30 runs**. The ids, the order and the machines are fixed in `experiments/e2/config.yaml`: 10 slots of 3 runs, one virtual machine per slot. Each (scenario, mode) is once first, once second and once third, on three different machines, and no slot repeats a scenario.
+
+**Warm-up.** Every run waits 240 minutes on the healthy cluster before the scenario starts. `holt-winters` and `isolation-forest` need 120 minutes of history and refit every 60 minutes, so they get their first model 120 to 180 minutes in. The rest is healthy time in which they can raise false alarms.
+
+**Machines.** Azure virtual machines with 4 vCPUs and 16 GB RAM (`Standard_D4as_v6`; another 4-vCPU, 16 GB size where a region does not offer it), Ubuntu 22.04 LTS, used for nothing else. Size and region are recorded per slot. The slots may run at the same time or in waves.
+
+### E2.4 Detectors and frozen settings
+
+The settings are the chart's shipped defaults, copied to `experiments/e2/frozen/detectors.yaml` with sha256 `500b4eea73d7dd589f35a83cdc61d7b9d7bd341c976118fbfb72152c6014e722`. The gate checks that hash, and that the chart installs the same values.
+
+| Pair (detector/mode) | Needs a rollout | Scored for detection on |
+|---|---|---|
+| `rules`/baseline: static thresholds, **the baseline of this experiment** | no | S1, S4, S5, S7 |
+| `holt-winters`/baseline | no | S1, S4, S5, S7 |
+| `isolation-forest`/baseline | no | S1, S4, S5, S7 |
+| `isolation-forest`/cohort | yes | S1, S4 |
+| `did`/cohort (difference-in-differences permutation test) | yes | S1, S4 |
+| `mean-shift`/step | yes | S1, S4 |
+
+- **No threshold was fitted or calibrated for E2**, so the fit and calibration run lists are empty. The models fit in each run on that cluster's own healthy history.
+- `rules` uses fixed limits: probe success below 0.5, node not ready, agent silent, any OOM kill, and 3 or more restarts of one container. Their sources are in `core/kubepulse/runtime/detectors/rules.py`; the restart limit has no published source.
+- The `toto` and `chronos` detectors ship disabled and are not evaluated.
+- The product's code, chart, agent, testbed and the five scenarios are frozen with this section (`FROZEN_PATHS` in `experiments/common/gates.py`).
+
+### E2.5 Metrics
+
+Per (scenario, pair), from fault runs:
+- **Recall:** detected runs out of all fault runs, with a Wilson 95% interval, and the number of runs in which the pair could score at all.
+- **Time to detect:** from `inject` to `evaluated_at` of the first matching detection, the moment core had scored it. The time to that window's end is reported beside it.
+- **Lead time:** the scenario's own probe confirming impact (`impact`) minus that same moment. Negative means KubePulse was later than the probe, which runs every few seconds.
+- **Step attribution** (step mode): whether the first matching detection names the control-plane upgrade step (S1).
+
+Per run: the recommendation over time (highest action, first raise, detections behind it), feature coverage before the action, and core's mean evaluation and fit time per window for all detectors together.
+
+S7 and S8 also report the application-level incident: whether it opened in time (420 s and 360 s), its type, and whether it links the change that caused it. S8 has no matching detector by design, so its incident is its only detection. Incident results are a product check and stay out of the recall table.
+
+### E2.6 Matching
+
+A detection matches the fault when all of these hold:
+1. its detector and mode are the pair's, and its risk is at least 0.6 (`investigate`);
+2. its window ends at or after `inject`, and core scored it within the scenario's limit: S1 and S4 900 s, S5 and S7 600 s;
+3. it names one of the scenario's features: S1 `probe_cross_node_success`; S4 `probe_large_payload_success`; S5 `probe_dns_success`; S7 `oom_kills_rate`, `container_restarts_max` or `pod_restart_rate`;
+4. it names the right entity: S1 any node or the cluster; S4 the upgraded node; S5 any node; S7 the pod's node.
+
+These are the ground truths in each `scenario.yaml`.
+
+### E2.7 Healthy time and false alarms
+
+**Healthy time** starts when the warm-up starts, or when the pair could first score if that is later: a fitted model for the two model-based detectors, a watched rollout for the pairs that need one. It ends at `inject` in fault runs and at the end of the check window in control runs.
+
+A **false alarm** is an episode: detections of one pair on one entity with risk at least 0.6 in healthy time, at most 300 s apart. Reported per pair: episodes, exposure in hours, episodes per hour, and the number of runs with at least one. Every episode is listed with its run, entity and features. None is removed because a cause was found; a known cause is a note beside it.
+
+### E2.8 Planned comparisons
+
+1. Recall per scenario, each pair beside `rules`.
+2. Time to detect, each pair minus `rules`, in the same run where both detected (H2a for cohort mode). Every difference is listed.
+3. False alarms per hour, each pair beside `rules`.
+4. The recommendation in upgrade runs, fault beside control (H2b, H2c).
+
+No significance test is used: with 3 paired runs, a signed-rank test cannot go below p = 0.25. Times are reported as median, minimum and maximum. No other comparison is reported as a result.
+
+### E2.9 Replacements and exclusions
+
+- **R1.** A run is repeated once, as `<id>-r1` at the end of its slot, when it wrote no result, when the runner marked it not reportable, or when the action did not have its expected effect on the scenario's own probe (no impact in a fault run, impact in a control run). The decision reads those fields only and never a detection.
+- **R2.** If the repeat fails in the same way, the run is excluded and listed. The counts then use fewer runs.
+- **R3.** If a virtual machine is lost, its unfinished runs are repeated on a new machine with the same ids and the reason is listed. Finished runs are kept.
+- **R4.** Runs whose id starts with `dev-` are development runs and are never scored. So are all runs made before the freeze.
+- **R5.** If a defect in the harness or the product stops the evaluation, it may be fixed only with a dated amendment naming the defect. Runs made before the fix stay on disk and are listed.
+
+A missed detection, a wrong recommendation or a failed ground-truth check is a result, never a reason to repeat or exclude.
+
+### E2.10 Known before the freeze
+
+- **The detectors were developed on these scenarios.** The OOM and restart rules were added after the first S7 development run missed the fault. Reading the store by Service IP and the NodeReport fallback were added after the first S5 run was blind while DNS was down. The reference-history precondition was added after the first S4 run had too little history. E2 therefore measures whether the shipped behaviour repeats on fresh clusters, how fast it is and how often it is wrong. **It does not measure how it generalises to unseen faults.**
+- Development outcomes before this section was written: S4 fault detected by `did` 240.6 s after the action; S5 fault detected by `rules` after 64.6 to 74.1 s; S7 fault by `rules` after 106.0 s; the S8 incident after 125.8 s; the controls passed.
+- S5's `scenario.yaml` also expects a step-aligned detection. It cannot occur without a rollout and is a known miss, not scored here.
+
+### E2.11 Differences from the project's protocol
+
+The project's own protocol (`.claude/skills/experiment-run`) asks for more. E2 differs, and the paper says so:
+- 3 fault and 3 control runs per scenario, not at least 5 of each;
+- S3, S6 and S11 are not run, and there is no Tier 2 run;
+- risk is not calibrated on control runs, so 0.6 does not mean the same probability for every detector;
+- cost is measured for all detectors together, not per detector.
+
+### E2.12 Threats specific to E2
+
+- Very small n. With 3 of 3 detected, the 95% interval is 0.44 to 1.00; with 0 of 3 it is 0.00 to 0.56. No claim goes beyond them.
+- kind clusters with 3 or 4 nodes on one machine: the nodes share its CPU, disk and kernel, so one busy moment reaches all of them. A cohort test between one upgraded and two other nodes has little power.
+- S1 and S4 are fault-equivalent: the upgrade steps are real, but the fault is added by the harness at the point where the real one would act. In S1 the real 1.24 upgrade removes the label itself.
+- The clusters are almost idle, which flatters the false-alarm rate compared with a production cluster.
+- The author wrote the detectors, the scenarios and this plan.
+- Virtual machines share physical hosts with other tenants, which can add noise to times.
+
+### Amendments
+
+(none)

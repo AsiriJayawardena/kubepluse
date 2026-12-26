@@ -66,7 +66,8 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
 - **Runs:**
   - at least 5 fault and 5 control repetitions each for S1 (runtime), S3, S4, S5, S6, S7, S8 and S11
   - Tier 2 S10 clean upgrades (at least 3 if time allows) and the S1 Tier 2 validation run
-  - all of them with `--with-kubepulse`, exporting features as Parquet (`detector-plugin` skill)
+  - all of them with `--with-kubepulse`: the runner installs KubePulse, warms it up and exports what core stored to `artifacts/runtime-export/` (JSON lines)
+  - Harness: `experiments/e2/` (`make e2`, `README.md`). PREREG E2 registers a smaller set (S1 live, S4, S5, S7, S8, 3 fault and 3 control each) and lists every difference from this section in E2.11
 - **Splits (record the ids in PREREG):**
   - **fit:** clean background periods (at least 2 h of steady state with workload) plus some control runs
   - **calibrate:** other control runs. Map each detector's raw score to risk through its empirical CDF on these runs, so the `investigate` and `pause` thresholds mean the same for every detector. Freeze `detectors.yaml`.

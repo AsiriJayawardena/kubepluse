@@ -2,6 +2,7 @@
 
     VIRTUAL_ENV= uv run --project core python -m experiments.summarize          # latest --final runs
     VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 RUN_DIR  # one run
+    VIRTUAL_ENV= uv run --project core python -m experiments.summarize e2          # results/e2/final/slot-*
     VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 RUN_DIR --allow-dev
                                                           # a dev run, into RUN_DIR/summary-dev/
 
@@ -25,6 +26,7 @@ from experiments.common.gates import git
 from experiments.common.manifest import read_jsonl, sha256_file
 from experiments.common.normalize import BASELINES, SCORED_CATEGORIES, TOOLS
 from experiments.common.tables import Table, fmt_ci
+from experiments.e2.tables import final_slots, summarize_e2
 
 REPO = Path(__file__).resolve().parents[1]
 RESULTS = REPO / "results"
@@ -43,6 +45,8 @@ KNOWN_NOTE = (
 
 def latest_final(exp: str) -> Path | None:
     root = RESULTS / exp / "final"
+    if exp == "e2":  # one evaluation spread over slots, not one directory per attempt
+        return root if final_slots(root) else None
     runs = sorted(p for p in root.glob("*") if (p / "manifest.json").is_file()) if root.is_dir() else []
     return runs[-1] if runs else None
 
@@ -563,7 +567,13 @@ def summarize_e1(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
     return paths
 
 
-SUMMARIZERS = {"e1": summarize_e1}
+SUMMARIZERS = {"e1": summarize_e1, "e2": summarize_e2}
+
+
+def run_mode(exp: str, run_dir: Path) -> str | None:
+    manifests = [p / "manifest.json" for p in (final_slots(run_dir) if exp == "e2" else [run_dir])]
+    modes = {json.loads(m.read_text(encoding="utf-8")).get("mode") for m in manifests}
+    return modes.pop() if len(modes) == 1 else None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -587,7 +597,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if run_dir is None:
             print(f"{exp}: no --final run under results/{exp}/final/ yet; nothing written")  # noqa: T201
             continue
-        mode = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8")).get("mode")
+        mode = run_mode(exp, run_dir)
         if mode != "final" and not args.allow_dev:
             print(  # noqa: T201
                 f"{exp}: {run_dir} is a {mode} run; pass --allow-dev to summarise it into the run directory"
