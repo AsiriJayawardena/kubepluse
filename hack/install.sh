@@ -10,7 +10,10 @@
 # URL-safe base64) unless it already exists, then installs with dashboard.auth.mode=token. The
 # token goes from Python's `secrets` module through a pipe straight into `kubectl create -f -`:
 # it is never printed, echoed, logged, passed as an argument or written to disk, and this script
-# never reads the Secret back. It prints the command you can run yourself to read it. The chart
+# never reads the Secret back. It prints the command you can run yourself to read it.
+# An unattended run on a throwaway cluster (experiments/e2) sets KUBEPULSE_DASHBOARD_TOKEN itself:
+# the Secret is then created with that value (32 to 256 URL-safe characters, passed through the
+# environment only), so the caller can use the API without anyone reading the Secret. The chart
 # creates kubepulse-system, so on a first install the release is installed once without token
 # auth, then the Secret is created and the release upgraded. Pass the flag on every later
 # install to keep token mode; without it the release goes back to auth mode none (the Secret
@@ -128,7 +131,10 @@ create_token_secret() {
   # shellcheck disable=SC2064
   trap "rm -f '$err'" EXIT
   if kp_py -c '
-import json, secrets, sys
+import json, os, re, secrets, sys
+token = os.environ.get("KUBEPULSE_DASHBOARD_TOKEN") or secrets.token_urlsafe(32)
+if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
+    sys.exit("KUBEPULSE_DASHBOARD_TOKEN must be 32 to 256 URL-safe characters")
 json.dump({
     "apiVersion": "v1",
     "kind": "Secret",
@@ -138,10 +144,14 @@ json.dump({
         "namespace": sys.argv[2],
         "labels": {"app.kubernetes.io/part-of": "kubepulse", "app.kubernetes.io/component": "dashboard-token"},
     },
-    "stringData": {"token": secrets.token_urlsafe(32)},
+    "stringData": {"token": token},
 }, sys.stdout)
 ' "$TOKEN_SECRET" "$SYSTEM_NS" | k create -f - >/dev/null 2>"$err"; then
-    log "created Secret $SYSTEM_NS/$TOKEN_SECRET (key token; 32 random bytes)"
+    if [ -n "${KUBEPULSE_DASHBOARD_TOKEN:-}" ]; then
+      log "created Secret $SYSTEM_NS/$TOKEN_SECRET (key token; from KUBEPULSE_DASHBOARD_TOKEN)"
+    else
+      log "created Secret $SYSTEM_NS/$TOKEN_SECRET (key token; 32 random bytes)"
+    fi
   elif grep -q AlreadyExists "$err"; then
     log "Secret $SYSTEM_NS/$TOKEN_SECRET already exists: keeping its token"
   else

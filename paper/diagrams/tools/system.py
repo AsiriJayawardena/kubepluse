@@ -31,94 +31,121 @@ def fit(label: str, w: float, pad: float = 6, kind: str = "step", extra: str = "
 
 # ====================================================================== architecture
 def architecture() -> Diagram:
-    d = Diagram("architecture", 516, 336)
-    b = d.box
-    b("browser", "extbox", 238, 0, 104, 16, "**Dashboard UI** (browser)")
-    b("cluster", "boundary", 0, 28, 444, 292, "**Kubernetes cluster**")
+    """Top to bottom: collect (nodes, API server, metrics store), analyse (one column per question),
+    advise (store, dashboard, pull request). Every arrow follows the data. Plain words on purpose:
+    the paper's Table of abbreviations explains what is left."""
+    d = Diagram("architecture", 516, 298)
+    b, e = d.box, d.edge
+    b("cluster", "boundary", 0, 0, 440, 297, "**Kubernetes cluster**")
 
-    # ---- core
-    b("core", "kpgroup", 6, 42, 340, 112,
-      "**kubepulse-core** (Deployment, leader-elected; one active replica)", parent="cluster")
-    cols = [14, 126, 238]
-    rows = [56, 88, 120]
-    cw, ch = 104, 28
-    comps = [
-        ("informers", 0, 0, "kp", "**Informers + cluster cache**\n(no Secrets)"),
-        ("journal", 0, 1, "kp", "**Change journal**\n(what, when, which tool)"),
-        ("fstore", 0, 2, "kpstore", "**Findings store**\n(SQLite on a PVC)"),
-        ("prechange", 1, 0, "kp", "**Pre-change analyzer**\n(snapshot, graph, KB)"),
-        ("detectors", 1, 1, "kp", "**Runtime detectors**\n(baseline, step, cohort)"),
-        ("incidents", 1, 2, "kp", "**Incident engine**\n(fixed cause rules)"),
-        ("restapi", 2, 0, "kp", "**REST / SSE API**\n(serves the UI bundle)"),
-        ("remediation", 2, 1, "kp", "**Remediation engine**\n(advise or pull request)"),
-        ("redaction", 2, 2, "kp", "**Redaction layer**"),
-    ]
-    for cid, ci, ri, kind, label in comps:
-        b(cid, kind, cols[ci], rows[ri], cw, ch, label, parent="core")
+    # ---- collect: nodes
+    b("node1", "node", 6, 13, 298, 59, "**Every node**", parent="cluster")
+    b("agentpod", "kpgroup", 11, 24, 209, 38, "**Agent pod** (host network)", parent="node1")
+    b("collector", "pod", 15, 35, 99, 23, "**Metrics collector**\nOpenTelemetry, disk queue",
+      parent="agentpod")
+    b("agent", "kp", 127, 35, 89, 23, "**Agent**\nheartbeat, node facts", parent="agentpod")
+    b("canary", "kp", 234, 35, 64, 23, "**Canary**\n(pod network)", parent="node1")
+    b("node2", "node", 330, 13, 104, 59, "**Other nodes**", parent="cluster")
+    b("canary2", "kp", 350, 35, 64, 23, "**Canary**\n(pod network)", parent="node2")
 
-    # ---- redaction boundary and providers
-    b("rb", "vline", 353, 44, 6, 110, "", parent="cluster")
-    b("rb_label", "note", 362, 40, 80, 20, "~~redaction boundary~~\n~~(prompts, PR bodies)~~",
+    # ---- collect: API server and metrics store
+    b("ksm", "pod", 6, 93, 66, 28, "**Object metrics**\nkube-state-metrics", parent="cluster")
+    b("store", "store", 82, 93, 114, 28, "**Metrics store**\nVictoriaMetrics or Prometheus",
       parent="cluster")
-    b("llm_local", "pod", 362, 91, 78, 22, "local model server\n(llama.cpp, optional)", parent="cluster")
-    b("llm_hosted", "ext", 448, 54, 68, 40, "hosted LLM provider")
-    b("git", "ext", 448, 114, 68, 40, "Git host (GitOps repo)")
+    b("api", "k8s", 204, 93, 230, 28,
+      "**Kubernetes API server**\nobjects, events, node reports, upgrade and rollout status",
+      parent="cluster")
 
-    # ---- API server and metrics stack
-    b("api", "k8s", 6, 176, 286, 30,
-      "**Kubernetes API server**\nNodes, Pods, Events, Leases; custom resources UpgradeAssessment,\n"
-      "RolloutMonitor, NodeReport, NodeFacts", parent="cluster")
-    b("vm", "store", 304, 172, 52, 34, "**Victoria-\nMetrics**", parent="cluster")
-    b("ksm", "pod", 372, 176, 68, 26, "kube-state-metrics\n(scraped by VM)", parent="cluster")
+    # ---- analyse: core
+    b("core", "kpgroup", 6, 136, 428, 156, "**KubePulse core** (one active replica)",
+      parent="cluster")
+    b("live", "kp", 11, 147, 418, 14,
+      "**Live view:** objects (never Secrets); change journal (what, when, which tool); metrics in "
+      "60 s windows", parent="core")
+    columns = [
+        ("before", 11, "**Before:** what will break?", [
+            ("graph", "**Context graph**\nobjects and their links"),
+            ("kb", "**Knowledge base (KB)**\nchanges tried on a copy"),
+            ("findings", "**Findings**\nobjects that would break")]),
+        ("during", 115, "**During:** is it failing?", [
+            ("rollout", "**Rollout state**\nupgraded, pending nodes"),
+            ("detectors", "**Detectors**\nbaseline, step, cohort"),
+            ("rec", "**Recommendation**\ncontinue, investigate, pause")]),
+        ("after", 219, "**After:** what happened?", [
+            ("signals", "**Signals**\npods, events, detections"),
+            ("rules", "**Fixed rules**\ntype, cause, likely trigger"),
+            ("incident", "**Incident**\none for each failure")]),
+        ("fix", 333, "**Fix:** what could help?", [
+            ("pack", "**Evidence pack**\nnumbered items to cite"),
+            ("redaction", "**Redaction**\nhides sensitive values"),
+            ("checks", "**Answer checks**\nno invented names")]),
+    ]
+    cw, top, bh, gap = 96, 170, 22, 8
+    for gid, x, title, boxes in columns:
+        b(gid, "kpgroup", x, top, cw, 97, title, parent="core", extra="fillColor=#FFFFFF;spacingLeft=1;")
+        for k, (cid, label) in enumerate(boxes):
+            fill = "fillColor=#DCE8F7;" if k == 2 and gid != "fix" else ""
+            b(cid, "kp", x + 1.5, top + 12 + k * (bh + gap), cw - 3, bh, label, parent=gid,
+              extra="spacing=0;strokeWidth=0.75;" + fill)
+    b("results", "kp", 11, 275, 418, 13,
+      "**Results store and API:** findings, recommendations, incidents, suggested fixes. "
+      "Nothing is applied automatically", parent="core")
 
-    # ---- nodes
-    b("node2", "node", 6, 232, 126, 82, "**other nodes**", parent="cluster")
-    b("agent2", "kp", 12, 246, 114, 26, "**kubepulse-agent** pod\n(agent, otelcol)", parent="node2")
-    b("canary2", "kp", 12, 288, 60, 22, "**canary**", parent="node2")
-    b("node1", "node", 140, 232, 300, 82, "**node** (the same on every node)", parent="cluster")
-    b("agentpod", "kpgroup", 146, 244, 224, 38, "**kubepulse-agent** (DaemonSet, hostNetwork)",
-      parent="node1")
-    b("agent", "kp", 152, 256, 60, 22, "**agent**\nprobes, facts", parent="agentpod")
-    b("init", "kp", 218, 256, 74, 22, "**store-endpoint**\n(init container)", parent="agentpod")
-    b("otelcol", "pod", 300, 256, 64, 22, "**otelcol**\n(WAL on disk)", parent="agentpod")
-    b("kubelet", "k8s", 378, 256, 56, 22, "kubelet\n(stats API)", parent="node1")
-    b("canary", "kp", 146, 288, 80, 22, "**kubepulse-canary**\n(pod network)", parent="node1")
-    b("legend", "text", 0, 324, 516, 10,
-      "(1) agent probes remote canary pod IPs over node routing (host network).  "
-      "(2) canary to canary over the pod network: pod-to-pod, DNS, large payload.")
+    # ---- advise: outside the cluster, right of the fix column
+    b("llm", "extbox", 454, 194, 62, 56, "**Language model**\nhosted or local; gets redacted text only")
+    b("git", "extbox", 454, 253, 62, 21, "**Git host**\npull request")
+    b("ui", "extbox", 454, 277, 62, 21, "**Dashboard**\noperator decides")
 
-    # ---- edges
-    e = d.edge
-    lab = "REST + SSE"
-    e("e_ui", "restapi", "browser", lab, s="t", t="b", sp=290, tp=290, arrow="both", lpos=0.7,
-      loff=right_of(lab))
-    lab = "informers (watch); CR status"
-    e("e_inf", "core", "api", lab, s="b", t="t", sp=60, tp=60, arrow="both", loff=right_of(lab))
-    lab = "PromQL (by ClusterIP)"
-    e("e_promql", "core", "vm", lab, s="b", t="t", sp=330, tp=330, loff=right_of(lab))
-    e("e_rem_red", "remediation", "redaction", s="b", t="t")
-    lab = "redacted prompts"
-    e("e_hosted", "redaction", "llm_hosted", lab, s="r", t="l", sp=134, tp=74,
-      pts=((349, 134), (349, 74)), lpos=0.55, loff=above(6))
-    e("e_local", "redaction", "llm_local", s="r", t="l", sp=134, tp=102, pts=((349, 134), (349, 102)))
-    lab = "pull request"
-    e("e_git", "redaction", "git", lab, s="r", t="l", sp=134, tp=134, lpos=0.3, loff=above(6))
-    e("e_ksm", "vm", "ksm", s="r", t="l", sp=189, tp=189)
-    lab = "heartbeat Lease, NodeReport,\nNodeFacts (node network)"
-    e("e_ctrl", "agent", "api", lab, s="t", t="b", sp=182, tp=182, lpos=0.4, loff=left_of(lab))
-    lab = "ClusterIP lookup"
-    e("e_init", "init", "api", lab, s="t", t="b", sp=254, tp=254, dashed=True, lpos=0.4,
-      loff=right_of(lab))
-    lab = "remote write to ClusterIP\n(no DNS; replays after outages)"
-    e("e_rw", "otelcol", "vm", lab, s="t", t="b", sp=330, tp=330, lpos=0.4, loff=right_of(lab))
-    e("e_kubelet", "otelcol", "kubelet", s="r", t="l")
-    lab = "scrape /metrics, PUT /peers (node-local veth)"
-    e("e_local_canary", "agent", "canary", lab, s="b", t="t", sp=182, tp=182,
-      loff=(_w(lab) / 2 + 48, 11))
-    e("e_probe_host", "agent", "canary2", "(1)", s="l", t="r", sp=270, tp=294,
-      pts=((136, 270), (136, 294)), lpos=0.55)
-    e("e_probe_pod", "canary", "canary2", "(2)", s="l", t="r", sp=305, tp=305, arrow="both",
-      lpos=0.2)
+    # ---- key, in the free corner
+    b("key_t", "text", 454, 0, 62, 10, "**Key**")
+    b("k1", "kp", 454, 14, 12, 8, "")
+    b("k1t", "text", 470, 13, 46, 10, "KubePulse")
+    b("k2", "kp", 454, 28, 12, 8, "", extra="strokeWidth=0.75;fillColor=#DCE8F7;")
+    b("k2t", "text", 470, 27, 46, 10, "its results")
+    b("k3", "k8s", 454, 42, 12, 8, "")
+    b("k3t", "text", 470, 41, 46, 10, "Kubernetes")
+    b("k4", "pod", 454, 56, 12, 8, "")
+    b("k4t", "text", 470, 55, 46, 10, "reused tool")
+    b("k5", "extbox", 454, 70, 12, 8, "")
+    b("k5t", "text", 470, 69, 46, 10, "external")
+    b("k6t", "text", 454, 84, 62, 20, "Arrows show where data flows.")
+    b("k7", "badge", 454, 111, 9, 9, "1", size=7)
+    b("k7t", "text", 467, 109, 49, 30, "test calls over the pod network", valign="top")
+    b("k8", "badge", 454, 144, 9, 9, "2", size=7)
+    b("k8t", "text", 467, 142, 49, 30, "test calls over node routes", valign="top")
+
+    # ---- edges: collect
+    e("e_canary_agent", "canary", "agent", s="l", t="r", sp=46, tp=46)
+    e("e_agent_coll", "agent", "collector", s="l", t="r", sp=46, tp=46)
+    e("e_probe_pod", "canary", "canary2", s="r", t="l", sp=46, tp=46, arrow="both")
+    e("e_probe_host", "agent", "canary2", s="b", t="b", sp=213, tp=382, pts=((213, 67), (382, 67)))
+    lab = "metrics (data channel)"
+    e("e_metrics", "collector", "store", lab, s="b", t="t", sp=96, tp=96, lpos=0.42, loff=right_of(lab))
+    lab = "heartbeat, facts, probe results (control channel)"
+    e("e_control", "agent", "api", lab, s="b", t="t", sp=208, tp=208, lpos=0.42, loff=right_of(lab))
+    e("e_ksm", "ksm", "store", s="r", t="l", sp=109, tp=109)
+    lab = "queries"
+    e("e_query", "store", "core", lab, s="b", t="t", sp=137, tp=137, loff=right_of(lab))
+    lab = "live updates; status written back"
+    e("e_watch", "api", "core", lab, s="b", t="t", sp=230, tp=230, arrow="both", loff=right_of(lab))
+    # ---- edges: analyse
+    for gid, x in (("before", 59), ("during", 163), ("after", 267)):
+        e(f"e_live_{gid}", "live", gid, s="b", t="t", sp=x, tp=x)
+    for x, ids in ((59, ("graph", "kb", "findings")), (163, ("rollout", "detectors", "rec")),
+                   (267, ("signals", "rules", "incident")), (381, ("pack", "redaction"))):
+        for one, two in zip(ids, ids[1:]):
+            e(f"e_{one}_{two}", one, two, s="b", t="t", sp=x, tp=x)
+    e("e_det_sig", "detectors", "signals", s="r", t="l", sp=223, tp=193)
+    for cid, x in (("before", 59), ("during", 163), ("after", 267), ("fix", 381)):
+        e(f"e_{cid}_results", cid, "results", s="b", t="t", sp=x, tp=x)
+    e("e_results_pack", "results", "pack", s="t", t="l", sp=324, tp=193, pts=((324, 193),))
+    # ---- edges: advise
+    e("e_red_llm", "redaction", "llm", s="r", t="l", sp=223, tp=223)
+    e("e_llm_checks", "llm", "checks", s="l", t="r", sp=247, tp=247)
+    e("e_checks_git", "checks", "git", s="r", t="l", sp=259, tp=259)
+    e("e_results_ui", "results", "ui", s="r", t="l", sp=282, tp=282, arrow="both")
+    b("n1", "badge", 312.5, 41.5, 9, 9, "1", size=7)
+    b("n2", "badge", 312.5, 62.5, 9, 9, "2", size=7)
     return d
 
 

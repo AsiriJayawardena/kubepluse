@@ -2,7 +2,11 @@
 
     python paper/diagrams/tools/build.py            # write and validate all diagrams
     python paper/diagrams/tools/build.py --lint     # also print layout warnings
+    python paper/diagrams/tools/build.py --pdf      # also write the paper's figure (Chrome or Edge)
     python paper/diagrams/tools/build.py --preview DIR   # also write rough PNG previews (Pillow)
+
+The architecture diagram is also written to docs/diagrams/architecture.drawio.svg, the README image,
+which carries its draw.io source.
 
 Sources for every box are named in paper/diagrams/README.md. Diagrams carry no measured numbers.
 """
@@ -22,6 +26,9 @@ import system  # noqa: E402
 import system2  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent
+REPO = OUT.parent.parent
+PAPER_FIGURES = {"architecture": REPO / "paper/figures/architecture.pdf"}
+README_IMAGES = {"architecture": REPO / "docs/diagrams/architecture.drawio.svg"}
 
 
 def all_diagrams() -> list[tuple[str, dlib.Diagram]]:
@@ -34,6 +41,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--lint", action="store_true", help="print layout warnings")
     ap.add_argument("--preview", type=Path, help="write PNG previews into this directory")
+    ap.add_argument("--pdf", action="store_true", help="write the figures the paper includes")
     ap.add_argument("--only", help="build only diagrams whose name contains this text")
     args = ap.parse_args()
     errors: list[str] = []
@@ -53,6 +61,19 @@ def main() -> int:
         if args.lint:
             for w in lint:
                 print(f"    lint: {w}")
+        if d.name in README_IMAGES or (args.pdf and d.name in PAPER_FIGURES):
+            import svg
+
+            if not dlib.MEASURE.fonts:
+                errors.append(f"{d.name}: the SVG and PDF need Pillow and the Times New Roman fonts")
+                continue
+            if d.name in README_IMAGES:
+                image = README_IMAGES[d.name]
+                image.write_text(svg.svg(d, scale=2, embed=True), encoding="utf-8", newline="\n")
+                errors += dlib.identity_errors(image)
+            if args.pdf and d.name in PAPER_FIGURES:
+                svg.pdf(d, PAPER_FIGURES[d.name])
+                errors += dlib.identity_errors(PAPER_FIGURES[d.name])
         if args.preview:
             import preview
 

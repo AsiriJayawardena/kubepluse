@@ -520,6 +520,14 @@ def _identity_patterns() -> list[str]:
 IDENTITY = _identity_patterns()
 
 
+def identity_errors(path: Path) -> list[str]:
+    """Double-blind check of a rendered file, metadata included: no local path, no git identity."""
+    text = path.read_bytes().decode("latin-1")
+    pats = [r"[A-Za-z]:[\\/]+Users", r"/Users/", r"/home/", *IDENTITY]
+    return [f"{path.name}: contains a local path or part of the git identity (double-blind)"
+            for pat in pats if re.search(pat, text, re.IGNORECASE)]
+
+
 def validate_file(path: Path) -> list[str]:
     errs: list[str] = []
     try:

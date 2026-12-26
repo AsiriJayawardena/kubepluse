@@ -10,6 +10,9 @@ and gates"). A failed gate refuses the run; every result is written to the run's
 - `frozen_paths` (E1): the files that decide what is measured and how it is scored (`FROZEN_PATHS`: the
   config, the kubepug database, views, analysis and normalisation) equal their content at the PREREG
   freeze commit, or the section's `### Amendments` names each changed path.
+- `frozen_detectors` (E2): `experiments/e2/frozen/detectors.yaml` exists, its sha256 is written in the
+  frozen E2 section, it equals the chart's `intelligence.runtime` defaults (what the runs install), and
+  its fit and calibration run ids do not overlap the evaluation run ids of `experiments/e2/config.yaml`.
 - `kb_tag` (E1): the pre-registered `kb-v*` tag exists, `git diff --quiet <tag> -- kb/` holds, and `kb/`
   has no untracked files.
 
@@ -28,6 +31,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 PREREG_REL = "experiments/PREREG.md"
 SANDBOX_FILE_REL = ".claude/sandbox-contexts"
@@ -265,7 +270,32 @@ FROZEN_PATHS = {
         "experiments/e1/analyze.py",
         "experiments/common/normalize.py",
     ),
+    # E2 measures the product itself: its code, chart and scenarios are frozen with the plan.
+    "E2": (
+        "experiments/e2/config.yaml",
+        "experiments/e2/frozen",
+        "experiments/e2/analyze.py",
+        "experiments/e2/run.py",
+        "core/kubepulse",
+        "core/pyproject.toml",
+        "core/uv.lock",
+        "core/Dockerfile",
+        "agent",
+        "charts/kubepulse",
+        "hack/images.sh",
+        "hack/install.sh",
+        "testbed",
+        "scenarios/run.sh",
+        "scenarios/lib",
+        "scenarios/S4-cni-mtu-mismatch",
+        "scenarios/S5-coredns-misconfig",
+        "scenarios/S7-memory-oom",
+        "scenarios/S8-bad-app-rollout",
+    ),
 }
+E2_CONFIG_REL = "experiments/e2/config.yaml"
+E2_DETECTORS_REL = "experiments/e2/frozen/detectors.yaml"
+E2_CHART_VALUES_REL = "charts/kubepulse/values.yaml"
 
 
 def gate_frozen_paths(
@@ -297,6 +327,37 @@ def gate_frozen_paths(
     return GateResult(name, True, detail, data)
 
 
+def e2_run_ids(config: dict[str, Any]) -> list[str]:
+    """The evaluation run ids of the frozen schedule, in slot order."""
+    return [str(run["id"]) for slot in config["schedule"] for run in slot["runs"]]
+
+
+def gate_frozen_detectors(repo: Path) -> GateResult:
+    """E2's detector settings are the ones the PREREG names, the ones the chart installs, and fitted on
+    no evaluation run (experiment-run skill, "Pre-registration and gates")."""
+    name = "frozen_detectors"
+    path = repo / E2_DETECTORS_REL
+    if not path.is_file():
+        return GateResult(name, False, f"{E2_DETECTORS_REL} does not exist")
+    text = _lf(path.read_text(encoding="utf-8"))
+    digest = _sha256_text(text)
+    data: dict[str, Any] = {"path": E2_DETECTORS_REL, "sha256": digest}
+    section = prereg_section(_blob(repo, "HEAD", PREREG_REL) or "", "E2") or ""
+    if digest not in section:
+        return GateResult(name, False, f"the committed E2 section does not name sha256 {digest}", data)
+    frozen = yaml.safe_load(text) or {}
+    chart = yaml.safe_load((repo / E2_CHART_VALUES_REL).read_text(encoding="utf-8"))
+    if frozen.get("runtime") != chart["intelligence"]["runtime"]:
+        return GateResult(name, False, f"differs from intelligence.runtime in {E2_CHART_VALUES_REL}", data)
+    config = yaml.safe_load((repo / E2_CONFIG_REL).read_text(encoding="utf-8"))
+    used = {str(r) for key in ("fit_run_ids", "calibration_run_ids") for r in frozen.get(key) or []}
+    overlap = sorted(used & set(e2_run_ids(config)))
+    data["fit_and_calibration_runs"] = sorted(used)
+    if overlap:
+        return GateResult(name, False, f"fitted or calibrated on evaluation runs: {overlap}", data)
+    return GateResult(name, True, f"sha256 {digest[:12]} as pre-registered; equals the chart defaults", data)
+
+
 # ---------------------------------------------------------------- entry point
 
 
@@ -306,13 +367,14 @@ def run_gates(
     *,
     mutating: bool,
     kb_tag: str | None = None,
+    context: str | None = None,
     current_context: Callable[[], str | None] = _current_context,
 ) -> list[GateResult]:
     """Every gate for `experiment`; never raises for a failed gate (see `require`)."""
     prereg = gate_prereg_committed(repo, experiment)
     results = [
         gate_clean_tree(repo),
-        gate_sandbox_context(repo, mutating=mutating, current_context=current_context),
+        gate_sandbox_context(repo, mutating=mutating, context=context, current_context=current_context),
         prereg,
     ]
     if experiment in FROZEN_PATHS:
@@ -322,6 +384,8 @@ def run_gates(
             results.append(GateResult("kb_tag", False, "E1 needs a pre-registered kb-v* tag"))
         else:
             results.append(gate_kb_tag(repo, kb_tag))
+    if experiment == "E2":
+        results.append(gate_frozen_detectors(repo))
     return results
 
 

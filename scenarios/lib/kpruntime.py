@@ -32,6 +32,14 @@ Commands (each prints one JSON line to stdout when it finishes):
   runtime-config --context CTX
       intelligence.runtime from core's rendered config (ConfigMap <svc>-config), with the
       docs/specs/config.md defaults for anything it cannot read.
+  models  --dir DIR
+      One JSON line: which detectors can score, from the model metadata that kp_detector_models
+      (kpcore.sh) copied into DIR. No cluster access.
+  export  --context CTX --run-dir DIR
+      Everything core recorded since the run's setup_start, into DIR/artifacts/runtime-export/
+      (scenarios/run.sh --with-kubepulse): detections.jsonl, incidents.json, rollouts.json (with the
+      recommendation history), series.jsonl (EXPORT_SERIES), core-metrics.prom, readyz.json,
+      runtime-config.json and index.json. Exit 1 when a required part is missing or incomplete. Needs the token.
   selftest
       Pure-function checks without a cluster (testbed/tests/run.sh runs them).
 """
@@ -70,6 +78,17 @@ RUNTIME_DEFAULTS: Dict[str, Any] = {
 }
 SKIP_NO_TOKEN = K.SKIP_NO_TOKEN
 check = K.check
+# The series-catalogue features (api.md) that `export` saves, one point a minute.
+EXPORT_SERIES = (
+    "probe_success:cross_node_pod",
+    "probe_success:cross_node_host",
+    "probe_success:dns",
+    "probe_success:large_payload",
+    "node_cpu",
+    "node_memory",
+    "pod_restarts",
+    "upgrade_window",
+)
 
 
 # ------------------------------------------------------------------ pure helpers (selftest covers them)
@@ -1315,6 +1334,122 @@ def cmd_history(a: argparse.Namespace) -> int:
     return 0 if res["min"] is not None else 1
 
 
+# ------------------------------------------------------------------ models and export (experiments/e2)
+def models_summary(hw: Any, iforest: Any) -> Dict[str, Any]:
+    """Which detectors can score, from their metadata.json (None or {} when not written yet):
+    holt-winters needs a model per series; isolation-forest needs a forest with status `fitted` (a
+    `constant` forest scores nothing)."""
+    hw = hw if isinstance(hw, dict) else {}
+    iforest = iforest if isinstance(iforest, dict) else {}
+    series = [s for s in hw.get("series") or [] if isinstance(s, dict)]
+    forests = [f for f in iforest.get("forests") or [] if isinstance(f, dict)]
+    fitted = [f for f in forests if f.get("status") == "fitted"]
+    return {
+        "holt-winters": {
+            "can_score": bool(series),
+            "models": len(series),
+            "fitted_through": hw.get("fitted_through"),
+            "skipped": hw.get("skipped") or {},
+        },
+        "isolation-forest": {
+            "can_score": bool(fitted),
+            "forests": {str(f.get("name")): f.get("status") for f in forests},
+            "nodes": sorted({str(n) for f in fitted for n in f.get("nodes") or []}),
+            "fitted_through": iforest.get("fitted_through"),
+            "skipped": iforest.get("skipped") or {},
+        },
+    }
+
+
+def cmd_models(a: argparse.Namespace) -> int:
+    """One line for warmup/models.jsonl, from the two metadata files copied out of the core pod."""
+    docs = {}
+    for name in ("holt-winters", "isolation-forest"):
+        doc = K.read_json(os.path.join(a.dir, name + ".json"))
+        docs[name] = doc if isinstance(doc, dict) else None
+    print(json.dumps(dict(ts=K.iso(K.now_dt()), **models_summary(docs["holt-winters"], docs["isolation-forest"])), sort_keys=True))
+    return 0
+
+
+def paged(core: K.Core, path: str, params: Dict[str, Any], max_pages: int = 200) -> Tuple[int, List[Dict[str, Any]], bool]:
+    """Every item of a paginated list: (last HTTP status, items, complete)."""
+    items: List[Dict[str, Any]] = []
+    cursor = None
+    status = 0
+    for _ in range(max_pages):
+        status, doc = core.api("GET", path + "?" + K.q(dict(params, limit=200, cursor=cursor)))
+        if status != 200 or not isinstance(doc, dict):
+            return status, items, False
+        items.extend(K.items_of(doc))
+        cursor = doc.get("next_cursor")
+        if not cursor:
+            return status, items, True
+    return status, items, False
+
+
+def cmd_export(a: argparse.Namespace) -> int:
+    """Everything core recorded in the run, into <run>/artifacts/runtime-export/. Needs the token.
+    Exit 1 when a required part (detections, incidents, rollouts, metrics) is missing or cut short."""
+    d = os.path.join(a.run_dir, "artifacts", "runtime-export")
+    os.makedirs(d, exist_ok=True)
+    first = first_event(a.run_dir, "setup_start")
+    to = K.now_dt()
+    frm = K.parse_ts((first or {}).get("ts")) or to - datetime.timedelta(hours=24)
+    core = K.Core(K.Tools(a.context), a.namespace_kp, a.svc, os.path.join(a.run_dir, "logs", "export-port-forward.log"))
+    parts: Dict[str, Any] = {}
+    index: Dict[str, Any] = {"from": K.iso(frm), "to": K.iso(to), "parts": parts}
+    ok = False
+    if not core.tok:
+        index["error"] = "no %s in the environment" % K.TOKEN_ENV
+    elif not core.start():
+        index["error"] = "port-forward to core did not become healthy"
+    else:
+        try:
+            window = {"from": K.iso(frm), "to": K.iso(to + datetime.timedelta(seconds=60))}
+            st, dets, full = paged(core, "/api/v1/detections", window)
+            with open(os.path.join(d, "detections.jsonl"), "w", encoding="utf-8", newline="\n") as fh:
+                for det in sorted(dets, key=lambda x: (str(x.get("ts")), str(x.get("id")))):
+                    fh.write(json.dumps(det, sort_keys=True, ensure_ascii=False) + "\n")
+            parts["detections"] = {"status": st, "count": len(dets), "complete": full}
+            st, incs, full_i = paged(core, "/api/v1/incidents", {"state": "all"})
+            K.write_json(os.path.join(d, "incidents.json"), incs)
+            parts["incidents"] = {"status": st, "count": len(incs), "complete": full_i}
+            st, ros, full_r = paged(core, "/api/v1/rollouts", {"phase": "all"})
+            details = []
+            for ro in ros:
+                dst, doc = core.api("GET", "/api/v1/rollouts/%s" % urllib.parse.quote(str(ro.get("id"))))
+                full_r = full_r and dst == 200
+                details.append(doc if dst == 200 else ro)
+            K.write_json(os.path.join(d, "rollouts.json"), details)
+            parts["rollouts"] = {"status": st, "count": len(ros), "complete": full_r}
+            mst, raw = core.get("/metrics", metrics=True)
+            with open(os.path.join(d, "core-metrics.prom"), "wb") as fb:
+                fb.write(raw if mst == 200 else b"")
+            parts["metrics"] = {"status": mst, "complete": mst == 200}
+            K.write_json(os.path.join(d, "readyz.json"), core.readyz())
+            K.write_json(os.path.join(d, "runtime-config.json"), runtime_config(core.tools, a))
+            # Series for figures and feature coverage: one point a minute, in 12 h slices.
+            rows = 0
+            with open(os.path.join(d, "series.jsonl"), "w", encoding="utf-8", newline="\n") as fh:
+                for feature in EXPORT_SERIES:
+                    t = frm
+                    while t < to:
+                        end = min(to, t + datetime.timedelta(hours=12))
+                        sst, doc = core.api("GET", "/api/v1/series?" + K.q({"feature": feature, "from": K.iso(t), "to": K.iso(end), "step": 60}))
+                        for s in (doc or {}).get("series") or [] if sst == 200 and isinstance(doc, dict) else []:
+                            fh.write(json.dumps({"feature": feature, "node": s.get("node"), "step": doc.get("step"), "points": s.get("points")}) + "\n")
+                            rows += len(s.get("points") or [])
+                        t = end
+            parts["series"] = {"points": rows, "complete": rows > 0}
+            ok = all(parts[p]["complete"] for p in ("detections", "incidents", "rollouts", "metrics"))
+        finally:
+            core.close()
+    index["ok"] = ok
+    K.write_json(os.path.join(d, "index.json"), index)
+    K.out(index)
+    return 0 if ok else 1
+
+
 def cmd_open_incidents(a: argparse.Namespace) -> int:
     """Open incidents on one entity (API, with the token), else core's open count of the type
     (metrics: the type only, any entity)."""
@@ -1351,8 +1486,7 @@ def merge(base: Dict[str, Any], over: Any) -> Dict[str, Any]:
     return out
 
 
-def cmd_runtime_config(a: argparse.Namespace) -> int:
-    tools = K.Tools(a.context)
+def runtime_config(tools: K.Tools, a: argparse.Namespace) -> Dict[str, Any]:
     cm = tools.kjson("get", "configmap", "-n", a.namespace_kp, "%s-config" % a.svc) or {}
     text = str((cm.get("data") or {}).get("config.yaml") or "")
     source = "defaults (docs/specs/config.md)"
@@ -1367,7 +1501,11 @@ def cmd_runtime_config(a: argparse.Namespace) -> int:
             source = "defaults (the ConfigMap could not be parsed: %s)" % exc.__class__.__name__
     cfg = merge(RUNTIME_DEFAULTS, over)
     cfg["source"] = source
-    K.out(cfg)
+    return cfg
+
+
+def cmd_runtime_config(a: argparse.Namespace) -> int:
+    K.out(runtime_config(K.Tools(a.context), a))
     return 0
 
 
@@ -1383,6 +1521,16 @@ def cmd_selftest(_a: argparse.Namespace) -> int:
     assert det_matches(d3, entities=("cp", "w1")) and not det_matches(d3, entities=("w1",))
     assert det_matches(d2, detectors=("rules",)) and not det_matches(d2, detectors=("did",))
     assert first_by_ts([d1, d2, d3])["id"] == "d_2"
+    # models: nothing before the first real fit; a constant forest cannot score.
+    none = models_summary(None, {})
+    assert not none["holt-winters"]["can_score"] and not none["isolation-forest"]["can_score"]
+    some = models_summary(
+        {"series": [{"feature": "probe_dns_success", "status": "constant"}], "fitted_through": "2026-12-21T10:00:00Z"},
+        {"forests": [{"name": "full", "status": "constant", "nodes": ["w1"]}, {"name": "steady", "status": "fitted", "nodes": ["w2", "cp"]}]},
+    )
+    assert some["holt-winters"]["can_score"] and some["holt-winters"]["models"] == 1
+    assert some["isolation-forest"]["can_score"] and some["isolation-forest"]["nodes"] == ["cp", "w2"]
+    assert not models_summary({}, {"forests": [{"name": "full", "status": "constant"}]})["isolation-forest"]["can_score"]
     # A late detection (§5): its window is earliest, but core knew of it only at evaluated_at.
     d4 = {"id": "d_4", "ts": "2026-12-21T10:01:00Z", "late": True, "evaluated_at": "2026-12-21T10:09:00Z", "detector": "rules", "mode": "baseline", "entity": "w1", "contributing_signals": [{"feature": "probe_dns_success"}]}
     assert known_ts(d4) == "2026-12-21T10:09:00Z" and known_ts(d2) == "2026-12-21T10:03:00Z"
@@ -1506,9 +1654,19 @@ def main(argv: List[str]) -> int:
     oi.add_argument("--entity", default="")
     oi.add_argument("--type", required=True)
 
+    mo = sub.add_parser("models")
+    mo.add_argument("--dir", required=True, help="holds holt-winters.json and isolation-forest.json")
+
+    ex = sub.add_parser("export")
+    common(ex)
+
     sub.add_parser("selftest")
 
     a = p.parse_args(argv)
+    if a.cmd == "models":
+        return cmd_models(a)
+    if a.cmd == "export":
+        return cmd_export(a)
     if a.cmd == "watch":
         return cmd_watch(a)
     if a.cmd == "check":

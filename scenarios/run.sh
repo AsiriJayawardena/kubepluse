@@ -8,7 +8,9 @@
 #   --control         run control.sh instead of inject.sh (impact is never expected)
 #   --keep-cluster    skip cleanup, to investigate a failed run (then delete it yourself)
 #   --run-id ID       run directory name (default <UTC timestamp>-<fault|control>)
-#   --with-kubepulse  in-cluster analysis and detections (Phase 2; skipped for now)
+#   --with-kubepulse  copy everything the in-cluster KubePulse recorded (detections, incidents,
+#                     rollouts, series, self-metrics) into artifacts/runtime-export/ before the
+#                     cleanup; needs KUBEPULSE_DASHBOARD_TOKEN. The offline analysis still runs
 #   --baselines       Pluto, kubent and kubepug against the live cluster (Phase 1; skipped for now)
 #   --reuse-cluster   development only: allow an existing cluster; the run is marked not reportable
 #   --check           validate the scenario directory without touching a cluster, then exit
@@ -32,7 +34,7 @@ KP_LOG_TAG=run
 SCENARIO_TOOL="$KP_ROOT/scenarios/lib/scenario_tool.py"
 
 usage() {
-  sed -n '2,26p' "$KP_ROOT/scenarios/run.sh" | sed 's/^# \{0,1\}//'
+  sed -n '2,28p' "$KP_ROOT/scenarios/run.sh" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 
@@ -326,6 +328,7 @@ write_manifest "$RUN_DIR/manifest.json" \
   "scenario_yaml_sha256=$(kp_sha256 "$SCN_DIR/scenario.yaml")" \
   "settings.target_version=$TARGET_VERSION" "settings.variant=${SCENARIO_VARIANT:-}" "settings.impact_timeout_s:=$IMPACT_TIMEOUT_S" \
   "settings.poll_interval_s:=$POLL_INTERVAL_S" "settings.post_impact_observe_s:=$POST_IMPACT_OBSERVE_S" \
+  "settings.warmup_s:=${KP_WARMUP_S:-0}" "settings.detect_window_s:=${DETECT_WINDOW_S:-null}" \
   "settings.analyze_args=${ANALYZE_ARGS:-}" "settings.expect_impact:=$EXPECT_IMPACT" "settings.healthy_min=${HEALTHY_MIN:-}" "settings.impacted_below=${IMPACTED_BELOW:-}" \
   "flags.with_kubepulse:=$WITH_KP" "flags.baselines:=$BASELINES" "flags.keep_cluster:=$KEEP" ||
   add_error manifest_failed
@@ -377,11 +380,7 @@ run_cli() { # args...
       ;;
   esac
 }
-if [ "$WITH_KP" = true ]; then
-  log "--with-kubepulse: in-cluster analysis arrives in Phase 2; skipped"
-  emit_event "$EVENTS" analyze_failed "reason=with_kubepulse_not_available" "phase=2"
-  PRECHANGE='{"status":"skipped","reason":"with_kubepulse_phase2"}'
-elif [ "$SNAPSHOT_OK" != true ]; then
+if [ "$SNAPSHOT_OK" != true ]; then
   emit_event "$EVENTS" analyze_failed "reason=no_snapshot"
   PRECHANGE='{"status":"analyze_failed","reason":"no_snapshot"}'
 elif cli="$(find_cli)"; then
@@ -538,7 +537,9 @@ if [ -f "$SCN_DIR/recover.sh" ]; then
 fi
 take_snapshot snapshot-post || add_error snapshot_post_failed
 if [ "$WITH_KP" = true ]; then
-  log "--with-kubepulse: copying detections from core arrives in Phase 2; skipped"
+  log "--with-kubepulse: exporting what core recorded to artifacts/runtime-export/"
+  run_logged runtime-export kp_py "$KP_ROOT/scenarios/lib/kpruntime.py" export --context "$KCTX" --run-dir "$(kp_native_path "$RUN_DIR")" ||
+    add_error runtime_export_failed
 fi
 
 # ------------------------------------------------------------------ 11. result (cleanup runs in finish)

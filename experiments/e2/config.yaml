@@ -1,0 +1,95 @@
+# E2 frozen parameters (experiments/PREREG.md, section E2). After the freeze this file changes only
+# with an amendment that names it (experiments/common/gates.py, FROZEN_PATHS).
+context: kind-kubepulse-default # created and deleted by every run
+profile: default
+
+# Healthy time on the fresh cluster before the scenario starts. holt-winters and isolation-forest
+# refit every 60 minutes and need 120 minutes of history, so their first models appear at a refit 120
+# to 180 minutes after the install; the rest of the 240 minutes is healthy time they score.
+warmup_s: 14400
+
+thresholds: {investigate: 0.6, pause: 0.8} # equal to frozen/detectors.yaml
+episode_gap_s: 300 # detections of one pair and entity at most this far apart are one alarm episode
+expected_step_s: 60 # one point a minute per node, for feature coverage
+
+# Every (detector, mode) pair of the shipped configuration. `needs_rollout` pairs score only while a
+# rollout is watched, so they apply to S4 alone.
+pairs:
+  - {detector: rules, mode: baseline, needs_rollout: false} # the static baseline
+  - {detector: holt-winters, mode: baseline, needs_rollout: false}
+  - {detector: isolation-forest, mode: baseline, needs_rollout: false}
+  - {detector: isolation-forest, mode: cohort, needs_rollout: true}
+  - {detector: did, mode: cohort, needs_rollout: true}
+  - {detector: mean-shift, mode: step, needs_rollout: true}
+
+# Matching (PREREG E2.6): windows and features are the scenarios' own ground truth (scenario.yaml).
+scenarios:
+  S4:
+    slug: S4-cni-mtu-mismatch
+    rollout: true
+    detect_within_s: 900
+    features: [probe_large_payload_success]
+    entity: upgraded_node
+  S5:
+    slug: S5-coredns-misconfig
+    rollout: false
+    detect_within_s: 600
+    features: [probe_dns_success]
+    entity: any_node
+  S7:
+    slug: S7-memory-oom
+    rollout: false
+    detect_within_s: 600
+    features: [oom_kills_rate, container_restarts_max, pod_restart_rate]
+    entity: pod_node
+    incident: {entity: apps/Deployment/s7/s7-mem, type: oom, within_s: 420}
+  S8:
+    slug: S8-bad-app-rollout
+    rollout: false
+    detect_within_s: 360
+    features: [] # no detector scores workloads: the incident is the application-level detection
+    entity: none
+    incident: {entity: apps/Deployment/s8/s8-web, type: probe_failure, within_s: 360}
+
+# One virtual machine per slot, three runs in order. Every condition is once in each position.
+schedule:
+  - slot: 1
+    runs:
+      - {id: e2-s4-fault-1, scenario: S4, mode: fault}
+      - {id: e2-s5-control-2, scenario: S5, mode: control}
+      - {id: e2-s7-fault-3, scenario: S7, mode: fault}
+  - slot: 2
+    runs:
+      - {id: e2-s5-control-1, scenario: S5, mode: control}
+      - {id: e2-s7-fault-2, scenario: S7, mode: fault}
+      - {id: e2-s8-control-3, scenario: S8, mode: control}
+  - slot: 3
+    runs:
+      - {id: e2-s7-fault-1, scenario: S7, mode: fault}
+      - {id: e2-s8-control-2, scenario: S8, mode: control}
+      - {id: e2-s4-control-3, scenario: S4, mode: control}
+  - slot: 4
+    runs:
+      - {id: e2-s8-control-1, scenario: S8, mode: control}
+      - {id: e2-s4-control-2, scenario: S4, mode: control}
+      - {id: e2-s5-fault-3, scenario: S5, mode: fault}
+  - slot: 5
+    runs:
+      - {id: e2-s4-control-1, scenario: S4, mode: control}
+      - {id: e2-s5-fault-2, scenario: S5, mode: fault}
+      - {id: e2-s7-control-3, scenario: S7, mode: control}
+  - slot: 6
+    runs:
+      - {id: e2-s5-fault-1, scenario: S5, mode: fault}
+      - {id: e2-s7-control-2, scenario: S7, mode: control}
+      - {id: e2-s8-fault-3, scenario: S8, mode: fault}
+  - slot: 7
+    runs:
+      - {id: e2-s7-control-1, scenario: S7, mode: control}
+      - {id: e2-s8-fault-2, scenario: S8, mode: fault}
+      - {id: e2-s4-fault-3, scenario: S4, mode: fault}
+  - slot: 8
+    runs:
+      - {id: e2-s8-fault-1, scenario: S8, mode: fault}
+      - {id: e2-s4-fault-2, scenario: S4, mode: fault}
+      - {id: e2-s5-control-3, scenario: S5, mode: control}

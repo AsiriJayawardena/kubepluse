@@ -108,6 +108,46 @@ EOF
   [ "$ready" = true ] || die "KubePulse core is not ready (/readyz ready=$ready)"
   [ "$enabled" = true ] && [ "$running" = true ] || die "KubePulse incidents are not enabled and running (/readyz checks.incidents enabled=$enabled running=$running)"
   log "KubePulse core ready; incident loop enabled and running"
+  if [ "$created" = true ]; then kp_warmup "${KP_WARMUP_S:-0}"; fi
+}
+
+# kp_warmup SECONDS: hold a freshly installed KubePulse on the quiet cluster before the scenario
+# starts (experiments/e2: holt-winters and isolation-forest score nothing until a refit has seen
+# min_history_minutes of history, 120 at the defaults). 0 = no warm-up, the default. Every 5 minutes
+# it records which models exist (kp_detector_models). The healthy time counts as false-positive
+# exposure, so it is marked with the events warmup_start and warmup_done.
+kp_warmup() {
+  local total="$1" dir t0 left
+  case "$total" in '' | *[!0-9]*) die "KP_WARMUP_S must be a number of seconds" ;; esac
+  [ "$total" -gt 0 ] || return 0
+  dir="$(kp_run_dir)/artifacts/warmup"
+  mkdir -p "$dir"
+  if [ -n "${KP_EVENTS:-}" ]; then emit_event "$KP_EVENTS" warmup_start "duration_s:=$total"; fi
+  log "warming up for ${total}s on the quiet cluster (KP_WARMUP_S), so every detector can fit its models"
+  t0="$(date -u +%s)"
+  while :; do
+    left=$((t0 + total - $(date -u +%s)))
+    [ "$left" -gt 0 ] || break
+    if [ "$left" -gt 300 ]; then sleep 300; else sleep "$left"; fi
+    kp_detector_models "$dir" || warn "could not read the detectors' model metadata"
+  done
+  if [ -n "${KP_EVENTS:-}" ]; then emit_event "$KP_EVENTS" warmup_done "duration_s:=$total"; fi
+  log "warm-up done: $(tail -n 1 "$dir/models.jsonl" 2>/dev/null)"
+}
+
+# kp_detector_models DIR: copy the detectors' model metadata out of the core pod (counts, medians and
+# fit times; no cluster data beyond node and feature names) and append one summary line to
+# DIR/models.jsonl.
+kp_detector_models() {
+  local dir="$1" d
+  mkdir -p "$dir"
+  for d in holt-winters isolation-forest; do
+    # shellcheck disable=SC2016 # expanded by the pod's shell
+    kc -n "$KP_NAMESPACE" exec "deployment/$KP_CORE_SVC" -c core -- \
+      sh -c 'cat /var/lib/kubepulse-core/models/"$1"/*/metadata.json 2>/dev/null || true' models "$d" \
+      >"$dir/$d.json" 2>/dev/null || return 1
+  done
+  kp_py "$KP_ROOT/scenarios/lib/kpruntime.py" models --dir "$(kp_native_path "$dir")" | tr -d '\r' >>"$dir/models.jsonl"
 }
 
 # kp_open_incidents TYPE: core's open incident count of TYPE (metrics), or empty when unreachable.

@@ -1,0 +1,37 @@
+# E2 frozen detector settings (experiment-run skill, "E2: runtime detection"; PREREG E2.4).
+# `runtime` equals intelligence.runtime in charts/kubepulse/values.yaml: the shipped defaults, which
+# every E2 run installs. The gate `frozen_detectors` compares both, and the sha256 of this file with
+# the one in the frozen PREREG section.
+#
+# No threshold was fitted or calibrated for E2, so both run lists are empty. holt-winters and
+# isolation-forest fit their models in each run, on that cluster's own history before the action.
+fit_run_ids: []
+calibration_run_ids: []
+runtime:
+  enabled: true
+  autoDetect: true
+  modes: [step, cohort, baseline]
+  windowSeconds: 60
+  detectors:
+  - {name: rules}
+  - name: holt-winters
+    params: {seasonal_periods: 1440, trend: false, min_history_minutes: 120, history_hours: 72, refit_minutes: 60}
+  - name: isolation-forest
+    params: {contamination: 0.01}
+  - {name: toto, modelPath: /models/toto, device: cpu, enabled: false}
+  - {name: chronos, modelPath: /models/chronos, device: cpu, enabled: false}
+  thresholds: {investigate: 0.6, pause: 0.8}
+  hysteresis: {raiseWindows: 2, clearWindows: 5}
+  rollout:
+    endGraceMinutes: 10
+    upgradeGraceSeconds: 180
+    maxUpgradeMaskMinutes: 10
+    preWindows: 30
+    stepHorizonWindows: 15
+    cohortPostWindows: 5
+    permutations: 1000
+    alpha: 0.05
+    weights: {step: 1.0, cohort: 1.0, baseline: 0.75}
+  backfill: {maxMinutes: 30, maxWindows: 30}
+  nodeReportFallback: true
+  detectionRetentionDays: 14
