@@ -133,3 +133,69 @@ def test_summary_exposes_the_largest_threshold() -> None:
     )
     tracker.summary(["a", "b"])
     assert SILENCE_THRESHOLD._value.get() == 336
+
+
+# ---------------------------------------------------------------- the API server away
+
+
+def outage_tracker(now: list[float], *leases: dict[str, Any]) -> HeartbeatTracker:
+    """In contact every 2 s (the leader-election rounds) until T0 + 2; the Leases last renewed at T0."""
+    tracker = HeartbeatTracker(10, clock=lambda: now[0])
+    for at in (-4.0, -2.0, 0.0, 2.0):
+        now[0] = T0 + at
+        tracker.contact()
+    tracker.replace("leases", list(leases) or [lease("w-1", "2026-12-13T10:00:00Z")])
+    return tracker
+
+
+def test_an_api_server_restart_does_not_make_the_agents_silent() -> None:
+    """Seen on kind 2026-12-26: `kubeadm upgrade apply` takes the only API server away for about 40 s. No
+    agent can renew then, so when it answers again every Lease is old, and all four nodes were reported."""
+    now = [T0]
+    tracker = outage_tracker(now)
+    tracker.evaluate(["w-1"])
+    now[0] = T0 + 40  # still away: nobody can tell
+    assert (tracker.status("w-1").state, tracker.evaluate(["w-1"])) == ("reporting", [])
+    now[0] = T0 + 42
+    tracker.contact()  # back; the agents have not renewed yet
+    status = tracker.status("w-1")
+    assert (status.state, status.age_seconds, status.silent_since) == ("reporting", 42.0, None)
+    tracker.apply("leases", "MODIFIED", lease("w-1", "2026-12-13T10:00:45Z"))
+    now[0] = T0 + 70
+    tracker.contact()
+    assert tracker.status("w-1").state == "reporting"
+
+
+def test_an_agent_that_does_not_come_back_after_the_restart_is_silent_later() -> None:
+    now = [T0]
+    tracker = outage_tracker(now)
+    for t in range(42, 80, 2):  # away from T0 + 2 to T0 + 42: 40 s that do not count
+        now[0] = T0 + t
+        tracker.contact()
+        state = tracker.status("w-1").state
+        assert state == ("silent" if t > 70 else "reporting"), t
+    assert tracker.status("w-1").silent_since == T0 + 70
+
+
+def test_an_agent_silent_before_the_restart_stays_silent() -> None:
+    now = [T0]
+    tracker = outage_tracker(now, lease("w-1", "2026-12-13T09:59:00Z"))
+    for t in (2, 20, 40):
+        now[0] = T0 + t
+        assert (tracker.status("w-1").state, tracker.status("w-1").silent_since) == ("silent", T0 - 30)
+    now[0] = T0 + 42
+    tracker.contact()
+    assert (tracker.status("w-1").state, tracker.status("w-1").silent_since) == ("silent", T0 - 30)
+
+
+def test_a_short_gap_between_rounds_is_not_an_outage() -> None:
+    now = [T0]
+    tracker = outage_tracker(now)
+    for t in (7, 12, 17, 22, 27, 32):  # rounds 5 s apart: a slow API server, still answering
+        now[0] = T0 + t
+        tracker.contact()
+    assert tracker.status("w-1").state == "silent"
+
+
+def test_without_leader_election_the_age_alone_decides() -> None:
+    assert _status_at(lease("w-1", "2026-12-13T10:00:00Z"), 31) == "silent"

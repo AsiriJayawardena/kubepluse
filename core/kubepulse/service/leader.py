@@ -16,6 +16,8 @@
   snapshot diff cannot delay them. `last_renew` is the time the successful round *started*.
 - On shutdown the holder releases the Lease (empty holder, 1 s duration) so a standby takes over
   without waiting for expiry.
+- `on_contact` runs after every round the API server answered, held or not, before leadership changes:
+  the agents' heartbeats are judged by it (`heartbeats.py`).
 
 Implemented here (about 100 lines) instead of with the client library's leader-election module, so
 cancellation and the asyncio integration are under test.
@@ -111,6 +113,7 @@ class LeaderElector:
         *,
         on_started: Callback,
         on_stopped: Callback,
+        on_contact: Callable[[], None] | None = None,
         lease_duration: float = LEASE_DURATION,
         renew_deadline: float = RENEW_DEADLINE,
         retry_period: float = RETRY_PERIOD,
@@ -121,6 +124,7 @@ class LeaderElector:
         self.identity = identity
         self.on_started = on_started
         self.on_stopped = on_stopped
+        self.on_contact = on_contact
         self.lease_duration = lease_duration
         self.renew_deadline = renew_deadline
         self.retry_period = retry_period
@@ -239,6 +243,8 @@ class LeaderElector:
             self.consecutive_errors += 1
         else:
             self.consecutive_errors = 0
+            if self.on_contact is not None:
+                self.on_contact()
         if attempt is Attempt.HELD:
             self._last_renew = started
             await self._set_leader(True)

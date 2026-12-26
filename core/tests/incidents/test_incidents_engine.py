@@ -526,6 +526,101 @@ def test_a_restored_incident_keeps_its_signal_start_for_the_trigger() -> None:
     assert set(incident.linked_changes) == {bad.id, retry.id}
 
 
+# ---------------------------------------------------------------- an earlier version's own start-up
+
+
+def second_release_inputs(
+    changes: list[Any], *, waiting: tuple[str, str] | None = None, ready_at: int = 15
+) -> Callable[[int], Inputs]:
+    """The first version's pod needs until `ready_at` to come up (with `waiting` as its container's reason
+    until then) and stays healthy. The second version, released at 45 s, never becomes ready (from 60 s).
+    Seen on kind 2026-12-26: a Deployment created, then its readiness port changed a minute later."""
+
+    def inputs(t: int) -> Inputs:
+        starting = t < ready_at
+        found = [
+            pod(
+                "s14-web-6c8d9f7b5-aaaaa",
+                ready=not starting,
+                waiting=waiting if starting else None,
+                phase="Pending" if starting and waiting else "Running",
+            )
+        ]
+        if t >= 60:
+            found.append(pod(f"s14-web-{NEW_HASH}-xxxxx", template_hash=NEW_HASH, ready=False))
+        return Inputs(pods=pods(*found), nodes=healthy_nodes(), workloads=workloads(1, 1), changes=changes)
+
+    return inputs
+
+
+def created_record(at_s: int) -> Any:
+    return record("create", None, deployment(managed=[mf("kubectl-client-side-apply", ts(at_s))]))
+
+
+def test_the_start_up_of_an_earlier_healthy_version_does_not_start_the_incident() -> None:
+    """The first pod's normal start-up ended long before the incident opened, so it is no part of it: the
+    second release is the likely trigger, not the creation that came before the first signal of all."""
+    created, second = created_record(-20), image_record("v2", 45, "2")
+    engine = IncidentEngine()
+    results = run(engine, second_release_inputs([created, second]), 0, 420)
+    opened_at, incident = opened_incident(results)
+    assert opened_at == 180  # the second version's pod has not been ready for 120 s
+    assert (incident.type, incident.cause.change_id) == ("probe_failure", second.id)
+    assert [t.ref for t in incident.triggers] == [f"/Pod/s14/s14-web-{NEW_HASH}-xxxxx#web:NotReady"]
+    assert all(u.incident.cause.change_id == second.id for _, u in updates(results))
+    # A new leader reads the stored triggers, so it keeps the same start and the same trigger.
+    restored = IncidentEngine()
+    restored.restore([i.to_dict() for i in engine.incidents()])
+    run(restored, second_release_inputs([created, second]), 435, 600)
+    assert [i.cause.change_id for i in restored.incidents()] == [second.id]
+
+
+def test_a_problem_an_earlier_version_recovered_from_does_not_choose_the_type() -> None:
+    """The first version's image pull failed once and recovered. The incident is about the second version,
+    whose probe fails: `image_pull` ranks higher, but nothing of it was left when the incident opened."""
+    created, second = created_record(-20), image_record("v2", 45, "2")
+    inputs = second_release_inputs([created, second], waiting=("ErrImagePull", NOT_FOUND))
+    _, incident = opened_incident(run(IncidentEngine(), inputs, 0, 420))
+    assert (incident.type, incident.cause.change_id) == ("probe_failure", second.id)
+    assert "doesn't exist" not in incident.likely_cause
+
+
+def test_forgetting_an_ended_signal_keeps_the_latest_facts_of_the_others() -> None:
+    """The first version recovers while the second one crash loops: at the evaluation that forgets the
+    first one's signals and opens the incident, the second one's last exit code is still known."""
+    created, second = created_record(-20), image_record("v2", 45, "2")
+    base = second_release_inputs([created, second])
+
+    def inputs(t: int) -> Inputs:
+        if t < 60:
+            return base(t)
+        crashing = pod(
+            f"s14-web-{NEW_HASH}-xxxxx",
+            template_hash=NEW_HASH,
+            ready=False,
+            waiting=("CrashLoopBackOff", "back-off restarting failed container"),
+            last=("Error", 3 if t >= 90 else 1, ts(t - 5)),
+            restarts=t // 30,
+        )
+        healthy = pod("s14-web-6c8d9f7b5-aaaaa")
+        return dataclasses.replace(base(t), pods=pods(healthy, crashing))
+
+    opened_at, incident = opened_incident(run(IncidentEngine(), inputs, 0, 300))
+    assert (opened_at, incident.type, incident.cause.change_id) == (180, "crash_loop", second.id)
+    assert "code 3" in incident.likely_cause
+
+
+def test_a_signal_that_lasts_until_the_incident_opens_keeps_its_start() -> None:
+    """The first version is still failing when the second one starts to fail: the first signal is part of
+    the incident, so a change made after it is evidence only."""
+    created, second = created_record(-20), image_record("v2", 45, "2")
+    _, incident = opened_incident(
+        run(IncidentEngine(), second_release_inputs([created, second], ready_at=9_000), 0, 420)
+    )
+    assert incident.cause.change_id == created.id
+    assert incident.linked_changes == (second.id, created.id)
+
+
 # ---------------------------------------------------------------- S15: node outage
 
 

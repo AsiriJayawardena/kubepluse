@@ -70,6 +70,10 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/remediations/{id}` | The job with its Suggestion and ValidationReport (see "Remediation jobs") | `Remediation` |
 | POST | `/api/v1/remediations/{id}/pull-request` | Opens a pull request (GitHub) or merge request (GitLab) with the suggestion's patch applied to the mapped manifest file. Write permission; only when `remediation.mode` is `pull-request` and the suggestion is eligible (see "Pull requests") | 201 `PullRequest`, or 200 with `adopted: true` |
 | GET | `/api/v1/remediations/{id}/pull-request` | The remediation's pull request, its state refreshed from the Git host at most once a minute while open (see "Pull requests") | `PullRequest` |
+| GET | `/api/v1/fix-policy` | Whether approved fixes are on, and what they may change (see "Fixes") | `FixPolicy` |
+| POST | `/api/v1/findings/{id}/fixes`, `/api/v1/incidents/{id}/fixes` | Plans a fix: computes the possible changes and lets the model pick one. Nothing is changed (see "Fixes") | 202 `{id}` |
+| GET | `/api/v1/fixes`, `/api/v1/fixes/{id}` | Fixes, newest first, or one of them (see "Fixes") | `{items, next_cursor}`, `Fix` |
+| POST | `/api/v1/fixes/{id}/approve`, `/reject`, `/undo`, `/keep`, `/acknowledge` | A person's decisions on a fix (see "Fixes") | `Fix` |
 | GET, PUT | `/api/v1/settings` | The configuration in effect, with each runtime-writable key's origin (config file or runtime override) and the stored overrides (see "Settings"). PUT `{set?, reset?}` changes overrides: write permission, only the keys config.md "Runtime overrides" lists, audited. Secrets are never returned | `SettingsView` |
 | GET | `/api/v1/audit?from=&to=&type=provider_call,action` | Provider calls (data-formats §6 ProviderCall, redacted; remediation and incident-analysis calls) and audited API actions (settings changes, assessment, remediation, pull-request and incident-analysis requests, and every Git host request as `gitops.<call>`), newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive and optional (no bound by default); `type` takes a comma-separated list and defaults to both | `{items: [{ts, type, ref, provider_call, action}], next_cursor}`; `provider_call` is set on `provider_call` items and `action` (`{id, ts, actor, action, target, request_id, detail}`) on `action` items |
 | GET | `/api/v1/stream` | Server-Sent Events | see below |
@@ -318,6 +322,49 @@ With `remediation.mode: pull-request`, a remediation whose suggestion passed val
 - **Audit:** every POST past the auth check and the id format check writes the action `remediation.pull_request` with `{remediation_id, outcome, url, reason}` (an id that is not `s_` plus 16 hex digits is answered 422 by the route's path validation before any handler runs, so it writes nothing) (`outcome`: `created`, `adopted`, `refused` or `failed`). Every Git host request writes the action `gitops.<call>` (`get_branch`, `list_tree`, `get_file`, `create_branch`, `commit_file`, `find_pull_request`, `open_pull_request`, `get_pull_request`) with target `Remediation/<id>` and detail `{remediation_id, provider, repo, method, status, outcome, latency_ms, branch, path, pr_url}`, written as each request finishes, before the next one is sent. The token never appears in the audit, logs, errors, API answers or a URL; it goes only to the configured host, over https, in a header.
 - **Self-metrics:** `kubepulse_core_pull_requests_total{result}` (`created`, `adopted`, `refused`, `failed`) and `kubepulse_core_git_requests_total{provider, call, outcome}`.
 
+## Fixes (`/fixes`, `/fix-policy`)
+
+A fix changes one object in the cluster after a person approved that exact change (ADR-0011). Shapes: data-formats §11. The endpoints are always registered, so the dashboard can say that the feature is off.
+
+| Method | Path | Purpose | Answer |
+|---|---|---|---|
+| GET | `/api/v1/fix-policy` | Whether fixing is possible now, and what may be changed | `FixPolicy` |
+| POST | `/api/v1/findings/{id}/fixes`, `/api/v1/incidents/{id}/fixes` | Plans a fix. Body `{model?: bool}`; `false` skips the model and uses the fixed order | 202 `{id}` |
+| GET | `/api/v1/fixes?state=&finding=&incident=&limit=&cursor=` | Fixes, newest first, without `pack` and `timeline` | `{items, next_cursor}` |
+| GET | `/api/v1/fixes/{id}` | One fix | `Fix` |
+| POST | `/api/v1/fixes/{id}/approve` | Approves one candidate. Body `{plan_hash, candidate_id, stated_name}`. There is no other way to approve | 200 `Fix` |
+| POST | `/api/v1/fixes/{id}/reject` | Declines a waiting fix, or cancels one that is still being planned. Body `{reason?}` | 200 `Fix` |
+| POST | `/api/v1/fixes/{id}/undo` | Undoes a fix that is `verifying`, `partly_works` or `undo_failed` | 202 `Fix` |
+| POST | `/api/v1/fixes/{id}/keep` | Keeps a `partly_works` fix | 200 `Fix` |
+| POST | `/api/v1/fixes/{id}/acknowledge` | Confirms that a person has seen a failed undo, so new fixes are possible again. Body `{stated_name}` | 200 `Fix` |
+
+- **Refusals, checked in this order:** auth mode `none`: 403 `writes-disabled`; the chart switch off: 403 `fix-disabled`; paused: 409 `fix-paused` with `reason`; a failed undo that nobody has acknowledged: 409 `fix-paused` with `unacknowledged_fix_id`; an unknown finding, incident or fix: 404; a cluster cache that has not synced yet: 503 `cache-not-synced`. Reject, undo, keep and acknowledge work while paused.
+- **Planning** also answers 409 `fix-in-progress` with `fix_id` when the same finding or incident has a fix that has not ended, and 429 `too-many-jobs` within the shared `remediation.limits`.
+- **Approving** also answers 409 `plan-changed` when `plan_hash` differs or the target changed since the plan; 409 `fix-in-progress` while another fix is `applying`, `verifying` or `undoing`; 409 `not-approvable` with the reason; 410 `expired`; 422 when `stated_name` is empty or longer than 80 characters; and 429 `too-many-fixes` past `maxPerHour`.
+- **Undo, keep and acknowledge** answer 409 `wrong-state` with `state` when the fix is not in a state they accept.
+- **Objects managed by Argo CD or Flux** are planned but not approvable. In pull-request mode the reason names the pull-request endpoint.
+- **The pause acts at once.** Approving reads `remediation.fix.paused` from the store in the same transaction that records the approval, not from this replica's settings, which refresh every 10 s.
+- **SSE `fix.updated`** on every state change.
+- **Audit actions:** `fix.request`, `fix.approve`, `fix.reject`, `fix.apply`, `fix.verdict`, `fix.undo`, `fix.keep` and `fix.acknowledge`, each with the fix id and the target; an approval adds the candidate, the plan hash and the stated name. Pausing is a `settings.update` like any other override. The model call is a ProviderCall with `kind: fix_choice`.
+- **Timeline:** one item of type `remediation` for each fix that wrote something.
+- **Self-metrics:** core serves `kubepulse_core_fixes_total{state}` (ended fixes), `kubepulse_core_fix_choice_seconds` and `kubepulse_core_fix_choice_total{by}`; the fixer serves `kubepulse_fixer_writes_total{kind, result}` and `kubepulse_fixer_undo_total{result}`.
+
+**FixPolicy**
+
+```json
+{"enabled": true, "paused": false, "pause_reason": null, "unacknowledged_fix_id": null,
+ "namespaces": ["shop"], "objects": [{"apiVersion": "v1", "kind": "ConfigMap", "namespace": "kube-system", "name": "coredns"}],
+ "actions": ["rollback_change", "add_toleration"], "max_per_hour": 4, "approval_ttl_minutes": 60,
+ "model": {"name": "qwen2.5-7b-instruct", "reachable": true, "same_node": true},
+ "fixer": {"ready": true, "last_seen": "…"},
+ "typical_choice_seconds": 180, "changed_by": "token", "changed_at": "…"}
+```
+
+- `model.reachable` is the result of the last call or health check, and null when neither has happened. `model.same_node` says whether the in-cluster model runs on core's node, where core reaches it even when the network between nodes is down; it is null for any other provider.
+- `fixer.last_seen` is the last renewal of its Lease; `ready` is false when that is older than 30 s.
+- `typical_choice_seconds` is the median of this core's last 20 answers from the model, or null.
+- `changed_by` and `changed_at` belong to the pause.
+
 ## Readiness (`/readyz`)
 
 `/readyz` answers `{ready, checks}` with 200 when ready and 503 otherwise (see the endpoint table for what gates it). The OpenAPI document types `checks` as `ReadinessChecks`, one schema per check, matching what core returns (the JSON is the same as before the schemas were added):
@@ -428,6 +475,7 @@ Format: `event: <type>` followed by `data: <json>`. Types:
 - `change.recorded`: sent by the leader for each new record whose `actor` is `user` or `unknown`. Data: `{id, ts, object, op, actor, manager, category}`, never the diff. Fetch the record from `/api/v1/changes/{id}`
 - `incident.opened`: data `{id, entity_kind, entity, type, severity, during_maintenance, opened_at, reopened}`. `incident.updated`: data `{id, entity_kind, entity, type, severity, during_maintenance, fields}`. `incident.resolved`: data `{id, entity_kind, entity, type, severity, during_maintenance, resolved_at}`. Sent by the leader once the incident is stored (see "Incidents")
 - `analysis.updated`: on every state change of an incident analysis job. Data: `{id, incident_id, state, outcome}`; `outcome` is null until the job completes. Fetch the job from `/api/v1/analyses/{id}` (see "Incident analyses")
+- `fix.updated`: on every state change of a fix. Data: `{id, state, trigger, verdict}`. Fetch the fix from `/api/v1/fixes/{id}` (see "Fixes")
 - `settings.changed`: sent by the replica that accepted a `PUT /settings` that changed a stored override. Data: `{keys, pending_restart}`. Fetch the view from `/api/v1/settings` (see "Settings")
 
 Core sends a heartbeat comment every 15 s. Clients reconnect with `Last-Event-ID`; core keeps a 10-minute replay buffer.

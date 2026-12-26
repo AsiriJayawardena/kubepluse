@@ -13,7 +13,9 @@ Per evaluation:
    kills) joins the one workload of the failing pods on that node, when it has any; an agent silent
    on a `Ready` node is an agent problem, never a signal.
 2. **Timing.** Each (family, object, container or stream) is a track with the time its signal
-   started. A track that disappears and returns within `openAfterSeconds` keeps its start.
+   started. A track that disappears and returns within `openAfterSeconds` keeps its start. While no
+   incident is open, a track gone for longer takes what it showed with it (type, triggers, start):
+   the start-up of a healthy version is no part of the next version's failure.
 3. **Lifecycle.** An entity opens an incident when a signal that is not rolled up has held for
    `openAfterSeconds`, or a detection reaches `investigate`, and a rule row with a type matches.
    An open incident merges new signals, links changes and findings, keeps its peak severity, and
@@ -229,6 +231,9 @@ class _Track:
     latest: Observation
     since: datetime
     last_seen: datetime
+    # What it showed before an incident opened, one entry per (signal, ref, message): the latest
+    # observation, its earliest start, and whether it is a trigger (`IncidentEngine._forget_ended`).
+    shown: dict[tuple[str, str, str], tuple[Observation, datetime, bool]] = field(default_factory=dict)
 
 
 @dataclass
@@ -739,7 +744,8 @@ class IncidentEngine:
         Every observation is remembered (facts for the rules) and gives a trigger the first time its
         ref is seen; a detection gives one per episode (a new track), not one per window. A track
         starts at the earliest start among its observations, and a new episode's detection trigger is
-        that earliest one: late windows (§5 "Late windows") arrive together, in no time order.
+        that earliest one: late windows (§5 "Late windows") arrive together, in no time order. Until an
+        incident opens, what an ended track showed is forgotten (§9 "Ended signals").
         """
         gap = self.config.open_after
 
@@ -754,18 +760,16 @@ class IncidentEngine:
             earliest = first.get(observation.ident)
             if earliest is None or start_of(observation) < start_of(earliest):
                 first[observation.ident] = observation
-            if not observation.rolled_up:
-                self._remember(entity, observation)
         fresh = {
             ident
             for ident in current
             if (known := entity.tracks.get(ident)) is None or now - known.last_seen > gap
         }
+        pending = entity.incident is None
+        ended = any(ident in entity.tracks for ident in fresh)
         for observation in sorted(observations, key=lambda o: (o.ident, o.signal, o.ref)):
             ident = observation.ident
             start = start_of(observation)
-            if not observation.rolled_up:
-                entity.note_start(observation.signal, start)
             new_track = ident in fresh
             if observation is current[ident]:
                 since = start_of(first[ident])
@@ -778,10 +782,33 @@ class IncidentEngine:
                     track.since = min(track.since, since)
             # A detection: one trigger per episode, the earliest of the new track's detections.
             trigger = (new_track and observation is first[ident]) if observation.kind == "detection" else True
-            if trigger and len(entity.refs) < 2 * MAX_TRIGGERS:
-                entity.refs.setdefault((observation.kind, observation.ref), start)
+            self._note(entity, observation, start, trigger)
+            if pending:
+                shown = entity.tracks[ident].shown
+                key = (observation.signal, observation.ref, observation.message)
+                if (before := shown.get(key)) is not None:
+                    shown[key] = (observation, min(start, before[1]), before[2])
+                elif len(shown) < SignalFacts.LIMIT:
+                    shown[key] = (observation, start, trigger)
         for ident in [i for i, t in entity.tracks.items() if now - t.last_seen > gap]:
             del entity.tracks[ident]
+            ended = True
+        if pending and ended:
+            self._forget_ended(entity)
+
+    def _forget_ended(self, entity: _Entity) -> None:
+        """Rebuild what a pending entity remembers from the tracks it still has (§9 "Ended signals")."""
+        entity.seen, entity.refs, entity.starts, entity.agent_silent_seen = {}, {}, {}, False
+        for track in entity.tracks.values():
+            for observation, start, trigger in track.shown.values():
+                self._note(entity, observation, start, trigger)
+
+    def _note(self, entity: _Entity, observation: Observation, start: datetime, trigger: bool) -> None:
+        if not observation.rolled_up:
+            self._remember(entity, observation)
+            entity.note_start(observation.signal, start)
+        if trigger and len(entity.refs) < 2 * MAX_TRIGGERS:
+            entity.refs.setdefault((observation.kind, observation.ref), start)
 
     @staticmethod
     def _remember(entity: _Entity, observation: Observation) -> None:

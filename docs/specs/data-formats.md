@@ -560,7 +560,7 @@ v1 definitions:
   - **Gaps are no rows, never 0.** A window without a sample has no row: a collector or canary restart, a scrape gap, or a probe with nothing to start (which exports no ratio). A window with some samples is the mean of those, and nothing is carried over from an earlier window. A real failure, every round in the window failing, reads 0.
   - Why not the bare gauge: a bare selector reads only the last round (VictoriaMetrics' `default_rollup` takes the last raw sample within `max(step, scrape_interval)`, Prometheus the newest within its 5-minute lookback). `dns` (one name by default) and `large_payload` (one random peer) are 0 or 1 per round, so one timed-out lookup or fetch read as a window of 0 and broke the `probe_* < 0.5` rule at risk 1.0. On Prometheus that round was also held through a collector gap. Seen on a quiet kind cluster, a control observation, on 2026-12-19; `tests/runtime/test_runtime_probe_features.py` replays it over raw samples.
 - `cpu_saturation`, `memory_pressure`: CPU cores used ÷ allocatable cores, and working-set bytes ÷ allocatable memory.
-- `agent_silent`: 1 while the node's agent Lease is older than its own silence threshold (`spec.leaseDurationSeconds`, 3 × the agent's effective interval; crds.md "Heartbeat"), 0 while it reports; no row for a node without a Lease.
+- `agent_silent`: 1 while the node's agent Lease is older than its own silence threshold (`spec.leaseDurationSeconds`, 3 × the agent's effective interval; crds.md "Heartbeat"), 0 while it reports; no row for a node without a Lease. Time during which the API server did not answer core is left out of the age (crds.md).
 
 **Bad direction** (`bad_direction` in `features.yaml`). Every scored feature (`role: signal`) has one, and the catalogue fails validation without it; the drain-masking inputs have none. It is the direction in which a change of the feature is bad: `low` (a fall is bad, a rise is good), `high` (a rise is bad), or `both` (any change is bad). **A deviation in the good direction never counts toward risk** in any detector or mode that scores deviations ("Risk mapping", "Rollout evaluation"): a recovery, or a probe that stops failing, is not an anomaly. Explanations say which way the feature moved and that the move is bad for it ("Detection", `explanation`).
 
@@ -796,14 +796,14 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 **ProviderCall** (audit log). One record per HTTP request sent to the provider, so retries and the structured-output fallback each get their own:
 
 ```json
-{"id": "c_…", "ts": "…", "kind": "remediation | incident_analysis", "provider": "…", "model": "…",
+{"id": "c_…", "ts": "…", "kind": "remediation | incident_analysis | fix_choice", "provider": "…", "model": "…",
  "params": {"temperature": 0.2, "max_tokens": 1500, "seed": 7, "structured_output": true, "prompt_version": "remediate.v1", "attempt": 1},
  "prompt_sha256": "…", "prompt_redacted": "…", "response": "…",
  "outcome": "ok | http_<status> | timeout | transport_error | malformed | no_recording | cancelled", "error": null,
  "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…", "analysis_id": null}
 ```
 
-- `kind` is `remediation` for a remediation job's calls (`suggestion_id` set, `analysis_id` null) and `incident_analysis` for an incident analysis job's calls (§9; `analysis_id` set, `suggestion_id` null, `params.prompt_version` `incident.v1`).
+- `kind` is `remediation` for a remediation job's calls (`suggestion_id` set, `analysis_id` null) and `incident_analysis` for an incident analysis job's calls (§9; `analysis_id` set, `suggestion_id` null, `params.prompt_version` `incident.v1`). For the model's pick of a fix it is `fix_choice` (§11; both ids null, `fix_id` set, `params.prompt_version` `choose.v1`).
 
 - `prompt_sha256` is the sha256 of the redacted messages as canonical JSON (`[{"content", "role"}]`, sorted keys, no spaces). `ReplayProvider` keys its recordings by it.
 - `response` is the model's message content as returned, placeholders included, when `outcome` is `ok`; otherwise null. `error` is a short reason that never echoes the response body, the prompt or a credential.
@@ -1050,7 +1050,8 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 
 **Lifecycle** (`engine.py`, a deterministic state machine: the evaluation time is an input).
 - **Open:** a signal that is not rolled up holds for `incidents.openAfterSeconds`, or a detection reaches `investigate`. A matching row is needed; the `agent_problem` row opens nothing.
-- **Type:** the first row matched by any signal the entity had since it first signalled. While the incident is open its type can only move up the table. A change is an update.
+- **Type:** the first row matched by any signal the entity had since it first signalled, except signals that ended before the incident opened (next item). While the incident is open its type can only move up the table. A change is an update.
+- **Ended signals:** until an incident opens, a signal gone for more than `incidents.openAfterSeconds` is forgotten: it chooses no type, is no trigger and starts nothing. Every new pod is briefly not ready, so without this the normal start-up of a healthy version would count as the start of the failure of the next one, released a minute later, and the release that broke the app would look too late to be the cause (seen on kind, 2026-12-26). Once an incident is open, its signals stay part of it.
 - **Merge:** later signals for the same entity join the open incident. Pods roll up to their owning workload. Pods on a `node_down` node roll up to the node incident instead of opening their own (Grouping).
 - **Link:**
   - changes to the entity, its pods' template, its ConfigMaps and its node within `incidents.changeLookbackMinutes` before opening, plus the entity's latest change of any age. "Its ConfigMaps" are those the pod spec references: volumes, projected sources, `envFrom` and `env[].valueFrom`. A re-open links its own window too. Links are kept once made;
@@ -1061,7 +1062,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 
   Linked changes are evidence, and can include a change that ended or eased the problem (an uncordon, a fix). Only the likely trigger is filtered by time and direction.
 - **Likely trigger change:** the nearest linked change that could have caused the row's signals:
-  - **Time:** made at or before opening, and at or before the start of the row's first signal plus 10 s. The start is the earliest start (Signals table) of any of the row's own signals on the entity (rolled-up signals never choose a trigger). A change made after the signal it would explain had started did not cause it. The 10 s cover clock differences between the API server, the reporting component and core, whole-second times, and records stamped with the time core observed them (§8 `ts`). After a leader change, the restored `reason` triggers carry the starts of the signals they name; for signals without one the restore time is the start, and the time rule falls back to the open time.
+  - **Time:** made at or before opening, and at or before the start of the row's first signal plus 10 s. The start is the earliest start (Signals table) of any of the row's own signals on the entity (rolled-up signals never choose a trigger, and signals that ended before the opening are forgotten: "Ended signals"). A change made after the signal it would explain had started did not cause it. The 10 s cover clock differences between the API server, the reporting component and core, whole-second times, and records stamped with the time core observed them (§8 `ts`). After a leader change, the restored `reason` triggers carry the starts of the signals they name; for signals without one the restore time is the start, and the time rule falls back to the open time.
   - **Kind and direction**, per row:
 
   | Rows | Kinds of change | Direction |
@@ -1261,3 +1262,150 @@ IP addresses, host names, object names and image references stay: the store is i
 **Retention.** Rows whose `ts` is more than `collection.events.retentionDays` old are deleted by the leader's daily retention job, 10,000 at a time.
 
 **Uses.** Incident signals and triggers (§9, the Event reasons table), E items of incident packs (§9), timeline `event` items and `GET /events` (api.md "Events"). Not yet: the `eviction_failures`, `webhook_failures` and `image_pull_failures` features (§5).
+
+## 11. Fixes (`kubepulse-fix/v1`)
+
+A **fix** is one attempt to repair the cause of one finding or incident: the possible changes, the model's pick, a person's approval, the change itself, the check that it worked, and the undo (ADR-0011). Core plans and judges it. The fixer is the only program that writes to the target object (crds.md, "RemediationFix"). Fixes exist only when `remediation.fix.enabled` is true.
+
+```json
+{"format": "kubepulse-fix/v1", "id": "fx_3f1c9a0b7d2e4f11", "state": "awaiting_approval",
+ "trigger": {"type": "finding | incident", "id": "f_…"},
+ "requested_by": "token", "created_at": "…", "expires_at": "…", "plan_hash": "…",
+ "candidates": [{"…": "Candidate"}],
+ "dropped": [{"action": "restart_workload", "title": "…", "reason": "the risk would still be there: …"}],
+ "choice": {"…": "Choice"}, "approval": null, "verification": null, "undo": null,
+ "pack": {"items": [{"id": "F1", "kind": "finding", "source": "…"}], "metadata": {}},
+ "timeline": [{"at": "…", "state": "planning", "text": "…"}], "error": null}
+```
+
+- `id` is `fx_` plus 16 random hex digits.
+- `pack` has the stored form of §6: ids, kinds and sources, never item texts.
+- `timeline` has one entry per state change, oldest first.
+
+**States**
+
+| State | Meaning | Next | RemediationFix (crds.md) |
+|---|---|---|---|
+| `planning` | Core collects the evidence and computes the candidates | `choosing`, `no_action`, `failed` | none yet |
+| `choosing` | The model picks | `checking`, `failed` | none yet |
+| `checking` | The fixer runs the server-side dry run for every candidate it may apply | `awaiting_approval`, `refused`, `failed` | created, `Pending` |
+| `awaiting_approval` | A person decides: approve, approve another candidate, or decline | `applying`, `rejected`, `expired`, `refused` | `Checked` |
+| `applying` | The fixer stores the old values and writes | `verifying`, `refused`, `superseded` | `approval` set; `Applying` |
+| `verifying` | Core watches the signals | `fixed`, `undoing`, `partly_works`, `superseded` | `Verifying` |
+| `undoing` | The fixer puts the old values back | `undone`, `undo_failed`, `superseded` | `Undoing` |
+| `partly_works` | More pods work than before the fix, but not all. A person keeps the change or undoes it | `fixed`, `undoing` | `Verifying`, verdict `partly_works` |
+| `undo_failed` | The undo did not succeed within 10 minutes. No new fix starts until a person acknowledges it | `undoing`, when a person asks again | `UndoFailed` |
+| `fixed` | It worked, or a person kept it | end | `Done`, verdict `works` |
+| `undone` | The old values are back | end | `Done`, undo `restored` |
+| `superseded` | After the write, someone else changed the same fields. Their change stays | end | `Superseded` |
+| `no_action` | Nothing to approve: no candidate is left, or none may be applied here. Candidates that may not be applied stay visible as advice | end | none |
+| `refused` | Nothing was changed: every dry run failed, or the fixer refused the write. `error` has the reason | end | `Refused` |
+| `rejected`, `expired` | Nothing was changed: a person declined, or nobody decided in time | end | `withdrawn: true` |
+| `failed` | Nothing was changed: planning was interrupted or broke. `error` has the reason | end | none, or `withdrawn: true` |
+
+- Only the approve call leads to `applying` (api.md, "Fixes").
+- A core restart turns `planning`, `choosing` and `checking` into `failed` with `error: interrupted`. Every later state survives a restart of core and of the fixer.
+
+**Candidate** (at most 6, with the ids `A1` to `A6`):
+
+```json
+{"id": "A1", "action": "add_toleration", "title": "Tolerate the new control-plane taint too",
+ "target": {"apiVersion": "apps/v1", "kind": "DaemonSet", "namespace": "logging", "name": "agent", "uid": "…"},
+ "operations": [{"op": "test", "path": "/spec/template/spec/tolerations", "value": ["…"]},
+                {"op": "add", "path": "/spec/template/spec/tolerations/-", "value": {"key": "…", "operator": "Exists", "effect": "NoSchedule"}}],
+ "previous_revision": null,
+ "diff": [{"path": "/spec/template/spec/tolerations/1", "before": null, "after": {"key": "…", "operator": "Exists", "effect": "NoSchedule"}, "hidden": false}],
+ "effect": {"result": "pass | unknown", "detail": "runs on the same 3 nodes today and after the upgrade"},
+ "dry_run": {"result": "pass | fail | not_run", "detail": "…"},
+ "unsafe": [{"category": "…", "detail": "…", "path": "…", "borderline": true}],
+ "approvable": true, "not_approvable_reason": null, "rule_rank": 1, "restarts_pods": true,
+ "works_when": "The finding is gone and all pods of the DaemonSet run the new version", "hold_s": 60, "wait_s": 600,
+ "undo_summary": "Removes the added toleration"}
+```
+
+| `action` | Offered for | The change | Not offered when |
+|---|---|---|---|
+| `rollback_change` | An incident with a linked change that can be rolled back (§9, "Rollback") | The computed rollback | The rollback is refused (a hidden value, a create or delete, a field that changed again) |
+| `previous_revision` | An incident on a Deployment whose newest revision never became ready | The pod template of the revision before, read by the fixer from its ReplicaSet | That ReplicaSet is gone, or never had a ready pod |
+| `restart_workload` | A crash loop or a failed probe without a linked change | The annotation `kubectl rollout restart` sets | A linked change explains the incident |
+| `raise_memory_limit` | An `oom` incident | The limit that was hit, times 2, 4 or 8: one candidate each. The request stays | It exceeds what the smallest node the workload can run on offers |
+| `accept_new_label` | `selector_depends_on_label` | The selector accepts the old and the new label | The knowledge base names no replacement label |
+| `add_toleration` | `toleration_missing_for_taint` | One toleration for exactly the new taint, added to the list | |
+| `scale_out` | `webhook_blocks_on_failure` | Two copies of the backend | The backend can run on one node only, or an autoscaler owns its replicas |
+| `relax_pdb` | `pdb_blocks_drain` | `maxUnavailable: 1` instead of `minAvailable` | The budget selects pods of more than one controller |
+
+- **Computed by code** from the snapshot, the change records and the knowledge base. No value in a candidate comes from a model.
+- **`operations`** are RFC 6902, with a `test` for every field they change, so the write fails when the object has changed. They are null for `previous_revision`, which names the ReplicaSet instead: `{"replica_set": "…", "uid": "…"}`.
+- **`effect`** is the check of §6. A candidate that fails it goes to `dropped` with the reason. `unknown` stays on the list and says why it cannot be told.
+- **`approvable`** is false, with the reason, when
+  - the target is in no listed namespace and is not a listed object (`remediation.fix.namespaces`, `objects`), or its action is not in `actions`: advice only;
+  - Argo CD or Flux manages the object, because the tool would put the old value back;
+  - the dry run failed or did not run;
+  - an unsafe flag is not `borderline`. A `borderline` one can be approved, with its warning shown. `touches_kube_system` does not count for an object the operator listed by name.
+- **`diff`** hides values that KubePulse never stores (§1): both sides read `<redacted>` and `hidden` is true.
+- **`rule_rank`** is the order without a model: the order of the table; among linked changes, first the one the incident names as its likely cause (`cause.change_id`, §9), then the newest. Rank 1 is preselected when there is no answer from the model.
+- The model sees the candidates in an order shuffled with a recorded seed, so a preference for the first one shows up and does not favour one kind of fix.
+
+**Choice**
+
+```json
+{"by": "model | rules", "candidate_id": "A1", "explanation": "…", "citations": ["F1", "K1"],
+ "model": "qwen2.5-7b-instruct", "prompt_version": "choose.v1", "order_seed": 1, "latency_ms": 41000,
+ "agrees_with_rules": true, "error": null}
+```
+
+- `by: model` with `candidate_id: null`: the model answered "none". The list stays visible, nothing is preselected, and a person can still approve a candidate.
+- `by: rules`: there is no usable answer from the model. `error` says why (timeout, unreachable, bad answer, `remediation.fix.model: false`).
+- `explanation` is model text: untrusted, shown as plain text, never parsed.
+
+**Model answer** (`choose.v1`): a JSON object with `reason` (written first, at most 700 characters), `choice` (one candidate id or `none`) and `citations` (1 to 5 item ids). The schema is built for each request, so an id that does not exist cannot be answered. The call is a §6 ProviderCall with `kind: fix_choice`.
+
+**`plan_hash`** is the sha256 of the canonical JSON of `id`, `action`, `target` (with `uid`), `operations`, `previous_revision`, `hold_s` and `wait_s` of every candidate in the RemediationFix. An approval names the hash the person saw.
+
+**Approval**
+
+```json
+{"candidate_id": "A1", "by": "token", "stated_name": "…", "name_verified": false, "at": "…"}
+```
+
+`by` is the identity the API authenticated. `stated_name` is what the person typed; it is shown as not verified, because everyone shares the dashboard token.
+
+**Verification**
+
+```json
+{"started_at": "…", "undo_at": "…", "verdict": "works | does_not_work | cannot_tell | partly_works | null", "detail": "…",
+ "signals": [{"name": "rollout_complete", "label": "Pods on the new version and ready", "source": "object status",
+              "result": "met | not_met | missing", "before": "0 of 3", "target": "3 of 3", "value": "3 of 3", "since": "…"}]}
+```
+
+| `action` | Works when all of these hold for `hold_s` | `hold_s` | `wait_s` | Undone early when |
+|---|---|---|---|---|
+| `rollback_change`, `previous_revision`, `restart_workload` | The rollout of the changed version is complete, and the workload has no active incident signal | 120 | 600 | A new pod fails (image pull, crash loop, out of memory, bad configuration), or for 60 s fewer pods are available than before the fix minus the rollout's `maxUnavailable` |
+| `raise_memory_limit` | The same, and no new pod ran out of memory | 300 | 900 | The same, or a new pod cannot be scheduled for 120 s |
+| `rollback_change` on the ConfigMap `kube-system/coredns` | `dnsSuccess` is at least 0.9 in every node's fresh NodeReport | 120 | 360 | A Ready CoreDNS pod stops being Ready |
+| `accept_new_label` | The finding is gone, the same nodes are selected as before, and `crossNodeSuccess` is at least 0.9 on every node | 180 | 360 | `crossNodeSuccess` falls by more than 0.2 on any node |
+| `add_toleration` | The finding is gone and the rollout is complete | 60 | 600 | As in the first row |
+| `scale_out` | The finding is gone: two Ready backends on two nodes | 60 | 300 | Never |
+| `relax_pdb` | The finding is gone and `disruptionsAllowed` is at least 1 for the new generation | 0 | 120 | Never |
+
+- The times are starting values. They are fitted on development runs and frozen before E3.
+- No signal comes from the metrics store, which may be part of the outage. They come from object status, NodeReports and the analyzer.
+- A NodeReport that is missing or older than 80 s is `missing`, and never counts as met.
+- For a fix made before an upgrade, `works` means that the risk is gone and nothing got worse. Only repeating the fault, in the test harness, shows that the upgrade survives.
+- `partly_works` is given at `undo_at` when more pods are ready than before the fix, but not all, and none of them fails.
+- `cannot_tell` is undone like `does_not_work`.
+- When no verdict has arrived by `undo_at`, the fixer undoes the change by itself. So a stopped core never leaves an unconfirmed change behind.
+
+**Undo**
+
+```json
+{"reason": "does_not_work | cannot_tell | no_verdict | requested", "requested_by": null,
+ "result": "restored | superseded | failed", "started_at": "…", "completed_at": "…",
+ "remaining": [{"path": "…", "now": "…", "before": "…"}], "changed_by": {"manager": "…", "at": "…"},
+ "error": null, "command": "kubectl patch …", "acknowledged": null}
+```
+
+- The fixer computes it from the live object just before the write, never from the model or a change record. Without a stored undo there is no write.
+- It restores only the fields the fix changed, and only while they still hold the fix's values.
+- For `previous_revision` the fixer stores the name and uid of the replaced ReplicaSet, not its pod template, because a template can hold values KubePulse must not keep.
+- `remaining`, `error` and `command` (what a person can run by hand) are set when the undo failed. `acknowledged` is `{by, stated_name, at}` once a person has confirmed that they saw it.

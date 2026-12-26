@@ -22,7 +22,9 @@ class Clock:
         return self.t
 
 
-def elector(fake: FakeKubeClient, identity: str, clock: Clock, log: list[str]) -> LeaderElector:
+def elector(
+    fake: FakeKubeClient, identity: str, clock: Clock, log: list[str], *, contacts: bool = False
+) -> LeaderElector:
     async def started() -> None:
         log.append(f"{identity}:start")
 
@@ -35,6 +37,7 @@ def elector(fake: FakeKubeClient, identity: str, clock: Clock, log: list[str]) -
         identity,
         on_started=started,
         on_stopped=stopped,
+        on_contact=(lambda: log.append(f"{identity}:contact")) if contacts else None,
         monotonic=clock,
         wall=lambda: f"2026-12-13T10:00:{next(counter) % 60:02d}.000000Z",
     )
@@ -109,6 +112,34 @@ def test_leadership_lost_when_renewals_fail_past_the_deadline() -> None:
 
     asyncio.run(scenario())
     assert log == ["core-a:start", "core-a:stop"]
+
+
+def test_every_answered_round_is_a_contact_before_leadership_changes() -> None:
+    """The heartbeat tracker needs to know of an outage before the loops that `on_started` starts read the
+    agents' state; a round the API server did not answer is no contact."""
+    fake = FakeKubeClient()
+    clock = Clock()
+    log: list[str] = []
+    a = elector(fake, "core-a", clock, log, contacts=True)
+    b = elector(fake, "core-b", clock, log, contacts=True)
+
+    async def scenario() -> None:
+        assert await a.step() is Attempt.HELD
+        assert await b.step() is Attempt.OTHER  # the API server answered a follower too
+        real = a.leases.get
+
+        def refused() -> dict[str, Any]:
+            raise KubeApiError(0, "connection refused")
+
+        a.leases.get = refused  # type: ignore[method-assign]
+        clock.t += 2
+        assert await a.step() is Attempt.ERROR
+        a.leases.get = real  # type: ignore[method-assign]
+        clock.t += 2
+        assert await a.step() is Attempt.HELD
+
+    asyncio.run(scenario())
+    assert log == ["core-a:contact", "core-a:start", "core-b:contact", "core-a:contact"]
 
 
 def test_run_releases_the_lease_on_stop() -> None:

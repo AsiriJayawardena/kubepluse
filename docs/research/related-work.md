@@ -67,10 +67,30 @@ Methods the paper names. Bibliographic details from Crossref; the papers themsel
 | Holt-Winters | api.crossref.org/works/10.1287/mnsc.6.3.324, title | "Forecasting Sales by Exponentially Weighted Moving Averages" | Winters; Management Science 6(3), 1960, pp. 324–342 |
 | BM25 | api.crossref.org/works/10.1561/1500000019, title | "The Probabilistic Relevance Framework: BM25 and Beyond" | Robertson, Zaragoza; Foundations and Trends in Information Retrieval 4(1–2), 2009, pp. 1–174 |
 
+### Automated remediation and local models (RQ3)
+
+Opened on 2026-12-26 while planning RQ3. Quotes are verbatim, under 25 words. The queries are in [`search-log.md`](search-log.md).
+
+| Name | Type | What it does | Evidence | Overlap with KubePulse | Difference |
+|---|---|---|---|---|---|
+| K8sGPT operator, auto remediation (alpha) | Open-source operator, release v0.2.29 of 2026-08-13 | Applies one image replacement per registered workload policy through a `Mutation`, then watches the related result | raw.githubusercontent.com/k8sgpt-ai/k8sgpt-operator/main/AUTO_REMEDIATION.md (branch `main`, not a tag): "Rollback is not implemented. Deleting a Mutation does not revert a change already applied to the target resource."; not provided: "A human-approval or proposal-only mode." | Fixes workloads from inside the cluster; can use a local backend (LocalAI) | No approval, no undo, images only. The page says "Auto remediation is experimental and must not be relied on for production changes without independent review." |
+| HolmesGPT | Open-source agent | Investigates alerts by calling read-only tools; an operator mode runs in the background and can open pull requests; a separate remediation server is optional | raw.githubusercontent.com/HolmesGPT/holmesgpt/master/README.md, "Data Privacy" part (branch `master`, not a tag): "By design, HolmesGPT has **read-only access** and respects RBAC permissions."; "New: Operator Mode" part, with the GitHub integration: "it can even open PRs to fix what it finds" | LLM investigation of incidents | The README names hosted providers (OpenAI, Anthropic, Azure, Bedrock, Gemini, "and more"); the core tool does not change the cluster |
+| ARBITER: Habibi, Leon-Garcia | Paper, arXiv 2607.19182 (Jul 2026) | An LLM proposes typed actions; a deterministic validator and an operator approve them before execution | arxiv.org/abs/2607.19182: "still requires deterministic validation and operator approval before execution."; "rolls back if the action's rollback trigger fires inside the observation window." | Typed actions, approval, rollback in a watch window: the closest design to KubePulse's | Hosted Claude models |
+| GuardedAct: Cai et al. | Paper, arXiv 2609.11264 (10 Sep 2026; PDF read) | Guards an LLM's recovery actions; 5 faults, 500 trials: 87.4% recovered, collateral damage 25.6% to 5.2%, 35% needed a person, 90% of rollbacks succeeded | arxiv.org/abs/2609.11264: "a frontier proprietary LLM (GPT-4-level)" | Guarded actions and rollback, measured | One large hosted model |
+| KubeIntellect | Paper, arXiv 2509.02449 | LLM agents operate Kubernetes with a person in the loop | arxiv.org/abs/2509.02449, abstract: "supports natural language interaction across the full spectrum of Kubernetes API operations, including read, write, delete, exec"; "human-in-the-loop clarification" | Person in the loop | Hosted model |
+| MicroRemed | Paper and benchmark, arXiv 2511.01166 | Runs the playbooks nine LLMs write for microservice faults | arxiv.org/abs/2511.01166: "even under the easiest level of the benchmark, ThinkRemed fails to reach 50% accuracy" | Judges a fix by executing it | Free-form playbooks; no approval |
+| R2Act | Paper, arXiv 2607.04623 | 302 incidents; checks whether an agent's action really recovers the system | arxiv.org/abs/2607.04623: "recovery validity remains only 36.8%–60.3%" | Measures recovery, not plausibility | Benchmark, not a tool |
+| TriFleetRCA | Paper, arXiv 2609.23766 | Root-cause analysis with a local 14B model on one GPU; four injected faults, 100 analyses | arxiv.org/abs/2609.23766 (v2), abstract: "a pipeline running entirely on one on-premise GPU"; "with Qwen2.5-14B-Instruct at temperature 0" | Local models | Recommends only; needs a GPU |
+| MetaKube | Paper, arXiv 2603.23580 | Kubernetes diagnosis with a fine-tuned Qwen3-8B | arxiv.org/abs/2603.23580, abstract: "a locally-deployable 8B model enhanced through domain-specific post-training on our 7,000-sample Kubernetes Fault Resolution Dataset" | Small local model | Diagnosis only |
+| Qwen2.5 Technical Report | Paper, arXiv 2412.15115 v2 | The model family of KubePulse's default in-cluster model | arxiv.org/abs/2412.15115: "sizes of 0.5B, 1.5B, 3B, 7B, 14B, 32B, and 72B parameters" | Component | n/a. The GGUF cards of the 1.5B and 7B Instruct models state "License: apache-2.0" |
+| llama.cpp server | Open-source software (MIT) | Serves the in-cluster model on CPUs behind an OpenAI-compatible API | github.com/ggml-org/llama.cpp, server README: "Schema-constrained JSON response format" | Component | n/a |
+
+Among these, none reports results for a small model on ordinary CPUs inside the cluster it repairs. That is an observation about this list, not a novelty claim: "first" or "only" needs the logged search of the `related-work-check` skill.
+
 ## UNVERIFIED (from memory; open before citing)
 
 - **API scanners:** Pluto, kubent and kubepug are verified above at their pinned tags (2026-12-24) for scope only. Their flags were checked from each version's `--help` in `experiments/e1/README.md`.
-- **LLM operations tools:** HolmesGPT (Robusta), kubectl-ai. (K8sGPT: verified above.)
+- **LLM operations tools:** kubectl-ai. (K8sGPT and HolmesGPT: verified above.)
 - **Commercial AIOps:** Datadog Watchdog, Dynatrace Davis, Komodor, Causely.
 - Netdata on-node machine-learning anomaly detection.
 - Zhang et al., "Understanding and Detecting Software Upgrade Failures in Distributed Systems", SOSP 2021.

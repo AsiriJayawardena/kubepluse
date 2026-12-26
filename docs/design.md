@@ -48,7 +48,7 @@ This table is from my own knowledge plus a quick check of the Coroot README. It 
 **Non-goals**
 
 - Building a new time-series database, log store, or tracing backend.
-- Autonomous remediation. Suggestions and pull requests only, by default.
+- Autonomous remediation. By default KubePulse gives suggestions and pull requests only. With an optional feature, off by default, it also applies a fix after a person approved that exact change (ADR-0011).
 - Replacing Prometheus, Grafana, or a full APM product.
 - Training a large model from scratch.
 
@@ -143,7 +143,8 @@ Built from API server informers (read-only, excluding Secrets).
 - **Input:** finding, evidence, relevant graph neighbourhood, retrieved release notes.
 - **Output (strict schema):** summary, probable cause, proposed change as a patch or diff, risk of applying it, rollback plan, and confidence.
 - **Validation before display:** server-side dry-run, schema validation (kubeconform), and policy checks where available. Suggestions that fail validation are flagged or dropped.
-- **Modes:** advise (show only) or pull-request (open a PR against a GitOps repository). Direct apply is out of scope for v1.
+- **Modes:** advise (show only) or pull-request (open a PR against a GitOps repository).
+- **Approved fixes (optional, off by default, ADR-0011):** code computes a short list of possible changes, the model picks one and says why, a person approves it, a separate program applies it, and KubePulse undoes it when it did not work.
 
 ### 7.6 Dashboard
 
@@ -246,7 +247,7 @@ Rules: detectors never see raw secrets; providers receive only redacted, size-li
 - Read-only ClusterRole. Secrets are explicitly excluded from informers.
 - Redaction layer before any data leaves the cluster (IPs, hostnames, tokens, optionally namespaces).
 - Local-model option for air-gapped or sensitive environments.
-- No automatic apply by default. Pull-request mode keeps a human in the loop.
+- Nothing is applied without a person's approval of that exact change (ADR-0011). The program that applies it is separate, installed only when the feature is on, and never talks to the model.
 - Audit log of prompts, responses, and validation outcomes.
 - Agent runs with least privilege. hostNetwork is the only elevated setting needed for failure-aware reporting; document the trade-off.
 
@@ -307,7 +308,7 @@ Each phase produces a standalone result, so the project still has value if later
 | Too little real failure data | Generate it with fault injection; publish the dataset |
 | Knowledge base is laborious to build | Start small and curated; consider LLM-assisted extraction with review |
 | False positives erode trust | Evidence-first findings; control runs; tunable thresholds; cohort comparison |
-| LLM suggests unsafe changes | Schema, dry-run, and policy validation; advise or PR mode only |
+| LLM suggests unsafe changes | Schema, effect, dry-run, and policy checks; advise or PR mode by default; an applied fix is computed by code, approved by a person and undone when it does not work (ADR-0011) |
 | Agent adds load or failure modes | Strict limits; measure overhead; failure-aware design |
 
 ## 15. Open questions

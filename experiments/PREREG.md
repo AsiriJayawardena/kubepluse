@@ -344,6 +344,22 @@ A missed detection, a wrong recommendation or a failed ground-truth check is a r
 - **The detectors were developed on these scenarios.** The OOM and restart rules were added after the first S7 development run missed the fault. Reading the store by Service IP and the NodeReport fallback were added after the first S5 run was blind while DNS was down. The reference-history precondition was added after the first S4 run had too little history. E2 therefore measures whether the shipped behaviour repeats on fresh clusters, how fast it is and how often it is wrong. **It does not measure how it generalises to unseen faults.**
 - Development outcomes before this section was written: S4 fault detected by `did` 240.6 s after the action; S5 fault detected by `rules` after 64.6 to 74.1 s; S7 fault by `rules` after 106.0 s; the S8 incident after 125.8 s; the controls passed.
 - S5's `scenario.yaml` also expects a step-aligned detection. It cannot occur without a rollout and is a known miss, not scored here.
+- **Trial runs of this harness on an Azure machine of the kind E2 uses (2026-12-26, one fault run each, no warm-up, so `holt-winters` and `isolation-forest` had no model).** Seconds after the action:
+
+  | Run | First `rules` detection | First rollout-aware detection | Recommendation raised | Incident |
+  |---|---|---|---|---|
+  | `dev-s1-fault-1` | none | none | never | n/a |
+  | `dev-s1-fault-2` | 143.5 | 143.5 (`mean-shift`, the control-plane step) | 158.5, `pause` | n/a |
+  | `dev-s4-fault-1` | 101.8 | 221.8 (`did`, the upgraded node only) | 267.8, `pause` | n/a |
+  | `dev-s5-fault-1` | 102.5 | not applicable | n/a | n/a |
+  | `dev-s7-fault-1` | 101.4 | not applicable | n/a | 116.4, `oom`, the right change |
+  | `dev-s8-fault-1` | not applicable | not applicable | n/a | 129.3, `probe_failure`, the right change |
+
+- **Changes made because of these runs, all before the freeze:**
+  - `dev-s1-fault-1` missed the fault. Core and the bundled metrics store were on different nodes, and the fault stops traffic between nodes. The chart now prefers to place them together (ADR-0004), and `dev-s1-fault-2` ran with that.
+  - In both S1 runs `rules` reported every agent as silent, four alarms in healthy time, while the upgrade restarted the only API server. The time without an API server no longer counts towards an agent's silence (crds.md, "Heartbeat").
+  - A separate check of the incident rules blamed an application's creation for a failure that a change one minute later had caused. A signal that ended before an incident opened no longer counts as its start (data-formats §9, "Ended signals").
+- No control run and no run with the full warm-up had been made when these lines were written.
 
 ### E2.11 Differences from the project's protocol
 

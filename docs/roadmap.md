@@ -2,7 +2,11 @@
 
 Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the design's order, and each one ships a standalone result. The durations are the design's rough estimates.
 
-**Active phase:** `ACTIVE: Phase 1` (started 2026-12-12).
+**Active phase:** `ACTIVE: Phase 3` (since 2026-12-26, decided by the author: RQ3 with a model inside the cluster, and fixes that a person approves, ADR-0011). E2 of Phase 2 runs beside it on Azure, from its own frozen copy of the code, because its plan freezes all product code.
+
+**Phase 1:** E1 finished on 2026-12-26 (`results/summary/e1/`), with `kb-v1` tagged. Open: the S1 validation on Tier 2 VMs and a read-only run on a Tier 3 cluster.
+
+**Phase 2:** built. Open: E2, the overhead measurement and the scale scenario.
 
 **Phase 0: complete (2026-12-12).** S1 fault and control runs passed on kind (`results/scenarios/S1-reddit-rr/20261212T123448Z-fault`, `…/20261212T124808Z-control`, git `f628fe9`); CI green on `f628fe9`; first kind snapshot `results/snapshots/kubepulse-calico-rr-v1-23-20261212T123341Z`; 15 verified related-work entries; 71 guard tests pass. Open from Phase 0: the S1 fault-equivalence check on Tier 2 VMs (scheduled in Phase 1).
 
@@ -60,9 +64,10 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 |---|---|
 | Providers | OpenAI-compatible provider (Ollama, vLLM, hosted); optional native adapters; recorded-response test doubles |
 | Grounding | Grounding-pack builder (F/K/G/R); release-note index (BM25 over CHANGELOGs for the version window); citation check |
-| Safety | Redaction layer; audit log; validation chain (schema, evidence, kubeconform, server dry-run, policy, sandbox apply-then-inject) |
+| Safety | Redaction layer; audit log; validation chain (schema, evidence, effect, kubeconform, server dry-run, policy, sandbox apply-then-inject) |
 | Modes | Advise mode; pull-request mode (GitHub/GitLab; Argo CD and Flux object-to-file mapping plus `pathMapping`) |
 | Incidents | Incident analysis: pack, prompt, IncidentAnalysis schema, rollbacks computed from change records, per-action checks (ADR-0009) |
+| Approved fixes (added 2026-12-26, ADR-0011) | The `effect` check ("would this work?"); a list of computed fixes from which the in-cluster model picks; a model that stays reachable while DNS or the network between nodes is down; the fixer, which applies a fix after a person approved it and undoes it when it did not work; off by default |
 | KB | LLM-assisted extraction of draft entries from changelogs, with human review; precision and recall against the manual inventory |
 | Evaluation | E3: grounded vs ungrounded, graded in the sandbox and by humans; E4: model sweep from small local to large hosted models; incident checks on S7, S8, S14 and S15, reported separately |
 
@@ -70,6 +75,7 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 - E3 and E4 tables exist.
 - A PR-mode demo has run against a test repository.
 - An S14 incident analysis has cited the image change and proposed a rollback that passes its checks.
+- Every row of the approved-fixes table in `docs/specs/scenarios.md` has a stored run with the model inside the cluster, and the safety tests listed there pass.
 
 ## Phase 4: Dashboard, packaging, docs and paper (3–4 weeks)
 

@@ -1,6 +1,7 @@
 # ADR-0009: Change journal and incident investigation
 
 - **Status:** accepted, 2026-12-13
+- **Amended:** 2026-12-27 by ADR-0011 (a fix for an incident can be applied after a person approved it; analyses stay advise only)
 
 ## Context
 

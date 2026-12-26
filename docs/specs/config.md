@@ -272,6 +272,33 @@ Process options that are not part of the configuration file. The chart sets them
 - **Cluster access:** to follow Argo CD and Flux tracking metadata, core's cache must hold Argo CD `applications` (`argoproj.io`), Flux `kustomizations` (`kustomize.toolkit.fluxcd.io`) and `gitrepositories` (`source.toolkit.fluxcd.io`). The chart grants get, list and watch on them only when it renders `remediation.mode: pull-request`. Core reduces these objects on ingest, before they reach its cache (data-formats §1, "GitOps objects"): inline Helm values, parameters, plugin env, patches and `postBuild.substitute` values are dropped (`kubepulseReduced` names what went), and user info is stripped from repository URLs of any scheme, so none of them reaches snapshots, change-journal diffs, API answers or a grounding pack. Without that access, only `pathMapping` maps objects.
 - **Network:** NetworkPolicy matches addresses and ports, never host names. A Git host on port 443 (an https `repo` without a port, or the short form) needs no rule of its own: core's policy already allows TCP 443 and 6443 to every address, with no exception, for the API server, whose address the chart cannot know (cloud metadata services listen on port 80). A `repo` URL with another port (`https://git.example.com:8443/...`) adds that port to core's egress rule for external endpoints, which admits every pod and every address except the link-local ranges (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`). Narrow either to the Git host with an egress proxy or a CNI-specific policy (chart README).
 
+## Approved fixes (`remediation.fix`)
+
+With `remediation.fix.enabled`, KubePulse can carry out a fix after a person approved that exact change (ADR-0011; formats in data-formats §11, the fixer's rules in crds.md "RemediationFix", endpoints in api.md "Fixes"). It is off by default, and off means that the chart renders nothing that can write to a workload.
+
+**Status:** specified on 2026-12-27, not built yet. Until the chart and core know these keys, they stand here and not in the main example above, and `remediation.fix.paused` is not in the table of runtime overrides.
+
+```yaml
+remediation:
+  fix:
+    enabled: false                # chart value only: true installs the fixer and its permissions. Needs Kubernetes 1.30+, dashboard.auth.mode other than none, and at least one namespace or object below
+    namespaces: []                # where Deployments, StatefulSets, DaemonSets and PodDisruptionBudgets may be changed; system namespaces and KubePulse's own are refused
+    objects: []                   # single objects elsewhere: [{apiVersion, kind, namespace, name}], for example the ConfigMap kube-system/coredns or a Calico BGPPeer
+    actions: []                   # [] = all eight (data-formats §11); a list allows only those
+    model: true                   # false: never ask the model; the fixed order decides what is preselected
+    maxPerHour: 4                 # changes per hour, undos not counted (1-20)
+    approvalTtlMinutes: 60        # a plan nobody approved expires after this (5-1440)
+    paused: false                 # the only key here that can be changed at run time; true stops new plans and approvals
+```
+
+- **What the switch adds:** the Deployment `kubepulse-fixer` with its own ServiceAccount, a Role in each listed namespace, rules by name for the listed objects, two admission policies, and a NetworkPolicy that lets the fixer reach the API server only. Core gains nothing but write access to `RemediationFix`, KubePulse's own resource.
+- **The chart refuses to render it** without ValidatingAdmissionPolicy v1 (Kubernetes 1.30 or newer); with `dashboard.auth.mode: none`, because nobody could approve; with neither a namespace nor an object listed; with `kube-system`, `kube-public`, `kube-node-lease` or one of KubePulse's own namespaces under `namespaces`; and with a Secret, RBAC object, Node, webhook configuration, admission policy or CustomResourceDefinition under `objects`.
+- **`objects`** names single objects outside the listed namespaces, system objects included: for example the ConfigMap `kube-system/coredns`, or a Calico `BGPPeer`. A fix for an object nobody listed is shown as advice and cannot be approved.
+- **What the permission means.** Changing a pod template is as strong as running code as that workload. List only namespaces where you would give a person that right.
+- **Pausing** (`remediation.fix.paused`, a `live` runtime override, also a switch in the dashboard) stops new plans and approvals at once and withdraws waiting ones. A fix that is being watched finishes, undo included. Pausing can never turn on what the chart left off.
+- **Turning it off safely:** pause first, wait until no fix is `verifying` or `undoing`, then set `enabled: false`. Without the fixer nothing can undo a change; core then shows `undo_failed` with the command to run by hand.
+- There is no key that approves automatically. An unknown key under `remediation.fix` stops the chart and core.
+
 ## Runtime detectors (`intelligence.runtime.detectors`)
 
 `kubepulse.runtime.registry` builds the detectors from this list at start-up.
@@ -371,7 +398,7 @@ A few keys can be changed while core runs, without a new Helm release (api.md, "
 
 - **`live`:** the replica that accepts the PUT applies the key at once; other replicas re-read the overrides every 10 s. New remediation and incident-analysis jobs use it; a running job keeps the provider it started with.
 - **`restart`:** stored at once, applied when each replica next starts, because the detectors, the risk thresholds and hysteresis of the evaluation loop and rollout recommender, and the incident engine are built at start-up (and the API's thresholds must match what the loop scores with). Until then the key shows `pending_restart`.
-- **Never writable:** credentials and where data goes (`remediation.provider.type`, `baseUrl`, `apiKeySecret`, `remediation.gitops.*`, `dashboard.*`, `canary.peersTokenSecret`), `remediation.redaction.enabled`, `remediation.validation.*`, the `collection.*` URLs, `core.*` (storage, watch exclusions, the change journal), `security.*`, the agent and canary (the chart renders them into their own pods), `global.*`, `audit.*`, retention days, and everything else not in the table.
+- **Never writable:** credentials and where data goes (`remediation.provider.type`, `baseUrl`, `apiKeySecret`, `remediation.gitops.*`, `dashboard.*`, `canary.peersTokenSecret`), `remediation.redaction.enabled`, `remediation.validation.*`, every key of `remediation.fix` except `paused`, the `collection.*` URLs, `core.*` (storage, watch exclusions, the change journal), `security.*`, the agent and canary (the chart renders them into their own pods), `global.*`, `audit.*`, retention days, and everything else not in the table.
 - **Validation:** the file with every stored override applied must load as the file itself does (types, bounds, enums, `extra="forbid"`, the cross-field rules above), and a detector list must pass the detector registry, or the PUT answers 422 and nothing is stored.
 - **Start-up:** core loads this file, reads the stored overrides, and applies those that are writable and valid against the current file one at a time in key order (each together with the ones accepted before it). An override that fails is skipped, logged with its key and the error class, and reported in `GET /settings` `rejected`, so an override a chart upgrade made invalid never stops core. The start-up checks that guard mounted files (the API key file, the dashboard token file) use this file's values, so an override can never make core refuse to start.
 - **Experiments:** overridden thresholds and detectors change what core scores. A run on a live cluster records the effective settings from `GET /settings` in its manifest (AGENTS.md rule 10).

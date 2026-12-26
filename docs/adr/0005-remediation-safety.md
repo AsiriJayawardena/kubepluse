@@ -1,7 +1,7 @@
 # ADR-0005: Remediation safety model and grounding contract
 
 - **Status:** accepted, 2026-12-11
-- **Amended:** 2026-12-16 by ADR-0010 (what `valid` means while steps are skipped in-cluster), and §4 clarified after review (system namespaces, deleting containers of workloads)
+- **Amended:** 2026-12-16 by ADR-0010 (what `valid` means while steps are skipped in-cluster), and §4 clarified after review (system namespaces, deleting containers of workloads); 2026-12-27 by ADR-0011 (decision 1: an optional feature, off by default, applies a change that a person approved)
 
 ## Context
 

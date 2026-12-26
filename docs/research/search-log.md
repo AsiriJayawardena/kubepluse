@@ -2,6 +2,21 @@
 
 Every literature and incident search, with its date, source, number of results and what came of it. The procedure is the `related-work-check` skill. Newest section first.
 
+## 2026-12-26: automated remediation and local models (RQ3 planning)
+
+**Who searched.** An AI assistant (Claude), to plan RQ3. This was a scoping search, not the logged search a novelty claim needs: one web search engine, no IEEE Xplore, ACM, USENIX or Google Scholar, and the number of results was not recorded. Queries that end in "…" were not written down in full.
+
+| # | Query | Relevant results |
+|---|---|---|
+| 1 | k8sgpt-operator auto remediation Mutation… | K8sGPT operator |
+| 2 | LLM agent Kubernetes automated remediation human approval rollback… | ARBITER, GuardedAct, KubeIntellect, "Containing the Autonomous Operator" (arXiv 2610.02861, no measurements) |
+| 3 | Qwen2.5 Technical Report… | Qwen2.5 Technical Report |
+| 4 | HolmesGPT remediation actions approval… | HolmesGPT |
+| 5 | MicroRemed benchmarking LLMs… | MicroRemed, R2Act |
+| 6 | small language models on-premises CPU inference Kubernetes troubleshooting… | TriFleetRCA, MetaKube |
+
+The rows are in [`related-work.md`](related-work.md), "Automated remediation and local models (RQ3)".
+
 ## 2026-12-26: held-out incident study (`experiments/PREREG.md`, E1.10)
 
 **Status: list accepted by the author on 2026-12-26.** At that point no analyzer or baseline had been run on any incident below, and no snapshot had been built.

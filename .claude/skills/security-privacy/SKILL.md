@@ -16,7 +16,8 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 | Prompts and suggestions | Provider, audit log | Leaks to a hosted provider; prompt injection through object text |
 | Credentials (provider key, Git token, dashboard token, Postgres DSN) | Secrets mounted as files | Printed in logs or errors; sent to the wrong host |
 | Change records and incident evidence | Store; incident analysis prompts | Config values in diffs; IPs, URLs or tokens in event messages and log templates |
-| Write paths (PR creation, settings, assessments, remediation and incident-analysis jobs) | Core API | Unauthenticated writes; CSRF in `oidc` mode |
+| Write paths (PR creation, settings, assessments, remediation and incident-analysis jobs, fix approvals) | Core API | Unauthenticated writes; CSRF in `oidc` mode |
+| The right to change workloads (only with `remediation.fix.enabled`, ADR-0011) | The fixer's ServiceAccount token | A stolen token; an approval written past the API; a bug that changes more than was approved |
 
 **Trust boundaries:**
 - cluster ↔ LLM provider
@@ -24,10 +25,11 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 - browser ↔ core
 - agent ↔ API server
 - agent ↔ metrics store
+- core ↔ fixer, only through the `RemediationFix` resource: the process that reads model output cannot write, and the process that can write reads no model output
 
 **Adversaries considered:**
 - a curious hosted provider
-- a workload author who controls annotations, labels, ConfigMap keys and log text
+- a workload author who controls annotations, labels, ConfigMap keys and log text. For approved fixes the worst they can reach is a wrong pick with a persuasive reason: the change itself is computed by code, and the approver sees it first
 - an in-cluster network attacker
 - a dashboard user with more access than intended
 
@@ -80,6 +82,12 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
   ```
 
 - The `NodeFacts`/`NodeReport` own-node policy is in `docs/specs/crds.md`.
+- **Approved fixes** (`remediation.fix.enabled`, off by default; ADR-0011, crds.md "RemediationFix"):
+  - Off means that the rendered chart holds no write verb on anything but KubePulse's own resources and Leases. A chart check proves it.
+  - Core gets no write access to workloads, on or off. Only `kubepulse-fixer` has it: `get` and `patch`, on four kinds, in the listed namespaces, and by `resourceNames` on listed objects. Never create, delete, Secrets, RBAC, Nodes, webhooks, policies or CRDs.
+  - Two ValidatingAdmissionPolicies, `failurePolicy: Fail`: what the fixer may change in a pod template, and who may write `RemediationFix` (`spec` only core, `status` only the fixer), so nobody approves past the API and its audit log.
+  - The fixer's NetworkPolicy allows the API server only. Its allow-list comes from its start-up flags, never from the resource.
+  - Pod-template values never appear in `RemediationFix`, logs, errors or the audit log: `previous_revision` names ReplicaSets.
 
 ## Agent host access
 
@@ -123,7 +131,7 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 - [ ] Containers: non-root, read-only root filesystem, no added capabilities, resource limits set
 - [ ] New mounts on the agent are read-only and documented
 - [ ] Prompts keep untrusted data inside data blocks; the injection fixture still passes
-- [ ] Nothing can apply changes to a cluster outside the sandbox harness
+- [ ] Nothing can change a cluster outside the sandbox harness, except the fixer, and the fixer only what a person approved (ADR-0011)
 - [ ] Dependencies pinned and justified; the lock file is updated
 
 ## Required security tests (CI)
@@ -135,5 +143,6 @@ These rules sit next to AGENTS.md rules 13–17. ADR-0005 is the remediation saf
 - Log-scrubbing test (capture logs during an API test run and grep for seeded canary secrets).
 - Auth tests per mode, including "writes are disabled in `none` mode".
 - Prompt-injection fixture.
+- Approved fixes: with the switch off, the rendered chart has no write verb on foreign resources; with it on, the write rules equal a fixed list. On a cluster: a `RemediationFix` approved with `kubectl` is refused, and so is a pod template that gains host access or another ServiceAccount.
 - Dry-run guard test on kind: a non-dry-run patch by core is rejected, and a dry-run patch passes.
 - conftest or Kyverno policy over the rendered chart for securityContext rules.

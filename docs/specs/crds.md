@@ -1,7 +1,7 @@
 # Spec: custom resources
 
 - **Group and version:** `kubepulse.example.io/v1alpha1`. Rename before publishing, and keep the group in one constant per language plus `charts/kubepulse/crds/`.
-- **Scope:** all four kinds are cluster-scoped.
+- **Scope:** cluster-scoped, except `RemediationFix`, which lives only in KubePulse's own namespace.
 - **Validation:** CRDs carry OpenAPI v3 schemas with structural validation, and `status` is a subresource.
 
 | Kind | Purpose | Written by (`spec`) | Written by (`status`) |
@@ -10,6 +10,7 @@
 | `RolloutMonitor` | Watch an in-progress upgrade and recommend continue, pause or investigate | User, UI, or core (`autoDetect`) | Core leader |
 | `NodeFacts` | Node-local facts (`docs/specs/data-formats.md` §2) | n/a | Agent on that node |
 | `NodeReport` | Agent health summary, upgrade window, probe results | n/a | Agent on that node |
+| `RemediationFix` | One change that a person approves, its result and its undo (only with `remediation.fix.enabled`) | Core | The fixer |
 
 ## UpgradeAssessment
 
@@ -159,6 +160,81 @@ status:
   - **Log templates.** From the agent's log mining (`docs/specs/agent-protocol.md`, "Log templates (Drain)"). `newTemplates5m` is the number of templates created in the last 5 minutes (it saturates at 2,000); `errorRate5m` is the share of mined lines in the last 5 minutes whose level is `error` (0 when none were mined; lines dropped by the rate cap are not counted). `templates` lists the templates created in the last 5 minutes, newest first, **at most 50** (the CRD enforces `maxItems: 50`, so a longer list would make the API server reject the whole status; the agent also cuts it). Because each template stays in the list for 5 minutes and reports are written at least every `agent.reportSeconds`, a reader that misses one update still sees it; readers dedupe by `id` and `firstSeen`. Each item is `{id, namespace, container, level, text, firstSeen, count}`: `id` is the stable template id (the first 12 hex characters of SHA-256 over namespace, container and the template's first text, and the value of the `template_id` metric label); `level` is `error`, `warn`, `info` or `unknown` (the level of the line that created it); `text` is the **masked** template at report time (at most 512 characters; variable parts are `<*>` and the masks `<IP>`, `<HOST>`, `<UUID>`, `<EMAIL>`, `<TOKEN>`, `<NUM>`, `<ID>`); `firstSeen` is when the template was created; `count` is the number of lines matched so far. Raw log lines never appear here. The section is not significant by itself (it rides along with the next write).
 - **Heartbeat** is separate and cheap: a Lease `kubepulse-agent-<node>` in namespace `kubepulse-agent`, renewed every effective heartbeat interval (`agent.heartbeatSeconds`, default 10, or longer in large-cluster mode). `spec.holderIdentity` is the node name, `spec.leaseDurationSeconds` is 3 × the effective interval, the annotation `kubepulse.example.io/heartbeat-seconds` carries that interval, and `spec.renewTime` is the renewal time. Core reads the age of `renewTime` and calls the node silent when it exceeds that Lease's own threshold: `leaseDurationSeconds` when it is an integer from 3 to 900, else the annotation × 3 (1 to 300), else 3 × `agent.heartbeatSeconds`. Core exports the largest threshold as `kubepulse_core_agent_silence_threshold_seconds`. Labels `app.kubernetes.io/name: kubepulse-agent` and `app.kubernetes.io/component: heartbeat`; an owner reference to the Node when the agent could read it at creation.
 - Core marks a node **silent** when its Lease is older than 3× that interval. Silence detection compares the agent's `renewTime` with core's clock, so it assumes node clocks within a few seconds of core's. A silent node is itself a finding.
+- **Time without an API server does not count.** While the API server does not answer, no agent can renew, so an old Lease says nothing about its agent. Core leaves that time out of the age. It measures it with its own leader-election rounds, one every 2 s, which read and write a Lease: a gap of more than 5 s between two answered rounds is an outage. Without this, every restart of a cluster's only API server reported every agent as silent, because the `cp_upgrade` step that masks it (data-formats §5) is seen only once the API server is back (kind, 2026-12-26). An agent that does not renew afterwards is silent one threshold later than otherwise; one that was silent before the outage stays silent. Without leader election (a development run) the age alone decides.
+
+## RemediationFix
+
+One planned change and its result (data-formats §11, ADR-0011). Core and the fixer talk only through this object, so either can restart, and neither needs the other's network address. It is namespaced and lives only in KubePulse's own namespace (`kubepulse-system`); the fixer looks nowhere else. The CRD is always installed. Objects exist only while `remediation.fix.enabled` is true.
+
+| Part | Written by | Holds |
+|---|---|---|
+| `spec.trigger`, `spec.planHash`, `spec.expiresAt`, `spec.candidates` | Core, once, at creation | The plan: only candidates whose target the operator allowed |
+| `spec.approval`, `spec.verdict`, `spec.undoRequest`, `spec.withdrawn` | Core | The person's decision, the result of watching, an undo a person asked for, a plan that must no longer be applied |
+| `status` | The fixer only | Dry runs, the stored old values, what was written, the undo |
+
+```yaml
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RemediationFix
+metadata:
+  name: fx-3f1c9a0b7d2e4f11       # the fix id with - for _
+  namespace: kubepulse-system
+spec:
+  trigger: {type: finding, id: f_9c2e1a7b4d3f5a60}
+  planHash: "sha256 hex"
+  expiresAt: "2026-12-27T10:00:00Z"
+  candidates:                     # 1 to 6, immutable
+    - id: A1
+      action: add_toleration
+      target: {apiVersion: apps/v1, kind: DaemonSet, namespace: logging, name: agent, uid: "…"}
+      operations:                 # RFC 6902, with a test operation for every field it changes
+        - {op: test, path: /spec/template/spec/tolerations, value: ["…"]}
+        - {op: add, path: /spec/template/spec/tolerations/-, value: {key: "…", operator: Exists, effect: NoSchedule}}
+      # previousRevision: {replicaSet, uid}   # action previous_revision only; there are no operations then
+      holdSeconds: 60             # how long the signs of success must hold; 0 to 900
+      waitSeconds: 600            # from the write to the undo when no verdict arrives; 60 to 1800
+  # approval: {candidateId, planHash, at, by, statedName}
+  # verdict: {result: works | does_not_work | cannot_tell | partly_works, detail, at}
+  # undoRequest: {at, by, count}  # count goes up when a person asks again after a failed undo
+  withdrawn: false                # true: declined, expired or paused before the write
+status:
+  phase: Verifying                # Pending | Checked | Applying | Verifying | Undoing | Done | Superseded | UndoFailed | Refused
+  observedPlanHash: "…"
+  checks:
+    - {candidateId: A1, result: pass, detail: "", at: "…"}       # server-side dry run, strict field validation
+  applied:                        # written before the change (the intent), completed after it
+    candidateId: A1
+    intentAt: "…"
+    at: "…"
+    undoOperations: ["…"]         # RFC 6902: test the fix's values, then restore the old ones
+    # undoRevision: {replicaSet, uid}         # action previous_revision
+    undoAt: "…"                   # at + waitSeconds
+  # undo: {startedAt, completedAt, result: restored | superseded | failed, attempts, remaining: [{path, now, before}], changedBy, error}
+  message: ""
+```
+
+**The fixer** (`core/kubepulse/fixer/`, Deployment `kubepulse-fixer`, one replica)
+
+1. It lists the RemediationFix objects every 5 s, and every 2 s while one is approved, watched or being undone. It works on one at a time, the oldest approval first. It holds the Lease `kubepulse-fixer`, so a second pod does nothing.
+2. **Dry run** (needs no approval): every candidate is sent with `dryRun=All` and `fieldValidation=Strict`. A webhook that refuses dry runs is a `fail`.
+3. **Before the write,** all of these must hold, or the phase becomes `Refused` with the reason and nothing is written:
+   - `approval.planHash` equals its own hash of `spec.candidates`;
+   - the approval is less than 2 minutes old, and the plan is neither expired nor withdrawn;
+   - the target still has the same `uid`;
+   - the kind, the namespace or the object is on the fixer's own list, which comes from its start-up flags and not from the object;
+   - fewer than `maxPerHour` changes were made in the last hour, counted from the `status.applied.at` of the stored objects, so a restart does not reset the count.
+4. **Write:** it reads the target, computes the undo, writes `status.applied` with `intentAt`, and only then sends one JSON patch with `fieldManager=kubepulse-fixer`. It never sends the change twice blindly: after an unclear answer, or after its own restart, it reads the object and compares. The fix's values are there: go on. The old values are there: `Refused`, nothing was changed. Anything else: `Superseded`.
+5. **Undo:** when `verdict.result` is `does_not_work` or `cannot_tell`, when `undoRequest` is set, or when `undoAt` passes without a verdict. It measures the wait on its own monotonic clock from the write, and after a restart from `applied.at`. While the API server does not answer, nothing can be read or undone. When it answers again after `undoAt`, the fixer first waits `holdSeconds` plus 80 s, so that core can judge on fresh signals; all such waits together last at most 10 minutes.
+6. **An undo whose `test` operations fail** reads the object once more. Fields that still hold the fix's values are restored one by one. If none is left, the phase is `Superseded` and names the tool that changed them (from `managedFields`).
+7. **An undo that the API server refuses** is tried again for 10 minutes, with a fresh read each time. Then the phase is `UndoFailed`.
+
+**Validation in the CRD (CEL).** `spec.trigger`, `spec.planHash`, `spec.expiresAt` and `spec.candidates` never change. `approval` cannot be set at creation, and once set it never changes. `verdict` never changes once set, except from `partly_works` to `works` (a person kept the change). `undoRequest.count` only goes up. `withdrawn` never goes back to false; after the write the fixer ignores it.
+
+**Admission policies** (rendered with the feature; ValidatingAdmissionPolicy v1, `failurePolicy: Fail`)
+
+- `kubepulse-fixer-guard`, on every request of the fixer's ServiceAccount outside its own resource and Lease: updates only, and only to the four kinds (Deployment, StatefulSet, DaemonSet, PodDisruptionBudget) and the listed objects. A pod template keeps its `serviceAccountName` and gains no `hostNetwork`, `hostPID`, `hostIPC`, `hostPath` volume, privileged container, privilege escalation or added capability. It cannot judge an image: undoing an image change needs that permission, and the chart README says what it means.
+- `kubepulse-fix-approval`, on RemediationFix: only core's ServiceAccount may create it or change `spec`, and only the fixer's may change `status`. So nobody can approve past the API, its audit log and its checks.
+
+**Retention.** Core deletes ended objects after 7 days, and the oldest above 50. Its store keeps the record for `audit.retentionDays`. A fix in `UndoFailed` is never deleted before a person has acknowledged it.
 
 ## Hardening
 

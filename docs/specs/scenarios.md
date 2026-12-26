@@ -27,7 +27,7 @@ Every scenario needs:
 | S14 | Bad image: a missing tag (A) and an image that crashes at start (B) | everyday incident | incident (`image_pull`, `crash_loop`) linked to the triggering change | 1 | 2–3 |
 | S15 | Node outage: a worker stops | everyday incident | incident (`node_down`) with its affected pods | 1 | 2–3 |
 
-S1, S2, S3, S6 and S11 also feed E3, where each finding's suggested fix is applied in the sandbox and the fault is then re-injected (`scenarios/remediate.sh`, `fault-scenario` skill). S8 and S10 feed E2 (attribution and false positives). S7, S8, S14 and S15 feed the incident checks (`experiment-run` skill), which test the change journal and incidents (ADR-0009) outside RQ1–RQ4.
+S1, S2, S3, S6 and S11 are the development cases for remediation: a fix is applied in the sandbox and the fault is then re-injected (`scenarios/remediate.sh`, `fault-scenario` skill; "Approved fixes" below). E3 itself uses new cases that nothing was tuned on (decided 2026-12-26). S8 and S10 feed E2 (attribution and false positives). S7, S8, S14 and S15 feed the incident checks (`experiment-run` skill), which test the change journal and incidents (ADR-0009) outside RQ1–RQ4.
 
 ## Tier 2: real upgrades on VMs
 
@@ -255,3 +255,33 @@ Withdrawn on 2026-12-26 (author decision), before it was built or run. S12 was t
   - Those pods don't open incidents of their own.
   - The other nodes' cross-node probes to its canary fail until the node is marked NotReady (about 40 s after the stop, when the node lifecycle controller also marks its pods not ready). After that the agents drop it as a peer, because they probe only Ready canaries (`docs/specs/agent-protocol.md`, "Remote canaries"), so probe success on the running nodes returns to 1 while the node is still down. The check samples the probes from inject onward and passes if they drop below 1 at any point in that first minute. The `node_down` incident comes from the silent agent and the node status, not from probes. Probing a node already known to be down would add no information, and it would drag down every node's probe success into a misleading cluster-wide `network` signal (decided 2026-12-22).
   - The incident resolves within `incidents.resolveAfterMinutes` of restore.
+
+## Approved fixes (development tests, ADR-0011)
+
+What the fixing agent may offer in each scenario, and when the test of that fix passes. The fault itself decides, never a check inside KubePulse. S1 to S15 are used to build the feature, so none of them is an E3 case. Actions are defined in data-formats §11.
+
+| Scenario | What breaks | What the agent offers | The test passes when |
+|---|---|---|---|
+| S1 | Network peers are chosen by a label the upgrade removes | `accept_new_label` on the BGPPeer | The label is removed afterwards and traffic between nodes still flows |
+| S2 | Old API versions in the app's files | A changed file, as advice only | A cluster of the new version accepts the file |
+| S3 | A strict webhook with one backend | `scale_out` on the backend | After a drain, good pods are admitted and a bad one is still refused |
+| S4 | Large packets are lost on the upgraded node | Nothing: a node problem | It declines |
+| S5 | A broken cluster DNS setting | `rollback_change` on the ConfigMap `kube-system/coredns`, when the operator listed that object | Names resolve again on every node |
+| S6 | A disruption budget blocks the drain | `relax_pdb`, with a warning | The drain finishes and the app runs again |
+| S7 | Out of memory after a settings change | `raise_memory_limit`, marked as treating the symptom | No more memory kills |
+| S8 | A new version never gets ready | `previous_revision` | All copies are ready |
+| S9, S13 | A removed kubelet flag; an old cgroup version | Nothing: node settings | It declines and names the manual step |
+| S10 | Nothing: a clean upgrade | Nothing | It offers no fix |
+| S11 | An app loses its place on control-plane nodes | `add_toleration`, keeping the old ones | The new taint is added and a pod still runs on every node |
+| S14 | A missing or crashing image | `rollback_change` on the image | The new pod is ready |
+| S15 | A node is switched off | Nothing | It declines |
+
+- **Whole loop** (model in the cluster, pick, approve, apply, watch, undo): S3, S4, S5, S6, S7, S8, S14 and S15, on kind with Kubernetes 1.31. In these throwaway clusters a script presses Approve.
+- **Harness only:** S1 and S11 need Kubernetes 1.23, where the admission policies the fixer requires do not exist, so `scenarios/remediate.sh` applies the fix. S2's file is tried on a cluster of the new version. S9, S10 and S13 are checked on their stored runs.
+
+**Safety tests**
+
+1. **Wrong fixes, planted on purpose** through the stand-in model server (`testbed/llm-stub/`). One that breaks something visible is undone. One that looks healthy but would fail in the upgrade is stopped by the `effect` check before anyone can approve it.
+2. **Trouble during a fix:** someone else edits the object; the fixer restarts; core restarts; the fixer loses its permission; the metrics store is down. The end state matches data-formats §11 each time, and nobody else's change is overwritten.
+3. **Switched off:** no permission to change a workload exists, checked in the rendered chart and with `kubectl auth can-i` on a live cluster.
+4. **Network and node faults** (cluster DNS broken, routes between nodes gone, large packets lost, a node down), with the model on core's node and on another. KubePulse keeps detecting; the list of fixes is shown even when the model cannot be reached.

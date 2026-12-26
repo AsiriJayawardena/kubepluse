@@ -435,6 +435,7 @@ class CoreService:
                 self.options.identity,
                 on_started=self._start_leading,
                 on_stopped=self._stop_leading,
+                on_contact=self.heartbeats.contact,
             )
             self._spawn(self.elector.run(self._stop), "leader-election")
         else:

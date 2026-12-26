@@ -10,7 +10,7 @@ KubePulse is an installable Kubernetes plugin. It models a cluster's configurati
 |---|---|---|
 | Pre-change analyzer | RQ1 | Predicts upgrade breakage from cluster configuration **before** the upgrade. Covers removed labels, new taints, removed APIs/fields/flags, changed defaults, node runtime requirements, add-on compatibility, and drain blockers |
 | Runtime detectors | RQ2 | Detects a failing rollout **while** it happens using rollout-step correlation, cohort comparison (upgraded vs not yet) and per-entity baselines. Recommends continue, pause or investigate |
-| Remediation engine | RQ3, RQ4 | LLM fixes grounded in KB entries, cluster state and release notes, validated before anyone sees them. Advise or pull-request mode only; works with local or hosted models |
+| Remediation engine | RQ3, RQ4 | LLM fixes grounded in KB entries, cluster state and release notes, validated before anyone sees them. Advise or pull-request mode by default. Optional and off by default: a fix that a person approved is applied, watched and undone when it does not work (ADR-0011). Works with local or hosted models |
 | Node agent and collection | supports RQ2 | A lightweight DaemonSet plus reused telemetry (OpenTelemetry Collector, kube-state-metrics, VictoriaMetrics or an existing Prometheus). Keeps reporting when the pod network fails |
 | Incident investigation | product feature (outside RQ1–RQ4) | Records every config change as it happens (what, when, which tool). Groups the signals about one failing workload or node into an incident, names the likely cause with fixed rules, and on request asks the LLM for an explanation and fix (advise only). ADR-0009 |
 | Dashboard and API | presents everything | Cluster overview, upgrade readiness, rollout monitor, incidents, nodes and workloads, timeline, finding detail, settings |
@@ -34,6 +34,7 @@ It installs with one Helm command on cloud or local clusters. Every research cla
 | `kubepulse-agent` (container `otelcol`) | Sidecar in the agent pod | OpenTelemetry Collector | Scrapes the agent, host and kubelet stats; remote-writes to the metrics store through an on-disk queue |
 | `kubepulse-canary` | DaemonSet on the pod network | Go (tiny) | Probes other canary pods (pod-to-pod, DNS, large payload); scraped by the local agent |
 | `kubepulse-core` | Deployment, leader-elected, 1–2 replicas | Python (FastAPI) | API server (informers, CR status), metrics store (PromQL), findings store, LLM provider, Git host |
+| `kubepulse-fixer` (only with `remediation.fix.enabled`) | Deployment, 1 replica, own ServiceAccount | Python (core image) | API server only: applies one approved change at a time and undoes it (ADR-0011) |
 | `kubepulse-ui` | Static bundle served by core | TypeScript (React) | Core REST and SSE API |
 | Metrics store | VictoriaMetrics single (bundled) or an existing Prometheus | n/a | Remote write in, PromQL out |
 | Findings store | SQLite on a PVC (default) or Postgres | n/a | Core |
@@ -53,6 +54,8 @@ Details: ADR-0004 (runtime data path) and ADR-0006 (technology stack).
 | `core/kubepulse/changes/` | Change journal: change records from informer events (data-formats §8) | Python |
 | `core/kubepulse/incidents/` | Incident rules, lifecycle and evidence packs (data-formats §9) | Python |
 | `core/kubepulse/remediation/` | Providers, grounding packs, validation chain, PR mode, incident analysis | Python |
+| `core/kubepulse/fixes/` | Approved fixes, core's side: the list of possible fixes, the model's pick, planning, the verdict (ADR-0011) | Python |
+| `core/kubepulse/fixer/` | The fixer: the only program that writes to workloads. Runs from the core image as its own Deployment and ServiceAccount, only with `remediation.fix.enabled` | Python |
 | `core/kubepulse/redaction/` | Redaction applied to anything leaving the cluster | Python |
 | `core/kubepulse/service/` | Leader election, informers, controllers (`UpgradeAssessment`, `RolloutMonitor`), scheduler, settings | Python |
 | `core/kubepulse/api/` | FastAPI app, SSE stream, OpenAPI | Python |
@@ -145,7 +148,7 @@ When you add a component, add its commands to the Makefile `test` target and to 
 
 13. KubePulse never reads Secrets: no RBAC for them, and informers exclude them. The single exception is opt-in Helm-release decoding, which keeps manifest identities only (`docs/specs/data-formats.md`).
 14. Everything that leaves the cluster passes the redaction layer first. That covers LLM prompts, PR bodies and exported data.
-15. Nothing is applied to a cluster automatically. Remediation is advise or pull-request only.
+15. Nothing is applied to a cluster without a person's approval of that exact change. Remediation is advise or pull-request only unless `remediation.fix.enabled` is set (off by default, ADR-0011).
 16. Every LLM call is written to the audit log (prompt hash, redacted prompt, response, model, cost).
 17. Least privilege everywhere. hostNetwork and read-only hostPath are allowed only for the agent, and the trade-off is documented in the chart README.
 
@@ -194,4 +197,7 @@ NEXT: <one suggested next step>
 - **Change record:** one entry in the change journal: what changed on an object, when, and which tool changed it (data-formats §8).
 - **Incident:** everything about one failing workload or node grouped together (events, status, detections, linked changes), with a rule-based type and likely cause (data-formats §9).
 - **Incident analysis:** the optional LLM explanation of an incident, with cited evidence and checked actions. Rollbacks are computed from change records.
+- **Candidate:** one possible fix that code computed for a finding or incident: a typed action with its exact patch (data-formats §11).
+- **Fix:** one attempt to repair a cause: the candidates, the model's pick, a person's approval, the change, the check that it worked, and the undo (data-formats §11, ADR-0011).
+- **Fixer:** the separate program that applies an approved candidate and undoes it. Installed only with `remediation.fix.enabled`.
 - **T_inject / T_impact / T_detect:** timestamps in a run's `events.jsonl`. Lead time = T_impact − T_detect.

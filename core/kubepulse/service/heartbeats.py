@@ -3,6 +3,8 @@
 A node is **silent** when its Lease was last renewed more than its own silence threshold ago,
 **reporting** when it was renewed more recently, and **missing** when it has no Lease (no agent
 on it yet, or `agent.enabled: false`). Only the renew time and the threshold are kept from each Lease.
+Time during which the API server did not answer core (`contact`) is left out of the age: nobody can
+renew then, so after a restart of the only API server every Lease is old and no agent is at fault.
 
 The threshold comes from the node's Lease, because large-cluster mode scales the agent's interval
 (agent-protocol.md): `spec.leaseDurationSeconds` (3 x the effective interval) when it is an integer
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,6 +35,10 @@ HEARTBEAT_ANNOTATION = "kubepulse.example.io/heartbeat-seconds"
 MIN_LEASE_SECONDS = 3
 MAX_LEASE_SECONDS = 900
 MAX_INTERVAL_SECONDS = 300
+# The leader-election rounds that call `contact` run every 2 s. A longer gap than this between two answered
+# ones is an outage; a shorter one is a slow round, which the silence threshold absorbs.
+CONTACT_GAP_SECONDS = 5.0
+MAX_OUTAGES = 64
 
 SILENCE_THRESHOLD = Gauge(
     "kubepulse_core_agent_silence_threshold_seconds",
@@ -83,6 +90,7 @@ class AgentStatus:
     renewed_at: float | None
     age_seconds: float | None
     threshold_seconds: float | None = None  # this node's silence threshold; None when missing
+    silent_since: float | None = None  # when it became silent, outages left out; None unless silent
 
 
 @dataclass(frozen=True)
@@ -119,6 +127,8 @@ class HeartbeatTracker:
         self._lock = threading.Lock()
         self._renewed: dict[str, tuple[float, float]] = {}  # node -> (renewed, threshold)
         self._last_state: dict[str, AgentState] = {}
+        self._contact_at: float | None = None  # the API server last answered core
+        self._outages: deque[tuple[float, float]] = deque(maxlen=MAX_OUTAGES)
         self.failure: str | None = None
         self.listed = False
 
@@ -170,17 +180,42 @@ class HeartbeatTracker:
         with self._lock:
             self.failure = reason
 
+    # ------------------------------------------------------------ contact with the API server
+
+    def contact(self) -> None:
+        """The API server answered core just now (`LeaderElector.on_contact`)."""
+        now = self._clock()
+        with self._lock:
+            last, self._contact_at = self._contact_at, now
+            if last is not None and now - last > CONTACT_GAP_SECONDS:
+                self._outages.append((last, now))
+
+    def _silent_from(self, renewed: float, threshold: float, now: float) -> float:
+        """When an agent last heard from at `renewed` counts as silent: its threshold later, plus every
+        outage that began before then, the current one included. The caller holds the lock."""
+        outages = list(self._outages)
+        if self._contact_at is not None and now - self._contact_at > CONTACT_GAP_SECONDS:
+            outages.append((self._contact_at, now))
+        at = renewed + threshold
+        for start, end in outages:
+            if end > renewed and start < at:
+                at += end - max(start, renewed)
+        return at
+
     # ------------------------------------------------------------ reads
 
     def status(self, node: str, now: float | None = None) -> AgentStatus:
         now = self._clock() if now is None else now
         with self._lock:
             held = self._renewed.get(node)
-        if held is None:
-            return AgentStatus(node, "missing", None, None)
-        renewed, threshold = held
+            if held is None:
+                return AgentStatus(node, "missing", None, None)
+            renewed, threshold = held
+            silent_from = self._silent_from(renewed, threshold, now)
         age = max(0.0, now - renewed)
-        return AgentStatus(node, "silent" if age > threshold else "reporting", renewed, age, threshold)
+        if now > silent_from:
+            return AgentStatus(node, "silent", renewed, age, threshold, silent_from)
+        return AgentStatus(node, "reporting", renewed, age, threshold)
 
     def summary(self, nodes: Iterable[str]) -> dict[str, int]:
         counts = {"reporting": 0, "silent": 0, "missing": 0}
