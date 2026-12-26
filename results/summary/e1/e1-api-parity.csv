@@ -1,0 +1,7 @@
+scenario,condition,kind,namespace,name,expected,reported_by,missed_by,some_runs_only,kubepulse_via,disagreement
+S2-removed-apis,S2-removed-apis/manifests-removed-apis,CronJob,s2,s2-nightly,True,kubepulse|pluto|kubent|kubepug,,,apiVersion,False
+S2-removed-apis,S2-removed-apis/manifests-removed-apis,PodDisruptionBudget,s2,s2-web,True,kubepulse|pluto|kubent|kubepug,,,apiVersion,False
+S2-removed-apis,S2-removed-apis/manifests-removed-apis,PodSecurityPolicy,,s2-restricted,True,kubepulse|pluto|kubent,kubepug,,apiVersion,True
+S2-removed-apis,S2-removed-apis/pre-removed-apis,CronJob,s2,s2-nightly,True,kubepulse|pluto|kubent|kubepug,,,last-applied,False
+S2-removed-apis,S2-removed-apis/pre-removed-apis,PodDisruptionBudget,s2,s2-web,True,kubepulse|pluto|kubent|kubepug,,,last-applied,False
+S2-removed-apis,S2-removed-apis/pre-removed-apis,PodSecurityPolicy,,s2-restricted,True,kubepulse|pluto|kubent,kubepug,,apiVersion|last-applied,True

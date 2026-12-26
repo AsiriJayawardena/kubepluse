@@ -1,0 +1,11 @@
+Category,KubePulse,Pluto,kubent,kubepug
+api_removed,0,0,0,0
+label_removed,0,0,0,0
+taint_added,0,0,0,0
+flag_removed,5,0,0,0
+node_requirement,0,0,0,0
+field_removed,0,0,0,0
+default_changed,0,0,0,0
+config_value,0,0,0,0
+component_version,0,0,0,0
+readiness,1,0,0,0

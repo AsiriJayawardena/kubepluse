@@ -515,7 +515,7 @@ def summarize_e1(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
             "E1: every input with its status (excluded and failed inputs included)",
             ["Input", "Condition", "Status", "Note"],
             rows,
-            notes=[*dev_note, "Exclusions follow PREREG E1 X1-X3 only."],
+            notes=[*dev_note, "Exclusions follow PREREG E1 X1-X4 only."],
             align="llll",
         )
     )

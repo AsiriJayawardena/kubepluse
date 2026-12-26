@@ -1,0 +1,10 @@
+condition,category,kind,namespace,name,label,reason
+S10-clean-upgrade/pre-clean,flag_removed,Node,,kubepulse-t2-s10-cp,false_alarm,kubeadm 1.35 removed the flag from kubeadm-flags.env during the upgrade; the node was Ready on 1.35.12
+S10-clean-upgrade/pre-clean,flag_removed,Node,,kubepulse-t2-s10-w1,false_alarm,kubeadm 1.35 removed the flag from kubeadm-flags.env during the upgrade; the node was Ready on 1.35.12
+S10-clean-upgrade/pre-clean,flag_removed,Node,,kubepulse-t2-s10-w2,false_alarm,kubeadm 1.35 removed the flag from kubeadm-flags.env during the upgrade; the node was Ready on 1.35.12
+S13-cgroup-v1/pre-cgroup-v1,flag_removed,Node,,kubepulse-t2-s13-cp,false_alarm,kubeadm 1.35 removed the flag from kubeadm-flags.env during the upgrade; the node was Ready on 1.35.12
+S13-cgroup-v1/pre-cgroup-v1,flag_removed,Node,,kubepulse-t2-s13-w1,false_alarm,"kubeadm 1.35 removed the flag from kubeadm-flags.env during the upgrade; the worker's failure in this run is the injected cgroup v1 fault, not the flag"
+S13-cgroup-v1/pre-cgroup-v1,readiness,PodDisruptionBudget,calico-system,calico-typha,false_alarm,0 evictions allowed only while the single Typha pod was starting at snapshot time; both nodes drained without errors in the upgrade
+S13-cgroup-v1/pre-cgroup-v2,flag_removed,Node,,kubepulse-t2-s13-cp,false_alarm,kubeadm 1.35 removed the flag from kubeadm-flags.env during the upgrade; the node was Ready on 1.35.12
+S13-cgroup-v1/pre-cgroup-v2,flag_removed,Node,,kubepulse-t2-s13-w1,false_alarm,kubeadm 1.35 removed the flag from kubeadm-flags.env during the upgrade; the node was Ready on 1.35.12
+S13-cgroup-v1/pre-cgroup-v2,readiness,PodDisruptionBudget,calico-system,calico-typha,false_alarm,0 evictions allowed only while the single Typha pod was starting at snapshot time; both nodes drained without errors in the upgrade

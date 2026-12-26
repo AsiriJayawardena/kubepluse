@@ -1,0 +1,44 @@
+{
+  "adjudication": "experiments/e1/adjudication/20261226T100017Z-04e065dd9753.csv",
+  "adjudication_sha256": "6042b73b27e2fdfd473d17b9a7e4fe65c5cd3500e649cebae8fb838c79b8cfa7",
+  "config_sha256": "cdc7fdf7c1187939fdb47884a1ab84d8c8efd8572dd6bdde1183e2956280385a",
+  "experiment": "E1",
+  "generated_by": "uv run --project core python -m experiments.summarize e1 results/e1/final/20261226T100017Z-04e065dd9753",
+  "git_dirty": false,
+  "git_sha": "04e065dd9753ec7131c8f7f2e8200d712ecd8014",
+  "kb_tag": "kb-v1",
+  "kb_tag_commit": "d8c30d71c7110701b969797b8210df6ee2b4995f",
+  "kb_version_reported": [
+    "unversioned+1db01781c5e7"
+  ],
+  "mode": "final",
+  "models": {},
+  "notes": [
+    "Units are (object, category, target version) per condition; replicate runs of a condition count once (PREREG E1 M2).",
+    "Strict scoring: every reported unit outside the scenario ground truth is a false positive.",
+    "Pluto, kubent and kubepug scan API versions by design; their counts in other categories show what an API scanner leaves uncovered, not a defect of the tool."
+  ],
+  "prereg_sha256": "dc952dbf56e6111d0d337704eab5ac2016e7fa16ea105c0a2b2464a278f5212e",
+  "prompt_version": null,
+  "run_dir": "results/e1/final/20261226T100017Z-04e065dd9753",
+  "run_ids": [
+    "20261226T100017Z-04e065dd9753"
+  ],
+  "summary_git_sha": "04e065dd9753ec7131c8f7f2e8200d712ecd8014",
+  "table": "e1-categories",
+  "title": "E1: TP/FP/FN, recall and precision (Wilson 95% CI) per category and tool",
+  "tool_sha256": {
+    "kubent": "ff9384863e5d5fee131ccd45a87c1bf5e947fe9730b7f19246f72eb314a4ea69",
+    "kubepug": "123145c8b1636434784a1d2fecd0449a931ee5f44239035a372a021d24aafdc3",
+    "kubepug-database": "c1f1dfaf664b6a5d92b7aeffce5fd87e5eee1685b530269d6bb10f11b224c101",
+    "pluto": "4f4f134916534db195e7cedf04ad672b7f4b356056eac1c11e634188e3f6744f"
+  },
+  "tool_versions": {
+    "kubent": "10:00AM INF version 0.7.3 (git sha 57480c07b3f91238f12a35d0ec88d9368aae99aa)",
+    "kubepug": "kubepug-v1.7.1: Shows all the deprecated objects in a Kubernetes cluster allowing the operator to verify them before upgrading the cluster.",
+    "kubepulse": "kubepulse 0.1.0.dev0",
+    "pluto": "Version:5.24.7 Commit:34b8b64abd66f0360a16b66c6101e03e1e648910",
+    "python": "3.12.13",
+    "uv": "uv 0.11.3 (x86_64-unknown-linux-gnu)"
+  }
+}
