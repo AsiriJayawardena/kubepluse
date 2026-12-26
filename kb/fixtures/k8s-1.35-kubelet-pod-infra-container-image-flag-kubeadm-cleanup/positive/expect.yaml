@@ -4,5 +4,5 @@ findings:
     apiVersion: v1
     kind: Node
     name: worker-1
-  min_severity: low
+  min_severity: medium
   field: kubelet.flags

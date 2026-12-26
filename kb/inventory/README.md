@@ -466,3 +466,11 @@ Real kubeadm upgrades from 1.34 to 1.35 (S10 control; S13 control and fault runs
 - **Reporting.** S10 and S13 motivated this change, so their results with `kb-v1.1` are in-sample. Report them separately from the `kb-v1` results of E1.
 - **Not verified:** the kubelet's startup failure with the flag was not observed in a run. The severity follows the 1.35 release note.
 - **Verified:** the author verified the three entries on 2026-12-26. The KB, with `kb/VERSION`, is tagged `kb-v1.1`. `kb-v1` stays as tagged, and E1 used it.
+
+## kb-v1.2: the kubeadm-cleanup finding becomes medium
+
+One change: `k8s-1.35-kubelet-pod-infra-container-image-flag-kubeadm-cleanup` goes from low to medium.
+
+- **Why.** kubeadm 1.35 removes the flag only when `kubeadm upgrade` runs on the node. A kubelet replaced without that step does not start. A public home-lab post describes this failure on a real node (the URL is in the entry's notes); it does not say whether `kubeadm upgrade node` had run.
+- **Reporting.** `kb-v1` stays the version for E1 and the held-out incident study. S10 and S13 remain in-sample for this entry.
+- **Verified:** the author verified the entry on 2026-12-26. The KB, with `kb/VERSION`, is tagged `kb-v1.2`. `kb-v1` and `kb-v1.1` stay as tagged.

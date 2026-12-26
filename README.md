@@ -40,7 +40,7 @@ It never changes the cluster by itself, and it installs with one Helm command on
 | Dashboard | React 18, TypeScript, Vite, IBM Carbon (dark theme by default), TanStack Query; the API client is generated from OpenAPI |
 | LLM | Any OpenAI-compatible endpoint: a hosted model, or an in-cluster llama.cpp server with Qwen2.5 |
 | Packaging | Helm chart with four CRDs: `UpgradeAssessment`, `RolloutMonitor`, `NodeReport` and `NodeFacts` |
-| Knowledge base | Declarative YAML entries with typed checks, each quoting a primary source; now at `kb-v1.1` (E1 used the frozen `kb-v1`) |
+| Knowledge base | Declarative YAML entries with typed checks, each quoting a primary source; now at `kb-v1.2` (E1 used the frozen `kb-v1`) |
 | Testbed | kind (Tier 1); kubeadm on Multipass or Azure VMs for real upgrades (Tier 2); Calico |
 
 ## Scenarios tested
