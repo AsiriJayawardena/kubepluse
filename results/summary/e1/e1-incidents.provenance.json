@@ -1,0 +1,54 @@
+{
+  "cni": null,
+  "command": "python -m experiments.e1.run_incidents --frozen <checkout of 04e065d>",
+  "config": "experiments/e1/config.yaml",
+  "config_sha256": "cdc7fdf7c1187939fdb47884a1ab84d8c8efd8572dd6bdde1183e2956280385a",
+  "experiment": "E1-incidents",
+  "git_dirty": true,
+  "git_sha": "69212a06b6ee5257fe88b8032d23a82b10648ca0",
+  "incident_files_commit": "69212a06b6ee5257fe88b8032d23a82b10648ca0",
+  "kb_tag": "kb-v1",
+  "kb_version_reported": [
+    "unversioned+1db01781c5e7"
+  ],
+  "kind_version": null,
+  "kubepulse_git_sha": "04e065dd9753ec7131c8f7f2e8200d712ecd8014",
+  "mode": "final",
+  "models": {},
+  "node_image": null,
+  "notes": [
+    "Labels: kb_gap 7, model_gap 4.",
+    "Tool cells: findings on a trigger object under the trigger's category, and all findings.",
+    "Rules fixed before the run: experiments/e1/incidents/README.md. Never pooled with Tier 1."
+  ],
+  "platform": {
+    "machine": "AMD64",
+    "python": "3.12.0",
+    "release": "11",
+    "system": "Windows"
+  },
+  "prereg_sha256": "dc952dbf56e6111d0d337704eab5ac2016e7fa16ea105c0a2b2464a278f5212e",
+  "profile": null,
+  "reviewed": {},
+  "run_id": "20261226T121850Z-69212a06b6ee-dirty",
+  "runner_sha256": "6a8866c36f02c43848576b2194e883e3d2e01430d1e9114e3447cfdfd205459c",
+  "scenario": null,
+  "seed": 1,
+  "seeds": {
+    "PYTHONHASHSEED_1": 1,
+    "PYTHONHASHSEED_2": 2
+  },
+  "table": "e1-incidents",
+  "title": "E1: held-out incident study, one row per public outage",
+  "tool_sha256": {
+    "kubent": "5d40b55bfaa06a8b71ea3fea02f9c0e95d54d073ba47d4e8f825f4ab90ef3a48",
+    "kubepug": "8763bbb28a33d591f8292dc762aebafcef742009e78d493ddc76dfa26858a2a4",
+    "pluto": "e28e219ee268a4b01802fa563a9965eda93a7a8bbfd84f3ad551e93b8f97db57"
+  },
+  "tool_versions": {
+    "kubent": "5:48PM INF version 0.7.3 (git sha 57480c07b3f91238f12a35d0ec88d9368aae99aa)",
+    "kubepug": "kubepug-v1.7.1.exe: Shows all the deprecated objects in a Kubernetes cluster allowing the operator to verify them before upgrading the cluster.",
+    "pluto": "Version:5.24.7 Commit:34b8b64abd66f0360a16b66c6101e03e1e648910"
+  },
+  "written_at": "2026-12-26T12:19:29Z"
+}

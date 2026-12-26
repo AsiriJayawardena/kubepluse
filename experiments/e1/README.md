@@ -16,6 +16,7 @@ From the repository root (Git Bash on Windows). `VIRTUAL_ENV=` keeps uv on core'
 | Re-analyse a run directory | `VIRTUAL_ENV= uv run --project core python -m experiments.e1.analyze results/e1/final/<run-id> [--adjudication experiments/e1/adjudication/<run-id>.csv]` |
 | Tables for the latest final run into `results/summary/e1/` | `make summary`, or `VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 results/e1/final/<run-id>` |
 | Tables for a dev run (into the run directory, never `results/summary/`) | `VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 results/e1/dev/<run-id> --allow-dev` |
+| Held-out incident study on the frozen code and KB (needs a checkout of `04e065d`; see [`incidents/README.md`](incidents/README.md)) | `VIRTUAL_ENV= uv run --frozen --project DIR/core python -m experiments.e1.run_incidents --frozen DIR` |
 | One synthetic snapshot | `VIRTUAL_ENV= uv run --project core python -m experiments.e1.synth OUT --objects 5000 --seed 5001 [--plant api-1.25]` |
 | Harness tests | `make test-experiments`, or `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests` |
 | Re-record the tool outputs the tests read (synthetic manifests) | `VIRTUAL_ENV= uv run --project core python -m experiments.tests.data.record_samples` |
