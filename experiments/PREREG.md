@@ -12,7 +12,7 @@ To freeze a section, the author resolves every `AUTHOR: confirm` item (keep, cha
 
 ## E1: pre-change analysis (RQ1)
 
-**Status:** DRAFT, not frozen. Drafted 2026-12-23; the author decided every open item on 2026-12-26 and added the real-upgrade group (E1.3). No E1 evaluation run exists; development used synthetic inputs only.
+**Status:** frozen 2026-12-26 by the author.
 
 ### E1.1 Question and hypotheses
 
@@ -179,7 +179,7 @@ Baselines are API scanners by design. Their rows in the other categories show wh
 - **C1, synthetic series.** `experiments/e1/synth.py`: sizes 1,000, 5,000, 20,000 and 50,000 objects with seeds 1001, 5001, 20001 and 50001; server v1.24.17; about one node per 150 objects with NodeFacts; no planted risks. Each size is analysed at target 1.25 (one minor) and at 1.38 (the widest span the KB covers) with `--include-readiness`.
 - **C2, measures.** In-process time of `kubepulse.cli.main` (load, analyse, write the report), the process's peak resident set (Windows `PeakWorkingSetSize`, Linux `ru_maxrss`), and the process wall time, which adds interpreter start and `uv run`. Five repetitions plus one warm-up (repetition 0, recorded and excluded), reported as median and IQR.
 - **C3, real snapshots.** Every snapshot input of E1.3, with the same five repetitions plus warm-up.
-- **C4, machine.** One machine for every measurement, recorded in the manifest (`platform`), with no other heavy load: the development laptop (Intel Core i5-10300H, 4 cores and 8 threads, 16 GB RAM, Windows 11), with the kind cluster stopped and no other agent session or test run active. Development measurements used at most 5,000 objects; the 20k and 50k sizes run only in `--final`.
+- **C4, machine.** One machine for every measurement, recorded in the manifest (`platform`), with no other load: an Azure `Standard_D4as_v6` VM (4 vCPUs, 16 GB RAM, not burstable) in `southindia` with Ubuntu 22.04 LTS, created for E1 and used for nothing else. The manifest does not name the CPU, so `lscpu` output is kept next to it. The author chose the VM over the development laptop on 2026-12-26, before the freeze and before any evaluation run, because the laptop is rarely idle. The physical host is shared with other tenants, which can add noise; the repetitions, median and IQR of C2 show it. Development measurements used at most 5,000 objects; the 20k and 50k sizes run only in `--final`.
 
 ### E1.10 Held-out incident study
 

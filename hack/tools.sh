@@ -25,11 +25,12 @@ KUBENT_VERSION="0.7.3"    # doitintl/kube-no-trouble, published 2024-08-30, no c
 KUBEPUG_VERSION="v1.7.1"  # kubepug/kubepug, published 2023-10-18, kubepug_1.7.1_checksums.txt
 # kube-no-trouble releases ship no checksums and GitHub reports no asset digest for 0.7.3, so these
 # are trust-on-first-use values: the sha256 of the archive downloaded over HTTPS from the release
-# page on 2026-12-23. A platform without a pinned value is refused rather than installed unchecked.
+# page (windows-amd64 on 2026-12-23, linux-amd64 on 2026-12-26). A platform without a pinned value is refused rather than installed unchecked.
 # (A function rather than an associative array: macOS ships bash 3.2.)
 kubent_sha256() { # os-arch
   case "$1" in
     windows-amd64) echo "c248d1287f28b25bd9dfac7173b01e77ae31d608c3b1ce0fd90856b5c82d1a64" ;;
+    linux-amd64) echo "ac96ace138f18a864a6b5bd64643cecbab2887f868da35853812cfdecd307b6d" ;;
     *) echo "" ;;
   esac
 }

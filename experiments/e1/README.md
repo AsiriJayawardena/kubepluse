@@ -31,6 +31,15 @@ From the repository root (Git Bash on Windows). `VIRTUAL_ENV=` keeps uv on core'
 5. `make summary` writes `results/summary/e1/*.{csv,md,tex,provenance.json}`.
 6. Commit `results/summary/e1/` and the adjudication file.
 
+### Machine for the final run
+
+The final run uses one Azure VM that runs nothing else (PREREG E1.9, C4): `Standard_D4as_v6` in `southindia`, image `Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:22.04.202612120`, in its own resource group `kubepulse-e1`. SSH is open to one address only, and the VM shuts down daily.
+
+- **Teardown, written down before the VM is created:** `az group delete --name kubepulse-e1 --yes`
+- **Code:** a git bundle of the frozen commit and the `kb-v1` tag, cloned on the VM, so the gates see a clean tree.
+- **Inputs:** only the run directories that `config.yaml` names, copied after the freeze commit and checked by sha256.
+- **Results:** the run directory is copied back to `results/e1/final/` and checked by sha256 before teardown. Labelling and the tables are done on the author's machine.
+
 ## Run directory
 
 `results/e1/<dev|final>/<run-id>/` (data-formats §7), where `<run-id>` is `<UTC time>-<git sha12>[-dirty]`:
@@ -55,7 +64,7 @@ Each is the latest GitHub release on 2026-12-23. Archives are verified by `hack/
 | Tool | Version, date | Archive URL (`<os>_<arch>`) | Archive sha256 (published) | Installed binary sha256 (windows/amd64) |
 |---|---|---|---|---|
 | Pluto | v5.24.7, 2026-12-10 | `https://github.com/FairwindsOps/pluto/releases/download/v5.24.7/pluto_5.24.7_<os>_<arch>.tar.gz` | from `checksums.txt`: windows_amd64 `c44305defdd71014da05123a634fe59bee29d2841b341c0d33815b58f5ce4013`, linux_amd64 `32893d46f2af9de39c124e09be8ab64bfbe36479c672fd4528b304907e7df7cb` | `e28e219ee268a4b01802fa563a9965eda93a7a8bbfd84f3ad551e93b8f97db57` |
-| kubent | 0.7.3, 2024-08-30 | `https://github.com/doitintl/kube-no-trouble/releases/download/0.7.3/kubent-0.7.3-<os>-<arch>.tar.gz` | none published, and GitHub reports no asset digest. Pinned at first download on 2026-12-23: windows-amd64 `c248d1287f28b25bd9dfac7173b01e77ae31d608c3b1ce0fd90856b5c82d1a64` (14,213,962 bytes, equal to the size GitHub reports). Other platforms are refused until a value is pinned | `5d40b55bfaa06a8b71ea3fea02f9c0e95d54d073ba47d4e8f825f4ab90ef3a48` |
+| kubent | 0.7.3, 2024-08-30 | `https://github.com/doitintl/kube-no-trouble/releases/download/0.7.3/kubent-0.7.3-<os>-<arch>.tar.gz` | none published, and GitHub reports no asset digest. Pinned at first download on 2026-12-23: windows-amd64 `c248d1287f28b25bd9dfac7173b01e77ae31d608c3b1ce0fd90856b5c82d1a64` (14,213,962 bytes, equal to the size GitHub reports). linux-amd64, pinned the same way on 2026-12-26: `ac96ace138f18a864a6b5bd64643cecbab2887f868da35853812cfdecd307b6d` (13,885,177 bytes, equal to the size GitHub reports). Other platforms are refused until a value is pinned | `5d40b55bfaa06a8b71ea3fea02f9c0e95d54d073ba47d4e8f825f4ab90ef3a48` |
 | kubepug | v1.7.1, 2023-10-18 | `https://github.com/kubepug/kubepug/releases/download/v1.7.1/kubepug_<os>_<arch>.tar.gz` (`.zip` on Windows) | from `kubepug_1.7.1_checksums.txt`: windows_amd64.zip `384e4fee8098e4c07322998cdfd2ebd96ed634e9cfbf96a9b9af7fdf346ab336`, linux_amd64 `8343e018795c33c59535423a78d56d8bef5402453c6f9dcac5a6659ed701200a` | `8763bbb28a33d591f8292dc762aebafcef742009e78d493ddc76dfa26858a2a4` |
 
 Version strings as printed: `pluto version` gives `Version:5.24.7 Commit:34b8b64abd66f0360a16b66c6101e03e1e648910`; `kubent --version` gives `version 0.7.3 (git sha 57480c07b3f91238f12a35d0ec88d9368aae99aa)` on stderr; `kubepug version` gives `GitVersion: v1.7.1` and `GoVersion: go1.21.3`. A `--final` run refuses when a binary's version output does not name the pinned version, or when the kubepug database's sha256 differs.
