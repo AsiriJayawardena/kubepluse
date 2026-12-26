@@ -139,10 +139,12 @@ def test_s4_scores_both_detectors_from_when_core_knew(tmp_path: Path) -> None:
     s = scored(tmp_path, "S4", "r", "fault")
     rules, did = s["pairs"]["rules/baseline"], s["pairs"]["did/cohort"]
     assert (rules["ttd_s"], rules["ttd_window_s"], rules["lead_s"]) == (90, 60, -70)
-    assert did["ttd_s"] == 270 and s["first_raise_s"] == 300
+    assert did["ttd_s"] == 270
+    assert s["first_raise_s"] == 300
     v = analyze.verdicts([s], CONFIG)
     assert v["H2a"]["holds"] is False  # the static rule was faster
-    assert v["H2b"]["holds"] is True and v["H2c"]["holds"] is True
+    assert v["H2b"]["holds"] is True
+    assert v["H2c"]["holds"] is True
 
 
 @pytest.mark.parametrize(
@@ -164,7 +166,8 @@ def test_rollout_pairs_apply_to_s4_only(tmp_path: Path) -> None:
     write_run(tmp_path, "S5", "r", "fault", dets=[det(60, feature="probe_dns_success", entity="any")])
     pairs = scored(tmp_path, "S5", "r", "fault")["pairs"]
     assert pairs["rules/baseline"]["detected"] is True
-    assert "detected" not in pairs["did/cohort"] and pairs["did/cohort"]["could_score"] is False
+    assert "detected" not in pairs["did/cohort"]
+    assert pairs["did/cohort"]["could_score"] is False
 
 
 def test_s8_is_scored_by_its_incident_and_a_tied_detection_breaks_h2d(tmp_path: Path) -> None:
@@ -172,7 +175,8 @@ def test_s8_is_scored_by_its_incident_and_a_tied_detection_breaks_h2d(tmp_path: 
     write_run(tmp_path, "S8", "ok", "fault", incidents=[{**inc, "cause": {"change_id": "c_1"}}])
     s = scored(tmp_path, "S8", "ok", "fault")
     assert all("detected" not in p for p in s["pairs"].values())
-    assert s["incident"]["opened_after_s"] == 125 and s["incident"]["type_correct"]
+    assert s["incident"]["opened_after_s"] == 125
+    assert s["incident"]["type_correct"]
     assert analyze.verdicts([s], CONFIG)["H2d"]["holds"] is True
     write_run(tmp_path, "S8", "tied", "fault", dets=[det(60, rollout_id="r_9")])
     assert analyze.verdicts([scored(tmp_path, "S8", "tied", "fault")], CONFIG)["H2d"]["holds"] is False
@@ -191,13 +195,15 @@ def test_false_alarms_count_episodes_in_healthy_time_only(tmp_path: Path) -> Non
     # holt-winters could score from the first poll that saw its models, an hour before the action
     assert f["holt-winters/baseline"]["false_alarms"]["exposure_h"] == 1
     c = scored(tmp_path, "S4", "c", "control")["pairs"]["rules/baseline"]
-    assert c["false_alarms"]["exposure_h"] == 4.25 and len(c["false_alarms"]["episodes"]) == 1
+    assert c["false_alarms"]["exposure_h"] == 4.25
+    assert len(c["false_alarms"]["episodes"]) == 1
 
 
 def test_a_detector_without_models_has_no_exposure(tmp_path: Path) -> None:
     write_run(tmp_path, "S7", "r", "fault", models=False)
     row = scored(tmp_path, "S7", "r", "fault")["pairs"]["isolation-forest/baseline"]
-    assert row["could_score"] is False and row["false_alarms"]["exposure_h"] == 0
+    assert row["could_score"] is False
+    assert row["false_alarms"]["exposure_h"] == 0
 
 
 def test_a_raised_recommendation_in_a_healthy_rollout_breaks_h2c(tmp_path: Path) -> None:
@@ -216,7 +222,8 @@ def test_analyze_uses_the_replacement_and_lists_the_excluded_run(tmp_path: Path)
     m = analyze.analyze(CONFIG, tmp_path)
     assert [r["id"] for r in m["runs"]] == ["e2-s7-fault-1-r1"]
     reasons = {e["id"]: e["reason"] for e in m["excluded"]}
-    assert "not reportable" in reasons["e2-s7-fault-1"] and reasons["e2-s4-fault-1"] == "not run"
+    assert "not reportable" in reasons["e2-s7-fault-1"]
+    assert reasons["e2-s4-fault-1"] == "not run"
     row = next(r for r in m["recall"] if r["scenario"] == "S7" and r["pair"] == "rules/baseline")
     assert (row["detected"], row["runs"], row["ttd_s"]["median"]) == (1, 1, 150)
 

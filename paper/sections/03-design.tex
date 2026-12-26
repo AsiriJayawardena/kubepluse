@@ -19,21 +19,20 @@
 \centering
 \IfFileExists{figures/architecture.pdf}%
   {\includegraphics[width=\textwidth]{figures/architecture}}%
-  {\fbox{\parbox[c][333bp][c]{0.97\textwidth}{\centering\authorwrites{Export
-   paper/diagrams/system/architecture.drawio to figures/architecture.pdf (this box has its size)}}}}
-\caption{\aidraft{Architecture of \sysname: a leader-elected core service, and an agent and a canary on
-every node.}}
+  {\fbox{\parbox[c][296bp][c]{0.97\textwidth}{\centering\authorwrites{Run python
+   paper/diagrams/tools/build.py --pdf to write figures/architecture.pdf (this box has its size)}}}}
+\caption{\aidraft{How \sysname works. Agents and the API server supply data (top), the core answers one
+question before, during and after a change, and suggests a fix on request (middle), and the operator
+decides (bottom right).}}
 \label{fig:architecture}
 \end{figure*}
 
 \subsection{Overview}
 \label{sec:design-overview}
 
-\aidraft{\sysname installs with one Helm chart (Fig.~\ref{fig:architecture}). \emph{Before} an upgrade,
-the analyzer compares a snapshot of the cluster with a KB of the target version's changes.
-\emph{During} the rollout, node agents feed detectors that recommend whether to continue, investigate
-or pause. \emph{Afterwards}, or on any day, the incident engine groups the signals of one failure, and
-a language model can suggest a fix. Three rules hold throughout: \sysname never reads Secrets,
+\aidraft{\sysname installs with one Helm chart (Fig.~\ref{fig:architecture}). Its core
+service answers one question \emph{before} an upgrade, one \emph{during} the rollout and one
+\emph{after} any failure; the subsections below follow that order. Three rules hold throughout: \sysname never reads Secrets,
 everything that leaves the cluster is redacted first, and no code path applies a fix to the
 cluster. We follow scenario S1, a replay of the Reddit outage.}
 

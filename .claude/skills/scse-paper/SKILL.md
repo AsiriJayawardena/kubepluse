@@ -29,8 +29,8 @@ Re-check this table on the site when the author asks, and record the access date
 - **Layout:**
   - `paper/main.tex`
   - `paper/sections/*.tex`
-  - `paper/figures/architecture.pdf`: exported from `paper/diagrams/system/architecture.drawio`
-  - `paper/tables/` and `paper/generated/`: written only by two generators, each with a provenance file:
+  - `paper/figures/architecture.pdf`: written by `python paper/diagrams/tools/build.py --pdf` (Chrome or Edge, no draw.io needed)
+  - `paper/tables/` and `paper/generated/`: written only by two generators, each with a provenance file (except `tables/abbreviations.tex`, the hand-written table of abbreviations and terms):
     - `python -I paper/tools/e1_numbers.py`: RQ1 table, held-out incidents, check kinds and their numbers (from `results/summary/e1` and the KB at tag `kb-v1`)
     - `python paper/tools/scenario_table.py`: development runs (from `results/scenarios` and `results/tier2`)
 - `make paper` builds with latexmk. It fails on undefined references, overfull boxes above 1 pt, missing figures, or more than 6 pages.

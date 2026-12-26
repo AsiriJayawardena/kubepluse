@@ -5,7 +5,7 @@ figure needs no manual export. Text is laid out with the real Times New Roman me
 
 - svg(d, embed=True): the SVG carries the draw.io XML in its `content` attribute, so the README
   image opens and edits in draw.io.
-- pdf(d, path): one page of exactly the diagram's size, 1 px = 1 pt, fonts embedded.
+- pdf(d, path): one page of the diagram's size, 1 px = 1 pt, fonts embedded.
 """
 
 from __future__ import annotations
@@ -119,15 +119,18 @@ def _arrow(a: tuple[float, float], b: tuple[float, float]) -> str:
             'fill="#000000"/>')
 
 
-def svg(d: dlib.Diagram, scale: float = 1, embed: bool = False, unit: str = "") -> str:
-    attrs = (f'xmlns="http://www.w3.org/2000/svg" width="{_n(d.width * scale)}{unit}" '
-             f'height="{_n(d.height * scale)}{unit}" viewBox="0 0 {_n(d.width)} {_n(d.height)}" '
+def svg(d: dlib.Diagram, scale: float = 1, embed: bool = False, unit: str = "",
+        pad: float = 0) -> str:
+    """`pad` is a white margin on every side, so that borders at the edge are not cut in half."""
+    w, h = d.width + 2 * pad, d.height + 2 * pad
+    attrs = (f'xmlns="http://www.w3.org/2000/svg" width="{_n(w * scale)}{unit}" '
+             f'height="{_n(h * scale)}{unit}" viewBox="{_n(-pad)} {_n(-pad)} {_n(w)} {_n(h)}" '
              'font-family="Times New Roman, Liberation Serif, Times, serif"')
     if embed:
         xml = ET.tostring(d.to_xml(), encoding="unicode")
         attrs += f' content="{escape(xml, quote=True)}"'
     parts = [f"<svg {attrs}>", f"<title>{escape(d.name)}</title>",
-             f'<rect width="{_n(d.width)}" height="{_n(d.height)}" fill="#FFFFFF"/>']
+             f'<rect x="{_n(-pad)}" y="{_n(-pad)}" width="{_n(w)}" height="{_n(h)}" fill="#FFFFFF"/>']
     late = [c for c in d._parent_first() if c.kind in ("badge", "obadge")]
     cells = [c for c in d._parent_first() if c.kind not in ("badge", "obadge")]
     for c in cells:
@@ -173,10 +176,11 @@ def browser() -> str:
 
 def pdf(d: dlib.Diagram, path: Path) -> None:
     """Print the SVG to a one-page PDF. The only metadata is the diagram's name (double-blind)."""
-    size = f"{_n(d.width)}pt {_n(d.height)}pt"
+    pad = 0.75
+    size = f"{_n(d.width + 2 * pad)}pt {_n(d.height + 2 * pad)}pt"
     page = (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{escape(d.name)}</title><style>"
             f"@page{{size:{size};margin:0}}html,body{{margin:0;padding:0}}svg{{display:block}}</style>"
-            f"</head><body>{svg(d, unit='pt')}</body></html>")
+            f"</head><body>{svg(d, unit='pt', pad=pad)}</body></html>")
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         src, out = Path(tmp) / "figure.html", Path(tmp) / "figure.pdf"

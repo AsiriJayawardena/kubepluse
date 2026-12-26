@@ -1,0 +1,25 @@
+% Abbreviations and Kubernetes terms used in the paper. Written by hand (AI-drafted; the author checks
+% it) and included by sections/01-introduction.tex. Only terms the paper uses, one line each. The
+% longer list for readers of the repository is in the root README.
+\begin{tabular*}{\columnwidth}{@{}l@{\hspace{4pt}}l@{\extracolsep{\fill}}l@{\extracolsep{0pt}\hspace{4pt}}l@{}}
+\toprule
+API & application programming interface & MAD & median absolute deviation \\
+BGP & Border Gateway Protocol & MTU & maximum transmission unit \\
+DNS & Domain Name System & OOM & out of memory \\
+KB & knowledge base & PDB & pod disruption budget \\
+LLM & large language model & RQ & research question \\
+\end{tabular*}
+
+\begin{tabular*}{\columnwidth}{@{}l@{\hspace{5pt}}l@{\extracolsep{\fill}}}
+\midrule
+node; pod & a cluster machine; containers that run together on it \\
+control plane & the components that manage the cluster \\
+kubelet; kubeadm & runs a node's pods; installs and upgrades clusters \\
+label; selector & a tag on an object; a rule that picks objects by label \\
+taint; toleration & keeps pods off a node; exempts a pod from a taint \\
+cordon; drain & stop new pods on a node; evict the pods it runs \\
+route reflector & a node that passes BGP routes on to the others \\
+canary & our small pod that tests the pod network on each node \\
+cohort & the upgraded nodes, or the nodes still pending \\
+\bottomrule
+\end{tabular*}

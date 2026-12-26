@@ -65,9 +65,13 @@
 % submission mode, so no unrevised paragraph can be submitted. Robust, so it also works in
 % captions. The author rewrites each paragraph and then removes the wrapper.
 \definecolor{aidraftblue}{RGB}{0,45,140}
+% The colour change would allow a column break between a heading and its first paragraph; \nobreak
+% there keeps them together, as they are without the wrapper.
+\makeatletter
 \DeclareRobustCommand{\aidraft}[1]{%
   \ifsubmission\errmessage{AI-drafted text not yet revised by the author}%
-  \else{\color{aidraftblue}#1}\fi}
+  \else{\color{aidraftblue}\ifvmode\if@nobreak\nobreak\fi\fi #1}\fi}
+\makeatother
 
 % Numbers generated from results/summary (make summary). Never type results by hand.
 \InputIfFileExists{generated/macros.tex}{}{}

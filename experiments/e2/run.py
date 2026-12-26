@@ -41,6 +41,12 @@ CONFIG = REPO / gates.E2_CONFIG_REL
 TOKEN_ENV = "KUBEPULSE_DASHBOARD_TOKEN"  # noqa: S105 - the variable's name, not a token
 
 
+def say(line: str) -> None:
+    """One progress line, shown at once: a slot runs detached for hours and its log is followed."""
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
 def load_config(path: Path = CONFIG) -> dict[str, Any]:
     config: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
     return config
@@ -84,7 +90,7 @@ def execute(config: dict[str, Any], run: dict[str, Any], *, warmup_s: int) -> di
         raise SystemExit(f"{out} already exists; a run id is used once")
     token = secrets.token_urlsafe(32)
     env = {**os.environ, TOKEN_ENV: token, "KP_WARMUP_S": str(warmup_s)}
-    print(f"[{manifest.utc_now()}] {run_id}: {scenario} {mode}, warm-up {warmup_s} s", flush=True)
+    say(f"[{manifest.utc_now()}] {run_id}: {scenario} {mode}, warm-up {warmup_s} s")
     started, t0 = manifest.utc_now(), time.monotonic()
     code = subprocess.run(  # noqa: S603 - fixed command, ids from the frozen schedule
         command(config, scenario, mode, run_id), cwd=REPO, env=env, check=False
@@ -103,7 +109,7 @@ def execute(config: dict[str, Any], run: dict[str, Any], *, warmup_s: int) -> di
         "replace_reason": needs_replacement(result),
         "token_leaks": leaks,
     }
-    print(f"[{manifest.utc_now()}] {run_id}: exit {code}, replace: {row['replace_reason']}", flush=True)
+    say(f"[{manifest.utc_now()}] {run_id}: exit {code}, replace: {row['replace_reason']}")
     if leaks:
         raise SystemExit(f"{run_id}: the dashboard token was written to {leaks}; stopping")
     return row
@@ -163,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.plan:
         for slot in config["schedule"]:
-            print(f"slot {slot['slot']}: " + ", ".join(r["id"] for r in slot["runs"]))
+            say(f"slot {slot['slot']}: " + ", ".join(r["id"] for r in slot["runs"]))
         return 0
 
     if a.dev:
@@ -181,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--final takes its runs and its warm-up from the frozen config")
     results = gates.run_gates(REPO, "E2", mutating=True, context=config["context"])
     for g in results:
-        print(f"gate {g.name}: {'pass' if g.passed else 'FAIL'} - {g.detail}", flush=True)
+        say(f"gate {g.name}: {'pass' if g.passed else 'FAIL'} - {g.detail}")
     if a.check_gates:
         return 0 if all(g.passed for g in results) else 1
     slot = next((s for s in config["schedule"] if s["slot"] == a.slot), None)

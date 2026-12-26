@@ -69,7 +69,7 @@ def main() -> int:
                 continue
             if d.name in README_IMAGES:
                 image = README_IMAGES[d.name]
-                image.write_text(svg.svg(d, scale=2, embed=True), encoding="utf-8", newline="\n")
+                image.write_text(svg.svg(d, scale=2, embed=True, pad=6), encoding="utf-8", newline="\n")
                 errors += dlib.identity_errors(image)
             if args.pdf and d.name in PAPER_FIGURES:
                 svg.pdf(d, PAPER_FIGURES[d.name])

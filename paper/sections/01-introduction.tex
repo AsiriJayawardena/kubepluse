@@ -16,7 +16,15 @@ running workloads silently depend on. One such change is the renaming of the kub
 March 2023, Reddit upgraded a production cluster from Kubernetes 1.23 to 1.24. Its Calico route
 reflectors were chosen by the node label \texttt{node-role.kubernetes.io/master}, which the
 upgrade removed; BGP peering collapsed, pod networking failed across the cluster for 314 minutes,
-and the team had to restore from backup~\cite{reddit-piday}.}
+and the team had to restore from backup~\cite{reddit-piday}. Table~\ref{tab:terms} explains the
+abbreviations and Kubernetes terms that we use.}
+
+\begin{table}[!t]
+\caption{\aidraft{Abbreviations and terms}}
+\label{tab:terms}
+\centering
+\input{tables/abbreviations.tex}
+\end{table}
 
 \aidraft{Three properties of this failure motivate our work. First, the risk lived in
 configuration, as a selector that depended on a label, rather than in an API version or in any

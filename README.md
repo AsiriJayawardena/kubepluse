@@ -14,7 +14,9 @@ It never changes the cluster by itself, and it installs with one Helm command on
 
 ![KubePulse architecture](docs/diagrams/architecture.drawio.svg)
 
-<sub>The diagram is a draw.io file. To change it, open `docs/diagrams/architecture.drawio.svg` in draw.io desktop, diagrams.net or the VS Code Draw.io Integration extension, edit it, and save. The saved file is both the draw.io source and the image shown here.</sub>
+Read it from top to bottom. Agents and the API server supply data, the core answers one question before, during and after a change, and the operator decides what to do. [Abbreviations and terms](#abbreviations-and-terms) explains the words used here.
+
+<sub>This image and the paper's figure come from one source: change `architecture()` in `paper/diagrams/tools/system.py`, then run `python paper/diagrams/tools/build.py --pdf`. The image also opens in draw.io, but the next build overwrites edits made there.</sub>
 
 ## What it does
 
@@ -22,7 +24,7 @@ It never changes the cluster by itself, and it installs with one Helm command on
 |---|---|
 | Pre-change analyzer | Checks a cluster snapshot against a knowledge base of version changes before an upgrade. It covers removed labels, APIs, fields and kubelet flags, new taints, changed defaults, node requirements (cgroup v2, containerd), add-on compatibility and drain blockers |
 | Runtime detectors | Watch a rollout while it runs. They compare upgraded nodes with those not yet upgraded, line changes up with rollout steps, and learn per-entity baselines. Each detection comes with a recommendation: continue, pause or investigate |
-| Remediation | Suggests fixes with an LLM, grounded in the finding, the cluster state and release notes. Each fix is validated (schema, evidence, kubeconform, server dry-run, policy) before anyone sees it, and is delivered as advice or as a pull request, never applied |
+| Remediation | Suggests fixes with an LLM, grounded in the finding, the cluster state and release notes. Code checks the format of each fix and that every name and citation comes from the evidence; kubeconform, server dry-run and policy checks are designed but do not run in the cluster yet. A fix is delivered as advice or as a pull request, never applied |
 | Node agent and canary | A small Go DaemonSet that keeps reporting over the node network when the pod network fails. Metrics travel through an OpenTelemetry Collector sidecar |
 | Incident investigation | Records every configuration change (what, when, which tool) and groups the signals about one failing workload or node into an incident. Fixed rules name the likely cause; an LLM explanation is available on request |
 | Dashboard and API | Eight views: overview, upgrade readiness, rollout monitor, incidents, nodes and workloads, timeline, finding detail and settings |
@@ -67,6 +69,49 @@ Each scenario injects a fault, or makes a harmless change as a control, and chec
 | S15 | Node outage: a worker stops | 1 | runtime (heartbeat), incident | pass |
 
 The scenario definitions are in [`docs/specs/scenarios.md`](docs/specs/scenarios.md). The full results table, with impact and detection times, is generated into `paper/tables/scenario-runs.tex` from the run directories.
+
+## Abbreviations and terms
+
+| Abbreviation | Stands for | Here |
+|---|---|---|
+| API | Application programming interface | Usually the Kubernetes API, served by the API server |
+| BGP | Border Gateway Protocol | How Calico tells nodes the routes to each other's pods |
+| CNI | Container Network Interface | The plugin that gives pods their network, such as Calico |
+| CR, CRD | Custom resource, custom resource definition | An object type added to Kubernetes, and its definition |
+| DNS | Domain Name System | Turns names into addresses; CoreDNS serves it in a cluster |
+| KB | Knowledge base | KubePulse's list of documented version changes |
+| LLM | Large language model | Suggests fixes and explains incidents, on request |
+| MTU | Maximum transmission unit | The largest packet a network link carries |
+| OOM | Out of memory | A container is killed for using more memory than its limit |
+| PDB | PodDisruptionBudget | Limits how many pods of an application may be evicted at once |
+| PR | Pull request | One way a suggested fix is delivered |
+| PVC | PersistentVolumeClaim | A request for storage that outlives a pod |
+| REST, SSE | Representational State Transfer, Server-Sent Events | How the dashboard reads data and receives live updates |
+| RQ | Research question | RQ1 to RQ4 in [`docs/design.md`](docs/design.md) |
+
+| Kubernetes term | Meaning |
+|---|---|
+| Node, pod | A machine of the cluster; one or more containers that run together on it |
+| Control plane | The components that manage the cluster, such as the API server |
+| kubelet, kubeadm | The process that runs the pods of a node; a tool that installs and upgrades clusters |
+| DaemonSet | Runs one copy of a pod on every node |
+| Label, selector | A tag on an object; a rule that picks objects by label |
+| Taint, toleration | A mark that keeps pods off a node; a pod's exemption from it |
+| Cordon, drain | Stop new pods on a node; evict the pods it runs. Both come before a node's upgrade |
+| Admission webhook | A service the API server asks before it accepts an object |
+| Route reflector | A node that passes BGP routes on to the other nodes |
+
+| KubePulse term | Meaning |
+|---|---|
+| Snapshot | A stored copy of the cluster's objects and node facts, the analyzer's only input |
+| Context graph | The objects of a snapshot and the links between them |
+| Finding | An object that an upgrade would affect, with the evidence and a severity |
+| Canary | A small pod on every node that tests the pod network |
+| Cohort | The nodes already upgraded, or those not yet upgraded |
+| Baseline, step, cohort mode | Compare a node with fixed rules and its own history; the cluster before and after a rollout step; upgraded nodes with the rest |
+| Change journal | The record of what changed on an object, when, and which tool did it |
+| Incident | Everything known about one failure, with its likely cause |
+| Control and data channel | The agent's reports to the API server over the node network; the metrics sent to the metrics store |
 
 ## Quick start on kind
 
