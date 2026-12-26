@@ -20,7 +20,7 @@ description: Contract and procedure for KubePulse fault scenarios - the scenario
 | `collect.sh` | no | Evidence into the directory passed as `$1` |
 | `recover.sh` | no | Runs after `collect.sh` (post): restores the fault and observes recovery (S15 restarts its node and waits for the incident to resolve; S14 applies a computed rollback). May emit `recover` and `remediation_applied` and amend `ground-truth.json`. `cleanup.sh` still runs and must be idempotent |
 | `cleanup.sh` | no | Defaults to `testbed/down.sh $PROFILE` |
-| `steps.sh` | runtime scenarios that model a rollout | Performs rollout steps (cordon, drain, upgrade-equivalent, uncordon) and emits `step_start` and `step_end` events |
+| `steps.sh` | runtime scenarios that model a rollout | Performs rollout steps (cordon, drain, upgrade-equivalent, uncordon) and emits `step_start` and `step_end` events. Normally it starts together with the action. When `scenario.env` sets `ACTION_ON_EVENT`, the runner starts it first and holds the action until it emits that event (at most `ACTION_WAIT_S`), so the action falls inside a step (S1 live) |
 | `manifests/` | no | YAML used by setup |
 | `README.md` | yes | What it reproduces, how to run, known gaps |
 
@@ -34,7 +34,7 @@ Every mutating script sources `testbed/lib.sh`, calls `load_profile` and `requir
 2. With `--baselines`: Pluto, kubent and kubepug against the live cluster
 3. `kubepulse analyze` if the CLI is on PATH, or the in-cluster analysis when run with `--with-kubepulse`
 4. Baseline verify
-5. `steps.sh` (if present) running concurrently with the fault or control action
+5. `steps.sh` (if present) running concurrently with the fault or control action, or, with `ACTION_ON_EVENT`, started first
 6. Poll `verify.sh` until impact or timeout
 7. `collect.sh` → `recover.sh` (if present) → `snapshot-post/` → copy detections from core (`--with-kubepulse`) → `result.json` → cleanup
 

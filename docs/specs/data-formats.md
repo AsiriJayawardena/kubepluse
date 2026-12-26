@@ -837,7 +837,7 @@ Layout: `results/<scenarios|e1|e2|e3|e4|overhead|incidents>/<id>/<run-id>/`. Inc
 | File | Content |
 |---|---|
 | `manifest.json` | `git_sha`, `git_dirty`, `kb_tag`, `scenario`, `mode`, `profile`, `kind_version`, `node_image`, `cni` and version, `tool_versions{}`, `models{}`, `seed`, `written_at` |
-| `events.jsonl` | `{"ts", "event", ...}`, where `event` is one of `setup_start`, `setup_done`, `snapshot_pre`, `analyze_start`, `analyze_done`, `analyze_failed`, `step_start`, `step_end`, `inject`, `detect`, `impact`, `no_impact`, `recover`, `remediation_applied` |
+| `events.jsonl` | `{"ts", "event", ...}`, where `event` is one of `setup_start`, `warmup_start`, `warmup_done`, `setup_done`, `snapshot_pre`, `analyze_start`, `analyze_done`, `analyze_failed`, `step_start`, `step_end`, `cp_upgraded` (S1 live: the action follows it), `inject`, `detect`, `impact`, `no_impact`, `recover`, `remediation_applied` |
 | `verify.jsonl` | One line per probe: `{"ts", "metric", "value", "state"}` |
 | `snapshot-pre/`, `snapshot-post/` | Snapshots (§1) |
 | `findings.json` | §4 |

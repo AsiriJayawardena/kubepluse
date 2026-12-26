@@ -394,6 +394,12 @@ sys.stdout.write("%s|%s|%s\n%s\n%s\n" % (t["node_image"], t["cni"]["version"], t
   eq "S1: scenario.yaml testbed matches the profile (image, Calico, kind)" "$profile_vals" "$(printf '%s\n' "$yaml_vals" | sed -n 1p)"
   eq "S1: scenario.yaml probe_image matches scenario.env" "$probe_image" "$(printf '%s\n' "$yaml_vals" | sed -n 2p)"
   eq "S1: scenario.yaml profile matches scenario.env" "$s1_profile" "$(printf '%s\n' "$yaml_vals" | sed -n 3p)"
+  live_env() { S1_LIVE="$1" bash -c '. "$0/scenario.env" && echo "$PROFILE|$TARGET_VERSION|${SCENARIO_VARIANT:-}|${ACTION_ON_EVENT:-}|${PRECHANGE_MATCH:-}"' "$S1"; }
+  eq "S1: S1_LIVE=1 selects the live variant" "calico-rr|1.32|live|cp_upgraded|control" "$(live_env 1)"
+  eq "S1: the default has no variant and no held action" "calico-rr-v1-23|1.24|||" "$(live_env 0)"
+  check_fails "S1: S1_LIVE other than 0 or 1 is refused" live_env yes
+  check "S1: the live variant meets the contract" env S1_LIVE=1 bash "$ROOT_POSIX/scenarios/run.sh" "$S1" --check
+  check "S1: steps.sh does nothing without S1_LIVE" bash "$S1/steps.sh" "$TMP/s1-steps.jsonl"
   check "S1: inject.sh makes exactly one cluster call" sh -c '[ "$(grep -cE "^[[:space:]]*kc " "$1")" = 1 ]' sh "$S1/inject.sh"
 fi
 
@@ -415,6 +421,19 @@ contains "not reportable: errors recorded" "$(nr true '"snapshot_post_failed"' t
 contains "not reportable: last verify probe failed" "$(nr true '' false)" "impact window not fully observed"
 contains "not reportable: reused cluster" "$(nr false '' true)" "reused cluster"
 contains "run.sh result.json records not_reportable_reason" "$(cat "$ROOT_POSIX/scenarios/run.sh")" 'nr_reason="not_reportable_reason=$reason"'
+
+# the held action: extract wait_action_point and exercise it with a fake steps.sh
+sed -n '/^# BEGIN wait_action_point/,/^# END wait_action_point/p' "$ROOT_POSIX/scenarios/run.sh" >"$TMP/wap.sh"
+wap() { # STEPS-COMMAND TIMEOUT_S
+  rm -f "$TMP/wap.jsonl"
+  bash -c '. "$1"; EVENTS="$2"; export EVENTS; bash -c "$3" & STEPS_PID=$!; wait_action_point cp_upgraded "$4"; rc=$?; kill "$STEPS_PID" 2>/dev/null; exit $rc' \
+    sh "$TMP/wap.sh" "$TMP/wap.jsonl" "$1" "$2"
+}
+emit_cp="$(kp_py "$KP_JSON_PY" event cp_upgraded node=cp | tr -d '\r')"
+check "held action: starts at the steps.sh event" wap "sleep 1; echo '$emit_cp' >>\"\$EVENTS\"; sleep 20" 15
+check "held action: an event written just before steps.sh ends counts" wap "echo '$emit_cp' >>\"\$EVENTS\"" 15
+check_fails "held action: steps.sh ends without the event" wap "echo '{\"event\":\"step_start\"}' >>\"\$EVENTS\"; exit 1" 15
+check_fails "held action: the wait times out" wap "sleep 20" 2
 
 # ------------------------------------------------------------------ 5. S1 verify.sh with a fake kubectl
 section "5. S1 verify.sh against a fake kubectl (no cluster)"
@@ -570,9 +589,29 @@ check_fails "kpcore check: S14 fault needs --variant" kp_py "$KPCORE" check --co
   --scenario S14 --mode fault --window-s 1 --namespace s14 --selector a=b
 
 # ------------------------------------------------------------------ kpruntime.py (S4, S5, S7, S8 runtime checks)
+# kp_warmup with the wait and the core pod faked: the events are legal and the summary line is written
+warm() { # SECONDS
+  rm -rf "$TMP/warm"
+  mkdir -p "$TMP/warm"
+  (
+    KP_RUN_DIR="$TMP/warm" KP_EVENTS="$TMP/warm/events.jsonl" SCENARIO_ID=S7
+    # shellcheck source=scenarios/lib/kpcore.sh
+    . "$ROOT_POSIX/scenarios/lib/kpcore.sh"
+    kc() { return 0; }
+    kp_warmup "$1"
+  ) 2>/dev/null
+}
+check "kp_warmup runs to its end" warm 1
+eq "kp_warmup marks the healthy time in events.jsonl" "warmup_start warmup_done" \
+  "$(sed -n 's/.*"event":"\([a-z_]*\)".*/\1/p' "$TMP/warm/events.jsonl" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+check "kp_warmup records which models exist" grep -q '"holt-winters"' "$TMP/warm/artifacts/warmup/models.jsonl"
+check_fails "kp_warmup refuses a value that is not a number" warm soon
+
 section "kpruntime.py: detection filters, recommendation attribution, rule counters (no cluster)"
 KPRUNTIME="$ROOT/scenarios/lib/kpruntime.py"
 check "kpruntime selftest" kp_py "$KPRUNTIME" selftest
+check_fails "kpruntime check: S1 needs --node and --rollout-name" kp_py "$KPRUNTIME" check --context kind-kubepulse-x \
+  --run-dir "$(kp_native_path "$TMP/gt")" --scenario S1 --mode fault --window-s 1
 check_fails "kpruntime check: S4 needs --node and --rollout-name" kp_py "$KPRUNTIME" check --context kind-kubepulse-x \
   --run-dir "$(kp_native_path "$TMP/gt")" --scenario S4 --mode fault --window-s 1
 check_fails "kpruntime check: S8 needs --namespace, --selector, --deployment" kp_py "$KPRUNTIME" check --context kind-kubepulse-x \

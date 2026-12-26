@@ -1,6 +1,6 @@
 # E2 frozen parameters (experiments/PREREG.md, section E2). After the freeze this file changes only
 # with an amendment that names it (experiments/common/gates.py, FROZEN_PATHS).
-context: kind-kubepulse-default # created and deleted by every run
+context: kind-kubepulse-default # created and deleted by every run; a scenario may name its own
 profile: default
 
 # Healthy time on the fresh cluster before the scenario starts. holt-winters and isolation-forest
@@ -13,7 +13,7 @@ episode_gap_s: 300 # detections of one pair and entity at most this far apart ar
 expected_step_s: 60 # one point a minute per node, for feature coverage
 
 # Every (detector, mode) pair of the shipped configuration. `needs_rollout` pairs score only while a
-# rollout is watched, so they apply to S4 alone.
+# rollout is watched, so they apply to S1 and S4 alone.
 pairs:
   - {detector: rules, mode: baseline, needs_rollout: false} # the static baseline
   - {detector: holt-winters, mode: baseline, needs_rollout: false}
@@ -24,6 +24,16 @@ pairs:
 
 # Matching (PREREG E2.6): windows and features are the scenarios' own ground truth (scenario.yaml).
 scenarios:
+  S1: # the live variant: a real `kubeadm upgrade apply` of the control plane (scenarios.md, S1)
+    slug: S1-reddit-rr
+    context: kind-kubepulse-calico-rr
+    profile: calico-rr
+    env: {S1_LIVE: "1"}
+    rollout: true
+    step: cp_upgrade
+    detect_within_s: 900
+    features: [probe_cross_node_success]
+    entity: any_node_or_cluster # the fault is cluster-wide; step mode scores the cluster
   S4:
     slug: S4-cni-mtu-mismatch
     rollout: true
@@ -51,45 +61,56 @@ scenarios:
     entity: none
     incident: {entity: apps/Deployment/s8/s8-web, type: probe_failure, within_s: 360}
 
-# One virtual machine per slot, three runs in order. Every condition is once in each position.
+# One virtual machine per slot, three runs in order. Every condition is once in each position, on three
+# machines, and no slot repeats a scenario.
 schedule:
   - slot: 1
     runs:
-      - {id: e2-s4-fault-1, scenario: S4, mode: fault}
-      - {id: e2-s5-control-2, scenario: S5, mode: control}
-      - {id: e2-s7-fault-3, scenario: S7, mode: fault}
+      - {id: e2-s1-fault-1, scenario: S1, mode: fault}
+      - {id: e2-s7-control-2, scenario: S7, mode: control}
+      - {id: e2-s4-fault-3, scenario: S4, mode: fault}
   - slot: 2
     runs:
-      - {id: e2-s5-control-1, scenario: S5, mode: control}
-      - {id: e2-s7-fault-2, scenario: S7, mode: fault}
-      - {id: e2-s8-control-3, scenario: S8, mode: control}
+      - {id: e2-s4-control-1, scenario: S4, mode: control}
+      - {id: e2-s8-fault-2, scenario: S8, mode: fault}
+      - {id: e2-s5-control-3, scenario: S5, mode: control}
   - slot: 3
     runs:
-      - {id: e2-s7-fault-1, scenario: S7, mode: fault}
-      - {id: e2-s8-control-2, scenario: S8, mode: control}
-      - {id: e2-s4-control-3, scenario: S4, mode: control}
+      - {id: e2-s5-fault-1, scenario: S5, mode: fault}
+      - {id: e2-s1-control-2, scenario: S1, mode: control}
+      - {id: e2-s7-fault-3, scenario: S7, mode: fault}
   - slot: 4
     runs:
-      - {id: e2-s8-control-1, scenario: S8, mode: control}
-      - {id: e2-s4-control-2, scenario: S4, mode: control}
-      - {id: e2-s5-fault-3, scenario: S5, mode: fault}
+      - {id: e2-s7-control-1, scenario: S7, mode: control}
+      - {id: e2-s4-fault-2, scenario: S4, mode: fault}
+      - {id: e2-s8-control-3, scenario: S8, mode: control}
   - slot: 5
     runs:
-      - {id: e2-s4-control-1, scenario: S4, mode: control}
-      - {id: e2-s5-fault-2, scenario: S5, mode: fault}
-      - {id: e2-s7-control-3, scenario: S7, mode: control}
+      - {id: e2-s8-fault-1, scenario: S8, mode: fault}
+      - {id: e2-s5-control-2, scenario: S5, mode: control}
+      - {id: e2-s1-fault-3, scenario: S1, mode: fault}
   - slot: 6
     runs:
-      - {id: e2-s5-fault-1, scenario: S5, mode: fault}
-      - {id: e2-s7-control-2, scenario: S7, mode: control}
-      - {id: e2-s8-fault-3, scenario: S8, mode: fault}
+      - {id: e2-s1-control-1, scenario: S1, mode: control}
+      - {id: e2-s7-fault-2, scenario: S7, mode: fault}
+      - {id: e2-s4-control-3, scenario: S4, mode: control}
   - slot: 7
     runs:
-      - {id: e2-s7-control-1, scenario: S7, mode: control}
-      - {id: e2-s8-fault-2, scenario: S8, mode: fault}
-      - {id: e2-s4-fault-3, scenario: S4, mode: fault}
+      - {id: e2-s4-fault-1, scenario: S4, mode: fault}
+      - {id: e2-s8-control-2, scenario: S8, mode: control}
+      - {id: e2-s5-fault-3, scenario: S5, mode: fault}
   - slot: 8
     runs:
-      - {id: e2-s8-fault-1, scenario: S8, mode: fault}
-      - {id: e2-s4-fault-2, scenario: S4, mode: fault}
-      - {id: e2-s5-control-3, scenario: S5, mode: control}
+      - {id: e2-s5-control-1, scenario: S5, mode: control}
+      - {id: e2-s1-fault-2, scenario: S1, mode: fault}
+      - {id: e2-s7-control-3, scenario: S7, mode: control}
+  - slot: 9
+    runs:
+      - {id: e2-s7-fault-1, scenario: S7, mode: fault}
+      - {id: e2-s4-control-2, scenario: S4, mode: control}
+      - {id: e2-s8-fault-3, scenario: S8, mode: fault}
+  - slot: 10
+    runs:
+      - {id: e2-s8-control-1, scenario: S8, mode: control}
+      - {id: e2-s5-fault-2, scenario: S5, mode: fault}
+      - {id: e2-s1-control-3, scenario: S1, mode: control}

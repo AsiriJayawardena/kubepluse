@@ -287,6 +287,7 @@ FROZEN_PATHS = {
         "testbed",
         "scenarios/run.sh",
         "scenarios/lib",
+        "scenarios/S1-reddit-rr",
         "scenarios/S4-cni-mtu-mismatch",
         "scenarios/S5-coredns-misconfig",
         "scenarios/S7-memory-oom",

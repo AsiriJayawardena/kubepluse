@@ -92,6 +92,14 @@ spec: {nodeToNodeMeshEnabled: false, asNumber: 64512}
 - Pre-change: `k8s-1.24-kubeadm-master-label-removed` on `BGPPeer/peer-with-route-reflectors`, `spec.peerSelector`, selection `[cp] → []`, severity ≥ high (critical after adjustment).
 - Runtime: impact within 300 s, and a step-mode detection aligned with the label-removal step.
 
+**Live variant (`S1_LIVE=1`, manifest `settings.variant: live`; step mode, E2).** The same fault, watched by an installed KubePulse while a real control-plane upgrade runs.
+- **Testbed:** profile `calico-rr` (Kubernetes v1.31.2, Calico v3.29.7, 1 control plane + 3 workers), always on a fresh cluster. The setup above comes first, then the KubePulse install and warm-up, the pinned kubeadm v1.31.4 with its images pulled in advance, and a RolloutMonitor without versions. Setup waits until every node has a full reference period of `probe_success:cross_node_pod`.
+- **Step:** `steps.sh` runs `kubeadm upgrade apply v1.31.4` inside the control-plane node. It really replaces the control-plane static pods and restarts the API server; the kubelets stay on v1.31.2. When kubeadm has finished and the API server answers, `steps.sh` emits `cp_upgraded`, and the runner starts the action at that event (`ACTION_ON_EVENT`).
+- **Action:** unchanged `inject.sh` or `control.sh`. The order follows kubeadm 1.24, whose `upgrade apply` first upgrades the control plane and then removes the label (`cmd/kubeadm/app/cmd/upgrade/apply.go`, v1.24.17, `runApply`). A 1.31 patch upgrade does not touch that label, so the injection stands for it.
+- **Control:** the same real upgrade, then the no-op label. It is a healthy control-plane upgrade, so nothing may be raised.
+- **Ground truth, within 900 s of the action:** a step-mode detection with `probe_cross_node_success`, tied to the rollout, whose `step_id` is the control-plane node's `cp_upgrade` step; the recommendation rises to `investigate` or `pause`. Control: no step-mode detection, and the recommendation stays `continue`. Cohort mode cannot fire (no kubelet version changes, so no node is `upgraded`).
+- **Pre-change:** the 1.24 finding does not apply to 1.31. The analysis runs at target 1.32 and is checked like a control run (no finding at high or above).
+
 **Validation.** Run one Tier 2 kubeadm 1.23 → 1.24 upgrade with the same Calico config. Record node labels and BIRD routes after each step, and confirm the label disappears and routes collapse.
 
 **References.**

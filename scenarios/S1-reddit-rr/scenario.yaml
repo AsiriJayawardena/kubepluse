@@ -89,6 +89,27 @@ ground_truth:
         aligned_with: the label-removal step (the inject event in Tier 1; the cp_upgrade step in Tier 2)
         features: [probe_cross_node_success]
 
+live_variant:                        # S1_LIVE=1 (lib-live.sh, steps.sh); the ground truth above is unchanged
+  testbed: {profile: calico-rr, kubernetes: v1.31.2, cni: Calico v3.29.7, kubepulse: installed}
+  step: kubeadm upgrade apply v1.31.4 in the control-plane node (static pods replaced, kubelets unchanged)
+  action_at: when kubeadm has upgraded the control plane (event cp_upgraded); then inject.sh or control.sh, unchanged
+  order_source:
+    url: https://github.com/kubernetes/kubernetes/blob/v1.24.17/cmd/kubeadm/app/cmd/upgrade/apply.go
+    where: runApply, PerformControlPlaneUpgrade before RemoveOldControlPlaneLabel
+    quote: "[upgrade/postupgrade] Removing the deprecated label %s='' from all control plane Nodes."
+    retrieved: 2026-12-26
+  detect_within_s: 900               # DETECT_WINDOW_S, stepHorizonWindows (15) x 60 s
+  expected_fault:
+    - step-mode detection with probe_cross_node_success, tied to the rollout
+    - its step_id is the control-plane node's cp_upgrade step
+    - the recommendation rises to investigate or pause
+  expected_control:
+    - no step-mode detection
+    - the recommendation stays continue, during the upgrade and after the no-op label
+  not_reproduced:
+    - the version jump (1.31.2 to 1.31.4, not 1.23 to 1.24); kubeadm 1.31 has no master label to remove, so inject.sh removes it
+    - the label goes after kubeadm's last tasks (addons), a few seconds later than in kubeadm 1.24
+
 control:
   action: >-
     kubectl label nodes -l node-role.kubernetes.io/control-plane kubepulse.example.io/noop=1, then

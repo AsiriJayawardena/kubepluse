@@ -91,9 +91,9 @@ def event_ts(run: dict[str, Any], name: str) -> float | None:
 
 
 def expected_entities(run: dict[str, Any], rule: dict[str, Any]) -> set[str] | None:
-    """The entities a matching detection may name; None = any node; an empty set = none is known."""
+    """The entities a matching detection may name; None = any of the rule's kind; empty = none known."""
     kind = rule["entity"]
-    if kind == "any_node":
+    if kind in ("any_node", "any_node_or_cluster"):
         return None
     if kind == "upgraded_node":
         node = run["s4_setup"].get("node")
@@ -111,6 +111,7 @@ def matching(
     if t0 is None:
         return []
     entities = expected_entities(run, rule)
+    kinds = {"node", "cluster"} if rule["entity"] == "any_node_or_cluster" else {"node"}
     found = []
     for det in run["detections"]:
         at, window = known_at(det), ts(det.get("ts"))
@@ -122,7 +123,7 @@ def matching(
             and window is not None
             and window >= t0  # a window that ended before the action cannot have seen it
             and at <= t0 + rule["detect_within_s"]
-            and (det.get("entity_kind") == "node" if entities is None else det.get("entity") in entities)
+            and (det.get("entity_kind") in kinds if entities is None else det.get("entity") in entities)
             and features_of(det) & set(rule["features"])
         ):
             found.append(det)
@@ -150,7 +151,19 @@ def recommendation(run: dict[str, Any], start: float | None, end: float | None) 
         "first_raised_at": raised[0][0] if raised else None,
         "entities_behind": sorted({str(d.get("entity")) for d in behind}),
         "pairs_behind": sorted({pair_name(d["detector"], d["mode"]) for d in behind}),
+        "steps_behind": sorted({str(d["step_id"]) for d in behind if d["mode"] == "step"}),
     }
+
+
+def expected_steps(run: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+    """The ids of the rollout steps that this fault belongs to (S1: the control-plane upgrade)."""
+    t0 = event_ts(run, "inject")
+    steps = [s for r in run["rollouts"] for s in (r.get("context") or {}).get("steps") or []]
+    return sorted(
+        str(s.get("id"))
+        for s in steps
+        if s.get("kind") == rule.get("step") and t0 is not None and (ts(s.get("ts_start")) or t0 + 1) <= t0
+    )
 
 
 def episodes(dets: Iterable[dict[str, Any]], gap_s: float) -> list[dict[str, Any]]:
@@ -306,6 +319,8 @@ def score_run(run: dict[str, Any], planned: dict[str, Any], config: dict[str, An
             window = ts(first.get("ts")) if first else None
             row["ttd_window_s"] = window - t0 if window is not None and t0 is not None else None
             row["lead_s"] = t_impact - at if at is not None and t_impact is not None else None
+            if first and pair["mode"] == "step":
+                row["step_correct"] = str(first.get("step_id")) in expected_steps(run, rule)
         pairs[pair_name(pair["detector"], pair["mode"])] = row
     end = healthy_end(run, mode)
     after_end = None if t0 is None else t0 + float(rule["detect_within_s"])
@@ -322,6 +337,7 @@ def score_run(run: dict[str, Any], planned: dict[str, Any], config: dict[str, An
         "recommendation_after": after,
         "first_raise_s": raised - t0 if raised is not None and t0 is not None else None,
         "expected_node": sorted(expected_entities(run, rule) or []),
+        "expected_steps": expected_steps(run, rule),
         "tied_detections": len(tied),
         "rollouts": len(run["rollouts"]),
         "incident": score_incident(run, rule) if mode == "fault" else None,
@@ -383,6 +399,7 @@ def aggregate(scored: list[dict[str, Any]], config: dict[str, Any]) -> dict[str,
                     "recall_ci": [w.low, w.high],
                     "ttd_s": _spread([r["ttd_s"] for r in hits]),
                     "lead_s": _spread([r["lead_s"] for r in hits if r["lead_s"] is not None]),
+                    "step_correct": sum(r["step_correct"] for r in hits) if name.endswith("/step") else None,
                 }
             )
         for r in faults:
@@ -411,8 +428,10 @@ def aggregate(scored: list[dict[str, Any]], config: dict[str, Any]) -> dict[str,
 
 def verdicts(scored: list[dict[str, Any]], config: dict[str, Any]) -> dict[str, Any]:
     """The pre-registered hypotheses (PREREG E2.2); None = no reportable run to judge it on."""
-    s4_fault = [r for r in scored if r["scenario"] == "S4" and r["mode"] == "fault"]
-    healthy = [r for r in scored if r["scenario"] == "S4" and r["recommendation_healthy"]["windows"]]
+    during = [r for r in scored if config["scenarios"][r["scenario"]]["rollout"]]
+    upgrade_fault = [r for r in during if r["mode"] == "fault"]
+    s4_fault = [r for r in upgrade_fault if r["scenario"] == "S4"]
+    healthy = [r for r in during if r["recommendation_healthy"]["windows"]]
     others = [r for r in scored if not config["scenarios"][r["scenario"]]["rollout"]]
     cohort = [pair_name(p["detector"], p["mode"]) for p in config["pairs"] if p["mode"] == "cohort"]
 
@@ -423,7 +442,11 @@ def verdicts(scored: list[dict[str, Any]], config: dict[str, Any]) -> dict[str, 
 
     def warned(run: dict[str, Any]) -> bool:
         rec = run["recommendation_after"]
-        return rec["raised_windows"] > 0 and rec["entities_behind"] == run["expected_node"]
+        if config["scenarios"][run["scenario"]].get("step"):  # S1: it names the step that broke the cluster
+            right = bool(rec["steps_behind"]) and set(rec["steps_behind"]) <= set(run["expected_steps"])
+        else:  # S4: it names the broken node and no other
+            right = rec["entities_behind"] == run["expected_node"]
+        return rec["raised_windows"] > 0 and right
 
     def judge(rows: list[dict[str, Any]], ok: Any) -> dict[str, Any]:
         good = [r["id"] for r in rows if ok(r)]
@@ -432,7 +455,7 @@ def verdicts(scored: list[dict[str, Any]], config: dict[str, Any]) -> dict[str, 
 
     return {
         "H2a": judge(s4_fault, faster),
-        "H2b": judge(s4_fault, warned),
+        "H2b": judge(upgrade_fault, warned),
         "H2c": judge(healthy, lambda r: r["recommendation_healthy"]["raised_windows"] == 0),
         "H2d": judge(
             others,

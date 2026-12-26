@@ -11,4 +11,9 @@ KP_LOG_TAG=S1-cleanup
 load_profile "$PROFILE"
 require_sandbox_context "$KCTX"
 
+if [ "$S1_LIVE" = 1 ]; then
+  # shellcheck source=scenarios/S1-reddit-rr/lib-live.sh
+  . "$SCENARIO_DIR/lib-live.sh"
+  kpruntime_watch_stop || true
+fi
 bash "$KP_ROOT/testbed/down.sh" "$PROFILE"

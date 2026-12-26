@@ -17,6 +17,11 @@ REPO = Path(__file__).resolve().parents[2]
 CONFIG = run.load_config()
 T0 = datetime(2027, 1, 5, 12, 0, tzinfo=UTC).timestamp()  # the action
 NODE = "kubepulse-default-worker2"
+STEPS = [
+    {"id": "s_cp", "kind": "cp_upgrade", "node": "cp", "ts_start": "2027-01-05T11:58:00Z"},
+    {"id": "s_late", "kind": "cp_upgrade", "node": "cp", "ts_start": "2027-01-05T12:05:00Z"},
+    {"id": "s_node", "kind": "node_upgrade", "node": NODE, "ts_start": "2027-01-05T11:40:00Z"},
+]
 
 
 def iso(offset: float) -> str:
@@ -81,8 +86,8 @@ def write_run(
     )
     (export / "incidents.json").write_text(json.dumps(incidents or []), encoding="utf-8")
     rollouts = (
-        [{"id": "r_1", "context": {"started_at": iso(-1200)}, "history": history or []}]
-        if scenario == "S4"
+        [{"id": "r_1", "context": {"started_at": iso(-1200), "steps": STEPS}, "history": history or []}]
+        if scenario in ("S1", "S4")
         else []
     )
     (export / "rollouts.json").write_text(json.dumps(rollouts), encoding="utf-8")
@@ -98,18 +103,27 @@ def scored(repo: Path, scenario: str, run_id: str, mode: str) -> dict[str, Any]:
 # ---------------------------------------------------------------- schedule and replacement
 
 
-def test_schedule_is_three_by_two_by_four_and_balanced() -> None:
+def test_schedule_is_three_by_two_by_five_and_balanced() -> None:
     runs = [(s["slot"], i, r) for s in CONFIG["schedule"] for i, r in enumerate(s["runs"])]
     ids = [r["id"] for _, _, r in runs]
-    assert len(ids) == len(set(ids)) == 24
+    assert len(ids) == len(set(ids)) == 30
+    assert all(len({r["scenario"] for r in s["runs"]}) == 3 for s in CONFIG["schedule"])
     conditions: dict[tuple[str, str], list[tuple[int, int]]] = {}
     for slot, position, r in runs:
         assert r["id"].startswith(f"e2-{r['scenario'].lower()}-{r['mode']}-")
         conditions.setdefault((r["scenario"], r["mode"]), []).append((slot, position))
-    assert set(conditions) == {(s, m) for s in ("S4", "S5", "S7", "S8") for m in ("fault", "control")}
+    assert set(conditions) == {(s, m) for s in ("S1", "S4", "S5", "S7", "S8") for m in ("fault", "control")}
     for places in conditions.values():
         assert sorted(p for _, p in places) == [0, 1, 2]  # once in each position
         assert len({s for s, _ in places}) == 3  # on three machines
+
+
+def test_s1_runs_live_on_its_own_sandbox_cluster() -> None:
+    assert CONFIG["scenarios"]["S1"]["env"] == {"S1_LIVE": "1"}
+    both = run.contexts(CONFIG, [{"scenario": "S1"}, {"scenario": "S7"}])
+    assert both == ["kind-kubepulse-calico-rr", "kind-kubepulse-default"]
+    patterns = gates.load_sandbox_patterns(REPO)
+    assert all(gates.gate_sandbox_context(REPO, mutating=True, context=c).passed for c in both), patterns
 
 
 def test_replacement_rule_never_reads_a_detection() -> None:
@@ -162,7 +176,38 @@ def test_s4_non_matches(tmp_path: Path, bad: dict[str, Any]) -> None:
     assert scored(tmp_path, "S4", "r", "fault")["pairs"]["rules/baseline"]["detected"] is False
 
 
-def test_rollout_pairs_apply_to_s4_only(tmp_path: Path) -> None:
+def step(offset: float, step_id: str = "s_cp") -> dict[str, Any]:
+    on = {"entity": "cluster", "entity_kind": "cluster", "feature": "probe_cross_node_success"}
+    return det(offset, "mean-shift", "step", step_id=step_id, **on)
+
+
+def test_s1_step_mode_must_name_the_control_plane_step(tmp_path: Path) -> None:
+    raised = [{"ts": iso(180), "action": "pause", "reasons": ["d_mean-shift_step_120"]}]
+    base = det(60, feature="probe_cross_node_success", entity="any")
+    write_run(tmp_path, "S1", "ok", "fault", dets=[base, step(120)], history=raised)
+    s = scored(tmp_path, "S1", "ok", "fault")
+    assert s["expected_steps"] == ["s_cp"]  # not the later step, not the kubelet's
+    assert s["pairs"]["rules/baseline"]["ttd_s"] == 90
+    found = s["pairs"]["mean-shift/step"]
+    assert (found["ttd_s"], found["step_correct"]) == (150, True)
+    v = analyze.verdicts([s], CONFIG)
+    assert v["H2a"]["holds"] is None  # H2a is about cohorts: S4 only
+    assert v["H2b"]["holds"] is True
+    write_run(tmp_path, "S1", "wrong", "fault", dets=[step(120, "s_node")], history=raised)
+    wrong = scored(tmp_path, "S1", "wrong", "fault")
+    assert wrong["pairs"]["mean-shift/step"]["step_correct"] is False
+    assert analyze.verdicts([wrong], CONFIG)["H2b"]["holds"] is False
+    alarm = [{"ts": iso(60), "action": "investigate", "reasons": []}]
+    write_run(tmp_path, "S1", "c", "control", history=alarm)
+    assert analyze.verdicts([scored(tmp_path, "S1", "c", "control")], CONFIG)["H2c"]["holds"] is False
+
+
+def test_a_cluster_detection_matches_s1_only(tmp_path: Path) -> None:
+    write_run(tmp_path, "S5", "r", "fault", dets=[{**step(60), "detector": "rules", "mode": "baseline"}])
+    assert scored(tmp_path, "S5", "r", "fault")["pairs"]["rules/baseline"]["detected"] is False
+
+
+def test_rollout_pairs_apply_to_upgrade_scenarios_only(tmp_path: Path) -> None:
     write_run(tmp_path, "S5", "r", "fault", dets=[det(60, feature="probe_dns_success", entity="any")])
     pairs = scored(tmp_path, "S5", "r", "fault")["pairs"]
     assert pairs["rules/baseline"]["detected"] is True

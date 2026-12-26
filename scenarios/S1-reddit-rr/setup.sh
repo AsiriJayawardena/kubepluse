@@ -2,6 +2,7 @@
 # S1 setup (docs/specs/scenarios.md, S1): testbed, route-reflector precondition, probes.
 # Idempotent: rerunning on a cluster that already has the precondition changes nothing.
 # The order keeps routes in place throughout: label, RR cluster ID, BGPPeer, then mesh off.
+# The live variant (S1_LIVE=1, lib-live.sh) then installs KubePulse, warms it up and starts watching.
 set -euo pipefail
 
 SCENARIO_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -14,6 +15,12 @@ load_profile "$PROFILE"
 require_sandbox_context "$KCTX"
 [ "$CNI" = calico ] || die "S1 needs a Calico profile (got PROFILE=$PROFILE, CNI=$CNI)"
 MANIFESTS="$(kp_native_path "$SCENARIO_DIR/manifests")"
+if [ "$S1_LIVE" = 1 ]; then
+  # shellcheck source=scenarios/S1-reddit-rr/lib-live.sh
+  . "$SCENARIO_DIR/lib-live.sh"
+  # The upgrade cannot be repeated on a cluster that already had it.
+  if kind_cluster_exists; then die "the live variant needs a fresh cluster; $CLUSTER_NAME exists"; fi
+fi
 
 # ------------------------------------------------------------------ 0. testbed
 bash "$KP_ROOT/testbed/up.sh" "$PROFILE"
@@ -72,3 +79,13 @@ if ! wait_until "$SETUP_TIMEOUT_S" 10 verify_healthy; then
   die "precondition not healthy after ${SETUP_TIMEOUT_S}s"
 fi
 log "S1 precondition ready on $KCTX"
+[ "$S1_LIVE" = 1 ] || exit 0
+
+# ------------------------------------------------------------------ live variant
+kpcore_token_note
+CP_NODE="$(s1_cp_node)"
+s1_live_prepare "$CP_NODE" || die "cannot prepare kubeadm $S1_K8S_TO and its images on $CP_NODE"
+kp_ensure_kubepulse true # installs from the working tree, then warms up for KP_WARMUP_S
+s1_live_watch "$CP_NODE"
+wait_until "$SETUP_TIMEOUT_S" 10 verify_healthy || die "the probes are not healthy before the upgrade"
+log "S1 live ready on $KCTX: the runner starts steps.sh, then the action at $ACTION_ON_EVENT"

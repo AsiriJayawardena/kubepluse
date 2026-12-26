@@ -16,9 +16,9 @@
 #   --check           validate the scenario directory without touching a cluster, then exit
 #
 # Timeline (fault-scenario skill): setup -> manifest.json -> snapshot-pre/ -> [baselines] ->
-# analyze -> baseline verify -> collect (artifacts/pre) -> steps.sh (concurrent) + inject or
-# control -> poll verify.sh until impact or timeout -> collect (artifacts/post) -> [recover.sh] ->
-# snapshot-post/ -> result.json -> cleanup.
+# analyze -> baseline verify -> collect (artifacts/pre) -> steps.sh (concurrent; first when
+# scenario.env sets ACTION_ON_EVENT) + inject or control -> poll verify.sh until impact or
+# timeout -> collect (artifacts/post) -> [recover.sh] -> snapshot-post/ -> result.json -> cleanup.
 #
 # Optional scenario files read by the runner: recover.sh (restore the fault and observe recovery,
 # for example the S15 node restart) and ground-truth.json, written by the scenario into the run
@@ -396,9 +396,10 @@ elif cli="$(find_cli)"; then
     mv -f "$RUN_DIR/findings.json.tmp" "$RUN_DIR/findings.json"
     nfind="$(kp_py "$KP_JSON_PY" get "$RUN_DIR/findings.json" findings | kp_py -c 'import json,sys; print(len(json.load(sys.stdin)))' | tr -d '\r')"
     emit_event "$EVENTS" analyze_done "findings:=${nfind:-null}"
-    # control runs: no high-or-above finding besides those in control.expected_findings
+    # control runs, and variants whose upgrade the expected findings are not about (scenario.env
+    # PRECHANGE_MATCH=control): no high-or-above finding besides those in control.expected_findings
     MATCH_FLAG=""
-    [ "$MODE" = control ] && MATCH_FLAG="--control"
+    if [ "$MODE" = control ] || [ "${PRECHANGE_MATCH:-}" = control ]; then MATCH_FLAG="--control"; fi
     # shellcheck disable=SC2086 # MATCH_FLAG is empty or one flag
     PRECHANGE="$("$KP_PY" "$SCENARIO_TOOL" match-findings "$RUN_DIR/findings.json" "$SCN_DIR/scenario.yaml" $MATCH_FLAG | tr -d '\r')" ||
       PRECHANGE='{"status":"match_error"}'
@@ -457,10 +458,31 @@ if [ -f "$SCN_DIR/collect.sh" ]; then
 fi
 
 # ------------------------------------------------------------------ 8. steps + action
+# BEGIN wait_action_point (tested by testbed/tests/run.sh, which extracts this function)
+# wait_action_point EVENT TIMEOUT_S: 0 once steps.sh has written EVENT to $EVENTS; 1 when it exited
+# without it or TIMEOUT_S passed.
+wait_action_point() {
+  local t0=$SECONDS alive=true
+  while :; do
+    kill -0 "$STEPS_PID" 2>/dev/null || alive=false
+    if grep -q "\"event\":[[:space:]]*\"$1\"" "$EVENTS" 2>/dev/null; then return 0; fi
+    if [ "$alive" = false ] || [ $((SECONDS - t0)) -ge "$2" ]; then return 1; fi
+    sleep 1
+  done
+}
+# END wait_action_point
 if [ -f "$SCN_DIR/steps.sh" ]; then
-  log "starting steps.sh (concurrent with the $MODE action)"
+  if [ -n "${ACTION_ON_EVENT:-}" ]; then
+    log "starting steps.sh; the $MODE action waits for its event $ACTION_ON_EVENT"
+  else
+    log "starting steps.sh (concurrent with the $MODE action)"
+  fi
   bash "$SCN_DIR/steps.sh" "$EVENTS" >"$RUN_DIR/logs/steps.log" 2>&1 &
   STEPS_PID=$!
+  if [ -n "${ACTION_ON_EVENT:-}" ]; then
+    wait_action_point "$ACTION_ON_EVENT" "${ACTION_WAIT_S:-900}" ||
+      fatal steps_no_action_point "steps.sh did not reach $ACTION_ON_EVENT within ${ACTION_WAIT_S:-900}s (logs/steps.log)"
+  fi
 fi
 if [ "$MODE" = fault ]; then ACTION_SCRIPT=inject.sh; else ACTION_SCRIPT=control.sh; fi
 T_INJECT="$(utc_now)"

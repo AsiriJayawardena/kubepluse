@@ -24,6 +24,22 @@ The fault removes the label, as `kubeadm upgrade apply` to 1.24 does. The peer s
 | `collect.sh DIR` | BIRD routes per node (`docker exec <node> ip route show proto bird`), `birdcl show protocols` per calico-node, node labels and taints, Calico BGP objects |
 | `cleanup.sh` | `testbed/down.sh` for the profile |
 
+## Live variant: watched by KubePulse during a real control-plane upgrade
+
+`S1_LIVE=1` runs the same fault while an installed KubePulse watches (step mode, E2). Spec: `docs/specs/scenarios.md`, S1 "Live variant".
+
+1. `setup.sh` builds the same route-reflector dependency on profile `calico-rr` (Kubernetes v1.31.2). It puts kubeadm v1.31.4 (pinned sha256) into the control-plane node and pulls the images. Then it installs KubePulse, warms it up for `KP_WARMUP_S`, waits for a full reference period and creates a RolloutMonitor.
+2. `steps.sh` runs `kubeadm upgrade apply v1.31.4` in the control-plane node. The static pods are really replaced and the API server really restarts.
+3. When kubeadm has finished, the runner starts the unchanged `inject.sh` or `control.sh`. kubeadm 1.24 removes the label at the same point of `upgrade apply`.
+4. `collect.sh` runs the watcher and the ground-truth check (`scenarios/lib/kpruntime.py check --scenario S1`), which writes `ground-truth.json`.
+
+```bash
+export KUBEPULSE_DASHBOARD_TOKEN=...   # any random string: the install uses it, the checks read the API with it
+S1_LIVE=1 KP_WARMUP_S=14400 bash scenarios/run.sh scenarios/S1-reddit-rr --with-kubepulse [--control]
+```
+
+It always needs a fresh cluster (4 nodes plus KubePulse: plan for 12 GB of memory).
+
 ## How to run
 
 Prerequisites: `make doctor` passes, `make tools` has installed `bin/kind-v0.20.0`, Docker has at least 6 GiB, and no other Calico cluster is running.
@@ -48,12 +64,16 @@ Each run writes `results/scenarios/S1-reddit-rr/<run-id>/` (`docs/specs/data-for
 
 ## Runs
 
-A scenario is done when 3 fault and 3 control runs pass on fresh clusters. **None exist yet**: on 2026-12-12 the Docker daemon on the development machine was down, so this directory is written and statically checked but has never run.
+A scenario is done when 3 fault and 3 control runs pass on fresh clusters.
 
-| Run directory | Mode | Pass | Impact latency | Notes |
+| Run directory (`results/scenarios/S1-reddit-rr/`) | Mode | Pass | Impact latency | Notes |
 |---|---|---|---|---|
-| — | fault | — | — | not run |
-| — | control | — | — | not run |
+| `20261212T123448Z-fault` | fault | yes | 13 s | reportable; before `kubepulse analyze` existed |
+| `20261212T124808Z-control` | control | yes | no impact | reportable; before `kubepulse analyze` existed |
+| `20261212T134325Z-fault` | fault | yes | 13 s | reportable; pre-change finding matched |
+| `20261212T135345Z-control` | control | yes | no impact | reportable; pre-change finding matched |
+
+The live variant has not run yet.
 
 ## Known gaps and deviations from reality
 
@@ -64,5 +84,4 @@ A scenario is done when 3 fault and 3 control runs pass on fresh clusters. **Non
 - **kind networking.** Nodes are containers on one Docker bridge, so BGP runs between containers and IPIP tunnels cross a bridge rather than a routed network. On Docker Desktop, the pod CIDR `192.168.0.0/16` overlaps Docker Desktop's internal `192.168.65.0/24` (`testbed/NOTES.md`).
 - **Probe coverage.** `verify.sh` measures pod-to-pod HTTP between the probe pods only (12 pairs on 4 nodes). It does not measure Services, DNS or traffic leaving the cluster.
 - **Unverified details** (to confirm on the first run; listed in `testbed/NOTES.md`): `birdcl` exists in the calico-node image; the busybox `timeout` applet bounds `wget` connects; BIRD withdraws routes within seconds after the peer is removed.
-- **Pre-change detection** is untested: `kubepulse analyze` is a Phase 0 stub that exits 2, so runs record `analyze_failed`. The expected finding is in `scenario.yaml`; misses will be reported, not fixed by editing the scenario.
-- **Runtime detection** (step mode aligned with the label removal) needs Phase 2. The runner records the `inject` and `impact` events that step mode will align with.
+- **Live variant.** The upgrade is a patch upgrade (v1.31.2 to v1.31.4), not 1.23 to 1.24, and the label is removed by `inject.sh` after kubeadm's last tasks, a few seconds later than kubeadm 1.24 would. The kubelets are not upgraded: the operator stops when the network breaks.

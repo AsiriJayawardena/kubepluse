@@ -52,6 +52,11 @@ def load_config(path: Path = CONFIG) -> dict[str, Any]:
     return config
 
 
+def contexts(config: dict[str, Any], runs: list[dict[str, Any]]) -> list[str]:
+    """The kube contexts that `runs` create and delete."""
+    return sorted({config["scenarios"][r["scenario"]].get("context", config["context"]) for r in runs})
+
+
 def run_dir(config: dict[str, Any], scenario: str, run_id: str, repo: Path = REPO) -> Path:
     return repo / "results" / "scenarios" / config["scenarios"][scenario]["slug"] / run_id
 
@@ -89,7 +94,8 @@ def execute(config: dict[str, Any], run: dict[str, Any], *, warmup_s: int) -> di
     if out.exists():
         raise SystemExit(f"{out} already exists; a run id is used once")
     token = secrets.token_urlsafe(32)
-    env = {**os.environ, TOKEN_ENV: token, "KP_WARMUP_S": str(warmup_s)}
+    extra = config["scenarios"][scenario].get("env", {})
+    env = {**os.environ, **extra, TOKEN_ENV: token, "KP_WARMUP_S": str(warmup_s)}
     say(f"[{manifest.utc_now()}] {run_id}: {scenario} {mode}, warm-up {warmup_s} s")
     started, t0 = manifest.utc_now(), time.monotonic()
     code = subprocess.run(  # noqa: S603 - fixed command, ids from the frozen schedule
@@ -185,7 +191,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.warmup_s is not None or a.run_id or a.scenario or a.control:
         p.error("--final takes its runs and its warm-up from the frozen config")
-    results = gates.run_gates(REPO, "E2", mutating=True, context=config["context"])
+    planned = [r for s in config["schedule"] if a.slot in (None, s["slot"]) for r in s["runs"]]
+    first, *others = contexts(config, planned) or [config["context"]]
+    results = gates.run_gates(REPO, "E2", mutating=True, context=first)
+    results += [gates.gate_sandbox_context(REPO, mutating=True, context=c) for c in others]
     for g in results:
         say(f"gate {g.name}: {'pass' if g.passed else 'FAIL'} - {g.detail}")
     if a.check_gates:

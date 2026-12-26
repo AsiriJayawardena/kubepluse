@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""KubePulse runtime-detection access for the runtime scenarios (S4, S5, S7, S8). Stdlib only, 3.8+.
+"""KubePulse runtime-detection access for the runtime scenarios (S1 live, S4, S5, S7, S8). Stdlib only, 3.8+.
 
-Run with `python -I` (testbed/lib.sh kp_py). Spec: docs/specs/scenarios.md (S4, S5, S7, S8),
+Run with `python -I` (testbed/lib.sh kp_py). Spec: docs/specs/scenarios.md (S1, S4, S5, S7, S8),
 data-formats sections 5 (detections, rollouts, recommendations) and 9 (incidents), api.md
 "Runtime detections", "Rollouts", "Incidents" and the timeline.
 
@@ -21,7 +21,7 @@ Commands (each prints one JSON line to stdout when it finishes):
       (--expect-modes, --expect-detectors, --expect-entity, --expect-features for detections;
       --expect-incident-types, --expect-incident-entity for incidents). Stops when
       DIR/artifacts/runtime-watch/stop exists or after --max-s, and writes watch.json.
-  check   --context CTX --run-dir DIR --scenario S4|S5|S7|S8 --mode fault|control --window-s N [flags]
+  check   --context CTX --run-dir DIR --scenario S1|S4|S5|S7|S8 --mode fault|control --window-s N [flags]
       Waits for the end of the detection window (window-s after inject, plus grace-s), stops the
       watcher, reads Kubernetes state and the API, and writes DIR/ground-truth.json: one entry per
       ground-truth item with pass, fail or skipped, plus T_inject, T_impact, T_detect and the lead
@@ -51,6 +51,7 @@ import datetime
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -805,6 +806,140 @@ def incident_checks(
     return det
 
 
+# ------------------------------------------------------------------ S1 live: control-plane step, step mode
+def cp_steps(context: Dict[str, Any], node: str) -> List[Dict[str, Any]]:
+    """The rollout's `cp_upgrade` steps on `node` (data-formats section 5), oldest first."""
+    steps = [s for s in context.get("steps") or [] if s.get("kind") == "cp_upgrade" and s.get("node") == node]
+    return sorted(steps, key=lambda s: str(s.get("ts_start")))
+
+
+def routes_lost(before: Dict[str, Any], after: Dict[str, Any]) -> bool:
+    """True when every node lost its BIRD routes to the other nodes: at most its own block's
+    blackhole route is left (collect.sh, bird-routes.json)."""
+    b, c = before.get("nodes") or {}, after.get("nodes") or {}
+    counts = [((b.get(n) or {}).get("bird_routes"), (row or {}).get("bird_routes")) for n, row in c.items()]
+    return bool(counts) and all(isinstance(x, int) and isinstance(y, int) and x > 1 >= y for x, y in counts)
+
+
+def check_s1(cx: Ctx) -> None:
+    a = cx.a
+    node, feat = a.node, a.feature
+    before, after = (K.read_json(os.path.join(a.run_dir, "artifacts", p, "bird-routes.json")) or {} for p in ("pre", "post"))
+    cx.doc["evidence"]["bird_routes"] = {"pre": before.get("nodes"), "post": after.get("nodes")}
+    lost = routes_lost(before, after)
+    cx.add(
+        check(
+            "fault_state",
+            "every node lost its BIRD routes to the other nodes" if a.mode == "fault" else "no node lost its BIRD routes to the other nodes",
+            "pass" if lost == (a.mode == "fault") else "fail",
+            "bird routes per node, before %s, after %s" % (before.get("nodes"), after.get("nodes")),
+        )
+    )
+    if not cx.has_tok:
+        for cid, exp in (
+            ("rollout_context", "the rollout has a cp_upgrade step on %s that began before the action" % node),
+            ("step_detection" if a.mode == "fault" else "no_step_detection", "step-mode detection with %s" % feat),
+            ("recommendation", "the rollout's recommendation"),
+        ):
+            cx.skip(cid, exp)
+        return
+    st, ro = find_rollout(cx.core, a.rollout_name)
+    rid = (ro or {}).get("id")
+    detail_doc: Dict[str, Any] = {}
+    if rid:
+        _dst, detail_doc = cx.core.api("GET", "/api/v1/rollouts/%s" % urllib.parse.quote(str(rid)))
+        detail_doc = detail_doc if isinstance(detail_doc, dict) else {}
+        cx.save("rollout.json", detail_doc)
+    ctx = detail_doc.get("context") or {}
+    steps = cp_steps(ctx, node)
+    began = [s for s in steps if cx.t_inject is not None and in_window(s.get("ts_start"), None, cx.t_inject)]
+    cx.add(
+        check(
+            "rollout_context",
+            "the rollout of RolloutMonitor %s has a cp_upgrade step on %s that began before the action" % (a.rollout_name, node),
+            "pass" if began else "fail",
+            "rollout %s (HTTP %s), kind %s, %s -> %s; steps %s"
+            % (rid, st, ctx.get("kind"), ctx.get("from_version"), ctx.get("to_version"), [(s.get("kind"), s.get("node"), s.get("ts_start"), s.get("ts_end")) for s in ctx.get("steps") or []]),
+            value={"rollout_id": rid, "cp_steps": steps},
+        )
+    )
+    cx.doc["evidence"]["rollout"] = {"id": rid, "kind": ctx.get("kind"), "from": ctx.get("from_version"), "to": ctx.get("to_version"), "started_at": ctx.get("started_at"), "steps": ctx.get("steps"), "cohorts": ctx.get("cohorts")}
+    in_win = cx.window_dets()
+    step_all = [d for d in in_win if d.get("mode") == "step"]
+    mine = [d for d in step_all if feat in det_features(d) and rid is not None and d.get("rollout_id") == rid]
+    cohort_all = [det_brief(d) for d in in_win if d.get("mode") == "cohort"]
+    cx.doc["evidence"]["step_detections"] = [det_brief(d) for d in step_all][:40]
+    cx.doc["evidence"]["cohort_detections"] = cohort_all[:20]
+    cx.doc["evidence"]["baseline_detections"] = [det_brief(d) for d in in_win if d.get("mode") == "baseline"][:40]
+    mode_of: Dict[str, Optional[str]] = {str(d.get("id")): d.get("mode") for d in cx.dets}
+    history = detail_doc.get("history") or []
+    summ = recommendation_summary(history, cx.t_inject, mode_of)
+    healthy = recommendation_summary([h for h in history if cx.t_inject is not None and in_window(h.get("ts"), None, cx.t_inject)], None, mode_of)
+    cx.doc["evidence"]["recommendation_before_action"] = healthy
+    cx.doc["evidence"]["recommendation_after_action"] = summ
+    if a.mode == "fault":
+        first = first_detected(mine)
+        cx.set_detect(first)
+        cx.add(
+            check(
+                "step_detection",
+                "a step-mode detection with %s, tied to the rollout, within %d s of the action" % (feat, a.window_s),
+                "pass" if first is not None else "fail",
+                "%d matching step detection(s); first %s" % (len(mine), det_brief(first) if first else None),
+                value={"first": det_brief(first) if first else None, "count": len(mine)},
+            )
+        )
+        ids = {s.get("id") for s in began}
+        ok = first is not None and first.get("step_id") in ids
+        cx.add(
+            check(
+                "step_attributed",
+                "that detection's step_id is the control-plane node's cp_upgrade step",
+                "pass" if ok else "fail",
+                "step_id %s, cp_upgrade steps %s" % ((first or {}).get("step_id"), sorted(str(i) for i in ids)),
+            )
+        )
+        raised = ACTION_RANK.get(summ["max_action"], 0) > 0
+        cx.add(
+            check(
+                "recommendation_raised",
+                "the rollout's recommendation rises to investigate or pause after the action",
+                "pass" if raised else "fail",
+                "after the action: %d window(s), max action %s, first raised %s, modes behind %s" % (summ["windows"], summ["max_action"], summ["first_raised"], summ["reason_modes"]),
+                value=summ,
+            )
+        )
+        cx.add(
+            check(
+                "no_cohort_detection",
+                "cohort mode stays silent: no kubelet version changed, so no node is upgraded (informational)",
+                "pass" if not cohort_all else "fail",
+                "%d cohort detection(s): %s" % (len(cohort_all), cohort_all[:5]),
+                required=False,
+            )
+        )
+    else:
+        cx.add(
+            check(
+                "no_step_detection",
+                "the healthy control-plane upgrade gives no step-mode detection",
+                "pass" if not step_all else "fail",
+                "%d step detection(s) in the window: %s" % (len(step_all), [det_brief(d) for d in step_all][:10]),
+            )
+        )
+        ok = summ["windows"] > 0 and summ["max_action"] == "continue" and healthy["max_action"] == "continue"
+        cx.add(
+            check(
+                "recommendation_continue",
+                "the rollout's recommendation stays continue, during the upgrade and after the no-op label",
+                "pass" if ok else ("skipped" if summ["windows"] == 0 else "fail"),
+                "before the action: %d window(s), max %s; after: %d window(s), max %s, first raised %s"
+                % (healthy["windows"], healthy["max_action"], summ["windows"], summ["max_action"], summ["first_raised"]),
+                value=summ,
+            )
+        )
+
+
 # ------------------------------------------------------------------ S4: CNI MTU mismatch, cohort mode
 def check_s4(cx: Ctx) -> None:
     a = cx.a
@@ -1269,6 +1404,8 @@ def cmd_check(a: argparse.Namespace) -> int:
     try:
         if cx.t_inject is None:
             cx.add(check("t_inject", "the run has an inject event", "fail", "no inject event in events.jsonl"))
+        elif a.scenario == "S1":
+            check_s1(cx)
         elif a.scenario == "S4":
             check_s4(cx)
         elif a.scenario == "S5":
@@ -1510,6 +1647,51 @@ def cmd_runtime_config(a: argparse.Namespace) -> int:
 
 
 # ------------------------------------------------------------------ selftest
+class _FakeCore:
+    """The three rollout reads of check_s1, from memory."""
+
+    def __init__(self, history: List[Dict[str, Any]]) -> None:
+        steps = [{"id": "s_cp", "kind": "cp_upgrade", "node": "cp", "ts_start": "2026-12-21T09:58:00Z", "ts_end": "2026-12-21T09:59:00Z"}]
+        self.rollout = {"id": "r_1", "name": "s1-x", "phase": "Watching", "context": {"kind": "kubeadm", "steps": steps}, "history": history}
+
+    def api(self, _method: str, path: str) -> Tuple[int, Any]:
+        return 200, self.rollout if path.endswith("/r_1") else {"items": [self.rollout]}
+
+
+def selftest_s1(run_dir: str) -> None:
+    """check_s1 against a run directory and a core made up here: the fault and the control verdicts."""
+    routes = {"pre": 4, "post": 1}
+    base = {"detector": "mean-shift", "mode": "step", "entity": "cluster", "rollout_id": "r_1", "contributing_signals": [{"feature": "probe_cross_node_success"}]}
+    hit = dict(base, id="d_1", ts="2026-12-21T10:02:00Z", step_id="s_cp")
+    raised = [{"ts": "2026-12-21T10:03:00Z", "action": "pause", "reasons": ["d_1"]}]
+    calm = [{"ts": t, "action": "continue", "reasons": []} for t in ("2026-12-21T09:59:00Z", "2026-12-21T10:03:00Z")]
+
+    def verdict(mode: str, dets: List[Dict[str, Any]], history: List[Dict[str, Any]], post: int) -> Dict[str, str]:
+        for phase, n in dict(routes, post=post).items():
+            d = os.path.join(run_dir, "artifacts", phase)
+            os.makedirs(d, exist_ok=True)
+            K.write_json(os.path.join(d, "bird-routes.json"), {"nodes": {"cp": {"bird_routes": n}, "w1": {"bird_routes": n}}})
+        cx = Ctx.__new__(Ctx)
+        cx.a = argparse.Namespace(node="cp", feature="probe_cross_node_success", rollout_name="s1-x", run_dir=run_dir, mode=mode, window_s=900)
+        cx.t_inject = cx.start = K.parse_ts("2026-12-21T10:00:00Z")
+        cx.end, cx.t_impact = K.parse_ts("2026-12-21T10:15:00Z"), K.parse_ts("2026-12-21T10:00:20Z")
+        cx.core, cx.has_tok, cx.dets = _FakeCore(history), True, dets  # type: ignore[assignment]
+        cx.doc = {"checks": [], "evidence": {}}
+        check_s1(cx)
+        return {c["id"]: c["status"] for c in cx.doc["checks"]}
+
+    good = verdict("fault", [hit], raised, 1)
+    assert set(good.values()) == {"pass"} and "step_attributed" in good, good
+    other = verdict("fault", [dict(hit, step_id="s_9")], raised, 1)
+    assert other["step_detection"] == "pass" and other["step_attributed"] == "fail", other
+    silent = verdict("fault", [], calm, 4)
+    assert [silent[k] for k in ("fault_state", "step_detection", "step_attributed", "recommendation_raised")] == ["fail"] * 4, silent
+    control = verdict("control", [], calm, 4)
+    assert set(control.values()) == {"pass"} and "recommendation_continue" in control, control
+    noisy = verdict("control", [hit], raised, 4)
+    assert noisy["no_step_detection"] == noisy["recommendation_continue"] == "fail", noisy
+
+
 def cmd_selftest(_a: argparse.Namespace) -> int:
     P = K.parse_ts
     d1 = {"id": "d_1", "ts": "2026-12-21T10:05:00Z", "detector": "did", "mode": "cohort", "entity": "w2", "contributing_signals": [{"feature": "probe_large_payload_success"}], "rollout_id": "r_1"}
@@ -1582,11 +1764,18 @@ def cmd_selftest(_a: argparse.Namespace) -> int:
     assert c == {"rules": 3, "drop_rules": 2, "count_rules": 1, "pkts": 22, "bytes": 33000, "drop_pkts": 15}, c
     assert lead_time(P("2026-12-21T10:01:00Z"), P("2026-12-21T10:05:00Z")) == -240.0
     assert change_after([{"id": "c_0", "ts": "2026-12-21T09:00:00Z"}, {"id": "c_2", "ts": "2026-12-21T10:00:30Z", "fields": ["spec.x"]}, {"id": "c_1", "ts": "2026-12-21T10:00:01Z", "fields": ["spec.template.spec.containers[web].readinessProbe"]}], P("2026-12-21T10:00:00Z"), "readinessProbe")["id"] == "c_1"
+    ctx = {"steps": [{"id": "s_2", "kind": "cp_upgrade", "node": "cp", "ts_start": "2026-12-21T10:09:00Z"}, {"id": "s_1", "kind": "cp_upgrade", "node": "cp", "ts_start": "2026-12-21T10:01:00Z"}, {"id": "s_3", "kind": "node_upgrade", "node": "cp", "ts_start": "2026-12-21T10:00:00Z"}]}
+    assert [s["id"] for s in cp_steps(ctx, "cp")] == ["s_1", "s_2"] and not cp_steps(ctx, "w1") and not cp_steps({}, "cp")
+    four, one = ({"nodes": {n: {"bird_routes": c} for n in ("cp", "w1")}} for c in (4, 1))
+    assert routes_lost(four, one) and not routes_lost(four, four) and not routes_lost(one, one) and not routes_lost(four, {})
+    assert not routes_lost(four, {"nodes": {"cp": {"bird_routes": 1}, "w1": {"bird_routes": None}}})
     cfg = merge(RUNTIME_DEFAULTS, {"windowSeconds": 30, "rollout": {"stepHorizonWindows": 4}})
     assert cfg["windowSeconds"] == 30 and cfg["rollout"]["stepHorizonWindows"] == 4 and cfg["rollout"]["preWindows"] == 30, cfg
     assert RUNTIME_DEFAULTS["windowSeconds"] == 60
     rows, nodes = pod_oom_state({"items": [{"metadata": {"name": "p"}, "spec": {"nodeName": "w1"}, "status": {"containerStatuses": [{"restartCount": 2, "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137}}, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}]}}]})
     assert nodes == ["w1"] and rows[0]["last_reason"] == "OOMKilled" and rows[0]["waiting"] == "CrashLoopBackOff", rows
+    with tempfile.TemporaryDirectory() as tmp:
+        selftest_s1(tmp)
     K.out({"selftest": "ok"})
     return 0
 
@@ -1617,12 +1806,12 @@ def main(argv: List[str]) -> int:
 
     c = sub.add_parser("check")
     common(c)
-    c.add_argument("--scenario", choices=("S4", "S5", "S7", "S8"), required=True)
+    c.add_argument("--scenario", choices=("S1", "S4", "S5", "S7", "S8"), required=True)
     c.add_argument("--mode", choices=("fault", "control"), required=True)
     c.add_argument("--window-s", type=int, required=True)
     c.add_argument("--grace-s", type=int, default=30)
     c.add_argument("--incident-window-s", type=int, default=420)
-    # S4
+    # S1 (live variant), S4
     c.add_argument("--node", default="")
     c.add_argument("--rollout-name", default="")
     c.add_argument("--feature", default="probe_large_payload_success")
@@ -1670,8 +1859,8 @@ def main(argv: List[str]) -> int:
     if a.cmd == "watch":
         return cmd_watch(a)
     if a.cmd == "check":
-        if a.scenario == "S4" and (not a.node or not a.rollout_name):
-            p.error("S4 checks need --node and --rollout-name")
+        if a.scenario in ("S1", "S4") and (not a.node or not a.rollout_name):
+            p.error("%s checks need --node and --rollout-name" % a.scenario)
         if a.scenario in ("S7", "S8") and (not a.namespace or not a.selector or not a.deployment):
             p.error("%s checks need --namespace, --selector and --deployment" % a.scenario)
         return cmd_check(a)

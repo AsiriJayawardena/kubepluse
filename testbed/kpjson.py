@@ -32,6 +32,8 @@ from typing import Any, Dict, List, Optional
 # docs/specs/data-formats.md section 7: the only events a run may record.
 EVENTS = (
     "setup_start",
+    "warmup_start",
+    "warmup_done",
     "setup_done",
     "snapshot_pre",
     "analyze_start",
@@ -39,6 +41,7 @@ EVENTS = (
     "analyze_failed",
     "step_start",
     "step_end",
+    "cp_upgraded",
     "inject",
     "detect",
     "impact",
