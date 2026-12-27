@@ -128,13 +128,17 @@ def test_s14_analysis_cites_the_change_and_references_the_computed_rollback() ->
     assert [(s["name"], s["status"]) for s in validation["steps"]] == [
         ("schema", "pass"),
         ("evidence", "pass"),
+        ("effect", "skipped"),
         ("kubeconform", "skipped"),
         ("dry_run", "skipped"),
         ("policy", "skipped"),
         ("sandbox", "skipped"),
     ]
     assert "computed by KubePulse from change" in validation["steps"][1]["detail"]
-    assert validation["steps"][5]["detail"] == INCIDENT_SANDBOX
+    assert validation["steps"][2]["detail"] == (
+        "cannot tell: it restores the recorded value; only applying it shows whether the app recovers"
+    )
+    assert validation["steps"][6]["detail"] == INCIDENT_SANDBOX
     assert manual["kind"] == "manual"
     assert (manual["patch"], manual["validation"]) == (None, None)
     assert manual["notes"] == [MANUAL_NOTE]
@@ -329,6 +333,36 @@ def test_a_patch_with_invented_names_fails_evidence_and_is_shown_invalid() -> No
         assert evidence["detail"].startswith("ungrounded_token:")
         assert token in evidence["detail"]
         assert kept["validation"]["valid"] is False
+
+
+def test_a_model_patch_that_cannot_work_is_not_valid() -> None:
+    """Names from the evidence, and still no fix: a pod its controller replaces, a value nobody has
+    seen, a count that is the count already (data-formats §6, "Effect without a finding")."""
+    image = "kind-registry:5000/s14-web:v1"
+    pod = {"apiVersion": "v1", "kind": "Pod", "namespace": "s14", "name": NEW_POD}
+    env = {"name": "MODE", "value": "fast-mode-9"}
+    checked = check(
+        s14_answer(
+            S14_CHANGE_ID,
+            actions=[
+                patch_action([{"op": "replace", "path": "/spec/containers/0/image", "value": image}], pod),
+                patch_action(
+                    [{"op": "replace", "path": "/spec/template/spec/containers/0/env/0", "value": env}]
+                ),
+                patch_action([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
+            ],
+        )
+    )
+    details = []
+    for kept in checked.body["actions"]:
+        effect = kept["validation"]["steps"][2]
+        assert (effect["name"], effect["status"]) == ("effect", "fail"), kept["validation"]["steps"]
+        assert kept["validation"]["valid"] is False
+        details.append(effect["detail"])
+    assert "change the Deployment s14/s14-web instead" in details[0]
+    assert "the value of MODE in the container web is the model's own guess" in details[1]
+    assert "fast-mode-9" not in details[1]
+    assert details[2] == "the patch changes nothing: the Deployment already is like this"
 
 
 # ---------------------------------------------------------------- prompt injection (security-privacy skill)

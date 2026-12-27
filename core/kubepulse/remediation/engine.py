@@ -164,15 +164,18 @@ async def suggest(
     await report_rest(result.attempts)
     outcome.result = result
     try:
-        # CPU work over an answer of up to 4 MiB (depth scan, schema, evidence regexes): in a thread,
-        # so a large answer never stalls the event loop. The redactor belongs to this call only.
+        # CPU work over an answer of up to 4 MiB (depth scan, schema, evidence regexes) and over the
+        # snapshot (the effect step analyzes it again): in a thread, so it never stalls the event
+        # loop. The redactor belongs to this call only.
         outcome.chain = await asyncio.to_thread(
             run_chain,
             result.content,
             pack=pack,
             redactor=redactor,
             schema=template.schema,
-            finding_object=dict(finding.get("object") or {}),
+            finding=finding,
+            entry=entry,
+            snapshot=snapshot,
             config=config.chain,
         )
     except Exception as exc:  # noqa: BLE001 - a crash in validation is a stored failure, not a lost call

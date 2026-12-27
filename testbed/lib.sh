@@ -237,6 +237,13 @@ load_profile() {
   # shellcheck source=/dev/null
   . "$file"
   CLUSTER_NAME="${CLUSTER_NAME:-kubepulse-$name}"
+  # KP_CLUSTER_SUFFIX: a second cluster of the same profile next to the usual one. The remediation
+  # harness sets it for each of its lanes (scenarios/remediate.sh), so its clusters never meet others.
+  case "${KP_CLUSTER_SUFFIX:-}" in
+    '') ;;
+    *[!a-z0-9]* | ?????????*) die "invalid KP_CLUSTER_SUFFIX '$KP_CLUSTER_SUFFIX' (at most 8 lowercase letters and digits)" ;;
+    *) CLUSTER_NAME="$CLUSTER_NAME-$KP_CLUSTER_SUFFIX" ;;
+  esac
   case "$CLUSTER_NAME" in
     kubepulse-*) ;;
     *) die "refusing cluster name '$CLUSTER_NAME' from profile '$name': cluster names must start with kubepulse-" ;;

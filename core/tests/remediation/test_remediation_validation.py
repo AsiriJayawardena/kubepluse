@@ -30,6 +30,7 @@ from kubepulse.remediation.validate import (
     run_chain,
 )
 
+from conftest import snapshot_of
 from remediationfixtures import (
     CONTROL_PLANE_SELECTOR,
     S1_PROMPT_SHA256,
@@ -57,15 +58,19 @@ def s1_build(
     )
 
 
-def chain(answer: dict[str, Any] | str, **kwargs: Any) -> ChainResult:
-    pack, redactor, _ = s1_build(**kwargs)
+def chain(
+    answer: dict[str, Any] | str, *, extra: list[dict[str, Any]] | None = None, **kwargs: Any
+) -> ChainResult:
+    pack, redactor, _ = s1_build(extra=extra, **kwargs)
     content = answer if isinstance(answer, str) else as_content(answer)
     return run_chain(
         content,
         pack=pack,
         redactor=redactor,
         schema=load_prompt().schema,
-        finding_object=s1_finding()["object"],
+        finding=s1_finding(),
+        entry=s1_entry(),
+        snapshot=s1_snapshot(extra),
         config=ChainConfig(),
     )
 
@@ -270,6 +275,7 @@ def test_the_s1_fix_validates() -> None:
     assert [s["name"] for s in result.steps] == list(STEPS)
     by_name = steps(result)
     assert by_name["schema"][0] == by_name["evidence"][0] == "pass"
+    assert by_name["effect"] == ("pass", "selects the same 1 node today and after the upgrade (cp-1)")
     assert by_name["kubeconform"] == ("skipped", "enabled, but core bundles no offline schemas yet: not run")
     assert by_name["dry_run"] == ("skipped", "disabled (remediation.validation.dryRun: false)")
     assert by_name["policy"] == ("skipped", "disabled (remediation.validation.policy.engine: none)")
@@ -514,7 +520,9 @@ def probe_chain(patch: dict[str, Any]) -> ChainResult:
         pack=pack,
         redactor=Redactor(),
         schema=load_prompt().schema,
-        finding_object=KUBELET_CONFIG,
+        finding={"id": "f", "object": KUBELET_CONFIG},
+        entry=None,
+        snapshot=snapshot_of([]),
         config=ChainConfig(),
     )
 
@@ -900,6 +908,8 @@ def test_unsafe_does_not_change_valid() -> None:
     )
     result = chain(answer)
     assert result.valid
+    assert steps(result)["effect"][0] == "skipped"
+    assert steps(result)["effect"][1].startswith("cannot tell: ")
     assert [f["category"] for f in result.unsafe] == ["cluster_wide_cni_change"]
 
 

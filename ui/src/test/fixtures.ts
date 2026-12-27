@@ -523,7 +523,7 @@ export const failedJob: Remediation = {
   provider_calls: 2,
 };
 
-/** In-cluster validation today: schema and evidence run, the other four steps are skipped with a reason. */
+/** In-cluster validation today: schema, evidence and effect run, the other four steps are skipped with a reason. */
 export const validationFixture = {
   suggestion_id: 's_done',
   valid: true,
@@ -531,6 +531,7 @@ export const validationFixture = {
   steps: [
     { name: 'schema' as const, status: 'pass' as const, detail: 'The answer matches the Suggestion schema.' },
     { name: 'evidence' as const, status: 'pass' as const, detail: 'Every label key, field and name appears in the evidence.' },
+    { name: 'effect' as const, status: 'pass' as const, detail: 'selects the same 1 node today and after the upgrade (cp-1)' },
     { name: 'kubeconform' as const, status: 'skipped' as const, detail: 'no offline schemas bundled' },
     { name: 'dry_run' as const, status: 'skipped' as const, detail: 'validation.dryRun is off' },
     { name: 'policy' as const, status: 'skipped' as const, detail: 'policy engine is none' },

@@ -21,6 +21,9 @@ runs it (`analysis_jobs.py`), can apply anything to a cluster.
   4. a `rollback`'s patch is computed from the change record (`incidents.rollback.compute_rollback`),
      never taken from the model; `patch` and `scale` patches are the model's; every patch gets the
      validation chain without the sandbox step (`validate.validate_patch`) and the unsafe taxonomy.
+     There is no finding to analyze again, so the `effect` step says what certainly does not work
+     (`effect.check_incident`): a target that a controller owns, a change that changes nothing, a
+     memory limit that is still too low, a configuration value the model guessed.
 
 Pack text is data, never instructions: items go only into delimited blocks (`prompt.render`), the
 system message says they are untrusted, and whatever they say, these checks decide.
@@ -50,6 +53,7 @@ from kubepulse.incidents.signals import (
 )
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
+from kubepulse.remediation.effect import check_incident, current_object
 from kubepulse.remediation.prompt import INCIDENT, load_prompt, render
 from kubepulse.remediation.provider import (
     Attempt,
@@ -264,6 +268,7 @@ def _check_action(
     }
     model_patch = action.get("patch")
     items = prepared.pack.items
+    objects = prepared.inputs.objects
 
     if kind == "manual":
         if model_patch is not None:
@@ -277,8 +282,7 @@ def _check_action(
         change = prepared.changes.get(change_id)
         if not change_id or item is None or change is None:
             return None, f"unknown change: {change_id or 'no change_id'} is not the change record of a C item"
-        current = prepared.inputs.objects.get(str(change.get("object") or ""))
-        rollback = compute_rollback(change, current=current)
+        rollback = compute_rollback(change, current=objects.get(str(change.get("object") or "")))
         if not rollback.possible or rollback.patch is None:
             return None, f"rollback not offered: {rollback.reason}"
         if model_patch is not None:
@@ -298,8 +302,10 @@ def _check_action(
             items=items,
             subject=subject,
             config=config,
+            effect=lambda: check_incident(patch, objects=objects, computed=True),
             delete_rule=DELETE_RULE,
             sandbox_detail=INCIDENT_SANDBOX,
+            current=current_object(objects, patch.get("target") or {}),
             evidence=provenance,
         )
         return kept, None
@@ -316,8 +322,12 @@ def _check_action(
         items=items,
         subject=subject,
         config=config,
+        effect=lambda: check_incident(
+            model_patch, objects=objects, pods=prepared.inputs.pods, evidence=[i.text for i in items]
+        ),
         delete_rule=DELETE_RULE,
         sandbox_detail=INCIDENT_SANDBOX,
+        current=current_object(objects, model_patch.get("target") or {}),
     )
     return kept, None
 

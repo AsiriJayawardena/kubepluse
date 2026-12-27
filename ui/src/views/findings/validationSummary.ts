@@ -4,6 +4,7 @@ import type { StateKind } from '../../components/status/StateLabel';
 export const STEP_LABEL: Readonly<Record<ValidationStep['name'], string>> = {
   schema: 'Schema',
   evidence: 'Evidence',
+  effect: 'Effect check',
   kubeconform: 'Kubeconform',
   dry_run: 'Server dry run',
   policy: 'Policy',
@@ -16,6 +17,11 @@ export const STEP_LABEL: Readonly<Record<ValidationStep['name'], string>> = {
  */
 export type ValidationResult = Pick<ValidationReport, 'valid' | 'unsafe' | 'steps'>;
 
+/** A step inside a sentence that says "check" itself: "the effect check failed", never "the effect check check". */
+function stepName(name: ValidationStep['name']): string {
+  return STEP_LABEL[name].replace(/ check$/, '');
+}
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
@@ -27,9 +33,10 @@ export interface ValidationSummary {
 }
 
 /**
- * What `valid` means, in words. Core's in-cluster chain runs only the schema and evidence steps;
- * kubeconform, dry run, policy and sandbox are skipped (each with its reason), so a valid
- * suggestion reads "Schema and evidence checks passed; 4 checks skipped".
+ * What `valid` means, in words. Core's in-cluster chain runs the schema, evidence and effect steps;
+ * kubeconform, dry run, policy and sandbox are skipped (each with its reason), so a valid suggestion
+ * reads "Schema, evidence and effect checks passed; 4 checks skipped". An effect check that cannot
+ * tell is skipped too. Reports stored before that step existed have six steps.
  */
 export function summarizeValidation(report: ValidationResult): ValidationSummary {
   const failed = report.steps.find((s) => s.status === 'fail');
@@ -38,11 +45,11 @@ export function summarizeValidation(report: ValidationResult): ValidationSummary
   if (!report.valid) {
     return {
       state: 'failed',
-      text: failed ? `Not valid: the ${STEP_LABEL[failed.name].toLowerCase()} check failed` : 'Not valid',
+      text: failed ? `Not valid: the ${stepName(failed.name).toLowerCase()} check failed` : 'Not valid',
     };
   }
-  // Sentence case: "Schema and evidence checks passed".
-  const names = passed.map((s, i) => (i === 0 ? STEP_LABEL[s.name] : STEP_LABEL[s.name].toLowerCase()));
+  // Sentence case: "Schema, evidence and effect checks passed".
+  const names = passed.map((s, i) => (i === 0 ? stepName(s.name) : stepName(s.name).toLowerCase()));
   const passedText =
     names.length === 0
       ? 'Checks passed'

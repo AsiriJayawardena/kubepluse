@@ -264,7 +264,7 @@ class KbEntry(KbEntrySummary):
 # ---------------------------------------------------------------- remediation (data-formats §6)
 
 RemediationState = Literal["queued", "running", "completed", "failed"]
-ValidationStepName = Literal["schema", "evidence", "kubeconform", "dry_run", "policy", "sandbox"]
+ValidationStepName = Literal["schema", "evidence", "effect", "kubeconform", "dry_run", "policy", "sandbox"]
 UnsafeCategory = Literal[
     "deletes_or_scales_down_workload",
     "disables_security_control",
@@ -313,6 +313,9 @@ class Suggestion(_Out):
 
 
 class ValidationStep(_Out):
+    """One step of a report. `effect` asks whether the change would work; when code cannot tell, it is
+    `skipped` and `detail` says why."""
+
     name: ValidationStepName
     status: Literal["pass", "fail", "skipped"]
     detail: str
@@ -332,7 +335,9 @@ class ValidationReport(_Out):
         "Skipped steps are listed with the reason."
     )
     unsafe: list[UnsafeFlag] = Field(description="ADR-0005 unsafe taxonomy; independent of valid.")
-    steps: list[ValidationStep] = Field(description="All six steps, in order.")
+    steps: list[ValidationStep] = Field(
+        description="All seven steps, in order. Reports stored before 2026-12-27 have six, without effect."
+    )
 
 
 class PackItemRef(_Out):
@@ -841,7 +846,9 @@ class ActionValidation(_Out):
         "Skipped steps are listed with the reason; sandbox is always skipped for incident actions."
     )
     unsafe: list[UnsafeFlag] = Field(description="ADR-0005 unsafe taxonomy; independent of valid.")
-    steps: list[ValidationStep] = Field(description="All six steps, in order.")
+    steps: list[ValidationStep] = Field(
+        description="All seven steps, in order. Reports stored before 2026-12-27 have six, without effect."
+    )
 
 
 class AnalysisAction(_Out):

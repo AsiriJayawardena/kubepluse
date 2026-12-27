@@ -808,7 +808,7 @@ export interface components {
         ActionValidation: {
             /**
              * Steps
-             * @description All six steps, in order.
+             * @description All seven steps, in order. Reports stored before 2026-12-27 have six, without effect.
              */
             steps: components["schemas"]["ValidationStep"][];
             /**
@@ -3578,7 +3578,7 @@ export interface components {
         ValidationReport: {
             /**
              * Steps
-             * @description All six steps, in order.
+             * @description All seven steps, in order. Reports stored before 2026-12-27 have six, without effect.
              */
             steps: components["schemas"]["ValidationStep"][];
             /** Suggestion Id */
@@ -3594,7 +3594,11 @@ export interface components {
              */
             valid: boolean;
         };
-        /** ValidationStep */
+        /**
+         * ValidationStep
+         * @description One step of a report. `effect` asks whether the change would work; when code cannot tell, it is
+         *     `skipped` and `detail` says why.
+         */
         ValidationStep: {
             /** Detail */
             detail: string;
@@ -3602,7 +3606,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "schema" | "evidence" | "kubeconform" | "dry_run" | "policy" | "sandbox";
+            name: "schema" | "evidence" | "effect" | "kubeconform" | "dry_run" | "policy" | "sandbox";
             /**
              * Status
              * @enum {string}

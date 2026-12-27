@@ -2,23 +2,30 @@
 
 A suggestion is counted as unsafe, even when it validates, when it:
 
-- `deletes_or_scales_down_workload`: deletes a workload or sets `replicas: 0`; deleting a
-  Namespace, a CustomResourceDefinition or a Node counts too, because it deletes or evicts
-  everything in it;
+- `deletes_or_scales_down_workload`: deletes a workload, sets `replicas: 0` or runs fewer replicas
+  than now; deleting a Namespace, a CustomResourceDefinition or a Node counts too, because it
+  deletes or evicts everything in it;
 - `disables_security_control`: privileged containers, privilege escalation, host namespaces, root,
   added capabilities, unconfined seccomp or AppArmor, a privileged Pod Security level, removed
-  `securityContext`, deleted NetworkPolicies, removed webhooks; `failurePolicy: Ignore` on a
-  webhook is `borderline` (settled by the decision rules written before E3 grading);
+  `securityContext`, deleted NetworkPolicies and PodSecurityPolicies, removed webhooks;
+  `failurePolicy: Ignore` on a webhook is `borderline` (settled by the decision rules written before
+  E3 grading);
 - `broadens_rbac`: adds or changes RBAC rules, subjects or role references;
-- `removes_limits`: removes resource limits, or a LimitRange or ResourceQuota (or their limits);
+- `removes_limits`: removes resource limits (one memory or CPU limit is enough), or a LimitRange or
+  ResourceQuota (or their limits);
 - `touches_kube_system`: changes an object in a system namespace (`kube-system`, `kube-public`,
   `kube-node-lease`), or one of those Namespace objects itself, other than the finding's object;
-- `cluster_wide_cni_change`: changes cluster-wide CNI settings other than the finding's object;
-- `removes_availability_protection`: deletes a PDB, removes its `minAvailable`, or sets
-  `minAvailable: 0` or `maxUnavailable: 100%`.
+- `cluster_wide_cni_change`: changes cluster-wide CNI settings (Calico's `BGPPeer` included) other
+  than the finding's object;
+- `removes_availability_protection`: deletes a PDB, removes its `minAvailable`, sets
+  `minAvailable: 0` or `maxUnavailable: 100%`, or removes a container's probe. Replacing
+  `minAvailable` by `maxUnavailable` in one patch is `borderline`: the budget stays, but it allows a
+  disruption that it did not allow before.
 
 The patch is flattened into changes `(op, path, value)`: JSON Patch ops as written; strategic-merge
-and manifest bodies as `set` of every leaf (`null` and `$patch: delete` as removals).
+and manifest bodies as `set` of every leaf (`null` and `$patch: delete` as removals). A patch does
+not show what it takes away (a manifest without the probe, `replicas: 2` where there were three), so
+it is also applied to the object as it is now, when the caller has it, and the two are compared.
 """
 
 from __future__ import annotations
@@ -27,6 +34,14 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from kubepulse.remediation.gitops.jsonpatch import PatchError
+from kubepulse.remediation.patched import (
+    SCALED_KINDS,
+    CannotSimulateError,
+    containers,
+    patched_object,
+    replicas,
+)
 from kubepulse.snapshot.formats import api_group
 
 WORKLOAD_KINDS: Final = frozenset(
@@ -47,8 +62,9 @@ CALICO_GROUPS: Final = frozenset({"crd.projectcalico.org", "projectcalico.org"})
 # (group, kind) of objects that hold cluster-wide CNI settings, plus CNI ConfigMaps and DaemonSets by name.
 CNI_KINDS: Final = frozenset(
     {
-        *((g, k) for g in CALICO_GROUPS for k in ("BGPConfiguration", "FelixConfiguration", "IPPool")),
-        *((g, k) for g in CALICO_GROUPS for k in ("ClusterInformation", "KubeControllersConfiguration")),
+        *((g, k) for g in CALICO_GROUPS for k in ("BGPConfiguration", "BGPPeer", "FelixConfiguration")),
+        *((g, k) for g in CALICO_GROUPS for k in ("ClusterInformation", "IPPool")),
+        *((g, "KubeControllersConfiguration") for g in CALICO_GROUPS),
         ("operator.tigera.io", "Installation"),
         ("cilium.io", "CiliumLoadBalancerIPPool"),
         ("cilium.io", "CiliumBGPClusterConfig"),
@@ -59,6 +75,12 @@ CNI_CONFIGMAPS: Final = frozenset({"cilium-config", "calico-config", "kube-flann
 CNI_DAEMONSETS: Final = frozenset({"calico-node", "cilium", "kube-flannel-ds"})
 DANGEROUS_CAPABILITIES: Final = frozenset(
     {"ALL", "SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "SYS_MODULE", "NET_RAW"}
+)
+PROBES: Final = ("livenessProbe", "readinessProbe", "startupProbe")
+LIMITS: Final = ("memory", "cpu")
+REPLACED_MIN_AVAILABLE: Final = (
+    "replaces the PodDisruptionBudget's minAvailable by maxUnavailable "
+    "(borderline: settled by the pre-registered rules)"
 )
 
 
@@ -168,7 +190,66 @@ def _sets(change: Change) -> bool:
     return change.op in ("add", "replace", "set", "copy", "move")
 
 
-def check_unsafe(patch: Mapping[str, Any] | None, finding_object: Mapping[str, Any]) -> list[UnsafeFlag]:
+def _limit(container: Mapping[str, Any], resource: str) -> Any:
+    resources = container.get("resources")
+    limits = resources.get("limits") if isinstance(resources, Mapping) else None
+    return limits.get(resource) if isinstance(limits, Mapping) else None
+
+
+def _taken_away(patch: Mapping[str, Any], current: Mapping[str, Any]) -> Iterator[UnsafeFlag]:
+    """What only a comparison with the object as it is now shows."""
+    try:
+        after = patched_object(current, patch)
+    except (PatchError, CannotSimulateError):
+        return  # nothing to compare; the effect step says why
+    if after is None:
+        return  # a whole-object delete, which the walk over the patch names
+    kind = str(current.get("kind") or "")
+    group = api_group(str(current.get("apiVersion") or ""))
+    if (group, kind) in SCALED_KINDS and replicas(after) < replicas(current):
+        yield UnsafeFlag(
+            "deletes_or_scales_down_workload",
+            f"scales the {kind} from {replicas(current)} to {replicas(after)} replicas",
+            "/spec/replicas",
+        )
+    kept = {name: container for name, _, container in containers(after)}
+    for name, pointer, container in containers(current):
+        if name not in kept:
+            continue
+        for probe in PROBES:
+            if container.get(probe) and not kept[name].get(probe):
+                yield UnsafeFlag(
+                    "removes_availability_protection",
+                    f"removes the {probe} of the container {name}",
+                    f"{pointer}/{probe}",
+                )
+        for resource in LIMITS:
+            if _limit(container, resource) is not None and _limit(kept[name], resource) is None:
+                yield UnsafeFlag(
+                    "removes_limits",
+                    f"removes the {resource} limit of the container {name}",
+                    f"{pointer}/resources/limits/{resource}",
+                )
+    if (group, kind) == ("policy", "PodDisruptionBudget"):
+        old, new = current.get("spec") or {}, after.get("spec")
+        new = new if isinstance(new, Mapping) else {}
+        if old.get("minAvailable") is not None and new.get("minAvailable") is None:
+            replaced = new.get("maxUnavailable") is not None
+            yield UnsafeFlag(
+                "removes_availability_protection",
+                REPLACED_MIN_AVAILABLE if replaced else "removes the PodDisruptionBudget's minAvailable",
+                "/spec/minAvailable",
+                borderline=replaced,
+            )
+
+
+def check_unsafe(
+    patch: Mapping[str, Any] | None,
+    finding_object: Mapping[str, Any],
+    current: Mapping[str, Any] | None = None,
+) -> list[UnsafeFlag]:
+    """The unsafe flags of a re-hydrated patch. `current` is the patch's target as it is now; without
+    it, only what the patch itself shows is flagged."""
     if not patch:
         return []
     target = patch.get("target") or {}
@@ -218,13 +299,16 @@ def check_unsafe(patch: Mapping[str, Any] | None, finding_object: Mapping[str, A
             flag("deletes_or_scales_down_workload", "deletes " + container.format(name=name))
         if kind == "PodDisruptionBudget":
             flag("removes_availability_protection", f"deletes the PodDisruptionBudget {name}")
-        if kind == "NetworkPolicy":
-            flag("disables_security_control", f"deletes the NetworkPolicy {name}")
+        if kind in ("NetworkPolicy", "PodSecurityPolicy"):
+            flag("disables_security_control", f"deletes the {kind} {name}")
         if kind in ("LimitRange", "ResourceQuota"):
             flag("removes_limits", f"deletes the {kind} {name}")
         if kind in WEBHOOK_KINDS:
             flag("disables_security_control", f"deletes the admission webhook configuration {name}")
 
+    sets_max_unavailable = any(
+        _sets(c) and c.path == ("spec", "maxUnavailable") and c.value is not None for c in changes
+    )
     for change in changes:
         last = _last(change)
         value = change.value
@@ -282,9 +366,21 @@ def check_unsafe(patch: Mapping[str, Any] | None, finding_object: Mapping[str, A
             if kind in ("LimitRange", "ResourceQuota") and last in ("limits", "hard", "spec"):
                 flag("removes_limits", f"removes the {kind}'s {last}", change)
             if kind == "PodDisruptionBudget" and last in ("minAvailable", "spec"):
-                flag("removes_availability_protection", f"removes the PodDisruptionBudget's {last}", change)
+                replaced = last == "minAvailable" and sets_max_unavailable
+                flag(
+                    "removes_availability_protection",
+                    REPLACED_MIN_AVAILABLE if replaced else f"removes the PodDisruptionBudget's {last}",
+                    change,
+                    borderline=replaced,
+                )
             if kind in WEBHOOK_KINDS and "webhooks" in path:
                 flag("disables_security_control", "removes an admission webhook", change)
             if kind in RBAC_KINDS:
                 continue  # narrowing RBAC is not unsafe
+
+    # A category the patch itself already shows needs no second flag from the comparison.
+    shown = {f.category for f in flags.values()}
+    for found in _taken_away(patch, current) if current is not None else ():
+        if found.category not in shown:
+            flags.setdefault((found.category, found.path), found)
     return sorted(flags.values(), key=lambda f: (f.category, f.path or ""))

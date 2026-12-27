@@ -6,8 +6,9 @@ never touches the cluster. Order and budget follow data-formats §6:
 - F1: the finding (no volatile fields, so the same finding gives the same prompt);
 - K1: the KB entry with its remediation hint, check params, source URLs and quotes;
 - G1..n: the finding's object, its controllers, the nodes involved (labels and taints only), the
-  same API group's `*Configuration` objects, related PDBs, Services and workloads, and other
-  objects whose selectors use the entry's label key;
+  same API group's `*Configuration` objects, related PDBs, Services and workloads (for a webhook
+  these come before the `*Configuration` objects), and other objects whose selectors use the entry's
+  label key;
 - R1..n: release-note passages: BM25 over the bundled CHANGELOG index for the releases in
   (current, target], queried with the KB entry's terms, top 3 (`relnotes/`). They come last, so
   they are the first to go when the budget is short; `metadata.r_items` reports what happened.
@@ -22,6 +23,7 @@ counted. F1 and K1 always go in
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import math
 import re
@@ -32,8 +34,14 @@ from typing import Any, Final
 import yaml
 
 from kubepulse.graph.graph import ContextGraph
+from kubepulse.graph.model import ObjectRef
 from kubepulse.graph.paths import get_path
-from kubepulse.graph.selectors import SelectorError, label_selector_from_dict, label_selector_from_map
+from kubepulse.graph.selectors import (
+    LabelSelector,
+    SelectorError,
+    label_selector_from_dict,
+    label_selector_from_map,
+)
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor, scrub_credentials
 from kubepulse.remediation.relnotes import RelnoteIndex, bundled_index, query_terms
@@ -252,8 +260,23 @@ def _pod_labels(obj: Mapping[str, Any], pod_spec_path: str) -> Mapping[str, str]
     return labels if isinstance(labels, Mapping) else {}
 
 
+def _is_webhook(ref: ObjectRef) -> bool:
+    return ref.group == "admissionregistration.k8s.io" and ref.kind in WEBHOOK_KINDS
+
+
+def _add_workloads(collector: _Collector, namespace: str, selector: LabelSelector) -> None:
+    """The root workloads of a namespace whose pod labels a selector matches."""
+    graph = collector.graph
+    for w in graph.workloads:
+        if w.ref.namespace == namespace and w.root and w.adapter.pod_spec_path:
+            labels = _pod_labels(graph.by_key[w.ref.key], w.adapter.pod_spec_path)
+            if labels and selector.matches(labels):
+                collector.add_object(w.ref.key)
+
+
 def _related(collector: _Collector, key: str, obj: Mapping[str, Any]) -> None:
-    """PDBs and Services of a workload; workloads of a PDB; Services a webhook calls."""
+    """PDBs and Services of a workload; workloads of a PDB; the Services a webhook calls and the
+    workloads behind them (one more copy of such a workload can be the right fix)."""
     graph = collector.graph
     ref = graph.refs[key]
     workload = next((w for w in graph.workloads if w.ref.key == key), None)
@@ -282,16 +305,20 @@ def _related(collector: _Collector, key: str, obj: Mapping[str, Any]) -> None:
             selector = label_selector_from_dict((obj.get("spec") or {}).get("selector"))
         except SelectorError:
             selector = None
-        for w in graph.workloads if selector is not None else []:
-            if w.ref.namespace == ref.namespace and w.root and w.adapter.pod_spec_path:
-                labels = _pod_labels(graph.by_key[w.ref.key], w.adapter.pod_spec_path)
-                if labels and selector is not None and selector.matches(labels):
-                    collector.add_object(w.ref.key)
-    if ref.group == "admissionregistration.k8s.io" and ref.kind in WEBHOOK_KINDS:
+        if selector is not None:
+            _add_workloads(collector, ref.namespace, selector)
+    if _is_webhook(ref):
         for hook in obj.get("webhooks") or []:
             service = ((hook or {}).get("clientConfig") or {}).get("service") or {}
-            if service.get("name"):
-                collector.add_object(f"/Service/{service.get('namespace') or ''}/{service['name']}")
+            if not service.get("name"):
+                continue
+            namespace = str(service.get("namespace") or "")
+            service_key = f"/Service/{namespace}/{service['name']}"
+            collector.add_object(service_key)
+            backing = ((graph.by_key.get(service_key) or {}).get("spec") or {}).get("selector")
+            if backing:  # a Service without a selector says nothing about its pods
+                with contextlib.suppress(SelectorError):
+                    _add_workloads(collector, namespace, label_selector_from_map(backing))
 
 
 def _candidates(
@@ -325,11 +352,16 @@ def _candidates(
             named.append(node.name)
     collector.add_nodes(sorted(dict.fromkeys(n for n in named if graph.nodes.get(n) is not None)))
     if ref is not None and obj is not None:
+        # The other `*Configuration` objects of a webhook's API group are every other webhook of the
+        # cluster, so what stands behind this one comes first.
+        if _is_webhook(ref):
+            _related(collector, key, obj)
         for other_key in sorted(graph.by_key):
             other = graph.refs[other_key]
             if other.group == ref.group and other.kind.endswith("Configuration") and other_key != key:
                 collector.add_object(other_key)
-        _related(collector, key, obj)
+        if not _is_webhook(ref):
+            _related(collector, key, obj)
     added = 0
     for label_key in sorted(label_keys):
         for binding in graph.label_index.get(label_key, ()):

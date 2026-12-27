@@ -670,7 +670,9 @@ def test_the_chain_applies_the_release_note_rule_end_to_end() -> None:
             pack=pack,
             redactor=redactor,
             schema=load_prompt().schema,
-            finding_object=s1_finding()["object"],
+            finding=s1_finding(),
+            entry=s1_entry(),
+            snapshot=s1_snapshot(),
             config=ChainConfig(),
         )
         return {s["name"]: (s["status"], s["detail"]) for s in result.steps}

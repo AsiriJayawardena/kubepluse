@@ -460,6 +460,11 @@ export function buildIncidents(
   const validationSteps = (evidence: string) => [
     { name: 'schema' as const, status: 'pass' as const, detail: 'the patch is well formed' },
     { name: 'evidence' as const, status: 'pass' as const, detail: evidence },
+    {
+      name: 'effect' as const,
+      status: 'skipped' as const,
+      detail: 'cannot tell: it restores the recorded value; only applying it shows whether the app recovers',
+    },
     { name: 'kubeconform' as const, status: 'skipped' as const, detail: 'enabled, but core bundles no offline schemas yet: not run' },
     { name: 'dry_run' as const, status: 'skipped' as const, detail: 'disabled (remediation.validation.dryRun: false)' },
     { name: 'policy' as const, status: 'skipped' as const, detail: 'disabled (remediation.validation.policy.engine: none)' },

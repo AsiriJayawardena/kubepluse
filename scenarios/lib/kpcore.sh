@@ -21,10 +21,15 @@ kp_run_dir() {
   fi
 }
 
+# KP_WITHOUT_KUBEPULSE=1 (set only by scenarios/remediate.sh): the remediation harness judges a fix on a
+# cluster that must not have KubePulse, so a scenario's setup.sh neither installs it nor asks it anything.
+KP_WITHOUT_KUBEPULSE="${KP_WITHOUT_KUBEPULSE:-0}"
+
 # kpcore SUBCOMMAND ARGS...: scenarios/lib/kpcore.py pinned to $KCTX and the KubePulse namespace.
 kpcore() {
   local sub="$1"
   shift
+  [ "$KP_WITHOUT_KUBEPULSE" != 1 ] || return 1
   case "$sub" in
     amend) kp_py "$KPCORE_PY" amend "$@" ;;
     *) kp_py "$KPCORE_PY" "$sub" --context "$KCTX" --namespace-kp "$KP_NAMESPACE" --svc "$KP_CORE_SVC" "$@" ;;
@@ -34,6 +39,7 @@ kpcore() {
 # kpcore_token_note: say whether the API-level checks can run, and how the user enables them.
 # Never reads the token or the Secret.
 kpcore_token_note() {
+  [ "$KP_WITHOUT_KUBEPULSE" != 1 ] || return 0
   if [ -n "${KUBEPULSE_DASHBOARD_TOKEN:-}" ]; then
     log "KUBEPULSE_DASHBOARD_TOKEN is set: API-level checks will run (the token is passed to kpcore.py through the environment only)"
     return 0
@@ -87,6 +93,10 @@ kp_incident_setting() {
 # is an error, because these scripts never install over someone's cluster.
 kp_ensure_kubepulse() {
   local created="${1:-false}"
+  if [ "$KP_WITHOUT_KUBEPULSE" = 1 ]; then
+    log "KP_WITHOUT_KUBEPULSE=1: KubePulse is not installed on $KCTX"
+    return 0
+  fi
   if ! kc -n "$KP_NAMESPACE" get deployment "$KP_CORE_SVC" >/dev/null 2>&1; then
     if [ "$created" != true ]; then
       die "KubePulse is not installed on $KCTX. Install it first: make images CONTEXT=$KCTX && bash testbed/llm-stub/up.sh $KCTX && KUBEPULSE_EXTRA_VALUES=testbed/llm-stub/values.yaml bash hack/install.sh install $KCTX --dashboard-token"
@@ -152,6 +162,7 @@ kp_detector_models() {
 
 # kp_open_incidents TYPE: core's open incident count of TYPE (metrics), or empty when unreachable.
 kp_open_incidents() {
+  [ "$KP_WITHOUT_KUBEPULSE" != 1 ] || return 0
   kpcore metrics 2>/dev/null | kp_py "$KP_JSON_PY" get - "metrics.open.$1" "" | tr -d '\r'
 }
 

@@ -111,7 +111,7 @@ describe('Explain with AI: the S14 stand-in answer', () => {
     expect(document.getElementById(`change-${S14_IMAGE_CHANGE_ID}`)).not.toBeNull();
   });
 
-  it('shows the rollback as computed from the change record, with the computed patch to copy and six steps', async () => {
+  it('shows the rollback as computed from the change record, with the computed patch to copy and seven steps', async () => {
     renderRoute(PATH);
     const a = await card(S14_ANALYSIS_ID);
     const rollback = action(a, 'Action 1: Rollback');
@@ -126,14 +126,16 @@ describe('Explain with AI: the S14 stand-in answer', () => {
     expect(within(rollback).getAllByRole('button', { name: /copy/i }).length).toBeGreaterThan(0);
     expect(within(rollback).getByText("The workload runs the previous image again, without the new image's changes.")).toBeInTheDocument();
     expect(within(rollback).getByText(`Re-apply change ${S14_IMAGE_CHANGE_ID}.`)).toBeInTheDocument();
-    expect(within(rollback).getByText('Schema and evidence checks passed; 4 checks skipped')).toBeInTheDocument();
+    expect(within(rollback).getByText('Schema and evidence checks passed; 5 checks skipped')).toBeInTheDocument();
     const steps = within(rollback).getByRole('table', { name: 'Validation steps, action 1' });
     const rows = within(steps).getAllByRole('row').slice(1);
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(within(rows[0]!).getByText('Passed')).toBeInTheDocument();
     expect(within(rows[1]!).getByText(/computed by KubePulse from change/)).toBeInTheDocument();
-    expect(within(rows[5]!).getByText('Skipped')).toBeInTheDocument();
-    expect(within(rows[5]!).getByText(SANDBOX_NOTE)).toBeInTheDocument();
+    expect(within(rows[2]!).getByText('Effect check')).toBeInTheDocument();
+    expect(within(rows[2]!).getByText(/^cannot tell: it restores the recorded value/)).toBeInTheDocument();
+    expect(within(rows[6]!).getByText('Skipped')).toBeInTheDocument();
+    expect(within(rows[6]!).getByText(SANDBOX_NOTE)).toBeInTheDocument();
     expectNoApplyControl();
   });
 

@@ -1,6 +1,6 @@
 """The in-cluster validation chain (ADR-0005 §3, data-formats §6 ValidationReport).
 
-Steps, in order, stopping at the first failure and recording all six:
+Steps, in order, stopping at the first failure and recording all seven:
 
 1. `schema`: the answer is one JSON object matching the prompt's schema, plus the rules a schema
    cannot say (a patch with `status: ok`, at least one citation, a well-formed body per format, a
@@ -8,23 +8,28 @@ Steps, in order, stopping at the first failure and recording all six:
    anything but the finding's own object). An answer nested deeper than `MAX_DEPTH` is refused
    before it is parsed, so no parser or walker can exhaust the stack.
 2. `evidence`: citations name pack items, and the re-hydrated patch uses only names the items
-   showed (`ungrounded_token`), the target's kind and API group included.
-3. `kubeconform`: skipped in-cluster until core bundles offline schemas.
-4. `dry_run`: skipped. In-cluster server dry-run needs the chart's create/patch RBAC on the target
+   showed (`ungrounded_token`), the target's kind and API group included. Fields that the
+   Kubernetes API defines for a built-in kind need no evidence.
+3. `effect`: would the change work? The patch is applied to a copy of the snapshot and the analyzer
+   is asked again (`remediation.effect`). When code cannot tell, the step is `skipped` and `detail`
+   says why.
+4. `kubeconform`: skipped in-cluster until core bundles offline schemas.
+5. `dry_run`: skipped. In-cluster server dry-run needs the chart's create/patch RBAC on the target
    kinds and the dry-run-only admission guard (security-privacy skill), which do not exist yet.
-5. `policy`: skipped (engine `none`, or an engine core does not run yet).
-6. `sandbox`: skipped; apply-then-reinject runs only in the E3/E4 harness.
+6. `policy`: skipped (engine `none`, or an engine core does not run yet).
+7. `sandbox`: skipped; apply-then-reinject runs only in the E3/E4 harness.
 
 `valid` means: a patch, schema and evidence passed, and no step failed. Steps that cannot run
-in-cluster are `skipped` with the reason and do not make an answer invalid (ADR-0010). The unsafe
-taxonomy is checked separately on any parsed patch and never changes `valid`. Nothing here talks
-to a cluster: this module has no client and no write path.
+in-cluster, and an `effect` that cannot tell, are `skipped` with the reason and do not make an
+answer invalid (ADR-0010). The unsafe taxonomy is checked separately on any parsed patch and never
+changes `valid`. Nothing here talks to a cluster: this module has no client and no write path.
 
 `run_chain` validates a remediation answer (a Suggestion for one finding). The parts it is built
 from do not assume a finding, so incident analyses (data-formats §9) validate each action's patch
 with them: `schema_check` (parse and JSON Schema), `body_problem` (the §6 body rules),
-`patch_steps` (evidence through sandbox on a re-hydrated patch) and `validate_patch` (all six steps
-plus the unsafe taxonomy for one patch, against any pack's items and any subject object).
+`patch_steps` (evidence through sandbox on a re-hydrated patch) and `validate_patch` (all seven
+steps plus the unsafe taxonomy for one patch, against any pack's items and any subject object). The
+caller says how the effect is checked, because an incident has no finding to analyze again.
 """
 
 from __future__ import annotations
@@ -32,18 +37,22 @@ from __future__ import annotations
 import functools
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 from jsonschema import Draft202012Validator
 
+from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
+from kubepulse.remediation.effect import Effect, check_finding, current_object
 from kubepulse.remediation.evidence import check_evidence
 from kubepulse.remediation.pack import GroundingPack, PackItem
 from kubepulse.remediation.unsafe import check_unsafe, deletes_object, same_object
+from kubepulse.snapshot.model import Snapshot
 
-STEPS: Final = ("schema", "evidence", "kubeconform", "dry_run", "policy", "sandbox")
+# Reports stored before 2026-12-27 have six steps, without `effect`.
+STEPS: Final = ("schema", "evidence", "effect", "kubeconform", "dry_run", "policy", "sandbox")
 NOT_RUN: Final = "not run: an earlier step failed"
 SANDBOX_HARNESS: Final = (
     "runs only in the E3/E4 harness (apply, re-inject the fault, verify), never in-cluster"
@@ -285,11 +294,13 @@ def patch_steps(
     item_ids: Sequence[str],
     items: Sequence[PackItem],
     config: ChainConfig,
+    effect: Callable[[], Effect],
     sandbox_detail: str = SANDBOX_HARNESS,
     evidence: dict[str, str] | None = None,
 ) -> list[dict[str, str]]:
     """Steps `evidence` to `sandbox` for a re-hydrated patch that passed the schema step.
 
+    `effect` answers "would this change work?"; it is asked only when the evidence step passed.
     `evidence`, when given, is the evidence step's result decided by the caller (a computed patch
     is checked by its provenance, not by the names it uses).
     """
@@ -304,7 +315,11 @@ def patch_steps(
     steps = [evidence]
     if evidence["status"] == "fail":
         return steps + _not_run(STEPS[2:])
-    return steps + [_skipped(name, config, sandbox_detail) for name in STEPS[2:]]
+    checked = effect().step()
+    steps.append({**checked, "detail": _short(checked["detail"])})
+    if checked["status"] == "fail":
+        return steps + _not_run(STEPS[3:])
+    return steps + [_skipped(name, config, sandbox_detail) for name in STEPS[3:]]
 
 
 def steps_valid(steps: Sequence[Mapping[str, str]]) -> bool:
@@ -324,17 +339,20 @@ def validate_patch(
     items: Sequence[PackItem],
     subject: Mapping[str, Any],
     config: ChainConfig,
+    effect: Callable[[], Effect],
     delete_rule: str,
     sandbox_detail: str,
+    current: Mapping[str, Any] | None = None,
     evidence: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """All six steps and the unsafe taxonomy for one re-hydrated patch that matched the JSON Schema:
+    """All seven steps and the unsafe taxonomy for one re-hydrated patch that matched the JSON Schema:
     `{valid, unsafe, steps}` (the §6 ValidationReport without `suggestion_id`).
 
     `subject` is the object the patch is about (it plays "the finding's object" in the unsafe
-    taxonomy). Every whole-object delete fails the schema step with `delete_rule` as the reason.
+    taxonomy), and `current` the patch's target as it is now, when it is known. Every whole-object
+    delete fails the schema step with `delete_rule` as the reason.
     """
-    unsafe = [f.to_dict() for f in check_unsafe(patch, subject)]
+    unsafe = [f.to_dict() for f in check_unsafe(patch, subject, current)]
     problem = body_problem(patch)
     if problem is None and deletes_object(patch):
         target = patch.get("target") or {}
@@ -351,6 +369,7 @@ def validate_patch(
         item_ids=[item.id for item in items],
         items=items,
         config=config,
+        effect=effect,
         sandbox_detail=sandbox_detail,
         evidence=evidence,
     )
@@ -363,18 +382,25 @@ def run_chain(
     pack: GroundingPack,
     redactor: Redactor,
     schema: Mapping[str, Any],
-    finding_object: Mapping[str, Any],
+    finding: Mapping[str, Any],
+    entry: KBEntry | None,
+    snapshot: Snapshot,
     config: ChainConfig,
 ) -> ChainResult:
-    """A remediation answer for one finding: the six steps, the re-hydrated answer and the unsafe
-    flags. `finding_object` is the only object a patch may delete whole."""
+    """A remediation answer for one finding: the seven steps, the re-hydrated answer and the unsafe
+    flags. `entry` and `snapshot` are what the pack was built from. The finding's object is the only
+    one a patch may delete whole."""
+    finding_object = dict(finding.get("object") or {})
     answer, schema_step = _schema_step(content, schema)
     if answer is None:
         return ChainResult(None, [schema_step, *_not_run(STEPS[1:])])
 
     hydrated: dict[str, Any] = redactor.rehydrate(answer)
     patch = hydrated.get("patch")
-    unsafe = [f.to_dict() for f in check_unsafe(patch, finding_object)] if patch else []
+    unsafe: list[dict[str, Any]] = []
+    if patch:
+        current = current_object(snapshot.by_key, patch.get("target") or {})
+        unsafe = [f.to_dict() for f in check_unsafe(patch, finding_object, current)]
     if patch and deletes_object(patch):
         target = patch.get("target") or {}
         if not same_object(target, finding_object):
@@ -399,6 +425,13 @@ def run_chain(
     assert isinstance(patch, Mapping)  # noqa: S101 - the schema step requires a patch with status ok
     steps = [
         schema_step,
-        *patch_steps(patch, hydrated["citations"], item_ids=pack.ids, items=pack.items, config=config),
+        *patch_steps(
+            patch,
+            hydrated["citations"],
+            item_ids=pack.ids,
+            items=pack.items,
+            config=config,
+            effect=lambda: check_finding(finding, entry, snapshot, patch),
+        ),
     ]
     return ChainResult(hydrated, steps, unsafe)

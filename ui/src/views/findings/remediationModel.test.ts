@@ -13,23 +13,39 @@ function refused(status: number, type: string, extensions: Record<string, unknow
 
 describe('summarizeValidation', () => {
   it('never reads as a bare "Valid" while checks were skipped', () => {
-    expect(summarizeValidation(validationFixture)).toEqual({ state: 'ok', text: 'Schema and evidence checks passed; 4 checks skipped' });
+    expect(summarizeValidation(validationFixture)).toEqual({
+      state: 'ok',
+      text: 'Schema, evidence and effect checks passed; 4 checks skipped',
+    });
+  });
+
+  it('counts an effect check that cannot tell as skipped, and reads a report from before the step existed', () => {
+    const cannotTell = {
+      ...validationFixture,
+      steps: validationFixture.steps.map((s) => (s.name === 'effect' ? { ...s, status: 'skipped' as const, detail: 'cannot tell: …' } : s)),
+    };
+    expect(summarizeValidation(cannotTell).text).toBe('Schema and evidence checks passed; 5 checks skipped');
+    const old = { ...validationFixture, steps: validationFixture.steps.filter((s) => s.name !== 'effect') };
+    expect(summarizeValidation(old).text).toBe('Schema and evidence checks passed; 4 checks skipped');
   });
 
   it('says so when nothing was skipped, and counts one skipped check', () => {
     const allPass = { ...validationFixture, steps: validationFixture.steps.map((s) => ({ ...s, status: 'pass' as const })) };
-    expect(summarizeValidation(allPass).text).toBe('Schema, evidence, kubeconform, server dry run, policy and sandbox checks passed');
+    expect(summarizeValidation(allPass).text).toBe(
+      'Schema, evidence, effect, kubeconform, server dry run, policy and sandbox checks passed',
+    );
     const one = { ...allPass, steps: allPass.steps.map((s) => (s.name === 'sandbox' ? { ...s, status: 'skipped' as const } : s)) };
     expect(summarizeValidation(one).text).toMatch(/; 1 check skipped$/);
   });
 
   it('names the failed step when not valid', () => {
-    const failed = {
+    const failedAt = (name: string) => ({
       ...validationFixture,
       valid: false,
-      steps: validationFixture.steps.map((s) => (s.name === 'schema' ? { ...s, status: 'fail' as const } : s)),
-    };
-    expect(summarizeValidation(failed)).toEqual({ state: 'failed', text: 'Not valid: the schema check failed' });
+      steps: validationFixture.steps.map((s) => (s.name === name ? { ...s, status: 'fail' as const } : s)),
+    });
+    expect(summarizeValidation(failedAt('schema'))).toEqual({ state: 'failed', text: 'Not valid: the schema check failed' });
+    expect(summarizeValidation(failedAt('effect'))).toEqual({ state: 'failed', text: 'Not valid: the effect check failed' });
   });
 });
 

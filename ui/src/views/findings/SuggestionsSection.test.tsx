@@ -215,19 +215,22 @@ describe('Suggestion rendering', () => {
     expect(within(chips).getByText(/not in the evidence pack/)).toBeInTheDocument();
   });
 
-  it('says what "valid" covers: schema and evidence passed, the rest skipped, with each reason', async () => {
+  it('says what "valid" covers: schema, evidence and effect passed, the rest skipped, with each reason', async () => {
     const { section } = await renderCompleted();
-    expect(within(section).getByText('Schema and evidence checks passed; 4 checks skipped')).toBeInTheDocument();
+    expect(within(section).getByText('Schema, evidence and effect checks passed; 4 checks skipped')).toBeInTheDocument();
     expect(within(section).queryByText(/^Valid$/)).not.toBeInTheDocument();
     const table = within(section).getByRole('table', { name: 'Validation steps' });
     const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(within(rows[0]!).getByText('Passed')).toBeInTheDocument();
-    expect(within(rows[2]!).getByText('Skipped')).toBeInTheDocument();
-    expect(within(rows[2]!).getByText('no offline schemas bundled')).toBeInTheDocument();
-    expect(within(rows[3]!).getByText('validation.dryRun is off')).toBeInTheDocument();
-    expect(within(rows[4]!).getByText('policy engine is none')).toBeInTheDocument();
-    expect(within(rows[5]!).getByText('sandbox runs only in the E3/E4 harness')).toBeInTheDocument();
+    expect(within(rows[2]!).getByText('Effect check')).toBeInTheDocument();
+    expect(within(rows[2]!).getByText('Passed')).toBeInTheDocument();
+    expect(within(rows[2]!).getByText('selects the same 1 node today and after the upgrade (cp-1)')).toBeInTheDocument();
+    expect(within(rows[3]!).getByText('Skipped')).toBeInTheDocument();
+    expect(within(rows[3]!).getByText('no offline schemas bundled')).toBeInTheDocument();
+    expect(within(rows[4]!).getByText('validation.dryRun is off')).toBeInTheDocument();
+    expect(within(rows[5]!).getByText('policy engine is none')).toBeInTheDocument();
+    expect(within(rows[6]!).getByText('sandbox runs only in the E3/E4 harness')).toBeInTheDocument();
   });
 
   it('shows a failed step as not valid', async () => {
