@@ -36,10 +36,16 @@ from kubepulse.prechange.analyzer import AnalysisInputError, AnalysisResult, ana
 from kubepulse.prechange.checks.pdb_blocks_drain import allowed_disruptions
 from kubepulse.prechange.checks.pods import (
     MIRROR_ANNOTATION,
+    bypasses_pdb,
     is_deleting,
     is_ready,
     is_terminal,
     pod_labels,
+)
+from kubepulse.prechange.checks.webhook_blocks_on_failure import (
+    METADATA_NAME_LABEL,
+    WEBHOOK_KINDS,
+    namespace_labels,
 )
 from kubepulse.prechange.findings import Finding
 from kubepulse.remediation.gitops.jsonpatch import PatchError, json_equal
@@ -56,6 +62,7 @@ from kubepulse.remediation.patched import (
     target_key,
     with_hidden_keys,
 )
+from kubepulse.remediation.unsafe import SYSTEM_NAMESPACES
 from kubepulse.snapshot.formats import REDACTED, api_group, is_excluded_kind
 from kubepulse.snapshot.model import Snapshot
 
@@ -70,6 +77,8 @@ GATHERED_FOR_INCIDENTS: Final = frozenset({("", "Node"), ("", "Service")})
 # Parts of a webhook that decide whether it blocks, and that the analyzer only shows.
 UNEVALUATED_WEBHOOK_FIELDS: Final = ("objectSelector", "matchConditions")
 VALUE_MAPS: Final = ("data", "stringData", "binaryData")
+# Taints with this prefix describe a passing state: cordoned, not ready, under pressure.
+PASSING_TAINT: Final = "node.kubernetes.io/"
 MAX_COPIES: Final = 100  # the number comes from the patch; more copies cannot change the answer
 PLACEMENT: Final = "its node placement"
 EMPTY: Final[tuple[Any, ...]] = (None, "", [], {})
@@ -328,6 +337,8 @@ def _refused(before: Mapping[str, Any], after: Mapping[str, Any]) -> str | None:
     """Rules 3 and 5: why the API server would refuse the patched object, or None. What was already
     odd before the patch does not count."""
     api_version, kind = str(after.get("apiVersion") or ""), str(after.get("kind") or "")
+    if api_group(api_version) != api_group(str(before.get("apiVersion") or "")):
+        return "the patch does not apply: a patch cannot change the API group of an object"
     if (api_group(api_version), kind) == ("policy", "PodDisruptionBudget"):
         spec = after.get("spec")
         if isinstance(spec, Mapping) and all(
@@ -337,6 +348,12 @@ def _refused(before: Mapping[str, Any], after: Mapping[str, Any]) -> str | None:
     wrong = type_problem(api_version, kind, after)
     if wrong is not None and wrong != type_problem(api_version, kind, before):
         return f"the patch does not apply: {wrong}"
+    webhooks = after.get("webhooks") if kind in WEBHOOK_KINDS else None
+    for webhook in webhooks if isinstance(webhooks, list) else ():
+        if not isinstance(webhook, Mapping) or not webhook.get("name"):
+            return "the patch does not apply: a webhook has no name"
+        if webhook.get("failurePolicy") not in (None, "Fail", "Ignore"):
+            return "the patch does not apply: failurePolicy takes only Fail and Ignore"
     old = dict(_resources(before))
     for where, value in _resources(after):
         if old.get(where) != value and quantity(value) is None:
@@ -377,6 +394,29 @@ def _relevant(snapshot: Snapshot, namespaces: set[str]) -> Snapshot:
     finding, and in a big cluster they are most of the objects."""
     kept = tuple(o for o in snapshot.objects if o.get("kind") != "Pod" or _namespace_of(o) in namespaces)
     return dataclasses.replace(snapshot, objects=kept)
+
+
+def _closed(node: Mapping[str, Any]) -> bool:
+    """Whether a Node takes no new pods right now, although it may again soon."""
+    spec = node.get("spec") or {}
+    return spec.get("unschedulable") is True or any(_passing(t) for t in spec.get("taints") or [])
+
+
+def _passing(taint: Any) -> bool:
+    return isinstance(taint, Mapping) and str(taint.get("key") or "").startswith(PASSING_TAINT)
+
+
+def _open(snapshot: Snapshot) -> Snapshot:
+    """The snapshot with every node open for new pods. Where a workload can run does not depend on
+    today's cordon, and an upgrade cordons one node after the other."""
+    opened: dict[str, Mapping[str, Any]] = {}
+    for key, obj in snapshot.by_key.items():
+        if key.startswith("/Node/") and _closed(obj):
+            spec = dict(obj.get("spec") or {})
+            spec.pop("unschedulable", None)
+            spec["taints"] = [t for t in spec.get("taints") or [] if not _passing(t)]
+            opened[key] = {**obj, "spec": spec}
+    return _with(snapshot, opened) if opened else snapshot
 
 
 def _finding_effect(
@@ -459,14 +499,17 @@ class _Recheck:
         remaining = self._remaining(today, self.new)
         if remaining is not None:
             return remaining
+        # The scope of a selection is checked whatever object the patch changes: relabelling a node
+        # makes the finding disappear, and the pods or peers with it.
         found = _pass("the analyzer no longer reports the risk")
-        if self.own:
-            if self.entry.check_kind == "selector_depends_on_label":
-                found = self._selectors(reported)
-            elif self.entry.check_kind == "toleration_missing_for_taint":
-                found = self._tolerations(reported)
-            elif self.entry.check_kind == "pdb_blocks_drain":
-                found = self._budget()
+        if self.entry.check_kind == "selector_depends_on_label":
+            found = self._selectors(reported)
+        elif self.entry.check_kind == "toleration_missing_for_taint":
+            found = self._tolerations(reported)
+        elif self.entry.check_kind == "pdb_blocks_drain" and self.own:
+            found = self._budget()
+        elif self.entry.check_kind == "webhook_blocks_on_failure" and self.own:
+            found = self._webhook()
         return self._doubts(found)
 
     def _remaining(self, today: AnalysisResult, snapshot: Snapshot) -> Effect | None:
@@ -524,29 +567,30 @@ class _Recheck:
         """The webhook check shows `objectSelector` and `matchConditions` but does not evaluate them."""
         if not self.own or self.entry.check_kind != "webhook_blocks_on_failure":
             return None
-        name = (self.finding.get("evidence") or {}).get("webhook")
-
-        def shown(obj: Mapping[str, Any] | None) -> list[Any]:
-            webhooks = (obj or {}).get("webhooks") or []
-            found = next((w for w in webhooks if isinstance(w, Mapping) and w.get("name") == name), {})
-            return [found.get(field) or None for field in UNEVALUATED_WEBHOOK_FIELDS]
-
-        if json_equal(shown(self.change.before), shown(self.change.after)):
+        old, new = self._hook(self.change.before), self._hook(self.change.after)
+        if all(json_equal(old.get(f) or None, new.get(f) or None) for f in UNEVALUATED_WEBHOOK_FIELDS):
             return None
         return _unknown("the analyzer does not evaluate objectSelector and matchConditions")
+
+    def _hook(self, configuration: Mapping[str, Any] | None) -> Mapping[str, Any]:
+        """The finding's webhook in its configuration; empty when it is not there."""
+        name = (self.finding.get("evidence") or {}).get("webhook")
+        webhooks = (configuration or {}).get("webhooks") or []
+        return next((w for w in webhooks if isinstance(w, Mapping) and w.get("name") == name), {})
 
     # ------------------------------------------------------------ rule 7: selectors and tolerations
 
     def _selectors(self, reported: Finding) -> Effect:
         old, new = ContextGraph(self.old), ContextGraph(self.new)
         before, after = _selections(old, self.about), _selections(new, self.about)
+        label = _key_label(self.about)
         main = PLACEMENT if PLACEMENT in before else str(self.finding.get("field") or "")
         upgraded = self._upgraded(new.nodes, reported)
         for field, selection in before.items():
             wanted = set(old.nodes.select(selection))
             replaced = after.get(field)
             if replaced is None:
-                return _fail(f"without {field} the {self.change.kind} no longer selects {_names(wanted)}")
+                return _fail(f"without {field} the {label} no longer selects {_names(wanted)}")
             views = [("today", new.nodes)] + ([("after the upgrade", upgraded)] if field == main else [])
             for when, view in views:
                 problem = _node_difference(wanted, set(view.select(replaced)), field, when)
@@ -572,10 +616,11 @@ class _Recheck:
         return view
 
     def _tolerations(self, reported: Finding) -> Effect:
-        old, new = ContextGraph(self.old), ContextGraph(self.new)
+        old, new = ContextGraph(_open(self.old)), ContextGraph(_open(self.new))
         before, after = _workload(old, self.about), _workload(new, self.about)
+        label = _key_label(self.about)
         if before is None or after is None:
-            return _fail(f"the pod template of the {self.change.label} cannot be read")
+            return _fail(f"the pod template of the {label} cannot be read")
         kept = _raw_tolerations(self.change.before)
         for toleration in _raw_tolerations(self.change.after or {}):
             if not toleration.get("key") and toleration not in kept:
@@ -587,10 +632,33 @@ class _Recheck:
             can_run = set(new.schedulable_on(after, view))
             if wanted - can_run:
                 lost = _names(wanted - can_run)
-                return _fail(f"the {self.change.label} could no longer run on {lost} {when}")
+                return _fail(f"the {label} could no longer run on {lost} {when}")
             extra |= can_run - wanted
         same = f"runs on the same {_count(len(wanted), 'node')} today and after the upgrade"
         return _pass(same + (f"; it can now also run on {_names(extra)}" if extra else ""))
+
+    # ------------------------------------------------------------ rule 7: webhooks
+
+    def _webhook(self) -> Effect:
+        """The webhook still checks what it checked. Exempting the system namespaces and its own is the
+        usual repair; a selector that lets the other namespaces go switches the webhook off."""
+        old, new = self._hook(self.change.before), self._hook(self.change.after)
+        name = old.get("name")
+        if not new:
+            return _pass(f"without the webhook {name} the risk is gone, and with it what the webhook checks")
+        if not json_equal(old.get("rules") or [], new.get("rules") or []):
+            return _unknown(f"the risk is gone, but nothing says what else the rules of {name} must cover")
+        graph = ContextGraph(self.new)
+        service = ((old.get("clientConfig") or {}).get("service") or {}).get("namespace")
+        spared = {*SYSTEM_NAMESPACES, *(self.entry.params.get("namespaces_at_risk") or ()), service}
+        known = {ref.name if ref.kind == "Namespace" else ref.namespace for ref in graph.refs.values()}
+        labels = {ns: namespace_labels(graph, ns) for ns in known - spared if ns}
+        labels["a new namespace"] = {METADATA_NAME_LABEL: "kubepulse-any-other-namespace"}
+        selectors = [label_selector_from_dict(w.get("namespaceSelector") or {}) for w in (old, new)]
+        lost = [ns for ns, on in labels.items() if selectors[0].matches(on) and not selectors[1].matches(on)]
+        if lost:
+            return _fail(f"the webhook {name} would no longer check the pods of {_names(lost)}")
+        return _pass("the analyzer no longer reports the risk")
 
     # ------------------------------------------------------------ rule 7: budgets and copies
 
@@ -602,8 +670,28 @@ class _Recheck:
             return _fail(f"the budget no longer covers {_names(k.split('/')[3] for k in lost)}")
         healthy = sum(1 for p in still.values() if is_ready(p) and not is_deleting(p))
         allowed = allowed_disruptions(after.get("spec") or {}, {}, len(still), healthy)
-        allows = f"the budget allows {_count(allowed.value, 'disruption')} ({allowed.basis})"
-        return _pass(f"{allows} and still covers {_count(len(covered), 'pod')}")
+        allows = f"the budget allows {_count(allowed.value, 'disruption')}"
+        for node, pinned in self._pinned(still.values()).items():
+            if pinned > allowed.value:
+                return _fail(
+                    f"{STILL}{allows}, but {pinned} of its pods can run on {node} only, "
+                    f"so draining {node} still stops after {allowed.value}"
+                )
+        return _pass(f"{allows} ({allowed.basis}) and still covers {_count(len(covered), 'pod')}")
+
+    def _pinned(self, pods: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+        """Node -> how many of these pods a drain evicts there that can run on no other node. Their
+        replacements stay Pending while the node is drained, so the budget allows no further eviction."""
+        graph = ContextGraph(_open(self.new))
+        out: dict[str, int] = {}
+        for pod in pods:
+            node = str((pod.get("spec") or {}).get("nodeName") or "")
+            workload = _workload(graph, resolve_workload(pod, self.new.get))
+            if not node or workload is None or bypasses_pdb(pod):
+                continue
+            if set(graph.schedulable_on(workload)) <= {node}:
+                out[node] = out.get(node, 0) + 1
+        return out
 
     def _covered(self, budget: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
         raw = (budget.get("spec") or {}).get("selector")
@@ -666,7 +754,7 @@ class _Recheck:
     def _projected(self, key: str, want: int, have: int, *, rolled: bool) -> Snapshot | Effect:
         """The patched snapshot with the pods a workload would get: copies of a Ready pod of it, on
         nodes it can run on. Without a pod that is Ready today nothing says that a new one would be."""
-        graph = ContextGraph(self.new)
+        graph = ContextGraph(_open(self.new))
         workload, label = _workload(graph, key), _key_label(key)
         pods = {
             k: o
@@ -682,10 +770,11 @@ class _Recheck:
         if want > 1 and len(nodes) == 1:
             return _fail(f"the {label} can run on {nodes[0]} only, so draining it still stops every copy")
         used = set() if rolled else {str((o.get("spec") or {}).get("nodeName") or "") for o in pods.values()}
-        usable = [n for n in nodes if not self._cordoned(n)]
-        places = [n for n in usable if n not in used] or (usable if len(usable) == len(nodes) else [])
+        closed = [n for n in nodes if _closed(self.new.by_key.get(f"/Node//{n}") or {})]
+        usable = [n for n in nodes if n not in closed]
+        places = [n for n in usable if n not in used] or (usable if not closed else [])
         if not places:
-            return _unknown(f"the other nodes the {label} can run on are cordoned")
+            return _unknown(f"{_names(closed)}, where the {label} could run too, is cordoned or not ready")
         labels = None
         if rolled:
             template = _template(self.new.by_key[key])
@@ -697,10 +786,6 @@ class _Recheck:
             )
         ]
         return _with(self.new, dict.fromkeys(pods) if rolled else {}, copies)
-
-    def _cordoned(self, name: str) -> bool:
-        node = self.new.by_key.get(f"/Node//{name}") or {}
-        return (node.get("spec") or {}).get("unschedulable") is True
 
     # ------------------------------------------------------------ deletions and doubts
 
@@ -827,12 +912,12 @@ def _left_out(before: Any, after: Any, path: str = "") -> list[str]:
 
 
 def _changed_fields(before: Any, after: Any, path: str = "") -> list[str]:
-    """Dotted paths of what differs between two objects, `apiVersion` and `metadata` left out."""
+    """Dotted paths of what differs between two `comparable` objects, `apiVersion` left out."""
     if isinstance(before, Mapping) and isinstance(after, Mapping):
         out: list[str] = []
         for name in [*before, *(n for n in after if n not in before)]:
             here = f"{path}.{name}" if path else str(name)
-            if here in ("apiVersion", "metadata"):
+            if here == "apiVersion":
                 continue
             out += _changed_fields(before.get(name), after.get(name), here)
         return out
@@ -891,6 +976,9 @@ def _removed_version(
     after = patched_object(before, patch)
     if after is None:
         return _unknown(f"the patch deletes the {_key_label(about)}, and nothing says what still needs it")
+    wrong = type_problem(str(after.get("apiVersion") or ""), kind, after)
+    if wrong is not None and wrong != type_problem(str(before.get("apiVersion") or ""), kind, before):
+        return _fail(f"the patch does not apply: {wrong}")
     stated = _stated_version(patch)
     if stated is None or stated == removed:
         return _fail(f"{STILL}the {kind} stays at {removed}, which {release} no longer serves")

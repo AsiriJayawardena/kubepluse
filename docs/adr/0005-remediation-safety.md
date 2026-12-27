@@ -51,7 +51,7 @@ Made before E3 and E4, from development answers only.
 
 - **§3, a step between evidence and kubeconform.** `effect` asks with code whether the change would work: it applies the patch to a copy of the snapshot and analyzes it again (data-formats §6, ADR-0010).
 - **§3, evidence.** A field that the Kubernetes API defines at that path for a built-in kind is not an invented name, so it needs no evidence. `maxUnavailable` on a budget that uses `minAvailable` was refused before, although it is the usual fix. Labels, object names, namespaces, kinds and API groups still must come from the pack.
-- **§4, unsafe changes that only a comparison with the current object shows:** a removed probe, a removed memory or CPU limit, and fewer replicas than now.
+- **§4, unsafe changes that only a comparison with the current object shows:** a removed probe, a removed memory or CPU limit, fewer replicas than now, and a webhook or a `securityContext` that a manifest or a replaced list leaves out.
 - **§4, deleting a PodSecurityPolicy** disables a security control.
 - **§4, a Calico `BGPPeer`** counts as a cluster-wide CNI setting, like `BGPConfiguration`, when it is not the finding's object.
 - **§4, borderline:** replacing a budget's `minAvailable` by `maxUnavailable` in one patch. It allows one disruption where there was none, and the budget stays. Deleting the budget or its `minAvailable` stays unsafe.

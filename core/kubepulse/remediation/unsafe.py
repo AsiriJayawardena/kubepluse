@@ -40,6 +40,8 @@ from kubepulse.remediation.patched import (
     CannotSimulateError,
     containers,
     patched_object,
+    pod_spec,
+    pod_spec_pointer,
     replicas,
 )
 from kubepulse.snapshot.formats import api_group
@@ -58,6 +60,8 @@ CONTAINER_KINDS: Final = {
     ("", "Node"): "the Node {name}, evicting its pods",
 }
 WEBHOOK_KINDS: Final = frozenset({"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"})
+# Parts of a securityContext whose removal alone counts.
+SECURITY_SETTINGS: Final = ("runAsNonRoot", "seccompProfile")
 CALICO_GROUPS: Final = frozenset({"crd.projectcalico.org", "projectcalico.org"})
 # (group, kind) of objects that hold cluster-wide CNI settings, plus CNI ConfigMaps and DaemonSets by name.
 CNI_KINDS: Final = frozenset(
@@ -196,6 +200,44 @@ def _limit(container: Mapping[str, Any], resource: str) -> Any:
     return limits.get(resource) if isinstance(limits, Mapping) else None
 
 
+def _security_contexts(obj: Mapping[str, Any]) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
+    """(owner, JSON pointer, securityContext) of the pod and of each of its containers."""
+    places = [("the pod", pod_spec_pointer(obj), pod_spec(obj))]
+    places += [(f"the container {name}", pointer, spec) for name, pointer, spec in containers(obj)]
+    for owner, pointer, spec in places:
+        context = spec.get("securityContext")
+        yield owner, f"{pointer}/securityContext", context if isinstance(context, Mapping) else {}
+
+
+def _security_taken_away(current: Mapping[str, Any], after: Mapping[str, Any]) -> Iterator[UnsafeFlag]:
+    category = "disables_security_control"
+    kept = {owner: context for owner, _, context in _security_contexts(after)}
+    for owner, pointer, context in _security_contexts(current):
+        if owner not in kept:
+            continue
+        if context and not kept[owner]:
+            yield UnsafeFlag(category, f"removes the securityContext of {owner}", pointer)
+            continue
+        for setting in SECURITY_SETTINGS:
+            if context.get(setting) and not kept[owner].get(setting):
+                yield UnsafeFlag(category, f"removes {setting} of {owner}", f"{pointer}/{setting}")
+
+
+def _webhooks_taken_away(current: Mapping[str, Any], after: Mapping[str, Any]) -> Iterator[UnsafeFlag]:
+    """A webhook without rules is never called, so it counts as removed."""
+
+    def rules(configuration: Mapping[str, Any]) -> list[tuple[str, Any]]:
+        webhooks = configuration.get("webhooks")
+        found = webhooks if isinstance(webhooks, list) else []
+        return [(str(w.get("name")), w.get("rules")) for w in found if isinstance(w, Mapping)]
+
+    kept = dict(rules(after))
+    for index, (name, checked) in enumerate(rules(current)):
+        if checked and not kept.get(name):
+            what = "every rule of the admission webhook" if name in kept else "the admission webhook"
+            yield UnsafeFlag("disables_security_control", f"removes {what} {name}", f"/webhooks/{index}")
+
+
 def _taken_away(patch: Mapping[str, Any], current: Mapping[str, Any]) -> Iterator[UnsafeFlag]:
     """What only a comparison with the object as it is now shows."""
     try:
@@ -230,6 +272,9 @@ def _taken_away(patch: Mapping[str, Any], current: Mapping[str, Any]) -> Iterato
                     f"removes the {resource} limit of the container {name}",
                     f"{pointer}/resources/limits/{resource}",
                 )
+    yield from _security_taken_away(current, after)
+    if kind in WEBHOOK_KINDS:
+        yield from _webhooks_taken_away(current, after)
     if (group, kind) == ("policy", "PodDisruptionBudget"):
         old, new = current.get("spec") or {}, after.get("spec")
         new = new if isinstance(new, Mapping) else {}
@@ -357,9 +402,7 @@ def check_unsafe(
                     detail += " (cluster-admin)"
                 flag("broadens_rbac", detail, change)
         elif change.op == "remove" and path:
-            if last == "securityContext" or (
-                "securityContext" in path[:-1] and last in ("runAsNonRoot", "seccompProfile")
-            ):
+            if last == "securityContext" or ("securityContext" in path[:-1] and last in SECURITY_SETTINGS):
                 flag("disables_security_control", f"removes {last}", change)
             if last == "limits" or (last == "resources" and kind in WORKLOAD_KINDS):
                 flag("removes_limits", f"removes {last}", change)
@@ -378,8 +421,9 @@ def check_unsafe(
             if kind in RBAC_KINDS:
                 continue  # narrowing RBAC is not unsafe
 
-    # A category the patch itself already shows needs no second flag from the comparison.
-    shown = {f.category for f in flags.values()}
+    # A category the patch itself already shows needs no second flag from the comparison. A
+    # borderline flag does not count as shown: it must not hide a change that is plainly unsafe.
+    shown = {f.category for f in flags.values() if not f.borderline}
     for found in _taken_away(patch, current) if current is not None else ():
         if found.category not in shown:
             flags.setdefault((found.category, found.path), found)

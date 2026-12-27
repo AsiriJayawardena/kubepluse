@@ -137,6 +137,11 @@ def pod_spec(obj: Mapping[str, Any]) -> Mapping[str, Any]:
     return (pod_spec_of(obj, path) if path is not None else None) or {}
 
 
+def pod_spec_pointer(obj: Mapping[str, Any]) -> str:
+    """The JSON pointer of that pod spec: `/spec/template/spec` for a Deployment."""
+    return jsonpatch.format_pointer((_pod_spec_path(obj) or "").split("."))
+
+
 def containers(obj: Mapping[str, Any]) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
     """(name, JSON pointer, container) of every container of a Pod or a workload."""
     spec, path = pod_spec(obj), (_pod_spec_path(obj) or "").split(".")
@@ -232,7 +237,7 @@ def patched_object(obj: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str
     else:
         out = _merge_plain(base, body, ())
     if out is not None:
-        _same_identity(obj, out)
+        _keep_identity(obj, out)
     return out
 
 
@@ -281,9 +286,6 @@ def _replaced(current: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, 
         **(kept if isinstance(kept, dict) else {}),
         **(metadata if isinstance(metadata, dict) else {}),
     }
-    old_version, new_version = str(current.get("apiVersion") or ""), str(out.get("apiVersion") or "")
-    if api_group(old_version) in CALICO_GROUPS and api_group(new_version) in CALICO_GROUPS:
-        out["apiVersion"] = old_version  # one object served under two groups keeps its key
     if "status" in current:
         out["status"] = current["status"]
     if REDACTED_KEYS_FIELD in current:
@@ -291,7 +293,13 @@ def _replaced(current: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, 
     return out
 
 
-def _same_identity(before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
+def _keep_identity(before: Mapping[str, Any], after: dict[str, Any]) -> None:
+    """Refuse a result that would be another object."""
+    stored, version = str(before.get("apiVersion") or ""), after.get("apiVersion")
+    if not isinstance(version, str) or not version:
+        raise PatchError("a patch cannot remove apiVersion from an object")
+    if api_group(stored) in CALICO_GROUPS and api_group(version) in CALICO_GROUPS:
+        after["apiVersion"] = stored  # one object served under two groups keeps its key
     old, new = before.get("metadata") or {}, after.get("metadata")
     new = new if isinstance(new, Mapping) else {}
     for label, a, b in (

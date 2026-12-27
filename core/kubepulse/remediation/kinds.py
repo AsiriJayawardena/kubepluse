@@ -179,7 +179,7 @@ def type_problem(api_version: str, kind: str, obj: Mapping[str, Any]) -> str | N
         if expected in ("str", "bytes"):
             return None if isinstance(value, str) or (number and number_ok) else f"{where} is not a text"
         if expected in ("int", "float"):
-            whole = expected == "float" or (number and float(value).is_integer())
+            whole = expected == "float" or (number and value % 1 == 0 and abs(value) < 2**63)
             return None if number and whole else f"{where} is not a {'whole ' if number else ''}number"
         if expected == "bool":
             return None if isinstance(value, bool) else f"{where} is not true or false"

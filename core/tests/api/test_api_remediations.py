@@ -190,6 +190,7 @@ def test_s1_end_to_end(replay_env: Env, caplog: pytest.LogCaptureFixture) -> Non
         assert [(s["name"], s["status"]) for s in validation["steps"]] == [
             ("schema", "pass"),
             ("evidence", "pass"),
+            ("effect", "pass"),
             ("kubeconform", "skipped"),
             ("dry_run", "skipped"),
             ("policy", "skipped"),

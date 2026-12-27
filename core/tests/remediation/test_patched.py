@@ -289,7 +289,7 @@ def test_a_patch_cannot_turn_the_object_into_another_one() -> None:
         ("json-patch", [{"op": "replace", "path": "/metadata/name", "value": "other"}]),
         ("strategic-merge", {"metadata": {"namespace": "elsewhere"}}),
         ("strategic-merge", {"kind": "StatefulSet"}),
-        ("json-patch", [{"op": "replace", "path": "", "value": {"spec": {}}}]),
+        ("json-patch", [{"op": "replace", "path": "", "value": {"apiVersion": "v1", "spec": {}}}]),
     ):
         with pytest.raises(PatchError, match="cannot change"):
             apply(pod_owner(), fmt, body)

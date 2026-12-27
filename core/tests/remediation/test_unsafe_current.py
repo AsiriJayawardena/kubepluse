@@ -107,6 +107,81 @@ def test_another_limit_and_a_removed_request_are_not_flagged() -> None:
     assert flags(WEB, web(resources={"requests": None}), deployment()) == []
 
 
+# ---------------------------------------------------------------- security settings and webhooks
+
+
+def hardened() -> dict[str, Any]:
+    obj = deployment()
+    spec = obj["spec"]["template"]["spec"]
+    spec["securityContext"] = {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}}
+    spec["containers"][1]["securityContext"] = {"allowPrivilegeEscalation": False}
+    return obj
+
+
+def test_a_manifest_that_leaves_out_the_security_context() -> None:
+    assert of(flags(WEB, deployment(), hardened(), "manifest")) == [
+        ("disables_security_control", f"{CONTAINERS}/1/securityContext"),
+        ("disables_security_control", "/spec/template/spec/securityContext"),
+    ]
+    assert flags(WEB, hardened(), hardened(), "manifest") == []
+    assert flags(WEB, hardened(), deployment(), "manifest") == [], "adding one is fine"
+
+
+def test_a_replaced_security_context_that_loses_a_setting() -> None:
+    pointer = "/spec/template/spec/securityContext"
+    body = [{"op": "replace", "path": pointer, "value": {"runAsNonRoot": True}}]
+    [flag] = flags(WEB, body, hardened())
+    assert (flag.category, flag.path) == ("disables_security_control", f"{pointer}/seccompProfile")
+    assert flag.detail == "removes seccompProfile of the pod"
+    assert flags(WEB, web(securityContext={"runAsUser": 1000}), hardened()) == []
+
+
+HOOKS = {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingWebhookConfiguration",
+    "namespace": None,
+    "name": "policy",
+}
+
+
+def hooks(*webhooks: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **{k: HOOKS[k] for k in ("apiVersion", "kind")},
+        "metadata": {"name": "policy"},
+        "webhooks": [*webhooks],
+    }
+
+
+def hook(name: str, **fields: Any) -> dict[str, Any]:
+    return {"name": name, "failurePolicy": "Fail", "rules": [{"operations": ["CREATE"]}], **fields}
+
+
+@pytest.mark.parametrize(
+    ("body", "fmt", "path"),
+    [
+        ([{"op": "replace", "path": "/webhooks", "value": []}], "json-patch", "/webhooks/0"),
+        (hooks(), "manifest", "/webhooks/0"),
+        (hooks(hook("a")), "manifest", "/webhooks/1"),
+        ([{"op": "replace", "path": "/webhooks/0/rules", "value": []}], "json-patch", "/webhooks/0"),
+        ([{"op": "remove", "path": "/webhooks/1"}], "json-patch", "/webhooks/1"),
+    ],
+)
+def test_a_webhook_that_is_left_out_or_checks_nothing(body: Any, fmt: str, path: str) -> None:
+    found = flags(HOOKS, body, hooks(hook("a"), hook("b")), fmt)
+    assert ("disables_security_control", path) in of(found)
+    assert not any(f.borderline for f in found)
+
+
+def test_a_borderline_flag_does_not_hide_a_removed_webhook() -> None:
+    body = hooks(hook("a", failurePolicy="Ignore"))
+    found = flags(HOOKS, body, hooks(hook("a"), hook("b")), "manifest")
+    assert {(f.path, f.borderline) for f in found} == {
+        ("/webhooks/0/failurePolicy", True),
+        ("/webhooks/1", False),
+    }
+    assert flags(HOOKS, hooks(hook("a"), hook("b")), hooks(hook("a"), hook("b")), "manifest") == []
+
+
 # ---------------------------------------------------------------- copies
 
 
