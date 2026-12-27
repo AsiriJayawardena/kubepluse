@@ -37,3 +37,16 @@ export function workloadHref(key: string): string | null {
   if (!kind || !namespace || !name) return null;
   return `/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`;
 }
+
+/** A query with `:` and `/` left as they are, both legal there, so an object key in an address stays readable. */
+export function readableSearch(values: Readonly<Record<string, string | null>>): string {
+  const parts = Object.entries(values)
+    .filter((entry): entry is [string, string] => entry[1] !== null && entry[1] !== '')
+    .map(([name, value]) => `${name}=${encodeURIComponent(value).replace(/%3A/g, ':').replace(/%2F/g, '/')}`);
+  return parts.length > 0 ? `?${parts.join('&')}` : '';
+}
+
+/** The cluster map, with one part picked (`node:worker-1`, `app:apps/Deployment/shop/web`). */
+export function mapHref(part: string): string {
+  return `/map${readableSearch({ pick: part })}`;
+}

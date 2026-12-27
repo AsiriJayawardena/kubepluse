@@ -75,6 +75,20 @@ export type WorkloadImage = Schemas['WorkloadImage'];
 export type WorkloadStatus = Workload['status'];
 export type WorkloadKind = Workload['kind'];
 
+export type ClusterMap = Schemas['ClusterMap'];
+export type MapApp = Schemas['MapApp'];
+export type MapFinding = Schemas['MapFinding'];
+export type MapGroup = Schemas['MapGroup'];
+export type MapGuard = Schemas['MapGuard'];
+export type MapIncident = Schemas['MapIncident'];
+export type MapNode = Schemas['MapNode'];
+export type MapNodeList = Schemas['MapNodeList'];
+export type MapPod = Schemas['MapPod'];
+export type MapPodList = Schemas['MapPodList'];
+export type MapSelection = Schemas['MapSelection'];
+export type MapStates = Schemas['MapStates'];
+export type MapWay = Schemas['MapWay'];
+
 export type Rollout = Schemas['Rollout'];
 export type RolloutDetail = Schemas['RolloutDetail'];
 export type RiskThresholds = Schemas['RiskThresholds'];
