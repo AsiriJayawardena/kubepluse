@@ -2,6 +2,7 @@
 // borderless rules (no stripe, no outline, backgrounds) are in src/theme/overrides.scss.
 @use '@carbon/styles/scss/spacing' as *;
 @use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/utilities/box-shadow' as *;
 @use '../../motion/motion';
 
 // Top right, below the 48px UI shell header. Above the header and side nav (Carbon z-index 8000),
@@ -10,8 +11,8 @@
   position: fixed;
   z-index: 8500;
   inset-block-start: calc(3rem + #{$spacing-05});
+  inline-size: min(22rem, 100vw - 2 * #{$spacing-05});
   inset-inline-end: $spacing-05;
-  max-inline-size: calc(100vw - 2 * #{$spacing-05});
 }
 
 .kp-toasts__list {
@@ -35,8 +36,10 @@
 }
 
 // "2 more" lies on the page like a toast does.
-.kp-toasts__more {
+.kp-toasts__more.cds--btn {
   background-color: $layer-01;
+  inline-size: 100%;
+  max-inline-size: none;
 }
 
 // Unread notifications: a dot on the bell's corner; the number is in the button's name.
@@ -51,12 +54,28 @@
 }
 
 // Carbon `.cds--toast-notification` and `.cds--actionable-notification` (its toast form, for a toast
-// with an action): fixed widths and their own outer margins. The list's gap spaces the stack, and a
-// toast never gets wider than the viewport.
+// with an action): widths per breakpoint and outer margins of their own. Here every toast is as wide
+// as the stack, and the list's gap spaces it.
 .kp-toasts .cds--toast-notification,
 .kp-toasts .cds--actionable-notification {
-  max-inline-size: 100%;
   margin: 0;
+  inline-size: 100%;
+  max-inline-size: none;
+  min-inline-size: 0;
+}
+
+// Carbon's overlay elevation, in the strength of the theme: on dark tiles it is the toast's only edge.
+.kp-toasts :is(.cds--toast-notification, .cds--actionable-notification, .kp-toasts__more) {
+  @include box-shadow;
+}
+
+// The action goes on a line of its own, clear of the close button and near the text.
+.kp-toasts .cds--actionable-notification__details {
+  flex: 1 1 100%;
+}
+
+.kp-toasts .cds--actionable-notification__text-wrapper {
+  padding-block-end: $spacing-04;
 }
 
 // Carbon `.cds--inline-notification` and `.cds--actionable-notification` (inline, for a banner with an

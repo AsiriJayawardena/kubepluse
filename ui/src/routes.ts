@@ -73,11 +73,11 @@ export function createRoutes({ includeDevRoutes = true }: RouteOptions = {}): Ro
     {
       Component: AppShell,
       ErrorBoundary: RouteErrorView,
-      HydrateFallback: RouteLoading,
       children: [
         {
-          // Pathless layout: errors in a view render inside the shell.
+          // Pathless layout: errors in a view, and the wait for its file, show inside the shell.
           ErrorBoundary: RouteErrorView,
+          HydrateFallback: RouteLoading,
           children: [
             { index: true, Component: OverviewView },
             { path: 'readiness', lazy: lazyView('ReadinessView') },

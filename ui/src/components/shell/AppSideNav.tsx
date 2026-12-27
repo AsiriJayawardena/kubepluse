@@ -5,6 +5,7 @@ import { Link as RouterLink, useLocation } from 'react-router';
 
 import { useOverview } from '../../api/hooks';
 import type { Overview } from '../../api/types';
+import type { Breakpoint } from '../../lib/breakpoints';
 import { LiveValue } from '../../motion/LiveValue';
 import { usePresence } from '../../motion/usePresence';
 import { SEVERITIES } from '../status/severity';
@@ -12,6 +13,7 @@ import { isNavItemActive, isOverlayMode, NAV_GROUPS, type NavBadge, type NavItem
 
 export interface AppSideNavProps {
   mode: NavMode;
+  breakpoint: Breakpoint;
   /** The expand or collapse control: lg toggles the rail, md opens the overlay, sm closes the drawer. */
   onToggle: () => void;
   /** Scrim click (overlay modes). */
@@ -124,17 +126,20 @@ const TOGGLE_LABEL: Readonly<Record<NavMode, string>> = {
  * is off: the rail opens only on request, so it never flies out under the pointer.
  *
  * A nav that closes keeps its open look until it has slid away (`look`); everything else, such as
- * the dialog role, the names and the tab stops, follows `mode` at once.
+ * the dialog role, the names and the tab stops, follows `mode` at once. It moves only when the
+ * reader opens or closes it: a window that changed its size gives it its new place at once.
  */
-export function AppSideNav({ mode, onToggle, onClose, onNavigate, inertProps }: AppSideNavProps) {
+export function AppSideNav({ mode, breakpoint, onToggle, onClose, onNavigate, inertProps }: AppSideNavProps) {
   const { pathname } = useLocation();
   const overview = useOverview();
   const navRef = useRef<HTMLElement>(null);
   const open = mode === 'expanded' || isOverlayMode(mode);
   const { leaving } = usePresence(open, navRef);
-  const [first] = useState(mode);
-  const [moved, setMoved] = useState(false);
-  if (!moved && mode !== first) setMoved(true);
+  const [last, setLast] = useState({ mode, breakpoint, moved: false });
+  if (last.mode !== mode || last.breakpoint !== breakpoint) {
+    setLast({ mode, breakpoint, moved: last.breakpoint === breakpoint });
+  }
+  const { moved } = last;
   const [openLook, setOpenLook] = useState(mode);
   if (open && openLook !== mode) setOpenLook(mode);
   const look = leaving ? openLook : mode;

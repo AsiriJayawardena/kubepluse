@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { overviewFixture, ROLLOUT_ID } from '../../test/fixtures';
 import { stubAnimations } from '../../test/animations';
+import { setViewportWidth } from '../../test/matchMedia';
 import { renderRoute } from '../../test/render';
 import { roleForKind } from './kinds';
 import { NotificationProvider } from './NotificationProvider';
@@ -97,6 +98,16 @@ describe('ToastRegion', () => {
     expect(store.getState().toasts).toHaveLength(0);
     act(() => store.closePanel());
     expect(store.getState()).toMatchObject({ panelOpen: false, unread: 0 });
+  });
+
+  it('shows one at a time on a small screen', () => {
+    setViewportWidth(360);
+    const store = renderRegion();
+    act(() => {
+      for (const title of ['1', '2', '3']) store.notify(toast('error', title));
+    });
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '2 more notifications: show all' })).toBeInTheDocument();
   });
 
   it('fades a dismissed toast out while the others take its place, and hands on the focus', async () => {

@@ -14,6 +14,7 @@
 // Phase 4 (not yet done): padding spacing-05 and an icon-to-text gap of spacing-04, the 20px icon,
 // and the toast stack layout.
 
+@use '@carbon/styles/scss/colors';
 @use '@carbon/styles/scss/theme' as *;
 
 // Removes Carbon's 3px start-side stripe (border-inline-start, set by the notification--experimental
@@ -103,6 +104,13 @@
   &.kp-notice--success .cds--actionable-notification__icon {
     fill: var(--kp-accent);
   }
+}
+
+// The notification panel shows the same icons. Carbon fills the sign inside the yellow one black, in
+// both themes: yellow alone would not stand out from a white layer.
+.kp-panel__icon--warning path:is([opacity='0'], [data-icon-path='inner-path']) {
+  fill: colors.$black-100;
+  opacity: 1;
 }
 
 // Forced colours (Windows High Contrast): the system drops backgrounds, so keep Carbon's transparent

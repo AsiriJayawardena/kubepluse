@@ -1,10 +1,10 @@
-import { Checkbox, Modal, ModalPresence, PasswordInput } from '@carbon/react';
+import { Checkbox, PasswordInput } from '@carbon/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 
 import { closeSignIn, signIn, useAuth } from '../../api/auth';
-import { useReturnFocus } from '../../lib/useReturnFocus';
 import { Notice } from '../feedback';
+import { Dialog } from './Dialog';
 
 /**
  * Asks for the dashboard token (auth mode `token`). The token goes to memory and, unless "Keep me
@@ -14,21 +14,23 @@ import { Notice } from '../feedback';
  */
 export function SignInModal() {
   const { promptOpen, reason } = useAuth();
-  return (
-    <ModalPresence open={promptOpen}>
-      <SignInForm unauthorized={reason === 'unauthorized'} />
-    </ModalPresence>
-  );
-}
-
-function SignInForm({ unauthorized }: { unauthorized: boolean }) {
-  useReturnFocus();
-  // The reason is cleared when the dialog closes; what it shows stays as it is on its way out.
-  const [refused, setRefused] = useState(unauthorized);
-  if (unauthorized && !refused) setRefused(true);
   const queryClient = useQueryClient();
   const [value, setValue] = useState('');
   const [remember, setRemember] = useState(true);
+  const [refused, setRefused] = useState(false);
+
+  // Every opening starts afresh, and a token that was typed is dropped as soon as the dialog closes.
+  // The reason is cleared then too; what the dialog shows stays as it is on its way out.
+  const [open, setOpen] = useState(promptOpen);
+  if (open !== promptOpen) {
+    setOpen(promptOpen);
+    setValue('');
+    if (promptOpen) {
+      setRemember(true);
+      setRefused(false);
+    }
+  }
+  if (reason === 'unauthorized' && !refused) setRefused(true);
 
   function submit() {
     if (!signIn(value, { remember })) return;
@@ -42,8 +44,8 @@ function SignInForm({ unauthorized }: { unauthorized: boolean }) {
   }
 
   return (
-    <Modal
-      open
+    <Dialog
+      open={promptOpen}
       size="sm"
       modalHeading="Sign in with a dashboard token"
       primaryButtonText="Sign in"
@@ -84,6 +86,6 @@ function SignInForm({ unauthorized }: { unauthorized: boolean }) {
         {/* Lets Enter submit; the modal's own button does the same. */}
         <button type="submit" hidden tabIndex={-1} />
       </form>
-    </Modal>
+    </Dialog>
   );
 }

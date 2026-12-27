@@ -63,6 +63,26 @@ describe('side nav on large screens', () => {
     expect(window.localStorage.getItem(SIDE_NAV_STORAGE_KEY)).toBe('expanded');
   });
 
+  it('slides only when the reader opens or closes it, not when the window changes its size', async () => {
+    const { user } = renderRoute('/');
+    await nav();
+    const wrapper = () => document.querySelector('.kp-shell__nav');
+    expect(wrapper()).not.toHaveClass('kp-shell__nav--moved');
+
+    act(() => setViewportWidth(800));
+    act(() => setViewportWidth(1280));
+    expect(wrapper()).toHaveClass('kp-shell__nav--expanded');
+    expect(wrapper()).not.toHaveClass('kp-shell__nav--moved');
+
+    await user.click(screen.getByRole('button', { name: 'Collapse navigation' }));
+    await user.click(screen.getByRole('button', { name: 'Expand navigation' }));
+    expect(wrapper()).toHaveClass('kp-shell__nav--expanded', 'kp-shell__nav--moved');
+
+    act(() => setViewportWidth(800));
+    expect(wrapper()).toHaveClass('kp-shell__nav--rail');
+    expect(wrapper()).not.toHaveClass('kp-shell__nav--moved');
+  });
+
   it('describes the badge counts to screen readers, from the overview', async () => {
     renderRoute('/');
     const sideNav = await nav();

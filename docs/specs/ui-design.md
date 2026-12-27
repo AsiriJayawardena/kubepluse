@@ -115,7 +115,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
   | `md` | Icon rail; each icon has a Carbon tooltip with its label | The toggle opens it full width over the content, with a scrim |
   | Below `md` | Hidden; a `HeaderMenuButton` (hamburger) in the header | Opens it as a drawer over the content, with a scrim |
 
-  Over the content (`md` overlay, small-screen drawer) it traps focus, closes on Escape, a scrim click or a followed link, and returns focus to the control that opened it. While open it is a modal dialog (`role="dialog"`, `aria-modal`, labelled "Navigation") and the header and page behind it are `inert`. A modal opened over it (the sign-in dialog after a 401) owns the keyboard: the nav's Tab trap and Escape handling stand down, the nav is `inert` meanwhile, and Escape closes only the topmost layer. The nav is pinned to the viewport (below the header, one viewport tall), so its foot control stays visible on long pages. A skip-to-content link comes first in the header.
+  Over the content (`md` overlay, small-screen drawer) it traps focus, closes on Escape, a scrim click or a followed link, and returns focus to the control that opened it (after a followed link the title of the new page takes it). The rail keeps the room of each group heading, so no icon moves when the nav opens or closes. While open it is a modal dialog (`role="dialog"`, `aria-modal`, labelled "Navigation") and the header and page behind it are `inert`. A modal opened over it (the sign-in dialog after a 401) owns the keyboard: the nav's Tab trap and Escape handling stand down, the nav is `inert` meanwhile, and Escape closes only the topmost layer. The nav is pinned to the viewport (below the header, one viewport tall), so its foot control stays visible on long pages. A skip-to-content link comes first in the header.
 - **Entries, grouped** under small headings (`label-01`, `$text-helper`), separated by space, not lines:
   - **Monitor:** Overview, Map, Nodes, Detections, Timeline
   - **Upgrade:** Upgrade readiness, Findings, Rollouts
@@ -338,21 +338,22 @@ There are four surfaces, all built on Carbon notification components wrapped in 
   - actions as ghost or tertiary blue buttons. Carbon's toast and inline notifications take no interactive content, so a toast or banner with an action renders Carbon's `ActionableNotification` (toast or inline form) instead. It keeps the role of its kind (not `alertdialog`), never takes focus when it appears, and does not close on Escape
 - **Shape:** square corners. Padding `spacing-05`; gap `spacing-04` between icon and text.
 - **Toasts:**
-  - top right, below the header, stacked with `spacing-03`, at most 3 visible; they keep Carbon's overlay elevation
-  - info and success dismiss themselves after 6 s, pausing on hover or focus
+  - top right, below the header, stacked with `spacing-03`, at most 3 visible (1 below `md`), oldest first, the rest behind "2 more"; they keep Carbon's overlay elevation
+  - info and success dismiss themselves after 6 s, pausing while the pointer is over the stack or focus is in it, so nothing moves under the reader's hand
   - warning and error stay until dismissed
 - **Banner:** spans the content width at the top of the page body, and can't be dismissed while its condition holds.
 - **Notification panel:**
-  - Carbon `HeaderPanel` with SSE events from this session plus the last 24 h of `/api/v1/timeline` items (finding, detection, remediation), grouped by day
-  - items separated by spacing, not divider lines; hover uses `$layer-hover-01`
-  - an unread dot in `--kp-accent`; filters by kind and severity
+  - Carbon `HeaderPanel` with SSE events from this session plus the last 24 h of `/api/v1/timeline` items (finding, incident, detection at investigate or above, remediation), grouped by UTC day. What an event and the timeline both report is listed once
+  - items separated by spacing, not divider lines; hover uses `$layer-hover-01`; each item links to its page
+  - an unread dot in `--kp-accent` on the bell and on each new item; filters by kind and severity
+  - not a modal: Escape, a click elsewhere, focus that moves on or a followed link closes it. Opening it clears the toasts, and none is raised while it is open
 - **Screen readers:** info and success use `role="status"`; warnings and errors use `role="alert"`.
 
 ### What raises what
 
 | SSE event | Condition | Kind | Surface |
 |---|---|---|---|
-| `finding.created` | critical or high | error or warning | Toast + panel |
+| `finding.created` | critical or high | error or warning | Toast + panel. All that arrive within 3 s of each other share one, "5 new critical or high findings" with "View findings"; when their assessment ends in that time, its toast says so instead ("New: 2 critical, 3 high.") and takes their kind |
 | `finding.created` | medium, low or info | info | Panel |
 | `finding.resolved` | any | info | Panel |
 | `assessment.updated` | phase `Completed` or `Failed` | info or error | Toast with "View findings" (none on Upgrade readiness, which updates in place) + panel |

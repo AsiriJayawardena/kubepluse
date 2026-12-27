@@ -126,6 +126,7 @@ export function AppShell() {
       />
       <AppSideNav
         mode={mode}
+        breakpoint={breakpoint}
         onToggle={toggle}
         onClose={close}
         onNavigate={(to) => {

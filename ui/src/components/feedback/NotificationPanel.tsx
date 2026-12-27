@@ -1,5 +1,5 @@
 import { HeaderPanel, IconButton, Link, Select, SelectItem } from '@carbon/react';
-import { CheckmarkFilled, Close, ErrorFilled, InformationFilled, WarningAltFilled, type CarbonIconType } from '@carbon/icons-react';
+import { CheckmarkFilled, Close, ErrorFilled, InformationFilled, WarningFilled, type CarbonIconType } from '@carbon/icons-react';
 import { forwardRef, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link as RouterLink } from 'react-router';
 
@@ -14,10 +14,11 @@ import type { NotificationTopic } from './notificationStore';
 import { byDay, matchesFilter, PANEL_HOURS, PANEL_TYPES, panelEntries, type PanelEntry, type PanelFilter } from './panelEntries';
 import './notificationPanel.scss';
 
+/** The icons Carbon gives the same kinds in a toast. */
 const ICONS: Readonly<Record<FeedbackKind, CarbonIconType>> = {
   info: InformationFilled,
   success: CheckmarkFilled,
-  warning: WarningAltFilled,
+  warning: WarningFilled,
   error: ErrorFilled,
 };
 

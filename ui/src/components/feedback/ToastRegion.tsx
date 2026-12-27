@@ -2,6 +2,7 @@ import { Button } from '@carbon/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
+import { useBreakpoint } from '../../lib/breakpoints';
 import { useGlide } from '../../motion/useGlide';
 import { useLeave, useLeaving, type Shown } from '../../motion/useLeaving';
 import { useNotificationState, useNotificationStore } from './notificationContext';
@@ -117,8 +118,8 @@ function ToastStack({ shown, waiting, onDismiss, onGone, onShowAll }: ToastStack
 
 /**
  * The toast stack (docs/specs/ui-design.md, "Toasts" and "Motion"): top right, below the header, at
- * most three visible, oldest first; the rest wait behind "2 more", which opens the notification
- * panel. A toast slides in and fades out, and its neighbours glide into its place. Lives in the app
+ * most three visible (one on a small screen, which three would cover), oldest first; the rest wait
+ * behind "2 more", which opens the notification panel. A toast slides in and fades out, and its neighbours glide into its place. Lives in the app
  * shell, inside the router, so it can tell the store which page is open (a toast is skipped on a page
  * that shows a banner for the same condition).
  */
@@ -131,12 +132,13 @@ export function ToastRegion() {
     store?.setPath(pathname);
   }, [store, pathname]);
 
-  const { shown, gone } = useLeaving(toasts.slice(0, MAX_VISIBLE_TOASTS), idOf);
+  const room = useBreakpoint() === 'sm' ? 1 : MAX_VISIBLE_TOASTS;
+  const { shown, gone } = useLeaving(toasts.slice(0, room), idOf);
   if (!store || shown.length === 0) return null;
   return (
     <ToastStack
       shown={shown}
-      waiting={Math.max(0, toasts.length - MAX_VISIBLE_TOASTS)}
+      waiting={Math.max(0, toasts.length - room)}
       onDismiss={store.dismiss}
       onGone={gone}
       onShowAll={store.openPanel}

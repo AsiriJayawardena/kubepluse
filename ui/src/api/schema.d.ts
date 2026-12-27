@@ -328,6 +328,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Map */
+        get: operations["get_map_api_v1_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/map/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Map Nodes */
+        get: operations["list_map_nodes_api_v1_map_nodes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/map/pods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Map Pods */
+        get: operations["list_map_pods_api_v1_map_pods_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes": {
         parameters: {
             query?: never;
@@ -1300,6 +1351,50 @@ export interface components {
             items: components["schemas"]["Change"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** ClusterMap */
+        ClusterMap: {
+            /** Apps */
+            apps: components["schemas"]["MapApp"][];
+            /** Generated At */
+            generated_at: string;
+            /** Groups */
+            groups: components["schemas"]["MapGroup"][];
+            /** Guards */
+            guards: components["schemas"]["MapGuard"][];
+            /**
+             * Incidents
+             * @description Open incidents about the whole cluster.
+             */
+            incidents: components["schemas"]["MapIncident"][];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "pods" | "nodes" | "groups";
+            /** Nodes */
+            nodes: components["schemas"]["MapNode"][];
+            omitted: components["schemas"]["MapOmitted"];
+            /** Pods */
+            pods: components["schemas"]["MapPod"][];
+            /**
+             * Revision
+             * @description Changes with the content; also the ETag.
+             */
+            revision: string;
+            /** Selections */
+            selections: components["schemas"]["MapSelection"][];
+            /** Synced */
+            synced: boolean;
+            totals: components["schemas"]["MapTotals"];
+            /**
+             * Unread
+             * @description Resources core could not list.
+             */
+            unread: string[];
+            upgrade: components["schemas"]["MapUpgrade"] | null;
+            /** Ways */
+            ways: components["schemas"]["MapWay"][];
         };
         /** ClusterOverview */
         ClusterOverview: {
@@ -2445,6 +2540,460 @@ export interface components {
              * @description Loops that ended on their own: the replica is not ready.
              */
             stopped: string[];
+        };
+        /**
+         * MapApp
+         * @description The pods under one controller, or a pod without one.
+         */
+        MapApp: {
+            /**
+             * Attention
+             * @description now: something is wrong. next_upgrade: an upgrade would be held up or break it.
+             */
+            attention: ("now" | "next_upgrade") | null;
+            /** Desired */
+            desired: number | null;
+            /**
+             * Findings
+             * @description At most three, worst first.
+             */
+            findings: components["schemas"]["MapFinding"][];
+            /**
+             * Incidents
+             * @description At most three, worst first.
+             */
+            incidents: components["schemas"]["MapIncident"][];
+            /**
+             * Key
+             * @description Object key group/kind/namespace/name (an incident's entity key).
+             */
+            key: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Open Findings */
+            open_findings: number;
+            /** Open Incidents */
+            open_incidents: number;
+            pods: components["schemas"]["MapStates"];
+            /**
+             * Static
+             * @description The copies of a static pod, named without the node.
+             */
+            static: boolean;
+            /** Status */
+            status: ("available" | "progressing" | "degraded" | "failed" | "complete" | "suspended" | "scaled_down" | "scheduled" | "unknown") | null;
+            /** System */
+            system: boolean;
+        };
+        /** MapAppPods */
+        MapAppPods: {
+            /** App */
+            app: string;
+            /** Pods */
+            pods: number;
+            /** Ready */
+            ready: number;
+        };
+        /**
+         * MapElsewhere
+         * @description Open findings and incidents about objects the map does not draw.
+         */
+        MapElsewhere: {
+            /** Findings */
+            findings: number;
+            /** Incidents */
+            incidents: number;
+        };
+        /** MapFinding */
+        MapFinding: {
+            /** Id */
+            id: string;
+            /** Kb Id */
+            kb_id: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "critical" | "high" | "medium" | "low" | "info";
+        };
+        /**
+         * MapGroup
+         * @description The nodes of one zone and node pool, at level `groups`.
+         */
+        MapGroup: {
+            /** Attention Nodes */
+            attention_nodes: number;
+            /** Cordoned */
+            cordoned: number;
+            /**
+             * Key
+             * @description <zone>/<pool>, for GET /map/nodes?group=.
+             */
+            key: string;
+            /** Nodes */
+            nodes: number;
+            /** Nodes Ready */
+            nodes_ready: number;
+            /** Pods */
+            pods: number;
+            /** Pool */
+            pool: string | null;
+            /**
+             * Upgraded
+             * @description null without a watched rollout.
+             */
+            upgraded: number | null;
+            /** Versions */
+            versions: {
+                [key: string]: number;
+            };
+            /** Zone */
+            zone: string | null;
+        };
+        /**
+         * MapGuard
+         * @description What can hold up a drain or refuse a change: a disruption budget or a webhook configuration.
+         */
+        MapGuard: {
+            /**
+             * Allowed
+             * @description A budget: how many pods may go now.
+             */
+            allowed: number | null;
+            /** Apps */
+            apps: components["schemas"]["MapAppPods"][];
+            /**
+             * Attention
+             * @description now: something is wrong. next_upgrade: an upgrade would be held up or break it.
+             */
+            attention: ("now" | "next_upgrade") | null;
+            /**
+             * Fail Closed
+             * @description A webhook configuration: one has failurePolicy Fail.
+             */
+            fail_closed: boolean | null;
+            /**
+             * Findings
+             * @description At most three, worst first.
+             */
+            findings: components["schemas"]["MapFinding"][];
+            /**
+             * Holds
+             * @description A budget: the cordoned nodes it holds.
+             */
+            holds: string[];
+            /** Key */
+            key: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Open Findings */
+            open_findings: number;
+            /**
+             * Services
+             * @description A webhook configuration: keys of its backends.
+             */
+            services: string[];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "blocking" | "none_allowed" | "none_now" | "no_pods" | "down" | "one_pod" | "one_node" | "outside" | "unknown";
+        };
+        /** MapIncident */
+        MapIncident: {
+            /** Id */
+            id: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "critical" | "high" | "medium" | "low" | "info";
+            /** Type */
+            type: string;
+        };
+        /** MapNode */
+        MapNode: {
+            /**
+             * Agent
+             * @enum {string}
+             */
+            agent: "reporting" | "silent" | "missing";
+            /**
+             * Attention
+             * @description now: something is wrong. next_upgrade: an upgrade would be held up or break it.
+             */
+            attention: ("now" | "next_upgrade") | null;
+            /**
+             * Conditions
+             * @description Abnormal conditions that are True.
+             */
+            conditions: string[];
+            /** Control Plane */
+            control_plane: boolean;
+            /** Cordoned */
+            cordoned: boolean;
+            /**
+             * Findings
+             * @description At most three, worst first.
+             */
+            findings: components["schemas"]["MapFinding"][];
+            /**
+             * Incidents
+             * @description At most three, worst first.
+             */
+            incidents: components["schemas"]["MapIncident"][];
+            /** Name */
+            name: string;
+            /** Open Findings */
+            open_findings: number;
+            /** Open Incidents */
+            open_incidents: number;
+            pods: components["schemas"]["MapStates"];
+            /** Pool */
+            pool: string | null;
+            /** Ready */
+            ready: boolean;
+            /**
+             * Upgrade
+             * @description Only while a rollout is watched.
+             */
+            upgrade: ("upgrading" | "upgraded" | "draining" | "waiting") | null;
+            /** Version */
+            version: string | null;
+            /** Zone */
+            zone: string | null;
+        };
+        /** MapNodeList */
+        MapNodeList: {
+            /** Items */
+            items: components["schemas"]["MapNode"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * MapOmitted
+         * @description How many parts each list leaves out.
+         */
+        MapOmitted: {
+            /** Apps */
+            apps: number;
+            /** Groups */
+            groups: number;
+            /** Guards */
+            guards: number;
+            /** Nodes */
+            nodes: number;
+            /** Pods */
+            pods: number;
+            /** Selections */
+            selections: number;
+            /** Ways */
+            ways: number;
+        };
+        /** MapPod */
+        MapPod: {
+            /**
+             * App
+             * @description Key of the MapApp it belongs to.
+             */
+            app: string;
+            /**
+             * Blocked By
+             * @description Key of the budget that holds a `blocked` pod.
+             */
+            blocked_by: string | null;
+            /** Created At */
+            created_at: string | null;
+            /**
+             * Message
+             * @description The scheduler's, for `unschedulable` only.
+             */
+            message: string | null;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /**
+             * Node
+             * @description null without one. It can name a node that is gone.
+             */
+            node: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Restarts */
+            restarts: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "starting" | "not_ready" | "failing" | "unschedulable" | "blocked" | "leaving" | "finished";
+        };
+        /** MapPodList */
+        MapPodList: {
+            /** Items */
+            items: components["schemas"]["MapPod"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * MapSelection
+         * @description A setting that would pick other nodes after the upgrade.
+         */
+        MapSelection: {
+            /**
+             * After
+             * @description At most 200 names.
+             */
+            after: string[];
+            /** After Count */
+            after_count: number;
+            /**
+             * Attention
+             * @description now: something is wrong. next_upgrade: an upgrade would be held up or break it.
+             */
+            attention: ("now" | "next_upgrade") | null;
+            /**
+             * Before
+             * @description At most 200 names.
+             */
+            before: string[];
+            /** Before Count */
+            before_count: number;
+            /** Field */
+            field: string | null;
+            finding: components["schemas"]["MapFinding"];
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Object */
+            object: string;
+            /** Selector */
+            selector: string | null;
+            /** Taint */
+            taint: string | null;
+            /** Target Version */
+            target_version: string | null;
+        };
+        /**
+         * MapStates
+         * @description Pods by state.
+         */
+        MapStates: {
+            /** Blocked */
+            blocked: number;
+            /** Failing */
+            failing: number;
+            /** Finished */
+            finished: number;
+            /** Leaving */
+            leaving: number;
+            /** Not Ready */
+            not_ready: number;
+            /** Ready */
+            ready: number;
+            /** Starting */
+            starting: number;
+            /** Unschedulable */
+            unschedulable: number;
+        };
+        /** MapTotals */
+        MapTotals: {
+            /** Apps */
+            apps: number;
+            elsewhere: components["schemas"]["MapElsewhere"];
+            /** Finished Jobs */
+            finished_jobs: number;
+            /** Nodes */
+            nodes: number;
+            /** Nodes Ready */
+            nodes_ready: number;
+            /**
+             * Pods
+             * @description Without the finished ones.
+             */
+            pods: number;
+            states: components["schemas"]["MapStates"];
+        };
+        /** MapUpgrade */
+        MapUpgrade: {
+            /** Action */
+            action: string | null;
+            /** From Version */
+            from_version: string;
+            /** Pending */
+            pending: number;
+            /** Rollout Id */
+            rollout_id: string;
+            /** Started At */
+            started_at: string;
+            /** To Version */
+            to_version: string;
+            /** Upgraded */
+            upgraded: number;
+        };
+        /**
+         * MapWay
+         * @description What leads to an app: a Service or an Ingress.
+         */
+        MapWay: {
+            /** Apps */
+            apps: components["schemas"]["MapAppPods"][];
+            /**
+             * Attention
+             * @description now: something is wrong. next_upgrade: an upgrade would be held up or break it.
+             */
+            attention: ("now" | "next_upgrade") | null;
+            /**
+             * Findings
+             * @description At most three, worst first.
+             */
+            findings: components["schemas"]["MapFinding"][];
+            /** Hosts */
+            hosts: string[];
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "Service" | "Ingress";
+            /**
+             * Missing
+             * @description An Ingress: keys of Services that do not exist.
+             */
+            missing: string[];
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Open Findings */
+            open_findings: number;
+            /**
+             * Services
+             * @description An Ingress: keys of the Services it sends to.
+             */
+            services: string[];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "no_ready_pods" | "no_pods" | "no_selector" | "missing_service";
+            /**
+             * Type
+             * @description A Service's type; null for an Ingress.
+             */
+            type: string | null;
         };
         /**
          * MetricsStoreAddress
@@ -5259,6 +5808,187 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_map_api_v1_map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterMap"];
+                };
+            };
+            /** @description The map still has the revision in If-None-Match. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_map_nodes_api_v1_map_nodes_get: {
+        parameters: {
+            query: {
+                /** @description <zone>/<pool>, a MapGroup's key. */
+                group: string;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapNodeList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_map_pods_api_v1_map_pods_get: {
+        parameters: {
+            query?: {
+                /** @description The pods on this node. */
+                node?: string | null;
+                /** @description The pods of this app (its key). */
+                app?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapPodList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
