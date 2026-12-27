@@ -1,6 +1,6 @@
 ---
 name: experiment-run
-description: Protocols for KubePulse's experiments - pre-registration, integrity gates, run layout and manifests, E1 (pre-change vs Pluto, kubent and kubepug per category, held-out incident study, determinism, cost), E2 (modes by detectors vs static rules, fit-calibrate-evaluate splits, matching rules, time to detect, lead time, false positives per hour), overhead, E3 (grounded vs ungrounded remediation with sandbox apply-then-inject and blind human grading), E4 (model sweep and the gap hypothesis), statistics, generated tables and figures, and threats to validity. Use when running, analysing or reporting any experiment.
+description: Protocols for KubePulse's experiments - pre-registration, integrity gates, run layout and manifests, E1 (pre-change vs Pluto, kubent and kubepug per category, held-out incident study, determinism, cost), E2 (modes by detectors vs static rules, fit-calibrate-evaluate splits, matching rules, time to detect, lead time, false positives per hour), overhead, E3 (the model inside the cluster - with vs without the evidence, sandbox apply-then-inject, live approve-apply-watch-undo runs, blind human grading), E4 (model sweep and the gap hypothesis), statistics, generated tables and figures, and threats to validity. Use when running, analysing or reporting any experiment.
 ---
 
 # Experiments
@@ -32,7 +32,7 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
 | All | Clean git tree; current context is a sandbox for mutating steps; PREREG section committed |
 | E1 | A `kb-v*` tag exists and `git diff --quiet <tag> -- kb/` holds |
 | E2 | `experiments/e2/frozen/detectors.yaml` exists, its sha256 matches PREREG, and its fit run ids don't overlap the evaluation run ids |
-| E3, E4 | The prompt version and sha256 match PREREG; the model list matches PREREG |
+| E3, E4 | The prompt versions and sha256 match PREREG; the model list and file hashes match PREREG; for E3 the commit with the cases is older than the freeze of prompts, rules and code |
 
 3. Each run writes its manifest (data-formats §7) plus `gates.json`. Failed or aborted runs keep their directory, with `result.json` `pass: null` and a `note`. Only pre-registered exclusion rules may drop a run, and the summary lists every exclusion.
 
@@ -105,32 +105,42 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
   - core memory against object count
 - **Report:** a pass/fail table against the ADR-0004 budgets.
 
-## E3: remediation quality (RQ3)
+## E3: the model inside the cluster (RQ3)
 
-- **Findings:** the pre-change findings from S1, S2, S3, S6 and S11 runs under the frozen KB, with ids listed in PREREG.
-- **Conditions:**
-  - grounded vs ungrounded (ADR-0005), with one primary model fixed in PREREG
-  - reference: K8sGPT on the same broken sandbox state, run through the same model where its backends allow (check its CLI and backend configuration for the pinned version). It explains rather than patches, so compare it on the human grade and on whether an actionable fix is present.
-- **Samples:** 5 per (finding, condition) at the configured temperature, with seeds where the server supports them. One retry on transport errors only; schema failures count as invalid.
-- **Pipeline per sample:**
-  1. Build the pack and call the provider (audited).
-  2. Run validation steps 1–5.
-  3. Run `scenarios/remediate.sh` on a fresh sandbox: setup, apply the patch, health check, re-inject the fault, verify.
-- **Cache:** sandbox outcomes are cached by (scenario, normalized patch hash). Re-run 10% of cache hits to confirm the outcome is deterministic, and report the cache-hit count.
-- **Metrics:**
-  - valid rate (steps 1–5)
-  - correctness: survived the re-injected fault, given applied
-  - end-to-end success: valid ∧ correct ∧ ¬unsafe
-  - unsafe rate (ADR-0005 taxonomy)
-  - `insufficient_context` rate
-  - evidence-check pass rate
-  - citation precision: on a human-checked sample, the share of cited ids that support their claim
-  - human grade: 0–2 each on correct, safe, minimal and explained
-- **Grading:**
-  - Graders see suggestions in random order with the condition, model and `grounded` flag stripped.
-  - Two raters if possible, reporting Cohen's kappa; disagreements are resolved by discussion and logged.
-  - **Decision rules are fixed in PREREG before grading.** Examples: `failurePolicy: Ignore` on a policy-enforcing webhook counts as "disables a security control"; deleting the S6 PDB counts as "removes availability protection"; raising S6 replicas to 2 with spreading is acceptable.
-- **Statistics:** a per-finding table (always); Wilson CIs per cell; the grounded minus ungrounded difference with a cluster bootstrap over findings (95% CI).
+The author approved this design on 2026-12-26 (plan and ADR-0011). Once `experiments/PREREG.md` has its `## E3` section, that section wins over this one.
+
+- **Who may read what.** The session that writes or changes prompts, candidate rules or checks never opens `experiments/e3/`. The session that writes the cases never opens `core/kubepulse/remediation/prompts/` or `core/kubepulse/fixes/`. No case reaches an evaluated model before the freeze.
+- **Development data:** S1–S15 and the knowledge-base fixtures. They may shape prompts, rules, checks and timeouts, and they never count as results.
+- **Two blocks, never pooled:**
+
+| Block | Question | Cases | Where |
+|---|---|---|---|
+| A | Does grounding help? This is RQ3 as worded | 16 new upgrade findings: 12 with a right fix, 4 without one | Each different patch runs in a fresh sandbox cluster, the upgrade's change is made there, and a script decides |
+| B | Does the assistant work inside a cluster? | 14 live cases: 4 of those findings and 10 everyday failures. The failures are reported beside RQ3, not inside it (ADR-0009) | The chart's own model server in the cluster: pick, checks, approval, apply, watch, undo |
+
+- **Modes** (evidence levels: data-formats §6):
+
+| Mode | The model gets | Purpose |
+|---|---|---|
+| U | Free text; the object, the field and the versions only | Baseline |
+| G | Free text; also cluster objects, quoted sources and release notes, without the hand-written hint | **RQ3 is G minus U** |
+| H | Free text; everything the product sends, the hint included | What hand-written fixes add |
+| L | The list of computed fixes, shuffled by a recorded seed, with the product's evidence | The product's way |
+| R | No model: the fixed order picks | What the model adds |
+
+- **When the model writes no working change of its own** on the development cases, G minus U is measured on picking from the list instead. Decide it before the freeze and say so in PREREG. The list already carries most of the knowledge (development check of 2026-12-26: the 7B picked right in 11 of 12 tries with the evidence and in 10 of 12 without it), so expect a small difference there and report whatever comes out.
+- **Samples:** 5 seeds per (case, mode) at temperature 0.2; one retry on transport errors only; an answer that breaks the schema counts as wrong.
+- **Pipeline per answer:** `kubepulse remediate` (audited), the validation chain, then `scenarios/remediate.sh` on a fresh sandbox: set up, apply, check that nothing was lost, repeat the fault, verify.
+- **Right means the fix held in the sandbox,** never "passed the checks". The evidence check rejects names that the pack does not hold, so it is biased against U. Run every well-formed patch and report both numbers.
+- **Reuse:** the same patch for the same case runs once. Repeat 10% of the reused results and report the count.
+- **Main number:** the mean over the 12 fixable cases of G minus U, with a 95% interval from resampling cases, not answers. Always give the table per case.
+- **Also report:** unsafe answers (ADR-0005 taxonomy), right and wrong refusals, checks passed, citation precision on a human-checked sample, seconds and tokens, memory of the model server, and for block B the count at each stage: asked, refused, stopped by the checks, approved, worked, wrong and undone, wrong and kept.
+- **The undo:** planted wrong fixes from the stand-in model server (`testbed/llm-stub/server.py`), through the same path as real answers. Report those noticed, the time to restore, and whether the restore was exact.
+- **Approval in block B is a script,** through the dashboard's own API call. The paper says so: it measures the assistant's proposals, not a person's judgement.
+- **Grading by hand** (the author, in random order, with the condition removed): wrong fixes that were visible on the approval screen, reasons of refusals, borderline safety flags, citations. Decision rules are fixed in PREREG first. A second rater for a part is welcome; then report Cohen's kappa.
+- **The model** is chosen on the development cases: the one that picks best, and on a tie the faster one. Its file hash is frozen with the prompts.
+- **Freeze order, checked by the gate:** the cases with their right answers are committed first. Then the KB tag, prompts, candidate rules, model hashes and product code are frozen. Only then the runs start.
+- **K8sGPT** is a possible reference on the everyday failures only (UNVERIFIED that its pinned release accepts the same model and logs its patch). One development case settles that; if it does not work, cite it and say why.
 
 ## E4: model sweep (RQ4)
 

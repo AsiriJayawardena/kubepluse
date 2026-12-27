@@ -13,8 +13,13 @@ Release-note items (R) are public text, not the cluster, so they ground less tha
 names, namespaces, kinds and API groups must appear in F, K or G, so a passage cannot retarget a
 patch at an object the cluster evidence never showed. The detail names such tokens.
 
-Values are not checked: a fix sets new values by nature. Placeholders the redactor does not know
-(a model inventing `HOST_9`) stay in the patch and fail here.
+A field that the Kubernetes API defines at that path for the target's built-in kind is not an
+invented name, so it needs no evidence (`kinds.py`). Map keys (labels, `data`, resource names),
+object names, namespaces, kinds and API groups always do.
+
+Values are not checked: a fix sets new values by nature. Whether they would work is the next step's
+question (`effect.py`). Placeholders the redactor does not know (a model inventing `HOST_9`) stay in
+the patch and fail here.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from kubepulse.graph.selectors import SelectorError, parse_calico_selector, parse_label_selector
+from kubepulse.remediation.kinds import api_fields
 from kubepulse.snapshot.formats import api_group
 
 LABEL_MAP_KEYS: Final = frozenset({"labels", "matchLabels", "nodeSelector", "annotations"})
@@ -187,6 +193,12 @@ def check_evidence(
             by_note.add(note)
             continue
         missing.append(token)
+    defined: set[str] = set()
+    if any(token.category == "field" for token in missing):
+        # Names the pack does not show, but that the Kubernetes API defines at that path (kinds.py).
+        fields = api_fields(patch)
+        defined = {t.value for t in missing if t.category == "field" and t.value in fields}
+        missing = [t for t in missing if not (t.category == "field" and t.value in defined)]
     if missing:
         listed = "; ".join(f"{t.category} {t.value!r} at {t.where}" for t in missing[:10])
         more = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
@@ -194,4 +206,6 @@ def check_evidence(
     detail = f"{len(seen)} names checked against {len(ids)} items"
     if by_note:
         detail += f" (some grounded by release notes: {', '.join(sorted(by_note))})"
+    if defined:
+        detail += f" (fields of the Kubernetes API that no item shows: {', '.join(sorted(defined))})"
     return EvidenceResult(True, detail)

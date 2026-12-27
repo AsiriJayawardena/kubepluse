@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import time
 from collections.abc import Iterable, Iterator, Mapping
@@ -26,7 +27,7 @@ from kubepulse.service.cache import CacheEvent
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.informer import Informer
-from kubepulse.service.kube import KubeApiError, RestKubeClient, RetryPolicy
+from kubepulse.service.kube import MAX_MESSAGE, KubeApiError, RestKubeClient, RetryPolicy
 from kubepulse.service.leader import Attempt, LeaderElector, LeaseClient
 from kubepulse.service.settings import parse_settings
 from kubepulse.store.db import sqlite_engine, upgrade
@@ -121,6 +122,36 @@ def test_a_body_that_is_not_json_is_a_kube_api_error() -> None:
         client.request("GET", "/version")
     assert caught.value.status == 0
     assert "proxy error" not in str(caught.value)
+
+
+def test_the_api_servers_message_is_kept_apart_from_the_error_text() -> None:
+    message = 'admission webhook "policy.example.com" denied the request: image "canary-7f3a" is not signed'
+    body = json.dumps({"kind": "Status", "reason": "Forbidden", "message": message}).encode()
+    client, _ = rest([StubResponse(status=403, body=body)])
+    with pytest.raises(KubeApiError) as caught:
+        client.request("PATCH", "/apis/apps/v1/namespaces/shop/deployments/web", body=[], retry=False)
+    error = caught.value
+    assert (error.status, error.reason, error.message) == (403, "Forbidden", message)
+    # Core logs errors with str(); the message can quote object content.
+    assert "canary-7f3a" not in str(error)
+    assert "canary-7f3a" not in repr(error)
+    assert str(error) == "PATCH /apis/apps/v1/namespaces/shop/deployments/web: 403 Forbidden"
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>proxy error</html>", b"[]", b'{"message": 7}'])
+def test_an_error_body_that_is_no_status_gives_no_message(body: bytes) -> None:
+    client, _ = rest([StubResponse(status=502, body=body)], attempts=1)
+    with pytest.raises(KubeApiError) as caught:
+        client.request("POST", "/version")
+    assert (caught.value.reason, caught.value.message) == ("Error", "")
+
+
+def test_a_huge_message_is_cut() -> None:
+    body = json.dumps({"kind": "Status", "reason": "Invalid", "message": "x" * 100_000}).encode()
+    client, _ = rest([StubResponse(status=422, body=body)])
+    with pytest.raises(KubeApiError) as caught:
+        client.request("PATCH", "/version", body=[])
+    assert len(caught.value.message) == MAX_MESSAGE
 
 
 def test_the_error_body_of_a_non_2xx_watch_response_cannot_escape_either() -> None:

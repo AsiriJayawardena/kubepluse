@@ -33,7 +33,7 @@ from kubepulse.kb.loader import KnowledgeBase
 from kubepulse.remediation.credentials import ApiKeyFile
 from kubepulse.remediation.engine import EngineConfig, Outcome, suggest, suggestion_document
 from kubepulse.remediation.metrics import JOB_RESULTS, JOBS, PROVIDER_REQUESTS, PROVIDER_SECONDS
-from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
+from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider, RouteSource
 from kubepulse.remediation.pack import GroundingPack
 from kubepulse.remediation.provider import Attempt, LLMProvider
 from kubepulse.remediation.validate import ChainConfig
@@ -89,7 +89,9 @@ def engine_config(settings: Settings) -> EngineConfig:
     )
 
 
-def default_providers(settings: Settings, api_key: ApiKeyFile | None) -> dict[str, LLMProvider]:
+def default_providers(
+    settings: Settings, api_key: ApiKeyFile | None, route: RouteSource | None = None
+) -> dict[str, LLMProvider]:
     provider = settings.remediation.provider
     key = api_key or ApiKeyFile(None)
     return {
@@ -100,14 +102,20 @@ def default_providers(settings: Settings, api_key: ApiKeyFile | None) -> dict[st
             api_key=key.get,
             max_retries=MAX_RETRIES,
             max_backoff_seconds=MAX_BACKOFF_SECONDS,
+            route=route,
         )
     }
 
 
-def refresh_providers(providers: dict[str, LLMProvider], settings: Settings, api_key: ApiKeyFile) -> None:
+def refresh_providers(
+    providers: dict[str, LLMProvider],
+    settings: Settings,
+    api_key: ApiKeyFile,
+    route: RouteSource | None = None,
+) -> None:
     """Rebuild the default provider in place when a runtime override changed its model or timeout
-    (config.md "Runtime overrides"). The endpoint and key are chart-only, so they never change here.
-    A job already running keeps the provider object it started with."""
+    (config.md "Runtime overrides"). The endpoint, its route and the key are chart-only, so they
+    never change here. A job already running keeps the provider object it started with."""
     config = settings.remediation.provider
     old = providers.get(config.type)
     if (
@@ -116,7 +124,7 @@ def refresh_providers(providers: dict[str, LLMProvider], settings: Settings, api
         and old.timeout_seconds == float(config.timeout_seconds)
     ):
         return
-    fresh = default_providers(settings, api_key)[config.type]
+    fresh = default_providers(settings, api_key, route)[config.type]
     same_model = isinstance(old, OpenAICompatibleProvider) and old.model == config.model
     if (
         same_model
@@ -141,6 +149,7 @@ class RemediationJobs:
         providers: dict[str, LLMProvider] | None = None,
         default_provider: str | None = None,
         api_key: ApiKeyFile | None = None,
+        route: RouteSource | None = None,
     ) -> None:
         self.settings = settings
         self.store = store
@@ -150,9 +159,10 @@ class RemediationJobs:
         self._ready = ready
         self.identity = identity
         self._api_key = api_key or ApiKeyFile(None)
+        self._route = route  # how the provider's host is reached (`service/provideraddress.py`)
         self._own_providers = providers is None  # injected providers (tests) are never rebuilt
         self.providers: dict[str, LLMProvider] = (
-            providers if providers is not None else default_providers(settings, self._api_key)
+            providers if providers is not None else default_providers(settings, self._api_key, route)
         )
         self.default_provider = default_provider or settings.remediation.provider.type
         self.config = engine_config(settings)
@@ -164,7 +174,7 @@ class RemediationJobs:
         self.settings = settings
         self.config = engine_config(settings)
         if self._own_providers:
-            refresh_providers(self.providers, settings, self._api_key)
+            refresh_providers(self.providers, settings, self._api_key, self._route)
 
     # ------------------------------------------------------------ helpers
 

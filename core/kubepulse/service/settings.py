@@ -189,9 +189,10 @@ class EventsConfig(_Model):
     retention_days: int = Field(default=30, ge=1)
 
 
-class StoreAddressConfig(_Model):
-    """`collection.storeAddress` (config.md, "Reaching the metrics store"): how core reaches
-    `prometheusUrl` when cluster DNS fails."""
+class AddressConfig(_Model):
+    """How core reaches an endpoint when cluster DNS fails: `collection.storeAddress` for
+    `prometheusUrl` (config.md, "Reaching the metrics store") and `remediation.provider.address` for
+    the provider's `baseUrl` ("Reaching the model provider")."""
 
     mode: Literal["auto", "dns"] = "auto"
     max_stale_minutes: int = Field(default=30, ge=1, le=1440)
@@ -203,7 +204,7 @@ class CollectionConfig(_Model):
     remote_write_url: str = ""
     bundled: BundledCollection = Field(default_factory=BundledCollection)
     events: EventsConfig = Field(default_factory=EventsConfig)
-    store_address: StoreAddressConfig = Field(default_factory=StoreAddressConfig)
+    store_address: AddressConfig = Field(default_factory=AddressConfig)
 
 
 # ---------------------------------------------------------------- core
@@ -422,6 +423,7 @@ class ProviderConfig(_Model):
     max_tokens: int = Field(default=1500, ge=1)
     seed: int | None = None
     timeout_seconds: int = Field(default=120, ge=1, le=3600)
+    address: AddressConfig = Field(default_factory=AddressConfig)
 
     @model_validator(mode="after")
     def _key_only_over_tls(self) -> ProviderConfig:

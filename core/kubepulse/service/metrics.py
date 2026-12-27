@@ -111,6 +111,12 @@ METRICS_STORE_DNS_FAILURES: Final = Counter(
     "kubepulse_core_metrics_store_dns_failures_total",
     "Failed DNS resolutions of the metrics store's host name.",
 )
+PROVIDER_ADDRESS: Final = Gauge(
+    "kubepulse_core_provider_address",
+    "How the last request to the model provider was addressed (service/provideraddress.py): 1 for its "
+    "mode (service, dns, dns_cached, address), 0 for the others.",
+    ["mode"],
+)
 FEATURE_AVAILABLE: Final = Gauge(
     "kubepulse_core_feature_available",
     "1 when the feature's series have data in the metrics store, 0 when missing "

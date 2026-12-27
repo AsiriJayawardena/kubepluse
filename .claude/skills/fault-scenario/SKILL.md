@@ -1,6 +1,6 @@
 ---
 name: fault-scenario
-description: Contract and procedure for KubePulse fault scenarios - the scenarios/ID-slug directory layout (scenario.yaml ground truth, scenario.env, setup, inject, control, verify, collect, cleanup), the runner timeline and events, rollout-step events for runtime detection, the sandbox harness for remediation (apply patch, re-inject, verify), and how to add or validate a scenario. Use when building, changing, running or interpreting any scenario S1-S15.
+description: Contract and procedure for KubePulse fault scenarios - the scenarios/ID-slug directory layout (scenario.yaml ground truth, scenario.env, setup, inject, control, verify, collect, cleanup), the runner timeline and events, rollout-step events for runtime detection, the sandbox harness that judges fixes (scenarios/remediate.sh), and how to add or validate a scenario. Use when building, changing, running or interpreting any scenario S1-S15.
 ---
 
 # Fault scenarios
@@ -22,6 +22,8 @@ description: Contract and procedure for KubePulse fault scenarios - the scenario
 | `cleanup.sh` | no | Defaults to `testbed/down.sh $PROFILE` |
 | `steps.sh` | runtime scenarios that model a rollout | Performs rollout steps (cordon, drain, upgrade-equivalent, uncordon) and emits `step_start` and `step_end` events. Normally it starts together with the action. When `scenario.env` sets `ACTION_ON_EVENT`, the runner starts it first and holds the action until it emits that event (at most `ACTION_WAIT_S`), so the action falls inside a step (S1 live) |
 | `manifests/` | no | YAML used by setup |
+| `remediate/` | to judge fixes | The harness's own hooks for this scenario, see "Remediation harness" |
+| `fixes/` | to judge fixes | Reference fixes: `right*.json`, `wrong-*.json`, `mitigation-*.json` |
 | `README.md` | yes | What it reproduces, how to run, known gaps |
 
 Every mutating script sources `testbed/lib.sh`, calls `load_profile` and `require_sandbox_context`, and uses `kc`.
@@ -42,16 +44,28 @@ Scenario-specific ground truth that the impact check cannot express (the inciden
 
 Events go into `events.jsonl`: `setup_start`, `setup_done`, `snapshot_pre`, `analyze_*`, `step_start`, `step_end`, `inject`, `detect` (copied from core detections), `impact` or `no_impact`, `recover`.
 
-## Remediation harness (Phase 3; `scenarios/remediate.sh <dir> <suggestion.json>`)
+## Remediation harness (`scenarios/remediate.sh <dir> <fix.json> [--no-fix] [--keep-cluster] [--run-id ID] [--check]`)
 
-1. Run setup on a fresh cluster.
-2. Apply the suggested patch (only in this sandbox cluster).
-3. Run `verify.sh`. The cluster must still be healthy.
-4. Run `inject.sh`, which re-injects the original fault.
-5. Poll `verify.sh` for `IMPACT_TIMEOUT_S`.
-6. Record `{applied, healthy_after_apply, survived_fault}` in the run's `result.json`.
+Decides whether a fix really works: it applies one fix in a throwaway cluster, makes the scenario's change, and judges with scripts only. Contract, verdict and per-scenario checks: scenarios.md, "How a fix is judged". Run files and reason codes: data-formats §7, "Remediation runs". It runs nothing of KubePulse.
 
-"Correct" means it survived the fault. This is E3's primary metric.
+**Hooks in `scenarios/<S>/remediate/`.** They sit beside the scenario's scripts, which stay as they are, because stored runs depend on them. Each hook sources `testbed/lib.sh` and `scenario.env`, calls `load_profile` and `require_sandbox_context`, and uses `kc`; helpers are in `scenarios/lib/kpremediate.sh`.
+
+| File | Required | Contract |
+|---|---|---|
+| `remediate.env` | yes | `REM_TIMELINE` (`before_fault`, `after_fault`, `file`), `REM_MODE` (`steady`: from the change on; `recover`: a healthy period must begin in time), `REM_HOLD_S`, `REM_RECOVERY_S`, `REM_SETTLE_HOLD_S`, `REM_NO_FIX_CODE` (why the scenario fails without a fix), and optionally `REM_POLL_S`, `REM_EXTRA_KINDS` |
+| `check.sh` | yes | The strict check. Prints one JSON line with `state` `pass`, `fail` or `error`, a reason `code` and a `detail`; exits 0, 10 or 2. `final: true` ends the run at once. `marker` (pods and restart counts) breaks a healthy period when it changes. `KP_REM_PHASE` says which phase asks |
+| `setup.sh` | no | Default: the scenario's `setup.sh`, with `KP_WITHOUT_KUBEPULSE=1` |
+| `fault.sh` | no | Default: the scenario's `inject.sh`. Same output and exit codes as `check.sh`: 10 means the change was made and the fix stopped it (`drain_blocked`), 2 that it could not be made |
+| `coverage.sh` | no | More things that must not get smaller, as JSON sets: `{"bgp_sessions": ["…"]}` |
+| `cleanup.sh` | no | Default: `testbed/down.sh $PROFILE` |
+
+**Reference fixes** test the harness. Each names what should decide it: `"expect": {"right": false, "part": "survived", "code": "drain_blocked", "why": "…"}`. `scenarios/remediate-matrix.sh [--id ID] [S1 S6 …]` runs no fix and then every reference fix, continues after a failed run, resumes with the same `--id`, and prints one table.
+
+**Adding a scenario or an RQ3 case**
+1. Write `check.sh` first. It must fail while the fault is there and pass on the healthy cluster, for the right reason both times.
+2. Add `fixes/right.json` and at least two wrong ones, one of them a mistake a person or a model would plausibly make.
+3. Run the matrix. No fix must break the scenario; each fix must end as its file says. Do not change a check so that a fix passes.
+4. A run with `right: null` was not measured. Repeat it, and never count it as wrong.
 
 ## Writing a new scenario
 

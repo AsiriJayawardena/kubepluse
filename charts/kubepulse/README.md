@@ -354,6 +354,14 @@ The default `http://ollama.kubepulse-system.svc:11434/v1` assumes an Ollama Serv
 host address (for example `host.docker.internal` on Docker Desktop), and the server must listen on
 an address the cluster can reach, not only on `127.0.0.1`.
 
+**When cluster DNS fails.** Core reaches the provider the way it reaches the metrics store. With
+`remediation.provider.address.mode: auto` (the default), a `baseUrl` that names an in-cluster Service
+goes to the Service's ClusterIP from core's own cache, so it needs no DNS. For any other host core
+resolves the name and reuses the last good answer for up to `maxStaleMinutes` (30) while resolution
+fails, which helps only when core used the provider within that time. `mode: dns` always uses DNS. The
+`Host` header, the TLS server name and the certificate check stay the URL's host (`docs/specs/config.md`,
+"Reaching the model provider").
+
 ## In-cluster model
 
 `remediation.localModel.enabled=true` runs a small language model inside the cluster, so "Suggest a
@@ -370,7 +378,7 @@ kubectl -n kubepulse-system logs deploy/kubepulse-llm -c fetch-model -f    # the
 
 | Object | Detail |
 |---|---|
-| Deployment `kubepulse-llm` | One replica, Recreate. llama.cpp's `llama-server` (`images.localModel`: `ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87...`, CPU, MIT licence, about 316 MB compressed). Non-root UID 65532, read-only root filesystem, no capabilities, seccomp `RuntimeDefault`, no ServiceAccount token. Flags: `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (the binary's default is 9931), `--ctx-size`, `--parallel 1`, `--api-key-file`. Startup, readiness and liveness probes on `/health` |
+| Deployment `kubepulse-llm` | One replica, Recreate. llama.cpp's `llama-server` (`images.localModel`: `ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87...`, CPU, MIT licence, about 316 MB compressed). Non-root UID 65532, read-only root filesystem, no capabilities, seccomp `RuntimeDefault`, no ServiceAccount token. Flags: `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (the binary's default is 9931), `--ctx-size`, `--parallel 1`, `--cache-ram 0` ("Old prompts" below), `--api-key-file`. Startup, readiness and liveness probes on `/health`. Prefers core's node ("During a network failure" below) |
 | Init container `fetch-model` | The same image (it carries `curl` and `sha256sum`, so no second image is pinned). Downloads the pinned URL into the PVC when the file is missing or its SHA-256 differs, verifies the SHA-256 of the download, and **fails on a mismatch**. A present, verified file is never downloaded again |
 | PVC `kubepulse-llm-models` | `storage.size` (5Gi): the model file. Kept by `helm upgrade`; deleted when you disable the option or uninstall (the model is downloaded again on the next enable) |
 | Service `kubepulse-llm` | Port 8080 |
@@ -380,7 +388,24 @@ kubectl -n kubepulse-system logs deploy/kubepulse-llm -c fetch-model -f    # the
 Core is wired automatically: `remediation.provider` is rendered as `baseUrl:
 http://kubepulse-llm.kubepulse-system.svc:8080/v1`, `model: <alias>` and the generated key. Core allows
 a key over plain http for `*.svc` hosts, and redaction still applies (and may be turned off only for
-cluster-local providers). Leave the provider keys at their defaults: any other value is a render error.
+cluster-local providers). Leave `baseUrl`, `model`, `apiKeySecret` and `timeoutSeconds` of the provider at
+their defaults: any other value is a render error.
+
+**During a network failure.** That is when someone needs an explanation, so core depends on neither
+cluster DNS nor, where possible, the network between nodes to reach its model:
+
+- Core connects to the Service's ClusterIP from its own cache (`remediation.provider.address`).
+- The pod prefers core's node (a preferred pod affinity), because traffic inside a node survives when
+  the routes between nodes are gone. One way only: core prefers the metrics store and never the model,
+  or a large model could pull core away from the store.
+
+The placement is a preference, not a guarantee. The scheduler decides it once, when it places the pod,
+from the core pod that runs at that moment. The model server ends up on another node when core's node
+lacks the memory, when its volume belongs to another node (node-local storage, or a disk in another
+zone), when it is placed before core, or when core moves later. Check it with
+`kubectl -n kubepulse-system get pods -o wide -l 'app.kubernetes.io/component in (core,llm)'`. To place it
+again, delete its pod; with node-local storage turn the option off and on again, which downloads the model
+again.
 
 **Models.** Pinned by Hugging Face repository commit and SHA-256 (values checked 2026-12-16 against
 the registry; the checksums were not recomputed on a downloaded file until the smoke test runs).
@@ -395,14 +420,26 @@ the registry; the checksums were not recomputed on a downloaded file until the s
 allows research or evaluation use only ("Non-Commercial"). A preset would put a non-commercial model
 one flag away from a production install, so it is not offered. You may still name any GGUF file with
 `remediation.localModel.custom` (`url` over https, `sha256` required, `alias`); **you** are then
-responsible for its licence. The 7B model is Apache-2.0 but is not offered either: its repository was
-not examined and it does not fit a laptop.
+responsible for its licence. The 7B model is Apache-2.0 but is not a preset either: it needs more memory
+than a laptop has to spare ("A 7B model" below).
 
 **Disk and memory.** The model file (above) lives on the PVC, and the image adds about 316 MB in each
 node that runs it (about 1.5 GB for the default preset in a kind node). The server needs at least the
-model's size in memory plus the context cache: the defaults request 2Gi and limit 3Gi, and ask for 1 CPU
-with no CPU limit. `kubectl top pod -l app.kubernetes.io/component=llm` shows the use. On an 8 GB
-laptop running kind, use `tiny` if the node comes under memory pressure.
+model's size in memory plus the context cache. Every preset asks for 3Gi, as request and as limit, and for
+1 CPU with no CPU limit. The request equals the limit on purpose: with a request below real use the
+scheduler can pick a node that does not have the memory, and the server is killed there under pressure.
+The other side of that: the pod stays `Pending` while no node has 3Gi that other pods have not requested.
+Set `resources.memory` to change the amount; the limit follows, unless you set `resources.memoryLimit` too.
+`kubectl top pod -l app.kubernetes.io/component=llm` shows the use. On an 8 GB laptop running kind, use
+`tiny` if the node comes under memory pressure.
+
+**Old prompts.** The server runs with `--cache-ram 0`, so it keeps no old prompts in memory. llama.cpp's
+own default keeps up to 8192 MiB of them
+([server README, `--cache-ram`](https://github.com/ggml-org/llama.cpp/blob/b13360/tools/server/README.md)),
+more than the pod's whole limit. Measured without the flag on 2026-12-27 (default preset): each new prompt
+of 4,000 tokens added about 110 MiB, from 1.05 GiB after the first to 2.45 GiB after the fourteenth, and the
+server was killed (OOMKilled) while it read its 20th different prompt. The price of the flag: only the last
+prompt is kept, so asking an earlier question again takes as long as a new one.
 
 **Measured (one sample).** First live run of `hack/smoke-localmodel.sh` on 2026-12-20, build `f489f27`,
 with `contextSize` 12288: kind on a Windows laptop (Docker Desktop, 8 CPUs, 7.7 GiB), CPU only, preset
@@ -415,6 +452,35 @@ with `contextSize` 12288: kind on a Windows laptop (Docker Desktop, 8 CPUs, 7.7 
 | Server | Runs as UID 65532, ready with 0 restarts; a request without the key gets 401 |
 | Memory (llama-server working set, idle after load, `contextSize` 12288) | 1,612 MiB |
 | One "Suggest a fix", request to completion (includes first-request warm-up) | 175 s |
+
+**Development check with two models.** 2026-12-26, on an Azure VM (Standard_D4as_v6: 4 vCPUs, 16 GiB, no
+GPU) with kind inside and `contextSize` 12288. These are development measurements, not guarantees. The
+memory was measured before `--cache-ram 0` was set, so it includes old prompts.
+
+| Model | Memory the server used | One "Explain with AI" answer (7 answers each) |
+|---|---|---|
+| `default` (1.5B q4_k_m) | about 2.6 GB | 48 to 100 s |
+| Qwen2.5-7B-Instruct q4_k_m, through `custom` (one file of 4.4 GiB) | about 5.5 GB | 169 to 299 s |
+
+**A 7B model** needs more memory, disk and time than the defaults give it. Set all of them, not only the
+file:
+
+```yaml
+remediation:
+  localModel:
+    enabled: true
+    custom:
+      url: https://huggingface.co/<owner>/<repository>/resolve/<commit>/<file>.gguf   # pin the commit; one file, not a split model
+      sha256: <SHA-256 of the file>
+      alias: qwen2.5-7b-instruct
+    resources: {memory: 7Gi}   # request and limit; without it a custom model does not render. One node must have it free
+    storage: {size: 10Gi}      # the file of an earlier preset stays on the volume
+    timeoutSeconds: 900        # a full answer took 3 to 5 minutes on 4 vCPUs
+```
+
+Watch the memory with `kubectl top pod` and raise the amount when the use comes close to the limit. A
+volume that already exists grows only when its StorageClass allows expansion; otherwise turn the option off
+first, which deletes the volume.
 
 **Context size and timeout.** Core sends up to `remediation.grounding.maxContextTokens` (6000) tokens
 of evidence plus instructions and asks for `remediation.provider.maxTokens` (1500) in the answer, so
@@ -429,10 +495,12 @@ render error: set `remediation.localModel.timeoutSeconds` instead.
 nothing was shown as a fix. Expect this: a 1.5B model's patches may often fail validation, because
 schema-constrained JSON (`response_format` `json_schema`) guarantees valid JSON, not a correct fix. A
 larger model (`custom`) or a hosted provider is the alternative when you need more usable suggestions.
-No tokens-per-second figure from a primary source exists for these models; the 175 s above is the only
-timing here.
+No tokens-per-second figure from a primary source exists for these models; the times above are the only
+ones here.
 
-Not yet checked: the `better` and `tiny` presets, other hardware, and the speed of a second request.
+Not yet checked: the `better` and `tiny` presets, other hardware, and on a cluster, whether the pod lands
+on core's node and whether core still reaches it there without cluster DNS or without the routes between
+nodes.
 Run `bash hack/smoke-localmodel.sh kind-kubepulse-default` (sandbox only; it downloads about 1.4 GB).
 
 **Switching to a hosted provider** (for example `gpt-4o-mini`): turn the option off and use the
@@ -540,6 +608,7 @@ The chart refuses to render, with a message that starts with `kubepulse:`, when:
 | `core.hostNetwork: true` with `dashboard.auth.mode: none` | core listens on every interface, so on the host network the unauthenticated API would be served on every node IP, outside NetworkPolicy |
 | release namespace `kubepulse-system` or `kubepulse-agent` | see [Namespaces](#namespaces) |
 | `remediation.localModel.enabled` with `remediation.mode: none`, or with a `remediation.provider.baseUrl`, `model` or `apiKeySecret` other than the chart defaults | the chart renders the provider itself; a different value would be silently overridden |
+| `remediation.localModel.custom.url` without `remediation.localModel.resources.memory` (or `memoryLimit`) | the chart knows what its presets need, not what your model needs; too little memory would only show at the first question |
 
 `helm template` does not know the cluster's API kinds; add
 `--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` to render the dry-run
@@ -694,7 +763,7 @@ unless your CNI loses the SNAT path to the API server.
 
 ## Platform limits
 
-**Core and the bundled metrics store share a node when they can.** Both pods carry a preferred pod affinity to the other's node (`collection.mode: bundled`), because core has to read the store while the pod network between nodes is down (ADR-0004, item 6). It is a preference: neither pod waits for room there. An existing Prometheus gets no affinity, so core cannot score windows from it during such a failure; they are scored late, after the network is back.
+**Core and the bundled metrics store share a node when they can.** Both pods carry a preferred pod affinity to the other's node (`collection.mode: bundled`), because core has to read the store while the pod network between nodes is down (ADR-0004, item 6). It is a preference: neither pod waits for room there. The in-cluster model server prefers core's node the same way, but core does not prefer the model's ([In-cluster model](#in-cluster-model)). An existing Prometheus gets no affinity, so core cannot score windows from it during such a failure; they are scored late, after the network is back.
 
 **Operating system and architecture.** Every workload (core, agent and canary, VictoriaMetrics, kube-state-metrics) sets `nodeSelector: {kubernetes.io/os: linux}` (a fixed value; the chart has no nodeSelector value), so none lands on Windows nodes, and `hack/chart_checks.py` asserts it. The third-party images are multi-arch. The core, agent and canary images are **linux/amd64 only** for now. On arm64 nodes (Graviton, Ampere, Apple-silicon kind) the pods fail with `exec format error`; multi-arch builds are still to do. The chart does not set a `kubernetes.io/arch` selector, so on a mixed-architecture cluster the pods can still be scheduled onto arm64 nodes and fail there.
 

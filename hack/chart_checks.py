@@ -3,7 +3,8 @@
 
     chart_checks.py rbac RENDERED.yaml...            rendered RBAC: no Secrets, no wildcards, no escalation
     chart_checks.py workloads RENDERED.yaml...       rendered pod security: no privileged, no added capabilities,
-                                                     read-only root, read-only hostPaths, no runtime sockets
+                                                     read-only root, read-only hostPaths, no runtime sockets;
+                                                     each pod prefers its neighbour's node and no other's
     chart_checks.py values-spec CONFIG.md VALUES    values.yaml mirrors every key and default in config.md
     chart_checks.py schema-coverage SCHEMA VALUES    every values key is in the schema; every schema
                                                      object sets additionalProperties: false
@@ -21,7 +22,10 @@
                                                      read-only at /etc/kubepulse/gitops/token and reads the
                                                      Argo CD and Flux tracking objects; "-" = neither
     chart_checks.py localmodel RENDERED MODE         remediation.localModel: MODE off renders nothing; on:<preset>|on:custom
-                                                     checks the Deployment, pinned image, verified download, key, policies
+                                                     checks the Deployment, pinned image, verified download, key, policies,
+                                                     memory request = limit, no old prompts in memory
+    chart_checks.py provider-address RENDERED M N    core's config has remediation.provider.address {mode: M,
+                                                     maxStaleMinutes: N}
     chart_checks.py netpols RENDERED                 bundled render: core, VictoriaMetrics and
                                                      kube-state-metrics policies admit only their clients
     chart_checks.py otelcol RENDERED MODE            the otelcol sidecar config: agent scrape, kubelet TLS,
@@ -514,20 +518,20 @@ LLM_PRESETS = {
     "tiny": (
         "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "9217f5db79a29953eb74d5343926648285ec7e67",
         "qwen2.5-0.5b-instruct-q4_k_m.gguf", "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
-        "qwen2.5-0.5b-instruct",
+        "qwen2.5-0.5b-instruct", "3Gi",
     ),
     "default": (
         "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9",
         "qwen2.5-1.5b-instruct-q4_k_m.gguf", "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
-        "qwen2.5-1.5b-instruct",
+        "qwen2.5-1.5b-instruct", "3Gi",
     ),
     "better": (
         "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9",
         "qwen2.5-1.5b-instruct-q8_0.gguf", "d7efb072e7724d25048a4fda0a3e10b04bdef5d06b1403a1c93bd9f1240a63c8",
-        "qwen2.5-1.5b-instruct-q8_0",
+        "qwen2.5-1.5b-instruct-q8_0", "3Gi",
     ),
 }
-LLM_CUSTOM = ("https://example.org/models/custom.gguf", "a" * 64, "model.gguf", "custom-model")
+LLM_CUSTOM = ("https://example.org/models/custom.gguf", "a" * 64, "model.gguf", "custom-model", "7Gi")
 LLM_OBJECTS = (
     ("Deployment", "kubepulse-llm"),
     ("Service", "kubepulse-llm"),
@@ -573,9 +577,9 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
     if provider_timeout != 300:
         problems.append(f"core's provider timeoutSeconds is {provider_timeout!r}, want localModel.timeoutSeconds 300")
     if which == "custom":
-        url, sha, file, alias = LLM_CUSTOM
+        url, sha, file, alias, memory = LLM_CUSTOM
     elif which in LLM_PRESETS:
-        repo, commit, file, sha, alias = LLM_PRESETS[which]
+        repo, commit, file, sha, alias, memory = LLM_PRESETS[which]
         url = f"https://huggingface.co/{repo}/resolve/{commit}/{file}"
     else:
         return [f"unknown preset {which!r}"]
@@ -611,6 +615,10 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
             problems.append(f"{who}: securityContext must be read-only root, no escalation, drop ALL")
         if (c.get("resources") or {}).get("limits", {}).get("memory") is None:
             problems.append(f"{who}: no memory limit")
+    got = [(srv.get("resources") or {}).get(k, {}).get("memory") for k in ("requests", "limits")]
+    if got != [memory, memory]:
+        # A request below real use can place the pod where the memory is not free, and then it is killed.
+        problems.append(f"llama-server memory request and limit are {got}, expected {memory} for both")
     args = [str(a) for a in srv.get("args") or []]
 
     def flag(name: str) -> str | None:
@@ -619,6 +627,8 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
     for name, want in (
         ("--model", f"/models/{file}"), ("--alias", alias), ("--host", "0.0.0.0"), ("--port", "8080"),
         ("--parallel", "1"), ("--ctx-size", "12288"), ("--api-key-file", "/etc/kubepulse/llm-key/apiKey"),
+        # Without it the server keeps old prompts in memory, up to 8192 MiB: more than its limit.
+        ("--cache-ram", "0"),
     ):
         if flag(name) != want:
             problems.append(f"llama-server {name} is {flag(name)!r}, expected {want!r}")
@@ -677,6 +687,19 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
     if not problems:
         print(f"chart_checks: localmodel: {which}: pinned image, non-root, verified download of {file}, key and policies wired")
     return problems
+
+
+def check_provider_address(rendered: str, mode: str, minutes: str) -> list[str]:
+    """`remediation.provider.address` reaches core, also when the chart renders the provider itself."""
+    cm = find(load_docs(rendered), "ConfigMap", "kubepulse-core-config")
+    if cm is None:
+        return ["no kubepulse-core-config ConfigMap"]
+    provider = yaml.safe_load(cm["data"]["config.yaml"])["remediation"]["provider"]
+    want = {"mode": mode, "maxStaleMinutes": int(minutes)}
+    if provider.get("address") != want:
+        return [f"core's provider.address is {provider.get('address')!r}, expected {want}"]
+    print(f"chart_checks: provider-address: {want} for {provider['baseUrl']}")
+    return []
 
 
 # --------------------------------------------------------------------------- network policies (bundled)
@@ -1085,31 +1108,42 @@ FORBIDDEN_HOST_PATHS = ("/var/run/docker.sock", "/run/containerd", "/var/run/con
 FORBIDDEN_EXACT_HOST_PATHS = ("/", "/var/lib/kubelet")
 
 
-# Core and the bundled metrics store prefer one node (ADR-0004): core must still read the store
-# when the routes between nodes are gone (S1, 2026-12-26).
-STORE_NEIGHBOURS = {"core": "victoriametrics", "victoriametrics": "core"}
+# Whose node each workload prefers (ADR-0004): pods on one node still reach each other when the routes
+# between nodes are gone (S1, 2026-12-26). Core and the bundled metrics store prefer each other. The
+# in-cluster model server prefers core, one way only: a large model must not pull core from the store.
+NEIGHBOURS = {"core": "victoriametrics", "victoriametrics": "core", "llm": "core"}
 
 
-def store_neighbour_problems(doc: dict[str, Any], docs: list[dict[str, Any]]) -> list[str]:
-    def component(d: dict[str, Any]) -> str | None:
-        labels = (((d.get("spec") or {}).get("template") or {}).get("metadata") or {}).get("labels") or {}
-        return labels.get("app.kubernetes.io/component")
+def neighbour_problems(doc: dict[str, Any], docs: list[dict[str, Any]]) -> list[str]:
+    """`doc` prefers the node of its neighbour's pods, of no others, and requires nothing."""
 
-    wanted = STORE_NEIGHBOURS.get(component(doc) or "")
-    bundled = any(d.get("kind") == "StatefulSet" and component(d) == "victoriametrics" for d in docs)
+    def labels(d: dict[str, Any]) -> dict[str, str]:
+        return (((d.get("spec") or {}).get("template") or {}).get("metadata") or {}).get("labels") or {}
+
+    def components(selector: dict[str, str]) -> set[str]:
+        """The components whose pods a term with these matchLabels selects, in the pod's own namespace."""
+        pods = [labels(d) for d in docs if labels(d) and d["metadata"]["namespace"] == doc["metadata"]["namespace"]]
+        return {p.get("app.kubernetes.io/component", "?") for p in pods if selector.items() <= p.items()}
+
+    neighbour = NEIGHBOURS.get(labels(doc).get("app.kubernetes.io/component", ""), "")
+    expected = components({"app.kubernetes.io/component": neighbour})  # empty when it is not rendered
     affinity = doc["spec"]["template"]["spec"].get("affinity") or {}
-    if wanted is None or not bundled:
-        return ["an affinity without the bundled store beside it"] if affinity else []
-    terms = (affinity.get("podAffinity") or {}).get("preferredDuringSchedulingIgnoredDuringExecution") or []
-    for t in terms:
-        term = t.get("podAffinityTerm") or {}
-        labels = (term.get("labelSelector") or {}).get("matchLabels") or {}
-        if (
-            term.get("topologyKey") == "kubernetes.io/hostname"
-            and labels.get("app.kubernetes.io/component") == wanted
-        ):
-            return []
-    return [f"no preferred podAffinity to the {wanted} pod's node"]
+    pod_affinity = affinity.get("podAffinity") or {}
+    preferred: set[str] = set()
+    problems = []
+    for entry in pod_affinity.get("preferredDuringSchedulingIgnoredDuringExecution") or []:
+        term = entry.get("podAffinityTerm") or {}
+        selected = components((term.get("labelSelector") or {}).get("matchLabels") or {})
+        preferred |= selected
+        if not selected:
+            problems.append("a pod affinity selects no pod of this render")
+        if term.get("topologyKey") != "kubernetes.io/hostname":
+            problems.append(f"the pod affinity is per {term.get('topologyKey')}, not per node")
+    if preferred != expected:
+        problems.append(f"prefers the node of {sorted(preferred)}, expected {sorted(expected)}")
+    if set(affinity) - {"podAffinity"} or set(pod_affinity) - {"preferredDuringSchedulingIgnoredDuringExecution"}:
+        problems.append("only a preference for the neighbour's node is allowed, no other affinity")
+    return problems
 
 
 def check_workloads(paths: list[str]) -> list[str]:
@@ -1130,7 +1164,7 @@ def check_workloads(paths: list[str]) -> list[str]:
                 spec.get("nodeSelector") or {}
             ).get("kubernetes.io/os") != "linux":
                 problems.append(f"{who}: nodeSelector kubernetes.io/os: linux is missing (images are linux-only)")
-            problems += [f"{who}: {p}" for p in store_neighbour_problems(doc, load_docs(path))]
+            problems += [f"{who}: {p}" for p in neighbour_problems(doc, load_docs(path))]
             for name, vol in volumes.items():
                 host = (vol.get("hostPath") or {}).get("path")
                 if host is None:
@@ -1252,6 +1286,8 @@ def main(argv: list[str]) -> int:
         problems = check_gitops_token(*args)
     elif cmd == "localmodel" and len(args) == 2:
         problems = check_localmodel(*args)
+    elif cmd == "provider-address" and len(args) == 3:
+        problems = check_provider_address(*args)
     elif cmd == "netpols" and len(args) == 1:
         problems = check_netpols(args[0])
     elif cmd == "otelcol" and len(args) == 2:

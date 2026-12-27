@@ -216,7 +216,7 @@ The testbed runs Kubernetes 1.31, so this assesses an upgrade to 1.32. The `kp-m
 - [ ] Finding `readiness-pdb-blocks-drain` on `PodDisruptionBudget/web` (`kp-manual`) at `medium`, with evidence (0 allowed disruptions, the node it blocks) and a source link.
 - [ ] Any other 1.32 findings show a KB id, severity, affected object and a primary source URL.
 - [ ] **Suggest a fix:**
-  - it shows a suggestion and a validation report that lists each step: schema, evidence, kubeconform, server dry-run, policy;
+  - it shows a suggestion and a validation report that lists each step: schema, evidence, effect, kubeconform, server dry-run, policy, sandbox;
   - the stand-in model may produce a suggestion the chain rejects, which is fine as long as each step and its result are shown;
   - nothing is applied, and the provider call appears in **Audit**.
 

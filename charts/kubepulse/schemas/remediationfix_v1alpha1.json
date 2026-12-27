@@ -1,0 +1,653 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "One change that a person approves, its result and its undo. Core writes the spec, the fixer writes the status, and they talk through nothing else.",
+  "properties": {
+    "apiVersion": {
+      "enum": [
+        "kubepulse.example.io/v1alpha1"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "RemediationFix"
+      ],
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "additionalProperties": false,
+          "description": "A person's decision for one candidate of exactly this plan.",
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "by": {
+              "description": "The identity the API authenticated.",
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "candidateId": {
+              "maxLength": 8,
+              "minLength": 1,
+              "type": "string"
+            },
+            "planHash": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "statedName": {
+              "description": "What the person typed. Not verified.",
+              "maxLength": 80,
+              "type": "string"
+            }
+          },
+          "required": [
+            "candidateId",
+            "planHash",
+            "at",
+            "by"
+          ],
+          "type": "object"
+        },
+        "candidates": {
+          "description": "The possible changes, each with everything the fixer needs to carry it out.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "rollback_change",
+                  "previous_revision",
+                  "restart_workload",
+                  "raise_memory_limit",
+                  "accept_new_label",
+                  "add_toleration",
+                  "scale_out",
+                  "relax_pdb"
+                ],
+                "type": "string"
+              },
+              "holdSeconds": {
+                "description": "How long the signs of success must hold.",
+                "maximum": 900,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "enum": [
+                  "A1",
+                  "A2",
+                  "A3",
+                  "A4",
+                  "A5",
+                  "A6"
+                ],
+                "type": "string"
+              },
+              "operations": {
+                "description": "RFC 6902, with a test operation for every field it changes.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "op": {
+                      "enum": [
+                        "test",
+                        "add",
+                        "remove",
+                        "replace"
+                      ],
+                      "type": "string"
+                    },
+                    "path": {
+                      "maxLength": 1024,
+                      "minLength": 2,
+                      "pattern": "^/",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "Any JSON value. null in a test means that the field is absent.",
+                      "x-kubernetes-preserve-unknown-fields": true
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array",
+                "x-kubernetes-list-type": "atomic"
+              },
+              "previousRevision": {
+                "additionalProperties": false,
+                "description": "The ReplicaSet whose pod template the Deployment gets back, and the one it replaces. The template itself is never copied here.",
+                "properties": {
+                  "replaces": {
+                    "additionalProperties": false,
+                    "description": "The Deployment's current ReplicaSet when the plan was made. The fixer refuses the change when the Deployment has moved on to another one.",
+                    "properties": {
+                      "replicaSet": {
+                        "maxLength": 253,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "uid": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "replicaSet",
+                      "uid"
+                    ],
+                    "type": "object"
+                  },
+                  "replicaSet": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "uid": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "replicaSet",
+                  "uid",
+                  "replaces"
+                ],
+                "type": "object"
+              },
+              "target": {
+                "additionalProperties": false,
+                "description": "The one object this candidate changes. namespace is absent for a cluster-scoped object.",
+                "properties": {
+                  "apiVersion": {
+                    "maxLength": 317,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "kind": {
+                    "maxLength": 63,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "maxLength": 63,
+                    "type": "string"
+                  },
+                  "uid": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "apiVersion",
+                  "kind",
+                  "name",
+                  "uid"
+                ],
+                "type": "object"
+              },
+              "waitSeconds": {
+                "description": "From the write to the undo when no verdict arrives.",
+                "maximum": 1800,
+                "minimum": 60,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "action",
+              "target",
+              "holdSeconds",
+              "waitSeconds"
+            ],
+            "type": "object",
+            "x-kubernetes-validations": [
+              {
+                "message": "previousRevision belongs to the action previous_revision and to no other",
+                "rule": "has(self.previousRevision) == (self.action == 'previous_revision')"
+              },
+              {
+                "message": "a candidate has either operations or previousRevision",
+                "rule": "has(self.operations) != has(self.previousRevision)"
+              }
+            ]
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "type": "array",
+          "x-kubernetes-list-type": "atomic",
+          "x-kubernetes-validations": [
+            {
+              "message": "spec.candidates never changes",
+              "rule": "self == oldSelf"
+            },
+            {
+              "message": "every candidate needs its own id",
+              "rule": "self.all(a, self.exists_one(b, b.id == a.id))"
+            }
+          ]
+        },
+        "expiresAt": {
+          "description": "Nothing is written for this plan after this time.",
+          "format": "date-time",
+          "type": "string",
+          "x-kubernetes-validations": [
+            {
+              "message": "spec.expiresAt never changes",
+              "rule": "self == oldSelf"
+            }
+          ]
+        },
+        "planHash": {
+          "description": "The sha256 of the candidates (data-formats.md section 11, plan_hash).",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string",
+          "x-kubernetes-validations": [
+            {
+              "message": "spec.planHash never changes",
+              "rule": "self == oldSelf"
+            }
+          ]
+        },
+        "trigger": {
+          "additionalProperties": false,
+          "description": "The finding or incident whose cause this fix repairs.",
+          "properties": {
+            "id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "finding",
+                "incident"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "spec.trigger never changes",
+              "rule": "self == oldSelf"
+            }
+          ]
+        },
+        "undoRequest": {
+          "additionalProperties": false,
+          "description": "A person asked for the undo. count goes up when they ask again after a failed undo.",
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "by": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "count": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "at",
+            "by",
+            "count"
+          ],
+          "type": "object"
+        },
+        "verdict": {
+          "additionalProperties": false,
+          "description": "Core's judgement of the change. Without one, the fixer undoes the change at status.applied.undoAt.",
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "detail": {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "result": {
+              "enum": [
+                "works",
+                "does_not_work",
+                "cannot_tell",
+                "partly_works"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "result",
+            "at"
+          ],
+          "type": "object"
+        },
+        "withdrawn": {
+          "default": false,
+          "description": "Declined, expired or paused before the write. After the write it means nothing.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trigger",
+        "planHash",
+        "expiresAt",
+        "candidates"
+      ],
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "spec.approval never changes once it is set",
+          "rule": "!has(oldSelf.approval) || (has(self.approval) && self.approval == oldSelf.approval)"
+        },
+        {
+          "message": "spec.verdict never changes once it is set, except from partly_works to works",
+          "rule": "!has(oldSelf.verdict) || (has(self.verdict) && (self.verdict == oldSelf.verdict || (oldSelf.verdict.result == 'partly_works' && self.verdict.result == 'works')))"
+        },
+        {
+          "message": "spec.undoRequest.count only goes up",
+          "rule": "!has(oldSelf.undoRequest) || (has(self.undoRequest) && (self.undoRequest == oldSelf.undoRequest || self.undoRequest.count > oldSelf.undoRequest.count))"
+        },
+        {
+          "message": "spec.withdrawn never goes back to false",
+          "rule": "!(has(oldSelf.withdrawn) && oldSelf.withdrawn) || (has(self.withdrawn) && self.withdrawn)"
+        }
+      ]
+    },
+    "status": {
+      "additionalProperties": false,
+      "properties": {
+        "applied": {
+          "additionalProperties": false,
+          "description": "The intent, stored before the write, and completed after it.",
+          "properties": {
+            "at": {
+              "description": "When the change was sent. Absent until the fixer knows that it arrived.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "candidateId": {
+              "maxLength": 8,
+              "minLength": 1,
+              "type": "string"
+            },
+            "extraSeconds": {
+              "description": "How long the fixer waited, all in all, for a verdict after outages of the API server.",
+              "maximum": 600,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "intentAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "undoAt": {
+              "description": "When the change is undone without a verdict. It moves back after an outage of the API server.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "undoOperations": {
+              "description": "RFC 6902. For each changed field, test the fix's value, then restore the old one.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "test",
+                      "add",
+                      "remove",
+                      "replace"
+                    ],
+                    "type": "string"
+                  },
+                  "path": {
+                    "maxLength": 1024,
+                    "minLength": 2,
+                    "pattern": "^/",
+                    "type": "string"
+                  },
+                  "value": {
+                    "x-kubernetes-preserve-unknown-fields": true
+                  }
+                },
+                "required": [
+                  "op",
+                  "path"
+                ],
+                "type": "object"
+              },
+              "maxItems": 256,
+              "type": "array",
+              "x-kubernetes-list-type": "atomic"
+            },
+            "undoRevision": {
+              "additionalProperties": false,
+              "description": "For previous_revision, the ReplicaSet whose pod template the undo puts back.",
+              "properties": {
+                "replicaSet": {
+                  "maxLength": 253,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "uid": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "replicaSet",
+                "uid"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "candidateId",
+            "intentAt"
+          ],
+          "type": "object"
+        },
+        "checks": {
+          "description": "The server-side dry run of each candidate, with strict field validation.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "candidateId": {
+                "maxLength": 8,
+                "minLength": 1,
+                "type": "string"
+              },
+              "detail": {
+                "description": "Why it failed, for a person to read. Never a value KubePulse must not keep.",
+                "maxLength": 400,
+                "type": "string"
+              },
+              "result": {
+                "enum": [
+                  "pass",
+                  "fail"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "candidateId",
+              "result",
+              "at"
+            ],
+            "type": "object"
+          },
+          "maxItems": 6,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "candidateId"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "message": {
+          "description": "What happened and why, in one or two sentences.",
+          "maxLength": 1024,
+          "type": "string"
+        },
+        "observedPlanHash": {
+          "description": "The fixer's own hash of spec.candidates.",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "Pending",
+            "Checked",
+            "Applying",
+            "Verifying",
+            "Undoing",
+            "Done",
+            "Superseded",
+            "UndoFailed",
+            "Refused"
+          ],
+          "type": "string"
+        },
+        "undo": {
+          "additionalProperties": false,
+          "properties": {
+            "attempts": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "changedBy": {
+              "additionalProperties": false,
+              "description": "The tool that changed the same fields after the fix (from managedFields).",
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "manager": {
+                  "maxLength": 128,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "completedAt": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "error": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "does_not_work",
+                "cannot_tell",
+                "no_verdict",
+                "requested"
+              ],
+              "type": "string"
+            },
+            "remaining": {
+              "description": "The fields that still hold the fix's values after a failed undo.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "before": {
+                    "description": "The value before the fix, as short text.",
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "now": {
+                    "description": "The value now, as short text.",
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "path": {
+                    "maxLength": 1024,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              "maxItems": 64,
+              "type": "array",
+              "x-kubernetes-list-type": "atomic"
+            },
+            "requestCount": {
+              "description": "The spec.undoRequest.count this undo answers. A higher one starts it again after a failure.",
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "restored",
+                "superseded",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "startedAt": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "title": "RemediationFix (kubepulse.example.io/v1alpha1)",
+  "type": "object",
+  "x-kubernetes-validations": [
+    {
+      "message": "spec.approval cannot be set before the fixer has checked the plan, nor at creation",
+      "rule": "!has(self.spec.approval) || (has(self.status) && has(self.status.phase) && self.status.phase != 'Pending')"
+    }
+  ]
+}

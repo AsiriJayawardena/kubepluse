@@ -1,0 +1,15 @@
+# spec.candidates[].action is one of the eight actions of data-formats §11. Nothing else is ever applied.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RemediationFix
+metadata: {name: fx-0000000000000001, namespace: kubepulse-system}
+spec:
+  trigger: {type: finding, id: f_9c2e1a7b4d3f5a60}
+  planHash: 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef
+  expiresAt: "2026-12-27T10:00:00Z"
+  candidates:
+    - id: A1
+      action: delete_workload
+      target: {apiVersion: apps/v1, kind: Deployment, namespace: shop, name: web, uid: u-1}
+      operations: [{op: remove, path: /spec/template}]
+      holdSeconds: 60
+      waitSeconds: 600

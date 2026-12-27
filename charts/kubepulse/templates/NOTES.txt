@@ -55,6 +55,7 @@ In-cluster model: llama.cpp serving {{ $lm.alias }} at the Service kubepulse-llm
 {{ include "kubepulse.systemNamespace" . }}. The first start downloads the model file ({{ $lm.file }}) into
 its PVC and checks its SHA-256; watch it with:
   kubectl -n {{ include "kubepulse.systemNamespace" . }} logs deploy/kubepulse-llm -c fetch-model -f
+Its pod stays Pending until one node has {{ (include "kubepulse.localModelMemory" . | fromYaml).request }} of memory that no other pod has requested.
 Qwen2.5 1.5B on CPU is slow and weak at grounded fixes: expect minutes per suggestion (chart README,
 In-cluster model).
 {{- if lt (int .Values.remediation.localModel.contextSize) (add (int .Values.remediation.grounding.maxContextTokens) (int .Values.remediation.provider.maxTokens)) }}

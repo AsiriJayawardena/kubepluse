@@ -10,7 +10,7 @@ Every replica:
 - pings the metrics store in the background; `/readyz` only reads the last result. Every PromQL
   request reaches the store by its Service's ClusterIP from the cache when the URL names one, else
   by DNS with the last good answer kept (`service/storeaddress.py`), so a DNS outage does not cut
-  core off from the store;
+  core off from the store. Requests to the model provider do the same (`service/provideraddress.py`);
 - re-reads the runtime settings overrides every 10 s (`service/overrides.py`, config.md "Runtime
   overrides") and applies the `live` keys to the remediation and analysis jobs; `restart` keys were
   applied when serve.py built this object;
@@ -98,6 +98,7 @@ from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.overrides import OverrideState, check_change
 from kubepulse.service.probereports import ProbeReports, max_age_seconds
 from kubepulse.service.promql import PromqlClient
+from kubepulse.service.provideraddress import ProviderAddress
 from kubepulse.service.rollouts import NodeHistory, RolloutTracker, cache_node_labels
 from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
 from kubepulse.service.settings import Settings
@@ -280,6 +281,12 @@ class CoreService:
                 history=self.rollout_history,
                 publish=self.publish,
             )
+        # How the model provider's host is reached without cluster DNS (config.md, "Reaching the model
+        # provider"): one instance, so a provider rebuilt by a runtime override keeps its DNS answer.
+        provider = settings.remediation.provider
+        self.provider_address = ProviderAddress.from_settings(
+            provider.base_url, provider.address, objects=self.cache
+        )
         # Advise-only remediation jobs (ADR-0005): read the cache and the KB, never write to a cluster.
         self.remediations = RemediationJobs(
             settings=settings,
@@ -290,6 +297,7 @@ class CoreService:
             ready=lambda: self.discovered.is_set() and self.cache.synced(),
             identity=options.identity,
             api_key=ApiKeyFile(options.llm_api_key_file),
+            route=self.provider_address,
         )
         # Pull-request mode (api.md "Pull requests"): reads the cache and the store, talks to the
         # configured Git host only, and never writes to a cluster.

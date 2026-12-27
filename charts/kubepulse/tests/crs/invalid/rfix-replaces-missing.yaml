@@ -1,0 +1,15 @@
+# previousRevision names both sides: the ReplicaSet to go back to, and the one it replaces.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RemediationFix
+metadata: {name: fx-0000000000000004, namespace: kubepulse-system}
+spec:
+  trigger: {type: incident, id: i_4a7d1c0e9b3f2856}
+  planHash: 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef
+  expiresAt: "2026-12-27T10:00:00Z"
+  candidates:
+    - id: A1
+      action: previous_revision
+      target: {apiVersion: apps/v1, kind: Deployment, namespace: shop, name: web, uid: u-1}
+      previousRevision: {replicaSet: web-6c5d7f9b8c, uid: u-2}
+      holdSeconds: 120
+      waitSeconds: 600

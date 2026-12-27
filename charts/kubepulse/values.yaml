@@ -405,9 +405,19 @@ remediation:
     seed: null
     # Per request; 429 and 5xx are retried at most twice.
     timeoutSeconds: 120
+    # How core reaches the provider when cluster DNS fails (docs/specs/config.md, "Reaching the model
+    # provider"), with the same meaning as collection.storeAddress. auto: a baseUrl naming an
+    # in-cluster Service, the chart's own model server included, goes to the Service's ClusterIP from
+    # core's cache, DNS only as the fallback. dns: always DNS. Core reuses the last good DNS answer
+    # for at most maxStaleMinutes while resolution fails. The Host header, the TLS server name and
+    # the certificate check stay the URL's host.
+    address:
+      mode: auto
+      maxStaleMinutes: 30
   # Chart-only (omitted from core's config): an in-cluster llama.cpp server with a Qwen2.5 instruct
   # model (docs/specs/config.md, Chart-only values; chart README, In-cluster model). When enabled the
-  # chart renders remediation.provider itself: leave the provider keys above at their defaults.
+  # chart renders the provider itself: leave baseUrl, model, apiKeySecret and timeoutSeconds above at
+  # their defaults.
   localModel:
     enabled: false
     # tiny (0.5B q4_k_m) | default (1.5B q4_k_m) | better (1.5B q8_0). All Apache-2.0. There is no 3B
@@ -428,12 +438,15 @@ remediation:
     timeoutSeconds: 300
     # 0 = llama-server decides.
     threads: 0
-    # Starting values, to be measured on kind. No CPU limit by default (a quota throttles inference);
-    # set cpuLimit to add one.
+    # memory "" = what the preset needs (3Gi), as request and limit. Set memory to replace it; a
+    # custom.url needs it (chart README, In-cluster model). memoryLimit "" = the same as memory, on
+    # purpose: with a request below real use the scheduler can pick a node that does not have the
+    # memory, and the server is killed there under pressure. No CPU limit by default (a quota
+    # throttles inference); set cpuLimit to add one.
     resources:
       cpu: "1"
-      memory: 2Gi
-      memoryLimit: 3Gi
+      memory: ""
+      memoryLimit: ""
     storage:
       size: 5Gi
       storageClass: ""

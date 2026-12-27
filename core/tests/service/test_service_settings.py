@@ -77,6 +77,9 @@ def test_secrets_are_excluded_even_when_config_omits_them() -> None:
                 "gitops": {"pathMapping": [{"match": {"kind": "Deployment", "other": 1}, "path": "x"}]}
             }
         },
+        {"remediation": {"provider": {"address": {"mode": "ip"}}}},
+        {"remediation": {"provider": {"address": {"maxStaleMinutes": 0}}}},
+        {"remediation": {"provider": {"address": {"maxStaleMinutes": 1441}}}},
     ],
 )
 def test_unknown_keys_and_bad_values_are_errors(document: dict[str, object]) -> None:

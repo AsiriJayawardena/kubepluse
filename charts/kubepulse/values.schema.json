@@ -456,7 +456,16 @@
             "temperature": {"type": "number", "minimum": 0, "maximum": 2},
             "maxTokens": {"type": "integer", "minimum": 1},
             "seed": {"type": ["integer", "null"]},
-            "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 3600}
+            "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+            "address": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "How core reaches a baseUrl that names an in-cluster Service when cluster DNS fails; the meaning and limits of collection.storeAddress.",
+              "properties": {
+                "mode": {"enum": ["auto", "dns"]},
+                "maxStaleMinutes": {"type": "integer", "minimum": 1, "maximum": 1440}
+              }
+            }
           }
         },
         "localModel": {
@@ -485,11 +494,11 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["cpu", "memory", "memoryLimit"],
-              "description": "Requests cpu and memory; the memory limit is memoryLimit; a CPU limit only when cpuLimit is set.",
+              "description": "cpu is the request; a CPU limit only when cpuLimit is set. memory and memoryLimit empty: what the preset needs, as request and limit; one of them alone sets both. A custom url needs one.",
               "properties": {
                 "cpu": {"$ref": "#/definitions/quantity"},
-                "memory": {"$ref": "#/definitions/quantity"},
-                "memoryLimit": {"$ref": "#/definitions/quantity"},
+                "memory": {"$ref": "#/definitions/optionalQuantity"},
+                "memoryLimit": {"$ref": "#/definitions/optionalQuantity"},
                 "cpuLimit": {"$ref": "#/definitions/quantity"}
               }
             },
@@ -628,6 +637,11 @@
       "type": ["string", "number"],
       "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$",
       "description": "Kubernetes resource quantity, like 100m or 128Mi."
+    },
+    "optionalQuantity": {
+      "type": ["string", "number"],
+      "pattern": "^$|^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$",
+      "description": "A resource quantity, or empty for the chart's own amount."
     },
     "resources": {
       "type": "object",

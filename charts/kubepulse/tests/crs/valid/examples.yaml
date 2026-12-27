@@ -139,3 +139,105 @@ status:
   dataChannel: {lastSuccess: "2026-12-11T09:59:45Z", queueBytes: 0, droppedTotal: 0}
   conditions:
     - {type: Reporting, status: "True", reason: Ok, message: "", lastTransitionTime: "2026-12-11T09:00:00Z"}
+---
+# crds.md "RemediationFix": the change is written and watched; the undo is stored next to it.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RemediationFix
+metadata:
+  name: fx-3f1c9a0b7d2e4f11
+  namespace: kubepulse-system
+spec:
+  trigger: {type: finding, id: f_9c2e1a7b4d3f5a60}
+  planHash: 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef
+  expiresAt: "2026-12-27T10:00:00Z"
+  candidates:
+    - id: A1
+      action: add_toleration
+      target: {apiVersion: apps/v1, kind: DaemonSet, namespace: logging, name: agent, uid: 6f1d2a7e-1c3b-4a55-9d0e-2b7c8a9f0e11}
+      operations:
+        - {op: test, path: /spec/template/spec/tolerations, value: [{key: node-role.kubernetes.io/master, operator: Exists, effect: NoSchedule}]}
+        - {op: add, path: /spec/template/spec/tolerations/-, value: {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}}
+      holdSeconds: 60
+      waitSeconds: 600
+  approval:
+    candidateId: A1
+    planHash: 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef
+    at: "2026-12-27T09:12:00Z"
+    by: token
+    statedName: On-call engineer
+  withdrawn: false
+status:
+  phase: Verifying
+  observedPlanHash: 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef
+  checks:
+    - {candidateId: A1, result: pass, detail: "", at: "2026-12-27T09:10:00Z"}
+  applied:
+    candidateId: A1
+    intentAt: "2026-12-27T09:12:02Z"
+    at: "2026-12-27T09:12:03Z"
+    undoOperations:
+      - {op: test, path: /spec/template/spec/tolerations, value: [{key: node-role.kubernetes.io/master, operator: Exists, effect: NoSchedule}, {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]}
+      - {op: replace, path: /spec/template/spec/tolerations, value: [{key: node-role.kubernetes.io/master, operator: Exists, effect: NoSchedule}]}
+    undoAt: "2026-12-27T09:22:03Z"
+  message: The change is written. Waiting for the verdict.
+---
+# The pod template of the ReplicaSet before, undone after a verdict. A null in a test operation means
+# that the field is absent, also on a cluster-scoped object of a custom kind.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RemediationFix
+metadata:
+  name: fx-0a1b2c3d4e5f6071
+  namespace: kubepulse-system
+spec:
+  trigger: {type: incident, id: i_4a7d1c0e9b3f2856}
+  planHash: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+  expiresAt: "2026-12-27T10:00:00Z"
+  candidates:
+    - id: A1
+      action: previous_revision
+      target: {apiVersion: apps/v1, kind: Deployment, namespace: shop, name: web, uid: 0f6b7c1e-3a2d-4e5f-8a9b-0c1d2e3f4a5b}
+      previousRevision:
+        replicaSet: web-6c5d7f9b8c
+        uid: 1d8e2f3a-5b6c-4d7e-8f90-a1b2c3d4e5f6
+        replaces: {replicaSet: web-7b9f6d5c4a, uid: 2e9f3a4b-6c7d-4e8f-9a01-b2c3d4e5f607}
+      holdSeconds: 120
+      waitSeconds: 600
+    - id: A2
+      action: accept_new_label
+      target: {apiVersion: crd.projectcalico.org/v1, kind: BGPPeer, name: peer-with-route-reflectors, uid: 3fa04b5c-7d8e-4f90-ab12-c3d4e5f60718}
+      operations:
+        - {op: test, path: /spec/peerSelector, value: null}
+        - {op: add, path: /spec/peerSelector, value: has(node-role.kubernetes.io/control-plane)}
+      holdSeconds: 0
+      waitSeconds: 60
+  approval:
+    candidateId: A1
+    planHash: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+    at: "2026-12-27T09:12:00Z"
+    by: token
+  verdict: {result: does_not_work, detail: "web: 1 new pod fails (ImagePullBackOff)", at: "2026-12-27T09:13:00Z"}
+  undoRequest: {at: "2026-12-27T09:14:00Z", by: token, count: 1}
+status:
+  phase: UndoFailed
+  observedPlanHash: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+  checks:
+    - {candidateId: A1, result: pass, detail: "", at: "2026-12-27T09:10:00Z"}
+    - {candidateId: A2, result: fail, detail: "not on the list of what may be changed", at: "2026-12-27T09:10:01Z"}
+  applied:
+    candidateId: A1
+    intentAt: "2026-12-27T09:12:02Z"
+    at: "2026-12-27T09:12:03Z"
+    undoRevision: {replicaSet: web-7b9f6d5c4a, uid: 2e9f3a4b-6c7d-4e8f-9a01-b2c3d4e5f607}
+    undoAt: "2026-12-27T09:22:03Z"
+  undo:
+    reason: does_not_work
+    requestCount: 1
+    startedAt: "2026-12-27T09:13:02Z"
+    completedAt: "2026-12-27T09:23:02Z"
+    result: failed
+    attempts: 24
+    remaining:
+      - {path: /spec/template, now: ReplicaSet web-6c5d7f9b8c, before: ReplicaSet web-7b9f6d5c4a}
+    changedBy: {manager: kubectl-edit, at: "2026-12-27T09:20:00Z"}
+    error: 'deployments.apps "web" is forbidden: User "system:serviceaccount:kubepulse-system:kubepulse-fixer" cannot patch resource "deployments"'
+  message: The old values are not back.

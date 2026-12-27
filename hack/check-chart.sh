@@ -228,18 +228,23 @@ render_and_validate "in-cluster model (remediation.localModel, preset default)" 
 render_and_validate "in-cluster model, preset tiny" "$TMP/lm-tiny.yaml" "${LM_ON[@]}" --set remediation.localModel.preset=tiny
 render_and_validate "in-cluster model, preset better" "$TMP/lm-better.yaml" "${LM_ON[@]}" --set remediation.localModel.preset=better
 LM_SHA="$(printf 'a%.0s' $(seq 1 64))"
-render_and_validate "in-cluster model, custom url with sha256 and cpuLimit" "$TMP/lm-custom.yaml" "${LM_ON[@]}" \
+render_and_validate "in-cluster model, custom url with sha256, memory and cpuLimit" "$TMP/lm-custom.yaml" "${LM_ON[@]}" \
   --set remediation.localModel.custom.url=https://example.org/models/custom.gguf \
   --set remediation.localModel.custom.sha256="$LM_SHA" \
+  --set remediation.localModel.resources.memory=7Gi \
   --set remediation.localModel.resources.cpuLimit=4 --set remediation.localModel.threads=4
 render_and_validate "in-cluster model with networkPolicies off" "$TMP/lm-nonetpol.yaml" "${LM_ON[@]}" \
   --set security.networkPolicies=false
+# The model server prefers core's node with an existing Prometheus too, where core prefers nobody's.
+render_and_validate "in-cluster model with an existing Prometheus, provider reached by DNS only" "$TMP/lm-existing.yaml" \
+  "${LM_ON[@]}" -f "$CHART/ci/existing-prometheus-values.yaml" \
+  --set remediation.provider.address.mode=dns --set remediation.provider.address.maxStaleMinutes=5
 
 native_renders=()
 for r in "${RENDERS[@]}"; do native_renders+=("$(native "$r")"); done
 py_check "rendered RBAC in ${#RENDERS[@]} renders: no secrets, no wildcards, no escalation, no built-in roles" \
   hack/chart_checks.py rbac "${native_renders[@]}"
-py_check "rendered workloads in ${#RENDERS[@]} renders: no privileged, no added capabilities, read-only root, read-only hostPaths, no runtime sockets" \
+py_check "rendered workloads in ${#RENDERS[@]} renders: no privileged, no added capabilities, read-only root, read-only hostPaths, no runtime sockets; core and the store prefer one node, the model server prefers core's, never the reverse" \
   hack/chart_checks.py workloads "${native_renders[@]}"
 py_check "default render: core pod has a default-deny-ingress NetworkPolicy" \
   hack/chart_checks.py core-netpol "$(native "$TMP/defaults.yaml")"
@@ -269,11 +274,15 @@ py_check "defaults (advise): no Git token mount, no GitOps object access" \
   hack/chart_checks.py gitops-token "$(native "$TMP/defaults.yaml")" -
 py_check "in-cluster model off (defaults): nothing renders, provider untouched" \
   hack/chart_checks.py localmodel "$(native "$TMP/defaults.yaml")" off
-py_check "in-cluster model, preset default: pinned image, non-root, verified download of the exact file, key, policies, core wiring" \
+py_check "in-cluster model, preset default: pinned image, non-root, verified download of the exact file, key, policies, core wiring, memory request = limit, no old prompts in memory" \
   hack/chart_checks.py localmodel "$(native "$TMP/lm-default.yaml")" on:default
 py_check "in-cluster model, preset tiny: exact URL and sha256" hack/chart_checks.py localmodel "$(native "$TMP/lm-tiny.yaml")" on:tiny
 py_check "in-cluster model, preset better: exact URL and sha256" hack/chart_checks.py localmodel "$(native "$TMP/lm-better.yaml")" on:better
-py_check "in-cluster model, custom url: its url, sha256 and alias" hack/chart_checks.py localmodel "$(native "$TMP/lm-custom.yaml")" on:custom
+py_check "in-cluster model, custom url: its url, sha256, alias and memory" hack/chart_checks.py localmodel "$(native "$TMP/lm-custom.yaml")" on:custom
+py_check "remediation.provider.address reaches core with its defaults" \
+  hack/chart_checks.py provider-address "$(native "$TMP/defaults.yaml")" auto 30
+py_check "remediation.provider.address reaches core when the chart renders the provider (in-cluster model)" \
+  hack/chart_checks.py provider-address "$(native "$TMP/lm-existing.yaml")" dns 5
 py_check "NetworkPolicies with the in-cluster model on: core, VictoriaMetrics and kube-state-metrics policies still hold" \
   hack/chart_checks.py netpols "$(native "$TMP/lm-default.yaml")"
 py_check "NetworkPolicies (defaults, nodeCidrs empty): core, VictoriaMetrics, kube-state-metrics admit only their clients" \
@@ -490,6 +499,21 @@ if render "$TMP/lm-timeout.yaml" "${LM_ON[@]}" --set remediation.localModel.time
 else
   fail "in-cluster model: localModel.timeoutSeconds and contextSize render (provider timeout 600, --ctx-size 8192)"
 fi
+lm_memory() { # helm-args... -> the server's memory as "request limit"
+  render "$TMP/lm-memory.yaml" "${LM_ON[@]}" "$@" \
+    && sed -n '/- name: llama-server$/,/volumeMounts:/p' "$TMP/lm-memory.yaml" | sed -n 's/^ *memory: "\(.*\)"$/\1/p' | xargs
+}
+if [ "$(lm_memory --set remediation.localModel.resources.memory=4Gi)" = "4Gi 4Gi" ] \
+  && [ "$(lm_memory --set remediation.localModel.resources.memoryLimit=5Gi)" = "5Gi 5Gi" ] \
+  && [ "$(lm_memory --set remediation.localModel.resources.memory=4Gi --set remediation.localModel.resources.memoryLimit=5Gi)" = "4Gi 5Gi" ]; then
+  pass "in-cluster model: resources.memory or memoryLimit alone sets both, together they differ"
+else
+  fail "in-cluster model: resources.memory or memoryLimit alone sets both, together they differ"
+fi
+expect_render_failure "in-cluster model, custom url without a memory amount" \
+  'kubepulse: remediation.localModel.custom.url needs remediation.localModel.resources.memory' \
+  "${LM_ON[@]}" --set remediation.localModel.custom.url=https://example.org/models/custom.gguf \
+  --set remediation.localModel.custom.sha256="$LM_SHA"
 expect_render_failure "in-cluster model with remediation.mode none" \
   'kubepulse: remediation.localModel.enabled=true needs remediation.mode advise or pull-request' \
   "${LM_ON[@]}" --set remediation.mode=none
@@ -537,6 +561,12 @@ expect_render_failure "incidents.maintenance.maxAgeHours 0" "$SCHEMA_MSG" \
 expect_render_failure "remediation.gitops.repo as an ssh remote" "$SCHEMA_MSG" \
   --set remediation.gitops.repo=git@github.com:acme/gitops.git
 expect_render_failure "remediation.provider.seed that is not an integer" "$SCHEMA_MSG" --set-string remediation.provider.seed=abc
+expect_render_failure "remediation.provider.address.mode unknown (ip)" "$SCHEMA_MSG" --set remediation.provider.address.mode=ip
+expect_render_failure "remediation.provider.address.maxStaleMinutes 0" "$SCHEMA_MSG" \
+  --set remediation.provider.address.maxStaleMinutes=0
+expect_render_failure "remediation.provider.address.maxStaleMinutes over a day" "$SCHEMA_MSG" \
+  --set remediation.provider.address.maxStaleMinutes=1441
+expect_render_failure "unknown key in remediation.provider.address" "$SCHEMA_MSG" --set remediation.provider.address.bogus=1
 if render "$TMP/seed.yaml" --set remediation.provider.seed=42 && grep -q '^        seed: 42$' "$TMP/seed.yaml"; then
   pass "remediation.provider.seed=42 accepted and passed to core's config"
 else

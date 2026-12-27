@@ -1,0 +1,526 @@
+# Contract: docs/specs/crds.md (RemediationFix). Helm installs files in crds/ once and never
+# upgrades or deletes them; see the chart README ("CRDs").
+#
+# The CRD is installed on every cluster, with the feature on or off. So its rules keep to the first
+# form of CEL validation (no messageExpression, reason, fieldPath or optionalOldSelf).
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: remediationfixes.kubepulse.example.io
+  labels:
+    app.kubernetes.io/name: kubepulse
+    app.kubernetes.io/part-of: kubepulse
+spec:
+  group: kubepulse.example.io
+  scope: Namespaced
+  names:
+    kind: RemediationFix
+    listKind: RemediationFixList
+    plural: remediationfixes
+    singular: remediationfix
+    shortNames:
+      - rfix
+    categories:
+      - kubepulse
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Approved
+          type: string
+          jsonPath: .spec.approval.candidateId
+        - name: Verdict
+          type: string
+          jsonPath: .spec.verdict.result
+        - name: Undo
+          type: string
+          jsonPath: .status.undo.result
+        - name: Trigger
+          type: string
+          priority: 1
+          jsonPath: .spec.trigger.id
+        - name: Message
+          type: string
+          priority: 1
+          jsonPath: .status.message
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            One change that a person approves, its result and its undo. Core writes the spec, the
+            fixer writes the status, and they talk through nothing else.
+          type: object
+          required:
+            - spec
+          x-kubernetes-validations:
+            # The API server drops the status of a new object, so this also refuses an approval at creation.
+            - rule: "!has(self.spec.approval) || (has(self.status) && has(self.status.phase) && self.status.phase != 'Pending')"
+              message: spec.approval cannot be set before the fixer has checked the plan, nor at creation
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - trigger
+                - planHash
+                - expiresAt
+                - candidates
+              x-kubernetes-validations:
+                - rule: "!has(oldSelf.approval) || (has(self.approval) && self.approval == oldSelf.approval)"
+                  message: spec.approval never changes once it is set
+                - rule: "!has(oldSelf.verdict) || (has(self.verdict) && (self.verdict == oldSelf.verdict || (oldSelf.verdict.result == 'partly_works' && self.verdict.result == 'works')))"
+                  message: spec.verdict never changes once it is set, except from partly_works to works
+                - rule: "!has(oldSelf.undoRequest) || (has(self.undoRequest) && (self.undoRequest == oldSelf.undoRequest || self.undoRequest.count > oldSelf.undoRequest.count))"
+                  message: spec.undoRequest.count only goes up
+                - rule: "!(has(oldSelf.withdrawn) && oldSelf.withdrawn) || (has(self.withdrawn) && self.withdrawn)"
+                  message: spec.withdrawn never goes back to false
+              properties:
+                trigger:
+                  description: The finding or incident whose cause this fix repairs.
+                  type: object
+                  required:
+                    - type
+                    - id
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.trigger never changes
+                  properties:
+                    type:
+                      type: string
+                      enum:
+                        - finding
+                        - incident
+                    id:
+                      type: string
+                      minLength: 1
+                      maxLength: 64
+                planHash:
+                  description: The sha256 of the candidates (data-formats.md section 11, plan_hash).
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.planHash never changes
+                expiresAt:
+                  description: Nothing is written for this plan after this time.
+                  type: string
+                  format: date-time
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.expiresAt never changes
+                candidates:
+                  description: The possible changes, each with everything the fixer needs to carry it out.
+                  type: array
+                  minItems: 1
+                  maxItems: 6
+                  # atomic, because the order is part of the plan: equality ignores it in a list of type map.
+                  x-kubernetes-list-type: atomic
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.candidates never changes
+                    - rule: self.all(a, self.exists_one(b, b.id == a.id))
+                      message: every candidate needs its own id
+                  items:
+                    type: object
+                    required:
+                      - id
+                      - action
+                      - target
+                      - holdSeconds
+                      - waitSeconds
+                    x-kubernetes-validations:
+                      - rule: has(self.previousRevision) == (self.action == 'previous_revision')
+                        message: previousRevision belongs to the action previous_revision and to no other
+                      - rule: has(self.operations) != has(self.previousRevision)
+                        message: a candidate has either operations or previousRevision
+                    properties:
+                      id:
+                        type: string
+                        enum:
+                          - A1
+                          - A2
+                          - A3
+                          - A4
+                          - A5
+                          - A6
+                      action:
+                        type: string
+                        enum:
+                          - rollback_change
+                          - previous_revision
+                          - restart_workload
+                          - raise_memory_limit
+                          - accept_new_label
+                          - add_toleration
+                          - scale_out
+                          - relax_pdb
+                      target:
+                        description: The one object this candidate changes. namespace is absent for a cluster-scoped object.
+                        type: object
+                        required:
+                          - apiVersion
+                          - kind
+                          - name
+                          - uid
+                        properties:
+                          apiVersion:
+                            type: string
+                            minLength: 1
+                            maxLength: 317
+                          kind:
+                            type: string
+                            minLength: 1
+                            maxLength: 63
+                          namespace:
+                            type: string
+                            maxLength: 63
+                          name:
+                            type: string
+                            minLength: 1
+                            maxLength: 253
+                          uid:
+                            type: string
+                            minLength: 1
+                            maxLength: 128
+                      operations:
+                        description: RFC 6902, with a test operation for every field it changes.
+                        type: array
+                        minItems: 1
+                        maxItems: 64
+                        x-kubernetes-list-type: atomic
+                        items:
+                          type: object
+                          required:
+                            - op
+                            - path
+                          properties:
+                            op:
+                              type: string
+                              enum:
+                                - test
+                                - add
+                                - remove
+                                - replace
+                            path:
+                              type: string
+                              minLength: 2
+                              maxLength: 1024
+                              pattern: '^/'
+                            value:
+                              description: Any JSON value. null in a test means that the field is absent.
+                              nullable: true
+                              x-kubernetes-preserve-unknown-fields: true
+                      previousRevision:
+                        description: >-
+                          The ReplicaSet whose pod template the Deployment gets back, and the one it
+                          replaces. The template itself is never copied here.
+                        type: object
+                        required:
+                          - replicaSet
+                          - uid
+                          - replaces
+                        properties:
+                          replicaSet:
+                            type: string
+                            minLength: 1
+                            maxLength: 253
+                          uid:
+                            type: string
+                            minLength: 1
+                            maxLength: 128
+                          replaces:
+                            description: >-
+                              The Deployment's current ReplicaSet when the plan was made. The fixer
+                              refuses the change when the Deployment has moved on to another one.
+                            type: object
+                            required:
+                              - replicaSet
+                              - uid
+                            properties:
+                              replicaSet:
+                                type: string
+                                minLength: 1
+                                maxLength: 253
+                              uid:
+                                type: string
+                                minLength: 1
+                                maxLength: 128
+                      holdSeconds:
+                        description: How long the signs of success must hold.
+                        type: integer
+                        minimum: 0
+                        maximum: 900
+                      waitSeconds:
+                        description: From the write to the undo when no verdict arrives.
+                        type: integer
+                        minimum: 60
+                        maximum: 1800
+                approval:
+                  description: A person's decision for one candidate of exactly this plan.
+                  type: object
+                  required:
+                    - candidateId
+                    - planHash
+                    - at
+                    - by
+                  properties:
+                    candidateId:
+                      type: string
+                      minLength: 1
+                      maxLength: 8
+                    planHash:
+                      type: string
+                      pattern: '^[0-9a-f]{64}$'
+                    at:
+                      type: string
+                      format: date-time
+                    by:
+                      description: The identity the API authenticated.
+                      type: string
+                      minLength: 1
+                      maxLength: 256
+                    statedName:
+                      description: What the person typed. Not verified.
+                      type: string
+                      maxLength: 80
+                verdict:
+                  description: Core's judgement of the change. Without one, the fixer undoes the change at status.applied.undoAt.
+                  type: object
+                  required:
+                    - result
+                    - at
+                  properties:
+                    result:
+                      type: string
+                      enum:
+                        - works
+                        - does_not_work
+                        - cannot_tell
+                        - partly_works
+                    detail:
+                      type: string
+                      maxLength: 1024
+                    at:
+                      type: string
+                      format: date-time
+                undoRequest:
+                  description: A person asked for the undo. count goes up when they ask again after a failed undo.
+                  type: object
+                  required:
+                    - at
+                    - by
+                    - count
+                  properties:
+                    at:
+                      type: string
+                      format: date-time
+                    by:
+                      type: string
+                      minLength: 1
+                      maxLength: 256
+                    count:
+                      type: integer
+                      minimum: 1
+                      maximum: 1000
+                withdrawn:
+                  description: Declined, expired or paused before the write. After the write it means nothing.
+                  type: boolean
+                  default: false
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum:
+                    - Pending
+                    - Checked
+                    - Applying
+                    - Verifying
+                    - Undoing
+                    - Done
+                    - Superseded
+                    - UndoFailed
+                    - Refused
+                observedPlanHash:
+                  description: The fixer's own hash of spec.candidates.
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                checks:
+                  description: The server-side dry run of each candidate, with strict field validation.
+                  type: array
+                  maxItems: 6
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys:
+                    - candidateId
+                  items:
+                    type: object
+                    required:
+                      - candidateId
+                      - result
+                      - at
+                    properties:
+                      candidateId:
+                        type: string
+                        minLength: 1
+                        maxLength: 8
+                      result:
+                        type: string
+                        enum:
+                          - pass
+                          - fail
+                      detail:
+                        description: Why it failed, for a person to read. Never a value KubePulse must not keep.
+                        type: string
+                        maxLength: 400
+                      at:
+                        type: string
+                        format: date-time
+                applied:
+                  description: The intent, stored before the write, and completed after it.
+                  type: object
+                  required:
+                    - candidateId
+                    - intentAt
+                  properties:
+                    candidateId:
+                      type: string
+                      minLength: 1
+                      maxLength: 8
+                    intentAt:
+                      type: string
+                      format: date-time
+                    at:
+                      description: When the change was sent. Absent until the fixer knows that it arrived.
+                      type: string
+                      format: date-time
+                    undoOperations:
+                      description: RFC 6902. For each changed field, test the fix's value, then restore the old one.
+                      type: array
+                      maxItems: 256
+                      x-kubernetes-list-type: atomic
+                      items:
+                        type: object
+                        required:
+                          - op
+                          - path
+                        properties:
+                          op:
+                            type: string
+                            enum:
+                              - test
+                              - add
+                              - remove
+                              - replace
+                          path:
+                            type: string
+                            minLength: 2
+                            maxLength: 1024
+                            pattern: '^/'
+                          value:
+                            nullable: true
+                            x-kubernetes-preserve-unknown-fields: true
+                    undoRevision:
+                      description: For previous_revision, the ReplicaSet whose pod template the undo puts back.
+                      type: object
+                      required:
+                        - replicaSet
+                        - uid
+                      properties:
+                        replicaSet:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                        uid:
+                          type: string
+                          minLength: 1
+                          maxLength: 128
+                    undoAt:
+                      description: When the change is undone without a verdict. It moves back after an outage of the API server.
+                      type: string
+                      format: date-time
+                    extraSeconds:
+                      description: How long the fixer waited, all in all, for a verdict after outages of the API server.
+                      type: integer
+                      minimum: 0
+                      maximum: 600
+                undo:
+                  type: object
+                  properties:
+                    reason:
+                      type: string
+                      enum:
+                        - does_not_work
+                        - cannot_tell
+                        - no_verdict
+                        - requested
+                    requestCount:
+                      description: The spec.undoRequest.count this undo answers. A higher one starts it again after a failure.
+                      type: integer
+                      minimum: 0
+                      maximum: 1000
+                    startedAt:
+                      type: string
+                      format: date-time
+                    completedAt:
+                      type: string
+                      format: date-time
+                    result:
+                      type: string
+                      enum:
+                        - restored
+                        - superseded
+                        - failed
+                    attempts:
+                      type: integer
+                      minimum: 0
+                    remaining:
+                      description: The fields that still hold the fix's values after a failed undo.
+                      type: array
+                      maxItems: 64
+                      x-kubernetes-list-type: atomic
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            maxLength: 1024
+                          now:
+                            description: The value now, as short text.
+                            type: string
+                            maxLength: 200
+                          before:
+                            description: The value before the fix, as short text.
+                            type: string
+                            maxLength: 200
+                    changedBy:
+                      description: The tool that changed the same fields after the fix (from managedFields).
+                      type: object
+                      properties:
+                        manager:
+                          type: string
+                          maxLength: 128
+                        at:
+                          type: string
+                          format: date-time
+                    error:
+                      type: string
+                      maxLength: 400
+                message:
+                  description: What happened and why, in one or two sentences.
+                  type: string
+                  maxLength: 1024

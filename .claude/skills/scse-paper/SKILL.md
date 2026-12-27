@@ -1,6 +1,6 @@
 ---
 name: scse-paper
-description: Venue rules and writing workflow for KubePulse's paper at the 10th IEEE SCSE 2027 (University of Kelaniya) - format (4-6 pages, A4, IEEE conference template, Times 10 pt, 8 pt in figures and tables), double-blind anonymization, similarity limit, abstract and keyword limits, IEEE references and AI-use disclosure, a page budget built around the methodology (RQ1 and RQ2 in the paper, RQ3 and RQ4 as future work), generated tables and figures, the pre-submission checklist, camera-ready and the talk. Use for anything in paper/ or slides for the presentation.
+description: Venue rules and writing workflow for KubePulse's paper at the 10th IEEE SCSE 2027 (University of Kelaniya) - format (4-6 pages, A4, IEEE conference template, Times 10 pt, 8 pt in figures and tables), double-blind anonymization, similarity limit, abstract and keyword limits, IEEE references and AI-use disclosure, a page budget built around the methodology (RQ1, RQ2 and RQ3 in the paper, RQ4 as future work), generated tables and figures, the pre-submission checklist, camera-ready and the talk. Use for anything in paper/ or slides for the presentation.
 ---
 
 # SCSE 2027 paper
@@ -45,18 +45,18 @@ Re-check this table on the site when the author asks, and record the access date
 
 ## Page budget for six pages
 
-The author decided the scope on 2026-12-26: the paper proposes the plugin, so the methodology section explains in detail how it works. RQ1 is evaluated, RQ2 is reported through development runs, and RQ3 and RQ4 are future work.
+The author decided the scope on 2026-12-26: the paper proposes the plugin, so the methodology section explains in detail how it works. RQ3, the model inside the cluster, is a main research point: the methodology gives it the most detail, and its results (E3) get one table and one figure. RQ1 is evaluated (E1). RQ2 is reported from E2, or from development runs until E2 has run. RQ4 is future work. Until the E3 runs exist, the text says that they are still to come and shows no numbers.
 
 | Section | Pages | Content |
 |---|---|---|
 | Title, abstract, keywords | 0.4 | Abstract around 200 words: problem, how the plugin works, results that exist with their numbers |
-| I. Introduction | 0.6 | The Reddit outage (cited); gap; RQ1 and RQ2; contributions C1–C4 |
+| I. Introduction | 0.6 | The Reddit outage (cited); gap; RQ1 to RQ3; the contributions; the abbreviations table |
 | II. Background and related work | 0.5 | The comparison table (`related-work-check` skill) plus one paragraph per area |
-| III. Methodology | 2.4 | Architecture figure (half a page); snapshot and graph; KB with one entry and the check kinds; the analysis as an algorithm; agents and data path; detection modes with their equations; incidents; fix suggestions, naming the validation steps that are not built |
-| IV. Evaluation setup | 0.5 | Scenarios and tiers; baselines, freezes and held-out incidents; what RQ2 still needs |
-| V. Results | 0.9 | RQ1 table, incident table, cost; the development runs of the runtime scenarios |
+| III. Methodology | 2.4 | Architecture figure (half a page); snapshot and graph; KB with one entry and the check kinds; the analysis as an algorithm; agents and data path; detection modes with their equations; incidents; the in-cluster model: how code computes the possible fixes, how the model picks one, how a person approves it, how it is watched and undone. Explain each component by itself, never through one scenario |
+| IV. Evaluation setup | 0.5 | Scenarios and tiers; baselines, freezes, held-out incidents; the RQ3 cases described by what breaks, never by scenario number |
+| V. Results | 0.9 | RQ1 table, incident table, cost; RQ2; the RQ3 table (one row per mode) and figure (refused, stopped, worked, undone, kept). The development runs shrink to three sentences |
 | VI. Discussion and threats | 0.3 | From the `experiment-run` threats table |
-| VII. Conclusion | 0.2 | One answer per RQ, then future work with RQ3 and RQ4 |
+| VII. Conclusion | 0.2 | One answer per RQ, then future work with RQ4 |
 | References | 0.5 | About 20 entries; more than six authors become "et al." (`IEEEtranBSTCTL` in `refs.bib`) |
 
 - At most three figures and five small tables. Table rows stay on one line.

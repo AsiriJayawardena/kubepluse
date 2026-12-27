@@ -16,6 +16,14 @@
   either (`trust_env=False`): no `HTTP(S)_PROXY`, no `.netrc` credentials, no `SSL_CERT_FILE`, so
   neither a proxy nor a netrc entry injected into the pod's environment can see or change what is
   sent. Errors never carry the key, the prompt or a response body.
+- **Route** (config.md, "Reaching the model provider"): `route`, when given, is asked before every
+  request, on a thread, for the addresses to connect to; core's is `service/provideraddress.py`.
+  Only the connection changes: the `Host` header and the TLS server name, which the certificate is
+  checked against, stay the URL's host. The addresses are tried in order while connecting fails,
+  never once a request may have been sent, and together they are one attempt within
+  `timeoutSeconds`. A `route` that returns None leaves the URL's host to httpx; one that raises (no
+  usable address) is a transport error, as for a host name that does not resolve. Errors never carry
+  an address either.
 - **Usage:** `usage.prompt_tokens` and `usage.completion_tokens` when the server returns them.
 - **Audit:** every attempt goes to `on_attempt` as soon as it is recorded, before the next request,
   the backoff sleep, a raise or the return. A request cancelled before the server answered is
@@ -27,10 +35,11 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 import ssl
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 import certifi
 import httpx
@@ -46,9 +55,22 @@ from kubepulse.remediation.provider import (
 )
 from kubepulse.snapshot.formats import utc_now
 
+log = logging.getLogger(__name__)
+
 NAME: Final = "openai-compatible"
 MAX_RESPONSE_BYTES: Final = 4 * 1024 * 1024
 FALLBACK_STATUSES: Final = frozenset({400, 404, 415, 422})
+CONNECT_SECONDS: Final = 5.0  # what an address that never answers may cost while another one is left
+
+
+class ConnectionRoute(Protocol):
+    """Where one request may open its connection: addresses, in the order to try them."""
+
+    @property
+    def addresses(self) -> Sequence[str]: ...
+
+
+RouteSource = Callable[[], ConnectionRoute | None]  # asked before every request
 
 
 @functools.cache
@@ -128,6 +150,7 @@ class OpenAICompatibleProvider:
         max_backoff_seconds: float = 30.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         trust_env: bool = False,
+        route: RouteSource | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -138,6 +161,7 @@ class OpenAICompatibleProvider:
         self.max_backoff_seconds = max_backoff_seconds
         self._sleep = sleep
         self._trust_env = trust_env
+        self._route = route
         self.structured_output: bool | None = None  # None: not known yet
 
     def __repr__(self) -> str:
@@ -185,19 +209,56 @@ class OpenAICompatibleProvider:
             }
         return body
 
+    async def _addresses(self) -> Sequence[str | None]:
+        """Where this request may connect, in order. None is the URL's host, left to httpx."""
+        if self._route is None:
+            return (None,)
+        try:
+            route = await asyncio.to_thread(self._route)  # it may ask DNS, which blocks
+        except Exception as exc:  # noqa: BLE001 - audited by the caller; its message could name the host
+            log.warning("no address for the model provider (%s)", exc.__class__.__name__)
+            return ()
+        return (None,) if route is None else route.addresses
+
     async def _post(self, client: httpx.AsyncClient, body: dict[str, Any]) -> tuple[int, bytes, float | None]:
+        """One request, to the first address that accepts the connection."""
         async with asyncio.timeout(self.timeout_seconds):
-            async with client.stream(
-                "POST", f"{self.base_url}/chat/completions", json=body, headers=self._headers()
-            ) as response:
-                chunks: list[bytes] = []
-                size = 0
-                async for chunk in response.aiter_bytes():
-                    size += len(chunk)
-                    if size > MAX_RESPONSE_BYTES:
-                        return response.status_code, b"", None
-                    chunks.append(chunk)
-                return response.status_code, b"".join(chunks), _retry_after(response)
+            addresses = await self._addresses()
+            for number, address in enumerate(addresses, start=1):
+                last = number == len(addresses)
+                try:
+                    return await self._send(
+                        client, body, address, connect=self.timeout_seconds if last else CONNECT_SECONDS
+                    )
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    if last:
+                        raise
+                    # Nothing was sent yet, so the next address may have the request.
+            raise httpx.ConnectError("no address for the provider")
+
+    async def _send(
+        self, client: httpx.AsyncClient, body: dict[str, Any], address: str | None, *, connect: float
+    ) -> tuple[int, bytes, float | None]:
+        """POST to the URL's host (`address` None), or to `address` in that host's name."""
+        url = httpx.URL(f"{self.base_url}/chat/completions")
+        headers = self._headers()
+        extensions = {}
+        if address is not None:
+            headers["Host"] = url.netloc.decode("ascii")
+            extensions["sni_hostname"] = url.raw_host.decode("ascii")  # the certificate is checked for it too
+            url = url.copy_with(host=address)
+        timeout = httpx.Timeout(self.timeout_seconds, connect=connect)
+        async with client.stream(
+            "POST", url, json=body, headers=headers, timeout=timeout, extensions=extensions
+        ) as response:
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:
+                    return response.status_code, b"", None
+                chunks.append(chunk)
+            return response.status_code, b"".join(chunks), _retry_after(response)
 
     async def complete(
         self,

@@ -16,7 +16,7 @@ Rules enforced here:
   transport failure, so callers have one exception type to handle.
 - Every request is counted in `kubepulse_core_kube_requests_total{verb,code}` and timed.
 - Error messages carry the HTTP status and the API's short `reason` only, never response bodies,
-  object content or credentials.
+  object content or credentials. The API's longer sentence is kept apart, in `KubeApiError.message`.
 """
 
 from __future__ import annotations
@@ -44,16 +44,26 @@ RETRY_STATUSES: Final = frozenset({0, 429, 503})
 RETRY_STATUSES_GET: Final = frozenset({500, 502, 504})
 # Merge patches are idempotent, so a PATCH is retried on the same statuses as a GET.
 RETRYABLE_METHODS: Final = frozenset({"GET", "PATCH"})
+# How much of the API server's message an error keeps: some messages quote the whole object.
+MAX_MESSAGE: Final = 16_384
 
 
 class KubeApiError(Exception):
-    """A failed API request. `status` is the HTTP status, or 0 when no response arrived."""
+    """A failed API request. `status` is the HTTP status, or 0 when no response arrived.
 
-    def __init__(self, status: int, reason: str, *, method: str = "", path: str = "") -> None:
+    `message` is the API server's own sentence, for example which webhook refused and why. It can
+    quote object content, so it is no part of `str` or `repr`, and core never logs it. Whoever shows
+    it cleans it first (`kubepulse.fixer.privacy`).
+    """
+
+    def __init__(
+        self, status: int, reason: str, *, method: str = "", path: str = "", message: str = ""
+    ) -> None:
         self.status = status
         self.reason = reason
         self.method = method
         self.path = path
+        self.message = message
         super().__init__(f"{method} {path}: {status} {reason}".strip())
 
 
@@ -120,15 +130,19 @@ def resource_path(
     return base
 
 
-def _status_reason(data: bytes, fallback: str) -> str:
-    """The `reason` of a Kubernetes Status body (for example `Forbidden`), never its message."""
+def _status_text(data: bytes, field: str) -> str:
+    """A text field of a Kubernetes Status body, or "" when the body is not one."""
     try:
         doc = json.loads(data.decode("utf-8")) if data else None
     except (UnicodeDecodeError, ValueError):
         doc = None
-    if isinstance(doc, Mapping) and isinstance(doc.get("reason"), str) and doc["reason"]:
-        return str(doc["reason"])
-    return fallback or "error"
+    value = doc.get(field) if isinstance(doc, Mapping) else None
+    return value if isinstance(value, str) else ""
+
+
+def _status_reason(data: bytes, fallback: str) -> str:
+    """The `reason` of a Kubernetes Status body (for example `Forbidden`), never its message."""
+    return _status_text(data, "reason") or fallback or "error"
 
 
 def _read_body(raw: Any, method: str, path: str) -> bytes:
@@ -308,7 +322,13 @@ class RestKubeClient:
                 data = _read_body(raw, verb, path)
                 if 200 <= code < 300:
                     return _decode_body(data, verb, path)
-                raise KubeApiError(code, _status_reason(data, str(raw.reason or "")), method=verb, path=path)
+                raise KubeApiError(
+                    code,
+                    _status_reason(data, str(raw.reason or "")),
+                    method=verb,
+                    path=path,
+                    message=_status_text(data, "message")[:MAX_MESSAGE],
+                )
             except KubeApiError as exc:
                 code = exc.status
                 retryable = exc.status in RETRY_STATUSES or (

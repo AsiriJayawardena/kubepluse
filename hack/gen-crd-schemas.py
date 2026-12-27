@@ -48,7 +48,9 @@ SCHEMA_DIR = CHART / "schemas"
 CACHE_DIR = ROOT / ".cache" / "crd-meta-schema"
 
 GROUP = "kubepulse.example.io"
-EXPECTED_KINDS = {"UpgradeAssessment", "RolloutMonitor", "NodeFacts", "NodeReport"}
+EXPECTED_KINDS = {"UpgradeAssessment", "RolloutMonitor", "NodeFacts", "NodeReport", "RemediationFix"}
+# Every kind is cluster-scoped but this one, which lives only in KubePulse's own namespace (crds.md).
+NAMESPACED_KINDS = {"RemediationFix"}
 
 # Kubernetes OpenAPI v3 document for apiextensions.k8s.io/v1, pinned by tag and content hash.
 K8S_OPENAPI_TAG = "v1.37.4"
@@ -278,8 +280,9 @@ def lint_crds() -> list[str]:
         kinds.add(names["kind"])
         if spec.get("group") != GROUP:
             errors.append(f"{where}: group must be {GROUP} (docs/specs/crds.md)")
-        if spec.get("scope") != "Cluster":
-            errors.append(f"{where}: scope must be Cluster (docs/specs/crds.md)")
+        scope = "Namespaced" if names["kind"] in NAMESPACED_KINDS else "Cluster"
+        if spec.get("scope") != scope:
+            errors.append(f"{where}: scope must be {scope} (docs/specs/crds.md)")
         if crd["metadata"]["name"] != f"{names['plural']}.{spec['group']}":
             errors.append(f"{where}: metadata.name must be <plural>.<group>")
         if path.name != f"{crd['metadata']['name']}.yaml":

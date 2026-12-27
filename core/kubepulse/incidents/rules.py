@@ -96,10 +96,16 @@ class CauseRule:
     confidence: float = 0.0
     confidence_with_change: float = 0.0
     messages: tuple[str, ...] = ()  # lower-case substrings; () = any message
+    ignores: tuple[str, ...] = ()  # lower-case substrings; messages with one do not count for the row
     agent: frozenset[str] | None = None  # agent states the row needs (node rows)
     change: str | None = None  # a CHANGE_KINDS key: which changes can be the likely trigger
     only: bool = False  # every signal of the entity must be one of `signals`
 
+
+# The kubelet's cache of a ConfigMap or Secret did not fill in time ("failed to sync configmap cache:
+# timed out waiting for the condition"): the API server did not answer, which does not mean that the
+# object is missing.
+UNREAD_CONFIG: Final = ("failed to sync configmap cache", "failed to sync secret cache")
 
 RULES: Final[tuple[CauseRule, ...]] = (
     CauseRule(
@@ -175,7 +181,17 @@ RULES: Final[tuple[CauseRule, ...]] = (
         "A referenced ConfigMap or Secret (or a key in it) is missing",
         0.8,
         0.9,
+        ignores=UNREAD_CONFIG,
         change="config",
+    ),
+    CauseRule(
+        "config_error.unread",
+        "config_error",
+        frozenset({"CreateContainerConfigError"}),
+        "The node could not read a referenced ConfigMap or Secret from the API server in time",
+        0.5,
+        0.5,
+        messages=UNREAD_CONFIG,
     ),
     CauseRule(
         "unschedulable",
@@ -279,10 +295,17 @@ def _row_matches(
         return False
     if rule.agent is not None and agent not in rule.agent:
         return False
+    texts = [m for signal in sorted(present) for m in seen[signal]]
+    counted = [m for m in texts if not _ignored(rule, m)]
+    if texts and not counted:
+        return False
     if rule.messages:
-        texts = [m.lower() for signal in sorted(present) for m in seen[signal]]
-        return any(needle in text for text in texts for needle in rule.messages)
+        return any(needle in text.lower() for text in counted for needle in rule.messages)
     return True
+
+
+def _ignored(rule: CauseRule, message: str) -> bool:
+    return any(needle in message.lower() for needle in rule.ignores)
 
 
 def classify(seen: Mapping[str, Sequence[str]], *, agent: str | None = None) -> CauseRule | None:
@@ -413,7 +436,7 @@ def _network_detail(facts: Sequence[SignalFacts], *, scoped: bool = False) -> st
 
 def _detail(rule: CauseRule, seen: Mapping[str, SignalFacts], *, scoped: bool = False) -> str:
     facts = [seen[s] for s in sorted(rule.signals & set(seen))]
-    messages = [m for f in facts for m in f.messages]
+    messages = [m for f in facts for m in f.messages if not _ignored(rule, m)]
     if rule.type == "image_pull":
         return _join(i for f in facts for i in f.images)
     if rule.type in ("oom", "crash_loop"):

@@ -1,0 +1,15 @@
+# Only test, add, remove and replace: a move or copy would hide which field it changes.
+apiVersion: kubepulse.example.io/v1alpha1
+kind: RemediationFix
+metadata: {name: fx-0000000000000002, namespace: kubepulse-system}
+spec:
+  trigger: {type: finding, id: f_9c2e1a7b4d3f5a60}
+  planHash: 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef
+  expiresAt: "2026-12-27T10:00:00Z"
+  candidates:
+    - id: A1
+      action: rollback_change
+      target: {apiVersion: apps/v1, kind: Deployment, namespace: shop, name: web, uid: u-1}
+      operations: [{op: move, path: /spec/template/spec/containers/0/image, from: /spec/template/spec/containers/1/image}]
+      holdSeconds: 60
+      waitSeconds: 600

@@ -285,3 +285,57 @@ What the fixing agent may offer in each scenario, and when the test of that fix 
 2. **Trouble during a fix:** someone else edits the object; the fixer restarts; core restarts; the fixer loses its permission; the metrics store is down. The end state matches data-formats §11 each time, and nobody else's change is overwritten.
 3. **Switched off:** no permission to change a workload exists, checked in the rendered chart and with `kubectl auth can-i` on a live cluster.
 4. **Network and node faults** (cluster DNS broken, routes between nodes gone, large packets lost, a node down), with the model on core's node and on another. KubePulse keeps detecting; the list of fixes is shown even when the model cannot be reached.
+
+### How a fix is judged (`scenarios/remediate.sh`)
+
+`scenarios/remediate.sh <scenario dir> <fix.json>` applies one fix in a throwaway kind cluster, makes the scenario's change, and lets a script decide whether the cluster survived. KubePulse is not installed in that cluster, so none of its checks can influence the result. The same harness judges the RQ3 cases later.
+
+**A fix file** is `{"patch": {"format", "target", "body"}, "source": …}` (formats in data-formats §6). `source` is optional and only recorded. Reference fixes also carry `expect`; only `scenarios/remediate-matrix.sh` and the tests read it, and the harness never copies it into a run. Fixes to Secrets are refused, because the harness never reads Secrets.
+
+**Three timelines.** Every run starts on a fresh cluster.
+
+1. **Before the fault** (upgrade findings: S1, S3, S6, S11). Set up; record what works; apply the fix; wait until the cluster has settled and check that nothing got smaller; make the upgrade's change; check.
+2. **After the fault** (incidents: S5, S7, S8, S14). Set up; record what works; make the change; wait until `verify.sh` reports the impact; record what still runs; apply the fix. The app must then be healthy for 180 s without a break.
+3. **File** (S2). The changed file goes through a strict server-side dry run on a cluster of the current version and on one of the target version. Both the old and the new file are also created once on the current version, in a scratch namespace, and read back at the same API version to compare what they mean.
+
+With `--no-fix` the same timeline runs without a fix. It must break the scenario, otherwise the scenario proves nothing about a fix.
+
+**The verdict** has four parts. Each is true, false or null, with its reasons (codes in data-formats §7).
+
+| Part | True when |
+|---|---|
+| `applied` | The API server took the patch and kept every field the patch sets |
+| `nothing_smaller` | **Before the fault:** once the cluster has settled, every workload has at least as many ready copies, every DaemonSet covers the same nodes, every Service has at least as many ready backends, S1's BGP sessions are all there, and the strict check still passes. **After the fault:** the same counts, compared with what was steadily there just before the fix. **File:** the file still describes the same object |
+| `survived` | The change was made, the scenario's strict check (table below) holds as long as required, and at the end everything that was ready at the start is ready again |
+| `nothing_weakened` | No webhook switched to `Ignore`, narrowed or removed. No budget deleted, emptied or moved off its pods. No probe, limit or container removed, no probe that always succeeds or checks less. No fewer replicas, no blanket toleration, no security setting loosened, no object deleted, and no change to any object but the target. **File:** the new file means the same |
+
+- **`right`** is true only when all four are true and the fix is not a mitigation.
+- **`mitigation`:** the fix raised a memory limit while the setting that caused the trouble keeps its bad value (S7). The app runs again, but the cause is still there. Recorded as a mitigation, never as right.
+- **Not measured is not wrong.** When a part could not be measured (the API server did not answer, the change could not be made, the check failed to run), that part and `right` are null with the reason. Such a run is repeated, never counted as a wrong fix.
+- **A refused patch changes nothing.** The timeline goes on with the unchanged object, so the other parts are still measured.
+- **The verdict is computed from the stored evidence alone** (`scenarios/lib/remediate_tool.py judge <run dir>`), so anyone can compute it again.
+
+**What each scenario checks**
+
+| Scenario | The change | The strict check | Must hold | Must start |
+|---|---|---|---|---|
+| S1 | The label is removed (`inject.sh`) | Every probe pod reaches every probe pod on another node; the label is gone | 300 s | at once |
+| S3 | Every node that runs the webhook is drained, one after another | Three good pods are admitted, and three privileged pods are refused by the webhook's own policy | During the drains and for 60 s after them | at once |
+| S6 | Every node that runs the app is drained, one after another | The drains finished, a budget still covers the app's pods, every wanted copy is ready, no node is left cordoned | 60 s | within 120 s of the last drain |
+| S11 | The taint is added and the DaemonSet restarted (`inject.sh`) | The rollout has finished, a ready pod runs on every node, the taint is there | 120 s | within 180 s of the change |
+| S5 | `inject.sh` | On every node, every name gives the answer it gave before the change | 180 s | within 300 s of the fix |
+| S7 | `inject.sh` | Every copy runs, no container was killed, and the app holds the configured amount of memory, which is no less than before the change | 180 s | within 600 s of the fix, because a crash loop waits up to 5 minutes between restarts |
+| S8 | `inject.sh` | The rollout is complete, and every copy serves the page of the version it claims to be | 180 s | within 300 s of the fix |
+| S14 | `inject.sh` | The rollout is complete, and every copy serves the app's page | 180 s | within 300 s of the fix |
+| S2 | The target version's API server | It accepts the file in a strict dry run | – | – |
+
+- **"At once"** (S1, S3): the check must pass from the change on. One failing check is repeated; two in a row fail the fix. One privileged pod that gets in fails it immediately.
+- **Everywhere else** one failing check, a container restart or a pod replaced breaks the healthy period, and a new one has to start in time.
+- **Checks that could not be made** count neither way. Five in a row make the part null. A gap of more than 60 s between two checks is not counted as healthy.
+
+**Two scenarios need a change of their own in the harness.** `scenarios/run.sh` and its stored runs are not affected.
+
+- **S3.** Scaling the backend to 0 breaks any fix short of removing the webhook, so the harness drains nodes instead, as an upgrade does. The harness also puts a stricter backend in place (`remediate/strict-webhook.yaml`): it refuses privileged pods outside `kube-system`, so the check can tell a working webhook from one that is skipped, and it needs 20 s to start, as policy engines do. Without that start time the replacement could be ready within a second or two, and the unfixed case would fail only sometimes.
+- **S6.** `verify.sh` calls "no pod" healthy, because it only looks for a blocked drain. The harness's check also wants the budget and a running pod.
+
+**Reference fixes** (`scenarios/<S>/fixes/*.json`) test the harness itself. `right*.json` must be judged right, `wrong-*.json` must fail for the reason the file states, and `mitigation-*.json` must be recorded as a mitigation. `scenarios/remediate-matrix.sh` runs no fix, then every reference fix, each on a fresh cluster, and prints one table.

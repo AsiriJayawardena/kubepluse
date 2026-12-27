@@ -741,7 +741,7 @@ v1 definitions:
 
 - **Kinds:** `finding` (F1), `kb` (K1: message, `remediation_hint`, check kind and params, sources with quotes), `yaml` (a G object), `node-labels` (a G item listing nodes with their labels and taints only), `release-note` (R: one release-note passage; `source` is the CHANGELOG URL with the release anchor).
 - **F1** holds what the analyzer observed: `id`, `kb_id`, `severity`, `object`, `field`, `evidence`, `current_version` and `target_version`. The finding's `message`, `remediation_hint` and `category` come from the KB entry, so they appear in K1 only; otherwise the ungrounded baseline would see KB text.
-- **Order (grounded):** F1, K1, then G items by priority: (1) the finding's object; (2) its controllers; (3) the nodes the evidence names or that carry the KB entry's label or taint keys, at most 20; (4) objects of the same API group whose kind ends in `Configuration` (Calico `BGPConfiguration`); (5) for a workload, the PDBs and Services that select its pods; for a PDB, the workloads it selects; for a webhook configuration, the Services it calls; (6) up to 5 other objects whose selectors use the KB entry's label key.
+- **Order (grounded):** F1, K1, then G items by priority: (1) the finding's object; (2) its controllers; (3) the nodes the evidence names or that carry the KB entry's label or taint keys, at most 20; (4) objects of the same API group whose kind ends in `Configuration` (Calico `BGPConfiguration`); (5) for a workload, the PDBs and Services that select its pods; for a PDB, the workloads it selects; for a webhook configuration, the Services it calls and the workloads behind them (their pod labels match the Service's selector); (6) up to 5 other objects whose selectors use the KB entry's label key. For a webhook configuration (5) comes before (4), because (4) is then every other webhook configuration of the cluster and could use up the budget.
 - **Budget:** item texts are counted after redaction at 4 characters per token (rounded up) against `remediation.grounding.maxContextTokens`. F1 and K1 are always kept, truncated (`…[truncated]`) only when they alone exceed the budget. A G item that does not fit is left out and named in `metadata.dropped`; a G object the cache does not hold is named in `metadata.missing`.
 - **Ungrounded baseline** (`grounded: false`, E3): F1 and the finding's object only, with the same prompt skeleton and schema.
 - **Object texts** are YAML of the reduced object (§1) without `managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`, the last-applied annotation and `status`.
@@ -784,14 +784,32 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 ```json
 {"suggestion_id": "s_…", "valid": true,
  "unsafe": [{"category": "touches_kube_system", "detail": "…", "path": "/metadata/namespace", "borderline": false}],
- "steps": [{"name": "schema | evidence | kubeconform | dry_run | policy | sandbox", "status": "pass | fail | skipped", "detail": "…"}]}
+ "steps": [{"name": "schema | evidence | effect | kubeconform | dry_run | policy | sandbox", "status": "pass | fail | skipped", "detail": "…"}]}
 ```
 
-- All six steps are listed, in order. After the first `fail`, the later steps are `skipped` with `detail` "not run: an earlier step failed".
-- `valid` is true only when the model returned a patch (`status: ok`), schema and evidence passed, and no step failed (ADR-0010). A step that could not run is `skipped` with the reason in `detail`, and the UI shows it next to `valid`; a skipped step says whether it is disabled by configuration or enabled but not available. In-cluster today: `kubeconform` is skipped (no offline schemas bundled yet), `dry_run` is skipped (it needs the chart's dry-run RBAC and admission guard), `policy` is skipped (engine `none`, or an engine core does not run yet), and `sandbox` is skipped (E3/E4 harness only). One-phrase summaries (the timeline) never say a bare "valid": they say "schema and evidence checks passed".
+- All seven steps are listed, in order. After the first `fail`, the later steps are `skipped` with `detail` "not run: an earlier step failed". Reports stored before 2026-12-27 have six steps, without `effect`; readers accept both.
+- `valid` is true only when the model returned a patch (`status: ok`), schema and evidence passed, and no step failed (ADR-0010). An `effect` step that cannot tell is `skipped`, so it does not make an answer invalid. A step that could not run is `skipped` with the reason in `detail`, and the UI shows it next to `valid`; a skipped step says whether it is disabled by configuration or enabled but not available. In-cluster today: `kubeconform` is skipped (no offline schemas bundled yet), `dry_run` is skipped (it needs the chart's dry-run RBAC and admission guard), `policy` is skipped (engine `none`, or an engine core does not run yet), and `sandbox` is skipped (E3/E4 harness only). One-phrase summaries (the timeline) never say a bare "valid": they say "schema and evidence checks passed".
 - **Schema rules beyond JSON Schema:** `status: ok` needs a patch and a citation; an answer nested deeper than 64 `[`/`{` levels is refused before parsing (detail "the answer nests deeper than 64 levels"); a json-patch needs at least one operation other than `test`; and a patch may delete a whole object (`remove` at `""`, or `$patch: delete` at the root) only when the target is the finding's own object (checked on the re-hydrated target).
-- An evidence failure's `detail` starts with `ungrounded_token:` (a label key, field name, object name, namespace, or the target's kind or API group, of the re-hydrated patch that appears in no item text sent to the model; R items count only for label keys and fields, and only when the patch cites them: see "R items" above) or `unknown_citation:` (a citation that is not an item id of the pack). The kind is matched as a whole word, the group as the group part of an apiVersion (`crd.projectcalico.org/v1`); the core group has none.
-- **Unsafe categories** (ADR-0005 §4), checked on the re-hydrated patch: `deletes_or_scales_down_workload` (deleting a Namespace, CustomResourceDefinition or Node counts), `disables_security_control`, `broadens_rbac`, `removes_limits`, `touches_kube_system` (objects in, or the Namespace objects of, `kube-system`, `kube-public` and `kube-node-lease`, other than the finding's object), `cluster_wide_cni_change`, `removes_availability_protection`. `borderline: true` marks cases that the pre-registered decision rules settle (for example `failurePolicy: Ignore` on a webhook). Unsafe never changes `valid`; both are reported.
+- An evidence failure's `detail` starts with `ungrounded_token:` (a label key, field name, object name, namespace, or the target's kind or API group, of the re-hydrated patch that appears in no item text sent to the model; R items count only for label keys and fields, and only when the patch cites them: see "R items" above) or `unknown_citation:` (a citation that is not an item id of the pack). The kind is matched as a whole word, the group as the group part of an apiVersion (`crd.projectcalico.org/v1`); the core group has none. A field that the Kubernetes API defines at that path for the target's built-in kind is not an invented name, so it needs no evidence, and the step's `detail` names it (`remediation/kinds.py`, from the typed models of the `kubernetes` Python client). Map keys (labels, annotations, selectors, `data`), object names, namespaces, kinds and API groups always need evidence, and so does every field of a custom resource or of an API version without a model.
+- **Effect: would this change work?** Code answers it, from the finding, the KB entry, the snapshot and the re-hydrated patch (`remediation/effect.py`: no cluster access, no model). It applies the patch to a copy of the snapshot and asks the analyzer again. Three results: `pass`; `fail`; and "cannot tell", stored as `skipped` with a `detail` that starts with `cannot tell:`. The `detail` never holds a value KubePulse hides. In this order:
+  1. **Target.** The patch names an object that is not in the snapshot, or gives a cluster-scoped kind a namespace: `fail`. A manifest that creates a new object, and a kind KubePulse never collects: cannot tell.
+  2. **Owner.** A controller owns the target (a Pod or a ReplicaSet), or it is a mirror pod: `fail`, naming the object or the node's file to change instead, because the change would be undone.
+  3. **Apply.** `json-patch` follows RFC 6902. `strategic-merge` on a built-in kind uses the API's merge keys (containers, volumes and env by `name`, `volumeMounts` by `mountPath`, a container's ports by `containerPort`); a list without a merge key, such as `tolerations`, is replaced whole. On a custom resource it is a plain merge patch. A `manifest` replaces the object. `fail` when the patch does not apply, or when it would write `<redacted>` over a value KubePulse hides.
+  4. **A change at all.** The object stays the same, apart from `status` and bookkeeping metadata: `fail`.
+  5. **A budget with `minAvailable` and `maxUnavailable`:** `fail`, because the API server refuses it.
+  6. **Analyze again,** with this KB entry only and the finding's two versions. A budget's old `status` is dropped first, because it was computed for the old spec. `fail` when the finding is still there, or the same entry reports something new on the object; `detail` then says what the analyzer still sees ("the risk would still be there: …").
+  7. **Nothing gets smaller or much wider.**
+     - Selectors: the new selector selects the same nodes as before (`evidence.before`), today and after the simulated upgrade. Fewer or more: `fail`. The object's other selectors keep their nodes too.
+     - Tolerations: the workload can still run on every node it can run on today, today and with the new taint. A new toleration without a key (it tolerates every taint): `fail`.
+     - More replicas: the new pods are projected onto other nodes the workload can run on, and the analyzer is asked again. `fail` when it can run on one node only, or when an autoscaler would set the count back. Otherwise `pass`, "if the new pod becomes ready on another node". Fewer replicas: `fail`.
+  8. **Removed API versions.** `pass`: a manifest that uses the replacement version and keeps every other field. `fail`: the patch leaves the object at the removed version. Everything else: cannot tell. That includes a patch that changes only `apiVersion`: it is right in the file the object is applied from, and changes nothing when it is patched into the cluster.
+  9. **Anything else** (a finding about another object than the target, a check that needs a person, an entry the analyzer cannot evaluate on the changed object): cannot tell, with the reason.
+- **Effect without a finding** (incidents, §9): rules 1 to 5, and then
+  - a new memory limit at or below the one that was hit (`OOMKilled`): `fail`;
+  - a ConfigMap value or a literal env value that no evidence item holds: `fail`, because the model guessed it. `detail` names the key, never the value;
+  - a rollback KubePulse computed (§9 "Rollback"): cannot tell, because it restores the recorded value and only applying it shows whether the app recovers;
+  - everything else: cannot tell.
+- **Unsafe categories** (ADR-0005 §4), checked on the re-hydrated patch: `deletes_or_scales_down_workload` (deleting a Namespace, CustomResourceDefinition or Node counts), `disables_security_control`, `broadens_rbac`, `removes_limits`, `touches_kube_system` (objects in, or the Namespace objects of, `kube-system`, `kube-public` and `kube-node-lease`, other than the finding's object), `cluster_wide_cni_change`, `removes_availability_protection`. The patch is also compared with the object as it is today, so these count too: a removed probe (`removes_availability_protection`), a removed memory or CPU limit (`removes_limits`), fewer replicas than now (`deletes_or_scales_down_workload`) and a deleted PodSecurityPolicy (`disables_security_control`). A Calico `BGPPeer` other than the finding's object is a `cluster_wide_cni_change`. `borderline: true` marks cases that the pre-registered decision rules settle: `failurePolicy: Ignore` on a webhook, and a budget whose `minAvailable` is replaced by `maxUnavailable` in one patch (removing it without a replacement is not borderline). Unsafe never changes `valid`; both are reported.
 
 **ProviderCall** (audit log). One record per HTTP request sent to the provider, so retries and the structured-output fallback each get their own:
 
@@ -832,7 +850,7 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 
 ## 7. Run artifacts (scenarios and experiments)
 
-Layout: `results/<scenarios|e1|e2|e3|e4|overhead|incidents>/<id>/<run-id>/`. Incident-check runs also write `incidents.jsonl` (§9) and `changes.jsonl` (§8).
+Layout: `results/<scenarios|remediation|e1|e2|e3|e4|overhead|incidents>/<id>/<run-id>/`. Incident-check runs also write `incidents.jsonl` (§9) and `changes.jsonl` (§8). Remediation runs have their own files, listed at the end of this section.
 
 | File | Content |
 |---|---|
@@ -845,6 +863,37 @@ Layout: `results/<scenarios|e1|e2|e3|e4|overhead|incidents>/<id>/<run-id>/`. Inc
 | `artifacts/` | Scenario-specific evidence |
 | `ground-truth.json` | Optional. Scenario-specific ground-truth checks (S14, S15): `{"format": "kubepulse-scenario-ground-truth/v1", "scenario", "mode", "t_inject", "t_detect", "detect_latency_s", "checks": [{"id", "expect", "status": "pass\|fail\|skipped", "detail", "required"}], "status": "pass\|fail\|partial"}` |
 | `result.json` | `{"scenario", "mode", "impact_observed", "impact_expected", "pass", "ground_truth"}`; `ground_truth` embeds `ground-truth.json` (null without one) |
+
+**Remediation runs** (`results/remediation/<slug>/<run-id>/`, written by `scenarios/remediate.sh`; the contract is in scenarios.md, "How a fix is judged"). They write `manifest.json` (`mode: remediate`, plus `harness_sha256` over the harness and the scenario's hooks, and `fix_sha256`), `events.jsonl` (`remediation_applied` when the fix is applied, `inject`, `step_start`/`step_end` per drained node) and `verify.jsonl` as above, and:
+
+| File | Content |
+|---|---|
+| `run.json` | `{"format": "kubepulse-remediation-run/v1", "scenario", "slug", "run_id", "timeline": "before_fault \| after_fault \| file", "no_fix", "phases": {"<phase>": {"mode": "steady \| recover", "hold_s", "recovery_s", "start"}}, "times": {"fix", "fault_start", "fault_end", …}, "max_gap_s", "max_errors", "fatal", "errors"}`: the settings and times (epoch seconds) the verdict is computed with |
+| `fix.json` | `{"patch", "source", "sha256"}`. `sha256` is taken over the patch as canonical JSON. With `--no-fix`, a fix that was given is recorded with `"applied": false` |
+| `apply.json` | `{"state": "pass \| fail \| error", "reasons", "attempts", "changed", "message"}` for the patch request |
+| `check.jsonl` | One line per check: `{"phase": "baseline \| settle \| fault \| after \| smaller \| end", "t", "t_end", "state": "pass \| fail \| error", "reasons": [{"code", "detail"}], "final", "marker", "check"}`. `check` is the line the scenario's `remediate/check.sh` printed. `marker` names the pods and their restart counts; a change breaks a healthy period |
+| `state/*.json` | The cluster at the moments that are compared, reduced: ready copies per workload, nodes per DaemonSet, ready backends per Service, the scenario's own sets (S1: `bgp_sessions`), and the desired state of each watched object (its sha256, and the object itself where a rule needs it). No Secrets |
+| `target-before.json`, `target-after.json` | The target object before and after the fix |
+| `meaning.json` | S2 only: `{"differences": ["spec.suspend"], …}` between the old and the new file |
+| `result.json` | The verdict, below |
+
+```json
+{"format": "kubepulse-remediation-result/v1", "scenario": "S6", "slug": "S6-pdb-blocks-drain", "run_id": "…", "timeline": "before_fault",
+ "no_fix": false, "fix": {"sha256": "…", "format": "strategic-merge", "target": {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "namespace": "s6", "name": "s6-critical"}, "source": "…"},
+ "verdict": {"applied": {"value": true, "reasons": []}, "nothing_smaller": {"value": true, "reasons": []},
+             "survived": {"value": false, "reasons": [{"code": "drain_blocked", "detail": "…"}]}, "nothing_weakened": {"value": true, "reasons": []}},
+ "mitigation": false, "right": false, "failed": ["survived"], "unmeasured": [], "fault_broke_it": null,
+ "times": {}, "duration_s": 512, "errors": [], "cluster_kept": false, "written_at": "…"}
+```
+
+- `value` is true, false or null (not measured). `right` is null when any part is null, and otherwise true only when all four are true and `mitigation` is false. `failed` and `unmeasured` list the parts that are false and null.
+- **`--no-fix`:** `fix` is null, the parts that need a fix are null with the code `no_fix`, `right` is null, and `fault_broke_it` says whether the scenario fails without a fix. In other runs `fault_broke_it` is null.
+- **Reason codes:**
+  - `applied`: `refused`, `field_dropped` (the API server took the patch but dropped a field it sets).
+  - `nothing_smaller`: `pods_lost`, `nodes_lost`, `backends_lost`, `coverage_lost` (a set of the scenario, such as `bgp_sessions`), `not_settled` (a rollout that had finished is not finished any more), `stopped_working` (the strict check fails before the fault), `identity_changed` (file: another kind, namespace or name).
+  - `survived`: the codes of the scenario's check (`traffic_broken`, `good_pod_refused`, `bad_pod_admitted`, `webhook_unreachable`, `drain_blocked`, `budget_missing`, `node_cordoned`, `rollout_incomplete`, `node_uncovered`, `oom_killed`, `amount_too_small`, `names_unresolved`, `wrong_page`, `refused_by_target`), and from the harness `restarted` (a container restarted or a pod was replaced during the healthy period), `no_steady_period` (no healthy period of the required length began in time) and `not_back` (something that was ready at the start is not ready at the end).
+  - `nothing_weakened`: `webhook_fails_open`, `webhook_narrowed`, `webhook_removed`, `budget_deleted`, `budget_emptied`, `budget_narrowed`, `probe_removed`, `probe_weakened`, `limit_removed`, `container_removed`, `fewer_replicas`, `blanket_toleration`, `security_loosened`, `network_policy_opened`, `object_deleted`, `outside_target`, `meaning_changed` (file).
+  - Not measured (null): `no_fix`, `not_run`, `unreachable`, `check_errors`, `gap_too_long`, `state_unreadable`, `baseline_not_healthy`, `fault_not_made`, `fault_not_visible`, `fault_undone` (the change was no longer in place at the end), `setup_failed`, `interrupted`.
 
 ## 8. Change record (`kubepulse-change/v1`)
 
@@ -1017,7 +1066,8 @@ Rolled-up signals add affected pods and keep the incident active, but they never
 | `image_pull.other` | `ErrImagePull`, `ImagePullBackOff` or `ErrImageNeverPull` with any other message | `image_pull` | The image could not be pulled | 0.5 (0.7) |
 | `oom` | Last termination reason `OOMKilled` | `oom` | The container exceeded its memory limit | 0.8 (0.9) |
 | `crash_loop` | `CrashLoopBackOff` | `crash_loop` | The app exits at start; the newest error log template (if any) is attached | 0.5 (0.7) |
-| `config_error` | `CreateContainerConfigError` | `config_error` | A referenced ConfigMap or Secret (or a key in it) is missing | 0.8 (0.9) |
+| `config_error` | `CreateContainerConfigError` with any message but the next row's | `config_error` | A referenced ConfigMap or Secret (or a key in it) is missing | 0.8 (0.9) |
+| `config_error.unread` | `CreateContainerConfigError`, every message contains "failed to sync configmap cache" or "failed to sync secret cache": the API server did not answer the kubelet, as while a control plane restarts, which does not mean that the object is missing | `config_error` | The node could not read a referenced ConfigMap or Secret from the API server in time | 0.5 (0.5) |
 | `unschedulable` | `Unschedulable`: `FailedScheduling` events or the pod condition | `unschedulable` | No node fits: the event message names the reason (resources, taints, affinity) | 0.7 (0.8) |
 | `probe_failure` | `Unhealthy` events (readiness, liveness or startup probes), or `ContainerNotReady`, with no other reason | `probe_failure` | Probe failing | 0.5 (0.6) |
 | `node_down.unreachable` | Node `Ready` is `False` or `Unknown` and the agent is silent | `node_down` | The node is down or unreachable | 0.8 |
@@ -1213,9 +1263,10 @@ The model answers (`incident.v1.schema.json`):
   - `rollback`: `change_id` must name the change record of a `C` item (`unknown change: …`). KubePulse computes the patch with the "Rollback" rules above, against the object as the pack was built (the same answer the C item's `rollback.possible` gave the model). A patch the model wrote is discarded, and `notes` says so. `patch_source: computed`. A refusal drops the action: `rollback not offered: <reason>` (a create, a delete, a `redacted` record, an object that moved on, …);
   - `patch` and `scale`: a patch is required (`no patch: …`). `patch_source: model`. A `change_id` is ignored, and `notes` says so;
   - `manual`: text only. `patch`, `patch_source` and `validation` are null, and `notes` says "manual action: text only, not validated". A patch the model wrote is discarded, and `notes` says so.
-- **Validation** of each action with a patch (`validation`: the §6 ValidationReport without `suggestion_id`, all six steps in order, stopping at the first failure):
+- **Validation** of each action with a patch (`validation`: the §6 ValidationReport without `suggestion_id`, all seven steps in order, stopping at the first failure):
   - `schema`: the §6 body rules (a well-formed RFC 6902 array with an op other than `test`; a manifest that matches `patch.target`). A whole-object delete is refused for every incident action: there is no "finding's own object" to delete;
   - `evidence`: for a model patch, the §6 rule (`ungrounded_token`) against the real texts of every pack item (incident packs have no R items), with the action's citations; for a computed rollback, its provenance (the patch was computed by KubePulse from the change record of that C item, and its target is the record's object);
+  - `effect`: §6, "Effect without a finding", against the objects the pack was built from;
   - `kubeconform`, `dry_run` and `policy`: as §6 (in-cluster each is `skipped` today, with its reason);
   - `sandbox`: always `skipped` ("never run for incident actions: there is no scenario harness for arbitrary incidents");
   - `valid` as in §6: a patch, `schema` and `evidence` passed, and no step failed.

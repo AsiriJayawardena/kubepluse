@@ -72,8 +72,9 @@ app.kubernetes.io/component: {{ .component }}
 {{/*
 Prefer the node of another component's pod. Core and the bundled metrics store use it for each other
 (ADR-0004): pods on one node reach each other while the routes between nodes are gone, so core keeps
-reading the store during the pod-network failure it must report. A preference, not a requirement:
-neither pod waits for room on the other's node.
+reading the store during the pod-network failure it must report. The in-cluster model server uses it
+for core, one way only: core never prefers the model's node (localmodel.yaml). A preference, not a
+requirement: no pod waits for room on the other's node.
 Usage: include "kubepulse.preferNodeOf" (dict "root" $ "component" "victoriametrics")
 */}}
 {{- define "kubepulse.preferNodeOf" -}}

@@ -56,11 +56,14 @@ def imports(path: Path) -> set[str]:
 
 
 GIT_HOST = PACKAGE_DIR / "remediation" / "gitops" / "hosts.py"
+# Reads the API's field names and types from the client package's generated model classes, which hold
+# no connection and no credentials (test_only_the_model_types_come_from_the_client_package).
+API_TYPES = PACKAGE_DIR / "remediation" / "kinds.py"
 
 
 @pytest.mark.parametrize("path", ADVISE_ONLY, ids=lambda p: p.name)
 def test_advise_only_code_has_no_cluster_client(path: Path) -> None:
-    used = imports(path)
+    used = imports(path) - ({"kubernetes.client"} if path == API_TYPES else set())
     assert not [m for m in used if any(m == c or m.startswith(c + ".") for c in CLUSTER_MODULES)]
     text = path.read_text(encoding="utf-8")
     assert ".kube." not in text
@@ -71,12 +74,29 @@ def test_advise_only_code_has_no_cluster_client(path: Path) -> None:
         assert '"PUT"' not in text
 
 
+def test_only_the_model_types_come_from_the_client_package() -> None:
+    """The one exception to the rule above: `kinds.py` imports `models` and looks classes up in it."""
+    tree = ast.parse(API_TYPES.read_text(encoding="utf-8"))
+    imported = [
+        ast.unparse(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom) and "kubernetes" in ast.unparse(node)
+    ]
+    assert imported == ["from kubernetes.client import models"]
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    uses = [parents[n] for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "models"]
+    assert [ast.unparse(use) for use in uses] == ["getattr(models, name, None)"]
+
+
 def test_outbound_writes_go_only_to_the_provider_and_the_git_host() -> None:
     posts = sorted(p.name for p in ADVISE_ONLY if '"POST"' in p.read_text(encoding="utf-8"))
     assert posts == ["hosts.py", "openai_compatible.py"]
     assert [p.name for p in ADVISE_ONLY if '"PUT"' in p.read_text(encoding="utf-8")] == ["hosts.py"]
     text = (PACKAGE_DIR / "remediation" / "openai_compatible.py").read_text(encoding="utf-8")
-    assert '"POST", f"{self.base_url}/chat/completions"' in text
+    # One POST and one URL, the provider's. A route may change the address it connects to, but the Host
+    # header, the TLS name and the certificate check stay that URL's (test_remediation_provider_route.py).
+    assert (text.count('"POST"'), text.count("httpx.URL(")) == (1, 1)
+    assert 'httpx.URL(f"{self.base_url}/chat/completions")' in text
     assert "follow_redirects=False" in text
 
 

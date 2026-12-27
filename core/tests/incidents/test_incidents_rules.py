@@ -33,7 +33,14 @@ from kubepulse.incidents.links import (
     trigger_cutoff,
     view,
 )
-from kubepulse.incidents.rules import EVENT_RULES, FAMILIES, RULES_BY_ID, event_signal
+from kubepulse.incidents.rules import (
+    EVENT_RULES,
+    FAMILIES,
+    RULES_BY_ID,
+    SignalFacts,
+    describe,
+    event_signal,
+)
 from kubepulse.incidents.signals import (
     EventRecord,
     Observation,
@@ -101,6 +108,7 @@ UNAUTHORIZED = (
     "unexpected status from GET request: 401 Unauthorized"
 )
 NO_SUCH_HOST = "dial tcp: lookup registry.example.internal on 10.96.0.10:53: no such host"
+UNREAD_MESSAGE = "failed to sync configmap cache: timed out waiting for the condition"
 
 CASES: list[tuple[str, list[Observation], str | None]] = [
     (
@@ -162,6 +170,12 @@ CASES: list[tuple[str, list[Observation], str | None]] = [
         ),
         None,
     ),
+    (
+        "config_error.unread",
+        from_pod(phase="Pending", ready=False, waiting=("CreateContainerConfigError", UNREAD_MESSAGE)),
+        None,
+    ),
+    ("config_error.unread", from_event("Failed", f"Error: {UNREAD_MESSAGE}"), None),
     (
         "unschedulable",
         from_pod(node=None, phase="Pending", ready=False, unschedulable=(TAINT_MESSAGE, ts(100))),
@@ -239,6 +253,7 @@ def test_every_row_has_a_case_and_the_order_is_the_spec_order() -> None:
         "oom",
         "crash_loop",
         "config_error",
+        "config_error.unread",
         "unschedulable",
         "probe_failure",
         "node_down.unreachable",
@@ -278,6 +293,30 @@ def test_messages_match_case_insensitively() -> None:
     rule = classify({"ErrImagePull": ["... MANIFEST UNKNOWN ..."]})
     assert rule is not None
     assert rule.id == "image_pull.not_found"
+
+
+def test_an_object_that_could_not_be_read_in_time_is_not_called_missing() -> None:
+    # Recorded in the clean E2 trial dev-s1-control-1 (2026-12-26): the API server restarted.
+    signal = "CreateContainerConfigError"
+    missing = 'configmap "app-config" not found'
+    for messages, expected in (
+        ([UNREAD_MESSAGE], "config_error.unread"),
+        ([UNREAD_MESSAGE.replace("configmap", "secret").upper()], "config_error.unread"),
+        ([missing], "config_error"),
+        ([UNREAD_MESSAGE, missing], "config_error"),  # one of the two is really missing
+        ([], "config_error"),
+    ):
+        rule = classify({signal: messages})
+        assert rule is not None
+        assert rule.id == expected, messages
+    facts = SignalFacts(messages=[UNREAD_MESSAGE, missing])
+    assert describe(RULES_BY_ID["config_error"], {signal: facts}) == (
+        f"A referenced ConfigMap or Secret (or a key in it) is missing: {missing}"
+    )
+    assert describe(RULES_BY_ID["config_error.unread"], {signal: SignalFacts(messages=[UNREAD_MESSAGE])}) == (
+        "The node could not read a referenced ConfigMap or Secret from the API server in time: "
+        f"{UNREAD_MESSAGE}"
+    )
 
 
 # ---------------------------------------------------------------- Event reasons

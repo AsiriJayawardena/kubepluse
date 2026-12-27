@@ -41,6 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
+from kubepulse.service.address import Route
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.metrics import PROMQL_ERRORS, PROMQL_REQUEST_SECONDS, PROMQL_REQUESTS
 
@@ -51,9 +52,6 @@ MAX_BODY_BYTES: Final = 16 * 1024 * 1024
 DEFAULT_RETRY: Final = RetryPolicy(attempts=3, base_seconds=0.2, max_seconds=2.0)
 
 ErrorKind = Literal["unavailable", "timeout", "bad_response", "query", "too_large"]
-# How a request reached the store (api.md, `checks.metrics_store.address`).
-AddressMode = Literal["service", "dns", "dns_cached", "address"]
-ADDRESS_MODES: Final[tuple[AddressMode, ...]] = ("service", "dns", "dns_cached", "address")
 
 
 class PromqlError(Exception):
@@ -62,16 +60,6 @@ class PromqlError(Exception):
     def __init__(self, kind: ErrorKind, message: str) -> None:
         super().__init__(message)
         self.kind: ErrorKind = kind
-
-
-@dataclass(frozen=True)
-class Route:
-    """Where one request opens its TCP connection: `addresses` in order, each on `port`. The URL
-    (Host header, TLS server name and certificate check) is not changed."""
-
-    addresses: tuple[str, ...]
-    port: int
-    mode: AddressMode
 
 
 def _connect(

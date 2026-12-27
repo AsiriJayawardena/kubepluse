@@ -1,13 +1,21 @@
 {{- /*
 In-cluster model server (remediation.localModel.enabled, default off; chart README, In-cluster model).
 llama.cpp's server (CPU, MIT) serving one Qwen2.5 instruct GGUF file through the OpenAI-compatible
-/v1/chat/completions. Core reaches it at the Service kubepulse-llm:8080, with the key below.
+/v1/chat/completions. Core reaches it at the Service kubepulse-llm:8080, with the key below, by the
+Service's ClusterIP from its own cache (remediation.provider.address, mode auto), so without DNS.
 
 - Deployment kubepulse-llm: one replica, Recreate (the model PVC is ReadWriteOnce). Restricted Pod
   Security: UID 65532, read-only root filesystem, no capabilities, seccomp RuntimeDefault, no
   ServiceAccount token. The upstream image runs as root by default; that it also starts as UID 65532
   is UNVERIFIED until the kind smoke test (hack/smoke-localmodel.sh) has run. The model PVC is mounted
   read-only in the server and read-write only in the init container.
+- Placement: the pod prefers core's node, so core keeps its model while the routes between nodes are
+  gone (S1). One way only: core prefers the metrics store and never the model, or a large model could
+  pull core away from the store. A preference: with no room on core's node, or a volume that belongs to
+  another node, the pod runs elsewhere.
+- Memory: request = limit, from the preset's row in _localmodel.tpl or from resources.memory. With a
+  request below real use the scheduler can pick a node that does not have the memory, and the server is
+  killed there under pressure. --cache-ram 0 keeps the use from growing with every new prompt.
 - Init container fetch-model: the same image (it carries curl and sha256sum; its Dockerfile has a curl
   HEALTHCHECK), so no second image is pinned. It downloads the pinned URL when the file is missing or
   its SHA-256 differs, checks the SHA-256 of what it downloaded, and fails (deleting the partial file)
@@ -26,6 +34,7 @@ llama.cpp's server (CPU, MIT) serving one Qwen2.5 instruct GGUF file through the
 {{- $v := .Values -}}
 {{- $lmv := $v.remediation.localModel -}}
 {{- $m := include "kubepulse.localModel" . | fromYaml -}}
+{{- $memory := include "kubepulse.localModelMemory" . | fromYaml -}}
 {{- $ns := include "kubepulse.systemNamespace" . -}}
 {{- $image := $v.images.localModel -}}
 {{- $existing := lookup "v1" "Secret" $ns (include "kubepulse.llmKeySecret" .) -}}
@@ -103,6 +112,9 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/os: linux
+      # One way only: core has no such term for the model server.
+      affinity:
+        {{- include "kubepulse.preferNodeOf" (dict "root" . "component" "core") | nindent 8 }}
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
@@ -176,6 +188,12 @@ spec:
             - {{ $lmv.contextSize | quote }}
             - --parallel
             - "1"
+            # Keep no old prompts in memory. The server's default is up to 8192 MiB of them (llama.cpp
+            # tools/server/README.md at b13360), more than the memory limit. Measured without this flag on
+            # 2026-12-27 (default preset, 3Gi): about 110 MiB more for each new 4,000-token prompt, and
+            # the server was OOM-killed while it read its 20th different one.
+            - --cache-ram
+            - "0"
             {{- if gt (int $lmv.threads) 0 }}
             - --threads
             - {{ $lmv.threads | quote }}
@@ -215,12 +233,12 @@ spec:
           resources:
             requests:
               cpu: {{ $lmv.resources.cpu | quote }}
-              memory: {{ $lmv.resources.memory | quote }}
+              memory: {{ $memory.request | quote }}
             limits:
               {{- with $lmv.resources.cpuLimit }}
               cpu: {{ . | quote }}
               {{- end }}
-              memory: {{ $lmv.resources.memoryLimit | quote }}
+              memory: {{ $memory.limit | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
