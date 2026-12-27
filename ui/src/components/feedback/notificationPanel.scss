@@ -12,11 +12,15 @@
   @include motion.presence(translateX(100%));
   @include box-shadow;
 
-  display: flex;
   overflow: hidden;
-  flex-direction: column;
   border: 0;
   inline-size: min(100vw, 25rem);
+}
+
+.kp-panel__all {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
 }
 
 .kp-panel__head {

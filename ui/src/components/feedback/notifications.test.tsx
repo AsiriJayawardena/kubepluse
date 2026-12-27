@@ -86,7 +86,7 @@ describe('ToastRegion', () => {
       for (const title of ['1', '2', '3', '4', '5']) store.notify(toast('error', title));
     });
     const more = screen.getByRole('button', { name: '2 more notifications: show all' });
-    expect(more.closest('li')).toHaveAttribute('role', 'status');
+    expect(more.closest('[role="status"]')).not.toBeNull();
 
     fireEvent.click(more);
     expect(store.getState()).toMatchObject({ panelOpen: true, toasts: [], unread: 5 });

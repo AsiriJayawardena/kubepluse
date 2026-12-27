@@ -101,10 +101,13 @@ function ToastStack({ shown, waiting, onDismiss, onGone, onShowAll }: ToastStack
           <ToastItem key={item.id} toast={item} leaving={leaving} paused={hovered || focused} onDismiss={dismiss} onGone={onGone} />
         ))}
         {waiting > 0 ? (
-          <li className="kp-toasts__item" role="status">
-            <Button kind="ghost" size="sm" className="kp-toasts__more" onClick={onShowAll}>
-              {waiting} more<span className="kp-visually-hidden"> notifications: show all</span>
-            </Button>
+          <li className="kp-toasts__item">
+            <div role="status">
+              <Button kind="ghost" size="sm" className="kp-toasts__more" onClick={onShowAll}>
+                <span aria-hidden="true">{waiting} more</span>
+                <span className="kp-visually-hidden">{waiting} more notifications: show all</span>
+              </Button>
+            </div>
           </li>
         ) : null}
       </ol>

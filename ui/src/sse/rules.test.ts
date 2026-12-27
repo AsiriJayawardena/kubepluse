@@ -18,6 +18,7 @@ describe('notificationFor: recommendation.changed', () => {
       body: 'Risk 0.86, was Investigate. KubePulse never pauses a rollout itself: pause it with your upgrade tool and look at the reasons.',
       link: { to: '/rollouts/r_7d1e', label: 'Open rollout monitor' },
       quietOn: '/rollouts/r_7d1e',
+      about: { topic: 'rollout' },
     });
   });
 
@@ -71,6 +72,7 @@ describe('notificationFor: incident.*', () => {
       body: 'Opened 2026-12-15 12:40:00 UTC. The incident page names the likely cause and the changes made just before.',
       link: { to: '/incidents/i_a14e1d2c3b4f5061', label: 'View incident' },
       quietOn: '/incidents/i_a14e1d2c3b4f5061',
+      about: { topic: 'incident', id: 'i_a14e1d2c3b4f5061' },
     });
   });
 
@@ -97,6 +99,7 @@ describe('notificationFor: incident.*', () => {
       title: 'Incident resolved: Out of memory on StatefulSet data/cache',
       body: 'Resolved 2026-12-14 12:00:00 UTC.',
       link: { to: '/incidents/i_d0e5011a2b3c4d5e', label: 'View incident' },
+      about: { topic: 'incident', id: 'i_d0e5011a2b3c4d5e' },
     });
     expect(notificationFor(event('incident.updated', { id: 'i_a14e1d2c3b4f5061', severity: 'critical', fields: ['severity'] }))).toBeNull();
   });
@@ -109,6 +112,7 @@ describe('notificationFor: incident.*', () => {
       body: 'The incident page names the likely cause and the changes made just before.',
       link: undefined,
       quietOn: undefined,
+      about: { topic: 'incident', id: undefined },
     });
     expect(notificationFor(opened('severe', { type: 'explode', entity_kind: 'pod' }))).toMatchObject({ surface: 'panel', title: 'Incident opened' });
     expect(notificationFor(event('incident.resolved', null))?.title).toBe('Incident resolved');
@@ -128,6 +132,7 @@ describe('notificationFor: analysis.updated', () => {
       body: 'The model named a probable cause with its evidence, and KubePulse checked every suggested action. It is advice only: nothing was changed.',
       link: { to: '/incidents/i_a14e1d2c3b4f5061#explain', label: 'View analysis' },
       quietOn: '/incidents/i_a14e1d2c3b4f5061',
+      about: { topic: 'suggestion' },
     });
   });
 
@@ -175,6 +180,7 @@ describe('notificationFor: assessment.updated', () => {
       body: '4 findings: 1 critical, 2 high, 1 info.',
       link: { to: '/readiness?assessment=to-1-24', label: 'View findings' },
       quietOn: '/readiness',
+      about: { topic: 'finding' },
     });
     expect(notificationFor(assessment({ phase: 'Completed', summary: { critical: 0, high: 0, medium: 0, low: 0, info: 0 } }))?.body).toBe(
       'No findings. The readiness page says what the assessment covered.',
@@ -189,6 +195,7 @@ describe('notificationFor: assessment.updated', () => {
       body: "Core's reason: SnapshotFailed. The readiness page has the details.",
       link: { to: '/readiness?assessment=to-1-24', label: 'View assessment' },
       quietOn: '/readiness',
+      about: { topic: 'finding' },
     });
   });
 

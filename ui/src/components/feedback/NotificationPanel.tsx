@@ -112,88 +112,86 @@ export const NotificationPanel = forwardRef<HTMLDivElement, NotificationPanelPro
   }
 
   return (
-    <HeaderPanel
-      ref={ref}
-      expanded
-      addFocusListeners={false}
-      className="kp-panel"
-      role="region"
-      aria-label="Notification panel"
-      data-kp-leaving={leaving || undefined}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
-        event.stopPropagation();
-        closeByHand();
-      }}
-      onBlur={(event) => {
-        const to = event.relatedTarget as Node | null;
-        if (to && !event.currentTarget.contains(to) && !bell.current?.contains(to)) store?.closePanel();
-      }}
-    >
-      <div className="kp-panel__head">
-        <h2 ref={heading} tabIndex={-1} className="kp-panel__heading">
-          Notifications
-        </h2>
-        <IconButton kind="ghost" size="sm" label="Close" align="bottom-end" onClick={closeByHand}>
-          <Close />
-        </IconButton>
-      </div>
-      <div className="kp-panel__filters">
-        <Select
-          id="kp-panel-topic"
-          labelText="Kind"
-          size="sm"
-          value={filter.topic}
-          onChange={(e) => setFilter({ ...filter, topic: e.target.value as PanelFilter['topic'] })}
-        >
-          {TOPICS.map((t) => (
-            <SelectItem key={t.value} value={t.value} text={t.label} />
-          ))}
-        </Select>
-        <Select
-          id="kp-panel-kind"
-          labelText="Severity"
-          size="sm"
-          value={filter.kind}
-          onChange={(e) => setFilter({ ...filter, kind: e.target.value as PanelFilter['kind'] })}
-        >
-          {KINDS.map((k) => (
-            <SelectItem key={k.value} value={k.value} text={k.label} />
-          ))}
-        </Select>
-      </div>
-      <div className="kp-panel__list">
-        <DataNotices query={timeline} what="the last 24 hours" />
-        {/* Polite: a notification that arrives while the panel is open raises no toast. */}
-        <div aria-live="polite" aria-relevant="additions">
-          {byDay(shown).map(({ day, entries: ofDay }) => (
-            <section key={day} aria-label={day}>
-              <h3 className="kp-panel__day">{day === new Date(now).toISOString().slice(0, 10) ? `Today, ${day}` : day}</h3>
-              <ol>
-                {ofDay.map((entry) => (
-                  <Entry key={entry.id} entry={entry} now={now} onFollow={() => store?.closePanel()} />
-                ))}
-              </ol>
-            </section>
-          ))}
+    <HeaderPanel ref={ref} expanded addFocusListeners={false} className="kp-panel" data-kp-leaving={leaving || undefined}>
+      <div
+        role="region"
+        aria-label="Notification panel"
+        className="kp-panel__all"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          closeByHand();
+        }}
+        onBlur={(event) => {
+          const to = event.relatedTarget;
+          if (to && !event.currentTarget.contains(to) && !bell.current?.contains(to)) store?.closePanel();
+        }}
+      >
+        <div className="kp-panel__head">
+          <h2 ref={heading} tabIndex={-1} className="kp-panel__heading">
+            Notifications
+          </h2>
+          <IconButton kind="ghost" size="sm" label="Close" align="bottom-end" onClick={closeByHand}>
+            <Close />
+          </IconButton>
         </div>
-        {timeline.isPending ? (
-          <Loading what="the last 24 hours" />
-        ) : shown.length === 0 ? (
-          entries.length === 0 ? (
-            timeline.isError ? null : (
-              <EmptyState title="Nothing in the last 24 hours">Findings, incidents, detections and suggestions show up here.</EmptyState>
+        <div className="kp-panel__filters">
+          <Select
+            id="kp-panel-topic"
+            labelText="Kind"
+            size="sm"
+            value={filter.topic}
+            onChange={(e) => setFilter({ ...filter, topic: e.target.value as PanelFilter['topic'] })}
+          >
+            {TOPICS.map((t) => (
+              <SelectItem key={t.value} value={t.value} text={t.label} />
+            ))}
+          </Select>
+          <Select
+            id="kp-panel-kind"
+            labelText="Severity"
+            size="sm"
+            value={filter.kind}
+            onChange={(e) => setFilter({ ...filter, kind: e.target.value as PanelFilter['kind'] })}
+          >
+            {KINDS.map((k) => (
+              <SelectItem key={k.value} value={k.value} text={k.label} />
+            ))}
+          </Select>
+        </div>
+        <div className="kp-panel__list">
+          <DataNotices query={timeline} what="the last 24 hours" />
+          {/* Polite: a notification that arrives while the panel is open raises no toast. */}
+          <div aria-live="polite" aria-relevant="additions">
+            {byDay(shown).map(({ day, entries: ofDay }) => (
+              <section key={day} aria-label={day}>
+                <h3 className="kp-panel__day">{day === new Date(now).toISOString().slice(0, 10) ? `Today, ${day}` : day}</h3>
+                <ol>
+                  {ofDay.map((entry) => (
+                    <Entry key={entry.id} entry={entry} now={now} onFollow={() => store?.closePanel()} />
+                  ))}
+                </ol>
+              </section>
+            ))}
+          </div>
+          {timeline.isPending ? (
+            <Loading what="the last 24 hours" />
+          ) : shown.length === 0 ? (
+            entries.length === 0 ? (
+              timeline.isError ? null : (
+                <EmptyState title="Nothing in the last 24 hours">Findings, incidents, detections and suggestions show up here.</EmptyState>
+              )
+            ) : (
+              <EmptyState title="Nothing matches">Choose another kind or severity.</EmptyState>
             )
-          ) : (
-            <EmptyState title="Nothing matches">Choose another kind or severity.</EmptyState>
-          )
-        ) : null}
+          ) : null}
+        </div>
+        <p className="kp-panel__foot">
+          <Link as={RouterLink} to="/timeline" onClick={() => store?.closePanel()}>
+            Open the timeline
+          </Link>
+        </p>
       </div>
-      <p className="kp-panel__foot">
-        <Link as={RouterLink} to="/timeline" onClick={() => store?.closePanel()}>
-          Open the timeline
-        </Link>
-      </p>
     </HeaderPanel>
   );
 });
