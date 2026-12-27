@@ -16,6 +16,9 @@ the priority order C, S, E, D, L, G, K while they fit; each that does not fit is
 `metadata.dropped`. Items are numbered within their kind and listed in the table order I, E, S, C,
 L, D, G, K. `items` hold the real texts (placeholders restored, in-cluster only); `sent` the redacted
 texts that go into the prompt.
+
+Experiments compare the evidence levels of §6 here too: `object` has the incident and its object,
+`sources` everything core looked up, and `full` also the likely cause that the rules found.
 """
 
 from __future__ import annotations
@@ -41,7 +44,15 @@ from kubepulse.incidents.signals import (
 )
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
-from kubepulse.remediation.pack import CHARS_PER_TOKEN, TRUNCATED, PackItem, clean_object, kb_view, tokens
+from kubepulse.remediation.pack import (
+    CHARS_PER_TOKEN,
+    TRUNCATED,
+    EvidenceLevel,
+    PackItem,
+    clean_object,
+    kb_view,
+    tokens,
+)
 
 PROMPT_VERSION: Final = "incident.v1"
 ORDER: Final = ("I", "E", "S", "C", "L", "D", "G", "K")
@@ -357,6 +368,7 @@ def _kb_candidates(
     findings: Iterable[Mapping[str, Any]],
     kb_entries: Mapping[str, KBEntry],
     missing: list[str],
+    level: EvidenceLevel,
 ) -> list[_Candidate]:
     by_id = {str(f.get("id")): f for f in findings}
     out: list[_Candidate] = []
@@ -366,8 +378,11 @@ def _kb_candidates(
         if entry is None:
             missing.append(f"kb entry for finding {finding_id}")
             continue
-        if all(c.source != f"kb {entry.id}" for c in out):
-            out.append(_Candidate("K", "kb", f"kb {entry.id}", kb_view(entry)))
+        seen = [c.source for c in out]
+        # The id of the entry names the change, so the level `sources` does not show it.
+        source = f"kb {entry.id}" if level == "full" else f"quoted sources of finding {finding_id}"
+        if source not in seen:
+            out.append(_Candidate("K", "kb", source, kb_view(entry, level)))
     return out[: CAPS["K"]]
 
 
@@ -390,6 +405,7 @@ def build_incident_pack(
     log_templates: Sequence[LogTemplate] | None = None,
     findings: Sequence[Mapping[str, Any]] = (),
     kb_entries: Mapping[str, KBEntry] | None = None,
+    level: EvidenceLevel = "full",
 ) -> IncidentPack:
     """The evidence pack of one incident (data-formats §9).
 
@@ -405,15 +421,21 @@ def build_incident_pack(
         "E": _event_candidates(incident, events),
         "D": _detection_candidates(incident, detections),
         "L": _log_candidates(log_templates or ()),
-        "K": _kb_candidates(incident, findings, kb_entries or {}, missing),
+        "K": _kb_candidates(incident, findings, kb_entries or {}, missing, level),
     }
     groups["G"], shown = _object_candidates(incident, pods, objects, missing)
+    if level == "object":
+        own = [c for c in groups["G"] if c.source == f"object {incident.entity_key}"]
+        groups = {letter: own if letter == "G" else [] for letter in groups}
 
     # Learn every name the prompt may show before masking anything (consistent placeholders).
     redactor.learn([{"apiVersion": "v1", "kind": "Node", "metadata": {"name": n.name}} for n in nodes])
     redactor.learn(shown)
 
-    i1 = _dump(redactor.value(incident_view(incident, workload)))
+    view = incident_view(incident, workload)
+    if level != "full":
+        view = {k: v for k, v in view.items() if k not in ("likely_cause", "cause", "linked_changes")}
+    i1 = _dump(redactor.value(view))
     i1 = _truncate(i1, max(max_context_tokens, 1))
     used = tokens(i1)
     accepted: dict[str, list[tuple[_Candidate, str]]] = {letter: [] for letter in ORDER}
@@ -441,6 +463,7 @@ def build_incident_pack(
         for item, source in zip(sent, sources, strict=True)
     ]
     metadata: dict[str, Any] = {
+        "level": level,
         "max_context_tokens": max_context_tokens,
         "token_estimate": used,
         "dropped": dropped,

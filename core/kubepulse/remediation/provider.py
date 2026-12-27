@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, TypedDict
@@ -63,6 +64,39 @@ class Attempt:
 
 
 AttemptSink = Callable[[Attempt], Awaitable[None]]
+
+
+def call_record(
+    attempt: Attempt,
+    provider: LLMProvider,
+    *,
+    kind: str,
+    params: Mapping[str, Any],
+    prompt_sha256: str,
+    prompt_redacted: str,
+    **ids: str | None,
+) -> dict[str, Any]:
+    """The audit record of one attempt (data-formats §6, ProviderCall). `ids` name what it belongs to."""
+    return {
+        "id": f"c_{secrets.token_hex(8)}",
+        "ts": attempt.ts,
+        "kind": kind,
+        "provider": provider.name,
+        "model": attempt.model or provider.model,
+        "params": dict(params),
+        "prompt_sha256": prompt_sha256,
+        "prompt_redacted": prompt_redacted,
+        "response": attempt.response,
+        "outcome": attempt.outcome,
+        "error": attempt.error,
+        "latency_ms": attempt.latency_ms,
+        "tokens_in": attempt.tokens_in,
+        "tokens_out": attempt.tokens_out,
+        "cost_usd": None,
+        "suggestion_id": None,
+        "analysis_id": None,
+        **ids,
+    }
 
 
 @dataclass(frozen=True)

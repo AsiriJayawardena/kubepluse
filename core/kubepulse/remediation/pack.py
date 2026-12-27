@@ -18,7 +18,11 @@ Objects and F1 first lose credential-bearing values by position (`scrub_credenti
 redaction settings. Every item is then redacted with the job's `Redactor` before its size is
 counted. F1 and K1 always go in
 (truncated only when they alone exceed the budget); a G item that does not fit is named in
-`metadata.dropped`. The ungrounded baseline (E3) has F1 and the finding's object only.
+`metadata.dropped`.
+
+Experiments compare three evidence levels (§6). `object`, the ungrounded baseline, has the finding's
+object, the field and the two versions. `sources` adds everything KubePulse looked up: cluster objects,
+quotes and release notes. `full`, which the product uses, adds what is written in the KB entry.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import yaml
 
@@ -64,6 +68,9 @@ DROPPED_METADATA: Final = (
     "creationTimestamp",
     "selfLink",
 )
+# How much a model is told (data-formats §6, "Evidence levels"). The product uses `full`.
+EvidenceLevel = Literal["object", "sources", "full"]
+EVIDENCE_LEVELS: Final[tuple[EvidenceLevel, ...]] = ("object", "sources", "full")
 WEBHOOK_KINDS: Final = ("ValidatingWebhookConfiguration", "MutatingWebhookConfiguration")
 
 
@@ -140,8 +147,7 @@ def clean_object(obj: Mapping[str, Any]) -> dict[str, Any]:
 
 # F1 is what the analyzer observed (llm-remediation skill: KB id, object, field, evidence, severity)
 # plus the version window. The finding's `message`, `remediation_hint` and `category` come from the
-# KB entry, so they appear in K1 only: the ungrounded baseline (F1 and the object) must not see KB
-# text, or E3 would compare grounding with partial grounding.
+# KB entry, so they appear in K1 only.
 F1_KEYS: Final = (
     "id",
     "kb_id",
@@ -152,17 +158,34 @@ F1_KEYS: Final = (
     "current_version",
     "target_version",
 )
+# F1 below the level `full`. The id of the entry names the change, and `evidence` holds what the entry
+# knows about it: the replacement of a removed API version, the taint that is coming.
+BARE_F1_KEYS: Final = ("object", "field", "current_version", "target_version")
 
 
-def finding_view(finding: Mapping[str, Any]) -> dict[str, Any]:
+def applied_with(finding: Mapping[str, Any]) -> str | None:
+    """The API version that the object was applied with, when the cluster shows it in another one.
+
+    Every evidence level says this: the API server converts what it stores, so an object from a
+    `batch/v1beta1` manifest reads `batch/v1`, and nothing in it tells what the finding is about."""
+    stated = (finding.get("evidence") or {}).get("api_version")
+    return str(stated) if stated and stated != (finding.get("object") or {}).get("apiVersion") else None
+
+
+def finding_view(finding: Mapping[str, Any], level: EvidenceLevel = "full") -> dict[str, Any]:
     """F1: the finding's own keys, with credential-bearing evidence values scrubbed like G objects."""
-    view: dict[str, Any] = scrub_credentials(
-        {k: finding.get(k) for k in F1_KEYS if finding.get(k) is not None}
-    )
+    keys = F1_KEYS if level == "full" else BARE_F1_KEYS
+    shown = {k: finding.get(k) for k in keys if finding.get(k) is not None}
+    if level != "full" and applied_with(finding):
+        shown["applied_with"] = applied_with(finding)
+    view: dict[str, Any] = scrub_credentials(shown)
     return view
 
 
-def kb_view(entry: KBEntry) -> dict[str, Any]:
+def kb_view(entry: KBEntry, level: EvidenceLevel = "full") -> dict[str, Any]:
+    """K1: the entry, or at the level `sources` only what it quotes."""
+    if level != "full":
+        return {"sources": [{"url": s.url, "quote": s.quote} for s in entry.sources]}
     view: dict[str, Any] = {
         "id": entry.id,
         "title": entry.title,
@@ -380,7 +403,7 @@ def _truncate(text: str, budget_tokens: int) -> str:
     return text[:limit] + TRUNCATED
 
 
-def _minor(value: Any) -> str | None:
+def minor_version(value: Any) -> str | None:
     m = _MINOR.match(str(value or "").strip())
     return m.group(1) if m else None
 
@@ -424,7 +447,8 @@ def _add_release_notes(
     if not enabled:
         return done("disabled (remediation.grounding.releaseNotes.enabled)")
     report["enabled"] = True
-    current, target = _minor(finding.get("current_version")), _minor(finding.get("target_version"))
+    current = minor_version(finding.get("current_version"))
+    target = minor_version(finding.get("target_version"))
     if entry is None:
         return done("no KB entry to build a query from")
     if current is None or target is None:
@@ -462,9 +486,12 @@ def build_pack(
     prompt_version: str,
     release_notes: bool = False,
     relnote_index: RelnoteIndex | None = None,
+    level: EvidenceLevel = "full",
 ) -> GroundingPack:
     """`release_notes` adds R items to a grounded pack (`remediation.grounding.releaseNotes.enabled`);
-    `relnote_index` defaults to the index bundled in the package."""
+    `relnote_index` defaults to the index bundled in the package. `grounded` False is the level `object`."""
+    level = level if grounded else "object"
+    grounded = level != "object"
     graph = ContextGraph(snapshot)
     collector = _candidates(finding, entry, graph, grounded=grounded)
     missing = list(collector.missing)
@@ -478,17 +505,19 @@ def build_pack(
 
     # F1 and K1 always go in. When together they exceed the budget, K1 is cut first (keeping at
     # least half the budget), then F1.
-    f1 = _dump(redactor.value(finding_view(finding)))
-    k1 = _dump(redactor.value(kb_view(entry))) if grounded and entry is not None else None
+    f1 = _dump(redactor.value(finding_view(finding, level)))
+    k1 = _dump(redactor.value(kb_view(entry, level))) if grounded and entry is not None else None
     if k1 is not None and tokens(f1) + tokens(k1) > max_context_tokens:
         k1 = _truncate(k1, max(max_context_tokens - tokens(f1), max_context_tokens // 2))
     f1 = _truncate(f1, max(max_context_tokens - (tokens(k1) if k1 is not None else 0), 1))
 
     sent: list[PackItem] = [PackItem("F1", "finding", f1, redactor.text(f"finding {finding.get('id')}"))]
+    sources = [f"finding {finding.get('id')}"]
     if k1 is not None and entry is not None:
-        sent.append(PackItem("K1", "kb", k1, redactor.text(f"kb {entry.id}")))
+        # The id of the entry names the change, so the level `sources` does not show it.
+        sources.append(f"kb {entry.id}" if level == "full" else "quoted sources")
+        sent.append(PackItem("K1", "kb", k1, redactor.text(sources[-1])))
     used = sum(tokens(item.text) for item in sent)
-    sources = [f"finding {finding.get('id')}", *([f"kb {entry.id}"] if k1 is not None and entry else [])]
 
     dropped: list[str] = []
     number = 0
@@ -526,6 +555,7 @@ def build_pack(
     ]
 
     metadata: dict[str, Any] = {
+        "level": level,
         "max_context_tokens": max_context_tokens,
         "token_estimate": used,
         "dropped": dropped,

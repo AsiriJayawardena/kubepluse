@@ -11,18 +11,32 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import yaml
+
 from incidentfixtures import T0, configmap, deployment, mf, pod, record, ts
 from kubepulse.fixer.allow import AllowList
+from kubepulse.fixes.choose import ChooseConfig, Prepared, prepare_finding, prepare_incident
+from kubepulse.fixes.for_incidents import incident_case
 from kubepulse.fixes.model import ACTIONS, Plan, Policy
 from kubepulse.fixes.plan import plan_finding, plan_incident
+from kubepulse.kb.model import KBEntry
+from kubepulse.prechange.analyzer import analyze
+from kubepulse.remediation.provider import (
+    Attempt,
+    AttemptSink,
+    JsonSchema,
+    Message,
+    ProviderError,
+    ProviderResult,
+)
 from kubepulse.snapshot.model import Snapshot
 from upgradefixtures import Case
 
-from conftest import k8s_node, snapshot_of
+from conftest import REPO_ROOT, k8s_node, snapshot_of
 from remediationfixtures import s1_entry, s1_finding, s1_snapshot
 
 REVISION = "deployment.kubernetes.io/revision"
@@ -56,6 +70,10 @@ class World:
             self.incident, self.changes, self.snapshot, policy or allow_all(self.objects), now=T0, **options
         )
 
+    def prepare(self, config: ChooseConfig | None = None, **options: Any) -> Prepared:
+        case = incident_case(self.incident, self.changes, self.snapshot, T0)
+        return prepare_incident(self.plan(**options), case, config or ChooseConfig())
+
 
 def allow(*namespaces: str, objects: Iterable[str] = (), actions: Iterable[str] = ACTIONS) -> Policy:
     allowed = AllowList.from_flags(namespaces, objects, own_namespace="kubepulse-system")
@@ -72,6 +90,62 @@ def allow_all(objects: Iterable[Mapping[str, Any]]) -> Policy:
 def plan_case(case: Case, policy: Policy | None = None, **options: Any) -> Plan:
     policy = policy or allow_all(case.snapshot.objects)
     return plan_finding(case.finding, case.entry, case.snapshot, policy, **options)
+
+
+def prepare_case(case: Case, config: ChooseConfig | None = None, **options: Any) -> Prepared:
+    config = config or ChooseConfig()
+    return prepare_finding(plan_case(case, **options), case.finding, case.entry, case.snapshot, config)
+
+
+def real_kb(case: Case) -> Case:
+    """The same cluster, with the finding and the entry of the real knowledge base."""
+    path = next((REPO_ROOT / "kb").rglob(f"{case.entry.id}.yaml"))
+    entry = KBEntry.from_dict(yaml.safe_load(path.read_text(encoding="utf-8")))
+    target = str(case.finding["target_version"])
+    found = analyze(case.snapshot, [entry], target=target, include_readiness=True).to_dict()["findings"]
+    name = case.finding["object"]["name"]
+    return Case(case.snapshot, entry, next(f for f in found if f["object"]["name"] == name))
+
+
+class Answers:
+    """A stand-in for the model. It gives these answers in turn and remembers what it was asked."""
+
+    name = "openai-compatible"
+    model = "stand-in"
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.asked: list[tuple[list[Message], JsonSchema]] = []
+
+    async def complete(
+        self,
+        messages: Sequence[Message],
+        schema: JsonSchema,
+        *,
+        temperature: float,
+        max_tokens: int,
+        seed: int | None,
+        on_attempt: AttemptSink | None = None,
+    ) -> ProviderResult:
+        self.asked.append((list(messages), schema))
+        answer = self.answers[len(self.asked) - 1]
+        failed = isinstance(answer, ProviderError)
+        content = None if failed else answer if isinstance(answer, str) else json.dumps(answer)
+        attempt = Attempt(
+            ts=ts(0),
+            latency_ms=1000,
+            outcome=answer.kind if failed else "ok",
+            structured_output=True,
+            response=content,
+            tokens_in=900,
+            tokens_out=60,
+        )
+        if on_attempt is not None:
+            await on_attempt(attempt)
+        if failed:
+            raise answer
+        assert content is not None
+        return ProviderResult(content, "stand-in-7b", (attempt,), structured_output=True)
 
 
 def with_uids(case: Case) -> Case:
@@ -218,7 +292,12 @@ def s14() -> World:
         ready=False,
         waiting=("ImagePullBackOff", "not found"),
     )
+    cause = (
+        "The image or tag doesn't exist: kind-registry:5000/s14-web:v2. "
+        f"Likely trigger: change {change.id} at {ts(10)} by kubectl-patch"
+    )
     document = incident("image_pull", key_of(new), rule="image_pull.not_found", cause=change, linked=[change])
+    document["likely_cause"] = cause
     return world(document, [change], *rollout(old, new, ready=[3, 0]), failing, memory_node())
 
 

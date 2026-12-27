@@ -13,7 +13,7 @@ import dataclasses
 import random
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Final
 
 from kubepulse.changes.diff import MISSING, raw_ops
@@ -41,9 +41,9 @@ from kubepulse.fixes.model import (
     Plan,
     Policy,
 )
-from kubepulse.incidents.links import views
-from kubepulse.incidents.model import Incident, parse_time
+from kubepulse.incidents.model import Incident
 from kubepulse.kb.model import KBEntry
+from kubepulse.redaction import scrub_credentials
 from kubepulse.remediation.effect import Effect, check_finding, check_incident
 from kubepulse.remediation.gitops.jsonpatch import PatchError, format_pointer
 from kubepulse.remediation.gitops.mapping import managed_by
@@ -138,16 +138,9 @@ def plan_incident(
 ) -> Plan:
     """What could be done about an incident (§9). `changes` are change records (§8); the linked ones
     count. `now` is the time a restart writes; without it, the time the snapshot was taken."""
-    incident = incident if isinstance(incident, Incident) else Incident.from_dict(incident)
-    linked = {*incident.linked_changes, incident.cause.change_id}
-    case = for_incidents.IncidentCase(
-        incident,
-        tuple(c for c in views(changes) if c.id in linked),
-        snapshot,
-        now or parse_time(snapshot.meta.collected_at) or datetime.fromtimestamp(0, UTC),
-    )
+    case = for_incidents.incident_case(incident, changes, snapshot, now)
     rollbacks = list(for_incidents.rollback_change(case))
-    own = [d for d in rollbacks if d.reason is None and object_key(d.obj) == incident.entity_key]
+    own = [d for d in rollbacks if d.reason is None and object_key(d.obj) == case.incident.entity_key]
     drafts = [
         *rollbacks,
         *for_incidents.previous_revision(case, [s for s in map(_state_after, own) if s is not None]),
@@ -159,7 +152,7 @@ def plan_incident(
         computed = draft.action == ROLLBACK_CHANGE
         return check_incident(patch, objects=snapshot.by_key, computed=computed, whole_cluster=True)
 
-    subject = subject_object(incident, snapshot.by_key)
+    subject = subject_object(case.incident, snapshot.by_key)
     return _Planner(snapshot, policy, subject, effect).plan(drafts, seed, keep_dropped)
 
 
@@ -225,6 +218,15 @@ def _shown(path: str, before: Any, after: Any) -> DiffEntry:
 
 
 def diff_between(before: Any, after: Any, prefix: str = "") -> tuple[DiffEntry, ...]:
+    """The changed fields. The value of a credential flag in `command` or `args` is hidden."""
+    seen = {e.path: e for e in _entries(scrub_credentials(before), scrub_credentials(after), prefix)}
+    return tuple(
+        seen.get(e.path) or DiffEntry(e.path, REDACTED, REDACTED, hidden=True)
+        for e in _entries(before, after, prefix)
+    )
+
+
+def _entries(before: Any, after: Any, prefix: str) -> list[DiffEntry]:
     """The changed fields. Of a list that only grew or shrank at its end, only those items."""
     out: list[DiffEntry] = []
     for op in raw_ops(before, after):
@@ -238,7 +240,7 @@ def diff_between(before: Any, after: Any, prefix: str = "") -> tuple[DiffEntry, 
                 out += [_shown(f"{path}/{i}", old[i], None) for i in range(short, len(old))]
                 continue
         out.append(_shown(path, old, new))
-    return tuple(out)
+    return out
 
 
 def _revision_diff(earlier: Obj, newest: Obj) -> tuple[DiffEntry, ...]:

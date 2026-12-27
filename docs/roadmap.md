@@ -81,7 +81,7 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 
 | Area | Deliverables |
 |---|---|
-| UI | Eight views (cluster overview, upgrade readiness, rollout monitor, incidents, nodes and workloads, timeline, finding detail, settings) to `docs/specs/ui-design.md`: Carbon `g100` dark by default with light and system options, blue-first palette, borderless notification surfaces, `/__design` reference route; SSE live updates; generated API client; auth modes |
+| UI | Nine views (cluster overview, upgrade readiness, rollout monitor, incidents, fixes, nodes and workloads, timeline, finding detail, settings) to `docs/specs/ui-design.md`: Carbon `g100` dark by default with light and system options, blue-first palette, borderless notification surfaces, `/__design` reference route; SSE live updates; generated API client; auth modes |
 | API | Complete to `docs/specs/api.md`; OpenAPI published |
 | Chart | All components, values schema, NetworkPolicies, admission policy, platform notes, chart tests, upgrade and uninstall paths |
 | Installs | kind (all profiles); GKE Standard plus EKS or AKS (read-only analysis by default) |

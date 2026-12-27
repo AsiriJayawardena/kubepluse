@@ -68,8 +68,9 @@ def test_shared_test_code_and_configuration_run_everything(path: str) -> None:
 
 
 def test_a_kb_entry_runs_the_kb_and_analyzer_tests() -> None:
-    assert picked(KB_ENTRY) == {"kb", "prechange"}
-    assert picked("kb/fixtures/k8s-1.24-x/positive/objects.yaml") == {"kb", "prechange"}
+    folders = {"fixes", "kb", "prechange", "remediation"}  # the last ones read real entries too
+    assert picked(KB_ENTRY) == folders
+    assert picked("kb/fixtures/k8s-1.24-x/positive/objects.yaml") == folders
 
 
 def test_docs_and_ui_changes_run_nothing() -> None:
@@ -129,6 +130,7 @@ def test_unknown_core_paths_run_everything(path: str) -> None:
         ("core/Dockerfile", set()),
         ("docs/specs/config.md", {"service"}),
         ("testbed/up.sh", set()),
+        ("scenarios/lib/remediate_tool.py", {"fixes"}),
     ],
 )
 def test_files_outside_the_package_that_tests_read(path: str, folders: set[str]) -> None:
@@ -144,8 +146,8 @@ def test_explain_gives_the_reason_for_each_folder() -> None:
     assert "importers of kubepulse.store: api, remediation, service" in text
     assert "KB entries and fixtures" in text
     assert "Ignored, no core test reads them (1): docs/roadmap.md" in text
-    want = "pytest arguments: tests/api tests/kb tests/prechange tests/remediation tests/service tests/store"
-    assert want in text
+    folders = ("api", "fixes", "kb", "prechange", "remediation", "service", "store")
+    assert "pytest arguments: " + " ".join(f"tests/{name}" for name in folders) in text
 
 
 # ---------------------------------------------------------------- command line and git

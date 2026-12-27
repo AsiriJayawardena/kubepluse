@@ -64,7 +64,7 @@ from kubepulse.remediation.metrics import (
     PROVIDER_REQUESTS,
     PROVIDER_SECONDS,
 )
-from kubepulse.remediation.provider import Attempt, LLMProvider
+from kubepulse.remediation.provider import Attempt, LLMProvider, call_record
 from kubepulse.remediation.validate import ChainConfig
 from kubepulse.service.settings import Settings
 from kubepulse.snapshot.formats import utc_now
@@ -318,26 +318,15 @@ class AnalysisJobs:
     def _provider_call(
         self, job_id: str, provider: LLMProvider, prepared: PreparedAnalysis, attempt: Attempt, number: int
     ) -> dict[str, Any]:
-        """The data-formats §6 ProviderCall for one attempt (`kind: incident_analysis`)."""
-        return {
-            "id": f"c_{secrets.token_hex(8)}",
-            "ts": attempt.ts,
-            "kind": "incident_analysis",
-            "provider": provider.name,
-            "model": attempt.model or provider.model,
-            "params": self.config.params(structured_output=attempt.structured_output, attempt=number),
-            "prompt_sha256": prepared.prompt_sha256,
-            "prompt_redacted": prepared.prompt_redacted,
-            "response": attempt.response,
-            "outcome": attempt.outcome,
-            "error": attempt.error,
-            "latency_ms": attempt.latency_ms,
-            "tokens_in": attempt.tokens_in,
-            "tokens_out": attempt.tokens_out,
-            "cost_usd": None,
-            "suggestion_id": None,
-            "analysis_id": job_id,
-        }
+        return call_record(
+            attempt,
+            provider,
+            kind="incident_analysis",
+            params=self.config.params(structured_output=attempt.structured_output, attempt=number),
+            prompt_sha256=prepared.prompt_sha256,
+            prompt_redacted=prepared.prompt_redacted,
+            analysis_id=job_id,
+        )
 
     async def _run(self, job_id: str, prepared: PreparedAnalysis, provider_name: str) -> None:
         provider = self.providers[provider_name]

@@ -61,15 +61,15 @@ FOLDERS: tuple[str, ...] = (
 # full suite catches the rest before a commit. `--check-table` prints the body to paste on drift.
 FANOUT: dict[str, tuple[str, ...]] = {
     "api": ("cli", "remediation", "service"),
-    "changes": ("api", "fixer", "fixes", "incidents", "remediation", "service", "store"),
+    "changes": ("api", "cli", "fixer", "fixes", "incidents", "remediation", "service", "store"),
     "cli": ("api", "fixer", "prechange", "remediation", "runtime", "service"),
     "fixer": ("cli", "fixes", "remediation"),
-    "fixes": ("remediation",),
+    "fixes": ("cli", "remediation"),
     "graph": ("fixes", "incidents", "kb", "prechange", "remediation", "runtime"),
-    "incidents": ("api", "fixes", "remediation", "service", "store"),
+    "incidents": ("api", "cli", "fixes", "remediation", "service", "store"),
     "kb": ("api", "cli", "fixes", "graph", "incidents", "prechange", "redaction", "remediation", "service", "store"),
     "prechange": ("cli", "fixes", "graph", "kb", "remediation", "service"),
-    "redaction": ("fixer", "incidents", "remediation", "service", "snapshot"),
+    "redaction": ("fixer", "fixes", "incidents", "remediation", "service", "snapshot"),
     "remediation": ("api", "cli", "fixer", "fixes", "incidents", "redaction", "service", "snapshot"),
     "runtime": ("api", "cli", "incidents", "service"),
     "service": ("api", "changes", "cli", "fixer", "kb", "remediation", "runtime", "snapshot", "store"),
@@ -80,7 +80,8 @@ FANOUT: dict[str, tuple[str, ...]] = {
 # Paths outside core/kubepulse and core/tests that core tests read. test_affected_tests.py checks
 # that every REPO_ROOT-relative path in the tests is covered. First match wins.
 REPO_FILES: tuple[tuple[str, tuple[str, ...], str], ...] = (
-    ("kb/", ("kb", "prechange"), "KB entries and fixtures (test_kb_fixtures, analyzer tests)"),
+    ("kb/", ("fixes", "kb", "prechange", "remediation"), "KB entries and fixtures (test_kb_fixtures, analyzer tests, fixfixtures.real_kb)"),
+    ("scenarios/lib/remediate_tool.py", ("fixes",), "the test harness's reader of fix files (test_fix_command)"),
     ("testbed/llm-stub/", ("remediation",), "the stand-in LLM provider (test_llm_stub)"),
     ("testbed/snapshot.py", ("service", "testbed"), "the testbed snapshot tool and its cache parity test"),
     ("agent/internal/facts/testdata/", ("testbed",), "the Go agent's NodeFacts golden and redaction cases"),

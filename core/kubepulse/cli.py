@@ -1,14 +1,14 @@
 """The `kubepulse` command-line interface.
 
-Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`, `openapi`, `serve`,
-`fixer`, `replay`, `models list` and `models fetch`. The other commands are registered so that
-`kubepulse --help` shows the full surface, and exit with code 2 until their phase lands.
-
 ```
 kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --target 1.NN
                   [--current 1.NN] [--kb DIR] [--schema FILE] [--include-readiness]
                   [--format json|md] [--out FILE]
 kubepulse diff A B [--format json|md] [--include-status]
+kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID] | --incident FILE)
+                    [--mode list|text] [--by model|rules|random] [--seed N] [--out FILE] [--fix FILE]
+                    [--base-url URL --model NAME [--api-key-file FILE] --audit FILE | --replay FILE]
+                    (every option: `kubepulse remediate --help` and data-formats §12)
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
 kubepulse openapi [--out FILE]
 kubepulse relnotes build [--first 1.24] [--last 1.37] [--ref master] [--commit SHA] [--retrieved DATE]
@@ -28,7 +28,8 @@ kubepulse models fetch NAME --dest DIR
 Exit codes:
 - `analyze`: 0 when no finding is `high` or above, 3 when one is, 2 on a usage or input error.
 - `kb validate`: 0 when the KB is clean, 1 when it has problems, 2 on a usage or input error.
-- everything else: 0 on success, 2 on a usage or input error (including "not implemented yet").
+- `remediate`: 0 when it has a result, 1 when the model gave no usable answer, 2 on a usage or input error.
+- everything else: 0 on success, 2 on a usage or input error.
 
 `generated_at` is the current UTC time, or `SOURCE_DATE_EPOCH` when that is set (reproducible runs).
 """
@@ -36,6 +37,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -46,7 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from kubepulse import __version__
-from kubepulse.kb.loader import KBError, load_kb
+from kubepulse.kb.loader import KBError, KnowledgeBase, load_kb
 from kubepulse.kb.model import severity_rank
 from kubepulse.prechange.analyzer import AnalysisInputError, analyze
 from kubepulse.prechange.fixtures import run_all
@@ -63,11 +65,6 @@ EXIT_HIGH_RISK = 3
 
 # The repository's kb/, resolved from this file (core/kubepulse/cli.py -> <repo>/kb), not the cwd.
 DEFAULT_KB = Path(__file__).resolve().parents[2] / "kb"
-
-# Commands that exist in the CLI contract but land in a later phase (docs/roadmap.md).
-_NOT_YET: dict[str, tuple[int, str]] = {
-    "remediate": (3, "Suggest remediations for findings"),
-}
 
 
 def _err(message: str) -> None:
@@ -194,6 +191,24 @@ def _cmd_snapshot_validate(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- analyze
 
 
+def _load_kb(args: argparse.Namespace) -> KnowledgeBase:
+    """The knowledge base of `--kb` without the entries that have problems. Raises KBError."""
+    kb = load_kb(args.kb, schema_path=args.schema, check_fixtures=False)
+    if kb.problems:
+        bad = sorted({p.entry_id or p.path for p in kb.problems})
+        _err(f"{len(bad)} KB entries have problems and are skipped (run `kubepulse kb validate {kb.root}`)")
+    return kb
+
+
+def _add_kb_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--kb", default=str(DEFAULT_KB), metavar="DIR", help="KB directory (default: the repo's kb/)"
+    )
+    parser.add_argument(
+        "--schema", metavar="FILE", help="KB schema (default: <kb>/schema/kb-entry.schema.json)"
+    )
+
+
 def _cmd_analyze(args: argparse.Namespace) -> int:
     if args.nodes_from and not args.from_manifests:
         _err("--nodes-from needs --from-manifests")
@@ -209,14 +224,7 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         _err(f"cannot load input: {exc}")
         return EXIT_USAGE
     try:
-        kb = load_kb(args.kb, schema_path=args.schema, check_fixtures=False)
-    except KBError as exc:
-        _err(str(exc))
-        return EXIT_USAGE
-    if kb.problems:
-        bad = sorted({p.entry_id or p.path for p in kb.problems})
-        _err(f"{len(bad)} KB entries have problems and are skipped (run `kubepulse kb validate {kb.root}`)")
-    try:
+        kb = _load_kb(args)
         result = analyze(
             snapshot,
             kb.entries,
@@ -227,7 +235,7 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             generated_at=_generated_at(),
             helm_releases=helm,
         )
-    except AnalysisInputError as exc:
+    except (KBError, AnalysisInputError) as exc:
         _err(str(exc))
         return EXIT_USAGE
     document = result.to_dict()
@@ -244,6 +252,214 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     if args.out:
         _err(f"{len(result.findings)} findings (highest: {top or 'none'}) written to {args.out}")
     return EXIT_HIGH_RISK if top is not None and severity_rank(top) >= severity_rank("high") else EXIT_OK
+
+
+# ---------------------------------------------------------------- remediate
+
+
+def _remediate_misuse(args: argparse.Namespace) -> str | None:
+    """Options that do not go together: a run must never look as if it had done what it did not do."""
+    from kubepulse.service.settings import is_cluster_local
+
+    asks = args.mode == "text" or args.by in (None, "model")
+    given = args.base_url or args.replay
+    if args.incident and (args.finding or args.current):
+        return "--finding and --current belong to --target"
+    if args.mode == "text" and (args.by or args.none or args.keep_dropped):
+        return "--by, --none and --keep-dropped need --mode list"
+    if not asks and (given or args.none or args.audit or args.evidence):
+        return f"--by {args.by} asks no model: leave out the options for one"
+    if asks and not given:
+        return (
+            "say which model to ask (--base-url and --model, or --replay), or who picks instead (--by rules)"
+        )
+    if not args.base_url and (args.model or args.api_key_file):
+        return "--model and --api-key-file belong to --base-url"
+    if args.base_url and not args.base_url.startswith(("http://", "https://")):
+        return "--base-url starts with http:// or https://"
+    if args.base_url and not (args.model and args.audit):
+        return "--base-url needs --model, and --audit for the record of every request"
+    if args.api_key_file and args.base_url.startswith("http://") and not is_cluster_local(args.base_url):
+        return "--api-key-file needs an https address: over http, others on the way could read the key"
+    if args.fix and Path(args.fix).exists():
+        return f"{args.fix} exists already; --fix writes a new file"
+    return None
+
+
+def _remediate_case(args: argparse.Namespace) -> Any:
+    """The finding or the incident that the options name (a `command.Case`)."""
+    from kubepulse.fixes import command
+
+    loaded = load_analysis_input(args.snapshot)
+    if args.incident:
+        try:
+            document = json.loads(Path(args.incident).read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise command.InputError(f"{args.incident} holds no JSON: {exc}") from None
+        return command.stored_incident(document, loaded.snapshot)
+    kb = _load_kb(args)
+    result = analyze(
+        loaded.snapshot,
+        kb.entries,
+        target=args.target,
+        current=args.current,
+        include_readiness=True,
+        kb_version=kb.version,
+        generated_at=_generated_at(),
+        helm_releases=loaded.helm_releases,
+    )
+    return command.finding_case(result.to_dict()["findings"], args.finding, kb.by_id(), loaded.snapshot)
+
+
+def _remediate_provider(args: argparse.Namespace) -> Any:
+    """The model to ask (an `LLMProvider`), or None when the options name none."""
+    from kubepulse.fixes import command
+    from kubepulse.remediation.credentials import ApiKeyFile
+    from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
+    from kubepulse.remediation.replay import ReplayProvider
+
+    if args.replay:
+        try:
+            return ReplayProvider.load(Path(args.replay))
+        except ValueError as exc:
+            raise command.InputError(str(exc)) from None
+    if not args.base_url:
+        return None
+    key = ApiKeyFile(Path(args.api_key_file) if args.api_key_file else None)
+    if args.api_key_file and not key.present():
+        raise command.InputError(f"{args.api_key_file} holds no API key")
+    return OpenAICompatibleProvider(
+        base_url=args.base_url, model=args.model, timeout_seconds=args.timeout, api_key=key.get
+    )
+
+
+def _cmd_remediate(args: argparse.Namespace) -> int:
+    from kubepulse.fixer.allow import AllowList, NotAllowedError
+    from kubepulse.fixes import command
+    from kubepulse.fixes.model import ADVICE_ONLY, Policy
+
+    if misuse := _remediate_misuse(args):
+        _err(misuse)
+        return EXIT_USAGE
+    try:
+        policy = ADVICE_ONLY
+        if args.allow_namespace or args.allow_object:
+            policy = Policy(
+                AllowList.from_flags(args.allow_namespace, args.allow_object, own_namespace="kubepulse")
+            )
+        case, provider = _remediate_case(args), _remediate_provider(args)
+        calls = command.Calls(Path(args.audit) if args.audit else None)
+    except (SnapshotError, KBError, AnalysisInputError, NotAllowedError, command.InputError, OSError) as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    options = command.Options(
+        mode=args.mode,
+        level=args.evidence or "full",
+        by=args.by or "model",
+        none=args.none or "listed",
+        seed=args.seed,
+        keep_dropped=args.keep_dropped,
+        policy=policy,
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
+    )
+    # From here on only a file that cannot be written is the caller's to correct. Anything else is a bug
+    # and must not look like a wrong option.
+    try:
+        result = asyncio.run(command.remediate(case, options, provider, calls))
+        _emit(json.dumps(result, indent=2, ensure_ascii=False) + "\n", args.out)
+        if result["fix"] is not None and args.fix:
+            _emit(json.dumps(result["fix"], indent=2, ensure_ascii=False) + "\n", args.fix)
+    except OSError as exc:
+        _err(f"cannot write a file: {exc}")
+        return EXIT_USAGE
+    if args.out:
+        source = (result["fix"] or {}).get("source")
+        _err(" - ".join(filter(None, (result["result"], source, result["error"]))))
+    return EXIT_PROBLEMS if result["result"] == "no_answer" else EXIT_OK
+
+
+def _add_remediate_parser(commands: Any) -> None:
+    from kubepulse.fixes.choose import NONE_WAYS
+    from kubepulse.remediation.pack import EVIDENCE_LEVELS
+
+    p = commands.add_parser(
+        "remediate",
+        help="Look for a fix from stored data: a snapshot with a target version or a stored incident",
+        description=(
+            "Compute the possible fixes for one finding or incident from stored data, and let a model, the "
+            "rules or chance pick one; or let a model write a patch. Changes no cluster. Exit 0: a result, "
+            '"none" included; 1: the model gave no usable answer; 2: usage or input error.'
+        ),
+    )
+    p.add_argument("--snapshot", required=True, metavar="DIR", help="The cluster: a snapshot directory")
+    subject = p.add_mutually_exclusive_group(required=True)
+    subject.add_argument("--target", metavar="1.NN", help="Analyze the snapshot for this Kubernetes minor")
+    subject.add_argument(
+        "--incident", metavar="FILE", help="An answer of GET /api/v1/incidents/{id}, taken with the snapshot"
+    )
+    p.add_argument("--current", metavar="1.NN", help="Current minor (default: from the snapshot)")
+    p.add_argument("--finding", metavar="ID", help="Which finding: its id or KB id, when there are several")
+    p.add_argument(
+        "--mode",
+        choices=("list", "text"),
+        default="list",
+        help="list (default): pick one of the computed changes; text: the model writes a patch",
+    )
+    p.add_argument(
+        "--evidence",
+        choices=EVIDENCE_LEVELS,
+        help="How much the model is told (default: full, as the product)",
+    )
+    p.add_argument(
+        "--by", choices=("model", "rules", "random"), help="Who picks from the list (default: model)"
+    )
+    p.add_argument(
+        "--none",
+        choices=NONE_WAYS,
+        help='How the model can say "none of them" (default: listed, as the product)',
+    )
+    p.add_argument(
+        "--keep-dropped",
+        action="store_true",
+        help="Experiments: leave changes that would be dropped on the list",
+    )
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="For the order of the list, the random pick and the model (default 0)",
+    )
+    answers = p.add_mutually_exclusive_group()
+    answers.add_argument(
+        "--base-url", metavar="URL", help="An OpenAI-compatible server, for example an Ollama"
+    )
+    answers.add_argument(
+        "--replay", metavar="FILE", help="Take the answers from an earlier audit file instead"
+    )
+    p.add_argument("--model", metavar="NAME", help="The model to ask")
+    p.add_argument("--api-key-file", metavar="FILE", help="File with the server's API key")
+    p.add_argument("--timeout", type=float, default=120, metavar="S", help="For one request (default 120)")
+    p.add_argument("--temperature", type=float, default=0.2, metavar="T", help="Default 0.2")
+    p.add_argument(
+        "--max-tokens", type=int, metavar="N", help="For one answer (default: list 400, text 1500)"
+    )
+    p.add_argument("--audit", metavar="FILE", help="Add every request to this file, one JSON object per line")
+    for flag, metavar, what in (
+        ("--allow-namespace", "NS", "in this namespace"),
+        ("--allow-object", "APIVERSION/KIND/NAMESPACE/NAME", "to this object"),
+    ):
+        p.add_argument(
+            flag,
+            action="append",
+            default=[],
+            metavar=metavar,
+            help=f"Say what could be approved if the fixer may make changes {what} (repeatable)",
+        )
+    _add_kb_arguments(p)
+    p.add_argument("--out", metavar="FILE", help="Write the result here instead of stdout")
+    p.add_argument("--fix", metavar="FILE", help="Write the change alone here, for scenarios/remediate.sh")
+    p.set_defaults(func=_cmd_remediate)
 
 
 # ---------------------------------------------------------------- diff
@@ -667,16 +883,6 @@ def _add_serve_parser(commands: Any) -> None:
 # ---------------------------------------------------------------- parser
 
 
-def _not_yet(command: str) -> Any:
-    phase = _NOT_YET[command][0]
-
-    def run(_: argparse.Namespace) -> int:
-        print(f"kubepulse {command}: not implemented until Phase {phase}", file=sys.stderr)
-        return EXIT_USAGE
-
-    return run
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kubepulse", description="KubePulse: upgrade-risk analysis for Kubernetes"
@@ -714,12 +920,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze_p.add_argument("--target", required=True, metavar="1.NN", help="Target Kubernetes minor")
     analyze_p.add_argument("--current", metavar="1.NN", help="Current minor (default: from the snapshot)")
-    analyze_p.add_argument(
-        "--kb", default=str(DEFAULT_KB), metavar="DIR", help="KB directory (default: the repo's kb/)"
-    )
-    analyze_p.add_argument(
-        "--schema", metavar="FILE", help="KB schema (default: <kb>/schema/kb-entry.schema.json)"
-    )
+    _add_kb_arguments(analyze_p)
     analyze_p.add_argument(
         "--include-readiness",
         action="store_true",
@@ -732,6 +933,8 @@ def build_parser() -> argparse.ArgumentParser:
     analyze_p.add_argument("--format", choices=("json", "md"), default="json")
     analyze_p.add_argument("--out", metavar="FILE", help="Write the report here instead of stdout")
     analyze_p.set_defaults(func=_cmd_analyze)
+
+    _add_remediate_parser(commands)
 
     diff = commands.add_parser("diff", help="Diff two snapshots")
     diff.add_argument("a", metavar="A")
@@ -824,19 +1027,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--dest", required=True, metavar="DIR", help="Directory for the files (modelPath)"
     )
     models_fetch.set_defaults(func=_cmd_models_fetch)
-
-    for name, (phase, help_text) in _NOT_YET.items():
-        # add_help=False and parse_known_args: any arguments reach the "not implemented" message.
-        stub = commands.add_parser(name, help=f"{help_text} (Phase {phase})", add_help=False)
-        stub.set_defaults(func=_not_yet(name))
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args, extra = parser.parse_known_args(argv)
-    if extra and args.command not in _NOT_YET:
-        parser.error(f"unrecognized arguments: {' '.join(extra)}")
+    args = build_parser().parse_args(argv)
     result: int = args.func(args)
     return result
 

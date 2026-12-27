@@ -54,6 +54,7 @@ from kubepulse.incidents.signals import (
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.effect import check_incident, current_object
+from kubepulse.remediation.pack import EvidenceLevel
 from kubepulse.remediation.prompt import INCIDENT, load_prompt, render
 from kubepulse.remediation.provider import (
     Attempt,
@@ -123,6 +124,7 @@ class AnalysisConfig:
     mask: tuple[str, ...] = ("ips", "hostnames", "tokens")
     chain: ChainConfig = field(default_factory=ChainConfig)
     prompt_version: str = INCIDENT
+    level: EvidenceLevel = "full"  # another one only in experiments
 
     def params(self, *, structured_output: bool, attempt: int) -> dict[str, Any]:
         """ProviderCall `params` (data-formats §6)."""
@@ -209,6 +211,7 @@ def prepare(inputs: IncidentPackInputs, config: AnalysisConfig) -> PreparedAnaly
         log_templates=inputs.log_templates,
         findings=inputs.findings,
         kb_entries=inputs.kb_entries,
+        level=config.level,
     )
     messages = render(load_prompt(config.prompt_version), pack)
     return PreparedAnalysis(

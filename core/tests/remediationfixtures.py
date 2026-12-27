@@ -23,7 +23,7 @@ from conftest import DATA_DIR, S1_ID, S1_POSITIVE, SCHEMA_PATH, TEST_KB, snapsho
 DATA: Final = DATA_DIR
 S1_REPLAY: Final = DATA / "remediation" / "s1-replay.json"
 S1_PROMPT_SHA256: Final = "2034b4369b0fa0bec004ddc03e34103fa145d5d61751e3c70feda771deb13f19"
-S1_UNGROUNDED_PROMPT_SHA256: Final = "ba776774d7e86711350b78e2db1e216e4f627bfa739ac5d9dccd3147f84f1fea"
+S1_UNGROUNDED_PROMPT_SHA256: Final = "eba86339a45df20299145a75bbf89714a210d6b097c5e85a0a8c717fea3f2216"
 S1_TARGET: Final = {
     "apiVersion": "crd.projectcalico.org/v1",
     "kind": "BGPPeer",

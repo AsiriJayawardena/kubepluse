@@ -128,6 +128,7 @@ def test_ungrounded_baseline_has_only_the_finding_and_the_object() -> None:
     assert [(i.id, i.kind) for i in pack.items] == [("F1", "finding"), ("G1", "yaml")]
     assert pack.metadata["r_items"]["count"] == 0  # E3: the baseline gets no release notes either
     assert not pack.grounded
+    assert s1_finding()["kb_id"] not in messages[1]["content"]  # its name says what changed
     assert prompt_sha256(messages) == S1_UNGROUNDED_PROMPT_SHA256
     grounded_system = s1_build()[2][0]["content"]
     assert messages[0]["content"] == grounded_system  # same skeleton and schema

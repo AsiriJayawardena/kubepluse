@@ -10,7 +10,7 @@ Whether a change works is not decided here: `plan` puts every draft through the 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -31,6 +31,7 @@ from kubepulse.incidents.links import (
     network_infrastructure,
     restart_only,
     trigger_cutoff,
+    views,
 )
 from kubepulse.incidents.model import Incident, format_time, key_kind, parse_time
 from kubepulse.incidents.rollback import compute_rollback
@@ -136,16 +137,34 @@ class IncidentCase:
         owned = [
             rs
             for rs in self.snapshot.objects_of("ReplicaSet", "apps")
-            if _revision(rs)
+            if revision_number(rs)
             and any(
                 o.get("uid") == uid and o.get("controller")
                 for o in rs["metadata"].get("ownerReferences") or ()
             )
         ]
-        return tuple(sorted(owned, key=_revision, reverse=True))
+        return tuple(sorted(owned, key=revision_number, reverse=True))
 
 
-def _revision(obj: Obj) -> int:
+def incident_case(
+    incident: Incident | Mapping[str, Any],
+    changes: Iterable[Any],
+    snapshot: Snapshot,
+    now: datetime | None = None,
+) -> IncidentCase:
+    """The incident (§9) with those of the change records (§8) that are linked to it. Without `now`, the
+    time the snapshot was taken counts."""
+    incident = incident if isinstance(incident, Incident) else Incident.from_dict(incident)
+    linked = {*incident.linked_changes, incident.cause.change_id}
+    return IncidentCase(
+        incident,
+        tuple(c for c in views(changes) if c.id in linked),
+        snapshot,
+        now or parse_time(snapshot.meta.collected_at) or datetime.fromtimestamp(0, UTC),
+    )
+
+
+def revision_number(obj: Obj) -> int:
     """The number the Deployment controller gives each version; 0 without one."""
     text = str(((obj.get("metadata") or {}).get("annotations") or {}).get(REVISION) or "")
     return int(text) if text.isdigit() else 0
@@ -218,10 +237,10 @@ def previous_revision(case: IncidentCase, offered: Sequence[Obj] = ()) -> Iterat
         reason = "the earlier version differs only in the time of its restart"
     yield Draft(
         PREVIOUS_REVISION,
-        f"Go back to revision {_revision(earlier)} of {label(deployment)}",
+        f"Go back to revision {revision_number(earlier)} of {label(deployment)}",
         deployment,
         sets=(earlier, newest),
-        undo=f"Goes back to revision {_revision(newest)}, the version that runs now",
+        undo=f"Goes back to revision {revision_number(newest)}, the version that runs now",
         unknown=_was_ready(earlier) + ", but only applying it shows whether the app recovers",
         reason=reason,
     )

@@ -85,8 +85,13 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 | Unsafe or failed | `$support-error` | Outline circle with × | Unsafe: reason, Failed, Not ready |
 | In progress | `$icon-secondary` | In-progress (half-filled) circle | Pending, Running, Connecting, Reconnecting |
 | Skipped or unknown | `$icon-secondary` | Outline circle | Skipped, Unknown, Missing |
+| Partly done | `$icon-secondary` | Circle with − | "2 passed, 5 not run", Partly works |
+| Waiting for a person | `--kp-accent` | Circle with dots | Waiting for your approval |
+| Undone | `$support-caution-minor` | Return arrow | Undone |
 
-- `StateLabel` renders these six states; the text is always shown, so the label can name the specific condition ("Canary mesh down: Unreachable").
+- `StateLabel` renders these nine states; the text is always shown, so the label can name the specific condition ("Canary mesh down: Unreachable").
+- **A checkmark is a claim.** A set of checks gets one only when every check ran and passed; with any check not run it is "Partly done" and the text counts both. A finished job gets one only when its result is usable: a job whose answer was rejected is "Failed: rejected by the schema check", not "Completed". A fix gets one only when every signal was measured and met, or a person kept it.
+- **Model text** carries a plain gray `Tag` "AI". Carbon's own AI label is not used, because it is drawn with gradients (principle 5).
 - A value core hasn't reported is shown as "Not reported yet" (or "Not available yet" for features core doesn't serve), never as a default or zero.
 
 - A severity renders as icon plus text (`SeverityLabel`), never as a coloured badge alone.
@@ -101,7 +106,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 
 ### UI shell
 
-- **Header** with global actions: live-status indicator, notifications, theme, and the token or user. The live-status indicator is a `StateLabel` in a polite status region: Live, Connecting, Reconnecting, or Offline once the stream has been down for over 10 s. Below `md` it shows its icon shape only (the label stays for screen readers and in its tooltip); every global action stays in the header at 360 px.
+- **Header** with global actions: the fixing indicator (only while fixing is on, "Fixes" below), live-status indicator, notifications, theme, and the token or user. The live-status indicator is a `StateLabel` in a polite status region: Live, Connecting, Reconnecting, or Offline once the stream has been down for over 10 s. Below `md` it shows its icon shape only (the label stays for screen readers and in its tooltip); every global action stays in the header at 360 px.
 - **SideNav** (Carbon `SideNav`; Carbon's own hover and focus expansion is off, so it opens only on request):
 
   | Width | Default | On request |
@@ -114,10 +119,10 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 - **Entries, grouped** under small headings (`label-01`, `$text-helper`), separated by space, not lines:
   - **Monitor:** Overview, Nodes, Detections, Timeline
   - **Upgrade:** Upgrade readiness, Findings, Rollouts
-  - **Investigate:** Incidents, Workloads
+  - **Investigate:** Incidents, Fixes, Workloads
   - **System:** Settings, Audit log
 - **Not built yet** (a placeholder page): the entry stays, with its label in `$text-helper` and a gray "Soon" `Tag`. Its page says so plainly, lists what it will show and links to what works today, so it never looks broken.
-- **Badges:** a count beside an entry when it is non-zero: open findings on Upgrade readiness, detections in the last 24 h at investigate or above on Detections, open incidents on Incidents (all from the overview). Visual only; screen readers get the count as the link's description, so the link's name stays its label. In the rail the count sits on the icon's corner.
+- **Badges:** a count beside an entry when it is non-zero: open findings on Upgrade readiness, detections in the last 24 h at investigate or above on Detections, open incidents on Incidents, fixes waiting for approval on Fixes (all from the overview). Visual only; screen readers get the count as the link's description, so the link's name stays its label. In the rail the count sits on the icon's corner.
 - **Active entry:** Carbon's selected style (`$background-selected` and the 3 px `$border-interactive` indicator, a functional indicator per principle 5) and `aria-current="page"`.
 
 ### Responsive layout
@@ -135,8 +140,10 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 - **Coverage** is a row of counts (Applicable, Evaluated, Fired, Manual, Skipped; non-zero Fired, Manual and Skipped tinted `--kp-accent-subtle`), with the same information as one sentence for screen readers.
 - **Findings tables:** the KB entry's title is the main text with its id below in small Plex Mono; messages show two lines with "More". Findings with the same KB entry, severity, status, field and message (apart from the object's name) are one row, "Affects 3 nodes", that expands to each object's finding; the message shows the name as "‹name›". A "Group similar findings" checkbox turns grouping off.
 - **Finding detail** leads with the plain message and "What to do" (on `--kp-accent-subtle`), then the summary, the evidence, and the KB entry: its sources with quotes first, then what it checks. The review state is a quiet gray `Tag` ("Draft: not yet verified by the author"). The curator's research notes are for KB reviewers: collapsed at the end under "Curator notes (for KB reviewers)".
-- **Open a pull request** (Finding detail, in each suggestion card; api.md "Pull requests"). Only in pull-request mode: the button shows when the suggestion is valid and `GET /about` says `remediation.mode` is `pull-request` (when `/about` is not available it shows and `pull-request-disabled` is handled in words). It is disabled once writes are known off (auth mode `none`) and while a request runs; no merge or apply control exists anywhere. A confirmation dialog states: "Open a pull request in ‹repo› on branch `kubepulse/fix-‹id›`. KubePulse never merges it and never changes the cluster." (core does not expose the repository before a request, so the dialog says "your GitOps repository"; the card shows the real one). The result is a PR card: a `StateLabel` (Opening, Open, Merged, Closed, Failed; Merged is `ok`, Closed `unknown`, Failed `failed`), a link to the request (opens a new tab), repository, base and branch, the file path with the mapping method (Argo CD, Flux, path mapping) and its detail, formatting ("Comments and layout kept" or "Rewritten: the file lost its comments, so review the whole diff"), the notes, and "Found on its branch after an earlier attempt" for `adopted`. The card follows SSE `remediation.updated` (`pull_request_state`) and re-reads while open (once a minute, as core re-reads the host); a `check_error` shows as a warning that the state may be stale. Every problem has words: 403 `writes-disabled`, 422 `pull-request-disabled`, `gitops-not-configured`, `suggestion-not-eligible`, `no-file-mapping`, `patch-not-applicable` (with core's reason and notes), 409 `pull-request-exists` (a link) , `pull-request-in-progress`, `branch-exists`, 502 `git-host-error`, 503 `git-host-unavailable` (wait `Retry-After`) and 500.
-- **Overview** order: health first (nodes ready, node agents, metrics store, detections, open findings, incidents, rollouts), then the charts, then the upgrade context (Kubernetes version, last assessment). The rollouts tile names the watched rollout's versions and recommendation and links to its monitor.
+- **Open a pull request** (Finding detail, in each suggestion card; api.md "Pull requests"). Only in pull-request mode: the button shows when the suggestion is valid and `GET /about` says `remediation.mode` is `pull-request` (when `/about` is not available it shows and `pull-request-disabled` is handled in words). It is disabled once writes are known off (auth mode `none`) and while a request runs. No merge control exists anywhere, and nothing on this card changes the cluster. A confirmation dialog states: "Open a pull request in ‹repo› on branch `kubepulse/fix-‹id›`. KubePulse never merges it and never changes the cluster." (core does not expose the repository before a request, so the dialog says "your GitOps repository"; the card shows the real one). The result is a PR card: a `StateLabel` (Opening, Open, Merged, Closed, Failed; Merged is `ok`, Closed `unknown`, Failed `failed`), a link to the request (opens a new tab), repository, base and branch, the file path with the mapping method (Argo CD, Flux, path mapping) and its detail, formatting ("Comments and layout kept" or "Rewritten: the file lost its comments, so review the whole diff"), the notes, and "Found on its branch after an earlier attempt" for `adopted`. The card follows SSE `remediation.updated` (`pull_request_state`) and re-reads while open (once a minute, as core re-reads the host); a `check_error` shows as a warning that the state may be stale. Every problem has words: 403 `writes-disabled`, 422 `pull-request-disabled`, `gitops-not-configured`, `suggestion-not-eligible`, `no-file-mapping`, `patch-not-applicable` (with core's reason and notes), 409 `pull-request-exists` (a link) , `pull-request-in-progress`, `branch-exists`, 502 `git-host-error`, 503 `git-host-unavailable` (wait `Retry-After`) and 500.
+- **Overview** order: "Needs attention" first, then health (nodes ready, node agents, metrics store, detections, open findings, incidents, rollouts), then the charts, then the upgrade context (Kubernetes version, last assessment).
+  - **Needs attention** lists what a person has to act on, the most urgent first: a failed undo, a rollout on `pause`, open incidents (severity, then age; at most five and a link to the rest), fixes waiting for approval, and failing health checks. Each is one line with its `StateLabel` or `SeverityLabel` and one link. With nothing to report it is one line: "Nothing needs attention", with the time of the last answer from core.
+  - Health tiles are quiet while healthy: the value and its context, no emphasis. The rollouts tile names the watched rollout's versions and recommendation and links to its monitor.
 - **Recommendations** render as `StateLabel`s: Continue, Investigate, Pause rollout, each with the risk. A rollout with no recommendation yet (no metrics store, or no scored window) shows "Not evaluated" (outline circle), never Continue. When `hysteresis.state` is below the action the label adds "clearing" ("Pause rollout, clearing: this window alone gives Continue"); when above it, "rising".
 - **Rollouts** (`/rollouts`): the watched rollout first, on a `$layer-01` panel: versions, kind, recommendation, cohort progress (a Carbon `ProgressBar`, upgraded nodes out of all) and the current step. Then a table of rollouts (cards below `md`) with a phase filter (default: ended) and cursor paging. With no rollout at all, the empty state explains auto-detection and the RolloutMonitor resource.
 - **Rollout monitor** (`/rollouts/:id`), in this order: a `Banner` (error) while the action is `pause` and the rollout is watched; the summary (versions, phase and reason, origin, kind, duration); the recommendation (action, risk, since, and each reason detection with its explanation and node); the step timeline; the cohort chart; risk over time; the rollout's detections with mode and step filters.
@@ -147,9 +154,9 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
   - the **likely cause** panel on `--kp-accent-subtle`: the rule's sentence, the rule id, the confidence labelled "rule-based, not calibrated", and the likely trigger change, linked to its entry under Linked changes;
   - **Explain with AI** (api.md "Incident analyses"; data-formats §9 "IncidentAnalysis"), described below;
   - the incident's timeline, oldest first: opened, re-opened, resolved, each trigger in words, and each linked change (the first 25, then "Show all");
-  - **linked changes**, each with its summary, tool, actor and time, the diff behind "Show details and diff", and its **rollback proposal**. When core offers one: "Proposal only: KubePulse never applies changes", the description, the steps, the JSON Patch in a copyable code block that scrolls inside itself, the notes and the undo. When core refuses: "No rollback offered" and core's reason in plain words. **No apply control exists anywhere.** A notice names linked changes the change journal no longer holds;
+  - **linked changes**, each with its summary, tool, actor and time, the diff behind "Show details and diff", and its **rollback proposal**. When core offers one: "Proposal only: nothing on this page changes the cluster", the description, the steps, the change before and after, the JSON Patch in a copyable code block that scrolls inside itself, the notes and the undo. When core refuses: "No rollback offered" and core's reason in plain words. **No approval exists on this page:** with fixing on, "Find a fix" leads to the fix page, the only place that has one ("Fixes" below). A notice names linked changes the change journal no longer holds;
   - the affected pods, nodes (linked) and workloads (linked), and the linked findings (linked to Finding detail).
-- **Explain with AI** (a section after the likely cause, anchor `#explain`). Advise only: "Advise only: KubePulse never applies changes" leads the section, and **no apply control exists anywhere** in it.
+- **Explain with AI** (a section after the likely cause, anchor `#explain`). Advise only: "Advice only: nothing here changes the cluster" leads the section, and **no approval exists** in it.
   - **The action:** one primary button, "Explain with AI", or "Explain again" once the incident has an analysis. Like Suggest a fix it follows the auth model: once the session knows writes are off (a 403 `writes-disabled`, auth mode `none`) it is disabled and the section says how to turn on token mode (and offers Sign in). It is also disabled after a 403 `analysis-disabled` or `remediation-disabled` (said in words), while the shown analysis is queued or running, and while a `Retry-After` wait runs (the seconds left are shown).
   - **Following the job:** the POST answers 202 `{id, reused: false}` (a new job) or 200 `{id, reused: true}`; both are followed through `GET /analyses/{id}`. A reused answer adds an info notice: core already analysed this exact evidence with the same provider and model, so it answered with that analysis and called no model. A 409 `analysis-in-progress` follows its `analysis_id` instead. SSE `analysis.updated` refetches the job; while it is queued or running it also polls, every 3 s while the live stream is not Live and every 15 s while it is. Queued and running show Carbon `InlineLoading` ("Waiting to start", "Building the evidence pack and asking the model").
   - **Refusals in words:** 403 `writes-disabled`, `analysis-disabled` (`incidents.explain: off`) and `remediation-disabled` (`remediation.mode: none`); 401 (sign in); 404 (the incident is gone); 422 (a malformed id); 429 `too-many-jobs` and 503 `cache-not-synced` with the `Retry-After` wait (10 s when core sends none); 500 `pack-failed`; anything else as core's detail.
@@ -181,6 +188,65 @@ Built from core's `GET /workloads/{ns}/{kind}/{name}` and the stores around it. 
 - **Recent events:** as in "Kubernetes Events" above. The pods core lists, and the ReplicaSets or Jobs their names derive from, are matched exactly; a replaced pod is matched by the `<workload>-` name prefix unless a longer-named sibling workload in the namespace owns the name. The section says so.
 - **Findings:** the namespace's findings of the workload's kind (`status=all`, every page) filtered to this name, in the findings table.
 - **Risk and log templates:** an info notice "Not available yet": core scores nodes, not workloads, and does not read log templates yet.
+
+### Fixes (`/fixes`, `/fixes/:id`)
+
+The ninth view (ADR-0011; api.md "Fixes"; states and fields in data-formats §11). `/fixes` lists fixes: waiting for a person (a failed undo first), in progress, then history with cursor paging. `/fixes/:id` shows one. Finding and incident pages show a one-line summary of their latest fix that links there, and the button "Find a fix".
+
+**Approval exists only on `/fixes/:id`.** The page reads, top to bottom:
+
+1. Title (the candidate's title), the state, where it comes from (linked), and when the plan expires.
+2. The stages Evidence, Model, Checks, Approval, Watching, each with its duration once it has ended.
+3. The panel for the current state (table below).
+4. The other candidates and what was left out, each with its reason.
+5. Evidence sent to the model, the checks, the exact patch (copyable), and the history from `timeline`.
+
+**The approval panel** (`awaiting_approval`) shows the computed change first and the model's words second, because an explanation can hold a wrong detail while the pick is right:
+
+| Line | Content |
+|---|---|
+| Lead | "Nothing has changed yet. If you approve, KubePulse changes one object." |
+| Object | Kind, name, namespace and cluster name |
+| Change | Each `diff` entry: path, the old value with `−`, the new value with `+`. A hidden value reads "hidden: KubePulse does not store it" |
+| Effect | "Restarts the pods of this workload" when `restarts_pods`, and `effect.detail` |
+| Works when | `works_when`, held for `hold_s`, decided within `wait_s` |
+| If it does not | "KubePulse puts the old values back by itself", with `undo_summary` |
+| Warnings | Every `borderline` flag, and "Cannot tell" with the reason when `effect.result` is `unknown` |
+| Why | `choice.explanation` as plain text with the tag "AI", its citations with title and source, the model's name and "runs in your cluster" when `/about` says so. With `by: rules`: "Chosen by fixed rules, because the model gave no answer" and the reason. With "none": "The model found no action that fits", and nothing is preselected |
+| Another fix | The other candidates as a radio group. One that cannot be approved is disabled and says why |
+| Your name | Required, at most 80 characters, "stored as you type it, not verified" |
+
+Guards against an accidental approval:
+
+- The button reads "Approve and change ‹Kind› ‹name›". It is inactive until the box "I have read this change to ‹Kind› ‹name› in ‹namespace›" is ticked and a name is given, and for one second after the panel appears or its content changes.
+- Focus is never placed on it. Opening the page focuses the title; when the state arrives live, focus stays where it is and a polite message announces it. The button is not a submit button and has no shortcut, so Enter works only when the button itself has focus. Tab order: the choice, the name, the box, Decline, Approve.
+- A double click sends one request, and the request carries the `plan_hash` that is on the screen. When the plan or the choice changes, the tick clears and the panel says what changed. 409 `plan-changed` shows the new plan and never repeats the request.
+- The panel never animates, and nothing above it changes height, so it cannot move under the pointer.
+- Decline is always active, the same size, and takes an optional reason.
+
+**What each state shows** (every time stamp is absolute, with the age beside it):
+
+| State | Panel |
+|---|---|
+| `planning`, `choosing`, `checking` | The active stage, the elapsed time, "usually about 3 min" from `typical_choice_seconds`, Cancel, and "You can leave this page. Fixes shows a number when it is ready." |
+| `awaiting_approval` | The approval panel |
+| `applying` | "Changing ‹Kind› ‹name›", approved by and at |
+| `verifying` | One row per signal: label, source, before, target, now, `StateLabel`; the time by which it is decided; "Undo now" |
+| `partly_works` | "Partly works" with the signals, "Keep this change" and "Undo" |
+| `undoing` | "Putting the old values back", and why |
+| `fixed` | "Worked", by which signals and when, or "Kept by ‹name›" |
+| `undone` | "Undone: the old values are back", and why. The incident or finding stays open |
+| `undo_failed` | See below |
+| `superseded` | "Someone else changed the same field", who and when. Their change stays |
+| `no_action` | "No fix to offer", what was left out and why, and the candidates that are advice only |
+| `refused`, `failed` | "Nothing was changed", with `error` and "Try again" |
+| `rejected`, `expired` | "Declined" or "Expired": nothing was changed, with "Ask again" |
+
+- **"No fix to offer" is the program's answer, "Declined" a person's.** The two never share a word.
+- **A failed undo** raises an error `Banner` on every page until a person confirms it. It says which values are live now (`remaining`), why the undo failed, and the command to run. The banner follows the stored state, not the event, so a tab opened later shows it too.
+- **When fixing is not possible,** the page stays readable and only the approval panel is replaced by the reason: off in the chart (which value to set), paused (who, when, Resume), a failed undo that waits for confirmation, a read-only dashboard, not signed in, or not approvable (core's reason). "Copy patch" stays, and "Open a pull request" where that mode is on.
+- **The fixing indicator** in the header: "Fixing on" with the number waiting (icon only below `md`), or "Fixing paused". Its menu says since when and by whom, and has "Pause fixing": one click, no dialog. Resuming goes through a dialog that says what it allows and focuses Cancel. A pause stops new approvals at once; a change that is being watched is still judged and, if needed, undone.
+- Below `md` the approval panel stacks label above value; the buttons are full width, Decline first.
 
 ### Settings (`/settings`)
 
@@ -261,6 +327,10 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | `analysis.updated` | `completed` with outcome `rejected`, or `failed` | warning | Toast with "View analysis" (none on that incident's page) + panel |
 | `analysis.updated` | `queued` or `running` | none | The incident page updates in place; no notification |
 | `settings.changed` | another operator changed a runtime setting (none for this tab's own save, which has its own "Settings saved" toast) | info | Toast with "View settings" (none on Settings, which refreshes in place) + panel |
+| `fix.updated` | `awaiting_approval` | info | Toast with "Review fix" (none on that fix's page) + panel; the badge on Fixes |
+| `fix.updated` | `fixed`, `undone`, `partly_works`, `superseded` | info, warning, warning, info | Toast with "View fix" (none on that fix's page) + panel |
+| `fix.updated` | `undo_failed` | error | Banner on every page until acknowledged + panel |
+| `fix.updated` | any other state | none | The fix page updates in place |
 | `change.recorded` | any | none | Timeline and workload pages update live; no notification |
 | Stream disconnected for over 10 s | | warning | Header live indicator; inline notice on live views |
 
@@ -283,10 +353,35 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 - **Risk:** any script running on core's origin can read `localStorage`, so an XSS bug would expose the token.
 - **Mitigations:** the strict CSP (`script-src 'self'`, no inline scripts, `connect-src 'self'`); no third-party origins or scripts; the token is a dashboard bearer token only, never a cluster credential; clearing on 401 and sign-out. A leaked token is rotated by the operator in the chart values.
 
-## Type and motion
+## Type
 
-- Carbon productive type tokens. Ids, YAML and metric names use `code-01` / `code-02` in Plex Mono.
-- Carbon productive motion. Under `prefers-reduced-motion`, there are no transitions; live updates swap content in place.
+Carbon productive type tokens. Ids, YAML and metric names use `code-01` / `code-02` in Plex Mono.
+
+## Motion
+
+Motion shows what changed and where it went. It never delays data and never decorates. Durations and curves are Carbon's motion tokens, always the productive curves, except for the verdict of a fix (expressive). There is no animation library: CSS transitions, and React Router's view transitions where the browser has them.
+
+| Where | Behaviour | Duration |
+|---|---|---|
+| Page change | Only the content region cross-fades; header and nav stay still. Back and forward do not animate | `$duration-moderate-01` (150 ms) |
+| Loading | A skeleton with the layout of the page it stands for, shown only after 150 ms; the content fades in. A page keeps its real title while it loads when the link already knew it | `$duration-moderate-01` |
+| Live rows | Up to five new rows fade in with a `--kp-accent-subtle` tint, removed rows fade out, neighbours slide. While the reader has scrolled into the list, or points at it or has focus in it, new rows wait behind a button "3 new incidents" | `$duration-fast-02` (110 ms), the tint `$duration-slow-02` (700 ms) |
+| Numbers, badges, states | The new value shows at once and its tint fades. Nothing counts up | `$duration-slow-02` |
+| Charts | The library's animation stays off; the first drawing fades in once | `$duration-moderate-01` |
+| Nav, panels, drawers, modals | Slide and fade with `transform` and `opacity`, in and out | `$duration-moderate-02` (240 ms) |
+| Toasts | Slide in, fade out, neighbours slide. More than three collapse into "2 more", which opens the panel | `$duration-moderate-02` |
+| Long jobs | The text of the stage cross-fades when the stage changes; only the active stage's spinner loops | `$duration-fast-02` |
+| Verdict of a fix | "Worked" and "Undone" fade in once. "Undo failed" appears at once | `$duration-slow-01` (400 ms) |
+
+- **Never animated:** what is under the pointer or has focus, the approval panel, errors, clock ticks, a poll that returned the same data, hidden tabs, and layout properties (`width`, `height`, `margin`, `top`), except a small disclosure the reader opened.
+- **Long jobs** (a suggestion, an explanation, a fix being planned) show the stage, the elapsed time, the usual time when core reports one, and that the reader may leave. When one ends elsewhere, a toast says so.
+- **Reduced motion** (`prefers-reduced-motion: reduce`): the same content in the same order, without movement and without fades. A global rule covers Carbon's components too. It sets 0.01 ms instead of none, so that end events still fire.
+- **Budget** (to be measured in the browser tests, on demo data with a 4x CPU slowdown): 95% of frames within 16.7 ms, no animation task over 50 ms, layout shift at most 0.1.
+
+## Moving between pages
+
+- A followed link opens at the top of its page and moves focus to the title; back and forward return to the old position. A link to a section scrolls to it and focuses its heading.
+- A load error offers "Try again". When a lazily loaded page file is gone because core was upgraded, the page says "KubePulse was updated" and offers "Reload".
 
 ## Accessibility
 
@@ -305,5 +400,10 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | No IBM branding | A test asserts that the rendered header text is exactly "KubePulse" |
 | Visual regressions | Playwright screenshots of every route, dark and light, at 360, 768, 1280 and 1920 px, against the mocked API; reviewed on change. `pnpm dev:mock` serves the same demo data for manual checks |
 | No sideways scroll | The Playwright screenshot run (Phase 4) fails a route whose page is wider than a 360 px viewport; until then the manual screenshot check reports it. Unit tests cover the shell modes and the table card layout by stubbing `matchMedia` widths |
+| Approval guards | Unit tests: never focused by the app, Enter elsewhere sends nothing, the tick clears on a new plan, the one-second guard, one request per double click, the hash sent is the hash shown, no approval on any other route or while fixing is off or paused |
+| Checkmarks are honest | A unit test over every combination of check results: a checkmark appears only when all ran and passed |
+| Motion lives in one place | A unit test reads the sources: `transition`, `animation` and `@keyframes` appear only in `ui/src/motion/` and `ui/src/theme/` |
+| Reduced motion | Unit tests with `matchMedia` answering "reduce": no page transition and no scripted animation runs. Playwright reads computed styles |
+| Bundle size | `scripts/check-dist.mjs` fails the build above 255 kB for the main script, 125 kB for the main CSS or 25 kB for the fixes chunk (gzip). The CSS limit drops to 85 kB once only the used Carbon components are imported |
 | Mock API never shipped | `src/mock/` and `src/test/` are dev and test only: ESLint blocks imports of them from app code, and `scripts/check-dist.mjs` fails the build if the mock's sentinel or fixture data reaches `dist/` |
 | Reference page | A dev-only `/__design` route shows tokens, the palette, status labels and every notification surface in both themes |

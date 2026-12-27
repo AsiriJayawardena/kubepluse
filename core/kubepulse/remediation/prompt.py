@@ -1,10 +1,11 @@
-"""Versioned prompt templates (`prompts/<name>.v<N>.md` plus `<name>.v<N>.schema.json`).
+"""Versioned prompt templates (`prompts/<name>.v<N>.md`).
 
-Two templates exist: `remediate.v1` (a finding's grounding pack, data-formats §6) and `incident.v1`
-(an incident's evidence pack, data-formats §9). Both render the same way.
+`remediate.v1` (a finding's grounding pack, data-formats §6) and `incident.v1` (an incident's evidence
+pack, data-formats §9) render the same way: a system section with the rules and the JSON Schema of
+`<name>.v<N>.schema.json`, and a user section with the items. `choose.v1` (the pick of a fix, data-formats
+§11) has sections of its own and a schema per request: `kubepulse.fixes.choose` puts it together.
 
-A template has a system section (rules and the JSON Schema) and a user section (the items). Pack
-items go into delimited data blocks only:
+Pack items go into delimited data blocks only:
 
     <item id="G1" kind="yaml" source="object crd.projectcalico.org/BGPPeer//peer">
     ...
@@ -21,7 +22,7 @@ from __future__ import annotations
 import functools
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -32,6 +33,7 @@ from kubepulse.remediation.provider import Message
 PROMPTS_DIR: Final = Path(__file__).resolve().parent / "prompts"
 REMEDIATE: Final = "remediate.v1"
 INCIDENT: Final = "incident.v1"
+CHOOSE: Final = "choose.v1"
 
 
 class SentItems(Protocol):
@@ -41,8 +43,9 @@ class SentItems(Protocol):
     def sent(self) -> Sequence[PackItem]: ...
 
 
-_SECTION = re.compile(r"^<!-- section: (system|user) -->\s*$", re.MULTILINE)
+_SECTION = re.compile(r"^<!-- section: ([a-z_]+) -->\s*$", re.MULTILINE)
 _BLOCK_TAG = re.compile(r"<(/?)(item)", re.IGNORECASE)
+_CHOICE_TAG = re.compile(r"<(/?)(item|action)", re.IGNORECASE)
 
 
 class PromptError(Exception):
@@ -57,29 +60,43 @@ class PromptTemplate:
     schema: dict[str, Any]
 
 
-@functools.cache
-def load_prompt(version: str = REMEDIATE) -> PromptTemplate:
+def _read(version: str, ending: str) -> str:
     if not re.fullmatch(r"[a-z]+\.v[0-9]+", version):
         raise PromptError(f"bad prompt version {version!r}")
     try:
-        text = (PROMPTS_DIR / f"{version}.md").read_text(encoding="utf-8")
-        schema = json.loads((PROMPTS_DIR / f"{version}.schema.json").read_text(encoding="utf-8"))
+        return (PROMPTS_DIR / f"{version}{ending}").read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
         raise PromptError(f"prompt {version} cannot be loaded ({exc.__class__.__name__})") from None
-    parts = _SECTION.split(text)
-    # parts: [preamble, "system", body, "user", body]
-    sections = dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+@functools.cache
+def load_sections(version: str) -> Mapping[str, str]:
+    """The sections of a template by name."""
+    # parts: [preamble, name, body, name, body, ...]
+    parts = _SECTION.split(_read(version, ".md"))
+    return {name: body.strip() for name, body in zip(parts[1::2], parts[2::2], strict=True)}
+
+
+@functools.cache
+def load_prompt(version: str = REMEDIATE) -> PromptTemplate:
+    sections = load_sections(version)
+    try:
+        schema = json.loads(_read(version, ".schema.json"))
+    except ValueError as exc:
+        raise PromptError(f"prompt {version} cannot be loaded ({exc.__class__.__name__})") from None
     if set(sections) != {"system", "user"}:
         raise PromptError(f"prompt {version} needs a system and a user section")
-    system, user = sections["system"].strip(), sections["user"].strip()
+    system, user = sections["system"], sections["user"]
     if "{{schema}}" not in system or "{{items}}" not in user or "{{items}}" in system:
         raise PromptError(f"prompt {version}: {{{{schema}}}} belongs in system and {{{{items}}}} in user")
     return PromptTemplate(version, system, user, schema)
 
 
-def escape_block(text: str) -> str:
-    """Item text that cannot open or close a data block."""
-    return _BLOCK_TAG.sub(lambda m: f"&lt;{m.group(1)}{m.group(2)}", text)
+def escape_block(text: str, *, actions: bool = False) -> str:
+    """Item text that cannot open or close a data block. `actions` is for prompts that also put actions
+    into blocks."""
+    tag = _CHOICE_TAG if actions else _BLOCK_TAG
+    return tag.sub(lambda m: f"&lt;{m.group(1)}{m.group(2)}", text)
 
 
 def _attribute(value: str) -> str:

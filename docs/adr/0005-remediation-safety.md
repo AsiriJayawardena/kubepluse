@@ -39,6 +39,7 @@ RQ3 and RQ4 put an LLM in the loop for production clusters. Wrong or unsafe chan
 5. **Privacy.** Redaction (IPs, hostnames, tokens; namespaces and labels optional) runs before any provider call and on PR bodies. A local-model option covers air-gapped clusters.
 6. **Audit.** Every provider call is stored: redacted prompt and its hash, response, model, parameters, latency, tokens, cost.
 7. **Research controls.** The ungrounded baseline uses the same prompt skeleton and schema with only F1 and the object YAML. Prompts are frozen before E3 and E4.
+   - *Note, 2026-12-27:* F1 as the product builds it already holds KB knowledge. Its evidence names the answer of S2 (the new API version) and of S11 (the coming taint), and the KB id names the change. The baseline therefore gets a shorter F1: the object, the field and the two versions. A level in between adds the cluster objects, the quoted sources and the release notes, but nothing that we wrote. Data-formats §6, "Evidence levels", has the exact contents. No E3 or E4 result existed before this change.
 
 ## Consequences
 

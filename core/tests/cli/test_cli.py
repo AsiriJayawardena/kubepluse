@@ -126,18 +126,6 @@ def test_serve_missing_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixt
 
 
 @pytest.mark.parametrize(
-    ("argv", "phase"),
-    [
-        (["remediate", "--finding", "f_1"], 3),
-        (["remediate", "--help"], 3),
-    ],
-)
-def test_stubs_exit_2_with_phase(argv: list[str], phase: int, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(argv) == 2
-    assert f"not implemented until Phase {phase}" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
     "argv",
     [
         [],

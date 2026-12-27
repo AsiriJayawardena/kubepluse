@@ -740,10 +740,21 @@ v1 definitions:
 ```
 
 - **Kinds:** `finding` (F1), `kb` (K1: message, `remediation_hint`, check kind and params, sources with quotes), `yaml` (a G object), `node-labels` (a G item listing nodes with their labels and taints only), `release-note` (R: one release-note passage; `source` is the CHANGELOG URL with the release anchor).
-- **F1** holds what the analyzer observed: `id`, `kb_id`, `severity`, `object`, `field`, `evidence`, `current_version` and `target_version`. The finding's `message`, `remediation_hint` and `category` come from the KB entry, so they appear in K1 only; otherwise the ungrounded baseline would see KB text.
+- **F1** holds what the analyzer observed: `id`, `kb_id`, `severity`, `object`, `field`, `evidence`, `current_version` and `target_version`. The finding's `message`, `remediation_hint` and `category` come from the KB entry, so they appear in K1 only. The evidence levels below shorten F1 further.
 - **Order (grounded):** F1, K1, then G items by priority: (1) the finding's object; (2) its controllers; (3) the nodes the evidence names or that carry the KB entry's label or taint keys, at most 20; (4) objects of the same API group whose kind ends in `Configuration` (Calico `BGPConfiguration`); (5) for a workload, the PDBs and Services that select its pods; for a PDB, the workloads it selects; for a webhook configuration, the Services it calls and the workloads behind them (their pod labels match the Service's selector); (6) up to 5 other objects whose selectors use the KB entry's label key. For a webhook configuration (5) comes before (4), because (4) is then every other webhook configuration of the cluster and could use up the budget.
 - **Budget:** item texts are counted after redaction at 4 characters per token (rounded up) against `remediation.grounding.maxContextTokens`. F1 and K1 are always kept, truncated (`…[truncated]`) only when they alone exceed the budget. A G item that does not fit is left out and named in `metadata.dropped`; a G object the cache does not hold is named in `metadata.missing`.
-- **Ungrounded baseline** (`grounded: false`, E3): F1 and the finding's object only, with the same prompt skeleton and schema.
+- **Evidence levels.** Experiments change how much the model is told and nothing else: the instructions and the answer schema stay the same. `metadata.level` records the level. The product uses `full`.
+
+  | Level | F1 | K1 | G and R items |
+  |---|---|---|---|
+  | `object` | `object`, `field`, `current_version`, `target_version` | none | the finding's object |
+  | `sources` | as `object` | the entry's sources: URL and quote | as `full` |
+  | `full` | as above | the whole entry with its hint | in the order above |
+
+  - Below `full` nothing names the KB entry, not even as the `source` of an item: ids such as `k8s-1.24-kubeadm-master-label-removed` say what changed. `evidence` is left out for the same reason. For S2 it holds the replacement of the removed API version, and for S11 the taint that is coming.
+  - The API server converts what it stores, so an object from a `batch/v1beta1` manifest reads `batch/v1`. When the version it was applied with differs from the one the cluster shows, F1 has it as `applied_with` below `full`.
+  - `grounded: false` in the API and in stored suggestions is the level `object`, the **ungrounded baseline** of E3. Until 2026-12-27 that baseline had the whole F1 (note in ADR-0005).
+  - The evidence step of the validation chain (below) checks against the items of that level. A right answer from the model's own memory therefore fails that step at `object`. E3 judges correctness in the sandbox, not by this step.
 - **Object texts** are YAML of the reduced object (§1) without `managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`, the last-applied annotation and `status`.
 - **Credentials by position** are replaced by `"<redacted>"` in every object text and in F1, before redaction and whatever `remediation.redaction` says (`redaction/structural.py`; `Redactor.value` applies it too, so PR bodies and exports get it):
   - in any `command` or `args` list of strings, the NodeFacts flag rule (§2): the value part of a sensitive `--flag=value`, the item after a sensitive `--flag`, and items that are paths to keys, certificates or tokens or look like JWTs. Flag names stay. A short flag such as `-p` is not sensitive by name, so its value stays. A shell script argument (`command: [sh, -c, "app --password x"]`, or `args: ["-c", script]`, for `sh`, `bash`, `ash`, `dash`, `zsh`) is `shlex`-split, flag-redacted and re-joined; an unparsable script is redacted whole;
@@ -1218,6 +1229,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
   - G: at most 8 items;
   - K: at most 3.
 - **Budget:** I1 always goes in, cut (`…[truncated]`) only when it alone exceeds `remediation.grounding.maxContextTokens`. The other items are added in the priority order C, S, E, D, L, G, K while they fit. Each one that does not fit is named in `metadata.dropped`. Items are numbered within their kind and listed in the table's order.
+- **Evidence levels** (§6) exist here too, for experiments. `object` has I1 and the entity's own object. `sources` has every item, but K items hold only their quotes and I1 has no likely cause, cause or linked changes. `full` is the product's pack.
 - **Metadata:** `missing` names linked changes, objects and KB entries the inputs did not hold. When there are no log templates, `metadata.log_templates` says why (`agent.logTemplates` is off, or core does not read them yet).
 
 **Incident analysis prompt** (`core/kubepulse/remediation/prompts/incident.v1.md` with `incident.v1.schema.json`, versioned like `remediate.v1`: change behaviour in a new version, never in place). The contract is §6's:
@@ -1415,10 +1427,31 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 ```
 
 - `by: model` with `candidate_id: null`: the model answered "none". The list stays visible, nothing is preselected, and a person can still approve a candidate.
-- `by: rules`: there is no usable answer from the model. `error` says why (timeout, unreachable, bad answer, `remediation.fix.model: false`).
+- `by: rules`: there is no usable answer from the model. `error` says why, starting with `timeout`, `unreachable`, `bad answer` or another kind of provider failure, or `off` (`remediation.fix.model: false`). `candidate_id` is then the candidate with rank 1, and `explanation`, `model`, `prompt_version` and `latency_ms` are null.
 - `explanation` is model text: untrusted, shown as plain text, never parsed.
+- `latency_ms` counts every request of the pick.
 
-**Model answer** (`choose.v1`): a JSON object with `reason` (written first, at most 700 characters), `choice` (one candidate id or `none`) and `citations` (1 to 5 item ids). The schema is built for each request, so an id that does not exist cannot be answered. The call is a §6 ProviderCall with `kind: fix_choice`.
+**The question to the model** (`choose.v1`: `core/kubepulse/remediation/prompts/choose.v1.md`, sent by `kubepulse.fixes.choose`; like the other prompts it changes only in a new version)
+
+- **Order:** the rules, the evidence, the list of actions, the question. The rules are the same text in every request, so a model server that keeps what it has read can use them again.
+- **Size:** at most 1,500 tokens in all, estimated at 3.2 characters each. That was measured with Qwen2.5 on the development cases; §6 counts 4, which is too many for paths and YAML. A 7B model on 4 CPUs reads about 24 tokens per second, so it needs about a minute. The list may use 450 tokens. The evidence gets what is left, at most 700.
+- **Evidence** (`kubepulse.fixes.evidence`): short items, redacted and put into blocks as in §6.
+  - A finding: `F1` (its message, object, field and versions, and what the analyzer saw), `K1` (the hint and the first two quotes of the knowledge base entry), `G1` (fields of the object, first the ones the finding and the list name) and `R1` (at most one release-note passage).
+  - An incident: `I1` (type, object, signs, and the likely cause that the rules found), `C1` to `C3` (linked changes that can explain it, with their times, the likely cause first) and `G1`.
+- **An action** shows its id, its title and what it changes. The prompt says nothing about `effect`, `unsafe`, `rule_rank` or `approvable`. The pick is the model's own judgement, and in an experiment that keeps dropped changes on the list these would give the answer away.
+- **Text from the cluster** stays inside the blocks and cannot close one, and the rules say that it is data. Whatever it says, the answer can only name an id of the list, and code computed every change on that list.
+- **Answer:** a JSON object with `reason` (written first, at most 700 characters), `choice` (one id) and `citations` (1 to 5 item ids). The schema is built for each request, so an id that does not exist cannot be answered. It is sent as structured output only; the rules describe the three keys for a server that ignores it. An answer that does not match the schema counts as no answer.
+- **"None":** the list has one more action, "None of these actions fixes the problem", with the next free id and a place that the seed decides. Small models choose among what is listed: asked for the word `none` instead, a 1.5B model never said it (development check of 2026-12-26). When the model picks this action, `candidate_id` is null.
+- **Audit:** every request is a §6 ProviderCall with `kind: fix_choice`.
+
+Three other ways to ask for "none" exist for comparison on the development cases, with `kubepulse remediate --none`. The product uses `listed`.
+
+| `--none` | How |
+|---|---|
+| `listed` | As above |
+| `word` | `choice` may be the word `none` |
+| `each` | One question per action: would it fix the problem, yes or no? After more than one yes, a last question with only those actions |
+| `cause` | First the cause in one sentence, asked without the list. Then as in `listed` |
 
 **`plan_hash`** is the sha256 (64 hex digits) of the canonical JSON (sorted keys, no spaces, UTF-8) of the candidates in the RemediationFix, as a list in their order. Those are the candidates that only wait for their dry run; one that is advice only is never sent to the fixer. Without any the hash is null. An approval names the hash the person saw. Core and the fixer use one function for it, `kubepulse.fixer.model.plan_hash`. Each candidate is an object with exactly these keys:
 
@@ -1476,3 +1509,82 @@ Whole numbers are written without a fraction, as the API server returns them.
 - It restores only the fields the fix changed, and only while they still hold the fix's values.
 - For `previous_revision` the fixer stores the name and uid of the replaced ReplicaSet, not its pod template, because a template can hold values KubePulse must not keep.
 - `remaining`, `error` and `command` (what a person can run by hand) are set when the undo failed. `acknowledged` is `{by, stated_name, at}` once a person has confirmed that they saw it.
+
+## 12. A fix from stored data (`kubepulse-remediate/v1`)
+
+`kubepulse remediate` looks for a fix without a cluster and without the service. E3 and E4 use it, and so can anyone who has a snapshot. It changes no cluster. The model gets redacted text only, like everywhere else, but the output file holds real object names.
+
+```
+kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID] | --incident FILE)
+                    [--mode list|text] [--evidence object|sources|full] [--seed N]
+                    [--by model|rules|random] [--none listed|word|each|cause] [--keep-dropped]
+                    [--base-url URL --model NAME [--api-key-file FILE] [--timeout S] | --replay FILE]
+                    [--temperature T] [--max-tokens N] [--audit FILE]
+                    [--allow-namespace NS]... [--allow-object APIVERSION/KIND/NAMESPACE/NAME]...
+                    [--kb DIR] [--schema FILE] [--out FILE] [--fix FILE]
+```
+
+**Input**
+
+| Option | Meaning |
+|---|---|
+| `--snapshot` | The cluster (§1): before the upgrade for a finding, during the trouble for an incident |
+| `--target` | The case is a finding. The analyzer runs on the snapshot with the knowledge base of `--kb`, readiness rules included |
+| `--finding` | Which finding: its id or its KB id. Needed when there is more than one |
+| `--incident` | The case is an incident, from the file described below |
+| `--mode` | `list` (default): code computes the list and one of them is picked (§11). `text`: the model writes a patch itself (§6 for a finding, §9 for an incident) |
+| `--evidence` | The evidence level (§6), `full` unless given |
+| `--by` | Who picks from the list. `rules` takes rank 1. `random` takes one of the candidates or none, all with the same chance |
+| `--none` | How the model can say that nothing fits (§11) |
+| `--keep-dropped` | Leaves complete changes on the list that the plan would drop, to see whether the model takes one |
+| `--seed` | One number for the order of the list, the random pick and the model. 0 unless given |
+| `--allow-namespace`, `--allow-object` | As for the fixer. They decide `approvable` and `plan_hash`; without them every candidate is advice only |
+| `--api-key-file` | A file with the server's API key. Refused when it holds none, and with an `http://` address that is not local to the cluster or this machine (the rule for `apiKeySecret` in config.md) |
+| `--replay` | Takes the answers from an earlier audit file, or from a recording for tests, instead of asking a model. An answer is found by its prompt alone. Two seeds can ask the same question and get different answers, so give each run its own audit file |
+| `--audit` | Every request to a model is added to this file as one line (a §6 ProviderCall) before the next one is sent. Needed with `--base-url` |
+
+**The incident file** is the answer of `GET /api/v1/incidents/{id}`, or the form in which the test harness saves it, `{"status": 200, "body": {…}}`.
+
+- Read are the incident (§9) and `changes` (§8). `likely_trigger` and `rollback` in a change, `missing_changes` and `timeline` are not used: KubePulse works these out again.
+- One key may be added: `events`, the `items` of `GET /api/v1/events?object=…`. A snapshot holds no Events, and the answer about an incident only names them. Only `--mode text` reads this key.
+- Workloads, pods, ReplicaSets and nodes come from the snapshot.
+
+**Output**
+
+```json
+{"format": "kubepulse-remediate/v1", "kubepulse_version": "…",
+ "case": {"kind": "finding", "id": "f_…", "kb_id": "…", "object": {…}, "current_version": "1.23", "target_version": "1.24",
+          "kb_version": "…", "snapshot_id": "…"},
+ "settings": {"mode": "list", "evidence": "full", "by": "model", "none": "listed", "seed": 1, "keep_dropped": false,
+              "provider": "openai-compatible", "model": "…", "temperature": 0.2, "max_tokens": 400},
+ "result": "fix | none | nothing_to_offer | rejected | no_answer",
+ "plan": {"plan_hash": "…", "order_seed": 1, "candidates": [], "dropped": []},
+ "pack": {"items": [{"id": "F1", "kind": "finding", "source": "…"}], "metadata": {}},
+ "choice": {}, "suggestion": null, "analysis": null, "validation": null,
+ "fix": {"source": "…", "patch": {"format": "json-patch", "target": {}, "body": []}},
+ "calls": [{"id": "c_…", "ts": "…", "outcome": "ok", "error": null, "prompt_version": "choose.v1", "prompt_sha256": "…",
+            "tokens_estimate": 1113, "tokens_in": 1040, "tokens_out": 61, "latency_ms": 41000, "response": "…"}],
+ "error": null, "started_at": "…", "completed_at": "…", "code_ms": 35}
+```
+
+- **`case`** for an incident: `{"kind": "incident", "id", "type", "entity", "opened_at", "snapshot_at", "snapshot_id"}`. A snapshot from after the recovery has nothing left to fix, and the two times show it.
+- **`settings`:** `evidence`, `none`, `provider`, `model`, `temperature` and `max_tokens` are null when no model is asked; `by` and `none` are null with `--mode text`.
+- **`result`**
+
+  | Value | Meaning |
+  |---|---|
+  | `fix` | `fix` has the change |
+  | `none` | The model or the random pick said that nothing on the list fits, or the model wrote no patch |
+  | `nothing_to_offer` | The list is empty, so nobody was asked |
+  | `rejected` | `--mode text`: the model's answer failed a check. `fix` still has its patch, if one could be read, because an experiment judges it in the sandbox |
+  | `no_answer` | The model was asked and gave no usable answer; `error` says why. With `--mode list`, `choice` and `fix` then hold what the rules pick, as in the product. An experiment counts this as a failure of the model |
+
+- **`plan`, `choice`** are those of §11, null with `--mode text`. The order of `candidates` is the order the model saw. `choice.by` can also be `random`.
+- **`suggestion`, `validation`** (§6) and **`analysis`** (§9, with a validation report per action) are null with `--mode list`.
+- **`fix`** is a fix file for `scenarios/remediate.sh` (scenarios.md). `--fix FILE` writes this object alone; without a fix no file is written, and an existing file is never overwritten. The whole output is written first, so there is no fix file without it.
+  - For an incident in text mode it is the first action whose patch passed the checks. When none passed (`rejected`), it is the first action that has a patch.
+  - A `previous_revision` has no patch, because the old pod template can hold values that a snapshot does not have. `patch` is null, and `rollout_undo` says what to do instead: `{"apiVersion", "kind", "namespace", "name", "replica_set", "to_revision"}`.
+- **`calls`** has one entry per request, in order, with the response as the model gave it. The prompts are only in the audit file. `tokens_estimate` uses 3.2 characters per token, whatever the server counts.
+- **`code_ms`** is the time for the list, the evidence and the checks of the answer, without the model and without reading the files.
+
+**Exit code:** 0 when there is a result, "none" included; 1 for `no_answer` (the output is still written); 2 for a wrong option, an input that cannot be read or a file that cannot be written. The audit file is opened before the first request, so nothing is sent when it cannot be written. If a later write fails, nothing more is sent and the command ends with 2.

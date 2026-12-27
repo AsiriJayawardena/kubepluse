@@ -5,6 +5,9 @@ Tests and deterministic E3/E4 re-analysis use recordings instead of a model: the
 the prompt it was made from. A prompt that changed (a new template, a different pack) has no
 recording and fails with `no_recording`, which is how a frozen prompt is checked.
 
+The audit file of `kubepulse remediate` (one ProviderCall per line, data-formats §12) works too: a run
+can be checked again without its model.
+
 Recording file (JSON): `{"format": "kubepulse-replay/v1", "recordings": {"<sha256>": {"content": "...",
 "model": "...", "tokens_in": 1, "tokens_out": 2}}}`.
 """
@@ -58,9 +61,14 @@ class ReplayProvider:
 
     @classmethod
     def load(cls, path: Path) -> ReplayProvider:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("format") != FORMAT:
-            raise ValueError(f"{path.name}: not a {FORMAT} file")
+        """The answers of a recording or an audit file. Raises ValueError for anything else."""
+        text = path.read_text(encoding="utf-8")
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = None  # an audit file with more than one line
+        if not isinstance(data, Mapping) or data.get("format") != FORMAT:
+            return cls(_from_audit(text, path.name))
         recordings = {
             str(h): Recording(
                 content=str(r["content"]),
@@ -157,3 +165,18 @@ class RecordingProvider:
             Recording(result.content, result.model, result.tokens_in, result.tokens_out),
         )
         return result
+
+
+def _from_audit(text: str, name: str) -> dict[str, Recording]:
+    """The answers in an audit file by prompt hash. A request without an answer has none here either."""
+    recordings = {}
+    for line in filter(str.strip, text.splitlines()):
+        try:
+            call = json.loads(line)
+            if call["outcome"] == "ok":
+                recordings[str(call["prompt_sha256"])] = Recording(
+                    str(call["response"]), str(call["model"]), call.get("tokens_in"), call.get("tokens_out")
+                )
+        except (ValueError, KeyError, TypeError):
+            raise ValueError(f"{name}: neither a {FORMAT} file nor an audit file") from None
+    return recordings

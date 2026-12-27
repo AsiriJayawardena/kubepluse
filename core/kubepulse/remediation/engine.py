@@ -23,7 +23,7 @@ from typing import Any
 
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
-from kubepulse.remediation.pack import GroundingPack, build_pack
+from kubepulse.remediation.pack import EvidenceLevel, GroundingPack, build_pack
 from kubepulse.remediation.prompt import REMEDIATE, load_prompt, render
 from kubepulse.remediation.provider import (
     Attempt,
@@ -53,6 +53,7 @@ class EngineConfig:
     mask: tuple[str, ...] = ("ips", "hostnames", "tokens")
     chain: ChainConfig = field(default_factory=ChainConfig)
     prompt_version: str = REMEDIATE
+    level: EvidenceLevel = "full"  # another one only in experiments; `grounded` False means `object`
 
     def params(self, *, structured_output: bool, attempt: int) -> dict[str, Any]:
         """ProviderCall `params` (data-formats §6)."""
@@ -105,6 +106,7 @@ def build(
         redactor=redactor,
         prompt_version=config.prompt_version,
         release_notes=config.release_notes,
+        level=config.level,
     )
     messages = render(load_prompt(config.prompt_version), pack)
     return pack, redactor, messages
