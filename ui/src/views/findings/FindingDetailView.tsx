@@ -8,6 +8,7 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
+import { ShowOnMap } from '../../components/data/ShowOnMap';
 import { EmptyState, Loading } from '../../components/data/states';
 import { Breakable, EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
@@ -18,7 +19,7 @@ import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader, type Crumb } from '../../components/shell/PageHeader';
 import { formatPercent } from '../../lib/format';
 import { assessmentHref, nodeHref } from '../../lib/links';
-import { nodeNameOf, objectRefLabel } from '../../lib/objects';
+import { nodeNameOf, objectRefKey, objectRefLabel } from '../../lib/objects';
 import { Evidence } from './Evidence';
 import { KbEntryPanel, SourceLink } from './KbEntryPanel';
 import { SuggestionsSection } from './SuggestionsSection';
@@ -155,6 +156,10 @@ function FindingBody({ finding }: { finding: FindingDetail }) {
   );
 }
 
+/** Its evidence names the nodes the object picks before and after the upgrade (data-formats.md §4). */
+const picksNodes = ({ evidence }: { evidence?: unknown }) =>
+  typeof evidence === 'object' && evidence !== null && 'before' in evidence && 'after' in evidence && Array.isArray(evidence.before) && Array.isArray(evidence.after);
+
 /** Route `/findings/:id`: one finding with its evidence, KB entry and sources, and history. */
 export function FindingDetailView() {
   const { id = '' } = useParams();
@@ -174,6 +179,7 @@ export function FindingDetailView() {
           documentTitle={finding ? `Finding ${finding.kb_id}` : 'Finding'}
           description={finding ? finding.message : <code className="kp-code">{id}</code>}
           breadcrumbs={crumbs}
+          actions={finding ? <ShowOnMap object={objectRefKey(finding.object)} picksNodes={finding.status === 'open' && picksNodes(finding)} /> : null}
         />
         {notFound ? (
           <Notice kind="error" title="Finding not found" body={`Core has no finding ${id}. ${describeError(query.error)}`} />

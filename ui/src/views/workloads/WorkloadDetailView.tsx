@@ -11,6 +11,7 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
+import { ShowOnMap } from '../../components/data/ShowOnMap';
 import { EmptyState, Loading, TableLoading } from '../../components/data/states';
 import { ClampedText, EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
@@ -270,7 +271,7 @@ export function WorkloadDetailView() {
     },
   ];
 
-  const header = <PageHeader title={name} documentTitle={`Workload ${ns}/${name}`} breadcrumbs={CRUMBS} description={`${kind} in namespace ${ns}`} />;
+  const header = <PageHeader title={name} documentTitle={`Workload ${ns}/${name}`} breadcrumbs={CRUMBS} description={`${kind} in namespace ${ns}`} actions={workload.isError && !workload.data ? null : <ShowOnMap object={key} />} />;
   // Like the other detail pages: the rest follows once core has answered for the workload itself.
   if (workload.isPending) {
     return (

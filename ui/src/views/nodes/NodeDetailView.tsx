@@ -9,6 +9,7 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
+import { ShowOnMap } from '../../components/data/ShowOnMap';
 import { EmptyState, Loading, NotReported } from '../../components/data/states';
 import { EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
@@ -361,7 +362,7 @@ export function NodeDetailView() {
   return (
     <Grid>
       <Column sm={4} md={8} lg={16}>
-        <PageHeader title={name} documentTitle={`Node ${name}`} breadcrumbs={CRUMBS} />
+        <PageHeader title={name} documentTitle={`Node ${name}`} breadcrumbs={CRUMBS} actions={notFound ? null : <ShowOnMap object={`/Node//${name}`} />} />
         {notFound ? (
           <Notice kind="error" title="Node not found" body={`Core has no node named ${name}. ${describeError(query.error)}`} />
         ) : (

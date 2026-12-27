@@ -92,8 +92,9 @@ export function useZoomPan(frameRef: RefObject<HTMLElement>, worldRef: RefObject
         y: clamp(next.y, KEEP - height, Math.max(KEEP - height, box.clientHeight - KEEP)),
       };
       element.style.transform = css(current.current);
-      const zoom = next.k < ZOOM.farther ? 'farther' : next.k < ZOOM.far ? 'far' : 'near';
-      if (box.dataset.zoom !== zoom) box.dataset.zoom = zoom;
+      // Two marks, set only when they change: each restyles the names of the whole map.
+      box.toggleAttribute('data-far', next.k < ZOOM.far);
+      box.toggleAttribute('data-farther', next.k < ZOOM.farther);
     },
     [frameRef, worldRef],
   );

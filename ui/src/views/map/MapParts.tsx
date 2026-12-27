@@ -103,6 +103,18 @@ const AppSquare = memo(function AppSquare({ app }: { app: MapApp }) {
   );
 });
 
+/**
+ * A name that grows when the map is zoomed out. It stands in a block of fixed size, which the browser
+ * lays out on its own: a grid item cannot be one, so there is one more element than it seems to need.
+ */
+export function Grows({ children }: { children: string }) {
+  return (
+    <span className="kp-map__grows">
+      <span>{children}</span>
+    </span>
+  );
+}
+
 /** The sign of a part's worst open finding; its name is in the button's. */
 function FindingSign({ findings }: { findings: MapApp['findings'] }) {
   const severity = findingSign(findings);
@@ -117,12 +129,25 @@ const BlockView = memo(
   function BlockView({ block, where }: { block: Block; where: string }) {
     const part = usePart();
     const label = block.app ? appLabel(block.app) : null;
+    const severity = block.app ? findingSign(block.app.findings) : null;
+    const signs =
+      label || severity ? (
+        <>
+          {label ? <StateLabel {...label} /> : null}
+          {severity ? <SeverityLabel severity={severity} className="kp-map__severity" /> : null}
+        </>
+      ) : null;
     return (
       <div className="kp-map__block" data-block={block.id}>
-        <button {...part} className="kp-map__app" data-part={`app:${block.key}`} data-anchor={block.id} aria-label={appPartName(block.key, block.app, { pods: block.pods, where })}>
-          <span className="kp-map__name">{block.name}</span>
-          {label ? <StateLabel {...label} /> : null}
-          {block.app ? <FindingSign findings={block.app.findings} /> : null}
+        <button {...part} className={`kp-map__app${signs ? ' kp-map__app--signs' : ''}`} data-part={`app:${block.key}`} data-anchor={block.id} aria-label={appPartName(block.key, block.app, { pods: block.pods, where })}>
+          {signs ? (
+            <>
+              <span className="kp-map__name">{block.name}</span>
+              {signs}
+            </>
+          ) : (
+            block.name
+          )}
         </button>
         {block.pods.length > 0 ? (
           <div className="kp-map__squares">
@@ -193,7 +218,9 @@ function Head({ icon: Icon, name, second, label, children }: { icon: CarbonIconT
   return (
     <>
       <Icon size={20} className="kp-map__icon" aria-hidden="true" />
-      <span className="kp-map__title">{name}</span>
+      <span className="kp-map__title">
+        <Grows>{name}</Grows>
+      </span>
       {children}
       <span className="kp-map__second">
         <span>{second}</span>
@@ -298,7 +325,9 @@ function Card({ id, icon: Icon, title, second, name, label, findings, card = id 
   return (
     <button {...part} className="kp-map__card" data-part={id} data-card={card} aria-label={name}>
       <Icon size={16} className="kp-map__icon" aria-hidden="true" />
-      <span className="kp-map__name">{title}</span>
+      <span className="kp-map__name">
+        <Grows>{title}</Grows>
+      </span>
       {findings ? <FindingSign findings={findings} /> : null}
       <span className="kp-map__second">{second}</span>
       {label ? <StateLabel {...label} /> : null}

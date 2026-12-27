@@ -17,6 +17,12 @@ export function parseObjectKey(key: string): ObjectKey | null {
   return { group, kind, namespace, name };
 }
 
+/** The key of a reference: `policy/v1` PodDisruptionBudget kp-e2e/pinned is `policy/PodDisruptionBudget/kp-e2e/pinned`. */
+export function objectRefKey(ref: ObjectRef): string {
+  const group = ref.apiVersion.includes('/') ? ref.apiVersion.slice(0, ref.apiVersion.lastIndexOf('/')) : '';
+  return `${group}/${ref.kind}/${ref.namespace ?? ''}/${ref.name}`;
+}
+
 /** `Deployment shop/web`, or `Node cp-1` for cluster-scoped objects (as core's timeline titles). */
 export function objectKeyLabel(key: string): string {
   const parsed = parseObjectKey(key);

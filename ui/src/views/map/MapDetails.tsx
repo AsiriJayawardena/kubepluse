@@ -136,13 +136,16 @@ function PodSquares({ pods, onPick }: { pods: readonly MapPod[]; onPick: (id: Pa
   );
 }
 
-/** What to say about a part that the answer does not hold. */
+/** What to say about a part that the answer does not hold: that it has gone only when core would have it. */
 function Gone({ index, pick }: { index: MapIndex; pick: PartId }) {
+  const { synced, omitted, unread } = index.map;
   const kind = partKind(pick);
-  const whole = index.map.level === 'pods' || (index.map.level === 'nodes' && kind === 'node');
-  if (!index.map.synced) return <p>KubePulse has not read this part yet.</p>;
-  if (whole) return <p>No longer in the cluster.</p>;
-  return <p>The map of a cluster this size does not hold every part. Look for it in Workloads or Nodes.</p>;
+  const left = { pod: omitted.pods, app: omitted.apps, node: omitted.nodes, group: omitted.groups, way: omitted.ways, guard: omitted.guards, setting: omitted.selections }[kind];
+  if (!synced) return <p>KubePulse has not read this part yet.</p>;
+  if (left > 0) return <p>The map of a cluster this size does not hold every part. Look for it in Workloads or Nodes.</p>;
+  if (kind === 'setting') return <p>No open finding says that an upgrade changes which nodes it picks.</p>;
+  if (unread.length > 0) return <p>Not on the map. KubePulse could not read every kind of part.</p>;
+  return <p>No longer in the cluster.</p>;
 }
 
 function nameOf(pick: PartId): string {

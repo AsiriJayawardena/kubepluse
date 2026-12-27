@@ -68,6 +68,7 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 | Modes | Advise mode; pull-request mode (GitHub/GitLab; Argo CD and Flux object-to-file mapping plus `pathMapping`) |
 | Incidents | Incident analysis: pack, prompt, IncidentAnalysis schema, rollbacks computed from change records, per-action checks (ADR-0009) |
 | Approved fixes (added 2026-12-26, ADR-0011) | The `effect` check ("would this work?"); a list of computed fixes from which the in-cluster model picks; a model that stays reachable while DNS or the network between nodes is down; the fixer, which applies a fix after a person approved it and undoes it when it did not work; off by default |
+| AI upgrade hints (added 2026-12-27, ADR-0012, proposed) | After the approved fixes and E3. First a trial without product changes: does the in-cluster model find known upgrade problems by reading the release notes that fit the cluster? Built only when the trial meets the rule in ADR-0012; then the hints on the readiness page and documents for add-ons and cloud providers. Off by default, never counted as findings |
 | KB | LLM-assisted extraction of draft entries from changelogs, with human review; precision and recall against the manual inventory |
 | Evaluation | E3: grounded vs ungrounded, graded in the sandbox and by humans; incident checks on S7, S8, S14 and S15, reported separately. E4 (the model sweep, RQ4) is no longer planned: the author dropped it on 2026-12-27, and the paper names it as future work |
 

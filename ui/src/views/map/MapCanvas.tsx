@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffe
 import { columnsFor, holdBox, type Box, type Columns, type MapIndex, type PartId, type Picture } from './mapModel';
 import { MapLines } from './MapLines';
 import { glideLive, glideView, offsetIn, placesOf, withData, type Places } from './mapMotion';
-import { BoxView, GuardCard, NeedCard, SettingCard, WayCard } from './MapParts';
+import { BoxView, Grows, GuardCard, NeedCard, SettingCard, WayCard } from './MapParts';
 import type { Line } from './mapRelations';
 import { MapTip } from './MapTip';
 import { nextInDirection, type Direction } from './mapKeys';
@@ -58,7 +58,9 @@ function Lane({ picture, index }: { picture: Picture; index: MapIndex }) {
         .filter((group) => group.cards.length > 0)
         .map((group) => (
           <div key={group.title} className="kp-map__group" role="group" aria-label={group.title}>
-            <h2 className="kp-map__heading">{group.title}</h2>
+            <h2 className="kp-map__heading">
+              <Grows>{group.title}</Grows>
+            </h2>
             {group.cards}
           </div>
         ))}
@@ -164,8 +166,9 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
     const before = places.current;
     const from = zoom.now();
     const view = before?.viewKey !== viewKey;
-    if (view) zoom.fit(false);
+    // Read, then write: the browser lays the page out once.
     const all = placesOf(root);
+    if (view) zoom.fit(false);
     places.current = { all, viewKey, room };
     if (!before) return;
     if (view) {

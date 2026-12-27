@@ -9,6 +9,7 @@ import type { IncidentDetail, IncidentMaintenance } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { Section } from '../../components/data/Section';
+import { ShowOnMap } from '../../components/data/ShowOnMap';
 import { EmptyState, Loading } from '../../components/data/states';
 import { Disclosure, EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
@@ -368,6 +369,7 @@ export function IncidentDetailView() {
               Incident <Mono>{id}</Mono>
             </>
           }
+          actions={<ShowOnMap object={query.data?.entity.key ?? null} />}
         />
         {missing ? (
           <Notice

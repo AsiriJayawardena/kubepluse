@@ -3,6 +3,10 @@
 // moving parts have none of their own. The time is 0.01 ms and not none, so that end events still
 // fire. Delays stay on animations: one holds a skeleton back, which is no movement.
 //
+// `transition-property` is `all` where nothing else is said, so the time alone would give every
+// element a transition, and what script moves would stand at its old place for one frame. Hence
+// `none`, without `!important`: a rule that names a transition of its own still wins.
+//
 // Movements started from script ask prefersReducedMotion() (motion/play.ts) and do not run at all.
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -13,5 +17,6 @@
     scroll-behavior: auto !important;
     transition-delay: 0s !important;
     transition-duration: 0.01ms !important;
+    transition-property: none;
   }
 }

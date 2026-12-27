@@ -1,6 +1,6 @@
 ---
 name: dashboard-ui
-description: How to build KubePulse's dashboard - React + TypeScript + Vite on IBM Carbon with the g100 dark theme by default, a light theme and a system option, the blue-first palette and KubePulse tokens, borderless notification wrappers (notice, toast, banner, notification panel), severity and state labels, Carbon Charts settings, the eight views and their routes (including incidents and change history), the generated OpenAPI client with TanStack Query, SSE live updates, auth modes, accessibility, and the lint, contrast, computed-style and screenshot tests. Use when working in ui/.
+description: How to build KubePulse's dashboard - React + TypeScript + Vite on IBM Carbon with the g100 dark theme by default, a light theme and a system option, the blue-first palette and KubePulse tokens, borderless notification wrappers (notice, toast, banner, notification panel), severity and state labels, Carbon Charts settings, the ten views and their routes (including the cluster map, incidents and change history), motion, the generated OpenAPI client with TanStack Query, SSE live updates, auth modes, accessibility, and the lint, contrast, computed-style and screenshot tests. Use when working in ui/.
 ---
 
 # Dashboard
@@ -17,25 +17,26 @@ description: How to build KubePulse's dashboard - React + TypeScript + Vite on I
 - TanStack Query for data, React Router for routes.
 - **API types:** `pnpm gen:api` runs `openapi-typescript` on `/api/openapi.json` and writes `src/api/schema.d.ts`, with a thin fetch client around it. Never hand-write API types.
 - **Development:** `pnpm dev` proxies `/api` to `localhost:8080`, which is core port-forwarded from kind. **Production:** core serves `dist/` at `/`.
-- **Mock mode:** `pnpm dev:mock` (Vite mode `mock`) answers `/api/` from `src/mock/demoData.ts` (a three-node kind cluster assessed for 1.34, over the test fixtures' routes) instead of a core, behaving like auth mode `none`; the SSE stream sends keep-alives only. Use it for layout work and screenshots without a cluster or token. `scripts/mockApiPlugin.ts` loads the data through the dev server only (`apply: 'serve'`); ESLint blocks imports of `src/mock/` and `src/test/` from app code, and `check-dist.mjs` fails the build if the mock's sentinel or fixture data reaches `dist/`.
+- **Mock mode:** `pnpm dev:mock` (Vite mode `mock`) answers `/api/` from `src/mock/demoData.ts` (a three-node kind cluster assessed for 1.34, over the test fixtures' routes) instead of a core, behaving like auth mode `none`; the SSE stream sends keep-alives only. `pnpm preview:mock` answers the same for a finished build; measure layout shift and speed there. The cluster map has six demo clusters, chosen by opening `/api/mock/map?show=upgrade|s1|quiet|full|nodes|groups` (`src/mock/mapDemo.ts`). Use it for layout work and screenshots without a cluster or token. `scripts/mockApiPlugin.ts` loads the data through the dev and preview servers only (`apply: 'serve'`); ESLint blocks imports of `src/mock/` and `src/test/` from app code, and `check-dist.mjs` fails the build if the mock's sentinel or fixture data reaches `dist/`.
 
 ## Source layout
 
 ```
 ui/src/
-  theme/            ThemeProvider, themes.scss, tokens.ts (--kp-* from @carbon/colors), palette.ts, overrides.scss
+  theme/            ThemeProvider, themes.scss, tokens.ts (--kp-* from @carbon/colors), palette.ts, overrides.scss, reduced-motion.scss
+  motion/           the only place besides theme/ that writes a transition or an animation (a test scans the sources): play.ts (DURATION, CURVE, play, whenStill, tint), usePresence, useLeaving, useGlide, LiveValue, mixins in _motion.scss
   components/
-    feedback/       Notice, Toast, ToastRegion (in AppShell), Banner, notify() store (NotificationProvider); NotificationPanel in Phase 4
+    feedback/       Notice (`action` for a button such as "Try again"), Toast, ToastRegion (in AppShell), Banner, notify() store (NotificationProvider), NotificationPanel (loaded when first opened)
     status/         SeverityLabel, StateLabel (icon shape + text + colour)
-    data/           KpTable (sortable Carbon table; cards below md, expandable rows), KeyValueList, Section, Timestamp, DataNotices (error, stale, offline), skeletons and empty states, text.tsx (EmptyValue "—", Mono and Breakable for ids that wrap at separators, ClampedText, Disclosure), ResponsiveFilters, StatList
+    data/           KpTable (sortable Carbon table; cards below md, expandable rows), KeyValueList, Section, Timestamp, DataNotices (error, stale, offline), skeletons and empty states, text.tsx (EmptyValue "—", Mono and Breakable for ids that wrap at separators, ClampedText, Disclosure), ResponsiveFilters, StatList, AdviceNote ("KubePulse changes nothing", one wording everywhere), ShowOnMap (link from a detail page to its part of the map)
     charts/         SeriesPanel (one card: states, table toggle, step and threshold lines, area option), SeriesCharts, ChartCanvas (lazy Carbon Charts chunk); the rollout views build the cohort and risk charts on SeriesPanel
-    shell/          AppShell (nav modes, focus trap), AppHeader (HeaderName prefix=""), AppSideNav, nav.ts (groups, NavMode), ThemeMenu, LiveIndicator, PageHeader, PlaceholderPage
+    shell/          AppShell (nav modes, focus trap), AppHeader (HeaderName prefix=""), AppSideNav, nav.ts (groups, NavMode), ThemeMenu, LiveIndicator, PageHeader, Dialog (every confirm dialog), usePageArrival (scroll position and focus after a link)
   views/            one folder per route (`events/` holds the shared Recent events list and `eventModel.ts`, used by the node and workload pages); untyped API fields (node facts and report, coverage) are read by small narrowing readers next to the view
   api/              schema.d.ts (generated), types.ts (aliases only), client.ts (apiGet, apiPost, apiPut), queryKeys.ts, access.ts, hooks/ (settings.ts, workloads.ts, ...)
   sse/              stream client and parser, event → query invalidation, LiveStreamProvider, event → notification rules (rules.ts)
   lib/              formatting, object keys, links, useNow, breakpoints.ts (Carbon breakpoints from @carbon/layout, useBreakpoint), blank.ts
   mock/             dev-only demo data and mock API for `pnpm dev:mock` (never imported by app code)
-  test/             fetch mock with typed fixtures (settingsFixtures.ts: `/about`, `/settings` and a stateful `tokenModeSettingsRoutes`; workloadFixtures.ts: the six workload kinds incl. S14's shop/web) (routes.ts holds the Vitest-free route matching the mock shares), fake live stream, renderRoute(), matchMedia stub with setViewportWidth()
+  test/             fetch mock with typed fixtures (settingsFixtures.ts: `/about`, `/settings` and a stateful `tokenModeSettingsRoutes`; workloadFixtures.ts: the six workload kinds incl. S14's shop/web) (routes.ts holds the Vitest-free route matching the mock shares), fake live stream, renderRoute(), matchMedia stub with setViewportWidth() and setReducedMotion(), renderWritable() (a core that allows writes), stubAnimations(), stubMapLayout() (gives jsdom a layout for the map)
 ```
 
 ## Shell and responsive rules
@@ -47,6 +48,7 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 - Tables that matter on a phone pass `cardsBelowMd` to `KpTable`; toolbars collapse into a Filters disclosure below `md` on their own. Page-level filter rows use `ResponsiveFilters`.
 - Empty values use `EmptyValue` ("—"); unknown values stay "Not reported yet". Ids and paths use `Mono`. Raw data (conditions, notes) goes behind a `Disclosure`, after human text.
 - No Carbon `Toggle` for options: its on state is green. Use a `Checkbox`.
+- Views are files of their own, listed once in `VIEWS` (`src/routes.ts`) and fetched in the background after the first page. While one loads, the shell stays.
 - Tests: `setViewportWidth(360)` (from `src/test/matchMedia.ts`) before `renderRoute()` to test small-screen layouts; the default width is 1280 (`lg`).
 
 ## Theme implementation
@@ -90,11 +92,18 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 - Every chart has a title, a legend or direct labels, and a "View as table" toggle.
 - Use at most 4 series; split larger sets into small multiples.
 
+## Motion
+
+- Follow `docs/specs/ui-design.md` ("Motion"). Only `transform` and `opacity` move, and nothing under the pointer or with focus. Data never waits for an animation.
+- Styles use the mixins of `motion/_motion.scss`; script uses `play()`, which does nothing when the reader asked for less motion. No animation library.
+- A place that script writes (`style.transform`) must be right in the same frame as the layout it belongs to. Read all sizes first, then write.
+
 ## Views and routes
 
 | Route | View | Content |
 |---|---|---|
 | `/` | Cluster overview | Tiles: version, node readiness, open incidents, findings by severity, active rollouts with their recommendation, silent agents, last assessment. Primary action: Run assessment |
+| `/map` | Cluster map | `views/map/`, from `GET /map` every 5 s while visible (`useClusterMap`; an unchanged `revision` is the same answer, so nothing is worked out or drawn again). `mapModel.ts` arranges the answer into boxes, blocks and the left lane, `mapWords.ts` gives each state a word and a shape, `mapRelations.ts` says what is connected and which lines to draw, `MapCanvas` places it (CSS layout; lines measured from it; `mapMotion.ts` glides), `useZoomPan` writes the transform, `MapDetails` is the panel, `MapList` the page below `md`. Core's `attention` alone decides what counts as a problem. `mapHref`/`mapPartOf` (`lib/links.ts`) make links to a part. The sizes in `map.scss` and `SIZES` must be equal (tested) |
 | `/readiness` | Upgrade readiness | Pick the target version, then run or show the assessment. Findings table (severity, KB id, object, field, message) with filters (severity, category, namespace, kind). Coverage note: applicable KB entries and how many are `manual` |
 | `/incidents`, `/incidents/:id` | Incidents | List (`views/incidents/`): open first, then resolved, as two cursor-paged tables (one for an explicit State filter); severity, type and entity, likely cause, rule-based confidence, opened and last-signal times, affected, a During rollout tag; filters (state, type, severity, namespace, entity kind) applied by core and kept in the URL. Detail: summary (state and times, entity and rollout links), the likely-cause panel (rule, confidence "rule-based, not calibrated", trigger change), the incident's own timeline (triggers in words), linked changes with their diffs and **rollback proposals** (JSON Patch in a copyable code block, or core's refusal reason; never an apply control), the missing-changes notice (an `event` trigger is resolved through `GET /events/{ref}` in the timeline, read as "reason (n times), note" with type, object and first and last seen; a 404 reads "no longer stored (removed by retention)", never an error notice), affected pods, nodes and workloads, linked findings. **Explain with AI** (`ExplainWithAI.tsx`, `AnalysisCard.tsx`; spec "Explain with AI"): a primary "Explain with AI" / "Explain again" button under the same auth model as Suggest a fix (off once writes are known disabled, after a 403 `analysis-disabled` or `remediation-disabled`, while the shown job runs, during a `Retry-After` wait); POST `{}`, then follow the job (202 new, 200 `reused: true` with a "same evidence" notice, 409 follows `analysis_id`) through SSE `analysis.updated` and polling (3 s while the stream is not Live, 15 s while it is); every problem type in words (`analysisErrors.ts`). The latest analysis shows advise-only first, the state and outcome, a gray "Stand-in provider, not an AI model" tag for `kubepulse-llm-stub-not-a-model`, the probable cause, the confidence as "model's estimate, not calibrated", citation chips (a change item links to its Linked changes entry), flags, each action (risk, undo, notes, unsafe flags, a copyable patch block that scrolls inside itself, seven validation steps with the sandbox note; "Computed from change record ‹id›" for computed rollbacks, "Patch written by the model" otherwise, "Text only: not validated" for manual), dropped actions, the answer checks, provider and models, the evidence items and `/audit?analysis=<id>`; earlier analyses behind "Show earlier analysis". No apply control anywhere. Side-nav entry with an open-incidents badge. **Planned maintenance:** a gray "Planned maintenance" tag (wrench icon) in the list and the detail header, a line on the detail page (node, who cordoned it, when, until, rollout, "Cordon change record" link), and a Maintenance filter (`maintenance=true|false` in the URL, all/only/exclude); fixtures: `buildIncidents(..., {maintenance: true})` adds a node-down incident during the cordon of worker-1 (`INCIDENTS_WITH_MAINTENANCE`; the default set stays four). Fixtures: `src/test/incidentFixtures.ts` (S14, S15, a refused env rollback, a resolved incident, and one analysis each: the S14 stand-in answer, an `insufficient_context`, a running one for the 409 case, a rejected one; `tokenModeAnalysisRoutes` answers the POST as token-mode core; `src/test/eventFixtures.ts` holds the Kubernetes Events (S14 `Failed`, `BackOff` and `Pulling`, an `Unhealthy` probe, a `FailedScheduling`, `NodeNotReady`) and `eventRoutes`, answering `/events` and `/events/{id}` as core does; the S14 incident's two `event` triggers name Events from it), shared with mock mode, where the POST answers 403 `writes-disabled` like every write |
 | `/rollouts` | Rollouts | The watched rollout first (versions, recommendation, cohort progress, current step), then a rollout table with a phase filter (default: ended) and cursor paging; links to each monitor. Empty state explains auto-detection and the RolloutMonitor resource. Side-nav entry |
@@ -118,7 +127,7 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 
 ## Auth
 
-- `GET /api/v1/overview` should return the auth mode and capabilities, so write controls render only when allowed. Until core reports them, the UI learns from the first refused write: a 403 `writes-disabled` (auth mode `none`) disables write controls for the session and shows the kubectl alternative.
+- `GET /api/v1/overview` should return the auth mode and capabilities, so write controls render only when allowed. The UI reads `writes_enabled` from `/about` (`useWriteAccess`): `false`, or a 403 `writes-disabled` on a write, disables the write controls for the session and shows the kubectl alternative.
 - `token` mode prompts for the token (dialog with a masked field and "Keep me signed in on this browser", checked by default). Decision 2026-12-16 (the user's choice): it persists in memory plus `localStorage` (try/catch) so refreshes and restarts stay signed in; unchecked, memory only. Never in a URL or a log. It is cleared on Sign out, on any 401 (API or SSE) and when a different token is entered. Risk: a script on core's origin can read `localStorage`; mitigations: strict CSP, no third-party origins, a dashboard bearer token only (never a cluster credential), clearing on 401. See `docs/specs/ui-design.md`, "Sign-in".
 - `oidc` mode relies on the proxy session.
 
@@ -133,4 +142,4 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 
   Plus one nightly run against core on kind.
 - **Lint:** ESLint (restricted notification imports) and Stylelint (no hex or `!important` outside `theme/`; no coloured start or top borders).
-- **Bundle budget:** CI fails on growth of more than 20%.
+- **Bundle budget:** `scripts/check-dist.mjs` fails the build above 200 kB for the main script, 125 kB for the main CSS, 30 kB for the map and 25 kB for the fixes (gzip).

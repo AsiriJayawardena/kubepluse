@@ -158,12 +158,19 @@ $panel: 340px;
   touch-action: none;
   user-select: none;
 
+  // A glass pane while the hand moves the map: nothing under it lights up in passing, and no part has
+  // to be styled again, as it would for a cursor or `pointer-events` that every part inherits.
   &[data-moving] {
-    cursor: grabbing;
-
     .kp-map__world {
-      pointer-events: none;
       will-change: transform;
+    }
+
+    &::after {
+      position: absolute;
+      z-index: 5;
+      content: '';
+      cursor: grabbing;
+      inset: 0;
     }
   }
 }
@@ -252,10 +259,23 @@ $panel: 340px;
   text-overflow: ellipsis;
 }
 
-.kp-map__name {
+.kp-map__name,
+.kp-map__grows > span {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+// The line of a name keeps its size whatever the name does (MapParts.tsx, `Grows`).
+.kp-map__grows {
+  display: block;
+  block-size: convert.to-rem(18px);
+  contain: size layout;
+
+  .kp-map__heading > & {
+    block-size: $spacing-05;
+  }
 }
 
 .kp-map__icon {
@@ -301,20 +321,17 @@ $panel: 340px;
 // A box's name: a fixed height, so a name that grows when zoomed out moves nothing.
 .kp-map__head {
   display: grid;
-  align-content: center;
+  align-content: start;
   align-items: center;
   block-size: convert.to-rem(64px);
   column-gap: $spacing-03;
   grid-template-columns: auto minmax(0, 1fr) auto;
   inline-size: 100%;
+  padding-block-start: $spacing-05;
   padding-inline: convert.to-rem($pad);
 
   .kp-map__title {
     @include type.type-style('heading-compact-01');
-
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .kp-map__second {
@@ -360,17 +377,23 @@ $panel: 340px;
 .kp-map__app {
   @include type.type-style('body-compact-01');
 
-  display: flex;
-  align-items: center;
+  overflow: hidden;
   background-color: var(--kp-map-ground);
   color: $text-secondary;
-  gap: $spacing-02;
   inline-size: fit-content;
   max-inline-size: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 
   &:hover {
     color: $text-primary;
   }
+}
+
+.kp-map__app--signs {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
 }
 
 .kp-map__none {
@@ -474,6 +497,10 @@ $panel: 340px;
   padding-block: $spacing-03;
   padding-inline: $spacing-04;
 
+  .kp-map__name {
+    overflow: visible;
+  }
+
   .kp-map__second,
   .kp-status:not(.kp-map__severity) {
     grid-column: 2 / -1;
@@ -560,18 +587,29 @@ $panel: 340px;
 // ------------------------------------------------------------------ what is not picked steps back
 
 .kp-map__frame[data-dim] {
-  .kp-map__square:not([data-lit]),
-  :is(.kp-map__head, .kp-map__card, .kp-map__app):not([data-lit]) :is(.kp-map__icon, .kp-status__icon) {
+  .kp-map__square:not([data-lit]) {
     opacity: 0.3;
   }
 
-  :is(.kp-map__head, .kp-map__card, .kp-map__app):not([data-lit]),
+  // Not by opacity: that would lay out the whole map again for every icon.
+  :is(.kp-map__head, .kp-map__card, .kp-map__app):not([data-lit]) :is(.kp-map__icon, .kp-status__icon) {
+    fill: $icon-disabled;
+  }
+
+  :is(.kp-map__head, .kp-map__card):not([data-lit]),
   :is(.kp-map__head, .kp-map__card, .kp-map__app):not([data-lit]) :is(.kp-map__second, .kp-status__text) {
     color: $text-helper;
   }
 
-  .kp-map__app[data-lit] {
-    color: $text-primary;
+  // Zoomed out, the names of apps stay hidden.
+  &:not([data-far]) {
+    .kp-map__app:not([data-lit]) {
+      color: $text-helper;
+    }
+
+    .kp-map__app[data-lit] {
+      color: $text-primary;
+    }
   }
 
   .kp-map__head:not([data-lit]) + .kp-map__counts dd {
@@ -583,10 +621,11 @@ $panel: 340px;
 
 // Below 60% names of apps are too small to read, and those of nodes take their room: two lines of a
 // name reach into the line where the first names of apps stood, and move nothing.
-.kp-map__frame:not([data-zoom='near']) {
+.kp-map__frame[data-far] {
   .kp-map__none,
   .kp-map__box .kp-map__heading,
-  .kp-map__app .kp-status {
+  .kp-map__app .kp-status,
+  .kp-map__second {
     visibility: hidden;
   }
 
@@ -596,67 +635,44 @@ $panel: 340px;
     color: transparent;
   }
 
-  // In the lane the name takes the room of the line below it.
-  .kp-map__lane .kp-map__heading {
+  .kp-map__title .kp-map__grows > span {
+    @include type.type-style('heading-04');
+
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin-block-start: -$spacing-04;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .kp-map__name .kp-map__grows > span {
+    @include type.type-style('heading-03');
+
+    margin-block-start: -$spacing-01;
+  }
+
+  .kp-map__heading .kp-map__grows > span {
     @include type.type-style('heading-03');
 
     margin-block-start: -$spacing-04;
   }
-
-  .kp-map__card {
-    .kp-map__name {
-      @include type.type-style('heading-03');
-
-      margin-block: -$spacing-01 -$spacing-03;
-    }
-
-    .kp-map__second {
-      visibility: hidden;
-    }
-  }
-
-  .kp-map__head {
-    align-content: start;
-    align-items: start;
-    padding-block-start: $spacing-03;
-
-    .kp-map__title {
-      @include type.type-style('heading-04');
-
-      display: -webkit-box;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;
-      margin-block-end: -$spacing-07;
-      overflow-wrap: anywhere;
-      white-space: normal;
-    }
-
-    .kp-map__icon {
-      margin-block-start: $spacing-03;
-    }
-
-    .kp-map__second {
-      display: none;
-    }
-  }
 }
 
-.kp-map__frame[data-zoom='farther'] {
-  .kp-map__head {
-    padding-block-start: 0;
+.kp-map__frame[data-farther] {
+  .kp-map__title .kp-map__grows > span {
+    @include type.type-style('heading-05');
 
-    .kp-map__title {
-      @include type.type-style('heading-05');
-    }
+    margin-block-start: -$spacing-05;
   }
 
-  .kp-map__card .kp-map__name {
+  .kp-map__name .kp-map__grows > span {
     @include type.type-style('heading-04');
 
-    margin-block: 0 -$spacing-05;
+    margin-block-start: -$spacing-02;
   }
 
-  .kp-map__lane .kp-map__heading {
+  .kp-map__heading .kp-map__grows > span {
     @include type.type-style('heading-04');
 
     margin-block-start: -$spacing-06;

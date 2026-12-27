@@ -39,6 +39,12 @@ describe('motion lives in one place', () => {
     // The check itself works: it finds the places that may.
     expect(files).toEqual(expect.arrayContaining(['motion/_motion.scss', 'motion/play.ts', 'theme/reduced-motion.scss']));
   });
+
+  it('with less motion, gives no transition to a part that has none of its own', () => {
+    // Without it, what script moves shows at its old place for one frame: `transition-property` is `all` by default.
+    const rule = readFileSync(path.join(src, 'theme/reduced-motion.scss'), 'utf-8');
+    expect(rule).toMatch(/transition-property: none;/);
+  });
 });
 
 describe('times and curves', () => {

@@ -1,3 +1,5 @@
+import { parseObjectKey } from './objects';
+
 /** In-app links, so every route's URL shape lives in one place (src/routes.ts). */
 export function findingHref(id: string): string {
   return `/findings/${encodeURIComponent(id)}`;
@@ -49,4 +51,32 @@ export function readableSearch(values: Readonly<Record<string, string | null>>):
 /** The cluster map, with one part picked (`node:worker-1`, `app:apps/Deployment/shop/web`). */
 export function mapHref(part: string): string {
   return `/map${readableSearch({ pick: part })}`;
+}
+
+const MAP_KIND: Readonly<Record<string, 'app' | 'way' | 'guard'>> = {
+  Deployment: 'app',
+  StatefulSet: 'app',
+  DaemonSet: 'app',
+  Job: 'app',
+  CronJob: 'app',
+  Service: 'way',
+  Ingress: 'way',
+  PodDisruptionBudget: 'guard',
+  ValidatingWebhookConfiguration: 'guard',
+  MutatingWebhookConfiguration: 'guard',
+};
+
+/**
+ * The part of the cluster map that shows an object (its key, `apps/Deployment/shop/web`), or null when
+ * the map does not draw such an object. `picksNodes`: a finding says which nodes the object picks, so
+ * it is one of the map's settings, whatever else it is.
+ */
+export function mapPartOf(key: string, picksNodes = false): string | null {
+  const object = parseObjectKey(key);
+  if (!object) return null;
+  if (picksNodes) return `setting:${key}`;
+  if (object.kind === 'Node') return `node:${object.name}`;
+  if (object.kind === 'Pod') return `pod:${object.namespace}/${object.name}`;
+  const kind = MAP_KIND[object.kind];
+  return kind ? `${kind}:${key}` : null;
 }

@@ -35,9 +35,10 @@ function spotOf(world: HTMLElement, element: HTMLElement): Spot {
 
 function curve(from: Spot, to: Spot): Pick<Drawn, 'd' | 'end'> {
   if (from.lane && to.lane) {
-    // Beside the lane, a bow to the left that is wider the further it has to go.
+    // Beside the lane, a bow to the left that is wider the further it has to go. It reaches three
+    // quarters of `bow`, so it stays inside the 24 px between the lane and the edge of the map.
     const x = Math.min(from.left, to.left);
-    const bow = Math.min(72, 20 + Math.abs(to.y - from.y) / 6);
+    const bow = Math.min(26, 16 + Math.abs(to.y - from.y) / 24);
     return { d: `M${x} ${from.y}C${x - bow} ${from.y} ${x - bow} ${to.y} ${x - GAP} ${to.y}`, end: { x: x - GAP, y: to.y } };
   }
   const end = { x: to.left - GAP, y: to.y };

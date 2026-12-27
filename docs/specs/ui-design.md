@@ -178,9 +178,11 @@ The tenth view (api.md "Map"). It shows where things run, what reaches them, and
 
 **The page** fills the window below the header: the title with one status line ("Upgrade to 1.35: 2 of 4 nodes done. 2 pods need attention."), a toolbar, the map, and a key that names each sign in use.
 
-- **Toolbar:** By node or By app (Carbon `ContentSwitcher`), the namespace, three checkboxes (System parts, on; Only problems, off; All connections, off), a search, and zoom out, Fit and zoom in. Below `md` the checkboxes and the namespace collapse behind "Filters".
-- **Left lane**, with a small heading each: From outside (Ingress, shown by its host names), Services, Guards (budgets and webhooks), Settings that pick nodes.
-- **The rest:** by node, one box per node; by app, one box per namespace. A box holds blocks, one per app, each with the app's name and its pods as squares. System parts come last in a box, under their own heading. Pods without a node have a box of their own, "Waiting for a node".
+- **Status line:** the upgrade, what needs attention now, and what could hold up or break an upgrade ("1 part could hold up or break an upgrade."). When a filter hides parts that need attention, it says how many.
+- **Toolbar:** By node or By app (Carbon `ContentSwitcher`), the namespace, three checkboxes (System parts, on; Only problems, off; All connections, off), a search, and zoom out, Fit and zoom in. It takes a second line where the window is too narrow for one. Below `md` the checkboxes and the namespace collapse behind "Filters". "System parts" off hides no part that needs attention now.
+- **Search** lights the parts it finds; Enter opens the first.
+- **Left lane**, with a small heading each: From outside (Ingress, shown by its host names), Services, Guards (budgets and webhooks), Settings that pick nodes. A heading holds 40 cards at most: what needs attention, belongs to the picked part or was found comes first, then what has the most pods. The key says how many more there are.
+- **The rest:** by node, one box per node; by app, one box per namespace. A box holds blocks, one per app, each with the app's name and its pods as squares. System parts come last in a box, under their own heading. Pods without a node have a box of their own, "Waiting for a node", and so have apps that need attention and have no pods, "Apps without pods". A node that core no longer lists and that still has pods says "No longer in the cluster".
 
 **Signs.** Every state has a shape, a word and a colour; the word is in the tooltip, the panel, the key and the button's name.
 
@@ -191,28 +193,28 @@ The tenth view (api.md "Map"). It shows where things run, what reaches them, and
 | | Failing, Not ready, No node found | Filled `$support-error`, × |
 | | Cannot be moved | Filled `$support-caution-minor`, ! |
 | | Leaving | Outline in `$icon-secondary`, no icon |
-| Node, app, service, guard | | Its `StateLabel` beside the name, only where there is something to say: Not ready, Cordoned, Draining, Upgrading, Upgraded, Waiting, Nothing answers, Holds up worker-2, Would hold up a drain |
-| Any part with an open finding | Next upgrade | The `SeverityLabel` icon of its worst finding |
+| Node, app, service, guard | | Its `StateLabel` beside the name, only where there is something to say. Node: Not ready, Memory pressure, Disk pressure, Too many processes, Network unavailable, Cordoned, Draining, Upgrading, Upgraded, Waiting. App: Failed, Pods are missing, Open incident. Service: Nothing answers, Its service is missing, Starting. Guard: Holds up worker-2, Would hold up a drain, Nothing answers, Only one pod answers, Answers from one node |
+| Any part with an open finding of severity medium or higher | Next upgrade | The `SeverityLabel` icon of its worst finding |
 
-- A failing pod's word comes from its reason: "Image cannot be pulled", "Keeps crashing", "Ran out of memory", "A setting it needs is missing", else "Failing" with the reason in Plex Mono.
+- A failing pod's word comes from its reason: "Image cannot be pulled", "Keeps crashing", "Ran out of memory", "A setting it needs is missing or wrong", else "Failing" with the reason in Plex Mono.
 - **Lines** are quiet curves behind the labels, so no line crosses a word. They are drawn for problems (nothing answers behind a service, a budget holds a node, a setting would lose nodes) and for the picked part. "All connections" adds the rest, faint. It is off by default, because on a small cluster it is already a tangle.
-- **A setting that picks nodes** draws a line to each node it picks today; the lines to nodes it would lose are dashed and end in ×. The panel says it in words: "Picks 1 node today, none after the upgrade to 1.24."
+- **A setting that picks nodes** draws a line to each node it would lose, dashed and ending in ×; when it is picked, also to the nodes it keeps. The panel says it in words: "Picks 1 node today, none after the upgrade to 1.24."
 
-**Picking a part** (a click, or Enter on it) opens the details and lights up what it is connected to. The others step back: squares and lines go to 30% opacity, names to `$text-helper`, which still reads at 4.5:1. Escape, the same part again or an empty place ends it.
+**Picking a part** (a click, or Enter on it) opens the details and lights up what it is connected to. The others step back: squares and lines go to 30% opacity, icons to `$icon-disabled`, names to `$text-helper`, which still reads at 4.5:1. Escape, the same part again or an empty place ends it.
 
 **Details** (a panel on the right, 340 px; a bottom sheet below `md`): name, kind, `StateLabel`; what is wrong, from the stored incident ("likely cause", linked) or finding (its message, linked), fetched when the panel opens; the facts; "Connected to", where each entry picks that part; and a link to the part's own page. A pod has no page, so its panel links to its app. When nothing is stored about a failing pod, the panel says "No incident yet" and never guesses a cause.
 
-**The address holds the view:** `?by=app&ns=shop&problems=1&pick=app:apps/Deployment/shop/web`. Node, workload, incident and finding pages have "Show on the map", which links to that part. A picked part that has gone says "No longer in the cluster".
+**The address holds the view:** `?by=app&ns=shop&problems=1&pick=app:apps/Deployment/shop/web`. Node, workload, incident and finding pages have "Show on the map", which links to that part. `system=0` and `connections=1` hold the other two checkboxes. A change of these replaces the entry in the browser's history, so Back leaves the page. A picked part that has gone says "No longer in the cluster", but only when core would list it: for a part that core has not read yet, could not read or left out, the panel says that instead. When the filters hide the picked part, the panel offers "Clear the filters".
 
-**Live.** The page asks core every 5 s while it is visible, and at once after an incident, finding or rollout event. The status line shows the time of the last answer; an answer that did not change moves nothing. The box under the pointer, or with focus in it, never moves: changes there wait until the pointer leaves.
+**Live.** The page asks core every 5 s while it is visible, and at once after an incident, finding or rollout event. The status line shows the time of the last answer; an answer that did not change moves nothing. The box under the pointer, or with focus in it, never moves: the rest of the map moves around it. Changes in it wait until the pointer leaves or has rested for 10 s.
 
-**Large clusters.** At level `nodes` a node is one square of 34 px in a box per zone and pool; at level `groups` a box shows the group's counts and opens into its nodes. A list "Needs attention" stands first in the left lane. Picking a node opens its pods in the panel. What core left out is said in words ("1,240 more apps: open Workloads"), never silently.
+**Large clusters.** At level `nodes` a node is one square of 34 px in a box per zone and pool; at level `groups` a box shows the group's counts and opens into its nodes, once they have come. An upgraded node has a tick, a cordoned one a grey outline. By app, an app is one square in the box of its namespace. A list "Needs attention" (20 at most) stands first in the left lane, and the other headings hold only what is picked, found or in the way of the next upgrade. Picking a node opens its pods in the panel. What core left out is said in words ("1,240 more apps: open Workloads"), never silently.
 
 **Keyboard and screen readers.** The map is one tab stop. Arrow keys move between parts, Home and End to the first and last of a box, Enter picks, Escape ends, `+`, `-` and `0` zoom and fit. Every part is a real button whose name says what it is, where and in which state ("Pod of checkout on worker-1: image cannot be pulled"). The lines are hidden from screen readers; "Connected to" carries the same information.
 
-**Zoom and move.** The wheel and a pinch zoom at the pointer, dragging moves, from 30% to 240%. Below 60% app names hide and node names grow. The page itself never scrolls sideways.
+**Zoom and move.** The wheel and a pinch zoom at the pointer, dragging moves, from 30% to 240%. Fit goes from 30% to 120%. The map chooses how many boxes stand side by side, and in how many columns (up to four) the lane stands, so that Fit shows as much as possible; what does not fit continues downwards, never sideways. Below 60% app names hide, and the names of nodes and of the lane grow. The page itself never scrolls sideways.
 
-**Below `md`** there is no canvas: the same parts are a list, problems first, then one expandable row per node or app.
+**Below `md`** there is no canvas: the same parts are a list, problems first, then one expandable row per node or namespace, and one for each heading of the left lane. The details sheet takes the focus and gives it back to the row it came from.
 
 **States.** Loading is a skeleton with four boxes. While core is still reading the cluster a notice says so. Resources core could not list are named in a notice ("Ingresses could not be read, so ways from outside may be missing"). An error and a stale answer keep the last map with the usual notices. The key ends with "Not drawn: Secrets, volumes, network policies, traffic".
 
@@ -416,15 +418,15 @@ Motion shows what changed and where it went. It never delays data and never deco
 | Numbers, badges, states | The new value shows at once and its tint fades. Nothing counts up | `$duration-slow-02` |
 | Charts | The library's animation stays off; the first drawing fades in once | `$duration-moderate-01` |
 | Nav, panels, drawers, modals | Slide and fade with `transform` and `opacity`, in and out | `$duration-moderate-02` (240 ms) |
-| Map: other view or filter | Each square glides from its old place to its new one, then the lines fade in | `$duration-slow-01` (400 ms) |
-| Map: live change | A new pod fades in, one that left fades out, its neighbours glide. Zoom buttons and Fit glide too; wheel, pinch and drag follow the hand directly | `$duration-moderate-02` (240 ms) |
+| Map: other view or filter | Each square glides from its old place to its new one, then the lines fade in. With more than 300 squares in view, the new arrangement fades in as one | `$duration-slow-01` (400 ms) |
+| Map: live change | A new pod fades in, one that left fades out, its neighbours glide; when more than 300 parts would move, they stand in their new place at once. Zoom buttons and Fit glide too; wheel, pinch and drag follow the hand directly | `$duration-moderate-02` (240 ms) |
 | Toasts | Slide in, fade out, neighbours slide. More than three collapse into "2 more", which opens the panel | `$duration-moderate-02` |
 | Long jobs | The text of the stage cross-fades when the stage changes; only the active stage's spinner loops | `$duration-fast-02` |
 | Verdict of a fix | "Worked" and "Undone" fade in once. "Undo failed" appears at once | `$duration-slow-01` (400 ms) |
 
 - **Never animated:** what is under the pointer or has focus, the approval panel, errors, clock ticks, a poll that returned the same data, hidden tabs, and layout properties (`width`, `height`, `margin`, `top`), except a small disclosure the reader opened.
 - **Long jobs** (a suggestion, an explanation, a fix being planned) show the stage, the elapsed time, the usual time when core reports one, and that the reader may leave. When one ends elsewhere, a toast says so.
-- **Reduced motion** (`prefers-reduced-motion: reduce`): the same content in the same order, without movement and without fades. A global rule covers Carbon's components too. It sets 0.01 ms instead of none, so that end events still fire.
+- **Reduced motion** (`prefers-reduced-motion: reduce`): the same content in the same order, without movement and without fades. A global rule covers Carbon's components too. It sets 0.01 ms instead of none, so that end events still fire, and adds no transition to a part that has none of its own.
 - **Budget** (to be measured in the browser tests, on demo data with a 4x CPU slowdown): 95% of frames within 16.7 ms, no animation task over 50 ms, layout shift at most 0.1.
 
 ## Moving between pages

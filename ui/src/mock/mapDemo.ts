@@ -36,7 +36,7 @@ const CLUSTERS: Readonly<Record<string, (now: number, rolloutId: string) => Clus
   upgrade: (now, rolloutId) => clusterMap(mid(now, rolloutId), now),
   s1: (now) => clusterMap(s1, now),
   quiet: (now) => clusterMap({ ...s1, selections: [] }, now),
-  full: (now) => clusterMap(manyNodes(60), now),
+  full: (now) => clusterMap(manyNodes(60, 26), now),
   nodes: (now) => reduced(clusterMap(manyNodes(240), now), 'nodes'),
   groups: (now) => reduced(clusterMap(manyNodes(1_200, 20), now), 'groups'),
 };

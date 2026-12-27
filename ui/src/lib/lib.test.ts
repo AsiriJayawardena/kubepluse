@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { toRfc3339 } from '../api/hooks';
 import { formatDuration, formatPercent, formatRelative, formatTimestamp, minorOf } from './format';
-import { assessmentHref, findingHref, nodeHref } from './links';
-import { nodeNameOf, objectKeyLabel, objectRefLabel, parseObjectKey } from './objects';
+import { assessmentHref, findingHref, mapHref, mapPartOf, nodeHref } from './links';
+import { nodeNameOf, objectKeyLabel, objectRefKey, objectRefLabel, parseObjectKey } from './objects';
 
 describe('format', () => {
   it('formats timestamps in UTC and rejects junk', () => {
@@ -69,5 +69,36 @@ describe('links', () => {
     expect(findingHref('f_1')).toBe('/findings/f_1');
     expect(nodeHref('a b', 'findings')).toBe('/nodes/a%20b#findings');
     expect(assessmentHref('to-1-24')).toBe('/readiness?assessment=to-1-24');
+  });
+});
+
+describe('the part of the map that shows an object', () => {
+  it.each([
+    ['/Node//cp-1', 'node:cp-1'],
+    ['/Pod/shop/web-1', 'pod:shop/web-1'],
+    ['apps/Deployment/shop/web', 'app:apps/Deployment/shop/web'],
+    ['batch/CronJob/data/nightly', 'app:batch/CronJob/data/nightly'],
+    ['/Service/shop/web', 'way:/Service/shop/web'],
+    ['networking.k8s.io/Ingress/shop/shop', 'way:networking.k8s.io/Ingress/shop/shop'],
+    ['policy/PodDisruptionBudget/shop/web', 'guard:policy/PodDisruptionBudget/shop/web'],
+  ])('%s is %s', (key, part) => {
+    expect(mapPartOf(key)).toBe(part);
+  });
+
+  it('is a setting when a finding says which nodes it picks', () => {
+    const peer = 'crd.projectcalico.org/BGPPeer//peer-with-route-reflectors';
+    expect(mapPartOf(peer)).toBeNull();
+    expect(mapPartOf(peer, true)).toBe(`setting:${peer}`);
+    expect(mapPartOf('/ConfigMap/shop/settings')).toBeNull();
+    expect(mapPartOf('garbage', true)).toBeNull();
+  });
+
+  it('has an address that stays readable', () => {
+    expect(mapHref('app:apps/Deployment/shop/web')).toBe('/map?pick=app:apps/Deployment/shop/web');
+  });
+
+  it('starts from the reference of a finding', () => {
+    expect(objectRefKey({ apiVersion: 'policy/v1', kind: 'PodDisruptionBudget', namespace: 'shop', name: 'web' })).toBe('policy/PodDisruptionBudget/shop/web');
+    expect(objectRefKey({ apiVersion: 'v1', kind: 'Node', namespace: null, name: 'cp-1' })).toBe('/Node//cp-1');
   });
 });
