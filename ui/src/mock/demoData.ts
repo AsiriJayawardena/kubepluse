@@ -35,6 +35,8 @@ import { defaultRoutes, FAILURE_RATE_UNITS, filterChanges, readyzFixture, ROLLOU
 import { eventRoutes } from '../test/eventFixtures';
 import { buildIncidents, incidentRoutes, type IncidentSet } from '../test/incidentFixtures';
 import { problem, type Routes } from '../test/routes';
+import { workloadDetail, workloadRoutes } from '../test/workloadFixtures';
+import { findingOfMap, mapRoutes, nodeOfMap, workloadOfMap } from './mapDemo';
 
 /** check-dist.mjs fails the production build when this string appears in dist/. */
 export const MOCK_SENTINEL = 'kubepulse-dev-mock-api';
@@ -985,17 +987,18 @@ export function demoRoutes(): Routes {
     'GET /api/v1/nodes': () => ({ body: { items: demo().nodes, next_cursor: null } }),
     'GET /api/v1/nodes/:name': ({ params }) => {
       const d = demo();
-      const found = d.nodes.find((n) => n.name === params.name);
-      if (!found) return notFound('node');
-      const detail: NodeDetail = {
+      const detail = (found: Node): NodeDetail => ({
         ...found,
         findings: d.findings.filter((f) => f.object.kind === 'Node' && f.object.name === found.name),
         detections: d.detections.filter((x) => x.entity === found.name),
-      };
-      return { body: detail };
+      });
+      const found = d.nodes.find((n) => n.name === params.name);
+      const [, like] = d.nodes;
+      const body = found ? detail(found) : nodeOfMap(params.name ?? '', like && detail(like));
+      return body ? { body } : notFound('node');
     },
     'GET /api/v1/findings/:id': ({ params }) => {
-      const found = demo().details.get(params.id ?? '');
+      const found = demo().details.get(params.id ?? '') ?? findingOfMap(params.id ?? '');
       return found ? { body: found } : notFound('finding');
     },
     'GET /api/v1/findings': () => ({ body: { items: demo().findings, next_cursor: null } }),
@@ -1061,6 +1064,8 @@ export function demoRoutes(): Routes {
       const timeline: Timeline = { items, next_cursor: null };
       return { body: timeline };
     },
+    ...workloadRoutes(undefined, (namespace, kind, name) => workloadDetail(namespace, kind, name) ?? workloadOfMap(namespace, kind, name)),
+    ...mapRoutes(DEMO_ROLLOUT_ID),
     ...incidentRoutes(() => demo().incidents),
     ...eventRoutes(() => demo().incidents.events),
     'GET /api/v1/changes': ({ query }) => ({ body: { items: query.get('name') === null ? demo().changes : filterChanges(demo().changes, query), next_cursor: null } }),

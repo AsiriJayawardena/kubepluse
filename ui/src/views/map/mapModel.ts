@@ -33,6 +33,11 @@ export function partKey(id: PartId): string {
   return id.slice(id.indexOf(':') + 1);
 }
 
+/** The zone and node pool of a node, as api.md writes a group's key. */
+export function groupKey(node: Pick<MapNode, 'zone' | 'pool'>): string {
+  return `${node.zone ?? ''}/${node.pool ?? ''}`;
+}
+
 function isPartId(value: string | null): value is PartId {
   return value !== null && PART_KINDS.some((kind) => value.startsWith(`${kind}:`) && value.length > kind.length + 1);
 }
@@ -189,7 +194,7 @@ export interface Box {
 }
 
 export interface Lane {
-  /** Large clusters: what needs attention, first. */
+  /** What needs attention now. The list of a small screen starts with it, and the lane of a large cluster. */
   needs: readonly PartId[];
   outside: readonly MapWay[];
   services: readonly MapWay[];
@@ -253,7 +258,9 @@ function filters(index: MapIndex, choices: MapChoices) {
   const showsPod = (pod: MapPod) => {
     const app = appOf(pod.app);
     if (!app) return inNamespace(pod.namespace) && (!choices.problems || isNeedy(pod));
-    return apps.has(pod.app) && (!choices.problems || isNeedy(pod) || needyPods(app.pods) === 0);
+    // An app that is here for its problem only shows the pods that have it.
+    const forItsProblem = choices.problems || (app.system && !choices.system);
+    return apps.has(pod.app) && (!forItsProblem || isNeedy(pod) || needyPods(app.pods) === 0);
   };
   // A way or guard belongs to the system when everything behind it does, or its whole namespace.
   const isSystem = (part: MapWay | MapGuard) =>
@@ -272,13 +279,13 @@ function filters(index: MapIndex, choices: MapChoices) {
   return { apps, showsPod, showsWay, showsGuard, inNamespace };
 }
 
-/** Where every part stands, for these choices. */
-export function arrange(index: MapIndex, choices: MapChoices): Picture {
+/** Where every part stands, for these choices. `openGroup`: the zone and pool of a very large cluster whose nodes show. */
+export function arrange(index: MapIndex, choices: MapChoices, openGroup: string | null = null): Picture {
   const { map } = index;
   const shown = filters(index, choices);
   const guards = map.guards.filter(shown.showsGuard);
   const ways = map.ways.filter(shown.showsWay);
-  const boxes = map.level === 'pods' ? (choices.by === 'node' ? nodeBoxes(index, choices, shown) : namespaceBoxes(index, shown)) : largeBoxes(index, choices, shown);
+  const boxes = map.level === 'pods' ? (choices.by === 'node' ? nodeBoxes(index, choices, shown) : namespaceBoxes(index, shown)) : largeBoxes(index, choices, shown, openGroup);
 
   const visible = new Set<PartId>([
     ...ways.map((w): PartId => `way:${w.key}`),
@@ -295,7 +302,7 @@ export function arrange(index: MapIndex, choices: MapChoices): Picture {
     by: choices.by,
     level: map.level,
     lane: {
-      needs: map.level === 'pods' ? [] : needs(index, all, shown.apps),
+      needs: needs(index, all, shown.apps),
       outside: ways.filter((w) => w.kind === 'Ingress'),
       services: ways.filter((w) => w.kind === 'Service'),
       guards,
@@ -349,7 +356,7 @@ function namespaceBoxes(index: MapIndex, shown: ReturnType<typeof filters>): Box
   });
 }
 
-function largeBoxes(index: MapIndex, choices: MapChoices, shown: ReturnType<typeof filters>): Box[] {
+function largeBoxes(index: MapIndex, choices: MapChoices, shown: ReturnType<typeof filters>, openGroup: string | null): Box[] {
   const { map } = index;
   if (choices.by === 'app') {
     const apps = groupBy(
@@ -362,11 +369,14 @@ function largeBoxes(index: MapIndex, choices: MapChoices, shown: ReturnType<type
     return [...map.groups]
       .filter((g) => !choices.problems || g.attention_nodes > 0)
       .sort((a, b) => names.compare(a.key, b.key))
-      .map((group) => boxOf(`group:${group.key}`, 'zone', groupTitle(group), { group }));
+      .map((group) => {
+        const nodes = group.key === openGroup ? [...index.nodes.values()].filter((n) => groupKey(n) === openGroup && (!choices.problems || n.attention !== null)) : [];
+        return boxOf(`group:${group.key}`, 'zone', groupTitle(group), { group, nodes: nodes.sort((a, b) => names.compare(a.name, b.name)) });
+      });
   }
   const nodes = groupBy(
     map.nodes.filter((n) => !choices.problems || n.attention !== null),
-    (n) => `${n.zone ?? ''}/${n.pool ?? ''}`,
+    groupKey,
   );
   return [...nodes].sort(([a], [b]) => names.compare(a, b)).map(([key, list]) => {
     const [first] = list;
@@ -516,6 +526,8 @@ export function statusWords(index: MapIndex, hidden: number): string[] {
     sentences.push(`${listed(words)} need attention.`);
   } else if (map.synced && map.unread.length === 0 && map.incidents.length === 0) sentences.push('Nothing on the map needs attention now.');
   if (hidden > 0) sentences.push(`The filters hide ${hidden === total ? (hidden === 1 ? 'it' : 'them') : `${hidden} of them`}.`);
+  const later = [map.nodes, map.apps, map.ways, map.guards, map.selections].flat().filter((part) => part.attention === 'next_upgrade').length;
+  if (later > 0) sentences.push(`${count(later, 'part')} could hold up or break an upgrade.`);
   return sentences;
 }
 

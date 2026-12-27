@@ -6,6 +6,7 @@ import {
   DocumentTasks,
   EventIncident,
   KubernetesWorkerNode,
+  NetworkOverlay,
   Report,
   Settings,
   Time,
@@ -40,6 +41,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: 'Monitor',
     items: [
       { label: 'Overview', to: '/', icon: Dashboard, built: true },
+      { label: 'Map', to: '/map', icon: NetworkOverlay, built: true },
       { label: 'Nodes', to: '/nodes', icon: KubernetesWorkerNode, built: true },
       { label: 'Detections', to: '/detections', icon: Activity, built: true, badge: 'detections-investigate' },
       { label: 'Timeline', to: '/timeline', icon: Time, built: true },

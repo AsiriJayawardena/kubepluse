@@ -16,6 +16,8 @@
  * - `remediation.updated`: remediations and findings
  * - `settings.changed`: the settings view and About (another operator changed a runtime override)
  * - `finding.*`, `incident.*` and `change.recorded` also refresh the workloads (open counts, status)
+ * - `finding.*`, `incident.*`, `rollout.updated` and `recommendation.changed` also refresh the map, which has no
+ *   event of its own
  *
  * Event data is untrusted input; fields are read defensively.
  */
@@ -46,6 +48,7 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
         queryKeys.nodes.all,
         queryKeys.workloads.all,
         queryKeys.timeline.all,
+        queryKeys.map.all,
       ];
     case 'assessment.updated':
       return [queryKeys.overview, queryKeys.assessments.all];
@@ -58,13 +61,13 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     case 'agent.recovered':
       return [queryKeys.overview, ...nodeKeys(field(event.data, 'node'))];
     case 'rollout.updated':
-      return [queryKeys.overview, queryKeys.rollouts.all, queryKeys.timeline.all];
+      return [queryKeys.overview, queryKeys.rollouts.all, queryKeys.timeline.all, queryKeys.map.all];
     case 'recommendation.changed':
-      return [queryKeys.overview, queryKeys.rollouts.all];
+      return [queryKeys.overview, queryKeys.rollouts.all, queryKeys.map.all];
     case 'incident.opened':
     case 'incident.updated':
     case 'incident.resolved':
-      return [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all];
+      return [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all, queryKeys.map.all];
     case 'analysis.updated': {
       // The job itself (all jobs when the event names none), its incident's `analyses` list, the overview.
       const id = field(event.data, 'id');

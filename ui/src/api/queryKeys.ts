@@ -8,6 +8,13 @@ export const queryKeys = {
   settings: ['settings'] as const,
   /** GET /about. */
   about: ['about'] as const,
+  /** The cluster map, and the pods and nodes a large cluster's map asks for on top. */
+  map: {
+    all: ['map'] as const,
+    cluster: () => ['map', 'cluster'] as const,
+    pods: (part: object) => ['map', 'pods', part] as const,
+    nodes: (group: string) => ['map', 'nodes', group] as const,
+  },
   workloads: {
     all: ['workloads'] as const,
     list: (filters: object) => ['workloads', 'list', filters] as const,

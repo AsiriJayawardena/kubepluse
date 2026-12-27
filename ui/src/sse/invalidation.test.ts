@@ -14,12 +14,12 @@ const RULES: readonly [string, unknown, readonly (readonly unknown[])[]][] = [
   [
     'finding.created',
     { id: 'f_1', severity: 'critical' },
-    [queryKeys.overview, queryKeys.findings.all, queryKeys.assessments.all, queryKeys.nodes.all, queryKeys.workloads.all, queryKeys.timeline.all],
+    [queryKeys.overview, queryKeys.findings.all, queryKeys.assessments.all, queryKeys.nodes.all, queryKeys.workloads.all, queryKeys.timeline.all, queryKeys.map.all],
   ],
   [
     'finding.resolved',
     { id: 'f_1' },
-    [queryKeys.overview, queryKeys.findings.all, queryKeys.assessments.all, queryKeys.nodes.all, queryKeys.workloads.all, queryKeys.timeline.all],
+    [queryKeys.overview, queryKeys.findings.all, queryKeys.assessments.all, queryKeys.nodes.all, queryKeys.workloads.all, queryKeys.timeline.all, queryKeys.map.all],
   ],
   ['assessment.updated', { id: 'to-1-24', phase: 'Completed' }, [queryKeys.overview, queryKeys.assessments.all]],
   [
@@ -35,11 +35,11 @@ const RULES: readonly [string, unknown, readonly (readonly unknown[])[]][] = [
   ['agent.silent', { node: 'worker-1' }, [queryKeys.overview, queryKeys.nodes.list(), queryKeys.nodes.detail('worker-1')]],
   ['agent.recovered', { node: 'worker-1' }, [queryKeys.overview, queryKeys.nodes.list(), queryKeys.nodes.detail('worker-1')]],
   ['agent.silent', 'not an object', [queryKeys.overview, queryKeys.nodes.all]],
-  ['rollout.updated', {}, [queryKeys.overview, queryKeys.rollouts.all, queryKeys.timeline.all]],
-  ['recommendation.changed', {}, [queryKeys.overview, queryKeys.rollouts.all]],
-  ['incident.opened', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all]],
-  ['incident.updated', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all]],
-  ['incident.resolved', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all]],
+  ['rollout.updated', {}, [queryKeys.overview, queryKeys.rollouts.all, queryKeys.timeline.all, queryKeys.map.all]],
+  ['recommendation.changed', {}, [queryKeys.overview, queryKeys.rollouts.all, queryKeys.map.all]],
+  ['incident.opened', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all, queryKeys.map.all]],
+  ['incident.updated', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all, queryKeys.map.all]],
+  ['incident.resolved', { id: 'i_0123456789abcdef' }, [queryKeys.overview, queryKeys.incidents.all, queryKeys.workloads.all, queryKeys.timeline.all, queryKeys.map.all]],
   [
     'analysis.updated',
     { id: 'a_51400a1b2c3d4e5f', incident_id: 'i_a14e1d2c3b4f5061', state: 'completed', outcome: 'ok' },

@@ -1,0 +1,267 @@
+import { Button, Link } from '@carbon/react';
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router';
+
+import { useClusterMap, useMapNodes, useMapPods } from '../../api/hooks/map';
+import type { ClusterMap } from '../../api/types';
+import { DataNotices } from '../../components/data/DataNotices';
+import { EmptyState } from '../../components/data/states';
+import { Notice } from '../../components/feedback';
+import { PageHeader } from '../../components/shell/PageHeader';
+import { useBreakpoint } from '../../lib/breakpoints';
+import { formatTimestamp } from '../../lib/format';
+import { incidentHref } from '../../lib/links';
+import { usePresence } from '../../motion/usePresence';
+import { INCIDENT_TYPE_LABEL, isIncidentType } from '../incidents/incidentModel';
+import { arrange, choicesSearch, filtersSet, findPart, indexMap, leftOut, namespacesOf, partKey, partKind, podId, readChoices, statusWords, unreadWords, type MapChoices, type PartId, type Picture } from './mapModel';
+import { MapCanvas, type MapCanvasHandle } from './MapCanvas';
+import { MapDetails } from './MapDetails';
+import { MapList } from './MapList';
+import { LookSign } from './MapParts';
+import { connectedParts, findParts, linesOf, litAnchors, type Line } from './mapRelations';
+import { MapToolbar } from './MapToolbar';
+import { count, keyOfSigns } from './mapWords';
+import './map.scss';
+
+const PANEL_WIDTH = 340;
+
+/** The map's own status: what stands out, and when core answered last. */
+function StatusLine({ sentences, answeredAt, found }: { sentences: readonly string[]; answeredAt: number; found: number | null }) {
+  const time = formatTimestamp(new Date(answeredAt).toISOString());
+  return (
+    <>
+      <span role="status">{found === null ? sentences.join(' ') : found === 0 ? 'Nothing on the map has that name.' : `${count(found, 'part')} found. Enter opens the first.`}</span>{' '}
+      {time ? (
+        <time className="kp-map__time" dateTime={new Date(answeredAt).toISOString()} title={time}>
+          {`Updated ${time.slice(11)}`}
+        </time>
+      ) : null}
+    </>
+  );
+}
+
+/** Names each sign in use, what core left out, and what the map never draws. */
+function MapKey({ map, picture, lines }: { map: ClusterMap; picture: Picture; lines: readonly Line[] }) {
+  const signs = useMemo(
+    () => keyOfSigns(picture.boxes.flatMap((b) => [...b.blocks, ...b.system].flatMap((block) => block.pods)), picture.boxes.flatMap((b) => b.nodes), picture.boxes.flatMap((b) => b.apps)),
+    [picture],
+  );
+  return (
+    <div className="kp-map__key" role="group" aria-label="Key">
+      <ul>
+        {signs.map(({ look, words }) => (
+          <li key={look}>
+            <span className={`kp-map__square kp-map__square--${look} kp-map__square--sample`} aria-hidden="true">
+              <LookSign look={look} />
+            </span>
+            {words}
+          </li>
+        ))}
+        {lines.some((line) => line.lost) ? (
+          <li>
+            <svg className="kp-map__sample-line" viewBox="0 0 34 12" aria-hidden="true">
+              <path d="M0 6h22" />
+              <path className="kp-map__sample-end" d="M24 2l8 8m0 -8l-8 8" />
+            </svg>
+            A setting would lose this node
+          </li>
+        ) : null}
+      </ul>
+      {leftOut(map).map(({ text, to }) => (to ? (
+        <Link key={text} as={RouterLink} to={to}>
+          {text}
+        </Link>
+      ) : (
+        <span key={text}>{text}</span>
+      )))}
+      <span className="kp-map__second">Not drawn: Secrets, volumes, network policies, traffic</span>
+    </div>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div className="kp-map__skeleton kp-comes-late" role="status" aria-busy="true" aria-label="Loading the map">
+      {[0, 1, 2, 3].map((i) => (
+        <span key={i} className="kp-map__skeleton-box" />
+      ))}
+    </div>
+  );
+}
+
+/** What a large cluster's map is asked for on top: the open group's nodes, and the pods of the picked node or app. */
+function useExtra(map: ClusterMap | undefined, pick: PartId | null) {
+  const large = map !== undefined && map.level !== 'pods';
+  const kind = pick ? partKind(pick) : null;
+  const key = pick ? partKey(pick) : '';
+  const [asked, setAsked] = useState<{ pick: PartId | null; group: string | null; pods: { node: string } | { app: string } | null }>({ pick: null, group: null, pods: null });
+  if (asked.pick !== pick) {
+    setAsked({
+      pick,
+      // A group stays open while its nodes are looked at, and pods stay while one of them is.
+      group: kind === 'group' ? key : asked.group,
+      pods: kind === 'node' ? { node: key } : kind === 'app' ? { app: key } : kind === 'pod' ? asked.pods : null,
+    });
+  }
+  const group = map?.level === 'groups' ? asked.group : null;
+  const nodes = useMapNodes(group);
+  const pods = useMapPods(large ? asked.pods : null);
+  return { large, group, nodes: nodes.data?.items, pods: large && (kind === 'node' || kind === 'app') ? (pods.data?.items ?? null) : undefined, extraPods: pods.data?.items };
+}
+
+/**
+ * Route `/map` (docs/specs/ui-design.md, "Cluster map"): where things run, what reaches them, and what
+ * can hold up an upgrade. The address holds the view; core decides what counts as a problem, and
+ * nothing here changes the cluster.
+ */
+export function MapView() {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  const breakpoint = useBreakpoint();
+  const choices = useMemo(() => readChoices(new URLSearchParams(search)), [search]);
+  const change = useCallback((next: Partial<MapChoices>) => void navigate({ search: choicesSearch({ ...choices, ...next }) }, { replace: true }), [navigate, choices]);
+
+  const query = useClusterMap();
+  const map = query.data;
+  const extra = useExtra(map, choices.pick);
+  const { nodes, extraPods, group } = extra;
+  const index = useMemo(() => (map ? indexMap(map, { nodes: nodes ?? [], pods: extraPods ?? [] }) : null), [map, nodes, extraPods]);
+  const { by, namespace, system, problems, connections } = choices;
+  const picture = useMemo(() => (index ? arrange(index, { by, namespace, system, problems, connections, pick: null }, group) : null), [index, by, namespace, system, problems, connections, group]);
+
+  const [text, setText] = useState('');
+  const wanted = useDeferredValue(text);
+  const found = useMemo(() => (index && wanted.trim() !== '' ? findParts(index, wanted) : null), [index, wanted]);
+
+  const pick = index && choices.pick ? (findPart(index, choices.pick) ?? choices.pick) : choices.pick;
+  const known = index !== null && pick !== null && findPart(index, pick) !== null;
+  const lit = useMemo(() => {
+    if (!index || !picture) return null;
+    if (found && found.length > 0) return litAnchors(picture, new Set(found));
+    return pick && known ? litAnchors(picture, connectedParts(index, pick)) : null;
+  }, [index, picture, found, pick, known]);
+  const lines = useMemo(() => (index && picture ? linesOf(index, picture, { connections }, lit) : []), [index, picture, connections, lit]);
+
+  const canvas = useRef<MapCanvasHandle>(null);
+  const small = breakpoint === 'sm';
+  const onPick = useCallback(
+    (part: PartId | null) => {
+      if (part) setText('');
+      change({ pick: part });
+    },
+    [change],
+  );
+  const close = useCallback(
+    (part: PartId | null) => {
+      onPick(part);
+      if (part === null) canvas.current?.focus();
+    },
+    [onPick],
+  );
+
+  // The panel keeps its last part while it slides away.
+  const panel = useRef<HTMLDivElement>(null);
+  const { present, leaving } = usePresence(pick !== null && index !== null, panel);
+  const [last, setLast] = useState(pick);
+  if (pick !== null && last !== pick) setLast(pick);
+  const open = pick ?? last;
+
+  const hiddenByFilters = pick !== null && known && picture !== null && filtersSet(choices) > 0 && !shows(picture, pick);
+  const unread = map ? unreadWords(map.unread) : null;
+
+  return (
+    <div className={`kp-map${small ? ' kp-map--list' : ''}`}>
+      <PageHeader title="Cluster map" description={index && picture ? <StatusLine sentences={statusWords(index, picture.hidden)} answeredAt={query.dataUpdatedAt} found={found?.length ?? null} /> : 'Where things run, what reaches them, and what can hold up an upgrade.'} />
+      <MapToolbar
+        choices={choices}
+        namespaces={index ? namespacesOf(index) : []}
+        onChange={change}
+        text={text}
+        onText={setText}
+        onFind={() => {
+          const first = index ? findParts(index, text)[0] : undefined;
+          if (first) onPick(first);
+        }}
+        canvas={small ? null : canvas}
+      />
+      <div className="kp-map__stage">
+        <div className="kp-map__notices">
+          <DataNotices query={query} what="the map" />
+          {map && !map.synced ? <Notice kind="info" title="KubePulse is still reading the cluster" body="Parts appear on the map as they come in." /> : null}
+          {unread ? <Notice kind="warning" title="Some parts may be missing" body={unread} dismissible /> : null}
+          {map?.incidents.map((incident) => (
+            <Notice
+              key={incident.id}
+              kind="warning"
+              title={`Open incident about the whole cluster: ${isIncidentType(incident.type) ? INCIDENT_TYPE_LABEL[incident.type] : incident.type}`}
+              action={{ label: 'View incident', onClick: () => void navigate(incidentHref(incident.id)) }}
+            />
+          ))}
+        </div>
+        {query.isPending ? <Skeleton /> : null}
+        {index && picture ? (
+          <>
+            {small ? (
+              <MapList picture={picture} index={index} onPick={onPick} />
+            ) : (
+              <MapCanvas
+                handle={canvas}
+                index={index}
+                picture={picture}
+                viewKey={[by, namespace, system, problems, picture.level, group ?? ''].join(' ')}
+                lines={lines}
+                lit={lit}
+                picked={pick}
+                onPick={onPick}
+                covered={pick ? PANEL_WIDTH : 0}
+              />
+            )}
+            {picture.boxes.length === 0 ? (
+              <div className="kp-map__empty">
+                <EmptyState title={problems ? 'Nothing here needs attention' : 'Nothing to draw'}>{filtersSet(choices) > 0 ? 'The filters leave no part.' : null}</EmptyState>
+                {filtersSet(choices) > 0 ? (
+                  <Button kind="ghost" size="sm" onClick={() => change({ namespace: '', system: true, problems: false })}>
+                    Clear the filters
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {present && open && index ? (
+          <div
+            ref={panel}
+            className="kp-map__details"
+            data-kp-leaving={leaving || undefined}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') close(null);
+            }}
+          >
+            <MapDetails index={index} pick={open} pods={extra.pods} onPick={close} onShow={hiddenByFilters ? () => change({ namespace: '', system: true, problems: false }) : null} />
+          </div>
+        ) : null}
+      </div>
+      {map && picture ? <MapKey map={map} picture={picture} lines={lines} /> : null}
+    </div>
+  );
+}
+
+/** Whether the picture shows a part (a large cluster draws no healthy pods, which is no filter). */
+function shows(picture: Picture, pick: PartId): boolean {
+  const { lane, boxes } = picture;
+  const key = partKey(pick);
+  switch (partKind(pick)) {
+    case 'pod':
+      return picture.level !== 'pods' || boxes.some((b) => [...b.blocks, ...b.system].some((block) => block.pods.some((p) => podId(p) === pick)));
+    case 'app':
+      return boxes.some((b) => b.apps.some((a) => a.key === key) || [...b.blocks, ...b.system].some((block) => block.key === key)) || picture.by === 'node';
+    case 'node':
+      return picture.by === 'app' || picture.level === 'groups' || boxes.some((b) => b.node?.name === key || b.nodes.some((n) => n.name === key));
+    case 'way':
+      return [...lane.outside, ...lane.services].some((w) => w.key === key);
+    case 'guard':
+      return lane.guards.some((g) => g.key === key);
+    default:
+      return true;
+  }
+}

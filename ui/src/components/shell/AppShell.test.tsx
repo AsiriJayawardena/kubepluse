@@ -40,7 +40,7 @@ describe('side nav on large screens', () => {
       expect(within(sideNav).getByRole('heading', { name: heading })).toBeInTheDocument();
     }
     const monitor = within(sideNav).getByRole('list', { name: 'Monitor' });
-    expect(within(monitor).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/', '/nodes', '/detections', '/timeline']);
+    expect(within(monitor).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/', '/map', '/nodes', '/detections', '/timeline']);
     // Workloads is built, so its entry carries no "Soon" description.
     expect(within(sideNav).getByRole('link', { name: 'Workloads' })).not.toHaveAccessibleDescription();
     expect(within(sideNav).getByRole('link', { name: 'Nodes' })).not.toHaveAccessibleDescription();

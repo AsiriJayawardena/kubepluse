@@ -16,6 +16,7 @@ import { OverviewView } from './views/overview/OverviewView';
  * KubePulse update keeps working.
  */
 const VIEWS = {
+  MapView: () => import('./views/map/MapView'),
   ReadinessView: () => import('./views/readiness/ReadinessView'),
   RolloutsView: () => import('./views/rollouts/RolloutsView'),
   RolloutMonitorView: () => import('./views/rollouts/RolloutMonitorView'),
@@ -80,6 +81,7 @@ export function createRoutes({ includeDevRoutes = true }: RouteOptions = {}): Ro
           HydrateFallback: RouteLoading,
           children: [
             { index: true, Component: OverviewView },
+            { path: 'map', lazy: lazyView('MapView') },
             { path: 'readiness', lazy: lazyView('ReadinessView') },
             { path: 'rollouts', lazy: lazyView('RolloutsView') },
             { path: 'rollouts/:id', lazy: lazyView('RolloutMonitorView') },

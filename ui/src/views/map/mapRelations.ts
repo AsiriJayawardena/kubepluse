@@ -7,7 +7,7 @@ import type { MapApp, MapFinding, MapGuard, MapIncident, MapPod, MapWay } from '
 import { nodeHref, workloadHref } from '../../lib/links';
 import { parseObjectKey } from '../../lib/objects';
 import { isWorkloadKind, WORKLOAD_STATUS } from '../workloads/workloadModel';
-import { partKey, partKind, podId, podKey, settingId, type Block, type MapChoices, type MapIndex, type PartId, type Picture } from './mapModel';
+import { groupKey, partKey, partKind, podId, podKey, settingId, type Block, type MapChoices, type MapIndex, type PartId, type Picture } from './mapModel';
 import {
   appLabel,
   appName,
@@ -118,7 +118,7 @@ export function connectedParts(index: MapIndex, pick: PartId): ReadonlySet<PartI
       break;
     }
     case 'group':
-      for (const node of index.nodes.values()) if (`${node.zone ?? ''}/${node.pool ?? ''}` === key) lit.add(`node:${node.name}`);
+      for (const node of index.nodes.values()) if (groupKey(node) === key) lit.add(`node:${node.name}`);
   }
   return lit;
 }
@@ -494,7 +494,7 @@ export function detailsOf(index: MapIndex, pick: PartId): Details | null {
     case 'group': {
       const group = index.groups.get(key);
       if (!group) return null;
-      const nodes = [...index.nodes.values()].filter((n) => `${n.zone ?? ''}/${n.pool ?? ''}` === key);
+      const nodes = [...index.nodes.values()].filter((n) => groupKey(n) === key);
       return {
         ...base,
         name: groupTitle(group),

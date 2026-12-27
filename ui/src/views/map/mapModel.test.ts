@@ -1,0 +1,336 @@
+import { describe, expect, it } from 'vitest';
+
+import type { ClusterMap, MapFinding, MapIncident } from '../../api/types';
+import { beforeS1, clusterMap, manyNodes, midUpgrade, reduced, type MapSpec } from '../../test/mapFixtures';
+import {
+  arrange,
+  choicesSearch,
+  columnsFor,
+  findPart,
+  holdBox,
+  indexMap,
+  leftOut,
+  readChoices,
+  statusWords,
+  unreadWords,
+  type Box,
+  type MapChoices,
+  type Picture,
+} from './mapModel';
+import { connectedParts, detailsOf, findParts, linesOf, litAnchors } from './mapRelations';
+import { guardLabel, nodeLabel, podName, podReason, podSign, POD_STATES, stateSign, wayLabel } from './mapWords';
+
+const ALL: MapChoices = { by: 'node', namespace: '', system: true, problems: false, connections: false, pick: null };
+const webIncident: MapIncident = { id: 'i_web', type: 'image_pull', severity: 'critical' };
+const nodeIncident: MapIncident = { id: 'i_node', type: 'node_down', severity: 'high' };
+const budgetFinding: MapFinding = { id: 'f_pdb', kb_id: 'readiness-pdb-blocks-drain', severity: 'medium' };
+const s1Finding: MapFinding = { id: 'f_s1', kb_id: 'k8s-1.24-kubeadm-master-label-removed', severity: 'critical' };
+const mid = midUpgrade('', { webIncident, nodeIncident, budgetFinding, rolloutId: 'r_1' });
+
+const WEB = 'apps/Deployment/shop/web';
+const PINNED = 'apps/StatefulSet/kp-e2e/pinned';
+const BUDGET = 'guard:policy/PodDisruptionBudget/kp-e2e/pinned';
+
+function look(spec: MapSpec | ClusterMap, choices: Partial<MapChoices> = {}) {
+  const index = indexMap('revision' in spec ? spec : clusterMap(spec));
+  const picture = arrange(index, { ...ALL, ...choices });
+  const lines = (pick: MapChoices['pick'] = null, connections = false) =>
+    linesOf(index, picture, { connections }, pick ? litAnchors(picture, connectedParts(index, pick)) : null);
+  return { index, picture, lines };
+}
+
+const box = (picture: Picture, id: string): Box => {
+  const found = picture.boxes.find((b) => b.id === id);
+  if (!found) throw new Error(`no box ${id}: ${picture.boxes.map((b) => b.id).join(', ')}`);
+  return found;
+};
+const podNames = (b: Box, app: string) => [...b.blocks, ...b.system].find((x) => x.key === app)?.pods.map((p) => p.name) ?? [];
+
+describe('words and signs', () => {
+  it.each(POD_STATES)('a %s pod has a word and a shape', (state) => {
+    const sign = stateSign(state);
+    expect(sign.word).toMatch(/^[A-Z][a-z ]+$/);
+    // What needs somebody always carries a sign, so it never rests on colour alone.
+    if (['failing', 'not_ready', 'unschedulable'].includes(state)) expect(sign.look).toBe('bad');
+    if (state === 'blocked') expect(sign.look).toBe('held');
+    if (state === 'ready') expect(sign.look).toBe('ready');
+  });
+
+  it.each([
+    ['ImagePullBackOff', 'Image cannot be pulled'],
+    ['CrashLoopBackOff', 'Keeps crashing'],
+    ['OOMKilled', 'Ran out of memory'],
+    ['CreateContainerConfigError', 'A setting it needs is missing or wrong'],
+  ])('%s reads "%s"', (reason, word) => {
+    expect(podSign({ state: 'failing', reason }).word).toBe(word);
+    expect(podReason({ state: 'failing', reason })).toBeNull();
+  });
+
+  it('shows a reason it has no word for as it is', () => {
+    expect(podSign({ state: 'failing', reason: 'CreateContainerError' }).word).toBe('Failing');
+    expect(podReason({ state: 'failing', reason: 'CreateContainerError' })).toBe('CreateContainerError');
+  });
+
+  it('names a pod by what it is, where, and in which state', () => {
+    const { index } = look(mid);
+    const pods = index.podsOfApp.get(WEB) ?? [];
+    expect(pods.map(podName)).toEqual(expect.arrayContaining(['Pod of web on worker: image cannot be pulled', 'Pod of web on worker3: ready']));
+    expect(podName(index.podsOfApp.get('apps/Deployment/data/reports')![0]!)).toBe('Pod of reports without a node: no node found');
+  });
+
+  it('labels nodes, ways and guards only when there is something to say', () => {
+    const { index } = look(mid);
+    expect([...index.nodes.values()].map((n) => nodeLabel(n)?.label)).toEqual(['Upgraded', 'Upgraded', 'Not ready', 'Draining']);
+    expect(index.map.ways.filter((w) => wayLabel(w)).map((w) => [w.name, wayLabel(w)!.label])).toEqual([['reports', 'Nothing answers']]);
+    expect(index.map.guards.map((g) => guardLabel(g)?.label ?? null)).toEqual(['Only one pod answers', 'Holds up worker3', null]);
+  });
+
+  it('keeps quiet about a budget in the middle of a drain', () => {
+    const { index, lines } = look({
+      nodes: [{ name: 'a', cordoned: true }, { name: 'b' }],
+      apps: [{ key: WEB, pods: [{ node: 'a' }, { node: 'b', state: 'starting' }] }],
+      guards: [{ key: 'policy/PodDisruptionBudget/shop/web', apps: [WEB], allowed: 0 }],
+    });
+    expect(index.map.guards[0]).toMatchObject({ state: 'none_now', attention: null });
+    expect(guardLabel(index.map.guards[0]!)).toBeNull();
+    expect(lines()).toEqual([]);
+  });
+});
+
+describe('lines', () => {
+  it('are drawn for problems only', () => {
+    const { lines } = look(mid);
+    expect(lines().map((l) => [l.from, l.to, l.tone])).toEqual([
+      ['way:/Service/data/reports', 'waiting|apps/Deployment/data/reports', 'error'],
+      [BUDGET, `node:worker3|${PINNED}`, 'caution'],
+    ]);
+  });
+
+  it('show the nodes a setting would lose, dashed', () => {
+    const { lines, index } = look(beforeS1(s1Finding));
+    expect(lines()).toEqual([expect.objectContaining({ from: 'setting:crd.projectcalico.org/BGPPeer//peer-with-route-reflectors#spec.peerSelector', to: 'node:cp-1', tone: 'error', lost: true })]);
+    const details = detailsOf(index, findPart(index, 'setting:crd.projectcalico.org/BGPPeer//peer-with-route-reflectors')!)!;
+    expect(details.sentence).toBe('Picks 1 node today, none after the upgrade to 1.24.');
+    expect(details.connections).toEqual([{ id: 'node:cp-1', name: 'cp-1', what: 'Node, would be lost' }]);
+  });
+
+  it('lead to the picked part, and the other ones step back', () => {
+    const { lines, index } = look(mid);
+    const failing = index.map.pods.find((p) => p.state === 'failing')!;
+    const drawn = lines(`pod:shop/${failing.name}`);
+    expect(drawn.filter((l) => !l.dim).map((l) => [l.from, l.to])).toEqual([
+      ['way:/Service/shop/web', `node:worker|${WEB}`],
+      ['way:networking.k8s.io/Ingress/shop/shop', 'way:/Service/shop/web'],
+    ]);
+    expect(drawn.filter((l) => l.dim)).toHaveLength(2);
+  });
+
+  it('add the rest only when asked for', () => {
+    const { lines } = look(mid);
+    const all = lines(null, true);
+    expect(all.length).toBeGreaterThan(8);
+    expect(all.filter((l) => l.tone === 'quiet').length).toBe(all.length - 2);
+  });
+});
+
+describe('what a picked part is connected to', () => {
+  it.each([
+    [`app:${WEB}`, ['node:worker', 'node:worker2', 'node:worker3', 'way:/Service/shop/web', 'way:networking.k8s.io/Ingress/shop/shop']],
+    ['way:networking.k8s.io/Ingress/shop/shop', ['app:apps/Deployment/shop/cart', `app:${WEB}`, 'way:/Service/shop/cart', 'way:/Service/shop/web']],
+    [BUDGET, [`app:${PINNED}`, 'node:worker3', 'pod:kp-e2e/pinned-0']],
+    ['guard:admissionregistration.k8s.io/ValidatingWebhookConfiguration//order-check', ['app:apps/Deployment/payments/order-check', 'way:/Service/payments/order-check']],
+  ] as const)('%s', (pick, expected) => {
+    const { index } = look(mid);
+    const lit = [...connectedParts(index, pick)].filter((id) => id !== pick && (!id.startsWith('pod:') || id === 'pod:kp-e2e/pinned-0'));
+    expect(lit.sort()).toEqual([...expected].sort());
+  });
+
+  it('lights the names of an app only where one of its lit pods stands', () => {
+    const { index, picture } = look(mid);
+    const anchors = litAnchors(picture, connectedParts(index, 'node:worker3'));
+    expect(anchors.has(`node:worker3|${WEB}`)).toBe(true);
+    expect(anchors.has(`node:worker|${WEB}`)).toBe(false);
+    expect(anchors.has(BUDGET)).toBe(true);
+  });
+});
+
+describe('the details', () => {
+  it('name no cause where core stored no incident', () => {
+    const without = look({ nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [{ node: 'a', state: 'failing', reason: 'CrashLoopBackOff' }] }] });
+    const pod = without.index.map.pods[0]!;
+    const details = detailsOf(without.index, `pod:shop/${pod.name}`)!;
+    expect(details).toMatchObject({ noIncident: true, incidents: [], findings: [], sentence: null, state: { label: 'Keeps crashing' }, reason: 'CrashLoopBackOff' });
+    expect(details.page).toEqual({ label: 'Open web', to: '/workloads/shop/Deployment/web' });
+  });
+
+  it("point to the app's stored incident, and to the node's when the node does not answer", () => {
+    const { index } = look(mid);
+    const pods = index.podsOfApp.get(WEB)!;
+    const failing = detailsOf(index, `pod:shop/${pods.find((p) => p.state === 'failing')!.name}`)!;
+    expect(failing.incidents).toEqual([{ ...webIncident, about: 'Deployment web' }]);
+    expect(failing.noIncident).toBe(false);
+    const onLostNode = detailsOf(index, `pod:shop/${pods.find((p) => p.node === 'worker2')!.name}`)!;
+    expect(onLostNode.incidents.map((i) => i.about)).toEqual(['Deployment web', 'Node worker2']);
+  });
+
+  it('say which budget holds a pod, in words core gave', () => {
+    const { index } = look(mid);
+    expect(detailsOf(index, 'pod:kp-e2e/pinned-0')).toMatchObject({
+      state: { label: 'Cannot be moved' },
+      sentence: 'The budget pinned allows no pod to go, so the drain of worker3 waits.',
+      noIncident: false,
+    });
+    expect(detailsOf(index, BUDGET)!.connections.slice(0, 2)).toEqual([
+      { id: 'node:worker3', name: 'worker3', what: 'Node, its drain waits' },
+      { id: 'pod:kp-e2e/pinned-0', name: 'pinned-0', what: 'Pod, cannot be moved' },
+    ]);
+  });
+
+  it('are null for a part that is gone', () => {
+    expect(detailsOf(look(mid).index, 'pod:shop/web-old')).toBeNull();
+    expect(findPart(look(mid).index, 'node:worker9')).toBeNull();
+  });
+});
+
+describe('arranging', () => {
+  it('puts the control plane first, system parts last in a box, and pods without a node in a box of their own', () => {
+    const { picture } = look(mid);
+    expect(picture.boxes.map((b) => b.title)).toEqual(['control-plane', 'worker', 'worker2', 'worker3', 'Waiting for a node']);
+    expect(box(picture, 'node:worker').blocks.map((b) => b.name)).toEqual(['api', 'order-check', 'batch', 'cart', 'db', 'web']);
+    expect(box(picture, 'node:worker').system.map((b) => b.name)).toContain('kube-proxy');
+    expect(box(picture, 'waiting').blocks[0]!.pods[0]!.state).toBe('unschedulable');
+  });
+
+  it('has a box per namespace by app, those of the system last', () => {
+    const { picture } = look(mid, { by: 'app' });
+    expect(picture.boxes.map((b) => b.title)).toEqual(['data', 'kp-e2e', 'payments', 'shop', 'kube-system', 'kubepulse-agent', 'kubepulse-system']);
+    expect(box(picture, 'ns:data').blocks.map((b) => [b.name, b.pods.length])).toEqual([['nightly', 0], ['reports', 1]]);
+    expect(box(picture, 'ns:kube-system').system).toEqual([]);
+  });
+
+  it('adds a new pod at the end of its block and moves nothing when a state changes or a pod goes', () => {
+    const app = (pods: MapSpec['apps'][number]['pods']): MapSpec => ({ nodes: [{ name: 'a' }], apps: [{ key: WEB, pods }] });
+    const first = look(app([{ node: 'a', name: 'web-m' }, { node: 'a', name: 'web-z' }])).picture;
+    const second = look(app([{ node: 'a', name: 'web-m', state: 'failing' }, { node: 'a', name: 'web-z' }, { node: 'a', name: 'web-a', state: 'starting', minutesOld: 0 }])).picture;
+    const third = look(app([{ node: 'a', name: 'web-z' }, { node: 'a', name: 'web-a', minutesOld: 0 }])).picture;
+    expect(podNames(first.boxes[0]!, WEB)).toEqual(['web-m', 'web-z']);
+    expect(podNames(second.boxes[0]!, WEB)).toEqual(['web-m', 'web-z', 'web-a']);
+    expect(podNames(third.boxes[0]!, WEB)).toEqual(['web-z', 'web-a']);
+  });
+
+  it('keeps the box under the pointer as it is, with the newest states', () => {
+    const spec = (pods: MapSpec['apps'][number]['pods']): MapSpec => ({ nodes: [{ name: 'a' }, { name: 'b' }], apps: [{ key: WEB, pods }] });
+    const before = look(spec([{ node: 'a', name: 'web-1' }, { node: 'a', name: 'web-2' }, { node: 'b', name: 'web-3' }])).picture;
+    const { index, picture: next } = look(spec([{ node: 'a', name: 'web-2', state: 'failing', reason: 'OOMKilled' }, { node: 'a', name: 'web-9', minutesOld: 0 }, { node: 'b', name: 'web-8', minutesOld: 0 }]));
+    const held = holdBox(before, next, 'node:a', index);
+    expect(box(held, 'node:a').blocks[0]!.pods.map((p) => [p.name, podSign(p).word])).toEqual([['web-1', 'Leaving'], ['web-2', 'Ran out of memory']]);
+    expect(podNames(box(held, 'node:b'), WEB)).toEqual(['web-8']);
+    // Nothing would move in it: the picture stays the very same one.
+    expect(holdBox(before, before, 'node:a', index)).toBe(before);
+    expect(holdBox(before, next, null, index)).toBe(next);
+  });
+
+  it('does not lose an app that has no pods and needs somebody', () => {
+    const { picture } = look({ nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [], desired: 2, status: 'degraded' }] });
+    expect(picture.boxes.map((b) => [b.title, b.blocks.length])).toEqual([['a', 0], ['Apps without pods', 1]]);
+  });
+
+  it('names a node that has left before its pods', () => {
+    const { picture } = look({ nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [{ node: 'old', state: 'not_ready' }] }] });
+    expect(picture.boxes.map((b) => [b.kind, b.title])).toEqual([['node', 'a'], ['gone', 'old']]);
+  });
+});
+
+describe('filters', () => {
+  it('leave one namespace, and say what they hide', () => {
+    const { picture, index } = look(mid, { namespace: 'shop' });
+    expect(picture.boxes.map((b) => b.title)).toEqual(['worker', 'worker2', 'worker3']);
+    expect(picture.lane.services.map((s) => s.name)).toEqual(['cart', 'db', 'web']);
+    expect(picture.lane.guards).toEqual([]);
+    expect(picture.hidden).toBeGreaterThan(0);
+    expect(statusWords(index, picture.hidden).at(-1)).toBe(`The filters hide ${picture.hidden} of them.`);
+  });
+
+  it('hide system parts, but never one that needs attention now', () => {
+    const { picture } = look(mid, { system: false });
+    expect(box(picture, 'node:worker').system).toEqual([]);
+    expect(picture.lane.services.map((s) => s.name)).not.toContain('kube-dns');
+    // kube-proxy fails on the node that does not answer.
+    expect(box(picture, 'node:worker2').system.map((b) => b.name)).toContain('kube-proxy');
+  });
+
+  it('leave only problems, with what leads to them', () => {
+    const { picture } = look(mid, { problems: true });
+    expect(box(picture, 'node:worker').blocks.map((b) => [b.name, b.pods.length])).toEqual([['web', 1]]);
+    expect(picture.lane.outside.map((w) => w.name)).toEqual(['shop']);
+    expect(picture.lane.services.map((w) => w.name)).toEqual(['reports', 'kube-dns', 'cart', 'web']);
+    expect(picture.hidden).toBe(0);
+  });
+});
+
+describe('the address', () => {
+  it('holds the view and reads it back', () => {
+    const choices: MapChoices = { by: 'app', namespace: 'shop', system: false, problems: true, connections: true, pick: `app:${WEB}` };
+    expect(choicesSearch(choices)).toBe(`?by=app&ns=shop&system=0&problems=1&connections=1&pick=app:${WEB}`);
+    expect(readChoices(new URLSearchParams(choicesSearch(choices)))).toEqual(choices);
+    expect(choicesSearch(ALL)).toBe('');
+    expect(readChoices(new URLSearchParams('?by=x&pick=nothing'))).toEqual(ALL);
+  });
+});
+
+describe('the status line', () => {
+  it('counts what stands on its own', () => {
+    const { index } = look(mid);
+    expect(statusWords(index, 0)).toEqual(['Upgrade to 1.34: 2 of 4 nodes done.', expect.stringMatching(/^\d+ pods, 1 node and 1 service or ingress need attention\.$/)]);
+  });
+
+  it('says that nothing needs attention only when core read everything', () => {
+    const quiet: MapSpec = { nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [{ node: 'a' }] }] };
+    expect(statusWords(look(quiet).index, 0)).toEqual(['Nothing on the map needs attention now.']);
+    expect(statusWords(look({ ...quiet, unread: ['ingresses.networking.k8s.io'] }).index, 0)).toEqual([]);
+    expect(statusWords(look({ ...quiet, synced: false }).index, 0)).toEqual([]);
+    expect(unreadWords(['ingresses.networking.k8s.io'])).toBe('Ingresses could not be read, so ways from outside may be missing.');
+  });
+});
+
+describe('a large cluster', () => {
+  const whole = clusterMap(manyNodes(120));
+
+  it('is one square per node in a box per zone and pool, problems listed first', () => {
+    const { picture, index } = look(reduced(whole, 'nodes'));
+    expect(picture.boxes.map((b) => b.title)).toEqual(['Zone a, pool general', 'Zone a, pool memory', 'Zone b, pool general', 'Zone b, pool memory', 'Zone c, pool general', 'Zone c, pool memory']);
+    expect(picture.boxes.reduce((sum, b) => sum + b.nodes.length, 0)).toBe(120);
+    expect(picture.lane.needs).toContain('node:ip-10-0-0-127');
+    // An app stands for its pods, once.
+    expect(picture.lane.needs.filter((id) => id.startsWith('pod:'))).toEqual([]);
+    expect(new Set(picture.lane.needs).size).toBe(picture.lane.needs.length);
+    expect(look(reduced(whole, 'nodes'), { by: 'app' }).picture.boxes[0]!.apps.length).toBeGreaterThan(0);
+    expect(index.map.level).toBe('nodes');
+  });
+
+  it('is one box per group above that, and says what is left out', () => {
+    const map = reduced(clusterMap(manyNodes(600, 20)), 'groups');
+    const { picture } = look(map);
+    expect(picture.boxes.map((b) => b.group?.nodes).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBe(600);
+    expect(leftOut(map)[0]).toEqual({ text: expect.stringMatching(/^[\d,]+ more apps: open Workloads$/), to: '/workloads' });
+  });
+});
+
+describe('the number of columns', () => {
+  it('follows the room and the number of boxes', () => {
+    const four = look(mid).picture.boxes;
+    expect(columnsFor(four, 700, { width: 1000, height: 640 })).toBeGreaterThanOrEqual(2);
+    expect(columnsFor(four.slice(0, 1), 300, { width: 1000, height: 640 })).toBe(1);
+    const sixty = look(clusterMap(manyNodes(60))).picture.boxes;
+    expect(columnsFor(sixty, 700, { width: 1900, height: 900 })).toBeGreaterThan(columnsFor(sixty, 700, { width: 800, height: 900 }));
+  });
+});
+
+describe('search', () => {
+  it('finds parts by a piece of their name or address', () => {
+    const { index } = look(mid);
+    expect(findParts(index, 'example.com')).toEqual(['way:networking.k8s.io/Ingress/shop/shop']);
+    expect(findParts(index, 'PINNED')).toEqual([`app:${PINNED}`, BUDGET, 'pod:kp-e2e/pinned-0']);
+    expect(findParts(index, ' ')).toEqual([]);
+  });
+});

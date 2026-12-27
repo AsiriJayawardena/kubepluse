@@ -338,3 +338,23 @@ export function groupName(group: MapGroup): string {
 function findingWords(part: { open_findings: number }): string {
   return part.open_findings > 0 ? `, ${count(part.open_findings, 'open finding')}` : '';
 }
+
+// ------------------------------------------------------------------ the key
+
+const LOOKS: readonly Look[] = ['ready', 'done', 'busy', 'bad', 'held', 'quiet'];
+
+/** Each sign in use with its words: a pod's by its state, a node's or app's square by what it stands for. */
+export function keyOfSigns(pods: Iterable<MapPod>, nodes: Iterable<MapNode>, apps: Iterable<MapApp>): { look: Look; words: string }[] {
+  const found = new Map<Look, Set<string>>();
+  const add = ({ look, word }: Sign) => {
+    const words = found.get(look) ?? new Set<string>();
+    words.add(/attention|incident/i.test(word) ? 'Needs attention' : word);
+    found.set(look, words);
+  };
+  const states = new Set<MapPod['state']>();
+  for (const pod of pods) states.add(pod.state);
+  for (const state of POD_STATES) if (states.has(state)) add(POD[state]);
+  for (const node of nodes) add(nodeSign(node));
+  for (const app of apps) add(appSign(app));
+  return LOOKS.filter((look) => found.has(look)).map((look) => ({ look, words: [...(found.get(look) ?? [])].map((w, i) => (i === 0 ? w : lower(w))).join(', ') }));
+}
