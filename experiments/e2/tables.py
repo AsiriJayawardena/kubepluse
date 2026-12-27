@@ -189,6 +189,24 @@ def build(m: dict[str, Any], rows_by_id: dict[str, dict[str, Any]]) -> list[Tabl
             align="lrllll",
         )
     )
+    healthy = [r["healthy_incidents"] for r in runs]
+    tables.append(
+        Table(
+            "e2-healthy-incidents",
+            "E2: every incident opened in healthy time (product check)",
+            ["Run", "Opened", "Type", "Severity", "Entity"],
+            [
+                [r["id"], _utc(i["opened"]), i["type"], i["severity"], i["entity"]]
+                for r in runs
+                for i in r["healthy_incidents"]["incidents"]
+            ],
+            notes=[
+                f"Healthy time watched: {fmt_float(sum(h['exposure_h'] for h in healthy), 1)} hours.",
+                "Not in the false-alarm table, which counts detections.",
+            ],
+            align="lllll",
+        )
+    )
     tables.append(
         Table(
             "e2-runs",

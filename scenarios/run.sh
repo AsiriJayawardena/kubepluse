@@ -328,7 +328,8 @@ write_manifest "$RUN_DIR/manifest.json" \
   "scenario_yaml_sha256=$(kp_sha256 "$SCN_DIR/scenario.yaml")" \
   "settings.target_version=$TARGET_VERSION" "settings.variant=${SCENARIO_VARIANT:-}" "settings.impact_timeout_s:=$IMPACT_TIMEOUT_S" \
   "settings.poll_interval_s:=$POLL_INTERVAL_S" "settings.post_impact_observe_s:=$POST_IMPACT_OBSERVE_S" \
-  "settings.warmup_s:=${KP_WARMUP_S:-0}" "settings.detect_window_s:=${DETECT_WINDOW_S:-null}" \
+  "settings.warmup_s:=${KP_WARMUP_S:-0}" "settings.background_load:=${KP_BACKGROUND_LOAD:-0}" \
+  "settings.detect_window_s:=${DETECT_WINDOW_S:-null}" \
   "settings.analyze_args=${ANALYZE_ARGS:-}" "settings.expect_impact:=$EXPECT_IMPACT" "settings.healthy_min=${HEALTHY_MIN:-}" "settings.impacted_below=${IMPACTED_BELOW:-}" \
   "flags.with_kubepulse:=$WITH_KP" "flags.baselines:=$BASELINES" "flags.keep_cluster:=$KEEP" ||
   add_error manifest_failed

@@ -56,6 +56,7 @@ def write_run(
     incidents: list[dict[str, Any]] | None = None,
     result: dict[str, Any] | None = None,
     models: bool = True,
+    steps: list[dict[str, Any]] | None = None,
 ) -> Path:
     d = run.run_dir(CONFIG, scenario, run_id, repo)
     export = d / "artifacts" / "runtime-export"
@@ -86,7 +87,13 @@ def write_run(
     )
     (export / "incidents.json").write_text(json.dumps(incidents or []), encoding="utf-8")
     rollouts = (
-        [{"id": "r_1", "context": {"started_at": iso(-1200), "steps": STEPS}, "history": history or []}]
+        [
+            {
+                "id": "r_1",
+                "context": {"started_at": iso(-1200), "steps": STEPS if steps is None else steps},
+                "history": history or [],
+            }
+        ]
         if scenario in ("S1", "S4")
         else []
     )
@@ -101,6 +108,42 @@ def scored(repo: Path, scenario: str, run_id: str, mode: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- schedule and replacement
+
+
+def test_incidents_opened_in_healthy_time_are_listed(tmp_path: Path) -> None:
+    def incident(offset: float) -> dict[str, Any]:
+        entity = {"kind": "workload", "key": f"apps/Deployment/x/w{offset:.0f}"}
+        return {"opened_at": iso(offset), "entity": entity, "type": "crash_loop", "severity": "medium"}
+
+    incidents = [incident(o) for o in (60, -3600, -5 * 3600)]
+    # Never the one before the warm-up; the one after the action only in a control run.
+    for mode, keys in (
+        ("fault", ["apps/Deployment/x/w-3600"]),
+        ("control", ["apps/Deployment/x/w-3600", "apps/Deployment/x/w60"]),
+    ):
+        write_run(tmp_path, "S7", f"e2-s7-{mode}-1", mode, incidents=incidents)
+        got = scored(tmp_path, "S7", f"e2-s7-{mode}-1", mode)["healthy_incidents"]
+        assert [i["entity"] for i in got["incidents"]] == keys
+        assert got["exposure_h"] == pytest.approx(4 if mode == "fault" else 4.25)
+
+
+def test_every_run_gets_the_warm_up_and_the_background_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, str] = {}
+
+    def fake(command: list[str], **kw: Any) -> Any:
+        seen.update(kw["env"])
+        return type("Done", (), {"returncode": 0})()
+
+    monkeypatch.setattr(run.subprocess, "run", fake)
+    monkeypatch.setattr(run, "REPO", tmp_path)
+    monkeypatch.setattr(run, "run_dir", lambda *a, **kw: tmp_path / "out")
+    planned = {"id": "e2-s7-fault-1", "scenario": "S7", "mode": "fault"}
+    for wanted, value in ((True, "1"), (False, "0")):
+        run.execute({**CONFIG, "background_load": wanted}, planned, warmup_s=14400)
+        assert (seen["KP_BACKGROUND_LOAD"], seen["KP_WARMUP_S"]) == (value, "14400")
+    assert CONFIG["background_load"] is True
 
 
 def test_schedule_is_three_by_two_by_five_and_balanced() -> None:
@@ -200,6 +243,19 @@ def test_s1_step_mode_must_name_the_control_plane_step(tmp_path: Path) -> None:
     alarm = [{"ts": iso(60), "action": "investigate", "reasons": []}]
     write_run(tmp_path, "S1", "c", "control", history=alarm)
     assert analyze.verdicts([scored(tmp_path, "S1", "c", "control")], CONFIG)["H2c"]["holds"] is False
+
+
+@pytest.mark.parametrize(("late_s", "right"), [(3, True), (45, True), (60, True), (61, False)])
+def test_s1_an_upgrade_recorded_just_after_the_action_is_still_the_upgrade(
+    tmp_path: Path, late_s: int, right: bool
+) -> None:
+    """The upgrade restarts the only API server, so core can record its step after the action."""
+    raised = [{"ts": iso(180), "action": "pause", "reasons": ["d_mean-shift_step_120"]}]
+    steps = [{"id": "s_cp", "kind": "cp_upgrade", "node": "cp", "ts_start": iso(late_s)}]
+    write_run(tmp_path, "S1", "late", "fault", dets=[step(120)], history=raised, steps=steps)
+    s = scored(tmp_path, "S1", "late", "fault")
+    assert s["pairs"]["mean-shift/step"]["step_correct"] is right
+    assert analyze.verdicts([s], CONFIG)["H2b"]["holds"] is right
 
 
 def test_a_cluster_detection_matches_s1_only(tmp_path: Path) -> None:

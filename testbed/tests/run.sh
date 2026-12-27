@@ -607,6 +607,28 @@ eq "kp_warmup marks the healthy time in events.jsonl" "warmup_start warmup_done"
 check "kp_warmup records which models exist" grep -q '"holt-winters"' "$TMP/warm/artifacts/warmup/models.jsonl"
 check_fails "kp_warmup refuses a value that is not a number" warm soon
 
+# kp_background_load with a fake kubectl: off unless asked for, and only its own namespace
+load() { # VALUE  (prints the kubectl calls)
+  (
+    KP_BACKGROUND_LOAD="$1" SCENARIO_ID=S7
+    # shellcheck source=scenarios/lib/kpcore.sh
+    . "$ROOT_POSIX/scenarios/lib/kpcore.sh"
+    kc() { printf '%s\n' "$*"; }
+    kp_background_load
+  ) 2>/dev/null
+}
+LOAD_YAML="$ROOT_POSIX/scenarios/lib/background-load.yaml"
+eq "the background load is off by default" "" "$(load 0)"
+contains "the background load applies its manifest" "$(load 1)" "scenarios/lib/background-load.yaml"
+eq "the background load waits for its two Deployments" 2 "$(load 1 | grep -c -- '-n background-load rollout status')"
+check_fails "the background load refuses any other value" load yes
+eq "every image of the background load is pinned by digest" "$(grep -c 'image: ' "$LOAD_YAML")" \
+  "$(grep -c 'image: [a-z0-9./:-]*@sha256:[0-9a-f]\{64\}$' "$LOAD_YAML")"
+eq "the background load stays in its own namespace" background-load \
+  "$(sed -n 's/^  namespace: //p' "$LOAD_YAML" | sort -u)"
+check_fails "the background load uses no host path, scratch volume or ServiceAccount token" \
+  grep -qE 'hostPath|emptyDir|hostNetwork|privileged: true|automountServiceAccountToken: true' "$LOAD_YAML"
+
 section "kpruntime.py: detection filters, recommendation attribution, rule counters (no cluster)"
 KPRUNTIME="$ROOT/scenarios/lib/kpruntime.py"
 check "kpruntime selftest" kp_py "$KPRUNTIME" selftest
