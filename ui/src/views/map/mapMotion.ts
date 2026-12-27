@@ -20,6 +20,11 @@ export type Places = ReadonlyMap<string, Place>;
 const MOST_IN_FLIGHT = 300;
 const PARTS = '[data-box], [data-block], [data-square], [data-card]';
 
+/** The selector for an element whose `data-…` attribute has this value; keys hold dots and slashes. */
+export function withData(name: string, value: string): string {
+  return `[data-${name}="${value.replace(/["\\]/g, '\\$&')}"]`;
+}
+
 /** The place layout gives an element, whatever it is gliding through at the moment. */
 export function offsetIn(world: HTMLElement, element: HTMLElement): { x: number; y: number } {
   let x = 0;

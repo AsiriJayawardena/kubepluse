@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref, type RefObject } from 'react';
 
-import { columnsFor, holdBox, type Box, type MapIndex, type PartId, type Picture } from './mapModel';
+import { columnsFor, holdBox, type Box, type Columns, type MapIndex, type PartId, type Picture } from './mapModel';
 import { MapLines } from './MapLines';
-import { glideLive, glideView, offsetIn, placesOf, type Places } from './mapMotion';
+import { glideLive, glideView, offsetIn, placesOf, withData, type Places } from './mapMotion';
 import { BoxView, GuardCard, NeedCard, SettingCard, WayCard } from './MapParts';
 import type { Line } from './mapRelations';
 import { MapTip } from './MapTip';
@@ -15,8 +15,6 @@ import { useZoomPan, ZOOM, type Rect } from './useZoomPan';
 const REST_MS = 10_000;
 /** How long the pointer rests on a part before its tooltip shows; the next one then shows at once. */
 const TIP_MS = 300;
-/** Entries of "Needs attention" that a large cluster shows. */
-const MOST_NEEDS = 40;
 const DIRECTION: Readonly<Record<string, Direction>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
 export interface MapCanvasHandle {
@@ -42,17 +40,17 @@ export interface MapCanvasProps {
   covered: number;
 }
 
+/** On a small cluster the squares themselves show what needs attention: no list for it. */
+const needsIn = ({ level, lane }: Picture) => (level === 'pods' ? [] : lane.needs);
+
 function Lane({ picture, index }: { picture: Picture; index: MapIndex }) {
   const { lane } = picture;
-  // On a small cluster the squares themselves show what needs attention.
-  const all = picture.level === 'pods' ? [] : lane.needs;
-  const needs = all.slice(0, MOST_NEEDS);
   const groups = [
-    { title: 'Needs attention', cards: needs.map((id) => ({ id, need: needOf(index, id) })).map(({ id, need }) => (need ? <NeedCard key={id} id={id} {...need} /> : null)), more: all.length - needs.length },
-    { title: 'From outside', cards: lane.outside.map((way) => <WayCard key={way.key} way={way} />), more: 0 },
-    { title: 'Services', cards: lane.services.map((way) => <WayCard key={way.key} way={way} />), more: 0 },
-    { title: 'Guards', cards: lane.guards.map((guard) => <GuardCard key={guard.key} guard={guard} />), more: 0 },
-    { title: 'Settings that pick nodes', cards: lane.settings.map((s) => <SettingCard key={`${s.object}#${s.field ?? ''}`} setting={s} />), more: 0 },
+    { title: 'Needs attention', cards: needsIn(picture).map((id) => ({ id, need: needOf(index, id) })).map(({ id, need }) => (need ? <NeedCard key={id} id={id} {...need} /> : null)) },
+    { title: 'From outside', cards: lane.outside.map((way) => <WayCard key={way.key} way={way} />) },
+    { title: 'Services', cards: lane.services.map((way) => <WayCard key={way.key} way={way} />) },
+    { title: 'Guards', cards: lane.guards.map((guard) => <GuardCard key={guard.key} guard={guard} />) },
+    { title: 'Settings that pick nodes', cards: lane.settings.map((s) => <SettingCard key={`${s.object}#${s.field ?? ''}`} setting={s} />) },
   ];
   return (
     <div className="kp-map__lane">
@@ -62,7 +60,6 @@ function Lane({ picture, index }: { picture: Picture; index: MapIndex }) {
           <div key={group.title} className="kp-map__group" role="group" aria-label={group.title}>
             <h2 className="kp-map__heading">{group.title}</h2>
             {group.cards}
-            {group.more > 0 ? <p className="kp-map__more">{`${group.more} more: turn on "Only problems"`}</p> : null}
           </div>
         ))}
     </div>
@@ -74,9 +71,14 @@ const partOf = (target: EventTarget | null) => (target instanceof Element ? targ
 const boxOf = (target: EventTarget | null) => (target instanceof Element ? (target.closest<HTMLElement>('[data-box]')?.dataset.box ?? null) : null);
 const isVisible = (element: HTMLElement) => element.offsetParent !== null;
 
+interface Room {
+  width: number;
+  height: number;
+}
+
 /** The size of the frame, which decides how many boxes stand side by side. */
-function useRoom(frameRef: RefObject<HTMLElement>): { width: number; height: number } {
-  const [room, setRoom] = useState({ width: 1200, height: 700 });
+function useRoom(frameRef: RefObject<HTMLElement>): Room {
+  const [room, setRoom] = useState<Room>({ width: 1200, height: 700 });
   useLayoutEffect(() => {
     const element = frameRef.current;
     if (!element) return undefined;
@@ -94,11 +96,11 @@ function useRoom(frameRef: RefObject<HTMLElement>): { width: number; height: num
   return room;
 }
 
-/** The number of columns: chosen for a set of boxes and a size of the window, not for every pod that comes or goes. */
-function useColumns(picture: Picture, viewKey: string, room: { width: number; height: number }): number {
+/** The columns: chosen for a set of boxes and a size of the window, not for every pod that comes or goes. */
+function useColumns(picture: Picture, viewKey: string, room: Room): Columns {
   const { lane, boxes } = picture;
-  const cards = lane.outside.length + lane.services.length + lane.guards.length + lane.settings.length + (picture.level === 'pods' ? 0 : Math.min(lane.needs.length, MOST_NEEDS));
-  const wanted = useMemo(() => columnsFor(boxes, 40 + cards * 60, room), [boxes, cards, room]);
+  const cards = lane.outside.length + lane.services.length + lane.guards.length + lane.settings.length + needsIn(picture).length;
+  const wanted = useMemo(() => columnsFor(boxes, cards, room, ZOOM), [boxes, cards, room]);
   const key = `${viewKey} ${boxes.length} ${room.width}x${room.height}`;
   const [chosen, setChosen] = useState({ key, columns: wanted });
   if (chosen.key !== key) setChosen({ key, columns: wanted });
@@ -154,7 +156,7 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
 
   // ---------------------------------------------------------------- from one arrangement to the next
 
-  const places = useRef<{ all: Places; viewKey: string; columns: number } | null>(null);
+  const places = useRef<{ all: Places; viewKey: string; room: Room } | null>(null);
   useLayoutEffect(() => {
     const root = world.current;
     const box = frame.current;
@@ -164,21 +166,21 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
     const view = before?.viewKey !== viewKey;
     if (view) zoom.fit(false);
     const all = placesOf(root);
-    places.current = { all, viewKey, columns };
+    places.current = { all, viewKey, room };
     if (!before) return;
     if (view) {
       glideView(before.all, from, all, zoom.now(), { width: box.clientWidth, height: box.clientHeight }, root, svg.current);
       return;
     }
     // The window changed its size: a new arrangement, not something that happened in the cluster.
-    if (before.columns !== columns) return;
+    if (before.room !== room) return;
     const mine = `box ${at.current.pointer ?? at.current.focus ?? ''}`;
     const old = before.all.get(mine);
     const place = all.get(mine);
     const by = old && place ? { x: old.x - place.x, y: old.y - place.y } : { x: 0, y: 0 };
     if (by.x !== 0 || by.y !== 0) zoom.shift(by.x * from.k, by.y * from.k);
     glideLive(before.all, all, ghosts.current, by);
-  }, [now, viewKey, columns, zoom]);
+  }, [now, viewKey, columns, room, zoom]);
 
   // A place that moved because a font came or the window changed is where the next change starts from.
   useEffect(() => {
@@ -218,7 +220,7 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
     if (to) to.tabIndex = 0;
     stop.current = to;
   }, []);
-  const partFor = useCallback((id: PartId) => world.current?.querySelector<HTMLElement>(`[data-part="${CSS.escape(id)}"]`) ?? null, []);
+  const partFor = useCallback((id: PartId) => world.current?.querySelector<HTMLElement>(withData('part', id)) ?? null, []);
   const hadFocus = useRef(false);
 
   useLayoutEffect(() => {
@@ -226,7 +228,7 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
     if (!root) return;
     const lost = hadFocus.current && (document.activeElement === document.body || document.activeElement === null);
     if (!stop.current?.isConnected || !isVisible(stop.current)) {
-      const box = at.current.focus ? root.querySelector<HTMLElement>(`[data-box="${CSS.escape(at.current.focus)}"] [data-part]`) : null;
+      const box = at.current.focus ? root.querySelector<HTMLElement>(`${withData('box', at.current.focus)} [data-part]`) : null;
       moveStop(box ?? (picked ? partFor(picked) : null) ?? root.querySelector<HTMLElement>('[data-part]'));
     }
     // The part with focus has left the cluster: its box takes over, so the keyboard keeps its place.
@@ -284,8 +286,7 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
     } else if ((event.key === 'Home' || event.key === 'End') && from) {
       const all = [...(from.closest('[data-box], .kp-map__group')?.querySelectorAll<HTMLElement>('[data-part]') ?? [])].filter(isVisible);
       goTo(event.key === 'Home' ? all[0] : all.at(-1));
-    } else if (event.key === 'Escape' && picked) onPick(null);
-    else if (zooms[event.key]) zooms[event.key]?.();
+    } else if (zooms[event.key]) zooms[event.key]?.();
     else return;
     event.preventDefault();
   }
@@ -349,10 +350,10 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
       <p id={helpId} hidden>
         Arrow keys move between the parts, Enter opens one and Escape closes it. Plus and minus zoom, zero shows the whole map.
       </p>
-      <div ref={world} className="kp-map__world">
+      <div ref={world} className="kp-map__world" style={{ '--kp-map-columns': columns.boxes, '--kp-map-lanes': columns.lane } as CSSProperties}>
         <MapLines worldRef={world} picture={now} lines={lines} columns={columns} svgRef={svg} />
         <Lane picture={now} index={index} />
-        <div className="kp-map__boxes" style={{ '--kp-map-columns': columns } as CSSProperties}>
+        <div className="kp-map__boxes">
           {now.boxes.map((box: Box) => (
             <BoxView key={box.id} box={box} />
           ))}

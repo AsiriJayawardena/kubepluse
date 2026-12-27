@@ -159,13 +159,15 @@ export interface MapDetailsProps {
   /** The filters hide the picked part; this shows it. */
   onShow: (() => void) | null;
   onPick: (id: PartId | null) => void;
+  /** The sheet below `md` comes after the whole list, so the focus goes to it; beside the map it stays on the part. */
+  takesFocus: boolean;
 }
 
 /**
  * The details of the picked part (docs/specs/ui-design.md, "Cluster map"): what it is, its state, what
  * is wrong as core stored it, and what it is connected to. It never names a cause of its own.
  */
-export function MapDetails({ index, pick, pods, onShow, onPick }: MapDetailsProps) {
+export function MapDetails({ index, pick, pods, onShow, onPick, takesFocus }: MapDetailsProps) {
   const details = detailsOf(index, pick);
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -178,9 +180,9 @@ export function MapDetails({ index, pick, pods, onShow, onPick }: MapDetailsProp
     onPick(id);
   };
   useEffect(() => {
-    if (followed.current) heading.current?.focus({ preventScroll: true });
+    if (followed.current || takesFocus) heading.current?.focus({ preventScroll: true });
     followed.current = false;
-  }, [pick]);
+  }, [pick, takesFocus]);
 
   const incident = details?.incidents[0];
   const finding = details?.findings[0];

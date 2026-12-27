@@ -69,10 +69,10 @@ Every part of `docs/design.md` is in scope (ADR-0001). The phases follow the des
 | Incidents | Incident analysis: pack, prompt, IncidentAnalysis schema, rollbacks computed from change records, per-action checks (ADR-0009) |
 | Approved fixes (added 2026-12-26, ADR-0011) | The `effect` check ("would this work?"); a list of computed fixes from which the in-cluster model picks; a model that stays reachable while DNS or the network between nodes is down; the fixer, which applies a fix after a person approved it and undoes it when it did not work; off by default |
 | KB | LLM-assisted extraction of draft entries from changelogs, with human review; precision and recall against the manual inventory |
-| Evaluation | E3: grounded vs ungrounded, graded in the sandbox and by humans; E4: model sweep from small local to large hosted models; incident checks on S7, S8, S14 and S15, reported separately |
+| Evaluation | E3: grounded vs ungrounded, graded in the sandbox and by humans; incident checks on S7, S8, S14 and S15, reported separately. E4 (the model sweep, RQ4) is no longer planned: the author dropped it on 2026-12-27, and the paper names it as future work |
 
 **Exit criteria:**
-- E3 and E4 tables exist.
+- E3 tables exist.
 - A PR-mode demo has run against a test repository.
 - An S14 incident analysis has cited the image change and proposed a rollback that passes its checks.
 - Every row of the approved-fixes table in `docs/specs/scenarios.md` has a stored run with the model inside the cluster, and the safety tests listed there pass.

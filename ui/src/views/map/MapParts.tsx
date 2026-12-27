@@ -255,6 +255,12 @@ function GroupCounts({ box }: { box: Box }) {
   );
 }
 
+/** The name of a box for screen readers. */
+function boxName({ kind, title }: Box): string {
+  if (kind === 'node' || kind === 'gone') return `Node ${title}${kind === 'gone' ? ', no longer in the cluster' : ''}`;
+  return kind === 'namespace' ? `Namespace ${title}` : title;
+}
+
 const sameBox = (a: Box, b: Box) =>
   a === b ||
   (a.id === b.id && a.title === b.title && a.node === b.node && a.group === b.group && sameBlocks(a.blocks, b.blocks) && sameBlocks(a.system, b.system) && same(a.nodes, b.nodes) && same(a.apps, b.apps));
@@ -263,7 +269,7 @@ export const BoxView = memo(
   function BoxView({ box }: { box: Box }) {
     const open = box.group !== null && box.nodes.length > 0;
     return (
-      <div className={`kp-map__box${open ? ' kp-map__box--open' : ''}`} role="group" aria-label={`${KIND_OF_BOX[box.kind]} ${box.title}`.trim()} data-box={box.id}>
+      <div className={`kp-map__box${open ? ' kp-map__box--open' : ''}`} role="group" aria-label={boxName(box)} data-box={box.id}>
         <BoxHead box={box} />
         <GroupCounts box={box} />
         <Blocks box={box} />

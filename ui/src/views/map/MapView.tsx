@@ -13,7 +13,7 @@ import { formatTimestamp } from '../../lib/format';
 import { incidentHref } from '../../lib/links';
 import { usePresence } from '../../motion/usePresence';
 import { INCIDENT_TYPE_LABEL, isIncidentType } from '../incidents/incidentModel';
-import { arrange, choicesSearch, filtersSet, findPart, indexMap, leftOut, namespacesOf, partKey, partKind, podId, readChoices, statusWords, unreadWords, type MapChoices, type PartId, type Picture } from './mapModel';
+import { arrange, choicesSearch, filtersSet, findPart, groupKey, indexMap, leftOut, namespacesOf, partKey, partKind, podId, readChoices, settingId, shortLane, statusWords, unreadWords, type Block, type MapChoices, type PartId, type Picture } from './mapModel';
 import { MapCanvas, type MapCanvasHandle } from './MapCanvas';
 import { MapDetails } from './MapDetails';
 import { MapList } from './MapList';
@@ -46,28 +46,31 @@ function MapKey({ map, picture, lines }: { map: ClusterMap; picture: Picture; li
     () => keyOfSigns(picture.boxes.flatMap((b) => [...b.blocks, ...b.system].flatMap((block) => block.pods)), picture.boxes.flatMap((b) => b.nodes), picture.boxes.flatMap((b) => b.apps)),
     [picture],
   );
+  const lost = lines.some((line) => line.lost);
   return (
     <div className="kp-map__key" role="group" aria-label="Key">
-      <ul>
-        {signs.map(({ look, words }) => (
-          <li key={look}>
-            <span className={`kp-map__square kp-map__square--${look} kp-map__square--sample`} aria-hidden="true">
-              <LookSign look={look} />
-            </span>
-            {words}
-          </li>
-        ))}
-        {lines.some((line) => line.lost) ? (
-          <li>
-            <svg className="kp-map__sample-line" viewBox="0 0 34 12" aria-hidden="true">
-              <path d="M0 6h22" />
-              <path className="kp-map__sample-end" d="M24 2l8 8m0 -8l-8 8" />
-            </svg>
-            A setting would lose this node
-          </li>
-        ) : null}
-      </ul>
-      {leftOut(map).map(({ text, to }) => (to ? (
+      {signs.length > 0 || lost ? (
+        <ul>
+          {signs.map(({ look, words }) => (
+            <li key={look}>
+              <span className={`kp-map__square kp-map__square--${look} kp-map__square--sample`} aria-hidden="true">
+                <LookSign look={look} />
+              </span>
+              {words}
+            </li>
+          ))}
+          {lost ? (
+            <li>
+              <svg className="kp-map__sample-line" viewBox="0 0 34 12" aria-hidden="true">
+                <path d="M0 6h22" />
+                <path className="kp-map__sample-end" d="M24 2l8 8m0 -8l-8 8" />
+              </svg>
+              A setting would lose this node
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+      {leftOut(map, picture).map(({ text, to }) => (to ? (
         <Link key={text} as={RouterLink} to={to}>
           {text}
         </Link>
@@ -103,10 +106,13 @@ function useExtra(map: ClusterMap | undefined, pick: PartId | null) {
       pods: kind === 'node' ? { node: key } : kind === 'app' ? { app: key } : kind === 'pod' ? asked.pods : null,
     });
   }
-  const group = map?.level === 'groups' ? asked.group : null;
-  const nodes = useMapNodes(group);
+  const wanted = map?.level === 'groups' ? asked.group : null;
+  const nodes = useMapNodes(wanted);
   const pods = useMapPods(large ? asked.pods : null);
-  return { large, group, nodes: nodes.data?.items, pods: large && (kind === 'node' || kind === 'app') ? (pods.data?.items ?? null) : undefined, extraPods: pods.data?.items };
+  // A group opens once its nodes are there; until then the one before it stays open.
+  const [first] = nodes.data?.items ?? [];
+  const group = wanted === null || nodes.data === undefined ? null : nodes.isPlaceholderData && first ? groupKey(first) : wanted;
+  return { group, nodes: nodes.data?.items, pods: large && (kind === 'node' || kind === 'app') ? (pods.data?.items ?? null) : undefined, extraPods: pods.data?.items };
 }
 
 /**
@@ -127,7 +133,7 @@ export function MapView() {
   const { nodes, extraPods, group } = extra;
   const index = useMemo(() => (map ? indexMap(map, { nodes: nodes ?? [], pods: extraPods ?? [] }) : null), [map, nodes, extraPods]);
   const { by, namespace, system, problems, connections } = choices;
-  const picture = useMemo(() => (index ? arrange(index, { by, namespace, system, problems, connections, pick: null }, group) : null), [index, by, namespace, system, problems, connections, group]);
+  const whole = useMemo(() => (index ? arrange(index, { by, namespace, system, problems, connections, pick: null }, group) : null), [index, by, namespace, system, problems, connections, group]);
 
   const [text, setText] = useState('');
   const wanted = useDeferredValue(text);
@@ -135,15 +141,17 @@ export function MapView() {
 
   const pick = index && choices.pick ? (findPart(index, choices.pick) ?? choices.pick) : choices.pick;
   const known = index !== null && pick !== null && findPart(index, pick) !== null;
-  const lit = useMemo(() => {
-    if (!index || !picture) return null;
-    if (found && found.length > 0) return litAnchors(picture, new Set(found));
-    return pick && known ? litAnchors(picture, connectedParts(index, pick)) : null;
-  }, [index, picture, found, pick, known]);
+  // What was found, or the picked part with what it is connected to: it shows, and the rest steps back.
+  const keep = useMemo<ReadonlySet<PartId> | null>(() => {
+    if (found && found.length > 0) return new Set(found);
+    return index && pick && known ? connectedParts(index, pick) : null;
+  }, [index, found, pick, known]);
+  const small = breakpoint === 'sm';
+  const picture = useMemo(() => whole && shortLane(whole, keep), [whole, keep]);
+  const lit = useMemo(() => (picture && keep ? litAnchors(picture, keep) : null), [picture, keep]);
   const lines = useMemo(() => (index && picture ? linesOf(index, picture, { connections }, lit) : []), [index, picture, connections, lit]);
 
   const canvas = useRef<MapCanvasHandle>(null);
-  const small = breakpoint === 'sm';
   const onPick = useCallback(
     (part: PartId | null) => {
       if (part) setText('');
@@ -151,10 +159,14 @@ export function MapView() {
     },
     [change],
   );
+  // Closing the details gives the focus back to the part they were about, or to the row of the list.
+  const row = useRef<HTMLElement | null>(null);
   const close = useCallback(
     (part: PartId | null) => {
       onPick(part);
-      if (part === null) canvas.current?.focus();
+      if (part !== null) return;
+      if (canvas.current) canvas.current.focus();
+      else row.current?.focus();
     },
     [onPick],
   );
@@ -166,7 +178,11 @@ export function MapView() {
   if (pick !== null && last !== pick) setLast(pick);
   const open = pick ?? last;
 
-  const hiddenByFilters = pick !== null && known && picture !== null && filtersSet(choices) > 0 && !shows(picture, pick);
+  // Not every part has a place in every view: a CronJob between two runs stands on no node.
+  const hiddenByFilters = useMemo(() => {
+    if (!index || !whole || !pick || !known || (namespace === '' && system && !problems) || shows(whole, pick)) return false;
+    return shows(arrange(index, { by, namespace: '', system: true, problems: false, connections: false, pick: null }, group), pick);
+  }, [index, whole, pick, known, by, namespace, system, problems, group]);
   const unread = map ? unreadWords(map.unread) : null;
 
   return (
@@ -184,7 +200,12 @@ export function MapView() {
         }}
         canvas={small ? null : canvas}
       />
-      <div className="kp-map__stage">
+      <div
+        className="kp-map__stage"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && pick) close(null);
+        }}
+      >
         <div className="kp-map__notices">
           <DataNotices query={query} what="the map" />
           {map && !map.synced ? <Notice kind="info" title="KubePulse is still reading the cluster" body="Parts appear on the map as they come in." /> : null}
@@ -202,7 +223,14 @@ export function MapView() {
         {index && picture ? (
           <>
             {small ? (
-              <MapList picture={picture} index={index} onPick={onPick} />
+              <MapList
+                picture={picture}
+                index={index}
+                onPick={(part, from) => {
+                  row.current = from;
+                  onPick(part);
+                }}
+              />
             ) : (
               <MapCanvas
                 handle={canvas}
@@ -229,15 +257,8 @@ export function MapView() {
           </>
         ) : null}
         {present && open && index ? (
-          <div
-            ref={panel}
-            className="kp-map__details"
-            data-kp-leaving={leaving || undefined}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') close(null);
-            }}
-          >
-            <MapDetails index={index} pick={open} pods={extra.pods} onPick={close} onShow={hiddenByFilters ? () => change({ namespace: '', system: true, problems: false }) : null} />
+          <div ref={panel} className="kp-map__details" data-kp-leaving={leaving || undefined}>
+            <MapDetails index={index} pick={open} pods={extra.pods} takesFocus={small} onPick={close} onShow={hiddenByFilters ? () => change({ namespace: '', system: true, problems: false }) : null} />
           </div>
         ) : null}
       </div>
@@ -246,22 +267,24 @@ export function MapView() {
   );
 }
 
-/** Whether the picture shows a part (a large cluster draws no healthy pods, which is no filter). */
 function shows(picture: Picture, pick: PartId): boolean {
   const { lane, boxes } = picture;
   const key = partKey(pick);
+  const inBlocks = (test: (block: Block) => boolean) => boxes.some((box) => box.blocks.some(test) || box.system.some(test));
   switch (partKind(pick)) {
     case 'pod':
-      return picture.level !== 'pods' || boxes.some((b) => [...b.blocks, ...b.system].some((block) => block.pods.some((p) => podId(p) === pick)));
+      return inBlocks((block) => block.pods.some((pod) => podId(pod) === pick));
     case 'app':
-      return boxes.some((b) => b.apps.some((a) => a.key === key) || [...b.blocks, ...b.system].some((block) => block.key === key)) || picture.by === 'node';
+      return inBlocks((block) => block.key === key) || boxes.some((box) => box.apps.some((app) => app.key === key));
     case 'node':
-      return picture.by === 'app' || picture.level === 'groups' || boxes.some((b) => b.node?.name === key || b.nodes.some((n) => n.name === key));
+      return boxes.some((box) => box.node?.name === key || box.nodes.some((node) => node.name === key));
+    case 'group':
+      return boxes.some((box) => box.group?.key === key);
     case 'way':
-      return [...lane.outside, ...lane.services].some((w) => w.key === key);
+      return [...lane.outside, ...lane.services].some((way) => way.key === key);
     case 'guard':
-      return lane.guards.some((g) => g.key === key);
-    default:
-      return true;
+      return lane.guards.some((guard) => guard.key === key);
+    case 'setting':
+      return lane.settings.some((setting) => settingId(setting) === pick);
   }
 }

@@ -82,7 +82,9 @@ export function connectedParts(index: MapIndex, pick: PartId): ReadonlySet<PartI
       addGuards(key);
       for (const setting of index.map.selections) if (setting.object === key) lit.add(settingId(setting));
       break;
-    case 'node':
+    case 'node': {
+      const node = index.nodes.get(key);
+      if (node && index.map.level === 'groups') lit.add(`group:${groupKey(node)}`);
       for (const pod of index.podsOfNode.get(key) ?? []) {
         lit.add(podId(pod));
         lit.add(`app:${pod.app}`);
@@ -90,6 +92,7 @@ export function connectedParts(index: MapIndex, pick: PartId): ReadonlySet<PartI
       for (const guard of holders(index, key)) lit.add(`guard:${guard.key}`);
       for (const setting of picking(index, key)) lit.add(settingId(setting));
       break;
+    }
     case 'way': {
       const way = index.ways.get(key);
       const services = way?.kind === 'Ingress' ? way.services.map((s) => index.ways.get(s)) : [way];

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import type { ClusterMap, MapFinding, MapIncident } from '../../api/types';
@@ -10,7 +12,10 @@ import {
   holdBox,
   indexMap,
   leftOut,
+  MOST_CARDS,
   readChoices,
+  shortLane,
+  SIZES,
   statusWords,
   unreadWords,
   type Box,
@@ -19,6 +24,7 @@ import {
 } from './mapModel';
 import { connectedParts, detailsOf, findParts, linesOf, litAnchors } from './mapRelations';
 import { guardLabel, nodeLabel, podName, podReason, podSign, POD_STATES, stateSign, wayLabel } from './mapWords';
+import { ZOOM } from './useZoomPan';
 
 const ALL: MapChoices = { by: 'node', namespace: '', system: true, problems: false, connections: false, pick: null };
 const webIncident: MapIncident = { id: 'i_web', type: 'image_pull', severity: 'critical' };
@@ -248,7 +254,7 @@ describe('filters', () => {
     expect(picture.lane.services.map((s) => s.name)).toEqual(['cart', 'db', 'web']);
     expect(picture.lane.guards).toEqual([]);
     expect(picture.hidden).toBeGreaterThan(0);
-    expect(statusWords(index, picture.hidden).at(-1)).toBe(`The filters hide ${picture.hidden} of them.`);
+    expect(statusWords(index, picture.hidden)).toContain(`The filters hide ${picture.hidden} of them.`);
   });
 
   it('hide system parts, but never one that needs attention now', () => {
@@ -281,7 +287,7 @@ describe('the address', () => {
 describe('the status line', () => {
   it('counts what stands on its own', () => {
     const { index } = look(mid);
-    expect(statusWords(index, 0)).toEqual(['Upgrade to 1.34: 2 of 4 nodes done.', expect.stringMatching(/^\d+ pods, 1 node and 1 service or ingress need attention\.$/)]);
+    expect(statusWords(index, 0)).toEqual(['Upgrade to 1.34: 2 of 4 nodes done.', expect.stringMatching(/^\d+ pods, 1 node and 1 service or ingress need attention\.$/), '1 part could hold up or break an upgrade.']);
   });
 
   it('says that nothing needs attention only when core read everything', () => {
@@ -312,17 +318,76 @@ describe('a large cluster', () => {
     const map = reduced(clusterMap(manyNodes(600, 20)), 'groups');
     const { picture } = look(map);
     expect(picture.boxes.map((b) => b.group?.nodes).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBe(600);
-    expect(leftOut(map)[0]).toEqual({ text: expect.stringMatching(/^[\d,]+ more apps: open Workloads$/), to: '/workloads' });
+    expect(leftOut(map, picture)[0]).toEqual({ text: expect.stringMatching(/^[\d,]+ more apps: open Workloads$/), to: '/workloads' });
+  });
+});
+
+describe('the left lane', () => {
+  const { index, picture } = look(clusterMap(manyNodes(60)));
+  const total = picture.lane.services.length;
+
+  it('shows at most 40 services, and says how many more there are', () => {
+    expect(total).toBeGreaterThan(MOST_CARDS);
+    const short = shortLane(picture, null);
+    expect(short.lane.services).toHaveLength(MOST_CARDS);
+    expect(short.lane.more.services).toBe(total - MOST_CARDS);
+    expect(leftOut(index.map, short)).toEqual([{ text: `${total - MOST_CARDS} more services or ingresses: choose a namespace, or find one by name`, to: null }]);
+    // Still sorted by namespace and name, so none of them moves when another takes a place.
+    const order = picture.lane.services.map((s) => s.key);
+    const places = short.lane.services.map((s) => order.indexOf(s.key));
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+  });
+
+  it('always shows those that need attention, and what the picked part is connected to', () => {
+    const service = [...picture.lane.services].sort((a, b) => a.apps.reduce((n, x) => n + x.pods, 0) - b.apps.reduce((n, x) => n + x.pods, 0))[0]!;
+    expect(shortLane(picture, null).lane.services).not.toContain(service);
+    expect(shortLane(picture, connectedParts(index, `app:${service.apps[0]!.app}`)).lane.services).toContain(service);
+    const needy = picture.lane.services.filter((s) => s.attention !== null);
+    expect(shortLane(picture, null).lane.services).toEqual(expect.arrayContaining(needy));
+  });
+
+  it('stays the same object when nothing is left out', () => {
+    const small = look(mid).picture;
+    expect(shortLane(small, null)).toBe(small);
+  });
+
+  it('has only parts that need attention or are picked in a large cluster, and the key says the rest', () => {
+    const map = reduced(clusterMap(manyNodes(120)), 'nodes');
+    const large = look(map);
+    const [way] = large.picture.lane.services;
+    expect(shortLane(large.picture, null).lane.services.every((s) => s.attention === 'next_upgrade')).toBe(true);
+    const short = shortLane(large.picture, new Set([`way:${way!.key}` as const]));
+    expect(short.lane.services).toContain(way);
+    expect(leftOut(map, short).map((row) => row.text)).toContainEqual(expect.stringMatching(/ more services or ingresses/));
   });
 });
 
 describe('the number of columns', () => {
+  it('counts with the sizes that the styles use', () => {
+    const styles = readFileSync('src/views/map/map.scss', 'utf-8');
+    const sizes = new Map([...styles.matchAll(/^\$(\w+): (\d+)px;/gm)].map(([, name, px]) => [name, Number(px)]));
+    for (const [name, px] of Object.entries(SIZES)) expect([name, sizes.get(name)]).toEqual([name, px]);
+  });
+
+  it('gives a long lane columns of its own, but not a short one', () => {
+    const { boxes } = look(mid).picture;
+    expect(columnsFor(boxes, 11, { width: 1600, height: 900 }, ZOOM).lane).toBe(1);
+    expect(columnsFor(boxes, 60, { width: 1600, height: 900 }, ZOOM).lane).toBeGreaterThan(1);
+  });
+
+  it('lets the reader move up and down only when not everything fits', () => {
+    const { boxes } = look(clusterMap(manyNodes(60))).picture;
+    const columns = columnsFor(boxes, 40, { width: 1000, height: 500 }, ZOOM).boxes;
+    expect(columns).toBeGreaterThan(5);
+    expect((SIZES.lane + SIZES.way + columns * (SIZES.box + SIZES.gap)) * ZOOM.min).toBeLessThanOrEqual(1000);
+  });
+
   it('follows the room and the number of boxes', () => {
     const four = look(mid).picture.boxes;
-    expect(columnsFor(four, 700, { width: 1000, height: 640 })).toBeGreaterThanOrEqual(2);
-    expect(columnsFor(four.slice(0, 1), 300, { width: 1000, height: 640 })).toBe(1);
+    expect(columnsFor(four, 12, { width: 1000, height: 640 }, ZOOM).boxes).toBeGreaterThanOrEqual(2);
+    expect(columnsFor(four.slice(0, 1), 5, { width: 1000, height: 640 }, ZOOM)).toEqual({ boxes: 1, lane: 1 });
     const sixty = look(clusterMap(manyNodes(60))).picture.boxes;
-    expect(columnsFor(sixty, 700, { width: 1900, height: 900 })).toBeGreaterThan(columnsFor(sixty, 700, { width: 800, height: 900 }));
+    expect(columnsFor(sixty, 40, { width: 1900, height: 900 }, ZOOM).boxes).toBeGreaterThan(columnsFor(sixty, 40, { width: 800, height: 900 }, ZOOM).boxes);
   });
 });
 

@@ -37,13 +37,13 @@ function noteOf(box: Box): ReactNode {
  * The map below `md`: the same parts as a list, problems first, then one row per node or namespace,
  * and one for each part of the left lane.
  */
-export function MapList({ picture, index, onPick }: { picture: Picture; index: MapIndex; onPick: (part: PartId | null) => void }) {
+export function MapList({ picture, index, onPick }: { picture: Picture; index: MapIndex; onPick: (part: PartId, from: HTMLElement) => void }) {
   const { lane, boxes } = picture;
   const guards = lane.guards.filter((g) => g.attention === 'next_upgrade');
   const settings = lane.settings.filter((s) => s.attention !== null);
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
-    const part = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-part]')?.dataset.part : undefined;
-    if (part) onPick(part as PartId);
+    const part = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-part]') : null;
+    if (part) onPick(part.dataset.part as PartId, part);
   };
   return (
     <PartTabIndex.Provider value={0}>

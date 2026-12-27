@@ -200,6 +200,8 @@ export interface Lane {
   services: readonly MapWay[];
   guards: readonly MapGuard[];
   settings: readonly MapSelection[];
+  /** How many of each heading are left out, so that the lane stays readable (shortLane). Said in words. */
+  more: { needs: number; outside: number; services: number; guards: number; settings: number };
 }
 
 export interface Picture {
@@ -307,6 +309,7 @@ export function arrange(index: MapIndex, choices: MapChoices, openGroup: string 
       services: ways.filter((w) => w.kind === 'Service'),
       guards,
       settings: map.selections.filter((s) => shown.inNamespace(s.namespace)),
+      more: { needs: 0, outside: 0, services: 0, guards: 0, settings: 0 },
     },
     boxes,
     // In a large cluster most pods are not drawn at all; its list of problems does not depend on this count.
@@ -396,6 +399,46 @@ function needs(index: MapIndex, all: readonly PartId[], apps: ReadonlySet<string
   return [...found];
 }
 
+/** Cards that the left lane shows under one heading, and the entries of a large cluster's "Needs attention". */
+export const MOST_CARDS = 40;
+export const MOST_NEEDS = 20;
+
+/**
+ * The picture with a lane that stays readable. `keep` always shows: the picked part, what it is
+ * connected to, what the search found. Then come parts that need attention, then those with the most
+ * pods. A large cluster draws no pods to lead to, so its lane has only the first two, and what needs
+ * attention now stands in a list of its own there.
+ */
+export function shortLane(picture: Picture, keep: ReadonlySet<PartId> | null): Picture {
+  const { lane, level } = picture;
+  const large = level !== 'pods';
+  const short = <T extends { attention: MapApp['attention'] }>(parts: readonly T[], idOf: (part: T) => PartId, sizeOf: (part: T) => number): readonly T[] => {
+    if (!large && parts.length <= MOST_CARDS) return parts;
+    const kept = (part: T) => keep?.has(idOf(part)) ?? false;
+    const rank = (part: T) => (kept(part) ? 0 : part.attention === 'now' ? 1 : part.attention !== null ? 2 : 3);
+    const able = large ? parts.filter((part) => kept(part) || part.attention === 'next_upgrade') : [...parts];
+    const first = new Set(able.sort((a, b) => rank(a) - rank(b) || sizeOf(b) - sizeOf(a)).slice(0, MOST_CARDS));
+    return parts.filter((part) => first.has(part));
+  };
+  const podsBehind = (part: MapWay | MapGuard) => part.apps.reduce((sum, app) => sum + app.pods, 0);
+  const wayId = (way: MapWay): PartId => `way:${way.key}`;
+  const outside = short(lane.outside, wayId, podsBehind);
+  const services = short(lane.services, wayId, podsBehind);
+  const guards = short(lane.guards, (guard) => `guard:${guard.key}`, podsBehind);
+  const settings = short(lane.settings, settingId, (setting) => setting.before_count);
+  // On a small cluster the squares themselves show what needs attention, and the lane has no such list.
+  const needs = large ? lane.needs.slice(0, MOST_NEEDS) : lane.needs;
+  const more = {
+    needs: lane.needs.length - needs.length,
+    outside: lane.outside.length - outside.length,
+    services: lane.services.length - services.length,
+    guards: lane.guards.length - guards.length,
+    settings: lane.settings.length - settings.length,
+  };
+  if (Object.values(more).every((n) => n === 0)) return picture;
+  return { ...picture, lane: { needs, outside, services, guards, settings, more } };
+}
+
 /** Every namespace the map knows, for the filter. */
 export function namespacesOf(index: MapIndex): string[] {
   const { apps, ways, guards } = index.map;
@@ -480,19 +523,33 @@ export function boxHeight(box: Box): number {
   return 72 + blocksHeight(box.blocks) + (box.system.length > 0 ? 40 + blocksHeight(box.system) : 0) + Math.ceil(squares / perRow) * (SIZES.big + SIZES.step) + (box.group ? 96 : 0);
 }
 
-/** The number of columns that lets the whole map show largest in this much room. */
-export function columnsFor(boxes: readonly Box[], laneHeight: number, room: { width: number; height: number }): number {
+export interface Columns {
+  boxes: number;
+  /** Columns of the left lane, for clusters with many services. */
+  lane: number;
+}
+
+/**
+ * The columns that let the whole map show largest in this much room. When it would be smaller than
+ * `zoom.min` allows, as many boxes as fit side by side at that size: the reader then moves up and down only.
+ */
+export function columnsFor(boxes: readonly Box[], cards: number, room: { width: number; height: number }, zoom: { min: number; fit: number }): Columns {
   const heights = boxes.map(boxHeight);
-  let best = { columns: 1, scale: 0 };
+  const laneHeight = 40 + cards * 56;
+  const widthOf = (columns: number, lane: number) => lane * (SIZES.lane + SIZES.gap) - SIZES.gap + SIZES.way + columns * (SIZES.box + SIZES.gap) - SIZES.gap;
+  let best = { boxes: 1, lane: 1, scale: 0 };
   for (let columns = 1; columns <= Math.min(boxes.length, 24); columns += 1) {
     let height = 0;
     for (let row = 0; row < heights.length; row += columns) height += Math.max(...heights.slice(row, row + columns)) + SIZES.gap;
-    const width = SIZES.lane + SIZES.way + columns * (SIZES.box + SIZES.gap);
-    const scale = Math.min(room.width / width, room.height / Math.max(height, laneHeight), 1);
-    // A little larger is not worth another arrangement: fewer columns read better.
-    if (scale > best.scale * 1.02) best = { columns, scale };
+    for (let lane = 1; lane <= 4; lane += 1) {
+      const scale = Math.min(room.width / widthOf(columns, lane), room.height / Math.max(height, laneHeight / lane), zoom.fit);
+      // A little larger is not worth another arrangement: fewer columns read better.
+      if (scale > best.scale * 1.02) best = { boxes: columns, lane, scale };
+    }
   }
-  return best.columns;
+  if (best.scale >= zoom.min) return { boxes: best.boxes, lane: best.lane };
+  const fit = Math.floor((room.width / zoom.min - widthOf(0, 1)) / (SIZES.box + SIZES.gap));
+  return { boxes: Math.max(1, Math.min(boxes.length, fit)), lane: 1 };
 }
 
 // ------------------------------------------------------------------ the status line
@@ -531,23 +588,28 @@ export function statusWords(index: MapIndex, hidden: number): string[] {
   return sentences;
 }
 
-/** What core left out, in words, with the page that has it. */
-export function leftOut(map: ClusterMap): { text: string; to: string | null }[] {
+/** What the map does not show although it could, in words: what core left out, and what the lane has no room for. */
+export function leftOut(map: ClusterMap, picture: Picture): { text: string; to: string | null }[] {
   const { omitted, totals } = map;
+  const { more } = picture.lane;
+  // Core sent these, so the filter and the search still reach them.
+  const reach = (left: number) => (left === 0 ? 'choose a namespace, or find one by name' : '');
   const rows: [number, string, string, string | null][] = [
-    [omitted.apps, 'more app', 'Workloads', '/workloads'],
-    [omitted.ways, 'more service or ingress', '', null],
-    [omitted.guards, 'more budget or webhook', '', null],
-    [omitted.selections, 'more setting that picks nodes', 'Findings', '/findings'],
-    [omitted.groups, 'more group of nodes', 'Nodes', '/nodes'],
+    [more.needs, 'more part that needs attention', reach(0), null],
+    [omitted.apps, 'more app', 'open Workloads', '/workloads'],
+    [omitted.ways + more.outside + more.services, 'more service or ingress', reach(omitted.ways), null],
+    [omitted.guards + more.guards, 'more budget or webhook', reach(omitted.guards), null],
+    [omitted.selections + more.settings, 'more setting that picks nodes', 'open Findings', '/findings'],
+    [omitted.groups, 'more group of nodes', 'open Nodes', '/nodes'],
   ];
   const plural: Readonly<Record<string, string>> = {
+    'more part that needs attention': 'more parts that need attention',
     'more service or ingress': 'more services or ingresses',
     'more budget or webhook': 'more budgets or webhooks',
     'more setting that picks nodes': 'more settings that pick nodes',
     'more group of nodes': 'more groups of nodes',
   };
-  const words = rows.filter(([n]) => n > 0).map(([n, one, page, to]) => ({ text: `${count(n, one, plural[one])}${page ? `: open ${page}` : ''}`, to }));
+  const words = rows.filter(([n]) => n > 0).map(([n, one, page, to]) => ({ text: `${count(n, one, plural[one])}${page ? `: ${page}` : ''}`, to }));
   if (totals.elsewhere.findings > 0) {
     words.push({ text: `${count(totals.elsewhere.findings, 'open finding')} about parts that are not drawn: open Findings`, to: '/findings' });
   }

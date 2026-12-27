@@ -41,13 +41,14 @@ $panel: 340px;
   // Title and status share a line.
   .kp-page__heading {
     display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
     gap: 0 $spacing-05;
   }
 
   .kp-page__title {
     @include type.type-style('heading-03');
+
+    flex: none;
   }
 
   .kp-page__description {
@@ -55,12 +56,18 @@ $panel: 340px;
 
     margin: 0;
     max-inline-size: none;
+
+    // Room for two lines, so a longer status does not push the map down.
+    @include breakpoint-down(max) {
+      min-block-size: convert.to-rem(36px);
+    }
   }
 }
 
 .kp-map__time {
   color: $text-helper;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .kp-map__toolbar {
@@ -178,16 +185,26 @@ $panel: 340px;
   grid-template-columns: repeat(var(--kp-map-columns), convert.to-rem($box));
 }
 
+// One column, or up to four of equal height in a cluster with many services.
 .kp-map__lane {
-  display: grid;
   flex: none;
-  gap: $spacing-05;
-  inline-size: convert.to-rem($lane);
+  column-count: var(--kp-map-lanes);
+  column-gap: convert.to-rem($gap);
+  inline-size: calc(var(--kp-map-lanes) * #{convert.to-rem($lane + $gap)} - #{convert.to-rem($gap)});
+
+  .kp-map__heading {
+    break-after: avoid;
+    margin-block-end: $spacing-02;
+  }
+
+  .kp-map__card {
+    break-inside: avoid;
+    margin-block-end: $spacing-02;
+  }
 }
 
-.kp-map__group {
-  display: grid;
-  gap: $spacing-02;
+.kp-map__group + .kp-map__group {
+  margin-block-start: $spacing-04;
 }
 
 // Lines run behind names and squares and over the boxes: a box makes no layer of its own.
@@ -212,6 +229,8 @@ $panel: 340px;
   --kp-map-ground: #{$layer-01};
 
   position: relative;
+  display: flex;
+  flex-direction: column;
   background-color: var(--kp-map-ground);
 }
 
@@ -322,6 +341,7 @@ $panel: 340px;
 .kp-map__system {
   --kp-map-ground: color-mix(in srgb, #{$layer-01} 60%, #{$background});
 
+  flex: 1 0 auto;
   background-color: var(--kp-map-ground);
 
   .kp-map__heading {
@@ -486,12 +506,6 @@ $panel: 340px;
   overflow-wrap: anywhere;
 }
 
-.kp-map__more {
-  @include type.type-style('helper-text-01');
-
-  color: $text-helper;
-}
-
 // ------------------------------------------------------------------ lines
 
 .kp-map__line {
@@ -559,31 +573,66 @@ $panel: 340px;
   .kp-map__app[data-lit] {
     color: $text-primary;
   }
+
+  .kp-map__head:not([data-lit]) + .kp-map__counts dd {
+    color: $text-helper;
+  }
 }
 
 // ------------------------------------------------------------------ zoomed out
 
-// Below 60% names of apps are too small to read, and those of nodes take their room.
+// Below 60% names of apps are too small to read, and those of nodes take their room: two lines of a
+// name reach into the line where the first names of apps stood, and move nothing.
 .kp-map__frame:not([data-zoom='near']) {
+  .kp-map__none,
+  .kp-map__box .kp-map__heading,
+  .kp-map__app .kp-status {
+    visibility: hidden;
+  }
+
+  // Still a button, whose tooltip names it.
   .kp-map__app {
     background-color: transparent;
     color: transparent;
+  }
 
-    .kp-status {
+  // In the lane the name takes the room of the line below it.
+  .kp-map__lane .kp-map__heading {
+    @include type.type-style('heading-03');
+
+    margin-block-start: -$spacing-04;
+  }
+
+  .kp-map__card {
+    .kp-map__name {
+      @include type.type-style('heading-03');
+
+      margin-block: -$spacing-01 -$spacing-03;
+    }
+
+    .kp-map__second {
       visibility: hidden;
     }
   }
 
   .kp-map__head {
     align-content: start;
-    overflow-wrap: anywhere;
-    padding-block-start: $spacing-04;
+    align-items: start;
+    padding-block-start: $spacing-03;
 
     .kp-map__title {
       @include type.type-style('heading-04');
 
-      overflow: visible;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      margin-block-end: -$spacing-07;
+      overflow-wrap: anywhere;
       white-space: normal;
+    }
+
+    .kp-map__icon {
+      margin-block-start: $spacing-03;
     }
 
     .kp-map__second {
@@ -592,8 +641,26 @@ $panel: 340px;
   }
 }
 
-.kp-map__frame[data-zoom='farther'] .kp-map__head .kp-map__title {
-  @include type.type-style('heading-05');
+.kp-map__frame[data-zoom='farther'] {
+  .kp-map__head {
+    padding-block-start: 0;
+
+    .kp-map__title {
+      @include type.type-style('heading-05');
+    }
+  }
+
+  .kp-map__card .kp-map__name {
+    @include type.type-style('heading-04');
+
+    margin-block: 0 -$spacing-05;
+  }
+
+  .kp-map__lane .kp-map__heading {
+    @include type.type-style('heading-04');
+
+    margin-block-start: -$spacing-06;
+  }
 }
 
 // ------------------------------------------------------------------ tooltip
@@ -645,6 +712,8 @@ $panel: 340px;
 
   .kp-kv {
     margin: 0;
+    gap: $spacing-03 $spacing-05;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
   }
 }
 
@@ -767,12 +836,13 @@ $panel: 340px;
 }
 
 .kp-map__counts {
-  @include type.type-style('label-01');
+  @include type.type-style('body-02');
 
   position: relative;
   z-index: 2;
   display: grid;
-  gap: $spacing-02;
+  gap: $spacing-01;
+  padding-block-end: convert.to-rem($pad);
   padding-inline: convert.to-rem($pad);
 
   > div {
@@ -787,10 +857,6 @@ $panel: 340px;
 
   dd {
     text-align: end;
-  }
-
-  + .kp-map__squares {
-    margin-block-start: $spacing-05;
   }
 }
 
@@ -823,8 +889,16 @@ $panel: 340px;
     padding: 0 $spacing-05 $spacing-05;
   }
 
+  .kp-page__heading {
+    display: block;
+  }
+
   .kp-map__toolbar {
     padding-inline: $spacing-05;
+
+    .kp-filters-disclosure {
+      margin: 0;
+    }
 
     .kp-map__find {
       flex-basis: 100%;
@@ -904,4 +978,5 @@ $panel: 340px;
   justify-content: space-between;
   gap: $spacing-01 $spacing-05;
   overflow-wrap: anywhere;
+  padding-inline-end: $spacing-05;
 }

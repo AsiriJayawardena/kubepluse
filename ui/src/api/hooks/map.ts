@@ -4,7 +4,7 @@
  * (src/sse/invalidation.ts). Core answers 304 when nothing changed, and the browser then gives the
  * answer it kept.
  */
-import { replaceEqualDeep, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, replaceEqualDeep, useQuery } from '@tanstack/react-query';
 
 import { apiGet } from '../client';
 import { queryKeys } from '../queryKeys';
@@ -62,12 +62,13 @@ export function useMapPods(part: { node: string } | { app: string } | null) {
   });
 }
 
-/** The nodes of one zone and node pool, `<zone>/<pool>`. */
+/** The nodes of one zone and node pool, `<zone>/<pool>`. Those of the last one stay until the next have come. */
 export function useMapNodes(group: string | null) {
   return useQuery({
     queryKey: queryKeys.map.nodes(group ?? ''),
     queryFn: ({ signal }) => apiGet('/api/v1/map/nodes', { query: { group: group ?? '' }, signal }),
     enabled: group !== null,
+    placeholderData: keepPreviousData,
     staleTime: MAP_POLL_MS / 2,
     refetchInterval: MAP_POLL_MS,
   });

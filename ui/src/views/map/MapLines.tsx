@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 
-import type { Picture } from './mapModel';
-import { offsetIn } from './mapMotion';
+import type { Columns, Picture } from './mapModel';
+import { offsetIn, withData } from './mapMotion';
 import type { Line } from './mapRelations';
 
 interface Drawn extends Line {
@@ -49,7 +49,7 @@ function curve(from: Spot, to: Spot): Pick<Drawn, 'd' | 'end'> {
  * The lines of the map: one picture behind the names and squares, hidden from screen readers (the
  * panel's "Connected to" says the same). Measured from layout, so they are right whatever glides.
  */
-export function MapLines({ worldRef, picture, lines, columns, svgRef }: { worldRef: RefObject<HTMLElement>; picture: Picture; lines: readonly Line[]; columns: number; svgRef: RefObject<SVGSVGElement> }) {
+export function MapLines({ worldRef, picture, lines, columns, svgRef }: { worldRef: RefObject<HTMLElement>; picture: Picture; lines: readonly Line[]; columns: Columns; svgRef: RefObject<SVGSVGElement> }) {
   const [drawn, setDrawn] = useState<readonly Drawn[]>([]);
 
   const measure = useCallback(() => {
@@ -59,8 +59,7 @@ export function MapLines({ worldRef, picture, lines, columns, svgRef }: { worldR
     const spot = (anchor: string) => {
       const known = spots.get(anchor);
       if (known !== undefined) return known;
-      const selector = `[data-anchor="${CSS.escape(anchor)}"], [data-card="${CSS.escape(anchor)}"], [data-square="${CSS.escape(anchor)}"]`;
-      const element = root.querySelector<HTMLElement>(selector);
+      const element = root.querySelector<HTMLElement>(['anchor', 'card', 'square'].map((name) => withData(name, anchor)).join(', '));
       const found = element ? spotOf(root, element) : null;
       spots.set(anchor, found);
       return found;
