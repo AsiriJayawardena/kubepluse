@@ -195,6 +195,17 @@ def crd_meta_schema(data: bytes) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- structural lint
+def nullable_fields(node: dict[str, Any], path: str) -> list[str]:
+    """The nullable fields at and below a schema node."""
+    found = [path] if node.get("nullable") else []
+    for name, child in (node.get("properties") or {}).items():
+        found += nullable_fields(child, f"{path}.{name}")
+    for key, suffix in (("items", "[]"), ("additionalProperties", "{*}")):
+        if isinstance(node.get(key), dict):
+            found += nullable_fields(node[key], f"{path}{suffix}")
+    return found
+
+
 def lint_schema(node: Any, path: str, errors: list[str], in_junctor: bool = False) -> None:
     if not isinstance(node, dict):
         errors.append(f"{path}: schema node is not an object")
@@ -232,6 +243,16 @@ def lint_schema(node: Any, path: str, errors: list[str], in_junctor: bool = Fals
         for rule in node["x-kubernetes-validations"]:
             if not isinstance(rule, dict) or not rule.get("rule"):
                 errors.append(f"{path}: x-kubernetes-validations entries need a rule")
+                continue
+            for field in re.findall(r"\bself((?:\.\w+)*) == oldSelf\1(?![\w.])", rule["rule"]):
+                compared: Any = node
+                for name in field.split(".")[1:]:
+                    compared = (compared.get("properties") or {}).get(name) or {}
+                for nullable in nullable_fields(compared, f"{path}{field}"):
+                    errors.append(
+                        f"{nullable}: nullable, but a rule at {path} compares it with oldSelf. The API server "
+                        "takes a null for an absent field there, so an unchanged object would be refused"
+                    )
     for name, child in (node.get("properties") or {}).items():
         lint_schema(child, f"{path}.{name}", errors)
     if isinstance(node.get("items"), dict):

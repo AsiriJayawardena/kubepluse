@@ -91,6 +91,7 @@
                   "A5",
                   "A6"
                 ],
+                "maxLength": 2,
                 "type": "string"
               },
               "operations": {
@@ -114,7 +115,7 @@
                       "type": "string"
                     },
                     "value": {
-                      "description": "Any JSON value. null in a test means that the field is absent.",
+                      "description": "Any JSON value. In a test, null or no value means that the field is absent.",
                       "x-kubernetes-preserve-unknown-fields": true
                     }
                   },

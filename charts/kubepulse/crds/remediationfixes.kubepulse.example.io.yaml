@@ -149,6 +149,9 @@ spec:
                     properties:
                       id:
                         type: string
+                        # Kubernetes 1.25 does not count the enum: without a length it takes the rule for
+                        # unique ids as too expensive and refuses the whole CRD.
+                        maxLength: 2
                         enum:
                           - A1
                           - A2
@@ -220,8 +223,9 @@ spec:
                               maxLength: 1024
                               pattern: '^/'
                             value:
-                              description: Any JSON value. null in a test means that the field is absent.
-                              nullable: true
+                              # Not nullable, so the API server drops a null. A stored null would make
+                              # self == oldSelf false for an unchanged plan, and refuse every update.
+                              description: Any JSON value. In a test, null or no value means that the field is absent.
                               x-kubernetes-preserve-unknown-fields: true
                       previousRevision:
                         description: >-

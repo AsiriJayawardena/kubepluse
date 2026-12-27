@@ -391,7 +391,11 @@ class Bench:
         metadata = {"name": name, "namespace": NAMESPACE, "creationTimestamp": format_time(now)}
         kind = {"apiVersion": "kubepulse.example.io/v1alpha1", "kind": "RemediationFix"}
         self.server.check({**kind, "spec": spec})
-        self.server.add({**kind, "metadata": metadata, "spec": spec})
+        stored = copy.deepcopy(spec)
+        for operation in [o for c in stored["candidates"] for o in c.get("operations", ())]:
+            if operation.get("value", "") is None:
+                del operation["value"]  # the API server drops a null in a field that is not nullable
+        self.server.add({**kind, "metadata": metadata, "spec": stored})
         return self
 
     def tell(self, name: str = "fx-1", **spec: Any) -> Bench:
