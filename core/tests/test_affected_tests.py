@@ -124,7 +124,7 @@ def test_unknown_core_paths_run_everything(path: str) -> None:
         ("agent/internal/facts/testdata/golden/nodefacts-cp-v2.json", {"testbed"}),
         ("charts/kubepulse/values.yaml", {"service"}),
         ("docs/specs/api.md", {"api"}),
-        ("docs/specs/data-formats.md", {"kb"}),
+        ("docs/specs/data-formats.md", {"fixes", "kb"}),
         ("core/dev/config.yaml", {"service"}),
         ("core/Dockerfile", set()),
         ("docs/specs/config.md", {"service"}),

@@ -1004,3 +1004,33 @@ def parse_calico_selector(text: str) -> CalicoSelector:
     if not isinstance(text, str):
         raise SelectorError("Calico selector must be a string")
     return CalicoSelector(text=text, expr=_CalicoParser(text).parse())
+
+
+def accept_calico_label(text: str, old: str, new: str) -> str:
+    """The selector with every condition on the label `old` holding for the label `new` too, so that it
+    selects the same nodes whether they carry the old label, the new one or both.
+
+    `has(a)` becomes `has(a) || has(b)`, and `a != 'x'` becomes `a != 'x' && b != 'x'`. Raises
+    SelectorError for a text outside the grammar.
+    """
+    parse_calico_selector(text)
+    tokens = _tokenize_calico(text)
+    out, copied, i = [], 0, 0
+    while i < len(tokens):
+        first = last = i
+        if tokens[i].kind == "LABEL":  # an operator, then one string or a set in braces
+            last = i + 2
+            while tokens[i + 1].kind in ("IN", "NOT_IN") and tokens[last].kind != "RBRACE":
+                last += 1
+        i = last + 1
+        if tokens[first].kind not in ("HAS", "LABEL") or tokens[first].value != old:
+            continue
+        start, end = tokens[first].pos, tokens[i].pos if i < len(tokens) else len(text)
+        condition = text[start:end].rstrip()
+        negative = tokens[first].kind == "LABEL" and tokens[first + 1].kind in ("NE", "NOT_IN")
+        also = f"has({new})" if tokens[first].kind == "HAS" else new + condition[len(old) :]
+        both = f"{condition} {'&&' if negative else '||'} {also}"
+        whole = condition == text.strip()
+        out += [text[copied:start], both if whole else f"({both})"]
+        copied = start + len(condition)
+    return "".join([*out, text[copied:]])

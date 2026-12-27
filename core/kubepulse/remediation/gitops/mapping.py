@@ -216,6 +216,26 @@ def _flux(obj: Mapping[str, Any], snapshot: Snapshot, repo: RepoRef, found: Loca
     found.locations.append(Location("flux", path, True, f"Flux Kustomization {label}, path {path or '/'}"))
 
 
+def managed_by(obj: Mapping[str, Any], snapshot: Snapshot) -> str | None:
+    """The GitOps tool that manages this object, or None. It would put a value back that was changed in
+    the cluster only (data-formats §11, `approvable`).
+
+    The label `app.kubernetes.io/instance` counts only when it names an Argo CD Application of the
+    snapshot, because Helm charts set the same label. The tracking annotation always counts.
+    """
+    metadata = _meta(obj)
+    target = {k: metadata.get(k) for k in ("name", "namespace")} | {
+        k: obj.get(k) for k in ("apiVersion", "kind")
+    }
+    if (named := _argo_app(obj, target, Located())) is not None:
+        applications = {_meta(app).get("name") for app in snapshot.objects_of("Application", ARGO_GROUP)}
+        if ARGO_TRACKING in _strings(metadata.get("annotations")) or named[0] in applications:
+            return f"Argo CD (Application {named[0]})"
+    if name := _strings(metadata.get("labels")).get(FLUX_NAME):
+        return f"Flux (Kustomization {name})"
+    return None
+
+
 def _rule_matches(rule_match: Any, target: Mapping[str, Any], index: int, found: Located) -> bool:
     kind = getattr(rule_match, "kind", None)
     namespace = getattr(rule_match, "namespace", None)

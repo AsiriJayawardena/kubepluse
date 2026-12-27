@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from kubepulse.remediation.gitops.mapping import clean_path, locate
+from kubepulse.remediation.gitops.mapping import clean_path, locate, managed_by
 from kubepulse.remediation.gitops.repo import (
     GitopsConfigError,
     check_branch,
@@ -342,3 +342,24 @@ def test_remote_urls_compare_by_host_and_path() -> None:
     for url in ("https://github.com/acme/other", "https://gitlab.com/acme/gitops", "", "not a url"):
         assert not same_repository(url, REPO), url
     assert remote_key("git@github.com:acme/gitops.git") == ("github.com", "acme/gitops")
+
+
+# ---------------------------------------------------------------- who manages an object
+
+
+def test_which_tool_manages_an_object() -> None:
+    """data-formats §11: a fix of a managed object would be undone by the tool, so nobody can approve it."""
+    tracked = {"argocd.argoproj.io/tracking-id": "shop:apps/Deployment:shop/web"}
+    nothing, with_app = snapshot_of([]), snapshot_of([application("shop")])
+    assert managed_by(deployment(annotations=tracked), nothing) == "Argo CD (Application shop)"
+    instance = deployment(labels={"app.kubernetes.io/instance": "shop"})
+    assert managed_by(instance, with_app) == "Argo CD (Application shop)"
+    assert managed_by(instance, nothing) is None  # Helm charts set the same label
+    flux = deployment(labels={"kustomize.toolkit.fluxcd.io/name": "apps"})
+    assert managed_by(flux, nothing) == "Flux (Kustomization apps)"
+    assert managed_by(deployment(), with_app) is None
+
+
+def test_a_copied_tracking_annotation_says_nothing() -> None:
+    copied = {"argocd.argoproj.io/tracking-id": "shop:apps/Deployment:shop/another"}
+    assert managed_by(deployment(annotations=copied), snapshot_of([application("shop")])) is None

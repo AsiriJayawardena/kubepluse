@@ -1361,7 +1361,7 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 - Only the approve call leads to `applying` (api.md, "Fixes").
 - A core restart turns `planning`, `choosing` and `checking` into `failed` with `error: interrupted`. Every later state survives a restart of core and of the fixer.
 
-**Candidate** (at most 6, with the ids `A1` to `A6`):
+**Candidate** (at most 6, with the ids `A1` to `A6` in the order in which the list is shown):
 
 ```json
 {"id": "A1", "action": "add_toleration", "title": "Tolerate the new control-plane taint too",
@@ -1380,27 +1380,31 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 
 | `action` | Offered for | The change | Not offered when |
 |---|---|---|---|
-| `rollback_change` | An incident with a linked change that can be rolled back (§9, "Rollback") | The computed rollback | The rollback is refused (a hidden value, a create or delete, a field that changed again) |
-| `previous_revision` | An incident on a Deployment whose newest revision never became ready | The pod template of the revision before, read by the fixer from its ReplicaSet | That ReplicaSet is gone, or never had a ready pod |
+| `rollback_change` | An incident with a linked change that can be rolled back (§9, "Rollback") and can explain an incident of this type | The computed rollback | The rollback is refused (a hidden value, a create or delete, a field that changed again). A controller made the change, and would make it again. The change only restarted the pods, or it came after the first signal |
+| `previous_revision` | An incident on a Deployment whose newest revision never became ready | The pod template of the last earlier revision that is known to have had a ready pod, read by the fixer from its ReplicaSet | No such ReplicaSet is left, the two templates differ only in the restart time, or a `rollback_change` on the list gives the same template |
 | `restart_workload` | A crash loop or a failed probe without a linked change | The annotation `kubectl rollout restart` sets | A linked change explains the incident |
-| `raise_memory_limit` | An `oom` incident | The limit that was hit, times 2, 4 or 8: one candidate each. The request stays | It exceeds what the smallest node the workload can run on offers |
-| `accept_new_label` | `selector_depends_on_label` | The selector accepts the old and the new label | The knowledge base names no replacement label |
+| `raise_memory_limit` | An `oom` incident | The limit that was hit, times 2, 4 or 8: one candidate each. The request stays; when there is none, the old limit is written down as the request, because it was used as one | It exceeds what the smallest node the workload can run on offers |
+| `accept_new_label` | `selector_depends_on_label` | The selector accepts the old and the new label. A pod's `nodeSelector` cannot say "or", so the condition moves to required node affinity | The knowledge base names no replacement label, or this kind of selector cannot say "or" |
 | `add_toleration` | `toleration_missing_for_taint` | One toleration for exactly the new taint, added to the list | |
 | `scale_out` | `webhook_blocks_on_failure` | Two copies of the backend | The backend can run on one node only, or an autoscaler owns its replicas |
-| `relax_pdb` | `pdb_blocks_drain` | `maxUnavailable: 1` instead of `minAvailable` | The budget selects pods of more than one controller |
+| `relax_pdb` | `pdb_blocks_drain` | `maxUnavailable: 1` instead of `minAvailable` or `maxUnavailable: 0` | The budget selects pods of more than one controller |
 
-- **Computed by code** from the snapshot, the change records and the knowledge base. No value in a candidate comes from a model.
+- **Computed by code** (`kubepulse.fixes`) from the snapshot, the change records and the knowledge base. No value in a candidate comes from a model.
+- **Nothing to offer** is a complete answer. The state is then `no_action`, and the model is not asked.
+- **`dropped`** has an entry for each action that the table offers but that was left out, with the reason. An action that does not concern the case has none.
 - **`operations`** are RFC 6902, with a `test` for every field they change, so the write fails when the object has changed. They are null for `previous_revision`, which names two ReplicaSets instead, the one to go back to and the current one: `{"replica_set": "…", "uid": "…", "replaces": {"replica_set": "…", "uid": "…"}}`. The fixer refuses the change when the Deployment no longer runs the one in `replaces`.
 - **What a candidate may touch:** fields in `spec` and `data`, labels and annotations. A field whose old value KubePulse never stores (§1) cannot be undone, so its dry run fails: an env literal, an annotation other than `kubectl.kubernetes.io/restartedAt`, or data of a ConfigMap outside the allowlist.
 - **`effect`** is the check of §6. A candidate that fails it goes to `dropped` with the reason. `unknown` stays on the list and says why it cannot be told.
 - **`approvable`** is false, with the reason, when
   - the target is in no listed namespace and is not a listed object (`remediation.fix.namespaces`, `objects`), or its action is not in `actions`: advice only;
-  - Argo CD or Flux manages the object, because the tool would put the old value back;
+  - Argo CD or Flux manages the object, or it has an owner object, because these would put the old value back;
+  - the change needs new pods, and nothing would make them: a paused Deployment, or the update strategy `OnDelete`;
+  - the fixer would refuse it (the point above about old values), or the object's `uid` is not known;
   - the dry run failed or did not run;
   - an unsafe flag is not `borderline`. A `borderline` one can be approved, with its warning shown. `touches_kube_system` does not count for an object the operator listed by name.
 - **`diff`** hides values that KubePulse never stores (§1): both sides read `<redacted>` and `hidden` is true.
 - **`rule_rank`** is the order without a model: the order of the table; among linked changes, first the one the incident names as its likely cause (`cause.change_id`, §9), then the newest. Rank 1 is preselected when there is no answer from the model.
-- The model sees the candidates in an order shuffled with a recorded seed, so a preference for the first one shows up and does not favour one kind of fix.
+- **Order and ids:** the list is shuffled with a recorded seed, and the ids are given afterwards. So neither the place nor the id of a candidate tells the model how the rules rank it, and a preference for the first one shows up in the experiments.
 
 **Choice**
 
@@ -1416,7 +1420,7 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 
 **Model answer** (`choose.v1`): a JSON object with `reason` (written first, at most 700 characters), `choice` (one candidate id or `none`) and `citations` (1 to 5 item ids). The schema is built for each request, so an id that does not exist cannot be answered. The call is a §6 ProviderCall with `kind: fix_choice`.
 
-**`plan_hash`** is the sha256 (64 hex digits) of the canonical JSON (sorted keys, no spaces, UTF-8) of the candidates in the RemediationFix, as a list in their order. An approval names the hash the person saw. Core and the fixer use one function for it, `kubepulse.fixer.model.plan_hash`. Each candidate is an object with exactly these keys:
+**`plan_hash`** is the sha256 (64 hex digits) of the canonical JSON (sorted keys, no spaces, UTF-8) of the candidates in the RemediationFix, as a list in their order. Those are the candidates that only wait for their dry run; one that is advice only is never sent to the fixer. Without any the hash is null. An approval names the hash the person saw. Core and the fixer use one function for it, `kubepulse.fixer.model.plan_hash`. Each candidate is an object with exactly these keys:
 
 - `id`, `action`, `hold_s`, `wait_s`;
 - `target`: `apiVersion`, `kind`, `namespace` (null for a cluster-scoped object), `name`, `uid`;

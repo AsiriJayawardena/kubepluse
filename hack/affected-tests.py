@@ -41,6 +41,7 @@ FOLDERS: tuple[str, ...] = (
     "changes",
     "cli",
     "fixer",
+    "fixes",
     "graph",
     "incidents",
     "kb",
@@ -60,18 +61,19 @@ FOLDERS: tuple[str, ...] = (
 # full suite catches the rest before a commit. `--check-table` prints the body to paste on drift.
 FANOUT: dict[str, tuple[str, ...]] = {
     "api": ("cli", "remediation", "service"),
-    "changes": ("api", "fixer", "incidents", "remediation", "service", "store"),
+    "changes": ("api", "fixer", "fixes", "incidents", "remediation", "service", "store"),
     "cli": ("api", "fixer", "prechange", "remediation", "runtime", "service"),
-    "fixer": ("cli",),
-    "graph": ("incidents", "kb", "prechange", "remediation", "runtime"),
-    "incidents": ("api", "remediation", "service", "store"),
-    "kb": ("api", "cli", "graph", "incidents", "prechange", "redaction", "remediation", "service", "store"),
-    "prechange": ("cli", "graph", "kb", "remediation", "service"),
+    "fixer": ("cli", "fixes", "remediation"),
+    "fixes": ("remediation",),
+    "graph": ("fixes", "incidents", "kb", "prechange", "remediation", "runtime"),
+    "incidents": ("api", "fixes", "remediation", "service", "store"),
+    "kb": ("api", "cli", "fixes", "graph", "incidents", "prechange", "redaction", "remediation", "service", "store"),
+    "prechange": ("cli", "fixes", "graph", "kb", "remediation", "service"),
     "redaction": ("fixer", "incidents", "remediation", "service", "snapshot"),
-    "remediation": ("api", "cli", "fixer", "incidents", "redaction", "service", "snapshot"),
+    "remediation": ("api", "cli", "fixer", "fixes", "incidents", "redaction", "service", "snapshot"),
     "runtime": ("api", "cli", "incidents", "service"),
     "service": ("api", "changes", "cli", "fixer", "kb", "remediation", "runtime", "snapshot", "store"),
-    "snapshot": ("api", "changes", "cli", "fixer", "graph", "incidents", "kb", "prechange", "redaction", "remediation", "service", "store", "testbed"),
+    "snapshot": ("api", "changes", "cli", "fixer", "fixes", "graph", "incidents", "kb", "prechange", "redaction", "remediation", "service", "store", "testbed"),
     "store": ("api", "remediation", "service"),
 }
 
@@ -87,7 +89,7 @@ REPO_FILES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("charts/kubepulse/tests/crs/valid/", ("fixer",), "the RemediationFix examples (test_fixer_model)"),
     ("docs/specs/api.md", ("api",), "the REST API contract"),
     ("docs/specs/config.md", ("service",), "the runtime-overrides table (test_service_overrides)"),
-    ("docs/specs/data-formats.md", ("kb",), "the KB schema of data-formats §3.3 (test_kb)"),
+    ("docs/specs/data-formats.md", ("fixes", "kb"), "the KB schema of §3.3 (test_kb), the candidate of §11 (test_fix_plan)"),
     ("core/dev/", ("service",), "the dev config (test_service_settings)"),
 )
 

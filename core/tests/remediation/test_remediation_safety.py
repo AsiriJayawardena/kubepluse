@@ -1,9 +1,11 @@
 """Remediation safety guarantees that are about the code itself (ADR-0005; AGENTS.md rules 14 to 16).
 
-- Nothing in the remediation or redaction code, or its API routes, can write to a cluster: they do
-  not import a cluster client and contain no write verb aimed at the API server. The only outbound
+- Nothing in the remediation, fixes or redaction code, or its API routes, can write to a cluster: they
+  do not import a cluster client and contain no write verb aimed at the API server. The only outbound
   writes go to the LLM provider and, in pull-request mode, the configured Git host, which is never
   asked to merge, delete or force anything.
+- Planning a fix and applying it stay apart (ADR-0011): `kubepulse.fixes` uses only the pure parts of
+  `kubepulse.fixer`, and the fixer never imports the code that plans or asks a model.
 - The provider key is a runtime option read from a mounted file; a configured key that is not
   mounted refuses start-up, and the key never appears in the settings model.
 """
@@ -31,6 +33,7 @@ from conftest import PACKAGE_DIR
 
 ADVISE_ONLY = [
     *sorted((PACKAGE_DIR / "remediation").rglob("*.py")),
+    *sorted((PACKAGE_DIR / "fixes").rglob("*.py")),
     *sorted((PACKAGE_DIR / "redaction").rglob("*.py")),
     PACKAGE_DIR / "api" / "routes" / "remediations.py",
     PACKAGE_DIR / "api" / "routes" / "analyses.py",
@@ -72,6 +75,24 @@ def test_advise_only_code_has_no_cluster_client(path: Path) -> None:
         assert verb not in text
     if path != GIT_HOST:  # the Git host client PUTs one file to its own branch (below)
         assert '"PUT"' not in text
+
+
+# The parts of the fixer that are pure functions: what a change is, whether it fits, what may be stored.
+PURE_FIXER = {
+    f"kubepulse.fixer.{name}" for name in ("allow", "change", "fields", "model", "privacy", "revision")
+}
+
+
+def test_the_plan_uses_only_the_pure_parts_of_the_fixer() -> None:
+    for path in sorted((PACKAGE_DIR / "fixes").rglob("*.py")):
+        used = {m for m in imports(path) if m == "kubepulse.fixer" or m.startswith("kubepulse.fixer.")}
+        assert used - {"kubepulse.fixer"} <= PURE_FIXER, path.name
+
+
+def test_the_fixer_imports_nothing_that_plans_or_asks_a_model() -> None:
+    asking = ("kubepulse.fixes", "kubepulse.remediation.provider", "kubepulse.remediation.openai_compatible")
+    for path in sorted((PACKAGE_DIR / "fixer").rglob("*.py")):
+        assert not [m for m in imports(path) if m.startswith(asking)], path.name
 
 
 def test_only_the_model_types_come_from_the_client_package() -> None:

@@ -1054,7 +1054,7 @@ def _memory(
 ) -> Effect | None:
     """A changed memory limit of a container that ran out of memory. None when there is none."""
     old, new = _containers(change.before), _containers(change.after or {})
-    for name, hit in _limits_hit(change, objects, pods).items():
+    for name, hit in limits_hit(change.key, change.before, objects, pods).items():
         if name not in new or _memory_limit(old.get(name)) == _memory_limit(new[name]):
             continue
         limit = _memory_limit(new[name])
@@ -1080,25 +1080,28 @@ def _memory_limit(container: Mapping[str, Any] | None) -> Any:
     return limits.get("memory") if isinstance(limits, Mapping) else None
 
 
-def _limits_hit(
-    change: _Change, objects: Mapping[str, Mapping[str, Any]], pods: Sequence[PodState]
+def limits_hit(
+    key: str,
+    workload: Mapping[str, Any],
+    objects: Mapping[str, Mapping[str, Any]],
+    pods: Sequence[PodState] = (),
 ) -> dict[str, Any]:
-    """Container name -> the memory limit at which a pod of the changed workload was OOMKilled. The
+    """Container name -> the memory limit at which a pod of the workload `key` was OOMKilled. The
     failing pod's own limit counts, because the workload may have been changed since."""
     killed: list[tuple[str, str]] = [
         (state.key, container.name)
         for state in pods
-        if change.key in (state.workload, state.key)
+        if key in (state.workload, state.key)
         for container in state.containers
         if container.last_reason == "OOMKilled"
     ]
-    for key, obj in objects.items():
-        if key.startswith("/Pod/") and change.key in (key, resolve_workload(obj, objects.get)):
-            killed += [(key, name) for name in _oom_killed(obj)]
-    template = _containers(change.before)
+    for pod_key, obj in objects.items():
+        if pod_key.startswith("/Pod/") and key in (pod_key, resolve_workload(obj, objects.get)):
+            killed += [(pod_key, name) for name in _oom_killed(obj)]
+    template = _containers(workload)
     out: dict[str, Any] = {}
-    for key, name in killed:
-        pod = objects.get(key)
+    for pod_key, name in killed:
+        pod = objects.get(pod_key)
         limit = _memory_limit(_containers(pod).get(name) if pod else template.get(name))
         highest = quantity(out.get(name))
         value = quantity(limit)

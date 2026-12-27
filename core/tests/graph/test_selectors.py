@@ -14,6 +14,7 @@ from kubepulse.graph.selectors import (
     SelectorError,
     Taint,
     Toleration,
+    accept_calico_label,
     daemonset_default_tolerations,
     label_selector_from_dict,
     label_selector_from_map,
@@ -453,6 +454,43 @@ class TestCalico:
         sel = parse_calico_selector(f"has({MASTER}) || has({CONTROL_PLANE})")
         assert sel.matches_node(CP)
         assert sel.matches_node(CP_AFTER)
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("has(old)", "has(old) || has(new)"),
+            (" has( old ) ", " has( old ) || has(new) "),
+            ("!has(old)", "!(has(old) || has(new))"),
+            ("zone == 'old' && has(old)", "zone == 'old' && (has(old) || has(new))"),
+            ("old == 'x'", "old == 'x' || new == 'x'"),
+            ('old != "x"', 'old != "x" && new != "x"'),
+            (
+                "old in { 'x', 'y' } || zone == 'a'",
+                "(old in { 'x', 'y' } || new in { 'x', 'y' }) || zone == 'a'",
+            ),
+            ("old not in {'x'}", "old not in {'x'} && new not in {'x'}"),
+            ("old starts with 'old'", "old starts with 'old' || new starts with 'old'"),
+            ("(old contains 'x') && all()", "((old contains 'x' || new contains 'x')) && all()"),
+            ("has(older) && old-er == 'old'", "has(older) && old-er == 'old'"),
+            ("", ""),
+        ],
+    )
+    def test_a_selector_accepts_a_second_label(self, text: str, expected: str) -> None:
+        """The changed selector picks the same nodes with the old label, with both, and once the new
+        label has taken over the old one's value."""
+        assert accept_calico_label(text, "old", "new") == expected
+        before, after = parse_calico_selector(text), parse_calico_selector(expected)
+        for value in (None, "x", "z", "old-x"):
+            for zone in ("a", "old"):
+                rest = {"zone": zone}
+                old = {**rest, "old": value} if value is not None else rest
+                new = {**rest, "new": value} if value is not None else rest
+                for labels in (old, new, {**old, **new}):
+                    assert after.matches(labels) is before.matches(old), labels
+
+    def test_a_selector_outside_the_grammar_is_not_changed(self) -> None:
+        with pytest.raises(SelectorError):
+            accept_calico_label("has(old) and has(b)", "old", "new")
 
 
 # ======================================================================= version ordering (regression 9)
