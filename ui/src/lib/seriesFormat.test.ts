@@ -19,6 +19,7 @@ describe('formatSeriesValue', () => {
   it('formats cores', () => {
     expect(formatSeriesValue(0.25, 'cores')).toBe('0.25 cores');
     expect(formatCores(12.34)).toBe('12.3 cores');
+    expect(formatCores(1)).toBe('1 core');
   });
 
   it('formats bytes as KiB, MiB or GiB', () => {
@@ -42,7 +43,7 @@ describe('formatSeriesValue', () => {
 
 describe('unitAxisTitle', () => {
   it('names the axis by unit', () => {
-    expect(unitAxisTitle('ratio')).toBe('Success rate');
+    expect(unitAxisTitle('ratio')).toBe('Share');
     expect(unitAxisTitle('bytes')).toBe('Memory');
     expect(unitAxisTitle(null)).toBe('Value');
   });

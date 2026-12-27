@@ -110,7 +110,7 @@ export function SeriesPanel({
       aria-labelledby={headingId}
     >
       <div className="kp-chart__header">
-        <div>
+        <div className="kp-chart__heading">
           <h3 id={headingId} className="kp-chart__title">
             {title}
           </h3>

@@ -8,11 +8,14 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { AppHeader, MENU_BUTTON_ID } from './AppHeader';
 import { AppSideNav } from './AppSideNav';
 import { isOverlayMode, navMode, readRailPreferred, storeRailPreferred } from './nav';
+import { MAIN_CONTENT_ID, TitleFocusContext } from './pageArrival';
 import { SignInModal } from './SignInModal';
+import { useContentGlide } from './useContentGlide';
+import { usePageArrival } from './usePageArrival';
 
 const INERT = { inert: '' } as object;
 
-const FOCUSABLE ='a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"])';
+const FOCUSABLE = 'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"])';
 
 /**
  * Layout route: the UI shell header, the side nav and the routed view in Carbon's Content
@@ -24,7 +27,8 @@ const FOCUSABLE ='a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabi
  * - Below md: hidden; the header menu button opens it as a drawer.
  *
  * Over the content (md overlay, sm drawer) the nav traps focus, closes on Escape, a scrim click or
- * a followed link, and returns focus to the control that opened it.
+ * a followed link, and returns focus to the control that opened it; after a followed link the title
+ * of the new page takes it instead (usePageArrival.ts).
  */
 export function AppShell() {
   const breakpoint = useBreakpoint();
@@ -38,6 +42,8 @@ export function AppShell() {
   const opener = useRef<HTMLElement | null>(null);
   const mode = navMode(breakpoint, railPreferred, overlayOpen);
   const overlay = isOverlayMode(mode);
+  const titleWaits = usePageArrival();
+  useContentGlide(mode, breakpoint);
 
   const close = useCallback(() => {
     setOpenAt(null);
@@ -122,18 +128,22 @@ export function AppShell() {
         mode={mode}
         onToggle={toggle}
         onClose={close}
-        onNavigate={() => {
-          if (overlay) close();
+        onNavigate={(to) => {
+          if (!overlay) return;
+          if (to === pathname) close();
+          else setOpenAt(null);
         }}
         inertProps={navInert}
       />
       <Content
-        id="main-content"
+        id={MAIN_CONTENT_ID}
         tabIndex={-1}
         className={`kp-shell__content kp-shell__content--${mode}`}
         {...backgroundInert}
       >
-        <Outlet />
+        <TitleFocusContext.Provider value={titleWaits}>
+          <Outlet />
+        </TitleFocusContext.Provider>
       </Content>
       <ToastRegion />
       <SignInModal />

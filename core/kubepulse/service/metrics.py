@@ -51,6 +51,11 @@ RECONCILE_TOTAL: Final = Counter(
     "Controller reconciles by result.",
     ["controller", "result"],
 )
+MAP_BUILD_SECONDS: Final = Histogram(
+    "kubepulse_core_map_build_seconds",
+    "How long one build of the cluster map took (GET /map).",
+    buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
 LEADER: Final = Gauge("kubepulse_core_leader", "1 when this replica holds the leader Lease.")
 STORE_SECONDS: Final = Histogram(
     "kubepulse_core_store_seconds",

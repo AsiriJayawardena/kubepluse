@@ -109,7 +109,7 @@ describe('RolloutsView: the table', () => {
 
   it('shows loading and error states', async () => {
     const loading = renderRoute('/rollouts', { api: { 'GET /api/v1/rollouts': never } });
-    expect(screen.getByRole('status', { name: 'Loading the watched rollout' })).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Loading the watched rollout' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Loading rollouts' })).toBeInTheDocument();
     loading.unmount();
 

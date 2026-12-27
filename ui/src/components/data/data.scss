@@ -33,6 +33,28 @@
   color: $text-primary;
 }
 
+// AdviceNote: the quiet line that leads suggestions, explanations and rollback proposals.
+.kp-advice {
+  @include type.type-style('body-compact-01');
+
+  display: flex;
+  align-items: flex-start;
+  gap: $spacing-03;
+  max-inline-size: 48rem;
+  color: $text-secondary;
+}
+
+.kp-advice__icon {
+  flex: none;
+  margin-block-start: $spacing-01;
+  fill: $icon-secondary;
+}
+
+.kp-advice__lead {
+  color: $text-primary;
+  font-weight: 600;
+}
+
 .kp-visually-hidden {
   position: absolute;
   overflow: hidden;
@@ -95,6 +117,8 @@
 // Sections of a page.
 .kp-section {
   margin-block-start: $spacing-08;
+  // A link to a section scrolls it here: below the header, with some air.
+  scroll-margin-block-start: calc(3rem + #{$spacing-06});
 }
 
 .kp-section__title {
@@ -285,6 +309,22 @@
   overflow: hidden;
   max-inline-size: 100%;
   margin-block: $spacing-05;
+}
+
+// Carbon keeps an inline snippet on one line, inside inline-block wrappers; a whole command is wider
+// than a small screen, so it wraps instead of making the page scroll sideways.
+.cds--popover-container:has(> * > .cds--snippet--inline),
+.cds--snippet--inline {
+  max-inline-size: 100%;
+}
+
+.cds--snippet--inline {
+  block-size: auto;
+}
+
+.cds--snippet--inline code {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 // Tables. Filters sit in Carbon's toolbar; selected rows are tinted --kp-accent-subtle

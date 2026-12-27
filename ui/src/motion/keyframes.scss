@@ -1,0 +1,44 @@
+// The app's keyframes, once in the bundle (see _motion.scss). `--kp-motion-offset` is the place an
+// element comes from or goes to.
+@use 'motion';
+
+@keyframes kp-enter {
+  from {
+    opacity: 0;
+    transform: var(--kp-motion-offset, none);
+  }
+}
+
+@keyframes kp-leave {
+  to {
+    opacity: 0;
+    transform: var(--kp-motion-offset, none);
+  }
+}
+
+@keyframes kp-unroll {
+  from {
+    transform: var(--kp-motion-offset);
+  }
+}
+
+@keyframes kp-roll-up {
+  to {
+    transform: var(--kp-motion-offset);
+  }
+}
+
+@keyframes kp-late {
+  from {
+    visibility: hidden;
+  }
+}
+
+// For elements whose styles have no file of their own.
+.kp-appears {
+  @include motion.appears;
+}
+
+.kp-comes-late {
+  @include motion.comes-late;
+}

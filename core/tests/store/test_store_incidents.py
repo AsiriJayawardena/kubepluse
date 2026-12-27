@@ -386,6 +386,13 @@ def test_list_filters(store: Store, flt: IncidentFilter, expected: list[int]) ->
     assert ids(store.list_incidents(flt, limit=50).items) == expected
 
 
+def test_the_open_incidents_in_short(store: Store) -> None:
+    store.save_incidents([incident(1, severity="high"), incident(2, state="resolved", resolved=5)])
+    [ref] = store.open_incident_refs()
+    assert (ref["id"], ref["type"], ref["severity"]) == ("i_0000000000000001", "image_pull", "high")
+    assert (ref["entity_kind"], ref["entity_key"]) == ("workload", WEB)
+
+
 def test_counts_and_timeline_items(store: Store) -> None:
     seed_list(store)
     store.save_incidents(
@@ -459,6 +466,23 @@ def test_agent_problems_are_runtime_findings_an_assessment_never_resolves(store:
     (open_one,) = store.list_findings(flt, limit=10).items
     assert open_one["assessment_id"] is None
     assert open_one["phase"] == "runtime"
+
+
+def test_the_open_findings_of_some_kb_entries(store: Store) -> None:
+    kb_id = "kubepulse-agent-silent"
+    store.sync_runtime_findings(kb_id, [agent_finding("w1"), agent_finding("w2")])
+    store.sync_runtime_findings(kb_id, [agent_finding("w2")])  # w1 is resolved
+    [short] = store.open_finding_refs()
+    [found] = store.open_findings_of([kb_id, "kb-unknown", kb_id])
+    assert (short["kb_id"], short["object_key"]) == (kb_id, "/Node//w2")
+    assert short["severity"] == agent_finding("w2")["severity"]
+    assert found == {
+        **short,
+        "field": None,
+        "target_version": None,
+        "evidence": agent_finding("w2")["evidence"],
+    }
+    assert store.open_findings_of([]) == store.open_findings_of(["kb-unknown"]) == []
 
 
 def test_get_changes_returns_the_stored_ones_by_id(store: Store) -> None:

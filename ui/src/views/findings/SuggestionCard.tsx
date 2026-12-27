@@ -6,19 +6,13 @@ import type { PackSummary, Remediation, Suggestion } from '../../api/types';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
-import { StateLabel, type StateKind } from '../../components/status/StateLabel';
+import { StateLabel } from '../../components/status/StateLabel';
 import { formatPercent } from '../../lib/format';
 import { packAnchor, suggestionAnchor } from './anchors';
 import { PatchView } from './PatchView';
 import { PullRequestSection } from './PullRequestSection';
 import { UnsafeFlags, ValidationReportView } from './ValidationReportView';
-
-const JOB_STATE: Readonly<Record<Remediation['state'], { state: StateKind; label: string }>> = {
-  queued: { state: 'progress', label: 'Queued' },
-  running: { state: 'progress', label: 'Running' },
-  completed: { state: 'ok', label: 'Completed' },
-  failed: { state: 'failed', label: 'Failed' },
-};
+import { remediationJobView } from './validationSummary';
 
 /** A pack item as a job stores it (id, kind and source; never its text). */
 export interface CitedItem {
@@ -150,13 +144,12 @@ export function SuggestionCard({ job: listed }: { job: Remediation }) {
   const live = useRemediation(listed.id, isActiveJob(listed.state));
   // While the list still says queued or running, the job's own endpoint is the fresher source.
   const job = isActiveJob(listed.state) && live.data ? live.data : listed;
-  const status = JOB_STATE[job.state];
   const suggestion = job.suggestion ?? null;
 
   return (
     <article id={suggestionAnchor(job.id)} className="kp-suggestion" aria-label={`Suggestion ${job.id}`}>
       <div className="kp-suggestion__head">
-        <StateLabel {...status} />
+        <StateLabel {...remediationJobView(job)} />
         <span className="kp-muted">
           <Timestamp iso={job.created_at} /> · {job.model || job.provider} · {job.grounded ? 'grounded' : 'ungrounded'} · prompt{' '}
           <code className="kp-code">{job.prompt_version}</code>

@@ -1,7 +1,7 @@
 import { Link, RadioButton, RadioButtonGroup, Tag } from '@carbon/react';
 import { Link as RouterLink } from 'react-router';
 
-import { useAbout, useCoreWriteGate } from '../../api/hooks/settings';
+import { useAbout } from '../../api/hooks/settings';
 import { useOverview } from '../../api/hooks';
 import type { About } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
@@ -171,9 +171,8 @@ function aboutItems(about: About | undefined, kubernetesVersion: string | null, 
 export function AboutSection({ now }: { now: number }) {
   const about = useAbout();
   const overview = useOverview();
-  useCoreWriteGate(about.data?.writes_enabled);
   return (
-    <Section id="about" title="About" description="KubePulse advises and never applies a change to a cluster.">
+    <Section id="about" title="About" description="What this KubePulse is and how it is set up.">
       <DataNotices query={about} what="what core reports about itself" />
       <KeyValueList label="About this KubePulse" items={aboutItems(about.data, overview.data?.cluster.version ?? null, now)} />
     </Section>

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { getToken } from '../../api/auth';
 import { problem } from '../../test/api';
 import { overviewFixture } from '../../test/fixtures';
-import { renderRoute } from '../../test/render';
+import { renderRoute, renderWritable } from '../../test/render';
 
 describe('token sign-in', () => {
   it('opens a dialog from the header and signs in without echoing the token', async () => {
@@ -96,7 +96,7 @@ describe('token sign-in', () => {
   });
 
   it('re-enables write controls after signing in', async () => {
-    const { user } = renderRoute('/readiness', { initialWrites: 'disabled' });
+    const { user } = renderWritable('/readiness', { initialWrites: 'disabled' });
     const run = await screen.findByRole('button', { name: /run assessment/i });
     expect(run).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Sign in' }));

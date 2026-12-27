@@ -9,6 +9,7 @@ import { StateLabel, type StateKind } from '../../components/status/StateLabel';
 import { contextColor, paletteSlots, sequentialScale } from '../../theme/palette';
 import { kpTokenNames, kpTokenStyle, type ResolvedTheme } from '../../theme/tokens';
 import './design.scss';
+import { MotionSamples } from './MotionSamples';
 
 const THEMES: readonly { theme: ResolvedTheme; label: string }[] = [
   { theme: 'dark', label: 'Dark (g100)' },
@@ -29,6 +30,9 @@ const STATES: readonly { state: StateKind; label: string }[] = [
   { state: 'failed', label: 'Unsafe: example reason' },
   { state: 'progress', label: 'Running' },
   { state: 'unknown', label: 'Unknown' },
+  { state: 'partial', label: '2 passed, 5 not run' },
+  { state: 'waiting', label: 'Waiting for your approval' },
+  { state: 'undone', label: 'Undone' },
 ];
 
 function Swatch({ color, label }: { color: string; label: string }) {
@@ -53,6 +57,9 @@ export function DesignView() {
           title="Design reference"
           description="Dev builds only. KubePulse tokens, the chart palette and notification surfaces in both themes (docs/specs/ui-design.md)."
         />
+      </Column>
+      <Column sm={4} md={8} lg={16} className="kp-design__motion">
+        <MotionSamples />
       </Column>
       {THEMES.map(({ theme, label }) => (
         <Column key={theme} sm={4} md={8} lg={8}>

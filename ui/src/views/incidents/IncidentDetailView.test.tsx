@@ -65,7 +65,7 @@ describe('Incident detail: S14, a bad image tag', () => {
     const image = changeItem(S14_IMAGE_CHANGE_ID);
     expect(within(image).getByText('Likely trigger')).toBeInTheDocument();
     const rollback = within(image).getByRole('group', { name: 'Rollback proposal' });
-    expect(within(rollback).getByText('Proposal only: KubePulse never applies changes.')).toBeInTheDocument();
+    expect(within(rollback).getByText('Proposal only: nothing on this page changes the cluster.')).toBeInTheDocument();
     expect(within(rollback).getByText(/^Roll back Deployment shop\/web to before change/)).toBeInTheDocument();
     expect(within(rollback).getByText('/spec/template/spec/containers/0/image: registry.example/web:v2 -> registry.example/web:v1')).toBeInTheDocument();
     const code = rollback.querySelector('.cds--snippet--multi pre') as HTMLElement;

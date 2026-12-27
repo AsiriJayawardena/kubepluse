@@ -24,6 +24,7 @@ export function lateGroupNotification(windows: readonly number[]): NotifyInput {
     title: `${n} ${n === 1 ? 'detection' : 'detections'} for ${span} UTC arrived late`,
     body: 'The metrics store was unreachable, so these windows were scored once it came back. They stay at their own times.',
     link: { to: '/detections', label: 'View detections' },
+    about: { topic: 'detection' },
   };
 }
 

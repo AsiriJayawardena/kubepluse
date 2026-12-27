@@ -125,7 +125,7 @@ describe('notificationFor: analysis.updated', () => {
       kind: 'info',
       surface: 'toast',
       title: 'Incident explanation ready',
-      body: 'The model named a probable cause with its evidence, and KubePulse checked every suggested action. Advise only: nothing is applied.',
+      body: 'The model named a probable cause with its evidence, and KubePulse checked every suggested action. It is advice only: nothing was changed.',
       link: { to: '/incidents/i_a14e1d2c3b4f5061#explain', label: 'View analysis' },
       quietOn: '/incidents/i_a14e1d2c3b4f5061',
     });
@@ -163,8 +163,138 @@ describe('notificationFor: analysis.updated', () => {
   });
 });
 
-describe('notificationFor: other events', () => {
-  it.each(['rollout.updated', 'finding.created', 'detection.created', 'incident.updated', 'remediation.updated', 'something.else'])('%s raises nothing yet', (type) => {
+// One row per `assessment.updated` line of docs/specs/ui-design.md, "What raises what".
+describe('notificationFor: assessment.updated', () => {
+  const assessment = (data: Record<string, unknown>) => event('assessment.updated', { id: 'to-1-24', ...data });
+
+  it('Completed: an info toast that counts the findings and links to them, quiet on Upgrade readiness', () => {
+    expect(notificationFor(assessment({ phase: 'Completed', summary: { critical: 1, high: 2, medium: 0, low: 0, info: 1 } }))).toEqual({
+      kind: 'info',
+      surface: 'toast',
+      title: 'Upgrade assessment finished',
+      body: '4 findings: 1 critical, 2 high, 1 info.',
+      link: { to: '/readiness?assessment=to-1-24', label: 'View findings' },
+      quietOn: '/readiness',
+    });
+    expect(notificationFor(assessment({ phase: 'Completed', summary: { critical: 0, high: 0, medium: 0, low: 0, info: 0 } }))?.body).toBe(
+      'No findings. The readiness page says what the assessment covered.',
+    );
+  });
+
+  it('Failed: an error toast with core’s reason', () => {
+    expect(notificationFor(assessment({ phase: 'Failed', reason: 'SnapshotFailed' }))).toEqual({
+      kind: 'error',
+      surface: 'toast',
+      title: 'Upgrade assessment failed',
+      body: "Core's reason: SnapshotFailed. The readiness page has the details.",
+      link: { to: '/readiness?assessment=to-1-24', label: 'View assessment' },
+      quietOn: '/readiness',
+    });
+  });
+
+  it('Running raises nothing, and junk is read defensively', () => {
+    expect(notificationFor(assessment({ phase: 'Running' }))).toBeNull();
+    expect(notificationFor(event('assessment.updated', 'junk'))).toBeNull();
+    expect(notificationFor(event('assessment.updated', { phase: 'Completed', summary: 'x' }))).toMatchObject({ body: undefined, link: undefined });
+    // Counts it cannot read are left out, never shown as "no findings".
+    expect(notificationFor(assessment({ phase: 'Completed', summary: { critical: '9', high: -1 } }))?.body).toBeUndefined();
+  });
+});
+
+// One row per `remediation.updated` line of docs/specs/ui-design.md, "What raises what".
+describe('notificationFor: remediation.updated', () => {
+  const job = (data: Record<string, unknown>) =>
+    event('remediation.updated', { id: 's_1', finding_id: 'f_1', valid: null, pull_request_state: null, ...data });
+  const place = { link: { to: '/findings/f_1#suggestions', label: 'View suggestion' }, quietOn: '/findings/f_1' };
+
+  it('completed and valid: an info toast, quiet on that finding’s own page', () => {
+    expect(notificationFor(job({ state: 'completed', valid: true }))).toMatchObject({
+      kind: 'info',
+      surface: 'toast',
+      title: 'Suggested fix ready to review',
+      ...place,
+    });
+  });
+
+  it('completed but not valid, or failed: a warning toast', () => {
+    expect(notificationFor(job({ state: 'completed', valid: false }))).toMatchObject({ kind: 'warning', title: 'No usable fix suggested', ...place });
+    expect(notificationFor(job({ state: 'failed' }))).toMatchObject({ kind: 'warning', title: 'Suggested fix failed', ...place });
+  });
+
+  it('raises nothing while it runs, or when only its pull request changed', () => {
+    expect(notificationFor(job({ state: 'queued' }))).toBeNull();
+    expect(notificationFor(job({ state: 'running' }))).toBeNull();
+    expect(notificationFor(job({ state: 'completed', valid: true, pull_request_state: 'open' }))).toBeNull();
+    expect(notificationFor(event('remediation.updated', 'junk'))).toBeNull();
+  });
+});
+
+describe('notificationFor: rows that go to the panel alone', () => {
+  it('a new medium, low or info finding: info, about that finding', () => {
+    const created = (severity: string) =>
+      notificationFor(event('finding.created', { id: 'f_1', kb_id: 'READINESS-PDB', severity, object: '/Node//worker-1', assessment_id: 'a_1' }));
+    expect(created('medium')).toEqual({
+      kind: 'info',
+      surface: 'panel',
+      title: 'New medium finding on Node worker-1',
+      body: 'Knowledge base entry READINESS-PDB.',
+      link: { to: '/findings/f_1', label: 'View finding' },
+      about: { topic: 'finding', id: 'f_1' },
+    });
+    expect(created('info')?.surface).toBe('panel');
+    // Critical and high ones share one toast (newFindings.ts).
+    expect(created('critical')).toBeNull();
+    expect(created('high')).toBeNull();
+  });
+
+  it('a resolved finding: info', () => {
+    expect(notificationFor(event('finding.resolved', { id: 'f_1', kb_id: 'K8S-1', assessment_id: 'a_1' }))).toMatchObject({
+      kind: 'info',
+      surface: 'panel',
+      title: 'Finding resolved',
+      body: 'Knowledge base entry K8S-1 no longer applies.',
+      about: { topic: 'finding', id: 'f_1' },
+    });
+  });
+
+  it('a detection at investigate or above: a warning; a lower or late one: nothing', () => {
+    const created = (extra: object) =>
+      notificationFor(event('detection.created', { id: 'd_1', detector: 'cohort', entity_kind: 'node', entity: 'worker-1', risk: 0.72, late: false, ...extra }));
+    expect(created({})).toEqual({
+      kind: 'warning',
+      surface: 'panel',
+      title: 'Unusual behaviour on node worker-1',
+      body: 'Detector cohort, risk 0.72 (Investigate).',
+      link: { to: '/nodes/worker-1#detections', label: 'View detections' },
+      about: { topic: 'detection', id: 'd_1' },
+    });
+    expect(created({ entity_kind: 'cluster', entity: 'cluster' })).toMatchObject({ title: 'Unusual behaviour in the cluster', link: { to: '/detections' } });
+    expect(created({ risk: 0.59 })).toBeNull();
+    expect(created({ risk: 'high' })).toBeNull();
+    expect(created({ late: true })).toBeNull();
+  });
+
+  it('an agent that went silent: a warning; one that is back: info', () => {
+    expect(notificationFor(event('agent.silent', { node: 'worker-2', lease_age_seconds: 95 }))).toMatchObject({
+      kind: 'warning',
+      surface: 'panel',
+      title: 'The agent on worker-2 went silent',
+      body: 'Last heartbeat 1 min ago. Its node, the network or the agent itself may be down.',
+      link: { to: '/nodes/worker-2', label: 'View node' },
+    });
+    expect(notificationFor(event('agent.recovered', { node: 'worker-2', state: 'Reporting' }))).toMatchObject({
+      kind: 'info',
+      surface: 'panel',
+      title: 'The agent on worker-2 reports again',
+    });
+  });
+
+  it('reads untrusted data defensively', () => {
+    for (const type of ['finding.created', 'detection.created']) expect(notificationFor(event(type, 'junk'))).toBeNull();
+    for (const type of ['finding.resolved', 'agent.silent', 'agent.recovered']) expect(notificationFor(event(type, null))?.link).toBeUndefined();
+  });
+
+  it.each(['rollout.updated', 'incident.updated', 'something.else'])('%s raises nothing', (type) => {
     expect(notificationFor(event(type, { action: 'pause', severity: 'critical' }))).toBeNull();
   });
 });

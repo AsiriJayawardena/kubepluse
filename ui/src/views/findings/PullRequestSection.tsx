@@ -1,5 +1,5 @@
 import { Launch } from '@carbon/icons-react';
-import { Button, Link, Modal } from '@carbon/react';
+import { Button, Link, Modal, ModalPresence } from '@carbon/react';
 import { useState } from 'react';
 
 import { useWriteAccess } from '../../api/access';
@@ -12,6 +12,7 @@ import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
 import { StateLabel, type StateKind } from '../../components/status/StateLabel';
 import { useNow } from '../../lib/useNow';
+import { useReturnFocus } from '../../lib/useReturnFocus';
 import { describePullRequestRefusal, webUrl, type PullRequestRefusal } from './pullRequestErrors';
 
 const STATE: Readonly<Record<PullRequestState, { state: StateKind; label: string }>> = {
@@ -138,6 +139,26 @@ export function PullRequestCard({ pr }: { pr: PullRequest }) {
   );
 }
 
+function ConfirmPullRequest({ repo, branch, onConfirm, onCancel }: { repo: string | null; branch: string; onConfirm: () => void; onCancel: () => void }) {
+  useReturnFocus();
+  return (
+    <Modal
+      open
+      size="sm"
+      modalHeading="Open a pull request?"
+      primaryButtonText="Open pull request"
+      secondaryButtonText="Cancel"
+      onRequestSubmit={onConfirm}
+      onRequestClose={onCancel}
+    >
+      <p className="kp-prose">
+        Open a pull request in {repo ? <code className="kp-code">{repo}</code> : 'your GitOps repository'} on branch{' '}
+        <code className="kp-code">{branch}</code>. KubePulse never merges it and never changes the cluster.
+      </p>
+    </Modal>
+  );
+}
+
 /**
  * "Open a pull request" under a validated suggestion, and the pull request once there is one.
  * The button shows only in pull-request mode (`/about`; shown when `/about` is not known) and for a
@@ -198,22 +219,9 @@ export function PullRequestSection({ job }: { job: Remediation }) {
         </div>
       ) : null}
       {refusal ? <RefusalNotice refusal={refusal} /> : null}
-      {confirming ? (
-        <Modal
-          open
-          size="sm"
-          modalHeading="Open a pull request?"
-          primaryButtonText="Open pull request"
-          secondaryButtonText="Cancel"
-          onRequestSubmit={confirm}
-          onRequestClose={() => setConfirming(false)}
-        >
-          <p className="kp-prose">
-            Open a pull request in {pr ? <code className="kp-code">{pr.repo}</code> : 'your GitOps repository'} on branch{' '}
-            <code className="kp-code">{pullRequestBranch(job.id)}</code>. KubePulse never merges it and never changes the cluster.
-          </p>
-        </Modal>
-      ) : null}
+      <ModalPresence open={confirming}>
+        <ConfirmPullRequest repo={pr?.repo ?? null} branch={pullRequestBranch(job.id)} onConfirm={confirm} onCancel={() => setConfirming(false)} />
+      </ModalPresence>
     </div>
   );
 }

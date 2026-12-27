@@ -54,15 +54,16 @@ describe('Open pull request: the button', () => {
   it.each(['advise', 'none'] as const)('is hidden in %s mode', async (mode) => {
     renderRoute(PATH, { api: { ...aboutIn(mode), ...finding() } });
     const section = await prGroup();
-    await section.findByText('Completed');
+    await section.findByText('Ready to review, partly checked');
     await waitFor(() => expect(section.queryByRole('button', { name: 'Open pull request' })).not.toBeInTheDocument());
   });
 
   it('is hidden when the suggestion did not validate', async () => {
-    const invalid: Remediation = { ...completedJob, validation: { ...completedJob.validation!, valid: false } };
+    const steps = completedJob.validation!.steps.map((s) => (s.name === 'evidence' ? { ...s, status: 'fail' as const } : s));
+    const invalid: Remediation = { ...completedJob, validation: { ...completedJob.validation!, valid: false, steps } };
     renderRoute(PATH, { api: { ...aboutIn('pull-request'), ...finding(invalid) } });
     const section = await prGroup();
-    await section.findByText('Completed');
+    await section.findByText('Failed: rejected by the evidence check');
     expect(section.queryByRole('button', { name: 'Open pull request' })).not.toBeInTheDocument();
   });
 

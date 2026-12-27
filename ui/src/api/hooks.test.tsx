@@ -6,8 +6,10 @@ import { AppProviders } from '../AppProviders';
 import { installApi, problem } from '../test/api';
 import { defaultRoutes, timelineFixture } from '../test/fixtures';
 import { createTestQueryClient } from '../test/render';
+import { aboutTokenFixture } from '../test/settingsFixtures';
 import { useWriteAccess } from './access';
 import { useAssessment, useCreateAssessment, useTimeline } from './hooks';
+import { useAbout } from './hooks/settings';
 
 function wrapper() {
   const queryClient = createTestQueryClient();
@@ -20,9 +22,31 @@ function wrapper() {
   };
 }
 
+describe('write access', () => {
+  it('knows from core that writes are off, before anyone tries one', async () => {
+    const api = installApi(defaultRoutes());
+    const { result } = renderHook(() => useWriteAccess(), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.writes).toBe('disabled'));
+    expect(api.callsTo('GET', '/api/v1/about')).toHaveLength(1);
+  });
+
+  it('leaves writes on when core allows them, or cannot say', async () => {
+    installApi({ 'GET /api/v1/about': { body: aboutTokenFixture } });
+    const { result, unmount } = renderHook(() => ({ access: useWriteAccess(), about: useAbout() }), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.about.isSuccess).toBe(true));
+    expect(result.current.access.writes).toBe('unknown');
+    unmount();
+
+    installApi({ 'GET /api/v1/about': problem(503, null, 'starting') });
+    const failing = renderHook(() => ({ access: useWriteAccess(), about: useAbout() }), { wrapper: wrapper() });
+    await waitFor(() => expect(failing.result.current.about.isError).toBe(true));
+    expect(failing.result.current.access.writes).toBe('unknown');
+  });
+});
+
 describe('useCreateAssessment', () => {
   it('marks writes disabled for the session on 403 writes-disabled', async () => {
-    installApi(defaultRoutes());
+    installApi({ ...defaultRoutes(), 'GET /api/v1/about': { body: aboutTokenFixture } });
     const { result } = renderHook(() => ({ create: useCreateAssessment(), access: useWriteAccess() }), {
       wrapper: wrapper(),
     });
@@ -51,7 +75,7 @@ describe('useAssessment', () => {
   it('does not fetch without an id', () => {
     const api = installApi(defaultRoutes());
     renderHook(() => useAssessment(null), { wrapper: wrapper() });
-    expect(api).not.toHaveBeenCalled();
+    expect(api.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/assessments'))).toEqual([]);
   });
 
   it('fails fast on 404 unless the assessment was just created', async () => {

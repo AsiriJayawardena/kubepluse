@@ -2,6 +2,7 @@
 @use '@carbon/styles/scss/spacing' as *;
 @use '@carbon/styles/scss/theme' as *;
 @use '@carbon/styles/scss/type';
+@use '../../motion/motion';
 
 .kp-design__zone {
   padding: $spacing-06;
@@ -41,4 +42,63 @@
 
 .kp-design__stack > * + * {
   margin-block-start: $spacing-05;
+}
+
+.kp-design__sample {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: $spacing-04;
+}
+
+.kp-design__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-03;
+}
+
+.kp-design__stage {
+  overflow: hidden;
+  background-color: $layer-01;
+  block-size: 6rem;
+  inline-size: 100%;
+}
+
+.kp-design__panel {
+  @include motion.presence(translateX(100%));
+
+  padding: $spacing-05;
+  margin-inline-start: auto;
+  background-color: $layer-02;
+  block-size: 100%;
+  inline-size: 16rem;
+}
+
+.kp-design__rows {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: $spacing-02;
+  min-block-size: 12rem;
+}
+
+// One that leaves gives up its place at once, so its neighbours can glide into it.
+.kp-design__row {
+  @include motion.presence(translateX(#{$spacing-07}), none);
+
+  padding: $spacing-03 $spacing-05;
+  background-color: $layer-01;
+
+  &[data-kp-leaving] {
+    block-size: 0;
+    margin-block-end: calc(-1 * #{$spacing-02});
+  }
+}
+
+.kp-design__loaded {
+  min-block-size: 3rem;
+}
+
+.kp-design__motion {
+  margin-block-end: $spacing-07;
 }

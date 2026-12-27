@@ -52,6 +52,36 @@ describe('buildChartOptions', () => {
     expect(bytes.axes?.left?.title).toBe('Memory');
   });
 
+  it('fills the time axis with the data, with round times in UTC like the rest of the page', () => {
+    const { axes, timeScale, tooltip } = buildChartOptions(input());
+    expect(timeScale?.addSpaceOnEdges).toBe(0);
+    expect(axes?.bottom?.domain).toEqual([new Date('2026-12-15T12:00:00Z'), new Date('2026-12-15T12:03:00Z')]);
+    expect(axes?.bottom?.title).toBe('Time (UTC)');
+    const ticks = (axes?.bottom?.ticks?.values ?? []) as Date[];
+    expect(ticks.map((t, i) => axes?.bottom?.ticks?.formatter?.(t, i))).toEqual(['12:00', '12:01', '12:02', '12:03']);
+    // The tooltip names the time as a time, not as a value with the series' unit.
+    expect(tooltip?.valueFormatter?.(new Date('2026-12-15T12:01:00Z'), 'x')).toBe('2026-12-15 12:01:00 UTC');
+  });
+
+  it('gives memory round binary sizes', () => {
+    const memory = [{ name: 'DNS', points: [900, 950].map((mib, i) => ({ date: new Date(Date.UTC(2026, 11, 15, 12, i)), value: mib * 1024 ** 2 })) }];
+    const { axes } = buildChartOptions(input({ unit: 'bytes', series: memory }));
+    const values = (axes?.left?.ticks?.values ?? []) as number[];
+    expect(values.map((v, i) => axes?.left?.ticks?.formatter?.(v, i))).toEqual(['0 B', '256 MiB', '512 MiB', '768 MiB', '1 GiB']);
+  });
+
+  it('keeps a rollout step in view, and leaves out other markers the axis does not reach', () => {
+    const { axes } = buildChartOptions(
+      input({
+        steps: [{ id: 's1', ts: new Date('2026-12-15T12:10:00Z'), label: 'Drain worker-2', active: true }],
+        markers: [{ start: new Date('2026-12-15T09:00:00Z'), end: new Date('2026-12-15T09:10:00Z'), ongoing: false }],
+        accentColor: 'accent',
+      }),
+    );
+    expect(axes?.bottom?.domain).toEqual([new Date('2026-12-15T12:00:00Z'), new Date('2026-12-15T12:10:00Z')]);
+    expect(axes?.bottom?.thresholds?.map((t) => t.label)).toEqual(['Drain worker-2 (current step)']);
+  });
+
   it('turns on CSV and PNG export, and the legend, except in small multiples', () => {
     const full = buildChartOptions(input());
     expect(full.toolbar?.enabled).toBe(true);

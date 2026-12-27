@@ -53,9 +53,9 @@ export function KbEntryPanel({ entry }: { entry: KbEntry }) {
   return (
     <>
       <p className="kp-kb__title">{entry.title}</p>
-      <p className="kp-kb__review">
+      <div className="kp-kb__review">
         <ReviewTag status={entry.review_status} />
-      </p>
+      </div>
       <h3 className="kp-subheading">Sources</h3>
       {sources.length === 0 ? (
         <p className="kp-muted">This entry lists no sources.</p>

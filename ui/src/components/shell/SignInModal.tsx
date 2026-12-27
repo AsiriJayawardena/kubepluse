@@ -1,8 +1,9 @@
-import { Checkbox, Modal, PasswordInput } from '@carbon/react';
+import { Checkbox, Modal, ModalPresence, PasswordInput } from '@carbon/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 
 import { closeSignIn, signIn, useAuth } from '../../api/auth';
+import { useReturnFocus } from '../../lib/useReturnFocus';
 import { Notice } from '../feedback';
 
 /**
@@ -13,11 +14,18 @@ import { Notice } from '../feedback';
  */
 export function SignInModal() {
   const { promptOpen, reason } = useAuth();
-  if (!promptOpen) return null;
-  return <SignInForm unauthorized={reason === 'unauthorized'} />;
+  return (
+    <ModalPresence open={promptOpen}>
+      <SignInForm unauthorized={reason === 'unauthorized'} />
+    </ModalPresence>
+  );
 }
 
 function SignInForm({ unauthorized }: { unauthorized: boolean }) {
+  useReturnFocus();
+  // The reason is cleared when the dialog closes; what it shows stays as it is on its way out.
+  const [refused, setRefused] = useState(unauthorized);
+  if (unauthorized && !refused) setRefused(true);
   const queryClient = useQueryClient();
   const [value, setValue] = useState('');
   const [remember, setRemember] = useState(true);
@@ -46,7 +54,7 @@ function SignInForm({ unauthorized }: { unauthorized: boolean }) {
       selectorPrimaryFocus="#kp-token-input"
     >
       <form onSubmit={onSubmit} className="kp-signin">
-        {unauthorized ? (
+        {refused ? (
           <Notice
             kind="warning"
             title="Sign in required"

@@ -100,23 +100,6 @@
   margin-block-end: $spacing-03;
 }
 
-.kp-rollback__proposal {
-  @include type.type-style('body-compact-01');
-
-  display: flex;
-  align-items: flex-start;
-  gap: $spacing-03;
-  max-inline-size: 48rem;
-  padding: $spacing-04;
-  background-color: var(--kp-accent-subtle);
-}
-
-.kp-rollback__icon {
-  flex: none;
-  margin-block-start: $spacing-01;
-  fill: var(--kp-accent);
-}
-
 .kp-rollback__description,
 .kp-rollback__reason,
 .kp-rollback__undo {

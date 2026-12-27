@@ -2,15 +2,17 @@
  * jsdom has no matchMedia. This stub answers:
  *
  * - prefers-color-scheme from a controllable system preference (dark by default);
+ * - prefers-reduced-motion from setReducedMotion() (off by default);
  * - min-width and max-width queries (px or rem, 16 px per rem) against a controllable viewport
  *   width, 1280 px by default (Carbon lg: the layout the app is designed for), so tests can switch
  *   to md or sm with setViewportWidth();
- * - false for everything else (reduced motion, hover).
+ * - false for everything else (hover).
  */
 type Listener = (event: MediaQueryListEvent) => void;
 
 const DEFAULT_WIDTH = 1280;
 let systemDark = true;
+let reducedMotion = false;
 let viewportWidth = DEFAULT_WIDTH;
 const listeners = new Map<string, Set<Listener>>();
 
@@ -22,6 +24,7 @@ function px(value: string, unit: string): number {
 function evaluate(query: string): boolean {
   if (query.includes('prefers-color-scheme: dark')) return systemDark;
   if (query.includes('prefers-color-scheme: light')) return !systemDark;
+  if (query.includes('prefers-reduced-motion: reduce')) return reducedMotion;
   const min = /min-width:\s*([\d.]+)(px|rem|em)/.exec(query);
   const max = /max-width:\s*([\d.]+)(px|rem|em)/.exec(query);
   if (min || max) {
@@ -73,6 +76,12 @@ export function setSystemPrefersDark(dark: boolean): void {
   notify((query) => query.includes('prefers-color-scheme'));
 }
 
+/** Answers "reduce" to prefers-reduced-motion queries and notifies their listeners. */
+export function setReducedMotion(reduce: boolean): void {
+  reducedMotion = reduce;
+  notify((query) => query.includes('prefers-reduced-motion'));
+}
+
 /**
  * Sets the viewport width for min-width/max-width queries and notifies their listeners. Call it
  * before rendering, or wrap it in act() to resize a rendered app. 360 is Carbon sm, 800 md, 1280 lg.
@@ -84,6 +93,7 @@ export function setViewportWidth(width: number): void {
 
 export function resetMatchMedia(): void {
   systemDark = true;
+  reducedMotion = false;
   viewportWidth = DEFAULT_WIDTH;
   listeners.clear();
 }

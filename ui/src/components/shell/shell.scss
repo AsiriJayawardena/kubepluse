@@ -1,11 +1,11 @@
 // UI shell and page layout (docs/specs/ui-design.md, "Layout" and "UI shell"). Carbon tokens and
 // breakpoint mixins only.
 @use '@carbon/styles/scss/breakpoint' as *;
-@use '@carbon/styles/scss/motion' as *;
 @use '@carbon/styles/scss/spacing' as *;
 @use '@carbon/styles/scss/theme' as *;
 @use '@carbon/styles/scss/type';
 @use '@carbon/styles/scss/utilities/convert';
+@use '../../motion/motion';
 
 // ------------------------------------------------------------------ side nav
 // The SideNav sits in .kp-shell__nav, a sibling of the Header and of Content, so Carbon's sibling
@@ -21,6 +21,31 @@
   block-size: calc(100vh - #{convert.to-rem(48px)});
   block-size: calc(100dvh - #{convert.to-rem(48px)});
   inset-block: convert.to-rem(48px) auto;
+}
+
+// Motion: the nav slides, or its edge moves, with `transform`. Carbon lets the width grow instead.
+.kp-shell__nav .cds--side-nav {
+  @include motion.still;
+}
+
+// 208 px is the part of the nav that the rail hides. Not on the first paint, which is no change.
+.kp-shell__nav--moved.kp-shell__nav--expanded .cds--side-nav,
+.kp-shell__nav--moved.kp-shell__nav--rail-overlay .cds--side-nav {
+  @include motion.unrolls(convert.to-rem(208px));
+}
+
+.kp-shell__nav--drawer .cds--side-nav {
+  @include motion.presence(translateX(-100%));
+}
+
+// Carbon `.cds--side-nav__overlay`: the scrim.
+.kp-shell__nav--rail-overlay .cds--side-nav__overlay,
+.kp-shell__nav--drawer .cds--side-nav__overlay {
+  @include motion.presence;
+}
+
+.kp-shell__nav[data-kp-leaving] .cds--side-nav__overlay {
+  @include motion.leaves;
 }
 
 .kp-nav {
@@ -50,9 +75,9 @@
   white-space: nowrap;
 }
 
-// In the rail the headings are visually hidden (.kp-visually-hidden); a gap still marks each group.
-.kp-shell__nav--rail .kp-nav__group + .kp-nav__group {
-  margin-block-start: $spacing-04;
+// The rail keeps the room of each heading, so no icon moves when the nav opens or closes.
+.kp-shell__nav--rail .kp-nav__heading {
+  opacity: 0;
 }
 
 // Carbon `.cds--side-nav__link-text`: the label, then the "Soon" tag or a count.
@@ -130,21 +155,24 @@
 // ------------------------------------------------------------------ content offsets per nav mode
 
 .kp-shell__content {
+  // Text without a style of its own reads like the rest of the page.
+  @include type.type-style('body-compact-01');
+
   min-block-size: 100vh;
   // Carbon `.cds--content` pads 2rem all round; inline space comes from the grid's margins and
   // gutters instead, so small screens keep their width.
   padding-block: $spacing-07 $spacing-10;
   padding-inline: 0;
-  transition: margin-inline-start $duration-moderate-01 motion(standard, productive);
 
   &:focus {
     // Programmatic focus target of "Skip to main content"; not an interactive control.
     outline: none;
   }
+}
 
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
+// While the content glides into the room of the nav, its far end must not add a scrollbar.
+.kp-shell[data-kp-gliding] {
+  overflow-x: clip;
 }
 
 .kp-shell__content--expanded {
@@ -184,6 +212,13 @@
 }
 
 // ------------------------------------------------------------------ page
+
+// The title of a followed link, or of a linked section, takes the focus from script
+// (usePageArrival.ts); only a reader who uses the keyboard sees it.
+.kp-shell__content :is(h1, h2, h3):focus-visible {
+  outline: 2px solid $focus;
+  outline-offset: $spacing-02;
+}
 
 .kp-page__header {
   margin-block-end: $spacing-07;
@@ -244,6 +279,11 @@
 
   margin-block-end: $spacing-03;
   color: $text-primary;
+}
+
+// The way out below a page that could not be shown (views/errors/RouteErrorView.tsx).
+.kp-route-error__home {
+  margin-block-start: $spacing-05;
 }
 
 // ------------------------------------------------------------------ placeholder pages

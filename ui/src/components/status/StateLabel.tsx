@@ -4,6 +4,9 @@ import {
   InProgress,
   MisuseOutline,
   PauseFilled,
+  Pending,
+  SubtractAlt,
+  Undo,
   WarningAltFilled,
   type CarbonIconType,
 } from '@carbon/icons-react';
@@ -11,14 +14,28 @@ import {
 /**
  * States (docs/specs/ui-design.md, "Status and severity"):
  *
- * - `ok`: continue, healthy, passed, ready, reporting (--kp-accent, checkmark)
+ * - `ok`: continue, healthy, passed, ready, reporting (--kp-accent, checkmark). A checkmark is a
+ *   claim: a set of checks gets one only when every check ran and passed, and a finished job only
+ *   when its result is usable. Otherwise use `partial`, `failed` or `unknown`.
  * - `investigate`: needs a look, such as a silent agent (caution minor, triangle)
  * - `pause`: pause rollout ($support-error, pause)
  * - `failed`: unsafe, failed, not ready ($support-error, circle with ×)
  * - `progress`: pending or running ($icon-secondary, in-progress circle)
  * - `unknown`: skipped, unknown, not reported ($icon-secondary, outline circle)
+ * - `partial`: some of it, "2 passed, 5 not run" ($icon-secondary, circle with −)
+ * - `waiting`: waiting for a person (--kp-accent, circle with dots)
+ * - `undone`: a change was taken back (caution minor, return arrow)
  */
-export type StateKind = 'ok' | 'investigate' | 'pause' | 'failed' | 'progress' | 'unknown';
+export type StateKind =
+  | 'ok'
+  | 'investigate'
+  | 'pause'
+  | 'failed'
+  | 'progress'
+  | 'unknown'
+  | 'partial'
+  | 'waiting'
+  | 'undone';
 
 const ICONS: Readonly<Record<StateKind, CarbonIconType>> = {
   ok: CheckmarkFilled,
@@ -27,6 +44,9 @@ const ICONS: Readonly<Record<StateKind, CarbonIconType>> = {
   failed: MisuseOutline,
   progress: InProgress,
   unknown: CircleOutline,
+  partial: SubtractAlt,
+  waiting: Pending,
+  undone: Undo,
 };
 
 export interface StateLabelProps {

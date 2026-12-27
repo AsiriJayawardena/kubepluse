@@ -8,9 +8,9 @@ import { renderRoute } from '../../test/render';
 const PATH = `/findings/${criticalFinding.id}`;
 
 describe('FindingDetailView', () => {
-  it('shows loading while the finding loads', () => {
+  it('shows loading while the finding loads', async () => {
     renderRoute(PATH, { api: { 'GET /api/v1/findings/:id': never } });
-    expect(screen.getByRole('status', { name: 'Loading the finding' })).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Loading the finding' })).toBeInTheDocument();
   });
 
   it('shows the selector before and after, with the node that drops out', async () => {

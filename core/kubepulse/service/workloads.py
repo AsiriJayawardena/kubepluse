@@ -39,7 +39,7 @@ Lookup = Callable[[str], Mapping[str, Any] | None]
 
 
 def _map(value: Any) -> Mapping[str, Any]:
-    return value if isinstance(value, Mapping) else {}
+    return value if isinstance(value, (dict, Mapping)) else {}  # dict first: the abstract check is slow
 
 
 def _list(value: Any) -> list[Any]:
@@ -67,7 +67,7 @@ def key_of(obj: Mapping[str, Any]) -> str:
 
 def controller_ref(obj: Mapping[str, Any]) -> Mapping[str, Any] | None:
     for ref in _list(_map(obj.get("metadata")).get("ownerReferences")):
-        if isinstance(ref, Mapping) and ref.get("controller") is True:
+        if isinstance(ref, (dict, Mapping)) and ref.get("controller") is True:
             return ref
     return None
 

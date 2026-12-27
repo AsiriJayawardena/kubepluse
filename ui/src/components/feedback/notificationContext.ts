@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
 
-import type { NotificationState, NotificationStore, NotifyInput } from './notificationStore';
+import { NO_NOTIFICATIONS, type NotificationState, type NotificationStore, type NotifyInput } from './notificationStore';
 
 /** The app's notification store (NotificationProvider). Null outside the provider. */
 export const NotificationContext = createContext<NotificationStore | null>(null);
@@ -9,13 +9,12 @@ export function useNotificationStore(): NotificationStore | null {
   return useContext(NotificationContext);
 }
 
-const EMPTY: NotificationState = { history: [], toasts: [] };
 const noop = () => () => {};
 
 /** The store's state, re-rendering on change. Empty outside the provider. */
 export function useNotificationState(): NotificationState {
   const store = useNotificationStore();
-  return useSyncExternalStore(store ? store.subscribe : noop, store ? store.getState : () => EMPTY);
+  return useSyncExternalStore(store ? store.subscribe : noop, store ? store.getState : () => NO_NOTIFICATIONS);
 }
 
 /** `notify({kind, title, body, link, surface})`; does nothing outside the provider. */

@@ -3,9 +3,9 @@ import { createContext, useContext } from 'react';
 /**
  * What the auth mode allows (docs/specs/api.md, "Authentication and authorization").
  *
- * Core doesn't report its auth mode yet, so the dashboard learns it from the first refused write:
- * a 403 `writes-disabled` means `dashboard.auth.mode` is `none`, and write controls are disabled for
- * the rest of the session. `unknown` means no write has been refused so far.
+ * `disabled`: core says writes are off (`GET /about`, `writes_enabled: false`: auth mode `none`), or
+ * it refused one with a 403 `writes-disabled`. `unknown`: core has not said so, either because it
+ * allows writes or because it has not answered yet.
  */
 export type WriteAccess = 'unknown' | 'disabled';
 

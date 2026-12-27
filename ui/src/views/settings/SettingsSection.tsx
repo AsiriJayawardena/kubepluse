@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 
 import { useWriteAccess } from '../../api/access';
 import { openSignIn, useAuth } from '../../api/auth';
-import { useCoreWriteGate, useSettings, useUpdateSettings } from '../../api/hooks/settings';
+import { useSettings, useUpdateSettings } from '../../api/hooks/settings';
 import type { SettingField as Field, SettingsUpdate } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { Section } from '../../components/data/Section';
@@ -138,7 +138,6 @@ export function SettingsSection({ now }: { now: number }) {
   const notify = useNotify();
   const { writes } = useWriteAccess();
   const view = query.data;
-  useCoreWriteGate(view?.writes_enabled);
   const writesOff = writes === 'disabled' || view?.writes_enabled === false;
 
   const [draft, setDraft] = useState<Readonly<Record<string, EditValue>>>({});

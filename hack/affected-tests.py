@@ -65,7 +65,7 @@ FANOUT: dict[str, tuple[str, ...]] = {
     "cli": ("api", "fixer", "prechange", "remediation", "runtime", "service"),
     "fixer": ("cli", "fixes", "remediation"),
     "fixes": ("cli", "remediation"),
-    "graph": ("fixes", "incidents", "kb", "prechange", "remediation", "runtime"),
+    "graph": ("fixes", "incidents", "kb", "prechange", "remediation", "runtime", "service"),
     "incidents": ("api", "cli", "fixes", "remediation", "service", "store"),
     "kb": ("api", "cli", "fixes", "graph", "incidents", "prechange", "redaction", "remediation", "service", "store"),
     "prechange": ("cli", "fixes", "graph", "kb", "remediation", "service"),

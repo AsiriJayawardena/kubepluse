@@ -7,7 +7,7 @@
 // 2. IBM Plex Sans and Mono are bundled: @font-face rules exist and each points at a file in dist/.
 // 3. JS mentions no known font or CDN host, and neither the dev-only /__design route nor the dev-only
 //    mock API (src/mock/, `pnpm dev:mock`) nor the test fixtures are shipped.
-// 4. Prints bundle sizes (raw and gzip) for the bundle budget.
+// 4. Prints bundle sizes (raw and gzip) and fails above the bundle budget (BUDGET below).
 //
 // JS can still build URLs at runtime; the Playwright network check in Phase 4 covers that.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -128,6 +128,34 @@ for (const [kind, total] of Object.entries(totals)) {
   console.log(`  total ${kind.padEnd(6)} (${String(total.count).padStart(2)} files) ${kb(total.raw).padStart(11)} / ${kb(total.gzip).padStart(10)}`);
 }
 console.log(`  @font-face rules: ${fontFaces.length}, bundled font files referenced: ${fontFiles}`);
+
+// The bundle budget (docs/specs/ui-design.md, "Enforcement"), gzip, in kB of 1000 bytes. The first
+// two are what the first page loads: the scripts and styles index.html names. A view's own file is
+// matched by the view's name, and only checked once the view exists.
+const index = readFileSync(path.join(dist, 'index.html'), 'utf8');
+/** @param {RegExp} tags */
+const named = (tags) => [...index.matchAll(tags)].map(([, url]) => (url ?? '').replace(/^\//, ''));
+/** @type {{ what: string; files: (name: string) => boolean; limit: number }[]} */
+const BUDGET = [
+  {
+    what: 'main script',
+    files: (name) => named(/<(?:script|link rel="modulepreload")[^>]*?(?:src|href)="([^"]+\.js)"/g).includes(name),
+    limit: 200,
+  },
+  { what: 'main CSS', files: (name) => named(/<link rel="stylesheet"[^>]*?href="([^"]+\.css)"/g).includes(name), limit: 125 },
+  { what: 'map view', files: (name) => /^assets\/MapView-[\w-]+\.js$/.test(name), limit: 30 },
+  { what: 'fixes views', files: (name) => /^assets\/Fix(?:es|Detail)View-[\w-]+\.js$/.test(name), limit: 25 },
+];
+for (const { what, files: match, limit } of BUDGET) {
+  const mine = rows.filter((row) => match(row.file));
+  if (mine.length === 0) {
+    if (what.startsWith('main')) failures.push(`${what}: not found in index.html, so its size was not checked`);
+    continue;
+  }
+  const size = mine.reduce((sum, row) => sum + row.gzip, 0) / 1000;
+  console.log(`  budget ${what.padEnd(12)} ${size.toFixed(1)} of ${limit} kB gzip`);
+  if (size > limit) failures.push(`${what}: ${size.toFixed(1)} kB gzip, over the limit of ${limit} kB`);
+}
 
 if (failures.length > 0) {
   console.error(`\ncheck-dist: ${failures.length} problem(s):`);

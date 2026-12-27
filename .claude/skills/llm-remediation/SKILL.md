@@ -1,6 +1,6 @@
 ---
 name: llm-remediation
-description: Design and implementation rules for KubePulse's remediation engine - the OpenAI-compatible provider interface (local or hosted), grounding packs with cited evidence ids, the BM25 release-note index, the prompt contract and output schema, the evidence check, redaction, the validation chain (schema, evidence, kubeconform, server dry-run, policy, sandbox apply-then-inject), advise and pull-request modes with GitOps mapping, incident analysis for everyday failures (evidence packs, rollbacks computed from change records), audit logging, prompt-injection handling, and the E3/E4 protocols. Use when working in core/kubepulse/{remediation,redaction}, on incident analysis, or on E3/E4.
+description: Design and implementation rules for KubePulse's remediation engine - the OpenAI-compatible provider interface (local or hosted), grounding packs with cited evidence ids, the BM25 release-note index, the prompt contract and output schema, the evidence check, redaction, the validation chain (schema, evidence, kubeconform, server dry-run, policy, sandbox apply-then-inject), advise and pull-request modes with GitOps mapping, incident analysis for everyday failures (evidence packs, rollbacks computed from change records), the list of fixes a model picks from and `kubepulse remediate`, audit logging, prompt-injection handling, and the E3/E4 protocols. Use when working in core/kubepulse/{remediation,redaction,fixes}, on incident analysis, or on E3/E4.
 ---
 
 # Remediation engine (RQ3, RQ4)

@@ -586,8 +586,28 @@ export const insufficientJob: Remediation = {
     ...validationFixture,
     suggestion_id: 's_insufficient',
     valid: false,
+    // As core reports it (remediation/validate.py): the answer is well formed, so nothing failed.
+    steps: validationFixture.steps.map((step) => {
+      if (step.name === 'schema') return step;
+      const detail = step.name === 'evidence' ? 'no patch: the model answered insufficient_context' : 'no patch to check';
+      return { ...step, status: 'skipped' as const, detail };
+    }),
+  },
+};
+
+/** A finished job whose answer did not match the schema: no suggestion, and the steps say why. */
+export const rejectedJob: Remediation = {
+  ...completedJob,
+  id: 's_rejected',
+  suggestion: null,
+  validation: {
+    ...validationFixture,
+    suggestion_id: 's_rejected',
+    valid: false,
     steps: validationFixture.steps.map((step) =>
-      step.name === 'schema' ? { ...step, status: 'fail' as const, detail: 'no patch (insufficient_context)' } : { ...step, status: 'skipped' as const, detail: 'not run: an earlier step failed' },
+      step.name === 'schema'
+        ? { ...step, status: 'fail' as const, detail: 'the answer is not valid JSON' }
+        : { ...step, status: 'skipped' as const, detail: 'not run: an earlier step failed' },
     ),
   },
 };

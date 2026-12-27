@@ -70,6 +70,13 @@ if (hasDom && typeof window.ResizeObserver === 'undefined') {
   };
 }
 
+// jsdom has no layout to scroll, only a "not implemented" message: it remembers where it was sent, so a
+// test can set a position and read the next one.
+function scrollInTests(y: number) {
+  Object.defineProperty(window, 'scrollY', { value: y, configurable: true, writable: true });
+}
+if (hasDom) window.scrollTo = ((_x: number, y: number) => scrollInTests(y)) as typeof window.scrollTo;
+
 afterEach(() => {
   chartRenders.count = 0;
   // The API mock (src/test/api.ts) stubs the global fetch.
@@ -78,6 +85,7 @@ afterEach(() => {
   cleanup();
   resetAuth();
   resetMatchMedia();
+  scrollInTests(0);
   window.localStorage.clear();
   window.sessionStorage.clear();
   document.documentElement.removeAttribute('data-kp-theme');

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { never, problem } from '../../test/api';
 import type { Finding } from '../../api/types';
 import { assessmentDetailFixture, assessmentFixture, criticalFinding, kbEntry, pdbFinding } from '../../test/fixtures';
-import { renderRoute } from '../../test/render';
+import { renderRoute, renderWritable } from '../../test/render';
 
 function findingsTable() {
   return screen.findByRole('table', { name: /^Findings for assessment/ });
@@ -24,13 +24,13 @@ async function targetOptions(): Promise<string[]> {
 
 describe('ReadinessView', () => {
   it('offers target versions above the cluster version from the KB', async () => {
-    renderRoute('/readiness');
+    renderWritable('/readiness');
     expect(await targetOptions()).toEqual(['1.24', '1.25']);
     expect(screen.getByText('The cluster runs v1.23.17.')).toBeInTheDocument();
   });
 
   it('lists assessments and opens the newest one, with its findings and coverage', async () => {
-    renderRoute('/readiness');
+    renderWritable('/readiness');
 
     const list = await screen.findByRole('table', { name: 'Assessments' });
     expect(within(list).getByRole('link', { name: 'to-1-24' })).toHaveAttribute('aria-current', 'true');
@@ -55,7 +55,7 @@ describe('ReadinessView', () => {
   });
 
   it('filters findings by severity, namespace, kind and status', async () => {
-    const { user } = renderRoute('/readiness');
+    const { user } = renderWritable('/readiness');
     const table = await findingsTable();
     // Each row's KB id: the mono id under the title (or in the link when the KB has no title).
     const kbIds = () =>
@@ -80,18 +80,18 @@ describe('ReadinessView', () => {
   });
 
   it('opens the assessment named in the URL', async () => {
-    renderRoute('/readiness?assessment=to-1-25');
+    renderWritable('/readiness?assessment=to-1-25');
     expect(await screen.findByRole('heading', { name: 'Assessment to-1-25' })).toBeInTheDocument();
     expect(await screen.findByText('This assessment found nothing to fix for its target version.')).toBeInTheDocument();
   });
 
   it('says when the assessment in the URL does not exist', async () => {
-    renderRoute('/readiness?assessment=nope');
+    renderWritable('/readiness?assessment=nope');
     expect(await screen.findByText('Assessment not found')).toBeInTheDocument();
   });
 
   it('explains a 403 in auth mode none, disables the action and offers the kubectl alternative', async () => {
-    const { user, api } = renderRoute('/readiness');
+    const { user, api } = renderWritable('/readiness');
     await screen.findByRole('table', { name: 'Assessments' });
     const run = screen.getByRole('button', { name: 'Run assessment' });
 
@@ -109,14 +109,16 @@ describe('ReadinessView', () => {
   });
 
   it('disables Run assessment from the start once writes are known to be disabled', async () => {
-    renderRoute('/readiness', { initialWrites: 'disabled' });
+    // The default core is in auth mode none and says so in GET /about; nobody has to try first.
+    const { api } = renderRoute('/readiness');
     await screen.findByRole('table', { name: 'Assessments' });
+    expect(await screen.findByText('Writes are disabled in this auth mode')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run assessment' })).toBeDisabled();
-    expect(screen.getByText('Writes are disabled in this auth mode')).toBeInTheDocument();
+    expect(api.callsTo('POST', '/api/v1/assessments')).toHaveLength(0);
   });
 
   it('runs an assessment when writes are allowed and opens it', async () => {
-    const { user, api } = renderRoute('/readiness', {
+    const { user, api } = renderWritable('/readiness', {
       api: {
         'POST /api/v1/assessments': { status: 202, body: { id: 'ua-1-25-abcd' } },
         'GET /api/v1/assessments/ua-1-25-abcd': {
@@ -139,7 +141,7 @@ describe('ReadinessView', () => {
   });
 
   it('shows other write errors as errors', async () => {
-    const { user } = renderRoute('/readiness', {
+    const { user } = renderWritable('/readiness', {
       api: { 'POST /api/v1/assessments': problem(503, 'crd-not-installed', 'the UpgradeAssessment CRD is not installed') },
     });
     await screen.findByRole('table', { name: 'Assessments' });
@@ -151,15 +153,15 @@ describe('ReadinessView', () => {
   });
 
   it('shows loading, empty and error states for the list', async () => {
-    const loading = renderRoute('/readiness', { api: { 'GET /api/v1/assessments': never } });
-    expect(screen.getByRole('status', { name: 'Loading assessments' })).toBeInTheDocument();
+    const loading = renderWritable('/readiness', { api: { 'GET /api/v1/assessments': never } });
+    expect(await screen.findByRole('status', { name: 'Loading assessments' })).toBeInTheDocument();
     loading.unmount();
 
-    const empty = renderRoute('/readiness', { api: { 'GET /api/v1/assessments': { body: { items: [], next_cursor: null } } } });
+    const empty = renderWritable('/readiness', { api: { 'GET /api/v1/assessments': { body: { items: [], next_cursor: null } } } });
     expect(await screen.findByText('No assessments yet')).toBeInTheDocument();
     empty.unmount();
 
-    renderRoute('/readiness', { api: { 'GET /api/v1/assessments': problem(500, null, 'boom') } });
+    renderWritable('/readiness', { api: { 'GET /api/v1/assessments': problem(500, null, 'boom') } });
     expect(await screen.findByText('Could not load the assessments')).toBeInTheDocument();
   });
 });
@@ -186,7 +188,7 @@ function withFindings(findings: Finding[], coverage?: unknown) {
 describe('ReadinessView: findings presentation', () => {
   it('groups findings with the same KB entry and message into one row that expands to each object', async () => {
     const findings = [pdbFinding, nodeFinding('cp-1'), nodeFinding('worker-1'), nodeFinding('worker-2')];
-    const { user } = renderRoute('/readiness', { api: withFindings(findings) });
+    const { user } = renderWritable('/readiness', { api: withFindings(findings) });
     const table = await findingsTable();
 
     expect(within(table).getByText('Affects 3 nodes')).toBeInTheDocument();
@@ -205,7 +207,7 @@ describe('ReadinessView: findings presentation', () => {
   });
 
   it('shows an em dash, not "None", for a finding with no field, even when the field is the text "None"', async () => {
-    renderRoute('/readiness', { api: withFindings([pdbFinding, { ...pdbFinding, id: 'f_literal_none', field: 'None', object: { ...pdbFinding.object, name: 'other' } }]) });
+    renderWritable('/readiness', { api: withFindings([pdbFinding, { ...pdbFinding, id: 'f_literal_none', field: 'None', object: { ...pdbFinding.object, name: 'other' } }]) });
     const table = await findingsTable();
 
     await waitFor(() => expect(within(table).getAllByText('—')).toHaveLength(2));
@@ -215,7 +217,7 @@ describe('ReadinessView: findings presentation', () => {
 
   it('shows two lines of a long message with More, which shows all of it', async () => {
     const long = `${pdbFinding.message} Blocked nodes and pods: worker-1: shop/pinned-0, worker-2: shop/pinned-1, worker-3: shop/pinned-2.`;
-    const { user } = renderRoute('/readiness', { api: withFindings([{ ...pdbFinding, message: long }]) });
+    const { user } = renderWritable('/readiness', { api: withFindings([{ ...pdbFinding, message: long }]) });
     const table = await findingsTable();
 
     const more = within(table).getByRole('button', { name: 'More' });
@@ -229,7 +231,7 @@ describe('ReadinessView: findings presentation', () => {
     const reason =
       'when_detected: no workload matches DaemonSet name=calico-node container=calico-node image_regex=calico/node:v?\\d+\\.\\d+\\.\\d+';
     const coverage = { ...(assessmentFixture.coverage as object), not_applicable: [{ kb_id: 'addon-calico-kernel-minimum', reason }] };
-    const { user } = renderRoute('/readiness', { api: withFindings([criticalFinding], coverage) });
+    const { user } = renderWritable('/readiness', { api: withFindings([criticalFinding], coverage) });
 
     expect(await screen.findByText("Not applicable: Calico isn't detected (no calico-node DaemonSet found).")).toBeInTheDocument();
     expect(screen.queryByText(reason)).toBeNull();
@@ -238,7 +240,7 @@ describe('ReadinessView: findings presentation', () => {
   });
 
   it('shows coverage as counts, with the sentence kept for screen readers', async () => {
-    renderRoute('/readiness');
+    renderWritable('/readiness');
     await findingsTable();
     const sentence = screen.getByText(/16 KB entries apply to this upgrade/);
     expect(sentence).toHaveClass('kp-visually-hidden');

@@ -31,6 +31,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -41,6 +42,7 @@ from analysisfixtures import s14_world
 from eventfixtures import k8s_event
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
+from kubepulse.api.routes import clustermap as clustermap_route
 from kubepulse.kb.loader import load_kb
 from kubepulse.remediation import analysis_jobs as analysis_jobs_module
 from kubepulse.remediation import engine as engine_module
@@ -55,6 +57,7 @@ from kubepulse.remediation.provider import (
     ProviderResult,
 )
 from kubepulse.remediation.replay import ReplayProvider
+from kubepulse.service import clustermap as clustermap_module
 from kubepulse.service import core as core_module
 from kubepulse.service import workloads as workloads_module
 from kubepulse.service.core import CoreService, RuntimeOptions
@@ -531,6 +534,31 @@ def test_slow_workload_tallies_stay_off_the_loop(
         listing = in_background(lambda: answers.append(client.get("/api/v1/workloads", headers=AUTH)))
         assert_healthz_fast(client, slow.started)
         listing.join(timeout=10)
+    assert answers[0].status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("module", "slow_part", "path"),
+    [(clustermap_module, "build_map", "map"), (clustermap_route, "part_pods", "map/pods?node=w1")],
+)
+def test_a_slow_cluster_map_stays_off_the_loop(
+    tmp_path: Path,
+    cores: list[Core],
+    monkeypatch: pytest.MonkeyPatch,
+    module: ModuleType,
+    slow_part: str,
+    path: str,
+) -> None:
+    """`GET /map` builds on a thread of its own, and the pods of one part come from a worker thread."""
+    env = make(cores, tmp_path)
+    with TestClient(env.app) as client:
+        ready(client)
+        slow = Slow(getattr(module, slow_part))
+        monkeypatch.setattr(module, slow_part, slow)
+        answers: list[Any] = []
+        asking = in_background(lambda: answers.append(client.get(f"/api/v1/{path}", headers=AUTH)))
+        assert_healthz_fast(client, slow.started)
+        asking.join(timeout=10)
     assert answers[0].status_code == 200
 
 

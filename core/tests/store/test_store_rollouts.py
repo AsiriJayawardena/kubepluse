@@ -328,6 +328,16 @@ def test_steps_are_ordered_like_the_context_and_history_keeps_the_latest(store: 
     assert [h["ts"] for h in latest] == [at(7), at(8), at(9)]  # the latest, oldest first
 
 
+def test_the_open_steps_are_those_of_this_rollout_that_have_not_ended(store: Store) -> None:
+    store.save_rollout(
+        rollout("r_000000000001"),
+        [step("s_1", "node_drain", "w1", 1, 2), step("s_2", "node_upgrade", "w1", 2)],
+    )
+    store.save_rollout(rollout("r_000000000002"), [step("s_3", "node_upgrade", "w2", 2)])
+    assert store.open_rollout_steps("r_000000000001") == [{"kind": "node_upgrade", "node": "w1"}]
+    assert store.open_rollout_steps("r_000000000003") == []
+
+
 def test_retention_deletes_finished_rollouts_and_old_history(store: Store) -> None:
     now = datetime(2026, 12, 30, 0, 0, 0, tzinfo=UTC)
     old, recent, live = "r_000000000001", "r_000000000002", "r_000000000003"

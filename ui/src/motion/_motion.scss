@@ -1,0 +1,66 @@
+// Motion (docs/specs/ui-design.md, "Motion"). Only this folder and theme/ may say `transition`,
+// `animation` or `@keyframes` (motion.test.ts reads the sources); a component's styles include a
+// mixin from here. Durations and curves are Carbon's tokens, always the productive curves.
+//
+// Emits nothing by itself. The keyframes are in keyframes.scss, which main.scss uses once; the rule
+// for people who asked for less motion is theme/reduced-motion.scss.
+@use '@carbon/styles/scss/motion' as *;
+
+/// Comes in when it mounts and goes out while it leaves (usePresence.ts, useLeaving.ts). `$from` is
+/// the place it comes from, `$to` where it goes; `none` is a fade alone.
+@mixin presence($from: none, $to: $from) {
+  --kp-motion-offset: #{$from};
+
+  animation: kp-enter $duration-moderate-02 motion(entrance, productive);
+
+  &[data-kp-leaving] {
+    @include leaves($to);
+  }
+}
+
+/// The way out alone, for a part whose parent carries `data-kp-leaving`.
+@mixin leaves($to: none) {
+  --kp-motion-offset: #{$to};
+
+  animation: kp-leave $duration-moderate-02 motion(exit, productive) forwards;
+  pointer-events: none;
+}
+
+/// Fades content in once, when it takes the place of a skeleton or a chart is first drawn.
+@mixin appears {
+  animation: kp-enter $duration-moderate-01 motion(entrance, productive);
+}
+
+/// Holds a skeleton back, so an answer that comes at once never flashes one.
+@mixin comes-late {
+  animation: kp-late 0s linear $duration-moderate-01 backwards;
+}
+
+/// Opens from a narrow edge to its full width and closes again without animating a width: the element
+/// slides by the part that is hidden while what is in it slides the other way, so its content stands
+/// still and only the edge moves. The element clips its content (`overflow: hidden`).
+@mixin unrolls($hidden) {
+  $timing: $duration-moderate-02 motion(standard, productive);
+
+  --kp-motion-offset: translateX(-#{$hidden});
+
+  animation: kp-unroll $timing;
+
+  > * {
+    --kp-motion-offset: translateX(#{$hidden});
+
+    animation: kp-unroll $timing;
+  }
+
+  &[data-kp-leaving],
+  &[data-kp-leaving] > * {
+    animation: kp-roll-up $timing forwards;
+    pointer-events: none;
+  }
+}
+
+/// Turns off a movement that Carbon has and the spec does not (a width that grows, for example).
+@mixin still {
+  transition: none;
+  will-change: auto;
+}

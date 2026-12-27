@@ -49,7 +49,7 @@ describe('routes', () => {
       expect(zone.querySelectorAll('.kp-notice')).toHaveLength(12);
       expect(zone.querySelectorAll('.kp-banner')).toHaveLength(4);
       expect(zone.querySelectorAll('.kp-toast')).toHaveLength(4);
-      expect(zone.querySelectorAll('.kp-status')).toHaveLength(11);
+      expect(zone.querySelectorAll('.kp-status')).toHaveLength(14);
     }
   });
 

@@ -48,7 +48,7 @@ const CHECK_LABEL: Readonly<Record<AnalysisCheck['name'], string>> = {
 const CHECK_STATE: Readonly<Record<AnalysisCheck['status'], { state: StateKind; label: string }>> = {
   pass: { state: 'ok', label: 'passed' },
   fail: { state: 'failed', label: 'failed' },
-  skipped: { state: 'unknown', label: 'skipped' },
+  skipped: { state: 'unknown', label: 'not run' },
 };
 
 /** The answer checks (schema, citations), each with its result and detail. */

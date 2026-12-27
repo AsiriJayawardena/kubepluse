@@ -1,8 +1,8 @@
 import { CodeSnippet } from '@carbon/react';
-import { Information } from '@carbon/icons-react';
 import { useId } from 'react';
 
 import type { RollbackProposal as Rollback } from '../../api/types';
+import { AdviceNote } from '../../components/data/AdviceNote';
 import { Mono } from '../../components/data/text';
 import { StateLabel } from '../../components/status/StateLabel';
 import { sentence } from './incidentModel';
@@ -28,13 +28,10 @@ export function RollbackProposal({ rollback }: { rollback: Rollback }) {
       </h4>
       {rollback.possible ? (
         <>
-          <p className="kp-rollback__proposal">
-            <Information size={16} aria-hidden="true" className="kp-rollback__icon" />
-            <span>
-              <strong>Proposal only: KubePulse never applies changes.</strong> Review the patch, then apply it yourself, for
-              example with <code className="kp-code">kubectl patch --type=json</code>.
-            </span>
-          </p>
+          <AdviceNote lead="Proposal only: nothing on this page changes the cluster.">
+            Review the patch, then apply it yourself, for example with{' '}
+            <code className="kp-code">kubectl patch --type=json</code>.
+          </AdviceNote>
           {rollback.description ? <p className="kp-rollback__description">{rollback.description}</p> : null}
           {rollback.steps.length > 0 ? (
             <>

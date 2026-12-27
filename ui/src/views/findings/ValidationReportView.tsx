@@ -7,7 +7,7 @@ import { StateLabel, type StateKind } from '../../components/status/StateLabel';
 const STEP_STATE: Readonly<Record<ValidationStep['status'], { state: StateKind; label: string }>> = {
   pass: { state: 'ok', label: 'Passed' },
   fail: { state: 'failed', label: 'Failed' },
-  skipped: { state: 'unknown', label: 'Skipped' },
+  skipped: { state: 'unknown', label: 'Not run' },
 };
 
 const UNSAFE_LABEL: Readonly<Record<UnsafeFlag['category'], string>> = {
@@ -80,7 +80,7 @@ export function ValidationReportView({
           },
           {
             key: 'detail',
-            header: 'Detail or reason skipped',
+            header: 'Detail, or why it did not run',
             render: (s) => {
               const note = stepNote?.(s) ?? null;
               const detail = s.detail || <span className="kp-muted">No detail</span>;

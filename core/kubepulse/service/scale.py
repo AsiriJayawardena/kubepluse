@@ -1,7 +1,7 @@
 """Core's scale report: cache memory, snapshot build time and query volume at large-cluster sizes.
 
     cd core && uv run python -m kubepulse.service.scale [--nodes 5000] [--pods 150000]
-        [--scale 0.05] [--out FILE] [--no-snapshot]
+        [--scale 0.05] [--out FILE] [--no-snapshot] [--no-map | --map-only]
 
 Builds a synthetic cluster (`snapshot.synthetic`: cloud-sized Nodes and Pods with status,
 conditions and full managedFields, Deployments, ReplicaSets, Services, ConfigMaps, Namespaces),
@@ -16,6 +16,9 @@ large-cluster mode off and on (config.md, "Large-cluster mode (core)"):
   the cache: `write` (the streamed directory a scheduled snapshot writes, `ClusterCache.write_snapshot`),
   `take` (the same, keeping the reduced objects an UpgradeAssessment analyses) and `build` (in memory
   only, for remediation packs); the snapshots go to a temporary directory that is removed;
+- **map**: the time of one build of the cluster map (api.md "Map") and the size of its answer, plain and
+  compressed, for the cluster and for the largest clusters of the two closer levels. Some pods crash and
+  some nodes are cordoned, so its lists are as long as they get;
 - **queries**: requests and points per window of the always-on frame and of a watched rollout's
   frame, through the real `FeatureExtractor` against a counting store that answers nothing.
 
@@ -38,13 +41,15 @@ import sys
 import tempfile
 import time
 import tracemalloc
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from kubepulse.runtime.features import FeatureExtractor, load_catalogue, rate_window_seconds
 from kubepulse.service.cache import ClusterCache
+from kubepulse.service.clustermap import MapInputs, build_map
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.promql import Series
 from kubepulse.snapshot.synthetic import ClusterShape, pages
@@ -66,14 +71,23 @@ def _round_trip(page: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return decoded
 
 
-def fill_cache(cache: ClusterCache, shape: ClusterShape, names: Iterable[str] = RESOURCES) -> None:
-    """List every resource of `shape` into `cache`, page by page, as an informer does."""
+def fill_cache(
+    cache: ClusterCache,
+    shape: ClusterShape,
+    names: Iterable[str] = RESOURCES,
+    change: Callable[[str, list[dict[str, Any]]], None] | None = None,
+) -> None:
+    """List every resource of `shape` into `cache`, page by page, as an informer does. `change` may alter
+    the objects of a page first."""
     for name in names:
         cache.register(RESOURCES[name])
     for name in names:
         stage = cache.begin_replace(name)
         for page in pages(name, shape):
-            stage.add_page(_round_trip(page))
+            objects = _round_trip(page)
+            if change is not None:
+                change(name, objects)
+            stage.add_page(objects)
         stage.commit()
     cache.discovered = True
 
@@ -150,6 +164,42 @@ def measure_snapshot(shape: ClusterShape, *, large: bool, trace: bool) -> dict[s
     return out
 
 
+MAP_SHAPES = (ClusterShape(nodes=500, pods=15_000), ClusterShape(nodes=60, pods=1500, namespaces=50))
+
+
+def _trouble(resource: str, page: list[dict[str, Any]]) -> None:
+    """Every 40th pod crashes and every 50th node is cordoned."""
+    if resource == "nodes":
+        for node in page[::50]:
+            node["spec"]["unschedulable"] = True
+    elif resource == "pods":
+        for pod in page[::40]:
+            waiting = {"reason": "CrashLoopBackOff", "message": "back-off 5m0s restarting failed container"}
+            pod["status"]["containerStatuses"][0].update(ready=False, state={"waiting": waiting})
+            for condition in pod["status"]["conditions"]:
+                if condition["type"] in ("Ready", "ContainersReady"):
+                    condition.update(status="False", reason="ContainersNotReady")
+
+
+def measure_map(shape: ClusterShape, *, large: bool) -> dict[str, Any]:
+    """One build of the cluster map over a filled cache: its time, and the size of the answer."""
+    cache = ClusterCache(large=lambda: large)
+    fill_cache(cache, shape, change=_trouble)
+    inputs = MapInputs(cache=cache, now=datetime.fromisoformat(STAMP))
+    gc.collect()
+    started = time.perf_counter()
+    answer = build_map(inputs).answer
+    return {
+        "large": large,
+        "nodes": shape.nodes,
+        "pods": shape.pods,
+        "level": json.loads(answer.body)["level"],
+        "seconds": time.perf_counter() - started,
+        "bytes": len(answer.body),
+        "gzip_bytes": len(answer.compressed),
+    }
+
+
 class CountingStore:
     """A metrics store that answers nothing and counts requests and the points they would return."""
 
@@ -217,7 +267,14 @@ def _extrapolate(memory: dict[str, Any], full: ClusterShape) -> dict[str, float]
     return {**per, "total": sum(per.values())}
 
 
-def report(shape: ClusterShape, scale: float, *, snapshot: bool, trace_snapshot: bool) -> dict[str, Any]:
+def report(
+    shape: ClusterShape,
+    scale: float,
+    *,
+    snapshot: bool,
+    trace_snapshot: bool,
+    maps: Sequence[ClusterShape] = (),
+) -> dict[str, Any]:
     measured = shape.scaled(scale) if scale != 1.0 else shape
     doc: dict[str, Any] = {
         "format": "kubepulse-scale-report/v1",
@@ -243,6 +300,7 @@ def report(shape: ClusterShape, scale: float, *, snapshot: bool, trace_snapshot:
                     entry["full_shape_peak_bytes_linear"] = entry["peak_bytes_above_cache"] * factor
             doc[f"snapshot_{mode}"] = timing
     doc["queries"] = measure_queries(shape.nodes)
+    doc["map"] = [measure_map(s, large=large) for s in maps for large in (False, True)]
     return doc
 
 
@@ -287,6 +345,19 @@ def markdown(doc: dict[str, Any]) -> str:
     lines.append("\n| Frame | requests/window | points/window |\n|---|---|---|")
     for label in ("always_on_off", "always_on_on", "rollout_off", "rollout_on"):
         lines.append(f"| {label} | {q[label]['requests']} | {q[label]['points']:,} |")
+    return "\n".join(lines) + "\n" + map_markdown(doc["map"])
+
+
+def map_markdown(rows: Sequence[dict[str, Any]]) -> str:
+    if not rows:
+        return ""
+    lines = ["\n| Map | nodes | pods | s to build | kB | kB compressed |", "|---|---|---|---|---|---|"]
+    for row in rows:
+        mode = "on" if row["large"] else "off"
+        lines.append(
+            f"| {row['level']} ({mode}) | {row['nodes']} | {row['pods']} | {row['seconds']:.2f} | "
+            f"{row['bytes'] / 1000:.0f} | {row['gzip_bytes'] / 1000:.0f} |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -304,16 +375,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--trace-snapshot", action="store_true", help="also measure each snapshot path's heap peak"
     )
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--no-map", action="store_true", help="skip the cluster map")
+    which.add_argument("--map-only", action="store_true", help="measure only the cluster map, not scaled up")
     args = parser.parse_args(argv)
     if not 0 < args.scale <= 1 or math.isnan(args.scale):
         parser.error("--scale must be in (0, 1]")
     shape = replace(ClusterShape(), nodes=args.nodes, pods=args.pods)
-    doc = report(shape, args.scale, snapshot=not args.no_snapshot, trace_snapshot=args.trace_snapshot)
+    maps = () if args.no_map else (shape.scaled(args.scale), *MAP_SHAPES)
+    if args.map_only:
+        doc: dict[str, Any] = {"map": [measure_map(s, large=large) for s in maps for large in (False, True)]}
+        text = map_markdown(doc["map"])
+    else:
+        doc = report(
+            shape, args.scale, snapshot=not args.no_snapshot, trace_snapshot=args.trace_snapshot, maps=maps
+        )
+        text = markdown(doc)
     if args.out:
         with Path(args.out).open("w", encoding="utf-8") as handle:
             json.dump(doc, handle, indent=2, sort_keys=True)
             handle.write("\n")
-    sys.stdout.write(markdown(doc))
+    sys.stdout.write(text)
     return 0
 
 

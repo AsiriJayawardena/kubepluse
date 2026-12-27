@@ -1073,12 +1073,35 @@ class Store:
         return outcome
 
     def open_finding_refs(self) -> list[dict[str, Any]]:
-        """`{id, kb_id, object_key}` of every open finding (incident links, data-formats §9)."""
+        """`{id, kb_id, severity, object_key}` of every open finding (incident links, data-formats §9;
+        `GET /map`)."""
         with self._read("finding_refs") as session:
             rows = session.execute(
-                select(Finding.id, Finding.kb_id, Finding.object_key).where(Finding.status == "open")
+                select(Finding.id, Finding.kb_id, Finding.severity, Finding.object_key).where(
+                    Finding.status == "open"
+                )
             ).all()
-        return [{"id": str(i), "kb_id": str(k), "object_key": str(o)} for i, k, o in rows]
+        return [{"id": i, "kb_id": k, "severity": s, "object_key": o} for i, k, s, o in rows]
+
+    def open_findings_of(self, kb_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """The same for these KB entries, with `field`, `target_version` and `evidence` (`GET /map`)."""
+        columns = (
+            Finding.id,
+            Finding.kb_id,
+            Finding.severity,
+            Finding.object_key,
+            Finding.field,
+            Finding.target_version,
+            Finding.evidence,
+        )
+        out: list[dict[str, Any]] = []
+        with self._read("findings_of") as session:
+            for chunk in _chunks(sorted(set(kb_ids))):
+                rows = session.execute(
+                    select(*columns).where(Finding.status == "open", Finding.kb_id.in_(chunk))
+                ).mappings()
+                out += [dict(row) for row in rows]
+        return out
 
     def get_finding(self, finding_id: str) -> dict[str, Any] | None:
         with self._read("finding_get") as session:
@@ -2369,6 +2392,16 @@ class Store:
             ).all()
             return sorted((step_document(r) for r in rows), key=_step_key)
 
+    def open_rollout_steps(self, rollout_id: str) -> list[dict[str, str]]:
+        """`{kind, node}` of the rollout's steps that have not ended (`GET /map`)."""
+        with self._read("rollout_open_steps") as session:
+            rows = session.execute(
+                select(RolloutStepRecord.kind, RolloutStepRecord.node).where(
+                    RolloutStepRecord.rollout_id == rollout_id, RolloutStepRecord.ts_end.is_(None)
+                )
+            ).all()
+        return [{"kind": kind, "node": node} for kind, node in rows]
+
     def rollout_history(self, rollout_id: str, *, limit: int = ROLLOUT_HISTORY_LIMIT) -> list[dict[str, Any]]:
         """The latest `limit` recommendations of the rollout, oldest first."""
         with self._read("rollout_history") as session:
@@ -2642,6 +2675,19 @@ class Store:
                 ).where(IncidentRecord.state == "open")
             ).one()
             return {"open": int(total), "critical": int(critical)}
+
+    def open_incident_refs(self) -> list[dict[str, Any]]:
+        """`{id, type, severity, entity_kind, entity_key}` of every open incident (`GET /map`)."""
+        columns = (
+            IncidentRecord.id,
+            IncidentRecord.type,
+            IncidentRecord.severity,
+            IncidentRecord.entity_kind,
+            IncidentRecord.entity_key,
+        )
+        with self._read("incident_refs") as session:
+            rows = session.execute(select(*columns).where(IncidentRecord.state == "open")).mappings()
+            return [dict(row) for row in rows]
 
     def open_incident_counts_by_entity(self, keys: Sequence[str]) -> dict[str, int]:
         """Open incidents per entity key, for these keys only (`GET /workloads`)."""

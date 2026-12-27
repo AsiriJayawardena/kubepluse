@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <link rel="icon" type="image/svg+xml" href="/src/theme/favicon.svg" />
+    <!-- The bundled fonts every page uses, fetched before the styles ask for them, so text does not
+         change width (and lines do not wrap again) after the first paint. -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@ibm/plex-sans/fonts/split/woff2/IBMPlexSans-Regular-Latin1.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@ibm/plex-sans/fonts/split/woff2/IBMPlexSans-SemiBold-Latin1.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@ibm/plex-mono/fonts/split/woff2/IBMPlexMono-Regular-Latin1.woff2" />
     <title>KubePulse</title>
   </head>
   <body>

@@ -1,6 +1,8 @@
 import { Breadcrumb, BreadcrumbItem } from '@carbon/react';
-import { useEffect, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
+
+import { focusIsFree, TitleFocusContext } from './pageArrival';
 
 export interface Crumb {
   label: string;
@@ -20,13 +22,20 @@ export interface PageHeaderProps {
 
 /**
  * Page header (docs/specs/ui-design.md, "Layout"): breadcrumb, title in productive-heading-04,
- * an optional description and the actions on the right. Also sets the document title.
+ * an optional description and the actions on the right. Also sets the document title, and takes the
+ * focus after a followed link when the page's title was not there yet (usePageArrival.ts).
  */
 export function PageHeader({ title, description, breadcrumbs, actions, documentTitle }: PageHeaderProps) {
   const docTitle = documentTitle ?? title;
   useEffect(() => {
     document.title = `${docTitle} · KubePulse`;
   }, [docTitle]);
+
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const titleWaits = useContext(TitleFocusContext);
+  useLayoutEffect(() => {
+    if (titleWaits?.current && focusIsFree()) titleRef.current?.focus({ preventScroll: true });
+  }, [titleWaits]);
 
   // A div, not <header>: the UI shell Header is the page's only banner landmark.
   return (
@@ -42,7 +51,9 @@ export function PageHeader({ title, description, breadcrumbs, actions, documentT
       ) : null}
       <div className="kp-page__heading-row">
         <div className="kp-page__heading">
-          <h1 className="kp-page__title">{title}</h1>
+          <h1 ref={titleRef} tabIndex={-1} className="kp-page__title">
+            {title}
+          </h1>
           {description ? <p className="kp-page__description">{description}</p> : null}
         </div>
         {actions ? <div className="kp-page__actions">{actions}</div> : null}

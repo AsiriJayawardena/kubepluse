@@ -10,6 +10,7 @@ import { createRoutes } from '../routes';
 import type { ThemeChoice } from '../theme/theme';
 import { installApi, type Routes } from './api';
 import { defaultRoutes } from './fixtures';
+import { aboutTokenFixture } from './settingsFixtures';
 import { createFakeStream, type FakeStream } from './stream';
 
 export interface RenderRouteOptions {
@@ -30,6 +31,14 @@ export function createTestQueryClient(): QueryClient {
       mutations: { retry: false },
     },
   });
+}
+
+/**
+ * `renderRoute` against a core that accepts writes (token mode). The default fixtures are a
+ * read-only core (auth mode `none`), where every write control is off.
+ */
+export function renderWritable(path: string, options: RenderRouteOptions = {}) {
+  return renderRoute(path, { ...options, api: { 'GET /api/v1/about': { body: aboutTokenFixture }, ...options.api } });
 }
 
 /**

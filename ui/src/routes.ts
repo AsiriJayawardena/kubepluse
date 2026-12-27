@@ -1,26 +1,50 @@
+import type { ComponentType } from 'react';
 import type { RouteObject } from 'react-router';
 
+import { loadNotificationPanel } from './components/feedback/loadNotificationPanel';
 import { AppShell } from './components/shell/AppShell';
 import { NotFoundView } from './views/errors/NotFoundView';
 import { RouteErrorView } from './views/errors/RouteErrorView';
 import { RouteLoading } from './views/errors/RouteLoading';
-import { DetectionsView } from './views/detections/DetectionsView';
-import { AuditView } from './views/audit/AuditView';
 import { RemediationRedirect } from './views/findings/RemediationRedirect';
-import { FindingDetailView } from './views/findings/FindingDetailView';
-import { FindingsView } from './views/findings/FindingsView';
-import { IncidentDetailView } from './views/incidents/IncidentDetailView';
-import { IncidentsView } from './views/incidents/IncidentsView';
-import { NodeDetailView } from './views/nodes/NodeDetailView';
-import { NodesView } from './views/nodes/NodesView';
 import { OverviewView } from './views/overview/OverviewView';
-import { ReadinessView } from './views/readiness/ReadinessView';
-import { RolloutMonitorView } from './views/rollouts/RolloutMonitorView';
-import { RolloutsView } from './views/rollouts/RolloutsView';
-import { SettingsView } from './views/settings/SettingsView';
-import { TimelineView } from './views/timeline/TimelineView';
-import { WorkloadDetailView } from './views/workloads/WorkloadDetailView';
-import { WorkloadsView } from './views/workloads/WorkloadsView';
+
+/**
+ * Views load in files of their own, so the main script stays small (scripts/check-dist.mjs holds the
+ * limit); the shell and the overview are in it. `prefetchViews` fetches the rest once the first page
+ * is up, so moving between pages does not wait for a file, and a tab that stays open through a
+ * KubePulse update keeps working.
+ */
+const VIEWS = {
+  ReadinessView: () => import('./views/readiness/ReadinessView'),
+  RolloutsView: () => import('./views/rollouts/RolloutsView'),
+  RolloutMonitorView: () => import('./views/rollouts/RolloutMonitorView'),
+  IncidentsView: () => import('./views/incidents/IncidentsView'),
+  IncidentDetailView: () => import('./views/incidents/IncidentDetailView'),
+  NodesView: () => import('./views/nodes/NodesView'),
+  NodeDetailView: () => import('./views/nodes/NodeDetailView'),
+  WorkloadsView: () => import('./views/workloads/WorkloadsView'),
+  WorkloadDetailView: () => import('./views/workloads/WorkloadDetailView'),
+  TimelineView: () => import('./views/timeline/TimelineView'),
+  FindingsView: () => import('./views/findings/FindingsView'),
+  FindingDetailView: () => import('./views/findings/FindingDetailView'),
+  AuditView: () => import('./views/audit/AuditView'),
+  DetectionsView: () => import('./views/detections/DetectionsView'),
+  SettingsView: () => import('./views/settings/SettingsView'),
+} as const;
+
+/** The `lazy` of a route whose module exports the view under the name it has in VIEWS. */
+function lazyView(name: keyof typeof VIEWS) {
+  return async () => {
+    const module: Record<string, unknown> = await VIEWS[name]();
+    return { Component: module[name] as ComponentType };
+  };
+}
+
+/** Fetches every view's file, and the notification panel's. One that fails is asked for again when it is opened. */
+export async function prefetchViews(): Promise<void> {
+  for (const load of [loadNotificationPanel, ...Object.values(VIEWS)]) await load().catch(() => undefined);
+}
 
 /**
  * `/__design`, dev builds only. `import.meta.env.DEV` is replaced with `false` in production
@@ -56,22 +80,22 @@ export function createRoutes({ includeDevRoutes = true }: RouteOptions = {}): Ro
           ErrorBoundary: RouteErrorView,
           children: [
             { index: true, Component: OverviewView },
-            { path: 'readiness', Component: ReadinessView },
-            { path: 'rollouts', Component: RolloutsView },
-            { path: 'rollouts/:id', Component: RolloutMonitorView },
-            { path: 'incidents', Component: IncidentsView },
-            { path: 'incidents/:id', Component: IncidentDetailView },
-            { path: 'nodes', Component: NodesView },
-            { path: 'nodes/:name', Component: NodeDetailView },
-            { path: 'workloads', Component: WorkloadsView },
-            { path: 'workloads/:ns/:kind/:name', Component: WorkloadDetailView },
-            { path: 'timeline', Component: TimelineView },
-            { path: 'findings', Component: FindingsView },
-            { path: 'findings/:id', Component: FindingDetailView },
+            { path: 'readiness', lazy: lazyView('ReadinessView') },
+            { path: 'rollouts', lazy: lazyView('RolloutsView') },
+            { path: 'rollouts/:id', lazy: lazyView('RolloutMonitorView') },
+            { path: 'incidents', lazy: lazyView('IncidentsView') },
+            { path: 'incidents/:id', lazy: lazyView('IncidentDetailView') },
+            { path: 'nodes', lazy: lazyView('NodesView') },
+            { path: 'nodes/:name', lazy: lazyView('NodeDetailView') },
+            { path: 'workloads', lazy: lazyView('WorkloadsView') },
+            { path: 'workloads/:ns/:kind/:name', lazy: lazyView('WorkloadDetailView') },
+            { path: 'timeline', lazy: lazyView('TimelineView') },
+            { path: 'findings', lazy: lazyView('FindingsView') },
+            { path: 'findings/:id', lazy: lazyView('FindingDetailView') },
             { path: 'remediations/:id', Component: RemediationRedirect },
-            { path: 'audit', Component: AuditView },
-            { path: 'detections', Component: DetectionsView },
-            { path: 'settings', Component: SettingsView },
+            { path: 'audit', lazy: lazyView('AuditView') },
+            { path: 'detections', lazy: lazyView('DetectionsView') },
+            { path: 'settings', lazy: lazyView('SettingsView') },
             ...(includeDevRoutes ? devOnlyRoutes : []),
             { path: '*', Component: NotFoundView },
           ],

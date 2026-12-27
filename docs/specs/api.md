@@ -55,6 +55,8 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/series?feature=&from=&to=&step=` | The same feature for every node, for the overview. Same window and `step` rules | `{feature, unit, from, to, step, series: [{node, points: [[ts, value]]}]}` |
 | GET | `/api/v1/series/features` | The catalogue with each feature's availability in this cluster | `{items: [{feature, unit, description, availability}], checked_at}` |
 | GET | `/api/v1/workloads?namespace=&kind=&limit=&cursor=` and `/api/v1/workloads/{ns}/{kind}/{name}` | Workloads from the cluster cache: replicas, status, images, owner, pods and restarts, and their open findings and incidents (see "Workloads"). Risk and log-template trends are not served yet | `{items: Workload[], next_cursor}`; detail `Workload` + `{selector, conditions, pod_list}` |
+| GET | `/api/v1/map` | The cluster as parts and connections: nodes, pods, apps, the ways that reach them and what can hold up an upgrade (see "Map"). Conditional: an unchanged answer is a 304 | `ClusterMap` |
+| GET | `/api/v1/map/pods?node=&app=&limit=&cursor=`, `/api/v1/map/nodes?group=&limit=&cursor=` | The pods of one node or app, and the nodes of one group, for clusters too large to send whole (see "Map") | `{items: MapPod[], next_cursor}`, `{items: MapNode[], next_cursor}` |
 | GET | `/api/v1/timeline?from=&to=&types=event,change,finding,detection,step,remediation,incident&actor=` | One merged timeline, newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive; the window defaults to the 24 hours before `to`, which defaults to now. `types` defaults to all. `change` items come from the change journal (data-formats §8) and follow `actor` (as in `/changes`, default `user,unknown`). A finding gives one item when it opens (`first_seen`) and one when it resolves (`resolved_at`); an incident gives the items listed under "Incidents". See "Phasing" | `{items: [{ts, type, title, ref, object, actor, severity, rollout_id}], next_cursor}`; `ref` is the item's id in its own endpoint, `actor` is set on change items only, `severity` on finding and incident items only, `rollout_id` on step items only |
 | GET | `/api/v1/changes?from=&to=&namespace=&kind=&name=&actor=user,controller,unknown,all&category=` | Change records (data-formats §8), newest first. `actor` and `category` take comma-separated lists; `actor` defaults to `user,unknown` (deletes are `unknown`, data-formats §8), and `all` removes the filter. `namespace=` (empty) selects cluster-scoped objects. `from` and `to` are inclusive | `{items: Change[], next_cursor}` |
 | GET | `/api/v1/changes/{id}` | One change record | `Change` |
@@ -78,7 +80,7 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 | GET | `/api/v1/audit?from=&to=&type=provider_call,action` | Provider calls (data-formats §6 ProviderCall, redacted; remediation and incident-analysis calls) and audited API actions (settings changes, assessment, remediation, pull-request and incident-analysis requests, and every Git host request as `gitops.<call>`), newest first, ordered by (`ts` desc, `type`, `ref`); the cursor is that triple. `from` and `to` are inclusive and optional (no bound by default); `type` takes a comma-separated list and defaults to both | `{items: [{ts, type, ref, provider_call, action}], next_cursor}`; `provider_call` is set on `provider_call` items and `action` (`{id, ts, actor, action, target, request_id, detail}`) on `action` items |
 | GET | `/api/v1/stream` | Server-Sent Events | see below |
 
-**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land. As of Phase 2 slice 3a (track D2), `GET /detections` and `GET /detections/{id}` are registered and the timeline's `detection` type returns one item per detection **episode start** (not per window): an episode is consecutive windows with a detection for the same (`detector`, `entity_kind`, `entity`, top contributing feature), and a new episode starts after a gap of more than 2 windows (`intelligence.runtime.windowSeconds`). `ref` is the detection id of the episode's first window, `object` the entity, and `title` is `"<detector>: <entity> <top feature> (risk 0.84)"` (the first window's risk, two decimals). A flapping fault therefore adds one item per episode, not one per window. As of Phase 3 track A1, `POST /findings/{id}/remediations`, `GET /remediations/{id}` and `GET /audit` are registered, and the timeline's `remediation` type returns one item per finished remediation job (at `completed_at`; `ref` is the remediation id, `object` the finding's object key). Its title ends in `failed`, `insufficient context`, `schema and evidence checks passed` or `validation failed`, never a bare "valid" (ADR-0010). As of Phase 2 slice 3b (track R2), the four `/rollouts` endpoints are registered (see "Rollouts") and the timeline's `step` type returns one item per rollout step **start** (`ts` = the step's `ts_start`; `ref` the step id; `rollout_id` its rollout; `object` the node's key `/Node//<node>`; `title` `"<kind> <node> (rollout <from_version> to <to_version>)"`). A step stored under two rollouts (one superseded the other) gives one item, under the older rollout: the one with the earliest `started_at` (the smaller id breaks a tie). As of Phase 2 track I2, `GET /incidents` and `GET /incidents/{id}` are registered (see "Incidents"), the overview's `incidents` counts come from the store, and the timeline's `incident` type returns items. As of Phase 2 track I4, `POST /incidents/{id}/analysis` and `GET /analyses/{id}` are registered (see "Incident analyses"), incidents list their analysis ids in `analyses`, provider calls of analyses appear in `GET /audit` (`kind: incident_analysis`), and SSE `analysis.updated` is sent. The timeline has no analysis type. As of Phase 2 track E1 (the Events store), `GET /events` and `GET /events/{id}` are registered (see "Events"), the timeline's `event` type returns items, incidents take Event signals (triggers of kind `event`), and incident analysis packs get E items. As of the Phase 4 API track, `GET /about`, `GET` and `PUT /settings`, `GET /workloads` and `GET /workloads/{ns}/{kind}/{name}` are registered, SSE `settings.changed` is sent, and `/readyz` `checks` is typed per check in the OpenAPI document (its JSON is unchanged). As of Phase 3 track P1 (pull-request mode), `POST` and `GET /remediations/{id}/pull-request` are registered (see "Pull requests"), `Remediation` carries `pull_request`, SSE `remediation.updated` carries `pull_request_state`, and Git host requests appear in `GET /audit` as actions `gitops.<call>`. As of 2026-12-22 (planned maintenance, option A), incidents carry `during_maintenance` and `maintenance`, `GET /incidents` takes `maintenance=true|false`, and the three incident SSE events carry `during_maintenance`. As of 2026-12-22 (S5: DNS outages), detections carry `evaluated_at` and `late`, SSE `detection.created` carries `late`, and `/readyz` adds `checks.metrics_store.address` and `checks.detectors.backfill`. As of 2026-12-23 (S5: the NodeReport fallback), detection signals carry `source` and `/readyz` adds `checks.detectors.fallback`. As of 2026-12-23 (large-cluster mode), `/readyz` adds `checks.large_cluster`.
+**Phasing.** An endpoint is registered once its phase lands. Until then it is absent from the OpenAPI document. The timeline accepts every type already. As of Phase 2 slice 1 only `change` and `finding` return items; `event`, `detection`, `step`, `remediation` and `incident` return nothing until their stores land. As of Phase 2 slice 3a (track D2), `GET /detections` and `GET /detections/{id}` are registered and the timeline's `detection` type returns one item per detection **episode start** (not per window): an episode is consecutive windows with a detection for the same (`detector`, `entity_kind`, `entity`, top contributing feature), and a new episode starts after a gap of more than 2 windows (`intelligence.runtime.windowSeconds`). `ref` is the detection id of the episode's first window, `object` the entity, and `title` is `"<detector>: <entity> <top feature> (risk 0.84)"` (the first window's risk, two decimals). A flapping fault therefore adds one item per episode, not one per window. As of Phase 3 track A1, `POST /findings/{id}/remediations`, `GET /remediations/{id}` and `GET /audit` are registered, and the timeline's `remediation` type returns one item per finished remediation job (at `completed_at`; `ref` is the remediation id, `object` the finding's object key). Its title ends in `failed`, `insufficient context`, `schema and evidence checks passed` or `validation failed`, never a bare "valid" (ADR-0010). As of Phase 2 slice 3b (track R2), the four `/rollouts` endpoints are registered (see "Rollouts") and the timeline's `step` type returns one item per rollout step **start** (`ts` = the step's `ts_start`; `ref` the step id; `rollout_id` its rollout; `object` the node's key `/Node//<node>`; `title` `"<kind> <node> (rollout <from_version> to <to_version>)"`). A step stored under two rollouts (one superseded the other) gives one item, under the older rollout: the one with the earliest `started_at` (the smaller id breaks a tie). As of Phase 2 track I2, `GET /incidents` and `GET /incidents/{id}` are registered (see "Incidents"), the overview's `incidents` counts come from the store, and the timeline's `incident` type returns items. As of Phase 2 track I4, `POST /incidents/{id}/analysis` and `GET /analyses/{id}` are registered (see "Incident analyses"), incidents list their analysis ids in `analyses`, provider calls of analyses appear in `GET /audit` (`kind: incident_analysis`), and SSE `analysis.updated` is sent. The timeline has no analysis type. As of Phase 2 track E1 (the Events store), `GET /events` and `GET /events/{id}` are registered (see "Events"), the timeline's `event` type returns items, incidents take Event signals (triggers of kind `event`), and incident analysis packs get E items. As of the Phase 4 API track, `GET /about`, `GET` and `PUT /settings`, `GET /workloads` and `GET /workloads/{ns}/{kind}/{name}` are registered, SSE `settings.changed` is sent, and `/readyz` `checks` is typed per check in the OpenAPI document (its JSON is unchanged). As of Phase 3 track P1 (pull-request mode), `POST` and `GET /remediations/{id}/pull-request` are registered (see "Pull requests"), `Remediation` carries `pull_request`, SSE `remediation.updated` carries `pull_request_state`, and Git host requests appear in `GET /audit` as actions `gitops.<call>`. As of 2026-12-22 (planned maintenance, option A), incidents carry `during_maintenance` and `maintenance`, `GET /incidents` takes `maintenance=true|false`, and the three incident SSE events carry `during_maintenance`. As of 2026-12-22 (S5: DNS outages), detections carry `evaluated_at` and `late`, SSE `detection.created` carries `late`, and `/readyz` adds `checks.metrics_store.address` and `checks.detectors.backfill`. As of 2026-12-23 (S5: the NodeReport fallback), detection signals carry `source` and `/readyz` adds `checks.detectors.fallback`. As of 2026-12-23 (large-cluster mode), `/readyz` adds `checks.large_cluster`. As of 2026-12-27 (cluster map), `GET /map`, `/map/pods` and `/map/nodes` are registered.
 
 ## Series catalogue (`/series`, `/nodes/{name}/series`)
 
@@ -463,6 +465,142 @@ Every replica serves workloads from its cluster cache: the Deployments, Stateful
   - `selector`: `spec.selector.matchLabels` (`{}` when absent);
   - `conditions`: `[{type, status, reason, message, last_transition_time}]` from the object's status, with each message scrubbed of credentials like an Event note (data-formats §10) and cut to 1,024 characters;
   - `pod_list`: up to 100 of the workload's current pods, by name: `{name, node, phase, ready, restarts, waiting_reason}` (`waiting_reason`: the first waiting container's reason, such as `CrashLoopBackOff`, else null).
+
+## Map (`/map`)
+
+The map answers three questions: where things run, what reaches them, and what can hold up an upgrade. Every replica builds it from its cluster cache plus the store's open incidents, open findings and watched rollout. It only reads.
+
+**It states what objects say.** A pod's state comes from the Pod, a budget's from the PodDisruptionBudget. A cause is never worked out here: a part carries the ids of its stored incidents and findings, and the reader opens those.
+
+**What it never holds:** a Secret's name, an env value, a volume, an image, or a message from a container or a condition (such a message can name a Secret). The one message in it is the scheduler's, on a pod no node fits.
+
+```json
+{"revision": "5d1f0c2a9b7e4c31", "generated_at": "…", "synced": true, "unread": [], "level": "pods",
+ "totals": {"nodes": 4, "nodes_ready": 4, "apps": 18, "pods": 33, "finished_jobs": 1,
+            "states": {"ready": 30, "starting": 1, "not_ready": 0, "failing": 1, "unschedulable": 0,
+                       "blocked": 1, "leaving": 0, "finished": 2},
+            "elsewhere": {"findings": 1, "incidents": 0}},
+ "upgrade": {"rollout_id": "r_…", "from_version": "1.34", "to_version": "1.35", "started_at": "…",
+             "upgraded": 2, "pending": 2, "action": "continue"},
+ "incidents": [],
+ "nodes": [], "groups": [], "apps": [], "ways": [], "guards": [], "selections": [], "pods": [],
+ "omitted": {"nodes": 0, "groups": 0, "apps": 0, "ways": 0, "guards": 0, "selections": 0, "pods": 0}}
+```
+
+- `revision` is a hash of the answer without `generated_at`. `generated_at` is when core built this content, not when it last checked it.
+- `synced` is false until the cache has listed everything; the answer then holds what it has so far. `unread` names the resources of the map that core could not list (`ingresses.networking.k8s.io`), so a missing part is never taken for "there is none".
+- `totals` counts the whole cluster, whatever the level. `pods` leaves out the finished ones. `elsewhere` counts open findings and incidents about objects the map does not draw (a ConfigMap, a deleted app).
+- `upgrade` is the watched rollout ("Rollouts") or null; `action` is its latest recommendation, or null.
+- `incidents` holds the open incidents about the whole cluster.
+- `omitted` counts what a list leaves out because of the level or a limit.
+
+**Level.** Core picks how much it sends:
+
+| `level` | When | `nodes` | `groups` | `pods` |
+|---|---|---|---|---|
+| `pods` | at most 60 nodes and 1,500 pods | every node | empty | every pod that has not finished |
+| `nodes` | at most 500 nodes | every node | empty | those that need attention, at most 300 |
+| `groups` | above that | those that need attention, at most 200 | every zone and node pool, at most 200 | as for `nodes` |
+
+At level `pods` at most 2,000 apps and 500 each of `ways`, `guards` and `selections` are sent, at the other levels 500 and 200. Over a limit, the parts that need attention come first, then those with the most pods; of the pods, one of each app comes before the second of any. Every list is sorted by namespace and name, so a part never moves because its state changed.
+
+**Attention.** Every part has `attention`: `now` (something is wrong at present), `next_upgrade` (nothing is wrong, but an open finding of severity medium or higher, or the part itself, says an upgrade would be held up or break it) or null.
+
+**MapPod**
+
+```json
+{"namespace": "shop", "name": "checkout-7b5f9-q8zlc", "app": "apps/Deployment/shop/checkout", "node": "worker-1",
+ "state": "failing", "reason": "ImagePullBackOff", "message": null, "restarts": 0,
+ "blocked_by": null, "created_at": "…"}
+```
+
+`node` is null without one, and can name a node that is no longer in the cluster. `state`, first match wins:
+
+| State | Rule | Attention |
+|---|---|---|
+| `finished` | phase `Succeeded` or `Failed`. Only counted, never listed | none |
+| `leaving` | has a `deletionTimestamp` | none |
+| `failing` | a container or init container waits for any reason but `ContainerCreating` and `PodInitializing`, or has ended with an exit code other than 0; `reason` names it | `now` |
+| `unschedulable` | no node, and the `PodScheduled` condition says `Unschedulable`; `message` is the scheduler's, scrubbed like an Event note (data-formats §10) and cut to 300 characters | `now` |
+| `blocked` | Ready, on a cordoned node, and held by a budget in state `blocking`; `blocked_by` is that budget's key (the first, when several hold it). Pods a drain never sends through a budget (DaemonSet and static pods) are not blocked | `now` |
+| `ready` | the `Ready` condition is True | none |
+| `starting` | created less than 5 minutes ago, or held back by a scheduling gate, however old; `reason` is what it waits for, when it says so | none |
+| `not_ready` | anything else; `reason` as above, else that of the `Ready` condition | `now` |
+
+**MapNode**
+
+```json
+{"name": "worker-2", "ready": true, "control_plane": false, "version": "v1.34.2", "cordoned": true,
+ "conditions": [], "agent": "reporting", "zone": "a", "pool": null, "upgrade": "draining",
+ "pods": {"ready": 7, "starting": 0, "not_ready": 0, "failing": 0, "unschedulable": 0, "blocked": 1, "leaving": 0, "finished": 0},
+ "attention": "now", "open_findings": 0, "findings": [], "open_incidents": 0, "incidents": []}
+```
+
+- `conditions` names the abnormal ones that are True (memory, disk and PID pressure, network unavailable). `agent` is the heartbeat state, as in `/nodes`.
+- `upgrade`, only while a rollout is watched: `upgrading` (an open upgrade, control-plane or replace step), `upgraded` (that cohort), `draining` (still pending and cordoned), `waiting` (pending), else null. The steps follow the rollout's window; `cordoned` is live.
+- `zone` is the value of `topology.kubernetes.io/zone`; `pool` that of the first label present among `cloud.google.com/gke-nodepool`, `eks.amazonaws.com/nodegroup`, `kubernetes.azure.com/agentpool`, `karpenter.sh/nodepool` and `kops.k8s.io/instancegroup`.
+- `attention` is `now` when the node is not Ready, has such a condition or an open incident, or holds a pod that needs attention.
+- `findings` holds at most three `{id, kb_id, severity}`, worst first, and `incidents` at most three `{id, type, severity}`; `open_findings` and `open_incidents` count them all. The other parts carry them in the same form.
+
+**MapApp** groups the pods that belong together under the controller at the top of their chain, the same key an incident uses (data-formats §9):
+
+```json
+{"key": "apps/Deployment/shop/checkout", "kind": "Deployment", "namespace": "shop", "name": "checkout",
+ "system": false, "static": false, "status": "available", "desired": 2, "pods": {"ready": 2, "…": 0},
+ "attention": "now", "open_findings": 0, "findings": [], "open_incidents": 1, "incidents": [{"id": "i_…", "type": "image_pull", "severity": "high"}]}
+```
+
+- Workloads without pods are listed too. A completed Job is not, only counted in `totals.finished_jobs`; a failed one is listed. A pod without a controller is its own app until it finishes. The copies of a static pod are one app, named without the node (`/Pod/kube-system/kube-apiserver`, `static: true`).
+- `status` and `desired` are those of "Workloads". When the top of the chain is not a workload kind (an operator's own resource), `status` is the worst and `desired` the sum of the workloads right below it; both are null when it has pods only.
+- `system`: it runs in `kube-system`, `kube-public`, `kube-node-lease` or a namespace of KubePulse, or its pods have a `system-…-critical` priority class.
+- `attention` is `now` with an open incident, a pod that needs attention, status `failed`, or status `degraded` while no pod of it starts or leaves (pods are missing).
+
+**MapWay**: what leads to an app, an Ingress or a Service.
+
+```json
+{"key": "/Service/shop/checkout", "kind": "Service", "namespace": "shop", "name": "checkout", "type": "ClusterIP",
+ "hosts": [], "services": [], "missing": [], "apps": [{"app": "apps/Deployment/shop/checkout", "pods": 3, "ready": 2}],
+ "state": "ok", "attention": null, "open_findings": 0, "findings": []}
+```
+
+- **Service:** `apps` are the apps whose pods it selects (at most 20). `state`: `ok` (a Ready pod answers), `no_ready_pods`, `no_pods`, or `no_selector` (its endpoints are kept elsewhere, or it is an ExternalName).
+- **Ingress:** `hosts` (at most 5), `services` the keys of the Services it sends to, `missing` those that do not exist; `type` is null and `apps` empty. `state`: `missing_service`, `no_ready_pods` (a Service it sends to has no Ready pod), else `ok`.
+- `attention` is `now` for `missing_service`, for `no_ready_pods` unless one of the pods starts, and for a Service with `no_pods` that an Ingress sends to.
+
+**MapGuard**: what can hold up a drain or refuse a change, a PodDisruptionBudget or a webhook configuration.
+
+```json
+{"key": "policy/PodDisruptionBudget/shop/redis", "kind": "PodDisruptionBudget", "namespace": "shop", "name": "redis",
+ "state": "blocking", "allowed": 0, "holds": ["worker-2"], "fail_closed": null, "services": [],
+ "apps": [{"app": "apps/StatefulSet/shop/redis", "pods": 1, "ready": 1}],
+ "attention": "now", "open_findings": 1, "findings": [{"id": "f_…", "kb_id": "readiness-pdb-blocks-drain", "severity": "medium"}]}
+```
+
+- **Budget:** `allowed` as the check `pdb_blocks_drain` reads it (data-formats §3.2). When it allows none, `state` is `blocking` if it holds Ready pods on the cordoned nodes in `holds` and none of its pods starts or leaves, so waiting will not help (attention `now`); `none_allowed` if all its pods are Ready, so the next drain will wait (`next_upgrade`); else `none_now`, as in the middle of every drain. Without pods it is `no_pods`, else `ok`. `allowed` is null and the state `unknown` when its fields cannot be read. `apps` are those whose pods it selects (at most 20).
+- **Webhook configuration:** `services` its backends, `apps` the apps behind them (at most 20), `fail_closed` whether one of its webhooks has `failurePolicy: Fail`. `state`, the worst of those that fail closed: `down` (its Service is missing or has no Ready pod, so matching writes are refused; `now`), `one_pod` and `one_node` (all Ready backends are one pod, or run on one node; `next_upgrade` when its rules cover core objects such as Pods), `unknown` (a Service without a selector), `outside` (a URL), else `ok`. A configuration that only has `failurePolicy: Ignore` is `ok`.
+
+**MapSelection**: a setting that picks nodes and would pick others after the upgrade, from an open finding whose evidence holds the node sets before and after.
+
+```json
+{"object": "crd.projectcalico.org/BGPPeer//peer-with-rr", "kind": "BGPPeer", "namespace": "", "name": "peer-with-rr",
+ "field": "spec.nodeSelector", "selector": "has(node-role.kubernetes.io/master)", "taint": null, "target_version": "1.24",
+ "before": ["cp-1"], "after": [], "before_count": 1, "after_count": 0, "attention": "next_upgrade",
+ "finding": {"id": "f_…", "kb_id": "…", "severity": "critical"}}
+```
+
+`object` is an app's key when the setting belongs to one (a DaemonSet that would lose nodes to a new taint; `taint` is then set). `before` and `after` name at most 200 nodes each.
+
+**MapGroup**: `{key, zone, pool, nodes, nodes_ready, cordoned, upgraded, versions: {"v1.33.5": 320}, pods, attention_nodes}`. `key` is `<zone>/<pool>`, with an empty part where the label is missing. `upgraded` is null without a watched rollout.
+
+**More of a large cluster**
+- `GET /map/pods` takes exactly one of `node` (a name) and `app` (a key), else 400. It lists the pods that have not finished, those that need attention first, then by namespace and name. A node or app without pods gives an empty list.
+- `GET /map/nodes?group=<zone>/<pool>` lists that group's nodes in the same order. A group without a slash answers 400, an unknown one gives an empty list.
+
+**Cost**
+- Core builds the map on request only, on a worker thread, one build at a time; requests that arrive meanwhile share its answer. An answer is reused for 2 s, or ten times the build time when that is longer, at most 15 s; in large-cluster mode always 15 s.
+- `ETag` is the revision. With a matching `If-None-Match` the answer is 304 without a body. `Cache-Control: private, no-cache` lets a browser keep the answer and ask again each time. The body is compressed when the client accepts gzip.
+- There is no SSE type for the map. Clients ask again every few seconds while the map is visible, and at once after `incident.*`, `finding.*`, `rollout.updated` or `recommendation.changed`.
+- Self-metric: `kubepulse_core_map_build_seconds`.
 
 ## SSE events (`/api/v1/stream`)
 

@@ -1426,6 +1426,246 @@ class WorkloadList(_Out):
     next_cursor: str | None = None
 
 
+# ---------------------------------------------------------------- map (api.md "Map")
+
+MapPodState = Literal[
+    "ready", "starting", "not_ready", "failing", "unschedulable", "blocked", "leaving", "finished"
+]
+MapAttention = Literal["now", "next_upgrade"] | None
+_ATTENTION = "now: something is wrong. next_upgrade: an upgrade would be held up or break it."
+
+
+class MapStates(_Out):
+    """Pods by state."""
+
+    ready: int
+    starting: int
+    not_ready: int
+    failing: int
+    unschedulable: int
+    blocked: int
+    leaving: int
+    finished: int
+
+
+class MapFinding(_Out):
+    id: str
+    kb_id: str
+    severity: Severity
+
+
+class MapIncident(_Out):
+    id: str
+    type: str
+    severity: Severity
+
+
+class _MapFindings(_Out):
+    open_findings: int
+    findings: list[MapFinding] = Field(description="At most three, worst first.")
+
+
+class _MapIncidents(_MapFindings):
+    open_incidents: int
+    incidents: list[MapIncident] = Field(description="At most three, worst first.")
+
+
+class MapPod(_Out):
+    namespace: str
+    name: str
+    app: str = Field(description="Key of the MapApp it belongs to.")
+    node: str | None = Field(description="null without one. It can name a node that is gone.")
+    state: MapPodState
+    reason: str | None
+    message: str | None = Field(description="The scheduler's, for `unschedulable` only.")
+    restarts: int
+    blocked_by: str | None = Field(description="Key of the budget that holds a `blocked` pod.")
+    created_at: str | None
+
+
+class MapNode(_MapIncidents):
+    name: str
+    ready: bool
+    control_plane: bool
+    version: str | None
+    cordoned: bool
+    conditions: list[str] = Field(description="Abnormal conditions that are True.")
+    agent: Literal["reporting", "silent", "missing"]
+    zone: str | None
+    pool: str | None
+    upgrade: Literal["upgrading", "upgraded", "draining", "waiting"] | None = Field(
+        description="Only while a rollout is watched."
+    )
+    pods: MapStates
+    attention: MapAttention = Field(description=_ATTENTION)
+
+
+class MapGroup(_Out):
+    """The nodes of one zone and node pool, at level `groups`."""
+
+    key: str = Field(description="<zone>/<pool>, for GET /map/nodes?group=.")
+    zone: str | None
+    pool: str | None
+    nodes: int
+    nodes_ready: int
+    cordoned: int
+    upgraded: int | None = Field(description="null without a watched rollout.")
+    versions: dict[str, int]
+    pods: int
+    attention_nodes: int
+
+
+class MapApp(_MapIncidents):
+    """The pods under one controller, or a pod without one."""
+
+    key: str = Field(description="Object key group/kind/namespace/name (an incident's entity key).")
+    kind: str
+    namespace: str
+    name: str
+    system: bool
+    static: bool = Field(description="The copies of a static pod, named without the node.")
+    status: WorkloadStatus | None
+    desired: int | None
+    pods: MapStates
+    attention: MapAttention = Field(description=_ATTENTION)
+
+
+class MapAppPods(_Out):
+    app: str
+    pods: int
+    ready: int
+
+
+class MapWay(_MapFindings):
+    """What leads to an app: a Service or an Ingress."""
+
+    key: str
+    kind: Literal["Service", "Ingress"]
+    namespace: str
+    name: str
+    type: str | None = Field(description="A Service's type; null for an Ingress.")
+    hosts: list[str]
+    services: list[str] = Field(description="An Ingress: keys of the Services it sends to.")
+    missing: list[str] = Field(description="An Ingress: keys of Services that do not exist.")
+    apps: list[MapAppPods]
+    state: Literal["ok", "no_ready_pods", "no_pods", "no_selector", "missing_service"]
+    attention: MapAttention = Field(description=_ATTENTION)
+
+
+class MapGuard(_MapFindings):
+    """What can hold up a drain or refuse a change: a disruption budget or a webhook configuration."""
+
+    key: str
+    kind: str
+    namespace: str
+    name: str
+    state: Literal[
+        "ok",
+        "blocking",
+        "none_allowed",
+        "none_now",
+        "no_pods",
+        "down",
+        "one_pod",
+        "one_node",
+        "outside",
+        "unknown",
+    ]
+    allowed: int | None = Field(description="A budget: how many pods may go now.")
+    holds: list[str] = Field(description="A budget: the cordoned nodes it holds.")
+    fail_closed: bool | None = Field(description="A webhook configuration: one has failurePolicy Fail.")
+    services: list[str] = Field(description="A webhook configuration: keys of its backends.")
+    apps: list[MapAppPods]
+    attention: MapAttention = Field(description=_ATTENTION)
+
+
+class MapSelection(_Out):
+    """A setting that would pick other nodes after the upgrade."""
+
+    object: str
+    kind: str
+    namespace: str
+    name: str
+    field: str | None
+    selector: str | None
+    taint: str | None
+    target_version: str | None
+    before: list[str] = Field(description="At most 200 names.")
+    after: list[str] = Field(description="At most 200 names.")
+    before_count: int
+    after_count: int
+    attention: MapAttention = Field(description=_ATTENTION)
+    finding: MapFinding
+
+
+class MapElsewhere(_Out):
+    """Open findings and incidents about objects the map does not draw."""
+
+    findings: int
+    incidents: int
+
+
+class MapTotals(_Out):
+    nodes: int
+    nodes_ready: int
+    apps: int
+    pods: int = Field(description="Without the finished ones.")
+    finished_jobs: int
+    states: MapStates
+    elsewhere: MapElsewhere
+
+
+class MapUpgrade(_Out):
+    rollout_id: str
+    from_version: str
+    to_version: str
+    started_at: str
+    upgraded: int
+    pending: int
+    action: str | None
+
+
+class MapOmitted(_Out):
+    """How many parts each list leaves out."""
+
+    nodes: int
+    groups: int
+    apps: int
+    ways: int
+    guards: int
+    selections: int
+    pods: int
+
+
+class ClusterMap(_Out):
+    revision: str = Field(description="Changes with the content; also the ETag.")
+    generated_at: str
+    synced: bool
+    unread: list[str] = Field(description="Resources core could not list.")
+    level: Literal["pods", "nodes", "groups"]
+    totals: MapTotals
+    upgrade: MapUpgrade | None
+    incidents: list[MapIncident] = Field(description="Open incidents about the whole cluster.")
+    nodes: list[MapNode]
+    groups: list[MapGroup]
+    apps: list[MapApp]
+    ways: list[MapWay]
+    guards: list[MapGuard]
+    selections: list[MapSelection]
+    pods: list[MapPod]
+    omitted: MapOmitted
+
+
+class MapPodList(_Out):
+    items: list[MapPod]
+    next_cursor: str | None = None
+
+
+class MapNodeList(_Out):
+    items: list[MapNode]
+    next_cursor: str | None = None
+
+
 # ---------------------------------------------------------------- about (api.md "About")
 
 

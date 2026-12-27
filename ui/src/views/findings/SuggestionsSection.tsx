@@ -5,6 +5,7 @@ import { useWriteAccess } from '../../api/access';
 import { openSignIn, useAuth } from '../../api/auth';
 import { isActiveJob, useRequestRemediation } from '../../api/hooks/remediations';
 import type { FindingDetail } from '../../api/types';
+import { AdviceNote } from '../../components/data/AdviceNote';
 import { Section } from '../../components/data/Section';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
@@ -12,6 +13,7 @@ import { useNow } from '../../lib/useNow';
 import { describeRefusal, INSTALL_HINT, WRITES_DISABLED, type Refusal } from './remediationErrors';
 import { suggestionAnchor } from './anchors';
 import { SuggestionCard } from './SuggestionCard';
+import { remediationJobView } from './validationSummary';
 
 function RefusalNotice({ refusal }: { refusal: Refusal }) {
   const { signedIn } = useAuth();
@@ -76,11 +78,9 @@ export function SuggestionsSection({ finding }: { finding: FindingDetail }) {
 
   return (
     <Section id="suggestions" title="Suggestions" description="A suggested fix for this finding, checked before you see it.">
-      <Notice
-        kind="info"
-        title="Advice only"
-        body="KubePulse never applies changes to your cluster. Review the suggestion, then apply it yourself, for example with kubectl or through your GitOps repository."
-      />
+      <AdviceNote lead="Advice only: nothing here changes the cluster.">
+        Review the suggestion, then apply it yourself, for example with kubectl or through your GitOps repository.
+      </AdviceNote>
       <div className="kp-suggestions__actions">
         <Button kind="primary" size="md" onClick={ask} disabled={writesOff || busy || waitSeconds > 0}>
           {request.isPending ? 'Requesting…' : 'Suggest a fix'}
@@ -100,7 +100,7 @@ export function SuggestionsSection({ finding }: { finding: FindingDetail }) {
                   key={job.id}
                   title={
                     <>
-                      Earlier suggestion, <Timestamp iso={job.created_at} /> ({job.state})
+                      Earlier suggestion, <Timestamp iso={job.created_at} /> ({remediationJobView(job).label})
                     </>
                   }
                 >

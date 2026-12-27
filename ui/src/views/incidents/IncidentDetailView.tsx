@@ -314,7 +314,7 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
       <Section
         id="changes"
         title="Linked changes"
-        description="Recorded changes to the entity, its pods' template, its ConfigMaps and its node, nearest before the incident first. Each rollback is a proposal computed from the change record; KubePulse never applies it."
+        description="Recorded changes to the entity, its pods' template, its ConfigMaps and its node, nearest before the incident first. Each rollback is a proposal computed from the change record; nothing on this page applies it."
       >
         <LinkedChanges changes={incident.changes} missing={incident.missing_changes} now={now} />
       </Section>
@@ -344,7 +344,7 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
 
 /**
  * Route `/incidents/:id` (docs/specs/ui-design.md, "Incident detail"): the summary, the likely cause
- * from the rules, Explain with AI (an optional LLM analysis, advise only), the incident's timeline,
+ * from the rules, Explain with AI (an optional LLM analysis, advice only), the incident's timeline,
  * the linked changes with their rollback proposals (never applied: there is no apply control), the
  * affected pods, nodes and workloads, and linked findings. Updates live from SSE `incident.*` and
  * `analysis.updated`, and polls while open.

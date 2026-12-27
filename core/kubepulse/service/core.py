@@ -61,6 +61,7 @@ import threading
 from collections.abc import Callable, Coroutine, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -72,6 +73,7 @@ from kubepulse.remediation.jobs import RemediationJobs
 from kubepulse.remediation.pullrequests import PullRequests
 from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
 from kubepulse.service.cache import CacheEvent, ClusterCache
+from kubepulse.service.clustermap import MapInputs, MapService, read_inputs
 from kubepulse.service.crds import (
     AGENT_NAMESPACE,
     API_VERSION,
@@ -355,6 +357,7 @@ class CoreService:
         )
         self._auto_analyses: set[concurrent.futures.Future[str | None]] = set()
         self.elector: LeaderElector | None = None
+        self.map = MapService(self._map_inputs, large=lambda: self.large_cluster.active)
         self.discovered = asyncio.Event()
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[Any]] = []
@@ -482,9 +485,21 @@ class CoreService:
             await asyncio.wait([self._loopwatch_task], timeout=1.0)
             self._loopwatch_task = None
         self.loopwatch.stop()
+        self.map.close()
         if self._health_executor is not None:
             self._health_executor.shutdown(wait=False, cancel_futures=True)
             self._health_executor = None
+
+    def _map_inputs(self) -> MapInputs:
+        """What the cluster map is built from. Blocking: it reads the store."""
+        return read_inputs(
+            self.cache,
+            self.store,
+            self.kb,
+            now=datetime.now(UTC),
+            agent=lambda node: self.heartbeats.status(node).state,
+            own_namespaces=frozenset(ns for ns in (self.options.namespace, AGENT_NAMESPACE) if ns),
+        )
 
     async def _health_call[T](self, fn: Callable[[], T], timeout: float) -> T:
         """`fn` on the health threads (the default executor before `start`), bounded by `timeout`."""

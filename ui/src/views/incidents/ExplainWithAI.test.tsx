@@ -18,7 +18,7 @@ import {
   tokenModeAnalysisRoutes,
 } from '../../test/incidentFixtures';
 import { setViewportWidth } from '../../test/matchMedia';
-import { renderRoute } from '../../test/render';
+import { renderWritable } from '../../test/render';
 import { SANDBOX_NOTE } from './analysisModel';
 
 vi.setConfig({ testTimeout: 20_000 });
@@ -74,9 +74,9 @@ function expectNoApplyControl() {
 
 describe('Explain with AI: the S14 stand-in answer', () => {
   it('shows the latest analysis with the stand-in tag, the cause, the confidence as the model’s estimate, and Explain again', async () => {
-    renderRoute(PATH);
+    renderWritable(PATH);
     const s = await section();
-    expect(within(s).getByText('Advise only: KubePulse never applies changes')).toBeInTheDocument();
+    expect(within(s).getByText('Advice only: nothing here changes the cluster.')).toBeInTheDocument();
     const a = await card(S14_ANALYSIS_ID);
     expect(within(a).getByText('Explained')).toBeInTheDocument();
     expect(within(a).getByText('Stand-in provider, not an AI model')).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe('Explain with AI: the S14 stand-in answer', () => {
   });
 
   it('links citations to the pack items, and a change item to its entry under Linked changes', async () => {
-    renderRoute(PATH);
+    renderWritable(PATH);
     const a = await card(S14_ANALYSIS_ID);
     const chips = within(a).getByRole('list', { name: 'Citations' });
     expect(within(chips).getByRole('link', { name: /^C1/ })).toHaveAttribute('href', `#change-${S14_IMAGE_CHANGE_ID}`);
@@ -112,7 +112,7 @@ describe('Explain with AI: the S14 stand-in answer', () => {
   });
 
   it('shows the rollback as computed from the change record, with the computed patch to copy and seven steps', async () => {
-    renderRoute(PATH);
+    renderWritable(PATH);
     const a = await card(S14_ANALYSIS_ID);
     const rollback = action(a, 'Action 1: Rollback');
     expect(within(rollback).getByText(/Computed from change record/)).toBeInTheDocument();
@@ -126,7 +126,7 @@ describe('Explain with AI: the S14 stand-in answer', () => {
     expect(within(rollback).getAllByRole('button', { name: /copy/i }).length).toBeGreaterThan(0);
     expect(within(rollback).getByText("The workload runs the previous image again, without the new image's changes.")).toBeInTheDocument();
     expect(within(rollback).getByText(`Re-apply change ${S14_IMAGE_CHANGE_ID}.`)).toBeInTheDocument();
-    expect(within(rollback).getByText('Schema and evidence checks passed; 5 checks skipped')).toBeInTheDocument();
+    expect(within(rollback).getByText('2 passed, 5 not run')).toBeInTheDocument();
     const steps = within(rollback).getByRole('table', { name: 'Validation steps, action 1' });
     const rows = within(steps).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(7);
@@ -134,13 +134,13 @@ describe('Explain with AI: the S14 stand-in answer', () => {
     expect(within(rows[1]!).getByText(/computed by KubePulse from change/)).toBeInTheDocument();
     expect(within(rows[2]!).getByText('Effect check')).toBeInTheDocument();
     expect(within(rows[2]!).getByText(/^cannot tell: it restores the recorded value/)).toBeInTheDocument();
-    expect(within(rows[6]!).getByText('Skipped')).toBeInTheDocument();
+    expect(within(rows[6]!).getByText('Not run')).toBeInTheDocument();
     expect(within(rows[6]!).getByText(SANDBOX_NOTE)).toBeInTheDocument();
     expectNoApplyControl();
   });
 
   it('shows the manual action as text only, not validated, with its note', async () => {
-    renderRoute(PATH);
+    renderWritable(PATH);
     const manual = action(await card(S14_ANALYSIS_ID), 'Action 2: Manual step');
     expect(within(manual).getByText('Text only: not validated')).toBeInTheDocument();
     expect(within(manual).getByText('Manual action: text only, not validated.')).toBeInTheDocument();
@@ -173,7 +173,7 @@ describe('Explain with AI: the S14 stand-in answer', () => {
       dropped_actions: [{ index: 1, kind: 'scale', description: 'Scale web to 0.', reason: 'uncited: the action cites no item' }],
       flags: ['the text names C7, which the pack does not hold'],
     });
-    renderRoute(PATH, { api: jobRoute(S14_ANALYSIS_ID, () => job) });
+    renderWritable(PATH, { api: jobRoute(S14_ANALYSIS_ID, () => job) });
     const a = await card(S14_ANALYSIS_ID);
     const patch = action(a, 'Action 1: Patch');
     expect(within(patch).getByText(/Patch written by the model/)).toBeInTheDocument();
@@ -189,14 +189,14 @@ describe('Explain with AI: the S14 stand-in answer', () => {
   });
 
   it('links to the analysis’s audit entries', async () => {
-    renderRoute(PATH);
+    renderWritable(PATH);
     const a = await card(S14_ANALYSIS_ID);
     expect(within(a).getByRole('link', { name: 'View in the audit log' })).toHaveAttribute('href', `/audit?analysis=${S14_ANALYSIS_ID}`);
   });
 
   it('keeps the patch block inside the page on a phone: the code scrolls in its own block and the steps stack as cards', async () => {
     setViewportWidth(360);
-    renderRoute(PATH);
+    renderWritable(PATH);
     const rollback = action(await card(S14_ANALYSIS_ID), 'Action 1: Rollback');
     expect(rollback.querySelector('.kp-analysis__code .cds--snippet--multi .cds--snippet-container pre')).not.toBeNull();
     expect(within(rollback).queryByRole('table')).toBeNull();
@@ -206,7 +206,7 @@ describe('Explain with AI: the S14 stand-in answer', () => {
 
 describe('Explain with AI: the other outcomes', () => {
   it('insufficient_context (S15, started automatically): says so, and what the evidence pack lacked', async () => {
-    renderRoute(`/incidents/${S15_INCIDENT_ID}`);
+    renderWritable(`/incidents/${S15_INCIDENT_ID}`);
     const a = await card(S15_ANALYSIS_ID);
     expect(within(a).getByText('Not enough evidence')).toBeInTheDocument();
     expect(within(a).getByText('Not enough evidence for an explanation')).toBeInTheDocument();
@@ -220,13 +220,13 @@ describe('Explain with AI: the other outcomes', () => {
   it('insufficient_context names missing and dropped items from the pack metadata, or says it names nothing', async () => {
     const s15 = INCIDENTS.analyses.get(S15_ANALYSIS_ID)!;
     const withGaps: AnalysisJob = { ...s15, pack: { ...s15.pack!, metadata: { missing: ['object /Node//worker-2'], dropped: ['event e_1'] } } };
-    const first = renderRoute(`/incidents/${S15_INCIDENT_ID}`, { api: jobRoute(S15_ANALYSIS_ID, () => withGaps) });
+    const first = renderWritable(`/incidents/${S15_INCIDENT_ID}`, { api: jobRoute(S15_ANALYSIS_ID, () => withGaps) });
     let lacked = within(await card(S15_ANALYSIS_ID)).getByRole('list', { name: 'What the evidence pack lacked' });
     expect(within(lacked).getByText('Not held by core: object /Node//worker-2')).toBeInTheDocument();
     expect(within(lacked).getByText('Left out to fit the token budget: event e_1')).toBeInTheDocument();
     first.unmount();
 
-    renderRoute(`/incidents/${S15_INCIDENT_ID}`, { api: jobRoute(S15_ANALYSIS_ID, () => ({ ...s15, pack: { ...s15.pack!, metadata: {} } })) });
+    renderWritable(`/incidents/${S15_INCIDENT_ID}`, { api: jobRoute(S15_ANALYSIS_ID, () => ({ ...s15, pack: { ...s15.pack!, metadata: {} } })) });
     const a = await card(S15_ANALYSIS_ID);
     expect(within(a).getByText(/name nothing missing/)).toBeInTheDocument();
     lacked = within(a).queryByRole('list', { name: 'What the evidence pack lacked' }) as HTMLElement;
@@ -234,7 +234,7 @@ describe('Explain with AI: the other outcomes', () => {
   });
 
   it('rejected: a warning and the answer checks, with no explanation shown', async () => {
-    renderRoute(`/incidents/${RESOLVED_INCIDENT_ID}`);
+    renderWritable(`/incidents/${RESOLVED_INCIDENT_ID}`);
     const a = await card(RESOLVED_ANALYSIS_ID);
     expect(within(a).getByText('Rejected: the answer failed the checks')).toBeInTheDocument();
     expect(within(a).getByText('The answer was rejected').closest('.kp-notice')).toHaveClass('kp-notice--warning');
@@ -250,7 +250,7 @@ describe('Explain with AI: the other outcomes', () => {
 
   it('failed: the error core recorded', async () => {
     const failed: AnalysisJob = { ...queued(), state: 'failed', error: 'provider unreachable: timeout', completed_at: '2026-12-15T12:59:00Z', provider_calls: 2 };
-    renderRoute(PATH, { api: { ...incidentWith([NEW_ID]), ...jobRoute(NEW_ID, () => failed) } });
+    renderWritable(PATH, { api: { ...incidentWith([NEW_ID]), ...jobRoute(NEW_ID, () => failed) } });
     const a = await card(NEW_ID);
     expect(within(a).getByText('Failed')).toBeInTheDocument();
     expect(within(a).getByText('No explanation was produced')).toBeInTheDocument();
@@ -258,12 +258,12 @@ describe('Explain with AI: the other outcomes', () => {
   });
 
   it('an analysis core no longer holds (404) says so', async () => {
-    renderRoute(PATH, { api: incidentWith(['a_ffffffffffffffff']) });
+    renderWritable(PATH, { api: incidentWith(['a_ffffffffffffffff']) });
     expect(await within(await section()).findByText('This analysis is no longer stored')).toBeInTheDocument();
   });
 
   it('lists earlier analyses newest first, each fetched when opened', async () => {
-    const { user, api } = renderRoute(PATH, { api: incidentWith([RESOLVED_ANALYSIS_ID, S15_ANALYSIS_ID, S14_ANALYSIS_ID]) });
+    const { user, api } = renderWritable(PATH, { api: incidentWith([RESOLVED_ANALYSIS_ID, S15_ANALYSIS_ID, S14_ANALYSIS_ID]) });
     await card(S14_ANALYSIS_ID);
     const earlier = within(await section()).getByRole('list', { name: 'Earlier analyses' });
     const toggles = within(earlier).getAllByRole('button');
@@ -274,7 +274,7 @@ describe('Explain with AI: the other outcomes', () => {
   });
 
   it('with no analysis yet, says nobody asked and offers Explain with AI', async () => {
-    renderRoute(PATH, { api: incidentWith([]) });
+    renderWritable(PATH, { api: incidentWith([]) });
     const s = await section();
     expect(within(s).getByText(/Nobody has asked for an explanation of this incident yet/)).toBeInTheDocument();
     expect(within(s).getByRole('button', { name: 'Explain with AI' })).toBeEnabled();
@@ -285,7 +285,7 @@ describe('Explain with AI: requesting', () => {
   it('202: posts {} and follows the new job, queued then running, blocking another request', async () => {
     let job = queued();
     let listed: string[] = [];
-    const { user, api, stream } = renderRoute(PATH, {
+    const { user, api, stream } = renderWritable(PATH, {
       api: {
         'GET /api/v1/incidents/:id': () => ({ body: { ...S14, analyses: listed } }),
         ...jobRoute(NEW_ID, () => job),
@@ -313,7 +313,7 @@ describe('Explain with AI: requesting', () => {
   });
 
   it('200 reused: shows that analysis and says identical evidence is not sent again', async () => {
-    const { user } = renderRoute(PATH, { api: tokenModeAnalysisRoutes(() => INCIDENTS) });
+    const { user } = renderWritable(PATH, { api: tokenModeAnalysisRoutes(() => INCIDENTS) });
     const s = await section();
     await card(S14_ANALYSIS_ID);
     await user.click(within(s).getByRole('button', { name: 'Explain again' }));
@@ -325,7 +325,7 @@ describe('Explain with AI: requesting', () => {
 
   it('follows the job to completion over SSE analysis.updated, and raises no toast on the incident’s own page', async () => {
     let job = queued();
-    const { stream, notifications } = renderRoute(PATH, { api: { ...incidentWith([NEW_ID]), ...jobRoute(NEW_ID, () => job) } });
+    const { stream, notifications } = renderWritable(PATH, { api: { ...incidentWith([NEW_ID]), ...jobRoute(NEW_ID, () => job) } });
     const a = await card(NEW_ID);
     expect(within(a).getByText('Queued')).toBeInTheDocument();
 
@@ -342,7 +342,7 @@ describe('Explain with AI: requesting', () => {
 
   it('polls while the live stream is down, and picks up the completion without an event', async () => {
     let job = queued();
-    const { stream, api } = renderRoute(PATH, { api: { ...incidentWith([NEW_ID]), ...jobRoute(NEW_ID, () => job) } });
+    const { stream, api } = renderWritable(PATH, { api: { ...incidentWith([NEW_ID]), ...jobRoute(NEW_ID, () => job) } });
     const a = await card(NEW_ID);
     stream.setStatus('reconnecting');
     const before = api.callsTo('GET', `/api/v1/analyses/${NEW_ID}`).length;
@@ -354,7 +354,7 @@ describe('Explain with AI: requesting', () => {
 
 describe('Explain with AI: refusals', () => {
   async function ask(reply: Reply | Routes[string], extra: Routes = {}) {
-    const view = renderRoute(PATH, { api: { ...extra, 'POST /api/v1/incidents/:id/analysis': reply } });
+    const view = renderWritable(PATH, { api: { ...extra, 'POST /api/v1/incidents/:id/analysis': reply } });
     const s = await section();
     await card(S14_ANALYSIS_ID);
     await view.user.click(within(s).getByRole('button', { name: 'Explain again' }));
@@ -370,7 +370,7 @@ describe('Explain with AI: refusals', () => {
   });
 
   it('is disabled up front once the session knows writes are off, and offers to sign in', async () => {
-    renderRoute(PATH, { initialWrites: 'disabled' });
+    renderWritable(PATH, { initialWrites: 'disabled' });
     const s = await section();
     expect(within(s).getByRole('button', { name: 'Explain again' })).toBeDisabled();
     expect(within(s).getByText('Writes are off in this auth mode')).toBeInTheDocument();
@@ -398,7 +398,7 @@ describe('Explain with AI: refusals', () => {
   });
 
   it('the crash loop’s running analysis blocks a request; core would answer 409 with it', async () => {
-    renderRoute(`/incidents/${CRASH_INCIDENT_ID}`, { api: tokenModeAnalysisRoutes(() => INCIDENTS) });
+    renderWritable(`/incidents/${CRASH_INCIDENT_ID}`, { api: tokenModeAnalysisRoutes(() => INCIDENTS) });
     const a = await card(CRASH_ANALYSIS_ID);
     expect(within(a).getByText('Running')).toBeInTheDocument();
     expect(within(await section()).getByRole('button', { name: 'Explain again' })).toBeDisabled();
@@ -434,7 +434,7 @@ describe('Explain with AI: refusals', () => {
 
 describe('Explain with AI: notifications elsewhere', () => {
   it('a completion raises an info toast with View analysis on another page, which opens the incident', async () => {
-    const { stream, user, router } = renderRoute('/incidents');
+    const { stream, user, router } = renderWritable('/incidents');
     await screen.findByRole('heading', { level: 1, name: 'Incidents' });
     stream.emit('analysis.updated', { id: S14_ANALYSIS_ID, incident_id: S14_INCIDENT_ID, state: 'completed', outcome: 'ok' });
     const toasts = await screen.findByRole('region', { name: 'Notifications' });

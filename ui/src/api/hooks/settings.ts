@@ -4,7 +4,6 @@
  * invalidates both (src/sse/invalidation.ts), so another operator's change shows up here.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
 
 import { markOwnSettingsWrite } from '../../sse/ownWrites';
 import { useWriteAccess } from '../access';
@@ -20,6 +19,7 @@ export function useSettings() {
   });
 }
 
+/** What core is and allows. The app asks once at the start: AccessProvider reads `writes_enabled` from it. */
 export function useAbout() {
   return useQuery({
     queryKey: queryKeys.about,
@@ -49,15 +49,4 @@ export function useUpdateSettings() {
       if (isApiError(error) && error.writesDisabled) markWritesDisabled();
     },
   });
-}
-
-/**
- * Core reports whether writes are allowed (`writes_enabled`), so the dashboard no longer has to
- * learn it from a refused write: when either answer says they are off, mark them off for the session.
- */
-export function useCoreWriteGate(writesEnabled: boolean | undefined) {
-  const { writes, markWritesDisabled } = useWriteAccess();
-  useEffect(() => {
-    if (writesEnabled === false && writes !== 'disabled') markWritesDisabled();
-  }, [writesEnabled, writes, markWritesDisabled]);
 }

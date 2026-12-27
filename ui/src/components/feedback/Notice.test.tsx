@@ -44,4 +44,19 @@ describe('Notice', () => {
     await userEvent.click(screen.getByRole('button'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it.each(FEEDBACK_KINDS)('takes one action (%s), keeping its role and classes and adding no other tab stop', async (kind) => {
+    const onClick = vi.fn();
+    render(<Notice kind={kind} title="Could not load the findings" body="Core said 503." action={{ label: 'Try again', onClick }} />);
+    const notice = screen.getByRole(roleForKind(kind));
+    expect(notice).toHaveClass('kp-notice', `kp-notice--${kind}`);
+    expect(notice).toHaveTextContent('Core said 503.');
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Try again' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(onClick).toHaveBeenCalledTimes(1);
+    // It stays: the page takes it away when the condition ends.
+    expect(notice).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
 });

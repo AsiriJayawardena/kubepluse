@@ -13,9 +13,9 @@ function row(name: string): HTMLElement {
 }
 
 describe('NodesView', () => {
-  it('shows a table skeleton while loading', () => {
+  it('shows a table skeleton while loading', async () => {
     renderRoute('/nodes', { api: { 'GET /api/v1/nodes': never } });
-    expect(screen.getByRole('status', { name: 'Loading nodes' })).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Loading nodes' })).toBeInTheDocument();
   });
 
   it('lists nodes with readiness, scheduling, agent, probe health and upgrade window', async () => {

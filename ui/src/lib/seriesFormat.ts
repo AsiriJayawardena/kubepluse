@@ -24,7 +24,8 @@ export function formatSeconds(seconds: number): string {
 }
 
 export function formatCores(cores: number): string {
-  return `${trimmed(cores, Math.abs(cores) < 10 ? 2 : 1)} cores`;
+  const value = trimmed(cores, Math.abs(cores) < 10 ? 2 : 1);
+  return `${value} ${value === '1' ? 'core' : 'cores'}`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -60,7 +61,7 @@ export function formatSeriesValue(value: number, unit: string | null | undefined
 export function unitAxisTitle(unit: string | null | undefined): string {
   switch (unit) {
     case 'ratio':
-      return 'Success rate';
+      return 'Share';
     case 'seconds':
       return 'Latency';
     case 'cores':

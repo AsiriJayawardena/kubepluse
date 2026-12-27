@@ -3,6 +3,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { overviewFixture, ROLLOUT_ID } from '../../test/fixtures';
+import { stubAnimations } from '../../test/animations';
 import { renderRoute } from '../../test/render';
 import { roleForKind } from './kinds';
 import { NotificationProvider } from './NotificationProvider';
@@ -77,6 +78,42 @@ describe('ToastRegion', () => {
 
     fireEvent.click(within(shown[0]!).getByRole('button', { name: /close/i }));
     expect(within(region).getAllByRole('alert').map((t) => t.querySelector('.cds--toast-notification__title')?.textContent)).toEqual(['2', '3', '4']);
+  });
+
+  it('counts the ones that wait behind "2 more", which opens the panel and clears the toasts', () => {
+    const store = renderRegion();
+    act(() => {
+      for (const title of ['1', '2', '3', '4', '5']) store.notify(toast('error', title));
+    });
+    const more = screen.getByRole('button', { name: '2 more notifications: show all' });
+    expect(more.closest('li')).toHaveAttribute('role', 'status');
+
+    fireEvent.click(more);
+    expect(store.getState()).toMatchObject({ panelOpen: true, toasts: [], unread: 5 });
+    expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
+
+    // The panel shows a new one itself.
+    act(() => void store.notify(toast('error', '6')));
+    expect(store.getState().toasts).toHaveLength(0);
+    act(() => store.closePanel());
+    expect(store.getState()).toMatchObject({ panelOpen: false, unread: 0 });
+  });
+
+  it('fades a dismissed toast out while the others take its place, and hands on the focus', async () => {
+    const { end } = stubAnimations();
+    const store = renderRegion();
+    act(() => {
+      for (const title of ['1', '2']) store.notify(toast('error', title));
+    });
+    const [first, second] = screen.getAllByRole('alert');
+    const close = within(first!).getByRole('button', { name: /close/i });
+    close.focus();
+    fireEvent.click(close);
+
+    expect(first!.closest('li')).toHaveAttribute('data-kp-leaving');
+    expect(within(second!).getByRole('button', { name: /close/i })).toHaveFocus();
+    await act(async () => end());
+    expect(screen.getAllByRole('alert')).toEqual([second]);
   });
 
   it('dismisses info after 6 s, pausing while hovered; warnings and errors stay', () => {

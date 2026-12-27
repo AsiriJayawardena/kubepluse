@@ -111,7 +111,7 @@ describe('TimelineView', () => {
 
   it('shows loading, empty and error states', async () => {
     const loading = renderRoute('/timeline', { api: { 'GET /api/v1/timeline': never } });
-    expect(screen.getByRole('status', { name: 'Loading the timeline' })).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Loading the timeline' })).toBeInTheDocument();
     loading.unmount();
 
     const empty = renderRoute('/timeline', { api: { 'GET /api/v1/timeline': { body: { items: [], next_cursor: null } } } });

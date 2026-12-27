@@ -5,7 +5,17 @@ import { SeverityLabel } from './SeverityLabel';
 import { compareSeverity, SEVERITIES, SEVERITY_LABEL } from './severity';
 import { StateLabel, type StateKind } from './StateLabel';
 
-const STATES: readonly StateKind[] = ['ok', 'investigate', 'pause', 'failed', 'progress', 'unknown'];
+const STATES: readonly StateKind[] = [
+  'ok',
+  'investigate',
+  'pause',
+  'failed',
+  'progress',
+  'unknown',
+  'partial',
+  'waiting',
+  'undone',
+];
 
 function iconMarkup(element: HTMLElement): string {
   const svg = element.querySelector('svg');

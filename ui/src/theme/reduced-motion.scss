@@ -1,0 +1,17 @@
+// "Reduce motion" in the system settings (docs/specs/ui-design.md, "Motion"): the same content in the
+// same order, without movement and without fades. One rule for everything, because most of Carbon's
+// moving parts have none of their own. The time is 0.01 ms and not none, so that end events still
+// fire. Delays stay on animations: one holds a skeleton back, which is no movement.
+//
+// Movements started from script ask prefersReducedMotion() (motion/play.ts) and do not run at all.
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+}

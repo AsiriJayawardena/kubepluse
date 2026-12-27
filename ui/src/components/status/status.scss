@@ -54,6 +54,15 @@
 }
 
 .kp-status--progress .kp-status__icon,
-.kp-status--unknown .kp-status__icon {
+.kp-status--unknown .kp-status__icon,
+.kp-status--partial .kp-status__icon {
   fill: $icon-secondary;
+}
+
+.kp-status--waiting .kp-status__icon {
+  fill: var(--kp-accent);
+}
+
+.kp-status--undone .kp-status__icon {
+  fill: $support-caution-minor;
 }

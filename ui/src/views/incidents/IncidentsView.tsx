@@ -169,7 +169,7 @@ export function IncidentsView() {
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title="Incidents"
-          description="Everything about one failing workload or node, grouped, with the likely cause named by fixed rules and the changes made just before. Rollbacks are proposals: KubePulse never changes your cluster. Updates live."
+          description="Everything about one failing workload or node, grouped, with the likely cause named by fixed rules and the changes made just before. Rollbacks are proposals: nothing here changes the cluster. Updates live."
         />
         <ResponsiveFilters label="Incident filters" active={active}>
           <Select
@@ -264,21 +264,24 @@ export function IncidentsView() {
                 }
               />
             </Section>
-            <Section id="resolved" title="Resolved" description="Kept for incidents.retentionDays after they resolve.">
-              <IncidentList
-                query={resolved}
-                items={resolvedItems}
-                label="Resolved incidents"
-                what="resolved incidents"
-                now={now}
-                showState={false}
-                empty={
-                  <EmptyState title={narrowed ? 'No resolved incidents match these filters' : 'No resolved incidents'}>
-                    {narrowed ? matchHint : 'Incidents move here once their signals have been quiet for incidents.resolveAfterMinutes.'}
-                  </EmptyState>
-                }
-              />
-            </Section>
+            {/* Asked for at the same time, shown once the open ones are there, so it does not jump down when they come. */}
+            {primary.isPending ? null : (
+              <Section id="resolved" title="Resolved" description="Kept for incidents.retentionDays after they resolve.">
+                <IncidentList
+                  query={resolved}
+                  items={resolvedItems}
+                  label="Resolved incidents"
+                  what="resolved incidents"
+                  now={now}
+                  showState={false}
+                  empty={
+                    <EmptyState title={narrowed ? 'No resolved incidents match these filters' : 'No resolved incidents'}>
+                      {narrowed ? matchHint : 'Incidents move here once their signals have been quiet for incidents.resolveAfterMinutes.'}
+                    </EmptyState>
+                  }
+                />
+              </Section>
+            )}
           </>
         ) : (
           <IncidentList

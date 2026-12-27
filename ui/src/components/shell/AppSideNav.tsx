@@ -1,10 +1,12 @@
 import { SideNav, SideNavIcon, SideNavItem, SideNavLinkText, Tag, Tooltip } from '@carbon/react';
 import { SidePanelClose, SidePanelOpen } from '@carbon/icons-react';
-import { forwardRef, useId, type ReactNode } from 'react';
+import { forwardRef, useId, useRef, useState, type ReactNode } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router';
 
 import { useOverview } from '../../api/hooks';
 import type { Overview } from '../../api/types';
+import { LiveValue } from '../../motion/LiveValue';
+import { usePresence } from '../../motion/usePresence';
 import { SEVERITIES } from '../status/severity';
 import { isNavItemActive, isOverlayMode, NAV_GROUPS, type NavBadge, type NavItem, type NavMode } from './nav';
 
@@ -14,8 +16,8 @@ export interface AppSideNavProps {
   onToggle: () => void;
   /** Scrim click (overlay modes). */
   onClose: () => void;
-  /** A link was followed. */
-  onNavigate: () => void;
+  /** A link was followed, to this path. */
+  onNavigate: (to: string) => void;
   /** Spread onto the nav's wrapper: `inert` while a modal is open over the nav. */
   inertProps?: object;
 }
@@ -48,7 +50,7 @@ interface NavLinkProps {
   rail: boolean;
   focusable: boolean;
   badge: BadgeView | null;
-  onNavigate: () => void;
+  onNavigate: (to: string) => void;
 }
 
 /**
@@ -69,7 +71,7 @@ const NavLink = forwardRef<HTMLAnchorElement, NavLinkProps>(function NavLink({ i
       aria-current={active ? 'page' : undefined}
       aria-describedby={description ? descriptionId : undefined}
       tabIndex={focusable ? 0 : -1}
-      onClick={onNavigate}
+      onClick={() => onNavigate(item.to)}
     >
       <SideNavIcon small>
         <Icon />
@@ -82,9 +84,9 @@ const NavLink = forwardRef<HTMLAnchorElement, NavLinkProps>(function NavLink({ i
           </Tag>
         )}
         {badge ? (
-          <span className="kp-nav__badge" aria-hidden="true">
+          <LiveValue value={badge.count} className="kp-nav__badge" aria-hidden="true">
             {badge.count}
-          </span>
+          </LiveValue>
         ) : null}
       </SideNavLinkText>
       {description ? (
@@ -120,21 +122,33 @@ const TOGGLE_LABEL: Readonly<Record<NavMode, string>> = {
  * opened over the content, hidden, or a drawer. Entries are grouped under headings (Monitor,
  * Upgrade, Investigate, System), with a toggle at the foot. Carbon's own hover and focus expansion
  * is off: the rail opens only on request, so it never flies out under the pointer.
+ *
+ * A nav that closes keeps its open look until it has slid away (`look`); everything else, such as
+ * the dialog role, the names and the tab stops, follows `mode` at once.
  */
 export function AppSideNav({ mode, onToggle, onClose, onNavigate, inertProps }: AppSideNavProps) {
   const { pathname } = useLocation();
   const overview = useOverview();
-  const rail = mode === 'rail';
-  const expanded = mode === 'expanded' || isOverlayMode(mode);
+  const navRef = useRef<HTMLElement>(null);
+  const open = mode === 'expanded' || isOverlayMode(mode);
+  const { leaving } = usePresence(open, navRef);
+  const [first] = useState(mode);
+  const [moved, setMoved] = useState(false);
+  if (!moved && mode !== first) setMoved(true);
+  const [openLook, setOpenLook] = useState(mode);
+  if (open && openLook !== mode) setOpenLook(mode);
+  const look = leaving ? openLook : mode;
+  const rail = look === 'rail';
+  const expanded = open || leaving;
   const focusable = mode !== 'hidden';
   const toggleLabel = TOGGLE_LABEL[mode];
-  const ToggleIcon = expanded ? SidePanelClose : SidePanelOpen;
+  const ToggleIcon = open ? SidePanelClose : SidePanelOpen;
 
   const groups: ReactNode[] = NAV_GROUPS.map((group, index) => {
     const headingId = `kp-nav-group-${index}`;
     return (
       <li key={group.label} className="kp-nav__group">
-        <h2 id={headingId} className={rail ? 'kp-nav__heading kp-visually-hidden' : 'kp-nav__heading'}>
+        <h2 id={headingId} className="kp-nav__heading">
           {group.label}
         </h2>
         <ul aria-labelledby={headingId}>
@@ -157,18 +171,21 @@ export function AppSideNav({ mode, onToggle, onClose, onNavigate, inertProps }: 
   return (
     // Over the page (md overlay, sm drawer) the nav is a modal dialog; the page behind is inert.
     <div
-      className={`kp-shell__nav kp-shell__nav--${mode}`}
+      className={`kp-shell__nav kp-shell__nav--${look}${moved ? ' kp-shell__nav--moved' : ''}`}
+      data-kp-leaving={leaving || undefined}
       {...(isOverlayMode(mode) ? { role: 'dialog', 'aria-modal': true, 'aria-label': 'Navigation' } : {})}
       {...inertProps}
     >
       <SideNav
+        ref={navRef}
         aria-label="Side navigation"
         id="kp-side-nav"
         className="kp-nav"
+        data-kp-leaving={leaving || undefined}
         expanded={expanded}
-        isRail={mode === 'rail' || mode === 'rail-overlay'}
-        isFixedNav={mode === 'expanded'}
-        isPersistent={mode !== 'hidden' && mode !== 'drawer'}
+        isRail={rail || look === 'rail-overlay'}
+        isFixedNav={look === 'expanded'}
+        isPersistent={look !== 'hidden' && look !== 'drawer'}
         isChildOfHeader={false}
         addFocusListeners={false}
         addMouseListeners={false}
@@ -176,13 +193,13 @@ export function AppSideNav({ mode, onToggle, onClose, onNavigate, inertProps }: 
       >
         <ul className="cds--side-nav__items kp-nav__items">{groups}</ul>
         {/* Hidden (small screens, closed): the header menu button opens the nav, so no toggle here. */}
-        {mode === 'hidden' ? null : (
+        {look === 'hidden' ? null : (
           <div className="kp-nav__foot">
             <button
               type="button"
               className="cds--side-nav__link kp-nav__toggle"
               aria-label={toggleLabel}
-              aria-expanded={expanded}
+              aria-expanded={open}
               aria-controls="kp-side-nav"
               title={rail ? toggleLabel : undefined}
               onClick={onToggle}
@@ -190,7 +207,7 @@ export function AppSideNav({ mode, onToggle, onClose, onNavigate, inertProps }: 
               <SideNavIcon small>
                 <ToggleIcon />
               </SideNavIcon>
-              <SideNavLinkText>{rail ? toggleLabel : mode === 'drawer' ? 'Close' : 'Collapse'}</SideNavLinkText>
+              <SideNavLinkText>{rail ? toggleLabel : look === 'drawer' ? 'Close' : 'Collapse'}</SideNavLinkText>
             </button>
           </div>
         )}

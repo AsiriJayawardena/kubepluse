@@ -25,3 +25,9 @@ export const RISK_BAND_LABEL: Readonly<Record<RiskBand, string>> = {
 export function formatRisk(risk: number): string {
   return risk.toFixed(2);
 }
+
+/** `risk 0.84` in a detection's timeline title: the timeline item has no risk field of its own. */
+export function riskFromTitle(title: string): number | null {
+  const match = /risk (\d(?:\.\d+)?)/.exec(title);
+  return match?.[1] ? Number(match[1]) : null;
+}

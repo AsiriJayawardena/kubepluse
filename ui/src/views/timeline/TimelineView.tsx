@@ -20,6 +20,7 @@ import { PageHeader } from '../../components/shell/PageHeader';
 import { formatTimestamp } from '../../lib/format';
 import { findingHref, incidentHref, nodeHref, rolloutHref } from '../../lib/links';
 import { nodeNameOf, objectKeyLabel } from '../../lib/objects';
+import { riskFromTitle } from '../../lib/risk';
 import { useNow } from '../../lib/useNow';
 import { eventObjectHref } from '../events/eventModel';
 import { ChangeDetails } from './ChangeDetails';
@@ -225,12 +226,6 @@ function RemediationRow({ item, now }: { item: TimelineItem; now: number }) {
       </p>
     </>
   );
-}
-
-/** `risk 0.84` in a detection item's title (the timeline item has no risk field of its own). */
-function riskFromTitle(title: string): number | null {
-  const match = /risk (\d(?:\.\d+)?)/.exec(title);
-  return match?.[1] ? Number(match[1]) : null;
 }
 
 /** One detection episode start; the title links to the node's detections, or to the list for the cluster. */

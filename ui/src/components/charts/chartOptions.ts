@@ -8,8 +8,10 @@
  */
 import { ScaleTypes, ToolbarControlTypes, TruncationTypes, type LineChartOptions } from '@carbon/charts';
 
+import { formatTimestamp } from '../../lib/format';
 import { formatSeriesValue, unitAxisTitle } from '../../lib/seriesFormat';
 import type { CarbonThemeName } from '../../theme/tokens';
+import { byteTicks, timeSpan, timeTickLabels, timeTicks } from './chartAxis';
 import type { DetectionMarker } from './detectionMarkers';
 import type { ChartSeries, Interval } from './seriesModel';
 
@@ -105,14 +107,42 @@ function formatTime(value: Date | number): string {
   return new Date(value).toISOString().slice(11, 19) + ' UTC';
 }
 
-export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
-  const { unit, compact = false } = input;
-  const maxPoints = Math.max(0, ...input.series.map((s) => s.points.length));
+/**
+ * The time axis: the samples edge to edge (the library would add half an hour on both sides of an
+ * hour of data), ticks at round UTC times, and markers only where the axis reaches.
+ */
+function timeAxis(input: CanvasOptionsInput) {
   const thresholds = [
     ...(input.markers?.length ? markerThresholds(input.markers, input.markerColor) : []),
     ...(input.steps?.length ? stepThresholds(input.steps, input.markerColor, input.accentColor ?? input.markerColor) : []),
     ...(input.detections?.length && input.bandColors ? detectionThresholds(input.detections, input.bandColors) : []),
   ];
+  const span = timeSpan(
+    input.series.flatMap((s) => s.points.map((p) => p.date)),
+    { keep: (input.steps ?? []).map((s) => s.ts), near: thresholds.map((t) => t.value) },
+  );
+  const ticks = span ? timeTicks(span, input.compact ? 4 : 6) : [];
+  const labels = timeTickLabels(ticks);
+  const label = new Map(ticks.map((tick, i) => [tick.getTime(), labels[i] as string]));
+  const shown = span ? thresholds.filter((t) => t.value >= span[0] && t.value <= span[1]) : thresholds;
+  return {
+    mapsTo: 'date',
+    scaleType: ScaleTypes.TIME,
+    title: input.compact ? undefined : 'Time (UTC)',
+    ...(span ? { domain: [...span] } : {}),
+    ticks: {
+      ...(ticks.length > 0 ? { values: ticks } : {}),
+      formatter: (tick: number | Date) => label.get(new Date(tick).getTime()) ?? formatTime(tick),
+    },
+    ...(shown.length > 0 ? { thresholds: shown } : {}),
+  };
+}
+
+export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
+  const { unit, compact = false } = input;
+  const maxPoints = Math.max(0, ...input.series.map((s) => s.points.length));
+  // The library pads the axis by a tenth above the highest value.
+  const highest = 1.1 * Math.max(0, ...input.series.flatMap((s) => s.points.map((p) => p.value)));
   const valueThresholds = (input.valueThresholds ?? []).map((t) => ({
     value: t.value,
     label: t.label,
@@ -124,15 +154,20 @@ export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
     height: input.height,
     animations: false,
     resizable: true,
+    timeScale: { addSpaceOnEdges: 0 },
+    grid: { x: { alignWithAxisTicks: true }, y: { alignWithAxisTicks: true } },
     axes: {
-      bottom: { mapsTo: 'date', scaleType: ScaleTypes.TIME, ...(thresholds.length > 0 ? { thresholds } : {}) },
+      bottom: timeAxis(input),
       left: {
         mapsTo: 'value',
         scaleType: ScaleTypes.LINEAR,
         title: compact ? undefined : unitAxisTitle(unit),
         ...(input.domain ? { domain: [...input.domain] } : {}),
         ...(valueThresholds.length > 0 ? { thresholds: valueThresholds } : {}),
-        ticks: { formatter: (tick: number | Date) => formatSeriesValue(Number(tick), unit) },
+        ticks: {
+          ...(unit === 'bytes' ? { values: byteTicks(highest, compact ? 3 : 5) } : {}),
+          formatter: (tick: number | Date) => formatSeriesValue(Number(tick), unit),
+        },
       },
     },
     color: { scale: input.colors },
@@ -141,7 +176,11 @@ export function buildChartOptions(input: CanvasOptionsInput): LineChartOptions {
     legend: { enabled: !compact, truncation: { type: TruncationTypes.FRONT_LINE, threshold: 24, numCharacter: 20 } },
     // Lines only: per-point markers are hundreds of SVG nodes. A lone sample can't draw a line, so it keeps its dot.
     points: { enabled: maxPoints <= 1 },
-    tooltip: { valueFormatter: (value: number) => formatSeriesValue(Number(value), unit) },
+    // Asked for the point's time as well as its value: the time is a Date.
+    tooltip: {
+      valueFormatter: (value: number | Date) =>
+        value instanceof Date ? (formatTimestamp(value.toISOString()) ?? '') : formatSeriesValue(Number(value), unit),
+    },
     toolbar: {
       enabled: !compact,
       numberOfIcons: 2,

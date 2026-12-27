@@ -10,9 +10,11 @@ import {
   findingDetailFixture,
   insufficientJob,
   queuedJob,
+  rejectedJob,
   validationFixture,
 } from '../../test/fixtures';
-import { renderRoute } from '../../test/render';
+import { renderWritable } from '../../test/render';
+import { remediationJobView } from './validationSummary';
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -34,8 +36,7 @@ async function suggestSection() {
 describe('Suggest a fix: requesting', () => {
   it('posts {grounded: true} and shows the queued job', async () => {
     let jobs: Remediation[] = [];
-    const { user, api } = renderRoute(PATH, {
-      initialWrites: 'unknown',
+    const { user, api } = renderWritable(PATH, {
       api: {
         'GET /api/v1/findings/:id': () => ({ body: { ...findingDetailFixture, remediations: jobs } }),
         'POST /api/v1/findings/:id/remediations': () => {
@@ -58,16 +59,17 @@ describe('Suggest a fix: requesting', () => {
   });
 
   it('always says the dashboard only advises', async () => {
-    renderRoute(PATH);
+    renderWritable(PATH);
     const section = await suggestSection();
-    expect(within(section).getByText('Advice only')).toBeInTheDocument();
-    expect(within(section).getByText(/never applies changes to your cluster/)).toBeInTheDocument();
+    const lead = within(section).getByText('Advice only: nothing here changes the cluster.');
+    // Quiet text, not a notice that is louder than the finding.
+    expect(lead.closest('.kp-notice')).toBeNull();
   });
 });
 
 describe('Suggest a fix: refusals', () => {
   async function ask(reply: Reply) {
-    const view = renderRoute(PATH, { initialWrites: 'unknown', api: { 'POST /api/v1/findings/:id/remediations': reply } });
+    const view = renderWritable(PATH, { api: { 'POST /api/v1/findings/:id/remediations': reply } });
     const section = await suggestSection();
     await view.user.click(within(section).getByRole('button', { name: 'Suggest a fix' }));
     return { ...view, section };
@@ -82,7 +84,7 @@ describe('Suggest a fix: refusals', () => {
   });
 
   it('403 writes-disabled is explained up front once the session knows', async () => {
-    renderRoute(PATH, { initialWrites: 'disabled' });
+    renderWritable(PATH, { initialWrites: 'disabled' });
     const section = await suggestSection();
     expect(within(section).getByRole('button', { name: 'Suggest a fix' })).toBeDisabled();
     expect(within(section).getByText('Writes are off in this auth mode')).toBeInTheDocument();
@@ -124,7 +126,7 @@ describe('Suggest a fix: refusals', () => {
 describe('Suggest a fix: job lifecycle over SSE', () => {
   it('follows queued, running and completed from remediation.updated events', async () => {
     let job: Remediation = { ...queuedJob, finding_id: criticalFinding.id };
-    const { stream } = renderRoute(PATH, {
+    const { stream } = renderWritable(PATH, {
       api: {
         'GET /api/v1/findings/:id': () => ({ body: { ...findingDetailFixture, remediations: [job] } }),
         'GET /api/v1/remediations/:id': () => ({ body: job }),
@@ -142,13 +144,13 @@ describe('Suggest a fix: job lifecycle over SSE', () => {
 
     job = { ...completedJob, id: job.id, finding_id: criticalFinding.id };
     stream.emit('remediation.updated', { id: job.id, finding_id: job.finding_id, state: 'completed', valid: true });
-    expect(await within(section).findByText('Completed', undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(await within(section).findByText('Ready to review, partly checked', undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(within(section).getByText('Select route reflectors by node-role.kubernetes.io/control-plane.')).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Suggest a fix' })).toBeEnabled();
   });
 
   it('shows the error of a failed job', async () => {
-    renderRoute(PATH, { api: findingWith([{ ...failedJob, finding_id: criticalFinding.id }]) });
+    renderWritable(PATH, { api: findingWith([{ ...failedJob, finding_id: criticalFinding.id }]) });
     const section = await suggestSection();
     expect(await within(section).findByText('Failed')).toBeInTheDocument();
     expect(within(section).getByText('No suggestion was produced')).toBeInTheDocument();
@@ -158,9 +160,9 @@ describe('Suggest a fix: job lifecycle over SSE', () => {
 
 describe('Suggestion rendering', () => {
   async function renderCompleted(job: Remediation = completedJob) {
-    const view = renderRoute(PATH, { api: findingWith([job]) });
+    const view = renderWritable(PATH, { api: findingWith([job]) });
     const section = await suggestSection();
-    await within(section).findByText('Completed');
+    await within(section).findByText(remediationJobView(job).label);
     return { ...view, section };
   }
 
@@ -215,9 +217,10 @@ describe('Suggestion rendering', () => {
     expect(within(chips).getByText(/not in the evidence pack/)).toBeInTheDocument();
   });
 
-  it('says what "valid" covers: schema, evidence and effect passed, the rest skipped, with each reason', async () => {
+  it('says what was checked and what was not, with each reason, and gives no checkmark for part of the checks', async () => {
     const { section } = await renderCompleted();
-    expect(within(section).getByText('Schema, evidence and effect checks passed; 4 checks skipped')).toBeInTheDocument();
+    const summary = within(section).getByText('3 passed, 4 not run').closest('.kp-status');
+    expect(summary).toHaveClass('kp-status--partial');
     expect(within(section).queryByText(/^Valid$/)).not.toBeInTheDocument();
     const table = within(section).getByRole('table', { name: 'Validation steps' });
     const rows = within(table).getAllByRole('row').slice(1);
@@ -226,7 +229,7 @@ describe('Suggestion rendering', () => {
     expect(within(rows[2]!).getByText('Effect check')).toBeInTheDocument();
     expect(within(rows[2]!).getByText('Passed')).toBeInTheDocument();
     expect(within(rows[2]!).getByText('selects the same 1 node today and after the upgrade (cp-1)')).toBeInTheDocument();
-    expect(within(rows[3]!).getByText('Skipped')).toBeInTheDocument();
+    expect(within(rows[3]!).getByText('Not run')).toBeInTheDocument();
     expect(within(rows[3]!).getByText('no offline schemas bundled')).toBeInTheDocument();
     expect(within(rows[4]!).getByText('validation.dryRun is off')).toBeInTheDocument();
     expect(within(rows[5]!).getByText('policy engine is none')).toBeInTheDocument();
@@ -280,8 +283,8 @@ describe('Suggestion rendering', () => {
   });
 
   it('shows a job whose answer failed the schema (no suggestion) with its validation steps', async () => {
-    const job: Remediation = { ...insufficientJob, suggestion: null };
-    const { section } = await renderCompleted(job);
+    const { section } = await renderCompleted(rejectedJob);
+    expect(within(section).getByText('Failed: rejected by the schema check')).toBeInTheDocument();
     expect(within(section).getByText('The answer was not usable')).toBeInTheDocument();
     expect(within(section).getByRole('table', { name: 'Validation steps' })).toBeInTheDocument();
   });
@@ -289,7 +292,7 @@ describe('Suggestion rendering', () => {
   it('lists past suggestions, newest first, as earlier items', async () => {
     const older: Remediation = { ...completedJob, id: 's_old', created_at: '2026-12-14T09:00:00Z' };
     const newer: Remediation = { ...failedJob, finding_id: criticalFinding.id, created_at: '2026-12-15T12:00:00Z' };
-    renderRoute(PATH, { api: findingWith([older, newer]) });
+    renderWritable(PATH, { api: findingWith([older, newer]) });
     const section = await suggestSection();
     await within(section).findByText('No suggestion was produced');
     expect(within(section).getByText(/Earlier suggestion/)).toBeInTheDocument();
@@ -306,7 +309,7 @@ describe('Suggestion rendering', () => {
 
 describe('Suggestion section while the finding loads', () => {
   it('waits for the finding', async () => {
-    renderRoute(PATH);
+    renderWritable(PATH);
     await waitFor(() => expect(screen.getByRole('region', { name: 'Suggestions' })).toBeInTheDocument());
   });
 });

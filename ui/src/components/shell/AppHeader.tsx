@@ -1,6 +1,7 @@
 import { Header, HeaderGlobalBar, HeaderMenuButton, HeaderName, SkipToContent } from '@carbon/react';
 import { Link as RouterLink } from 'react-router';
 
+import { NotificationCenter } from '../feedback/NotificationCenter';
 import { AuthMenu } from './AuthMenu';
 import { LiveIndicator } from './LiveIndicator';
 import { ThemeMenu } from './ThemeMenu';
@@ -22,8 +23,8 @@ export interface AppHeaderProps {
 /**
  * Carbon UI shell header. HeaderName defaults its prefix to "IBM"; KubePulse is not an IBM
  * product, so prefix="" (docs/specs/ui-design.md, "Identity").
- * Global actions: LiveIndicator, ThemeMenu and AuthMenu (sign in or out with a dashboard token); the
- * notification bell lands with the notification surfaces. All three stay reachable at 360 px.
+ * Global actions: LiveIndicator, the notification bell, ThemeMenu and AuthMenu (sign in or out with a
+ * dashboard token). All four stay reachable at 360 px.
  */
 export function AppHeader({ showMenuButton, menuOpen, onToggleMenu, compact, inertProps }: AppHeaderProps) {
   return (
@@ -45,6 +46,7 @@ export function AppHeader({ showMenuButton, menuOpen, onToggleMenu, compact, ine
       </HeaderName>
       <HeaderGlobalBar>
         <LiveIndicator compact={compact} />
+        <NotificationCenter />
         <ThemeMenu />
         <AuthMenu />
       </HeaderGlobalBar>

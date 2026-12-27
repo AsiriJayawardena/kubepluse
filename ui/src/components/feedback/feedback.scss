@@ -1,6 +1,8 @@
 // Toast stack and banner layout (docs/specs/ui-design.md, "Toasts", "Banner"). Layout only: the
 // borderless rules (no stripe, no outline, backgrounds) are in src/theme/overrides.scss.
 @use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '../../motion/motion';
 
 // Top right, below the 48px UI shell header. Above the header and side nav (Carbon z-index 8000),
 // below modals (9000), so the sign-in dialog still covers it.
@@ -19,6 +21,33 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+// A toast slides in and fades out. The one that leaves gives up its room at once, with the gap below
+// it, so its neighbours glide into it (ToastRegion).
+.kp-toasts__item {
+  @include motion.presence(translateX($spacing-07), none);
+
+  &[data-kp-leaving] {
+    block-size: 0;
+    margin-block-end: -$spacing-03;
+  }
+}
+
+// "2 more" lies on the page like a toast does.
+.kp-toasts__more {
+  background-color: $layer-01;
+}
+
+// Unread notifications: a dot on the bell's corner; the number is in the button's name.
+.kp-bell__dot {
+  position: absolute;
+  border-radius: 50%;
+  background-color: var(--kp-accent);
+  block-size: $spacing-03;
+  inline-size: $spacing-03;
+  inset-block-start: $spacing-04;
+  inset-inline-end: $spacing-04;
 }
 
 // Carbon `.cds--toast-notification` and `.cds--actionable-notification` (its toast form, for a toast

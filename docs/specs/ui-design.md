@@ -117,7 +117,7 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
 
   Over the content (`md` overlay, small-screen drawer) it traps focus, closes on Escape, a scrim click or a followed link, and returns focus to the control that opened it. While open it is a modal dialog (`role="dialog"`, `aria-modal`, labelled "Navigation") and the header and page behind it are `inert`. A modal opened over it (the sign-in dialog after a 401) owns the keyboard: the nav's Tab trap and Escape handling stand down, the nav is `inert` meanwhile, and Escape closes only the topmost layer. The nav is pinned to the viewport (below the header, one viewport tall), so its foot control stays visible on long pages. A skip-to-content link comes first in the header.
 - **Entries, grouped** under small headings (`label-01`, `$text-helper`), separated by space, not lines:
-  - **Monitor:** Overview, Nodes, Detections, Timeline
+  - **Monitor:** Overview, Map, Nodes, Detections, Timeline
   - **Upgrade:** Upgrade readiness, Findings, Rollouts
   - **Investigate:** Incidents, Fixes, Workloads
   - **System:** Settings, Audit log
@@ -171,6 +171,50 @@ Each level has a distinct icon **shape** (pick the matching icons from Carbon's 
   - **System health:** `/readyz` `checks.events` is shown with the other readiness checks on Settings ("Settings", below): rows, buffer, last write, and the informer's list failure with a plain explanation.
 - **Cohort chart feature:** a menu of catalogue features, defaulting to the top reason detection's `series_feature`, else `probe_success:cross_node_pod`. Requests ask for at most 240 points over the rollout's span. When the metrics store is down the chart shows its notice and the rest of the page stays.
 - **Toggles:** Carbon's `Toggle` draws its on state in `$support-success` (green), so binary view options use a `Checkbox` instead.
+
+### Cluster map (`/map`)
+
+The tenth view (api.md "Map"). It shows where things run, what reaches them, and what can hold up an upgrade. It is for looking only: nothing on the page changes the cluster.
+
+**The page** fills the window below the header: the title with one status line ("Upgrade to 1.35: 2 of 4 nodes done. 2 pods need attention."), a toolbar, the map, and a key that names each sign in use.
+
+- **Toolbar:** By node or By app (Carbon `ContentSwitcher`), the namespace, three checkboxes (System parts, on; Only problems, off; All connections, off), a search, and zoom out, Fit and zoom in. Below `md` the checkboxes and the namespace collapse behind "Filters".
+- **Left lane**, with a small heading each: From outside (Ingress, shown by its host names), Services, Guards (budgets and webhooks), Settings that pick nodes.
+- **The rest:** by node, one box per node; by app, one box per namespace. A box holds blocks, one per app, each with the app's name and its pods as squares. System parts come last in a box, under their own heading. Pods without a node have a box of their own, "Waiting for a node".
+
+**Signs.** Every state has a shape, a word and a colour; the word is in the tooltip, the panel, the key and the button's name.
+
+| Part | State | Look |
+|---|---|---|
+| Pod (26 px square) | Ready | Filled `--kp-accent`, no icon |
+| | Starting | Outline in `--kp-accent`, half-filled circle |
+| | Failing, Not ready, No node found | Filled `$support-error`, × |
+| | Cannot be moved | Filled `$support-caution-minor`, ! |
+| | Leaving | Outline in `$icon-secondary`, no icon |
+| Node, app, service, guard | | Its `StateLabel` beside the name, only where there is something to say: Not ready, Cordoned, Draining, Upgrading, Upgraded, Waiting, Nothing answers, Holds up worker-2, Would hold up a drain |
+| Any part with an open finding | Next upgrade | The `SeverityLabel` icon of its worst finding |
+
+- A failing pod's word comes from its reason: "Image cannot be pulled", "Keeps crashing", "Ran out of memory", "A setting it needs is missing", else "Failing" with the reason in Plex Mono.
+- **Lines** are quiet curves behind the labels, so no line crosses a word. They are drawn for problems (nothing answers behind a service, a budget holds a node, a setting would lose nodes) and for the picked part. "All connections" adds the rest, faint. It is off by default, because on a small cluster it is already a tangle.
+- **A setting that picks nodes** draws a line to each node it picks today; the lines to nodes it would lose are dashed and end in ×. The panel says it in words: "Picks 1 node today, none after the upgrade to 1.24."
+
+**Picking a part** (a click, or Enter on it) opens the details and lights up what it is connected to. The others step back: squares and lines go to 30% opacity, names to `$text-helper`, which still reads at 4.5:1. Escape, the same part again or an empty place ends it.
+
+**Details** (a panel on the right, 340 px; a bottom sheet below `md`): name, kind, `StateLabel`; what is wrong, from the stored incident ("likely cause", linked) or finding (its message, linked), fetched when the panel opens; the facts; "Connected to", where each entry picks that part; and a link to the part's own page. A pod has no page, so its panel links to its app. When nothing is stored about a failing pod, the panel says "No incident yet" and never guesses a cause.
+
+**The address holds the view:** `?by=app&ns=shop&problems=1&pick=app:apps/Deployment/shop/web`. Node, workload, incident and finding pages have "Show on the map", which links to that part. A picked part that has gone says "No longer in the cluster".
+
+**Live.** The page asks core every 5 s while it is visible, and at once after an incident, finding or rollout event. The status line shows the time of the last answer; an answer that did not change moves nothing. The box under the pointer, or with focus in it, never moves: changes there wait until the pointer leaves.
+
+**Large clusters.** At level `nodes` a node is one square of 34 px in a box per zone and pool; at level `groups` a box shows the group's counts and opens into its nodes. A list "Needs attention" stands first in the left lane. Picking a node opens its pods in the panel. What core left out is said in words ("1,240 more apps: open Workloads"), never silently.
+
+**Keyboard and screen readers.** The map is one tab stop. Arrow keys move between parts, Home and End to the first and last of a box, Enter picks, Escape ends, `+`, `-` and `0` zoom and fit. Every part is a real button whose name says what it is, where and in which state ("Pod of checkout on worker-1: image cannot be pulled"). The lines are hidden from screen readers; "Connected to" carries the same information.
+
+**Zoom and move.** The wheel and a pinch zoom at the pointer, dragging moves, from 30% to 240%. Below 60% app names hide and node names grow. The page itself never scrolls sideways.
+
+**Below `md`** there is no canvas: the same parts are a list, problems first, then one expandable row per node or app.
+
+**States.** Loading is a skeleton with four boxes. While core is still reading the cluster a notice says so. Resources core could not list are named in a notice ("Ingresses could not be read, so ways from outside may be missing"). An error and a stale answer keep the last map with the usual notices. The key ends with "Not drawn: Secrets, volumes, network policies, traffic".
 
 ### Workloads (`/workloads`)
 
@@ -311,13 +355,15 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | `finding.created` | critical or high | error or warning | Toast + panel |
 | `finding.created` | medium, low or info | info | Panel |
 | `finding.resolved` | any | info | Panel |
-| `assessment.updated` | phase `Completed` or `Failed` | info or error | Toast + panel |
+| `assessment.updated` | phase `Completed` or `Failed` | info or error | Toast with "View findings" (none on Upgrade readiness, which updates in place) + panel |
 | `recommendation.changed` | to `pause` | error | Banner on that rollout's page, toast elsewhere, panel |
 | `recommendation.changed` | to `investigate` | warning | Toast + panel |
 | `recommendation.changed` | to `continue` | info | Panel |
 | `detection.created` | risk ≥ `investigate` | warning | Panel |
 | `detection.created` | `late: true` (data-formats §5 "Late windows"); every late event arriving within 3 s of the previous one joins one group | info | One toast per group with "View detections", for example "6 detections for 10:52–10:57 UTC arrived late" (the metrics store was unreachable; they stay at their own times) |
-| `remediation.updated` | validated, failed or unsafe | info, warning or error | Toast + panel |
+| `remediation.updated` | `completed` with `valid: true` | info | Toast with "View suggestion" (none on that finding's page, which updates in place) + panel |
+| `remediation.updated` | `completed` with `valid: false`, or `failed` | warning | The same. The event does not say whether a patch is flagged unsafe; the finding's page does |
+| `remediation.updated` | `queued`, `running`, or a pull request changed (`pull_request_state` is set) | none | The finding's page updates in place |
 | `agent.silent` / `agent.recovered` | any | warning / info | Panel; overview tile |
 | `incident.opened` | high or critical | error | Toast with "View incident" (none on that incident's page) + panel; overview tile |
 | `incident.opened` | medium | warning | Toast with "View incident" (none on that incident's page) + panel; overview tile |
@@ -359,16 +405,18 @@ Carbon productive type tokens. Ids, YAML and metric names use `code-01` / `code-
 
 ## Motion
 
-Motion shows what changed and where it went. It never delays data and never decorates. Durations and curves are Carbon's motion tokens, always the productive curves, except for the verdict of a fix (expressive). There is no animation library: CSS transitions, and React Router's view transitions where the browser has them.
+Motion shows what changed and where it went. It never delays data and never decorates. Durations and curves are Carbon's motion tokens, always the productive curves, except for the verdict of a fix (expressive). There is no animation library: CSS transitions and animations, and the browser's own Web Animations. React Router's view transitions are not used: it replays them on back and forward, and while one runs the page is a picture that takes no clicks.
 
 | Where | Behaviour | Duration |
 |---|---|---|
-| Page change | Only the content region cross-fades; header and nav stay still. Back and forward do not animate | `$duration-moderate-01` (150 ms) |
-| Loading | A skeleton with the layout of the page it stands for, shown only after 150 ms; the content fades in. A page keeps its real title while it loads when the link already knew it | `$duration-moderate-01` |
+| Page change | The new page takes the old one's place at once and fades in, in the content region only; header and nav stay still. Back and forward do not animate | `$duration-moderate-01` (150 ms) |
+| Loading | A skeleton with the layout of the page it stands for, shown only after 150 ms; the content fades in. A page keeps its real title while it loads when the link already knew it. Everything is asked for at once, and a section appears when the one above it has its content or its error, so nothing moves down while it is read | `$duration-moderate-01` |
 | Live rows | Up to five new rows fade in with a `--kp-accent-subtle` tint, removed rows fade out, neighbours slide. While the reader has scrolled into the list, or points at it or has focus in it, new rows wait behind a button "3 new incidents" | `$duration-fast-02` (110 ms), the tint `$duration-slow-02` (700 ms) |
 | Numbers, badges, states | The new value shows at once and its tint fades. Nothing counts up | `$duration-slow-02` |
 | Charts | The library's animation stays off; the first drawing fades in once | `$duration-moderate-01` |
 | Nav, panels, drawers, modals | Slide and fade with `transform` and `opacity`, in and out | `$duration-moderate-02` (240 ms) |
+| Map: other view or filter | Each square glides from its old place to its new one, then the lines fade in | `$duration-slow-01` (400 ms) |
+| Map: live change | A new pod fades in, one that left fades out, its neighbours glide. Zoom buttons and Fit glide too; wheel, pinch and drag follow the hand directly | `$duration-moderate-02` (240 ms) |
 | Toasts | Slide in, fade out, neighbours slide. More than three collapse into "2 more", which opens the panel | `$duration-moderate-02` |
 | Long jobs | The text of the stage cross-fades when the stage changes; only the active stage's spinner loops | `$duration-fast-02` |
 | Verdict of a fix | "Worked" and "Undone" fade in once. "Undo failed" appears at once | `$duration-slow-01` (400 ms) |
@@ -381,7 +429,7 @@ Motion shows what changed and where it went. It never delays data and never deco
 ## Moving between pages
 
 - A followed link opens at the top of its page and moves focus to the title; back and forward return to the old position. A link to a section scrolls to it and focuses its heading.
-- A load error offers "Try again". When a lazily loaded page file is gone because core was upgraded, the page says "KubePulse was updated" and offers "Reload".
+- A load error offers "Try again". When the file of a page cannot be loaded, the page asks core whether it answers: if it does, core was upgraded and the file is gone, so the page says "KubePulse was updated" and offers "Reload"; if it does not, the page says "KubePulse does not answer" and offers "Try again".
 
 ## Accessibility
 
@@ -402,8 +450,9 @@ Motion shows what changed and where it went. It never delays data and never deco
 | No sideways scroll | The Playwright screenshot run (Phase 4) fails a route whose page is wider than a 360 px viewport; until then the manual screenshot check reports it. Unit tests cover the shell modes and the table card layout by stubbing `matchMedia` widths |
 | Approval guards | Unit tests: never focused by the app, Enter elsewhere sends nothing, the tick clears on a new plan, the one-second guard, one request per double click, the hash sent is the hash shown, no approval on any other route or while fixing is off or paused |
 | Checkmarks are honest | A unit test over every combination of check results: a checkmark appears only when all ran and passed |
+| The map never guesses | Unit tests of its model: every pod state has a word and a shape, lines are drawn only for problems and the picked part unless asked for, and a part without a stored incident or finding shows no cause |
 | Motion lives in one place | A unit test reads the sources: `transition`, `animation` and `@keyframes` appear only in `ui/src/motion/` and `ui/src/theme/` |
 | Reduced motion | Unit tests with `matchMedia` answering "reduce": no page transition and no scripted animation runs. Playwright reads computed styles |
-| Bundle size | `scripts/check-dist.mjs` fails the build above 255 kB for the main script, 125 kB for the main CSS or 25 kB for the fixes chunk (gzip). The CSS limit drops to 85 kB once only the used Carbon components are imported |
+| Bundle size | The shell and the overview are the main script; every other view is a file of its own, fetched in the background once the first page is up. `scripts/check-dist.mjs` fails the build above 200 kB for the main script, 125 kB for the main CSS, 25 kB for the fixes chunk or 30 kB for the map chunk (gzip). The CSS limit drops to 85 kB once only the used Carbon components are imported |
 | Mock API never shipped | `src/mock/` and `src/test/` are dev and test only: ESLint blocks imports of them from app code, and `scripts/check-dist.mjs` fails the build if the mock's sentinel or fixture data reaches `dist/` |
 | Reference page | A dev-only `/__design` route shows tokens, the palette, status labels and every notification surface in both themes |

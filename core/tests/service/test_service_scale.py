@@ -58,7 +58,11 @@ def test_the_mode_cuts_requests_and_a_rollouts_points_at_5000_nodes() -> None:
 
 
 def test_the_report_runs_end_to_end_at_a_small_scale() -> None:
-    doc = report(ClusterShape(nodes=500, pods=15_000), 0.02, snapshot=True, trace_snapshot=True)
+    shape = ClusterShape(nodes=500, pods=15_000)
+    doc = report(shape, 0.02, snapshot=True, trace_snapshot=True, maps=[SHAPE])
     assert doc["memory_on"]["full_shape_bytes"]["total"] < doc["memory_off"]["full_shape_bytes"]["total"]
     assert doc["snapshot_on"]["objects"] == doc["snapshot_off"]["objects"]
     assert "| pods |" in markdown(doc)
+    off, on = doc["map"]
+    assert (off["level"], off["bytes"], off["gzip_bytes"]) == (on["level"], on["bytes"], on["gzip_bytes"])
+    assert "| pods (off) | 20 | 600 |" in markdown(doc)

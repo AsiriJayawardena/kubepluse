@@ -1,11 +1,11 @@
 import { Button, CodeSnippet, Link } from '@carbon/react';
-import { useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useMemo, useState } from 'react';
 
 import { useWriteAccess } from '../../api/access';
 import { openSignIn, useAuth } from '../../api/auth';
 import { isActiveAnalysis, useAnalysis, useRequestAnalysis } from '../../api/hooks/analyses';
 import type { IncidentDetail } from '../../api/types';
+import { AdviceNote } from '../../components/data/AdviceNote';
 import { Disclosure } from '../../components/data/text';
 import { Notice } from '../../components/feedback';
 import { useNow } from '../../lib/useNow';
@@ -13,7 +13,6 @@ import { INSTALL_HINT } from '../findings/remediationErrors';
 import { describeAnalysisRefusal, EXPLAIN_WRITES_DISABLED, type AnalysisRefusal } from './analysisErrors';
 import { analysisAnchor } from './analysisModel';
 import { AnalysisCard } from './AnalysisCard';
-import { EXPLAIN_ANCHOR } from './incidentModel';
 
 function RefusalNotice({ refusal }: { refusal: AnalysisRefusal }) {
   const { signedIn } = useAuth();
@@ -55,7 +54,7 @@ function RefusalNotice({ refusal }: { refusal: AnalysisRefusal }) {
 /**
  * Explain with AI (docs/specs/ui-design.md, "Explain with AI"): asks core for an LLM analysis of the
  * incident, follows the job (SSE `analysis.updated`, polling while it runs), and shows the latest
- * analysis with its evidence, checks and checked actions; earlier ones on request. Advise only:
+ * analysis with its evidence, checks and checked actions; earlier ones on request. Advice only:
  * nothing here applies a change, and there is no apply control.
  */
 export function ExplainWithAI({ incident }: { incident: IncidentDetail }) {
@@ -67,7 +66,6 @@ export function ExplainWithAI({ incident }: { incident: IncidentDetail }) {
   const [turnedOff, setTurnedOff] = useState(false);
   const [retryUntil, setRetryUntil] = useState<number | null>(null);
   const now = useNow(retryUntil === null ? 3_600_000 : 1_000);
-  const { hash } = useLocation();
 
   const ids = incident.analyses;
   const shownId = followed?.id ?? ids.at(-1) ?? null;
@@ -76,11 +74,6 @@ export function ExplainWithAI({ incident }: { incident: IncidentDetail }) {
   const onPage = useMemo(() => new Set(incident.changes.map((c) => c.id)), [incident.changes]);
   // Same query as the card's (deduplicated): whether the shown job is still running.
   const shown = useAnalysis(shownId);
-
-  // A toast's "View analysis" lands on `#explain`; the router does not scroll to fragments by itself.
-  useEffect(() => {
-    if (hash === `#${EXPLAIN_ANCHOR}`) document.getElementById(EXPLAIN_ANCHOR)?.scrollIntoView?.({ block: 'start' });
-  }, [hash]);
 
   const writesOff = writes === 'disabled';
   const busy = request.isPending || isActiveAnalysis(shown.data?.state);
@@ -106,11 +99,11 @@ export function ExplainWithAI({ incident }: { incident: IncidentDetail }) {
 
   return (
     <>
-      <Notice
-        kind="info"
-        title="Advise only: KubePulse never applies changes"
-        body="On request, KubePulse sends this incident's evidence, redacted, to the configured LLM provider, then checks the answer and every suggested action. Review what it suggests, then apply it yourself, for example with kubectl or through your GitOps repository."
-      />
+      <AdviceNote lead="Advice only: nothing here changes the cluster.">
+        On request, KubePulse sends this incident&apos;s evidence, redacted, to the configured model, then checks the answer
+        and every suggested action. Review what it suggests, then apply it yourself, for example with kubectl or through your
+        GitOps repository.
+      </AdviceNote>
       <div className="kp-suggestions__actions kp-explain__actions">
         <Button kind="primary" size="md" onClick={ask} disabled={writesOff || turnedOff || busy || waitSeconds > 0}>
           {request.isPending ? 'Requesting…' : again ? 'Explain again' : 'Explain with AI'}

@@ -1,0 +1,142 @@
+// The notification panel (docs/specs/ui-design.md, "Notification panel"), in the file of the lazy
+// panel. No border on any side, no divider lines: items are apart by space.
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+@use '@carbon/styles/scss/utilities/box-shadow' as *;
+@use '../../motion/motion';
+
+// Carbon `.cds--header-panel--expanded`: grows its width, 16rem wide, with a line at each side.
+.cds--header-panel.kp-panel {
+  @include motion.still;
+  @include motion.presence(translateX(100%));
+  @include box-shadow;
+
+  display: flex;
+  overflow: hidden;
+  flex-direction: column;
+  border: 0;
+  inline-size: min(100vw, 25rem);
+}
+
+.kp-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: $spacing-05 $spacing-05 $spacing-03;
+}
+
+.kp-panel__heading {
+  @include type.type-style('heading-02');
+
+  color: $text-primary;
+
+  &:focus-visible {
+    outline: 2px solid $focus;
+    outline-offset: $spacing-01;
+  }
+}
+
+.kp-panel__filters {
+  display: grid;
+  gap: $spacing-05;
+  grid-template-columns: 1fr 1fr;
+  padding: 0 $spacing-05 $spacing-05;
+}
+
+.kp-panel__list {
+  overflow: hidden auto;
+  flex: 1 1 auto;
+  padding: 0 $spacing-03 $spacing-05;
+
+  // Notices, the empty state and the skeleton line up with the entries' text.
+  > .kp-notice,
+  > .kp-empty,
+  > .kp-loading {
+    margin-inline: $spacing-03;
+  }
+}
+
+.kp-panel__day {
+  @include type.type-style('label-01');
+
+  padding: $spacing-04 $spacing-03 $spacing-02;
+  color: $text-helper;
+}
+
+.kp-panel__item {
+  position: relative;
+  display: grid;
+  align-items: start;
+  padding: $spacing-04 $spacing-03;
+  gap: $spacing-04;
+  grid-template-columns: auto 1fr auto;
+}
+
+.kp-panel__item--link:hover {
+  background-color: $layer-hover-01;
+}
+
+.kp-panel__icon--info {
+  fill: $support-info;
+}
+
+.kp-panel__icon--success {
+  fill: var(--kp-accent);
+}
+
+.kp-panel__icon--warning {
+  fill: $support-warning;
+}
+
+.kp-panel__icon--error {
+  fill: $support-error;
+}
+
+.kp-panel__text {
+  min-inline-size: 0;
+}
+
+// Carbon `.cds--link`: the whole entry is the link's target.
+.kp-panel__title,
+.kp-panel__title.cds--link {
+  @include type.type-style('heading-compact-01');
+
+  color: $text-primary;
+  overflow-wrap: anywhere;
+}
+
+.kp-panel__title.cds--link::after {
+  position: absolute;
+  content: '';
+  inset: 0;
+}
+
+.kp-panel__body {
+  @include type.type-style('body-compact-01');
+
+  margin-block-start: $spacing-01;
+  color: $text-secondary;
+  overflow-wrap: anywhere;
+}
+
+.kp-panel__time {
+  @include type.type-style('label-01');
+
+  margin-block-start: $spacing-02;
+  color: $text-helper;
+}
+
+.kp-panel__dot {
+  border-radius: 50%;
+  background-color: var(--kp-accent);
+  block-size: $spacing-03;
+  inline-size: $spacing-03;
+  margin-block-start: $spacing-02;
+}
+
+.kp-panel__foot {
+  @include type.type-style('body-compact-01');
+
+  padding: $spacing-05;
+}

@@ -139,7 +139,7 @@ describe('IncidentsView: filters and paging', () => {
 describe('IncidentsView: states', () => {
   it('shows skeletons, then empty states that say what opens an incident', async () => {
     const loading = renderRoute('/incidents', { api: { 'GET /api/v1/incidents': never } });
-    expect(screen.getByRole('status', { name: 'Loading open incidents' })).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Loading open incidents' })).toBeInTheDocument();
     loading.unmount();
 
     renderRoute('/incidents', { api: { 'GET /api/v1/incidents': { body: { items: [], next_cursor: null } } } });

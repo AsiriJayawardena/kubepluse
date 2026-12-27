@@ -11,7 +11,7 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
-import { EmptyState, TableLoading } from '../../components/data/states';
+import { EmptyState, Loading, TableLoading } from '../../components/data/states';
 import { ClampedText, EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
@@ -270,10 +270,23 @@ export function WorkloadDetailView() {
     },
   ];
 
+  const header = <PageHeader title={name} documentTitle={`Workload ${ns}/${name}`} breadcrumbs={CRUMBS} description={`${kind} in namespace ${ns}`} />;
+  // Like the other detail pages: the rest follows once core has answered for the workload itself.
+  if (workload.isPending) {
+    return (
+      <Grid>
+        <Column sm={4} md={8} lg={16}>
+          {header}
+          <Loading what="this workload" />
+        </Column>
+      </Grid>
+    );
+  }
+
   return (
     <Grid>
       <Column sm={4} md={8} lg={16}>
-        <PageHeader title={name} documentTitle={`Workload ${ns}/${name}`} breadcrumbs={CRUMBS} description={`${kind} in namespace ${ns}`} />
+        {header}
         <Section id="summary" title="Summary" description="What KubePulse knows about this workload.">
           {missing ? (
             <Notice
@@ -288,7 +301,6 @@ export function WorkloadDetailView() {
           ) : (
             <DataNotices query={workload} what="this workload" />
           )}
-          {workload.isPending ? <TableLoading what="this workload" columns={['Status', 'Replicas', 'Pods', 'Images']} rows={1} /> : null}
           <KeyValueList label={`Summary of ${what}`} items={summary} />
         </Section>
         {detail ? (
