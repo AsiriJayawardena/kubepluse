@@ -1,7 +1,7 @@
 """The `kubepulse` command-line interface.
 
 Implemented: `version`, `snapshot validate`, `analyze`, `diff`, `kb validate`, `openapi`, `serve`,
-`replay`, `models list` and `models fetch`. The other commands are registered so that
+`fixer`, `replay`, `models list` and `models fetch`. The other commands are registered so that
 `kubepulse --help` shows the full surface, and exit with code 2 until their phase lands.
 
 ```
@@ -16,6 +16,8 @@ kubepulse relnotes build [--first 1.24] [--last 1.37] [--ref master] [--commit S
 kubepulse serve [--config FILE] [--context CTX] [--namespace NS] [--data-dir DIR] [--kb DIR]
                 [--token-file FILE] [--llm-api-key-file FILE] [--metrics-auth-dir DIR]
                 [--ui-dir DIR] [--host ADDR] [--port 8080] [--metrics-port 8081] [--no-leader-elect]
+kubepulse fixer (--allow-namespace NS | --allow-object APIVERSION/KIND/NAMESPACE/NAME) ...
+                [--max-per-hour 4] [--namespace NS] [--port 8081]
 kubepulse replay --frame FILE [--config FILE] [--detector NAME ...] [--model-path DIR]
                  [--context FILE] [--start TS] [--end TS] [--seed N] [--run-id ID ...]
                  [--data-dir DIR] [--per-window] [--out FILE]
@@ -482,6 +484,70 @@ def _cmd_models_fetch(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# ---------------------------------------------------------------- fixer
+
+
+def _cmd_fixer(args: argparse.Namespace) -> int:
+    from kubepulse.fixer.allow import AllowList, NotAllowedError
+    from kubepulse.fixer.run import StartError, run
+
+    namespace = args.namespace or os.environ.get("POD_NAMESPACE") or ""
+    try:
+        allowed = AllowList.from_flags(
+            args.allow_namespace, args.allow_object, own_namespace=namespace, max_per_hour=args.max_per_hour
+        )
+        run(namespace, allowed, port=args.port, log_level=args.log_level)
+    except (NotAllowedError, StartError) as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    return EXIT_OK
+
+
+def _add_fixer_parser(commands: Any) -> None:
+    from kubepulse.service.defaults import METRICS_PORT
+
+    fixer = commands.add_parser(
+        "fixer",
+        help="Run the fixer: it applies changes that a person approved, and undoes them (ADR-0011)",
+        description=(
+            "Apply approved changes to workloads, and put the old values back when a change does not work. "
+            "Runs only in a pod, with its own ServiceAccount. The flags decide what it may change, and "
+            "nothing in the cluster can add to them. Exit 2 when start-up is refused."
+        ),
+    )
+    fixer.add_argument(
+        "--allow-namespace",
+        action="append",
+        default=[],
+        metavar="NS",
+        help="Allow changes to Deployments, StatefulSets, DaemonSets and PodDisruptionBudgets in this "
+        "namespace (repeatable)",
+    )
+    fixer.add_argument(
+        "--allow-object",
+        action="append",
+        default=[],
+        metavar="APIVERSION/KIND/NAMESPACE/NAME",
+        help="Allow changes to this one object (repeatable), for example v1/ConfigMap/kube-system/coredns; "
+        "without a namespace for a cluster-scoped one: crd.projectcalico.org/v1/BGPPeer//my-peer",
+    )
+    fixer.add_argument(
+        "--max-per-hour",
+        type=int,
+        default=4,
+        metavar="N",
+        help="How many changes it makes in an hour, undos not counted (1 to 20, default 4)",
+    )
+    fixer.add_argument(
+        "--namespace", metavar="NS", help="KubePulse's own namespace (default: $POD_NAMESPACE)"
+    )
+    fixer.add_argument(
+        "--port", type=int, default=METRICS_PORT, help="Port for /healthz, /readyz and /metrics"
+    )
+    fixer.add_argument("--log-level", default="info", choices=("debug", "info", "warning", "error"))
+    fixer.set_defaults(func=_cmd_fixer)
+
+
 # ---------------------------------------------------------------- serve
 
 
@@ -716,6 +782,7 @@ def build_parser() -> argparse.ArgumentParser:
     openapi.set_defaults(func=_cmd_openapi)
 
     _add_serve_parser(commands)
+    _add_fixer_parser(commands)
 
     replay_p = commands.add_parser(
         "replay",

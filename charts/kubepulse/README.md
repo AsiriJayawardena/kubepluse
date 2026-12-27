@@ -11,7 +11,7 @@ risk introduced by version upgrades. The project overview is in the repository `
 
 | Installed now | Arrives later |
 |---|---|
-| CRDs `UpgradeAssessment`, `RolloutMonitor`, `NodeFacts`, `NodeReport` | the NodeFacts/NodeReport admission policy (`security.admissionPolicy`) |
+| CRDs `UpgradeAssessment`, `RolloutMonitor`, `NodeFacts`, `NodeReport`, `RemediationFix` (used only by approved fixes, ADR-0011) | the NodeFacts/NodeReport admission policy (`security.admissionPolicy`) |
 | Namespaces `kubepulse-system` and `kubepulse-agent` with Pod Security labels | the dashboard ingress |
 | ServiceAccounts; enumerated, least-privilege RBAC for core, agent and kube-state-metrics | dry-run RBAC plus its admission guard (`remediation.validation.dryRun`, Phase 3) |
 | PriorityClass `kubepulse-agent-critical` | a canary NetworkPolicy |
@@ -93,8 +93,9 @@ the store was unreachable at the time).
 | `RolloutMonitor` | `rmon` | Cluster | users, UI or core (`spec`); core (`status`) |
 | `NodeFacts` | `nf` | Cluster | the agent on that node (`status`) |
 | `NodeReport` | `nr` | Cluster | the agent on that node (`status`) |
+| `RemediationFix` | `rfix` | Namespaced (`kubepulse-system`) | core (`spec`); the fixer (`status`). None exist while approved fixes are off (ADR-0011) |
 
-All four are in the category `kubepulse` (`kubectl get kubepulse`), use group
+All five are in the category `kubepulse` (`kubectl get kubepulse`), use group
 `kubepulse.example.io/v1alpha1` (a placeholder until a real domain exists), have structural schemas
 and a status subresource. `spec.targetVersion` must match `^1\.[0-9]{1,2}$`.
 

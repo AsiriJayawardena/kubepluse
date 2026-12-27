@@ -237,7 +237,7 @@ ROWS = [
         a_fix(CHECKED, approval=approved()),
         REFUSED,
         others=Recent(changes=4),
-        says="4 changes",
+        says="one hour (4)",
     ),
     Row(
         CHECKED,
@@ -286,6 +286,14 @@ ROWS = [
         a_fix(APPLYING, applied=intent(300)),
         VERIFYING,
         seen=Seen(fields=(OTHER, FIX)),
+    ),
+    Row(
+        APPLYING,
+        "a changed field cannot be compared for 10 min",
+        a_fix(APPLYING, applied=intent(600)),
+        UNDO_FAILED,
+        seen=Seen(fields=(UNKNOWN,)),
+        says="Nobody can tell whether the change arrived",
     ),
     Row(
         APPLYING,

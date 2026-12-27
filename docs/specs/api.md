@@ -349,7 +349,7 @@ A fix changes one object in the cluster after a person approved that exact chang
 - **Audit actions:** `fix.request`, `fix.approve`, `fix.reject`, `fix.apply`, `fix.verdict`, `fix.undo`, `fix.keep` and `fix.acknowledge`, each with the fix id and the target; an approval adds the candidate, the plan hash and the stated name. Pausing is a `settings.update` like any other override. The model call is a ProviderCall with `kind: fix_choice`.
 - **Timeline:** one item of type `remediation` for each fix that wrote something.
 - **`GET /overview`** gains `fixes: {waiting, watching, undo_failed}`: the fixes in `awaiting_approval`, those in `applying`, `verifying` or `undoing`, and the failed undos nobody has acknowledged. All zero while the feature is off.
-- **Self-metrics:** core serves `kubepulse_core_fixes_total{state}` (ended fixes), `kubepulse_core_fix_choice_seconds` and `kubepulse_core_fix_choice_total{by}`; the fixer serves `kubepulse_fixer_writes_total{kind, result}` and `kubepulse_fixer_undo_total{result}`.
+- **Self-metrics:** core serves `kubepulse_core_fixes_total{state}` (ended fixes), `kubepulse_core_fix_choice_seconds` and `kubepulse_core_fix_choice_total{by}`; the fixer serves on its own port `kubepulse_fixer_writes_total{kind, result}` (changes and undos sent, without dry runs; `applied`, `refused`, or `unclear` without an answer), `kubepulse_fixer_undo_total{result}` (`restored`, `superseded`, `failed`) and `kubepulse_fixer_phase{phase}` (how many fixes are `Applying`, `Verifying` or `Undoing`).
 
 **FixPolicy**
 

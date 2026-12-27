@@ -292,7 +292,7 @@ Core reaches a model server inside the cluster the way it reaches the metrics st
 
 With `remediation.fix.enabled`, KubePulse can carry out a fix after a person approved that exact change (ADR-0011; formats in data-formats §11, the fixer's rules in crds.md "RemediationFix", endpoints in api.md "Fixes"). It is off by default, and off means that the chart renders nothing that can write to a workload.
 
-**Status:** specified on 2026-12-27, not built yet. Until the chart and core know these keys, they stand here and not in the main example above, and `remediation.fix.paused` is not in the table of runtime overrides.
+**Status:** specified on 2026-12-27. The fixer itself is built (`kubepulse fixer`, below); the chart and core's side are not. Until they know these keys, they stand here and not in the main example above, and `remediation.fix.paused` is not in the table of runtime overrides.
 
 ```yaml
 remediation:
@@ -308,12 +308,25 @@ remediation:
 ```
 
 - **What the switch adds:** the Deployment `kubepulse-fixer` with its own ServiceAccount, a Role in each listed namespace, rules by name for the listed objects, two admission policies, and a NetworkPolicy that lets the fixer reach the API server only. Core gains nothing but write access to `RemediationFix`, KubePulse's own resource.
-- **The chart refuses to render it** without ValidatingAdmissionPolicy v1 (Kubernetes 1.30 or newer); with `dashboard.auth.mode: none`, because nobody could approve; with neither a namespace nor an object listed; with `kube-system`, `kube-public`, `kube-node-lease` or one of KubePulse's own namespaces under `namespaces`; and with a Secret, RBAC object, Node, webhook configuration, admission policy or CustomResourceDefinition under `objects`.
+- **The chart refuses to render it** without ValidatingAdmissionPolicy v1 (Kubernetes 1.30 or newer); with `dashboard.auth.mode: none`, because nobody could approve; with neither a namespace nor an object listed; with `kube-system`, `kube-public`, `kube-node-lease` or one of KubePulse's own namespaces under `namespaces`; and with a Secret, RBAC object, Node, webhook configuration, admission policy, CustomResourceDefinition, KubePulse resource or anything in KubePulse's own namespaces under `objects`. The fixer checks the same list at start-up.
 - **`objects`** names single objects outside the listed namespaces, system objects included: for example the ConfigMap `kube-system/coredns`, or a Calico `BGPPeer`. A fix for an object nobody listed is shown as advice and cannot be approved.
 - **What the permission means.** Changing a pod template is as strong as running code as that workload. List only namespaces where you would give a person that right.
 - **Pausing** (`remediation.fix.paused`, a `live` runtime override, also a switch in the dashboard) stops new plans and approvals at once and withdraws waiting ones. A fix that is being watched finishes, undo included. Pausing can never turn on what the chart left off.
 - **Turning it off safely:** pause first, wait until no fix is `verifying` or `undoing`, then set `enabled: false`. Without the fixer nothing can undo a change; core then shows `undo_failed` with the command to run by hand.
 - There is no key that approves automatically. An unknown key under `remediation.fix` stops the chart and core.
+
+**Flags of `kubepulse fixer`.** The chart writes them from the values above. They are the only source of what the fixer may change: no resource, setting or answer from the cluster adds to them. It runs in a pod only, with its ServiceAccount, and exits with code 2 and the reason when it refuses to start.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--allow-namespace NS` | none | From `namespaces`; repeatable |
+| `--allow-object APIVERSION/KIND/NAMESPACE/NAME` | none | From `objects`; repeatable. `v1/ConfigMap/kube-system/coredns`; the namespace stays empty for a cluster-scoped object: `crd.projectcalico.org/v1/BGPPeer//my-peer`. At least one namespace or object is needed |
+| `--max-per-hour N` | 4 | From `maxPerHour` (1 to 20) |
+| `--namespace NS` | `$POD_NAMESPACE` | KubePulse's own namespace, with the `RemediationFix` objects and the Lease `kubepulse-fixer`. The fixer refuses to start without it |
+| `--port N` | 8081 | `/healthz`, `/readyz` and `/metrics` |
+| `--log-level LEVEL` | `info` | |
+
+On SIGTERM it ends the step in hand, which can take 50 s, and gives the Lease back, so its pod needs `terminationGracePeriodSeconds: 60`.
 
 ## Runtime detectors (`intelligence.runtime.detectors`)
 

@@ -1390,7 +1390,8 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 | `relax_pdb` | `pdb_blocks_drain` | `maxUnavailable: 1` instead of `minAvailable` | The budget selects pods of more than one controller |
 
 - **Computed by code** from the snapshot, the change records and the knowledge base. No value in a candidate comes from a model.
-- **`operations`** are RFC 6902, with a `test` for every field they change, so the write fails when the object has changed. They are null for `previous_revision`, which names the ReplicaSet instead: `{"replica_set": "…", "uid": "…"}`.
+- **`operations`** are RFC 6902, with a `test` for every field they change, so the write fails when the object has changed. They are null for `previous_revision`, which names two ReplicaSets instead, the one to go back to and the current one: `{"replica_set": "…", "uid": "…", "replaces": {"replica_set": "…", "uid": "…"}}`. The fixer refuses the change when the Deployment no longer runs the one in `replaces`.
+- **What a candidate may touch:** fields in `spec` and `data`, labels and annotations. A field whose old value KubePulse never stores (§1) cannot be undone, so its dry run fails: an env literal, an annotation other than `kubectl.kubernetes.io/restartedAt`, or data of a ConfigMap outside the allowlist.
 - **`effect`** is the check of §6. A candidate that fails it goes to `dropped` with the reason. `unknown` stays on the list and says why it cannot be told.
 - **`approvable`** is false, with the reason, when
   - the target is in no listed namespace and is not a listed object (`remediation.fix.namespaces`, `objects`), or its action is not in `actions`: advice only;
@@ -1415,7 +1416,14 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 
 **Model answer** (`choose.v1`): a JSON object with `reason` (written first, at most 700 characters), `choice` (one candidate id or `none`) and `citations` (1 to 5 item ids). The schema is built for each request, so an id that does not exist cannot be answered. The call is a §6 ProviderCall with `kind: fix_choice`.
 
-**`plan_hash`** is the sha256 of the canonical JSON of `id`, `action`, `target` (with `uid`), `operations`, `previous_revision`, `hold_s` and `wait_s` of every candidate in the RemediationFix. An approval names the hash the person saw.
+**`plan_hash`** is the sha256 (64 hex digits) of the canonical JSON (sorted keys, no spaces, UTF-8) of the candidates in the RemediationFix, as a list in their order. An approval names the hash the person saw. Core and the fixer use one function for it, `kubepulse.fixer.model.plan_hash`. Each candidate is an object with exactly these keys:
+
+- `id`, `action`, `hold_s`, `wait_s`;
+- `target`: `apiVersion`, `kind`, `namespace` (null for a cluster-scoped object), `name`, `uid`;
+- `operations`: the list, or null for `previous_revision`. A null `value` is left out, because null and absent mean the same;
+- `previous_revision`: `replica_set`, `uid` and `replaces`, or null for the other actions.
+
+Whole numbers are written without a fraction, as the API server returns them.
 
 **Approval**
 

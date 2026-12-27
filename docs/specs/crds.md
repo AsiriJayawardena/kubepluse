@@ -189,7 +189,10 @@ spec:
       operations:                 # RFC 6902, with a test operation for every field it changes
         - {op: test, path: /spec/template/spec/tolerations, value: ["…"]}
         - {op: add, path: /spec/template/spec/tolerations/-, value: {key: "…", operator: Exists, effect: NoSchedule}}
-      # previousRevision: {replicaSet, uid}   # action previous_revision only; there are no operations then
+      # previousRevision:           # action previous_revision only; there are no operations then
+      #   replicaSet: web-6d5f      # the ReplicaSet whose pod template comes back
+      #   uid: "…"
+      #   replaces: {replicaSet, uid}           # the current one when the plan was made
       holdSeconds: 60             # how long the signs of success must hold; 0 to 900
       waitSeconds: 600            # from the write to the undo when no verdict arrives; 60 to 1800
   # approval: {candidateId, planHash, at, by, statedName}
@@ -205,29 +208,43 @@ status:
     candidateId: A1
     intentAt: "…"
     at: "…"
-    undoOperations: ["…"]         # RFC 6902: test the fix's values, then restore the old ones
+    undoOperations: ["…"]         # RFC 6902: test the fix's values (and the name of a list item on the way), then restore the old ones
     # undoRevision: {replicaSet, uid}         # action previous_revision
-    undoAt: "…"                   # at + waitSeconds
-  # undo: {startedAt, completedAt, result: restored | superseded | failed, attempts, remaining: [{path, now, before}], changedBy, error}
+    undoAt: "…"                   # at + waitSeconds, later after an outage of the API server
+    # extraSeconds: 140           # how much later, all in all
+  # undo:
+  #   reason: does_not_work       # does_not_work | cannot_tell | no_verdict | requested
+  #   requestCount: 0             # the undoRequest.count this undo answers; a higher one starts it again after a failure
+  #   {startedAt, completedAt, result: restored | superseded | failed, attempts, remaining: [{path, now, before}], changedBy: {manager, at}, error}
   message: ""
 ```
 
 **The fixer** (`core/kubepulse/fixer/`, Deployment `kubepulse-fixer`, one replica)
 
-1. It lists the RemediationFix objects every 5 s, and every 2 s while one is approved, watched or being undone. It works on one at a time, the oldest approval first. It holds the Lease `kubepulse-fixer`, so a second pod does nothing.
-2. **Dry run** (needs no approval): every candidate is sent with `dryRun=All` and `fieldValidation=Strict`. A webhook that refuses dry runs is a `fail`.
+The decision table, state by state, is the docstring of `fixer/decide.py`; a test keeps it equal to the code.
+
+1. It lists the RemediationFix objects every 5 s, and every 2 s while one is approved, watched or being undone. It makes one change at a time, the oldest approval first, and starts the next one when the last has ended. A change with the verdict `partly_works` waits for a person and does not hold up the others, and dry runs always go on. It holds the Lease `kubepulse-fixer`, so a second pod does nothing.
+2. **Dry run** (needs no approval): every candidate the fixer may apply is sent with `dryRun=All` and `fieldValidation=Strict`. These are a `fail`:
+   - a webhook that refuses dry runs, and three dry runs in a row without an answer;
+   - a change that could not be undone: its old value is one KubePulse never stores (data-formats §1), or a webhook changes the pod template on the way;
+   - a field outside `spec`, `data`, the labels and the annotations;
+   - a target that is not on the fixer's own list. Nothing is sent then.
 3. **Before the write,** all of these must hold, or the phase becomes `Refused` with the reason and nothing is written:
    - `approval.planHash` equals its own hash of `spec.candidates`;
-   - the approval is less than 2 minutes old, and the plan is neither expired nor withdrawn;
-   - the target still has the same `uid`;
+   - the approval is less than 2 minutes old (and not from the future), and the plan is neither expired nor withdrawn;
+   - the target still has the same `uid`, is not being deleted, and every `test` operation holds. For `previous_revision`, the Deployment still runs the ReplicaSet in `replaces`;
    - the kind, the namespace or the object is on the fixer's own list, which comes from its start-up flags and not from the object;
-   - fewer than `maxPerHour` changes were made in the last hour, counted from the `status.applied.at` of the stored objects, so a restart does not reset the count.
-4. **Write:** it reads the target, computes the undo, writes `status.applied` with `intentAt`, and only then sends one JSON patch with `fieldManager=kubepulse-fixer`. It never sends the change twice blindly: after an unclear answer, or after its own restart, it reads the object and compares. The fix's values are there: go on. The old values are there: `Refused`, nothing was changed. Anything else: `Superseded`.
-5. **Undo:** when `verdict.result` is `does_not_work` or `cannot_tell`, when `undoRequest` is set, or when `undoAt` passes without a verdict. It measures the wait on its own monotonic clock from the write, and after a restart from `applied.at`. While the API server does not answer, nothing can be read or undone. When it answers again after `undoAt`, the fixer first waits `holdSeconds` plus 80 s, so that core can judge on fresh signals; all such waits together last at most 10 minutes.
-6. **An undo whose `test` operations fail** reads the object once more. Fields that still hold the fix's values are restored one by one. If none is left, the phase is `Superseded` and names the tool that changed them (from `managedFields`).
-7. **An undo that the API server refuses** is tried again for 10 minutes, with a fresh read each time. Then the phase is `UndoFailed`.
+   - fewer than `maxPerHour` changes were made in the last hour, counted from the `status.applied.at` of the stored objects, so a restart does not reset the count;
+   - the same dry run passes once more.
+4. **Write:** it reads the target, computes the undo, writes `status.applied` with `intentAt`, and only then sends one JSON patch with `fieldManager=kubepulse-fixer`.
+   - The patch replaces `metadata.resourceVersion` by the one it read. So the API server refuses it when anyone changed the object since, and the `test` operations are not sent: the fixer has checked them on exactly that version. After such a conflict the phase goes back to `Checked`, and the fixer looks again.
+   - It never sends the change twice blindly. After an unclear answer, or after its own restart, it reads the object and compares. One of the fix's values is there: go on, counted from `intentAt`. Only the old values are there: `Refused`, nothing was changed, but not before 60 s after the intent, because the request may still arrive. Nobody can compare for 10 minutes: `UndoFailed`. Anything else: `Superseded`.
+5. **Undo:** when `verdict.result` is `does_not_work` or `cannot_tell`, when `undoRequest` is set, or when `undoAt` passes without a verdict. It measures the wait on its own monotonic clock from the write, and after a restart from `applied.at`. While the API server does not answer, nothing can be read or undone. At `undoAt` the API server must have answered for `holdSeconds` plus 80 s, so that core can judge on fresh signals; otherwise the fixer waits for the rest of that time. The same holds after its own restart. All such waits together last at most 10 minutes (`extraSeconds`).
+6. **Each try of the undo** is computed from a fresh read. Fields that still hold the fix's values get the old values back; a field that someone else changed stays. If none is left, the phase is `Superseded` and names the tool that changed them (from `managedFields`).
+7. **An undo that the API server refuses** is tried again for 10 minutes, with a growing pause of at most 30 s. An outage of the API server does not count. Then the phase is `UndoFailed`, with `remaining` (the fields that still hold the fix's values; `now` or `before` is missing when the field is absent) and `error`.
+8. **The undo respects the same list.** An operator who takes a namespace off the list while a change is watched gets `UndoFailed` with that reason, not a write.
 
-**Validation in the CRD (CEL).** `spec.trigger`, `spec.planHash`, `spec.expiresAt` and `spec.candidates` never change. `approval` cannot be set at creation, and once set it never changes. `verdict` never changes once set, except from `partly_works` to `works` (a person kept the change). `undoRequest.count` only goes up. `withdrawn` never goes back to false; after the write the fixer ignores it.
+**Validation in the CRD (CEL).** `spec.trigger`, `spec.planHash`, `spec.expiresAt` and `spec.candidates` never change. `approval` can be set only after the fixer has checked the plan, so not at creation, and once set it never changes. `verdict` never changes once set, except from `partly_works` to `works` (a person kept the change). `undoRequest.count` only goes up. `withdrawn` never goes back to false; after the write the fixer ignores it.
 
 **Admission policies** (rendered with the feature; ValidatingAdmissionPolicy v1, `failurePolicy: Fail`)
 

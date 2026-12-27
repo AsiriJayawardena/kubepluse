@@ -36,7 +36,7 @@ from kubepulse.runtime.types import Interrupted
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.promql import MAX_BODY_BYTES, PromqlClient
 from promqlstub import StubStore
-from refitgolden import load, record
+from refitgolden import differences, load, record
 from runtimesignals import STEP, T0, frame_of, node, probe, ts
 from syntheticstore import SyntheticStore, node_names
 
@@ -136,15 +136,22 @@ def test_a_200_node_refit_stays_bounded_and_no_answer_nears_the_cap() -> None:
 
 
 def test_a_small_cluster_refits_and_scores_exactly_as_before() -> None:
-    assert json.loads(json.dumps(record())) == load()
+    assert differences(json.loads(json.dumps(record())), load()) == []
 
 
 def test_node_batches_give_the_same_refits_and_detections() -> None:
     golden = load()
     windows = range(180, 241)  # refits at 180 and 240, and the first fault
     got = json.loads(json.dumps(record(windows, body_budget_bytes=20_000)))
-    assert got["refits"] == {k: v for k, v in golden["refits"].items() if int(k) in windows}
-    assert got["windows"] == {k: v for k, v in golden["windows"].items() if int(k) in windows}
+    want = {part: {k: v for k, v in golden[part].items() if int(k) in windows} for part in golden}
+    assert differences(got, want) == []
+
+
+def test_the_comparison_sees_a_real_change() -> None:
+    want = {"alpha": 0.02, "detections": [{"id": "a", "risk": 0.8}]}
+    assert differences({"alpha": 0.02004, "detections": [{"id": "a", "risk": 0.8}]}, want) == []
+    assert len(differences({"alpha": 0.03, "detections": [{"id": "b", "risk": 0.7}]}, want)) == 3
+    assert len(differences({"alpha": 0.02, "detections": []}, want)) == 1
 
 
 # ---------------------------------------------------------------- the fit plan

@@ -124,6 +124,8 @@ class FixerServer(FakeKubeClient):
         self.clock = clock
         self.away = False
         self.denied: set[tuple[str, str]] = set()  # (verb, plural)
+        self.unknown = ""  # a part of status.applied that this cluster's older CRD does not have...
+        self.strict = True  # ... and whether the API server says so, or drops it without a word
         self.webhooks: list[Webhook] = []
         self.hooks: list[Hook] = []
         self.calls: list[Call] = []
@@ -199,6 +201,11 @@ class FixerServer(FakeKubeClient):
             raise no(409, "Conflict", f'Operation cannot be fulfilled on {plural} "{name}": {text}')
         if status:
             self.check(new)
+            applied = new["status"].get("applied", {})
+            if self.unknown in applied and self.strict:
+                text = f'strict decoding error: unknown field "status.applied.{self.unknown}"'
+                raise no(400, "BadRequest", text)
+            applied.pop(self.unknown, None)
             return self.update({**current, "status": new["status"]})
         new = _typed(new)
         for webhook in self.webhooks:
@@ -359,10 +366,14 @@ class Bench:
         return self
 
     def run(self, seconds: float) -> Bench:
+        """Rounds of the fixer for some seconds. When a hook stops the process, a new pod takes over."""
         end = self.clock.seconds + seconds
         while self.clock.seconds < end:
             self.core()
-            self.clock.seconds += max(0.1, self.fixer.round())
+            try:
+                self.clock.seconds += max(0.1, self.fixer.round())
+            except Stopped:
+                self.restart()
         return self
 
     # ------------------------------------------------------------ core and the person

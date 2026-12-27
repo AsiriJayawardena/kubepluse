@@ -380,6 +380,7 @@ class Fixer:
                 return False
             self._refuse(fix, str(no))
             return True
+        memory.dry_runs = 0
 
         # 2. Without a stored undo there is no write.
         started = self._monotonic()
@@ -389,6 +390,11 @@ class Fixer:
             fix = self._save(fix, intent)
         except NotStoredError as exc:
             self._refuse(exc.fix, f"{exc} and does not keep the undo")
+            return True
+        except KubeApiError as exc:
+            if may_pass_later(exc):
+                raise
+            self._refuse(fix, f"the undo cannot be stored: {found.readable(exc)}")
             return True
         if self._monotonic() - started > MAX_INTENT_S:
             self._refuse(fix, "it took too long to store the old values")
@@ -417,7 +423,7 @@ class Fixer:
         if not may_pass_later(exc):
             self._refuse(fix, found.readable(exc))
             return True
-        message = "The object changed just before the write. The fixer looks at it again."
+        message = "The object had just changed, or the API server was busy. The fixer looks again."
         self._save(fix, {"phase": CHECKED, "message": message, "applied": None})
         return False
 
@@ -497,12 +503,12 @@ class Fixer:
             undo = {**(fix.status.get("undo") or {}), "result": step.undo_result, "completedAt": now}
             if look.changed_by is not None:
                 undo["changedBy"] = look.changed_by.to_status()
-            if step.phase != UNDO_FAILED:
-                undo.pop("error", None)
-            elif applied is not None and candidate is not None:
+            error = undo.pop("error", "") or look.trouble
+            if step.phase == UNDO_FAILED and applied is not None and candidate is not None:
                 obj, sets = (None, {}) if look.found is None else (look.found.obj, look.found.sets)
                 undo["remaining"] = change.remaining(candidate, applied, obj, sets)
-                changes["message"] = f"{step.message} {sentence(undo.get('error') or '')}"
+                undo["error"] = cut(error, MAX_DETAIL)
+                changes["message"] = f"{step.message.rstrip('.')}: {sentence(error)}"
             changes["undo"] = undo
         self._save(fix, changes)
         if step.undo_result is not None:

@@ -199,6 +199,20 @@ def test_a_new_object_has_no_status_yet() -> None:
     assert (fix.phase, dict(fix.checks), fix.applied, fix.approval) == ("Pending", {}, None, None)
 
 
+def test_a_watched_change_must_say_when_its_undo_is_due() -> None:
+    approval = {"candidateId": "A1", "planHash": "0" * 64, "at": "2026-12-27T09:00:00Z", "by": "token"}
+    applied = {"candidateId": "A1", "intentAt": "2026-12-27T09:00:05Z"}
+    for phase, says in (("Applying", None), ("Undoing", None), ("Verifying", "when the undo is due")):
+        obj = resource(spec={"approval": approval}, status={"phase": phase, "applied": applied})
+        if says is None:
+            assert parse_fix(obj).phase == phase
+        else:
+            with pytest.raises(BadFix, match=says):
+                parse_fix(obj)
+    with pytest.raises(BadFix, match=r"status\.applied is missing"):
+        parse_fix(resource(spec={"approval": approval}, status={"phase": "Undoing"}))
+
+
 def test_a_change_nobody_approved_is_not_believed() -> None:
     """Whoever writes only the status cannot make the fixer undo something it never did."""
     approval = {"candidateId": "A1", "planHash": "0" * 64, "at": "2026-12-27T09:00:00Z", "by": "token"}

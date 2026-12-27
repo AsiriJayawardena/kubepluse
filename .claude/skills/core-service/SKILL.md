@@ -229,6 +229,21 @@ The contract is data-formats §9 and the configuration is `incidents`.
 - **Tests:** `tests/service/test_service_probereports.py`, `tests/service/test_service_fallback.py` (the S5 sequence through the real loop, engine and extractor; fits never see filled points; the switch off reproduces kind; late store data; core's wiring), `tests/runtime/test_runtime_fallback.py`, helper `tests/probefallback.py`.
 - **Tests:** `test_service_storeaddress.py` (S5 DNS failure, fallbacks, stale answers, TLS via openssl, `/readyz`), `test_service_provideraddress.py` (the same rules through the provider client, core's wiring), `test_service_late_windows.py` (order, markers, bounds, terms, the incident input), `test_windows_scored_late_after_a_store_outage_give_the_same_recommendations` in `test_service_rollouts.py`, `tests/incidents/test_incidents_late.py`, and the 0013 tests in `test_store_detections.py`.
 
+## The fixer (`core/kubepulse/fixer/`; ADR-0011, crds.md "RemediationFix", config.md "Approved fixes")
+
+A separate process (`kubepulse fixer`), and the only one that writes to workloads. It shares code with core and nothing else: no store, no metrics store, no provider.
+
+- **`decide.py` is the design.** Its docstring holds the decision table, and `test_fixer_decide.py` reads that table: a rule without a row, or a row without a case, fails. Change the table first.
+- **Pure:** `model` (parsing; `plan_hash`, which core must import), `allow` (the flags), `fields` and `revision` (the undo of single fields and of a pod template), `change` (both behind one interface), `owners` (`managedFields`), `privacy` (what may be stored; what may be shown of an API server's message).
+- **Input and output:** `api` (every request it can send, once, pinned to a resourceVersion, never without the Lease), `loop` (one step per round), `metrics`, `health`, `run`.
+- **Safe because of the order** in `loop._write`: dry run, store the intent and the undo, send once, store the result. The stored objects hold everything; a restart loses only times and numbers of tries.
+- **Traps:**
+  - The Kubernetes client sends a JSON patch as such only when the body is a list. The HTTP library repeats GETs after a broken connection, but no PATCH (`test_fixer_api.py`).
+  - The API server's JSON patch passes a `test` for null when the key is absent, and a typed API drops nulls and empty maps. `status` is replaced with an `add`, because a merge patch would drop the nulls of an undo.
+  - A stored status is compared with what was sent: Helm never upgrades a CRD, and an older one silently drops new fields.
+  - Core's metrics live in the default registry. The fixer has its own, or its pod would report `kubepulse_core_leader`.
+- **Tests:** `tests/fixerfake.py` has the fake API server, the clock and `Bench`, which plays core and the person. `test_trouble_at_any_single_request` stops the process or breaks the connection at every request of a whole fix, one after the other.
+
 ## Store (SQLAlchemy 2, Alembic)
 
 | Table | Holds |

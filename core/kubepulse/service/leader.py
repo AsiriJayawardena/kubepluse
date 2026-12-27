@@ -138,6 +138,11 @@ class LeaderElector:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="leader-lease")
         self._watchdog_task: asyncio.Task[None] | None = None
 
+    def surely_leads(self) -> bool:
+        """Whether the Lease is still ours by the clock alone. For a thread that is about to write: the
+        event loop, and with it the watchdog, may be late (a frozen or throttled process)."""
+        return self.is_leader and self._monotonic() - self._last_renew < self.renew_deadline
+
     def try_acquire_or_renew(self) -> Attempt:
         """One round against the API server. Blocking; run it in a thread."""
         try:

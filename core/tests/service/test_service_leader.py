@@ -114,6 +114,22 @@ def test_leadership_lost_when_renewals_fail_past_the_deadline() -> None:
     assert log == ["core-a:start", "core-a:stop"]
 
 
+def test_a_thread_can_ask_the_clock_before_the_watchdog_ran() -> None:
+    clock = Clock()
+    a = elector(FakeKubeClient(), "core-a", clock, [])
+
+    async def scenario() -> None:
+        assert not a.surely_leads()
+        await a.step()
+        clock.t += a.renew_deadline - 1
+        assert a.surely_leads()
+        clock.t += 1  # the event loop is late: nobody has stepped down yet
+        assert a.is_leader
+        assert not a.surely_leads()
+
+    asyncio.run(scenario())
+
+
 def test_every_answered_round_is_a_contact_before_leadership_changes() -> None:
     """The heartbeat tracker needs to know of an outage before the loops that `on_started` starts read the
     agents' state; a round the API server did not answer is no contact."""

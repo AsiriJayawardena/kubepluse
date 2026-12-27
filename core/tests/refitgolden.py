@@ -19,6 +19,7 @@ features changed, so their fingerprints did. The diff touches only `fingerprint`
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from typing import Any, Final
 
@@ -105,6 +106,22 @@ def record(windows: range = WINDOWS, **extractor_options: Any) -> dict[str, Any]
 def load() -> dict[str, Any]:
     document: dict[str, Any] = json.loads(GOLDEN.read_text(encoding="utf-8"))
     return document
+
+
+def differences(got: Any, want: Any, path: str = "") -> list[str]:
+    """Where two documents differ. Numbers may differ by 1% (or 0.001): the optimizer behind a fit ends
+    a little differently on Linux and on Windows (0.23% at most when measured on 2026-12-27). Names,
+    texts, ids and the number of entries must be equal."""
+    if isinstance(got, dict) and isinstance(want, dict):
+        keys = sorted({*got, *want})
+        return [d for k in keys for d in differences(got.get(k), want.get(k), f"{path}/{k}")]
+    if isinstance(got, list) and isinstance(want, list) and len(got) == len(want):
+        return [
+            d for i, pair in enumerate(zip(got, want, strict=True)) for d in differences(*pair, f"{path}/{i}")
+        ]
+    if type(got) in (int, float) and type(want) in (int, float):
+        return [] if math.isclose(got, want, rel_tol=0.01, abs_tol=0.001) else [f"{path}: {got} != {want}"]
+    return [] if got == want else [f"{path}: {got!r} != {want!r}"]
 
 
 def write(document: Mapping[str, Any]) -> None:

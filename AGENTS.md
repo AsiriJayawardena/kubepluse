@@ -91,6 +91,7 @@ Create directories as work lands, following this map.
 | Core, one test folder | `make test-core-pkg PKG=runtime` (runs `cd core && uv run pytest -q tests/<folder>`) |
 | Check the selector's fan-out table against the imports | `python hack/affected-tests.py --check-table` (also a test in `core/tests/test_affected_tests.py`) |
 | Core service against kind (Phase 1) | `cd core && uv run kubepulse serve --context kind-kubepulse-default --config <dev config>`; the config path is decided in Phase 1 and does not go under `charts/kubepulse/ci/`, which holds only values files |
+| The fixer (applies approved changes, ADR-0011; runs in a pod only, exit 2 when it refuses to start) | `kubepulse fixer --allow-namespace NS [--allow-object v1/ConfigMap/kube-system/coredns] [--max-per-hour 4] [--namespace NS] [--port 8081]` (config.md, "Approved fixes") |
 | Analyze a snapshot | `cd core && uv run kubepulse analyze --snapshot DIR --target 1.NN [--format json\|md] [--out FILE]` (exit 3 when a finding is high or above) |
 | Write core's OpenAPI document (no cluster, config or store) | `cd core && uv run kubepulse openapi [--out FILE]` (the UI's `pnpm gen:api` uses it) |
 | Diff two snapshots | `cd core && uv run kubepulse diff A B [--format json\|md]` |

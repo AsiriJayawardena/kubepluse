@@ -586,7 +586,7 @@
               "type": "string"
             },
             "remaining": {
-              "description": "The fields that still hold the fix's values after a failed undo.",
+              "description": "The fields that still hold the fix's values after a failed undo. now or before is missing when the field is absent then.",
               "items": {
                 "additionalProperties": false,
                 "properties": {

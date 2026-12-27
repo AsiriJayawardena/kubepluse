@@ -487,7 +487,9 @@ spec:
                       type: integer
                       minimum: 0
                     remaining:
-                      description: The fields that still hold the fix's values after a failed undo.
+                      description: >-
+                        The fields that still hold the fix's values after a failed undo. now or before
+                        is missing when the field is absent then.
                       type: array
                       maxItems: 64
                       x-kubernetes-list-type: atomic

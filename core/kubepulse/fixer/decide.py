@@ -29,6 +29,7 @@ goes straight on to `Verifying`.
     Applying    the target cannot be read                        wait
                 the target is gone or replaced                   Superseded
                 a changed field holds the fix's value            Verifying
+                a changed field cannot be compared for 10 min    UndoFailed: nobody can tell
                 a changed field cannot be compared               wait
                 only old values, 60 seconds after the intent     Refused: nothing was changed
                 only old values                                  wait: the write may still arrive
@@ -88,7 +89,7 @@ APPROVAL_S: Final = 120  # an approval is used within this time or not at all
 IN_FLIGHT_S: Final = 60  # a write without an answer can still arrive this long after the intent
 SIGNALS_S: Final = 80  # after an outage core's signals need this long to be fresh (a NodeReport's age)
 MAX_EXTRA_S: Final = 600  # how long the waits after outages last, all together
-UNDO_FOR_S: Final = 600  # how long a refused undo is tried again
+UNDO_FOR_S: Final = 600  # how long a refused undo, or a look that is refused, is tried again
 
 WRITTEN: Final = "The change is written and waits for a verdict."
 
@@ -299,7 +300,7 @@ def _checked(fix: Fix, seen: Seen | None, now: Now, allowed: AllowList, others: 
     if (reason := allowed.why_not(candidate.target)) is not None:
         return refused(reason)
     if others.changes >= allowed.max_per_hour:
-        return refused(f"{others.changes} changes were made in the last hour, and that is the limit")
+        return refused(f"the limit of changes in one hour ({allowed.max_per_hour}) is reached")
     if others.another or seen is None:
         return Wait()
     if seen.place != HERE:
@@ -318,10 +319,13 @@ def _applying(fix: Fix, seen: Seen | None, now: Now) -> Step:
         return _superseded(seen)
     if FIX in seen.fields:
         return Enter(VERIFYING, WRITTEN)
+    since_intent = (now.at - fix.applied.intent_at).total_seconds()
     if UNKNOWN in seen.fields:
-        return Wait()
+        if since_intent < UNDO_FOR_S:
+            return Wait()
+        return Enter(UNDO_FAILED, "Nobody can tell whether the change arrived.", undo_result="failed")
     if set(seen.fields) == {OLD}:
-        if (now.at - fix.applied.intent_at).total_seconds() < IN_FLIGHT_S:
+        if since_intent < IN_FLIGHT_S:
             return Wait()
         return refused("the API server did not answer in time, and the old values are still there")
     return _superseded(seen)

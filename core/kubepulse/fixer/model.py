@@ -299,10 +299,10 @@ def _parse_fix(obj: Mapping[str, Any]) -> Fix:
         approved = None if approval is None else approval.get("candidateId")
         if applied.candidate_id != approved or approved not in {c.id for c in candidates}:
             raise BadFix("status.applied is not about the approved candidate")
-    if phase in IN_HAND and (
-        applied is None or (phase != APPLYING and None in (applied.at, applied.undo_at))
-    ):
-        raise BadFix("status.applied is not complete")
+    if phase in IN_HAND and applied is None:
+        raise BadFix("status.applied is missing")
+    if phase == VERIFYING and applied is not None and None in (applied.at, applied.undo_at):
+        raise BadFix("status.applied does not say when the undo is due")
     return Fix(
         name=_text(metadata, "name", "metadata"),
         uid=_text(metadata, "uid", "metadata"),
