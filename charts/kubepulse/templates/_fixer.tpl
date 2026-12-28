@@ -67,7 +67,7 @@ its scope when the chart knows the kind, and `ref`, which is what the fixer's --
 
 {{/*
 Render guards (docs/specs/config.md, "Approved fixes"). The fixer checks the same list when it starts
-(core/kubepulse/fixer/allow.py): keep the two in step.
+(core/kubepulse/fixer/allow.py); hack/check-chart.sh compares the two.
 */}}
 {{- define "kubepulse.validateFix" -}}
 {{- $fix := .Values.remediation.fix -}}

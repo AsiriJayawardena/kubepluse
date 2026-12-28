@@ -33,6 +33,9 @@ MIN_WINDOW_SECONDS: Final = 300
 # `{s}`, the span of avg_over_time() for a per-round gauge: the step, at least two otelcol scrapes.
 MIN_SPAN_SECONDS: Final = 30
 AVAILABILITY_INTERVAL: Final = 3600.0
+# A new install starts core before its store, and the first samples take a few minutes.
+AVAILABILITY_RETRY: Final = 60.0
+AVAILABILITY_SETTLED: Final = 900.0
 # The readiness ping (`/readyz` `checks.metrics_store`): sent by a background loop every
 # PING_INTERVAL, each bounded by PING_TIMEOUT; a result older than PING_STALE_AFTER reads as not ok.
 PING_INTERVAL: Final = 10.0
@@ -239,7 +242,7 @@ def plan_range(
 
 @dataclass
 class FeatureAvailability:
-    """Result of the start-up and hourly check."""
+    """Result of the last check (`next_availability_check`)."""
 
     state: dict[str, Availability] = field(default_factory=lambda: dict.fromkeys(CATALOGUE, "unknown"))
     checked_at: datetime | None = None
@@ -272,6 +275,14 @@ def check_availability(client: PromqlClient) -> FeatureAvailability:
         if state != "unknown":
             FEATURE_AVAILABLE.labels(feature=name).set(1 if state == "available" else 0)
     return result
+
+
+def next_availability_check(last: FeatureAvailability, uptime: float) -> float:
+    """Seconds until the next check: soon while the store does not answer, and while a new install still
+    waits for its first samples; else hourly (a series missing after that is not collected here)."""
+    if not last.reachable or (last.missing() and uptime < AVAILABILITY_SETTLED):
+        return AVAILABILITY_RETRY
+    return AVAILABILITY_INTERVAL
 
 
 # ---------------------------------------------------------------- the service

@@ -7,6 +7,7 @@ API server with the S1 objects (node `cp-1`). No cluster is needed.
 from __future__ import annotations
 
 import base64
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
+from kubepulse.service import series
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.promql import PromqlClient
@@ -285,6 +287,23 @@ def test_features_list_reports_availability_after_the_startup_check(
     assert by_name["probe_success:dns"]["unit"] == "ratio"
     assert body["checked_at"].endswith("Z")
     assert "probe_latency_p95" in by_name
+
+
+def test_a_store_that_comes_up_after_core_is_checked_again(
+    tmp_path: Path, stores: list[Store], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(series, "AVAILABILITY_RETRY", 0.05)
+    up = threading.Event()
+
+    def respond(path: str, params: dict[str, str]) -> tuple[int, bytes, float]:
+        return ok("instant_count.json") if up.is_set() else (503, b"", 0.0)
+
+    with StubStore(respond) as stub:
+        core, app = start(tmp_path, stores, stub)
+        with TestClient(app):
+            poll(lambda: core.series.availability.reachable is False)
+            up.set()
+            poll(lambda: set(core.series.availability.state.values()) == {"available"})
 
 
 def test_readyz_reports_missing_series_without_blocking(tmp_path: Path, stores: list[Store]) -> None:

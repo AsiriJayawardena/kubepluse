@@ -21,6 +21,7 @@ import {
   isWorkloadStatus,
   jobText,
   replicasShort,
+  shortImage,
   WORKLOAD_KINDS,
   WORKLOAD_STATUS,
   WORKLOAD_STATUSES,
@@ -99,7 +100,7 @@ function WorkloadsTable({ workloads, now, empty }: { workloads: readonly Workloa
             const { first, more } = imageSummary(w);
             return first ? (
               <span className="kp-cell-stack">
-                <Mono>{first}</Mono>
+                <Mono>{shortImage(first)}</Mono>
                 {more > 0 ? <span className="kp-muted">{`and ${more} more`}</span> : null}
               </span>
             ) : (

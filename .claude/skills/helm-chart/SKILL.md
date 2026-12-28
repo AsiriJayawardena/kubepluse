@@ -76,7 +76,7 @@ Spec: `docs/specs/config.md` ("Chart-only values"); user text: chart README "In-
 Spec: `docs/specs/config.md` ("Approved fixes") and `docs/specs/crds.md` ("Admission policies"); user text: chart README "Approved fixes".
 
 - **Off renders nothing of it,** and the other keys under `remediation.fix` change core's ConfigMap only. Two checks hold that on every render (`chart_checks.py write-rules off`, `same-but-config`).
-- **The guards** are in `_fixer.tpl` (`kubepulse.validateFix`) and repeat what the fixer refuses at start-up (`core/kubepulse/fixer/allow.py`). Keep the two in step. `kubepulse.fixKinds` maps kinds to plural names and scopes; add a kind with its source, never by guessing.
+- **The guards** are in `_fixer.tpl` (`kubepulse.validateFix`) and repeat what the fixer refuses at start-up (`core/kubepulse/fixer/allow.py`); `chart_checks.py fix-lists` fails when one of the two gets a group or a namespace that the other lacks. `kubepulse.fixKinds` maps kinds to plural names and scopes; add a kind with its source, never by guessing.
 - **`fixer.yaml`:** core's image with `command: ["kubepulse", "fixer"]`. The flags are the only source of what it may change. No configuration, Secret, volume or DNS. A listed object becomes one rule with `resourceNames`, in a Role of its namespace, or in a ClusterRole when it has none.
 - **`fixer-policies.yaml`:** `kubepulse-fixer-guard` (every write of the fixer) and `kubepulse-fix-approval` (every write of a `RemediationFix`).
   - `failurePolicy: Fail`, so an expression that errors refuses the request. The match condition of the guard runs for every write in the cluster and must not be able to error.

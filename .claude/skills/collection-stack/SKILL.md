@@ -43,7 +43,7 @@ Pinned: `otel/opentelemetry-collector-contrib:0.166.0` by index digest. Template
 
 Probe series for every node, a kube-state-metrics series, and every name in core's catalogue (`core/kubepulse/service/series.py`). `kube_pod_container_status_restarts_total` has no `node` label (kube-state-metrics puts `node` on `kube_pod_info` only): join on `namespace, pod`. Replay: with the store scaled to zero for 168 s the gap filled in afterwards.
 
-## Feature-availability check (core, start-up and hourly)
+## Feature-availability check (core: start-up, every minute until the data is there, then hourly)
 
 - For each feature in core's catalogue, run a cheap instant query. Mark each feature available, missing or partial.
 - Detectors skip missing features. The settings view and the `/api/v1/overview` agents block show them, and E2 reports feature coverage per setup.

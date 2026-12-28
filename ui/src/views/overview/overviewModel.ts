@@ -28,7 +28,7 @@ export function metricsStoreView(features: SeriesFeatureList | undefined, error:
   const value = `${available} / ${total}`;
   if (total === 0) return { value: null, state: 'unknown', label: 'No series in the catalogue', detail: 'Core lists no series.' };
   if (available === 0 && missing === 0) {
-    return { value, state: 'unknown', label: 'Not checked yet', detail: 'Core checks the store at start-up and hourly.' };
+    return { value: null, state: 'unknown', label: 'Not checked yet', detail: 'Core tries again every minute until the store answers.' };
   }
   if (missing > 0) {
     return {

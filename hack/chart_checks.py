@@ -11,6 +11,7 @@
     chart_checks.py fixer RENDERED                   approved fixes: the fixer's Deployment, all its permissions, its
                                                      network and scrape
     chart_checks.py fix-policies RENDERED            approved fixes: the two admission policies and their bindings
+    chart_checks.py fix-lists _fixer.tpl allow.py    the chart refuses what the fixer refuses when it starts
     chart_checks.py same-but-config A B              two renders differ in core's configuration only
     chart_checks.py values-spec CONFIG.md VALUES    values.yaml mirrors every key and default in config.md
     chart_checks.py schema-coverage SCHEMA VALUES    every values key is in the schema; every schema
@@ -45,6 +46,7 @@ Each command prints one line per problem and exits 1 if there is any.
 
 from __future__ import annotations
 
+import ast
 import base64
 import json
 import re
@@ -394,6 +396,28 @@ def check_fix_policies(rendered: str) -> list[str]:
         problems.append("kubepulse-fix-approval must know core and the fixer, and exempt nobody")
     if not problems:
         print("chart_checks: fix-policies: both deny, for everybody they name, dry runs included")
+    return problems
+
+
+def check_fix_lists(template: str, allow: str) -> list[str]:
+    """The namespaces and API groups that must never be listed, and the workload kinds of a listed namespace, are
+    written down twice: for the render guards, and in the fixer. Whoever adds one must add it in both places."""
+    text = Path(template).read_text(encoding="utf-8")
+    values = {
+        node.target.id: node.value
+        for node in ast.parse(Path(allow).read_text(encoding="utf-8")).body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value
+    }
+    problems: list[str] = []
+    for name in ("SYSTEM_NAMESPACES", "NEVER_GROUPS"):
+        words = [n.value for n in ast.walk(values[name]) if isinstance(n, ast.Constant)]
+        problems += [f"{name} has {word!r}, and {Path(template).name} does not" for word in words if f'"{word}"' not in text]
+    pairs = [[e.value for e in n.elts] for n in ast.walk(values["WORKLOAD_KINDS"]) if isinstance(n, ast.Tuple)]
+    kinds = {f"{group_of(api_version)}/{kind.lower()}s" for api_version, kind in pairs}
+    if kinds != set(FIX_WORKLOADS):
+        problems.append(f"WORKLOAD_KINDS is {sorted(kinds)}, and the chart grants {sorted(FIX_WORKLOADS)}")
+    if not problems:
+        print("chart_checks: fix-lists: the chart and the fixer refuse the same things")
     return problems
 
 
@@ -1549,6 +1573,8 @@ def main(argv: list[str]) -> int:
         problems = check_fixer(args[0])
     elif cmd == "fix-policies" and len(args) == 1:
         problems = check_fix_policies(args[0])
+    elif cmd == "fix-lists" and len(args) == 2:
+        problems = check_fix_lists(*args)
     elif cmd == "same-but-config" and len(args) == 2:
         problems = check_same_but_config(*args)
     elif cmd == "workloads" and args:

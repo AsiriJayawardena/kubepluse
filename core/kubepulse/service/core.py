@@ -103,7 +103,7 @@ from kubepulse.service.probereports import ProbeReports, max_age_seconds
 from kubepulse.service.promql import PromqlClient
 from kubepulse.service.provideraddress import ProviderAddress
 from kubepulse.service.rollouts import NodeHistory, RolloutTracker, cache_node_labels
-from kubepulse.service.series import AVAILABILITY_INTERVAL, PING_INTERVAL, SeriesService
+from kubepulse.service.series import PING_INTERVAL, SeriesService, next_availability_check
 from kubepulse.service.settings import Settings
 from kubepulse.service.snapshots import Snapshotter
 from kubepulse.service.storeaddress import StoreAddress
@@ -672,7 +672,9 @@ class CoreService:
                 return
 
     async def _availability_loop(self) -> None:
-        """Check which catalogue series exist, at start-up and hourly (collection-stack skill)."""
+        """Check which catalogue series exist: at start-up, soon again until the data is there, then hourly
+        (collection-stack skill)."""
+        started = time.monotonic()
         while not self._stop.is_set():
             try:
                 await asyncio.to_thread(self.series.refresh_availability)
@@ -680,7 +682,8 @@ class CoreService:
                 raise
             except Exception as exc:  # noqa: BLE001 - the loop must survive anything but a stop
                 log.warning("feature-availability check failed (%s)", exc.__class__.__name__)
-            if await self._sleep(AVAILABILITY_INTERVAL):
+            uptime = time.monotonic() - started
+            if await self._sleep(next_availability_check(self.series.availability, uptime)):
                 return
 
     async def _metrics_ping_loop(self) -> None:

@@ -5,7 +5,7 @@ import { never, problem } from '../../test/api';
 import { setViewportWidth } from '../../test/matchMedia';
 import { renderRoute } from '../../test/render';
 import { WORKLOADS, workloadRoutes } from '../../test/workloadFixtures';
-import { imageSummary, jobText, replicasText, WORKLOAD_STATUS, WORKLOAD_STATUSES } from './workloadModel';
+import { imageSummary, jobText, replicasText, shortImage, WORKLOAD_STATUS, WORKLOAD_STATUSES } from './workloadModel';
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -17,6 +17,13 @@ describe('workloadModel', () => {
     expect(replicasText(web)).toBe('1 of 3 available (1 ready, 3 updated)');
     expect(imageSummary(web)).toEqual({ first: 'registry.example/web:v2', more: 1 });
     expect(jobText(WORKLOADS.find((w) => w.name === 'nightly')!)).toBe('0 active');
+  });
+
+  it('leaves an image digest to the page of the workload', () => {
+    const digest = `sha256:${'5ac0bd06'.repeat(8)}`;
+    expect(shortImage(`registry.example:5000/team/web:v2@${digest}`)).toBe('registry.example:5000/team/web:v2');
+    expect(shortImage(`registry.example:5000/team/web@${digest}`)).toBe('registry.example:5000/team/web@sha256:5ac0bd065ac0…');
+    expect(shortImage('registry.example:5000/team/web')).toBe('registry.example:5000/team/web');
   });
 
   it('gives every status a word and an icon state', () => {

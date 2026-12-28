@@ -75,6 +75,13 @@ export function jobText(w: Pick<Workload, 'job' | 'kind'>): string | null {
   return parts.join(', ');
 }
 
+/** An image as a list shows it. Its digest is for the workload's own page: left out behind a tag, else cut. */
+export function shortImage(image: string): string {
+  const [name = image, digest] = image.split('@');
+  if (!digest) return image;
+  return /:[^/]+$/.test(name) ? name : `${name}@${digest.slice(0, 'sha256:'.length + 12)}…`;
+}
+
 /** The first image, and how many more the pod template has. */
 export function imageSummary(w: Pick<Workload, 'images'>): { first: string | null; more: number } {
   const main = w.images.filter((i) => !i.init);

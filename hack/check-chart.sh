@@ -281,6 +281,8 @@ py_check "approved fixes on, existing Prometheus: the same, and nobody may conne
   hack/chart_checks.py fixer "$(native "$TMP/fixes-existing.yaml")"
 py_check "approved fixes on: two admission policies that deny, dry runs included" \
   hack/chart_checks.py fix-policies "$(native "$TMP/fixes-on.yaml")"
+py_check "approved fixes: the render guards and the fixer refuse the same namespaces and API groups" \
+  hack/chart_checks.py fix-lists "$CHART/templates/_fixer.tpl" core/kubepulse/fixer/allow.py
 py_check "NetworkPolicies with approved fixes on: core, VictoriaMetrics and kube-state-metrics policies still hold" \
   hack/chart_checks.py netpols "$(native "$TMP/fixes-on.yaml")"
 py_check "rendered RBAC in ${#RENDERS[@]} renders: no secrets, no wildcards, no escalation, no built-in roles" \

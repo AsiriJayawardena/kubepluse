@@ -59,8 +59,8 @@ export function useClusterSeries(feature: string, window: TimeWindow, enabled = 
 }
 
 /**
- * The catalogue with each feature's availability. Core re-checks hourly, so five minutes is
- * plenty. A failure here (the store is down, say) leaves availability unknown, and the charts
+ * The catalogue with each feature's availability. Core re-checks hourly, and every minute until a
+ * new install has its data, so the page asks again while something is missing. A failure here (the store is down, say) leaves availability unknown, and the charts
  * show their own error states.
  */
 export function useSeriesFeatures() {
@@ -68,5 +68,6 @@ export function useSeriesFeatures() {
     queryKey: queryKeys.series.features(),
     queryFn: ({ signal }) => apiGet('/api/v1/series/features', { signal }),
     staleTime: 5 * 60_000,
+    refetchInterval: ({ state }) => (state.data?.items.every((f) => f.availability === 'available') ? false : 60_000),
   });
 }

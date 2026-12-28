@@ -19,12 +19,17 @@ from kubepulse.service.kube import RetryPolicy
 from kubepulse.service.metrics_auth import BasicAuthFiles
 from kubepulse.service.promql import PromqlClient, PromqlError, validate_url
 from kubepulse.service.series import (
+    AVAILABILITY_INTERVAL,
+    AVAILABILITY_RETRY,
+    AVAILABILITY_SETTLED,
     CATALOGUE,
     PING_TIMEOUT,
+    FeatureAvailability,
     InvalidSeriesRequest,
     PingState,
     SeriesService,
     check_availability,
+    next_availability_check,
     parse_step,
     plan_range,
     selector,
@@ -194,6 +199,16 @@ def test_availability_is_unknown_when_the_store_is_down() -> None:
     assert result.missing() == []
     assert set(result.state.values()) == {"unknown"}
     assert len(store.requests) == 2  # two attempts at the first selector, then it gives up on the rest
+
+
+def test_the_next_check_comes_soon_until_a_new_install_has_its_data() -> None:
+    complete = FeatureAvailability(dict.fromkeys(CATALOGUE, "available"), reachable=True)
+    waiting = FeatureAvailability({**complete.state, "pod_restarts": "missing"}, reachable=True)
+    assert next_availability_check(FeatureAvailability(), 0) == AVAILABILITY_RETRY  # no check yet
+    assert next_availability_check(FeatureAvailability(reachable=False), 1e6) == AVAILABILITY_RETRY
+    assert next_availability_check(waiting, 60) == AVAILABILITY_RETRY
+    assert next_availability_check(waiting, AVAILABILITY_SETTLED) == AVAILABILITY_INTERVAL
+    assert next_availability_check(complete, 60) == AVAILABILITY_INTERVAL
 
 
 # ---------------------------------------------------------------- catalogue and planning

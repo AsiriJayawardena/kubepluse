@@ -71,6 +71,11 @@
 // table columns from shrinking ids to a few characters.
 .kp-mono {
   overflow-wrap: break-word;
+
+  // A card has no column to widen: a digest without a separator has to break.
+  .kp-card & {
+    overflow-wrap: anywhere;
+  }
 }
 
 // Messages can be long; tables show two lines with More, the finding page shows all of it.
