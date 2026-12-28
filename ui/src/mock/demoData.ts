@@ -36,7 +36,7 @@ import { eventRoutes } from '../test/eventFixtures';
 import { buildIncidents, incidentRoutes, type IncidentSet } from '../test/incidentFixtures';
 import { problem, type Routes } from '../test/routes';
 import { workloadDetail, workloadRoutes } from '../test/workloadFixtures';
-import { findingOfMap, mapRoutes, nodeOfMap, workloadOfMap } from './mapDemo';
+import { behindOfMap, findingOfMap, mapRoutes, nodeOfMap, workloadOfMap } from './mapDemo';
 
 /** check-dist.mjs fails the production build when this string appears in dist/. */
 export const MOCK_SENTINEL = 'kubepulse-dev-mock-api';
@@ -872,6 +872,7 @@ function buildDemo(now: number): Demo {
     agents: { reporting: 3, silent: 0, missing: 0 },
     detections: { last_24h: 5, investigate: 4, pause: 2 },
     last_assessment: { id: 'to-1-34', target_version: '1.34', phase: 'Completed', completed_at: assessedAt, summary: counts },
+    behind: null,
   };
 
   return {
@@ -982,7 +983,7 @@ export function demoRoutes(): Routes {
   const demo = () => buildDemo(Date.now());
   return {
     ...defaultRoutes(),
-    'GET /api/v1/overview': () => ({ body: demo().overview }),
+    'GET /api/v1/overview': () => ({ body: { ...demo().overview, behind: behindOfMap() } }),
     'GET /readyz': () => ({ body: demoReadiness(Date.now()) }),
     'GET /api/v1/nodes': () => ({ body: { items: demo().nodes, next_cursor: null } }),
     'GET /api/v1/nodes/:name': ({ params }) => {

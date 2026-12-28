@@ -168,6 +168,15 @@ remediation:
   redaction:
     enabled: true                 # false is refused unless provider.baseUrl is cluster-local (as for apiKeySecret above): unmasked prompts never leave the cluster. Credentials by position (flag values, credential-named headers; data-formats §6) are removed either way
     mask: [ips, hostnames, tokens]                   # + uuids, emails, namespaces, labels (optional); hostnames also masks e-mail addresses
+  fix:                            # changes that a person approves ("Approved fixes" below; ADR-0011)
+    enabled: false                # chart value only: true installs the fixer and its permissions. Needs Kubernetes 1.30+, dashboard.auth.mode other than none, and at least one namespace or object below
+    namespaces: []                # where Deployments, StatefulSets, DaemonSets and PodDisruptionBudgets may be changed; system namespaces and KubePulse's own are refused
+    objects: []                   # single objects elsewhere: [{apiVersion, kind, namespace, name, resource}], for example the ConfigMap kube-system/coredns or a Calico BGPPeer. resource is the plural name in the API; needed only for a kind the chart does not know
+    actions: []                   # [] = all eight (data-formats §11); a list allows only those
+    model: true                   # false: never ask the model; the fixed order decides what is preselected
+    maxPerHour: 4                 # changes per hour, undos not counted (1-20)
+    approvalTtlMinutes: 60        # a plan nobody approved expires after this (5-1440)
+    paused: false                 # the only key here that can be changed at run time; true stops new plans and approvals
   limits: {concurrentJobs: 4, perFinding: 1}       # queued or running jobs: 429 over concurrentJobs (remediation and incident-analysis jobs together), 409 over perFinding (per finding, and per incident for analyses) (api.md)
 
 dashboard:
@@ -207,30 +216,37 @@ The key `remediation.localModel` switches on an in-cluster model server (llama.c
 remediation:
   localModel:
     enabled: false                # false renders nothing
-    preset: default               # tiny | default | better (table below). There is no 3B preset (licence, below)
+    preset: default               # tiny | default | better | large (table below). There is no 3B preset (licence, below)
     custom: {url: "", sha256: "", alias: ""}   # url set = use this file instead of the preset: https only, sha256 (64 hex) required, alias defaults to custom-model
     timeoutSeconds: 300           # rendered as core's remediation.provider.timeoutSeconds while enabled (measured: one answer took 175 s on a laptop CPU). A user-set remediation.provider.timeoutSeconds other than 120 is a render error: set this instead
     contextSize: 12288            # llama-server --ctx-size (tokens, one slot). The prompt (up to grounding.maxContextTokens of evidence plus instructions) and the answer (provider.maxTokens) must fit: NOTES.txt warns when contextSize is below their sum, so lower grounding.maxContextTokens or raise this (memory grows with it)
     threads: 0                    # llama-server --threads; 0 = the server decides
-    resources: {cpu: "1", memory: "", memoryLimit: ""}       # request 1 CPU; optional cpuLimit (none by default: a CPU quota throttles inference). memory "" = what the preset needs, as request and limit ("Memory" below)
-    storage: {size: 5Gi, storageClass: ""}                 # PVC for the model file (the 1.5B q4_k_m model is 1.12 GB)
+    resources: {cpu: "1", memory: "", memoryLimit: ""}       # request 1 CPU; optional cpuLimit (none by default: a CPU quota throttles inference). memory "" = what the preset needs ("Memory" below)
+    storage: {size: "", storageClass: ""}                  # PVC for the model file. size "" = what the preset needs: 5Gi, and 10Gi for large ("Volume" below)
 ```
 
-- **Presets.** Pinned by Hugging Face repository commit and by SHA-256 (the registry's LFS digest, 2026-12-16). URL: `https://huggingface.co/<repo>/resolve/<commit>/<file>`. All three are Apache-2.0.
+- **Presets.** Pinned by Hugging Face repository commit and by SHA-256 (the registry's LFS digest, 2026-12-16; `large`: 2026-12-28). URL: `https://huggingface.co/<repo>/resolve/<commit>/<file>`. All are Apache-2.0.
 
   | Preset | Alias (the `model` core sends) | Repository | File | Bytes | SHA-256 | Commit |
   |---|---|---|---|---|---|---|
   | `tiny` | `qwen2.5-0.5b-instruct` | `Qwen/Qwen2.5-0.5B-Instruct-GGUF` | `qwen2.5-0.5b-instruct-q4_k_m.gguf` | 491400032 | `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db` | `9217f5db79a29953eb74d5343926648285ec7e67` |
   | `default` | `qwen2.5-1.5b-instruct` | `Qwen/Qwen2.5-1.5B-Instruct-GGUF` | `qwen2.5-1.5b-instruct-q4_k_m.gguf` | 1117320736 | `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e` | `91cad51170dc346986eccefdc2dd33a9da36ead9` |
   | `better` | `qwen2.5-1.5b-instruct-q8_0` | `Qwen/Qwen2.5-1.5B-Instruct-GGUF` | `qwen2.5-1.5b-instruct-q8_0.gguf` | 1894532128 | `d7efb072e7724d25048a4fda0a3e10b04bdef5d06b1403a1c93bd9f1240a63c8` | `91cad51170dc346986eccefdc2dd33a9da36ead9` |
+  | `large` | `qwen2.5-7b-instruct` | `bartowski/Qwen2.5-7B-Instruct-GGUF` | `Qwen2.5-7B-Instruct-Q4_K_M.gguf` | 4683074240 | `65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423` | `8911e8a47f92bac19d6f5c64a2e2095bd2f7d031` |
+
+  `large` is a conversion by bartowski, because Qwen's own q4_k_m file of the 7B model comes in two parts (`Qwen/Qwen2.5-7B-Instruct-GGUF`) and the chart downloads one file. It needs `timeoutSeconds: 900`: answers took up to 299 s on 4 vCPUs, and a full pack takes longer.
 
   The 3B model (`Qwen2.5-3B-Instruct`) is under the Qwen Research License, which allows research or evaluation use only. It is never a preset. A `custom` URL may name it (the README warns about the licence).
 - **Objects** (all in `kubepulse-system`, named `kubepulse-llm*`): Deployment (1 replica, Recreate, non-root UID 65532, read-only root filesystem, no capabilities), Service `kubepulse-llm:8080`, PVC `kubepulse-llm-models`, Secret `kubepulse-llm-key` (key `apiKey`, random, kept across upgrades by `lookup`) and a NetworkPolicy (ingress only from core on 8080; egress DNS and TCP 443 for the download, which NetworkPolicy cannot narrow to a host name).
 - **Near core.** The pod prefers the node core runs on (a preferred pod affinity, like the one between core and the bundled store, ADR-0004), because traffic within a node survives when the routes between nodes are gone (S1). It points one way: core does not prefer the model server, because a large model could then pull core away from the metrics store. It is a preference, not a guarantee: the pod goes elsewhere when core's node lacks the memory or when its volume belongs to another node, and nothing moves a running pod after core has moved.
 - **Model download.** An init container (the same llama.cpp image, which carries `curl` and `sha256sum`) downloads the pinned URL into the PVC when the file is missing or its SHA-256 differs, verifies it, and fails the pod on a mismatch (the partial file is deleted). A present, verified file is not downloaded again.
-- **Memory.** Every preset has its own amount, which is the pod's memory request and its limit: 3Gi for `tiny`, `default` and `better`. `resources.memory` replaces it. `resources.memoryLimit` sets a different limit, and each of the two alone sets both. A `custom.url` needs one of them, because the chart cannot know what another model needs: without it the chart does not render. The request equals the limit on purpose: a request below real use can place the pod where the memory is not free, and then it is killed under pressure. In the development check of 2026-12-26 (4 vCPUs, `contextSize` 12288) the `default` preset used about 2.6 GB, with old prompts still in memory (`--cache-ram`, below).
-- **Server flags.** `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (always: the binary's own default is 9931), `--ctx-size`, `--parallel 1`, `--cache-ram 0`, `--api-key-file` and, when `threads` is above 0, `--threads`. Probes use `/health`, which needs no key.
+- **Memory.** Every preset has its own amount: 3Gi for `tiny`, `default` and `better`, as the pod's memory request and its limit; for `large`, a request of 5632Mi and a limit of 7Gi. `resources.memory` replaces both. `resources.memoryLimit` sets a different limit, and each of the two alone sets both. A `custom.url` needs one of them, because the chart cannot know what another model needs: without it the chart does not render. The request is never below real use on purpose: the scheduler could then place the pod where the memory is not free, and it is killed there under pressure. Measured on 2026-12-27 with these server flags (4 vCPUs, `contextSize` 12288, three new prompts of 4,000 tokens): the `default` preset used 1.44 GiB at the start and 1.51 GiB after each prompt; `large` used 5.09 GiB at the start, 5.24 GiB after each prompt and 5.43 GiB at its peak.
+  - **`large` needs a limit above 5Gi.** With 5Gi the server was killed while it started (exit 137), so the chart refuses such a limit for this preset.
+- **Volume.** `storage.size: ""` asks for 5Gi, and for 10Gi with `large`: its file is 4.36 GiB, and the files of earlier presets stay on the volume. An existing volume grows only when its StorageClass allows it; otherwise the upgrade fails, and the way out is to switch the model off (which deletes the volume) and on again.
+- **Start.** The start-up probe gives the server 10 minutes to read its file, and 30 minutes for `large` and for a `custom.url`, whose size the chart cannot know. That is enough for a volume that reads 3.2 MB/s. The download is not part of it: the init container does that before.
+- **Server flags.** `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (always: the binary's own default is 9931), `--ctx-size`, `--parallel 1`, `--cache-ram 0`, `--load-mode none`, `--api-key-file` and, when `threads` is above 0, `--threads`. Probes use `/health`, which needs no key.
   - **`--cache-ram 0`: no old prompts in memory.** The server's own default keeps the state of old prompts in RAM: "set the maximum cache size in MiB (default: 8192, 0 for decision models, -1 - no limit, 0 - disable)" (<https://github.com/ggml-org/llama.cpp/blob/b13360/tools/server/README.md>). That is more than the whole memory limit. Measured on 2026-12-27 without the flag (the chart's image and its other flags, the `default` preset): each new prompt of 4,000 tokens added about 110 MiB (1.05 GiB after the first, 2.45 GiB after the fourteenth), and with the 3Gi limit the server was killed (OOMKilled, exit 137) while it read its 20th different prompt. The last prompt stays in the server's one slot, so a next prompt that starts the same way still reuses that part.
+  - **`--load-mode none`: the model is in the server's own memory.** The default memory-maps the file ("auto: mmap, unless a device does not support it"; "none: no special loading mode", same README). Mapped pages count as page cache, so near the memory limit the kernel drops them and the server reads them from the disk again for every word. On 2026-12-27 a server with a limit just below its need read about 137 GB in 200 s without giving an answer. With `none` a limit that is too low shows at the start: the server is killed at once.
 - **Wiring.** With `enabled`, core's config gets `remediation.provider.baseUrl: http://kubepulse-llm.kubepulse-system.svc:8080/v1`, `model: <alias>` and `apiKeySecret: kubepulse-llm-key` and `timeoutSeconds: <localModel.timeoutSeconds>` (core reads the mounted file; the cluster-local rule allows a key over http for `*.svc` hosts). A user-set `provider.baseUrl`, `provider.model`, `provider.apiKeySecret` or `provider.timeoutSeconds` (other than 120) that differs from the chart defaults is a render error, and so is `remediation.mode: none`. `provider.address` stays the user's: with its default, core reaches the server at its Service's ClusterIP, so a cluster DNS outage does not cut core off from its model ("Reaching the model provider"). Core's egress policy gets a rule to the `kubepulse-llm` pods on 8080 (a pod selector, narrower than the any-address rule that hosted providers use).
 
 The top-level key `platform` holds facts about the cluster that the chart cannot discover. Also omitted from the ConfigMap.
@@ -292,20 +308,7 @@ Core reaches a model server inside the cluster the way it reaches the metrics st
 
 With `remediation.fix.enabled`, KubePulse can carry out a fix after a person approved that exact change (ADR-0011; formats in data-formats §11, the fixer's rules in crds.md "RemediationFix", endpoints in api.md "Fixes"). It is off by default, and off means that the chart renders nothing that can write to a workload.
 
-**Status:** specified on 2026-12-27. The fixer itself is built (`kubepulse fixer`, below); the chart and core's side are not. Until they know these keys, they stand here and not in the main example above, and `remediation.fix.paused` is not in the table of runtime overrides.
-
-```yaml
-remediation:
-  fix:
-    enabled: false                # chart value only: true installs the fixer and its permissions. Needs Kubernetes 1.30+, dashboard.auth.mode other than none, and at least one namespace or object below
-    namespaces: []                # where Deployments, StatefulSets, DaemonSets and PodDisruptionBudgets may be changed; system namespaces and KubePulse's own are refused
-    objects: []                   # single objects elsewhere: [{apiVersion, kind, namespace, name, resource}], for example the ConfigMap kube-system/coredns or a Calico BGPPeer. resource is the plural name in the API; needed only for a custom kind the chart does not know
-    actions: []                   # [] = all eight (data-formats §11); a list allows only those
-    model: true                   # false: never ask the model; the fixed order decides what is preselected
-    maxPerHour: 4                 # changes per hour, undos not counted (1-20)
-    approvalTtlMinutes: 60        # a plan nobody approved expires after this (5-1440)
-    paused: false                 # the only key here that can be changed at run time; true stops new plans and approvals
-```
+The keys are in the main example above.
 
 - **What the switch adds:** the Deployment `kubepulse-fixer` with its own ServiceAccount, a Role in each listed namespace, rules by name for the listed objects, two admission policies, and a NetworkPolicy that lets the fixer reach the API server only. Core gains nothing but write access to `RemediationFix`, KubePulse's own resource.
 - **The chart refuses to render it** without ValidatingAdmissionPolicy v1 (Kubernetes 1.30 or newer); with `dashboard.auth.mode: none`, because nobody could approve; with neither a namespace nor an object listed; with `kube-system`, `kube-public`, `kube-node-lease` or one of KubePulse's own namespaces under `namespaces`; and with a Secret, RBAC object, Node, webhook configuration, admission policy, CustomResourceDefinition, KubePulse resource or anything in KubePulse's own namespaces under `objects`. The fixer checks the same list at start-up.
@@ -416,6 +419,7 @@ A few keys can be changed while core runs, without a new Helm release (api.md, "
 | `remediation.redaction.mask` | live | can only add masks: an override must keep every mask this file sets |
 | `remediation.limits.concurrentJobs` | live | |
 | `remediation.limits.perFinding` | live | |
+| `remediation.fix.paused` | live | true stops new plans and approvals and withdraws waiting ones; it never turns on what `remediation.fix.enabled` left off |
 | `intelligence.runtime.thresholds.investigate` | restart | |
 | `intelligence.runtime.thresholds.pause` | restart | |
 | `intelligence.runtime.hysteresis.raiseWindows` | restart | |

@@ -17,7 +17,7 @@ Loop per resource:
    readiness forever; the informer keeps retrying.
 5. Any other exception (a transport error that escaped the client, a bug in a sink) is logged by
    class name only, counted, and retried with the same backoff; the loop never dies. `failures`
-   and `alive` feed `/readyz`.
+   and `alive` feed `/readyz`, `failing_since` the `behind` of the cluster map.
 6. `relist()` (another thread) ends the watch and lists again at once, with no failure counted:
    core's large-cluster mode switching (config.md). With `metadata_only` true at the start of a
    list or watch, the request asks for `PartialObjectMetadata` (data-formats §1, "Large-cluster
@@ -29,6 +29,7 @@ from __future__ import annotations
 import functools
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Final, Protocol
 
@@ -122,6 +123,7 @@ class Informer:
         self._thread: threading.Thread | None = None
         self.synced = threading.Event()
         self.failures = 0  # consecutive failed rounds; reset by a successful list
+        self.failing_since: float | None = None  # the first failure since the last list that worked
         self._metadata_only = metadata_only
         self._relist = threading.Event()
 
@@ -192,6 +194,7 @@ class Informer:
                 rv = self._list()
                 failures = 0
                 self.failures = 0
+                self.failing_since = None
                 self._mark_synced()
                 while not self._stop.is_set() and not self._relist.is_set():
                     rv = self._watch(rv)
@@ -205,6 +208,7 @@ class Informer:
                     return
                 if self._relist.is_set():
                     continue  # the watch was closed for a requested relist
+                self._fails()
                 reason = classify(exc)
                 if exc.status in (403, 404, 405):
                     log.warning(
@@ -231,6 +235,7 @@ class Informer:
                     return
                 if self._relist.is_set():
                     continue  # the watch was closed for a requested relist
+                self._fails()
                 failures += 1
                 self.failures = failures
                 INFORMER_RELISTS.labels(resource=self.name, reason="exception").inc()
@@ -240,6 +245,10 @@ class Informer:
                     "informer %s: unexpected %s; relisting in %.1fs", self.name, exc.__class__.__name__, delay
                 )
                 self._stop.wait(delay)
+
+    def _fails(self) -> None:
+        if self.failing_since is None:
+            self.failing_since = time.time()
 
     def _mark_synced(self) -> None:
         if not self.synced.is_set():

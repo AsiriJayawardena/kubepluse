@@ -336,7 +336,7 @@ export function detailsOf(index: MapIndex, pick: PartId): Details | null {
         state: { state: sign.state, label: sign.word },
         reason: pod.reason,
         message: pod.message,
-        sentence: pod.state === 'blocked' ? `The budget ${budget?.name ?? appName(pod.blocked_by ?? '')} allows no pod to go, so the drain of ${pod.node ?? 'its node'} waits.` : null,
+        sentence: pod.state === 'blocked' ? `The budget ${budget?.name ?? appName(pod.blocked_by ?? '')} allows no pod to go, so ${pod.node ?? 'its node'} cannot be drained.` : null,
         incidents,
         findings: about(app?.findings ?? [], app ? `${appKind(app.key, app)} ${app.name}` : null),
         noIncident: isNeedy(pod) && pod.state !== 'blocked' && incidents.length === 0,
@@ -347,7 +347,7 @@ export function detailsOf(index: MapIndex, pick: PartId): Details | null {
         ],
         connections: [
           toApp(index, pod.app),
-          ...(pod.node === null ? [] : [{ id: `node:${pod.node}` as const, name: pod.node, what: node ? 'Node' : 'Node, no longer in the cluster' }]),
+          ...(pod.node === null ? [] : [{ id: `node:${pod.node}` as const, name: pod.node, what: node ? 'Node' : index.nodesRead ? 'Node, no longer in the cluster' : 'Node, not read' }]),
           ...waysTo(index, pod.app),
           ...guardsOf(index, pod.app).map(toGuard),
         ],
@@ -369,7 +369,7 @@ export function detailsOf(index: MapIndex, pick: PartId): Details | null {
         state: appLabel(app) ?? { state: sign.state, label: sign.word },
         noIncident: app.attention === 'now' && app.open_incidents === 0 && needyPods(app.pods) > app.pods.blocked,
         facts: [
-          { label: 'Pods ready', value: app.desired === null ? String(app.pods.ready + app.pods.blocked) : `${app.pods.ready + app.pods.blocked} of ${app.desired} wanted` },
+          { label: 'Pods ready', value: !index.podsRead ? 'Not known' : app.desired === null ? String(app.pods.ready + app.pods.blocked) : `${app.pods.ready + app.pods.blocked} of ${app.desired} wanted` },
           ...(status ? [{ label: 'Status', value: status }] : []),
           ...(app.pods.starting > 0 ? [{ label: 'Starting', value: count(app.pods.starting, 'pod') }] : []),
           ...(app.pods.leaving > 0 ? [{ label: 'Leaving', value: count(app.pods.leaving, 'pod') }] : []),
@@ -401,7 +401,7 @@ export function detailsOf(index: MapIndex, pick: PartId): Details | null {
         noIncident: !node.ready && node.open_incidents === 0,
         facts: [
           ...(node.version ? [{ label: 'Version', value: node.version }] : []),
-          { label: 'Pods', value: needy > 0 ? `${podsOf(node.pods)}, ${needWords(needy)}` : String(podsOf(node.pods)) },
+          { label: 'Pods', value: !index.podsRead ? 'Not known' : needy > 0 ? `${podsOf(node.pods)}, ${needWords(needy)}` : String(podsOf(node.pods)) },
           { label: 'New pods', value: node.cordoned ? 'Not accepted (cordoned)' : 'Accepted' },
           ...(node.conditions.length > 0 ? [{ label: 'Conditions', value: node.conditions.join(', ') }] : []),
           ...(node.zone ? [{ label: 'Zone', value: node.zone }] : []),
@@ -434,7 +434,8 @@ export function detailsOf(index: MapIndex, pick: PartId): Details | null {
         state: label,
         sentence: waySentence(way),
         facts: [
-          ...(way.kind === 'Service' ? [{ label: 'Pods ready', value: way.state === 'no_selector' ? 'Not known' : wayReady(way) }] : []),
+          ...(way.kind === 'Service' ? [{ label: 'Pods ready', value: way.state === 'no_selector' || way.state === 'unknown' ? 'Not known' : wayReady(way) }] : []),
+          ...(way.kind === 'Ingress' && way.state === 'unknown' && way.services.length > 0 ? [{ label: 'Sends to', value: way.services.map(appName).join(', ') }] : []),
           ...(way.type ? [{ label: 'Type', value: way.type }] : []),
           ...(way.hosts.length > 0 ? [{ label: way.hosts.length === 1 ? 'Address' : 'Addresses', value: way.hosts.join(', ') }] : []),
         ],
@@ -461,7 +462,7 @@ export function detailsOf(index: MapIndex, pick: PartId): Details | null {
           ...(guard.fail_closed === null ? [] : [{ label: 'When it is silent', value: guard.fail_closed ? 'Changes are refused' : 'Changes go through' }]),
         ],
         connections: [
-          ...guard.holds.map((node): Connection => ({ id: `node:${node}`, name: node, what: 'Node, its drain waits' })),
+          ...guard.holds.map((node): Connection => ({ id: `node:${node}`, name: node, what: 'Node, cannot be drained' })),
           ...held.map((p): Connection => ({ id: podId(p), name: p.name, what: 'Pod, cannot be moved' })),
           ...guard.services.map((s): Connection | null => {
             const service = index.ways.get(s);
@@ -528,6 +529,7 @@ function waySentence(way: MapWay): string | null {
     const gone = way.missing.map((key) => appName(key));
     return `Sends to ${gone.length === 1 ? `the service ${gone[0]}, which does` : `the services ${gone.join(', ')}, which do`} not exist.`;
   }
+  if (way.state === 'unknown') return 'KubePulse has not read everything behind it, so the map cannot say what answers.';
   if (way.state === 'no_selector') return 'It picks no pods itself: its endpoints are kept elsewhere, so the map cannot say what answers.';
   if (way.state === 'no_ready_pods') return way.kind === 'Ingress' ? 'A service it sends to has no ready pod.' : 'None of its pods is ready.';
   return way.state === 'no_pods' ? 'It picks no pods at present.' : null;

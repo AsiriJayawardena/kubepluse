@@ -1,5 +1,5 @@
 import { Button, Link } from '@carbon/react';
-import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router';
 
 import { useClusterMap, useMapNodes, useMapPods } from '../../api/hooks/map';
@@ -8,32 +8,35 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { EmptyState } from '../../components/data/states';
 import { Notice } from '../../components/feedback';
 import { PageHeader } from '../../components/shell/PageHeader';
+import { behindWords } from '../../lib/behind';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { formatTimestamp } from '../../lib/format';
 import { incidentHref } from '../../lib/links';
 import { usePresence } from '../../motion/usePresence';
 import { INCIDENT_TYPE_LABEL, isIncidentType } from '../incidents/incidentModel';
-import { arrange, choicesSearch, filtersSet, findPart, groupKey, indexMap, leftOut, namespacesOf, partKey, partKind, podId, readChoices, settingId, shortLane, statusWords, unreadWords, type Block, type MapChoices, type PartId, type Picture } from './mapModel';
+import { arrange, choicesSearch, filtersSet, findPart, groupKey, indexMap, isComplete, leftOut, namespacesOf, owningApp, partKey, partKind, podId, readChoices, settingId, shortLane, statusWords, unreadWords, type Block, type MapChoices, type PartId, type Picture } from './mapModel';
 import { MapCanvas, type MapCanvasHandle } from './MapCanvas';
-import { MapDetails } from './MapDetails';
+import { MapDetails, type Extra } from './MapDetails';
 import { MapList } from './MapList';
 import { LookSign } from './MapParts';
 import { connectedParts, findParts, linesOf, litAnchors, type Line } from './mapRelations';
 import { MapToolbar } from './MapToolbar';
 import { count, keyOfSigns } from './mapWords';
+import { PodsRead } from './partContext';
 import './map.scss';
 
 const PANEL_WIDTH = 340;
 
-/** The map's own status: what stands out, and when core answered last. */
-function StatusLine({ sentences, answeredAt, found }: { sentences: readonly string[]; answeredAt: number; found: number | null }) {
-  const time = formatTimestamp(new Date(answeredAt).toISOString());
+/** The map's own status: what stands out, and when core answered last, or since when it has nothing new to say. */
+function StatusLine({ sentences, answeredAt, outOfDate, found }: { sentences: readonly string[]; answeredAt: number; outOfDate: string | null; found: number | null }) {
+  const at = outOfDate ?? new Date(answeredAt).toISOString();
+  const time = formatTimestamp(at);
   return (
     <>
       <span role="status">{found === null ? sentences.join(' ') : found === 0 ? 'Nothing on the map has that name.' : `${count(found, 'part')} found. Enter opens the first.`}</span>{' '}
       {time ? (
-        <time className="kp-map__time" dateTime={new Date(answeredAt).toISOString()} title={time}>
-          {`Updated ${time.slice(11)}`}
+        <time className="kp-map__time" dateTime={at} title={time}>
+          {`${outOfDate ? 'As of' : 'Updated'} ${time.slice(11)}`}
         </time>
       ) : null}
     </>
@@ -41,7 +44,7 @@ function StatusLine({ sentences, answeredAt, found }: { sentences: readonly stri
 }
 
 /** Names each sign in use, what core left out, and what the map never draws. */
-function MapKey({ map, picture, lines }: { map: ClusterMap; picture: Picture; lines: readonly Line[] }) {
+function MapKey({ map, picture, lines, moreNodes }: { map: ClusterMap; picture: Picture; lines: readonly Line[]; moreNodes: number }) {
   const signs = useMemo(
     () => keyOfSigns(picture.boxes.flatMap((b) => [...b.blocks, ...b.system].flatMap((block) => block.pods)), picture.boxes.flatMap((b) => b.nodes), picture.boxes.flatMap((b) => b.apps)),
     [picture],
@@ -70,7 +73,7 @@ function MapKey({ map, picture, lines }: { map: ClusterMap; picture: Picture; li
           ) : null}
         </ul>
       ) : null}
-      {leftOut(map, picture).map(({ text, to }) => (to ? (
+      {leftOut(map, picture, moreNodes).map(({ text, to }) => (to ? (
         <Link key={text} as={RouterLink} to={to}>
           {text}
         </Link>
@@ -78,6 +81,31 @@ function MapKey({ map, picture, lines }: { map: ClusterMap; picture: Picture; li
         <span key={text}>{text}</span>
       )))}
       <span className="kp-map__second">Not drawn: Secrets, volumes, network policies, traffic</span>
+    </div>
+  );
+}
+
+/** No box is left. That nothing needs attention is said only where it is so. */
+function NothingDrawn({ map, picture, choices, small, onClear }: { map: ClusterMap; picture: Picture; choices: MapChoices; small: boolean; onClear: () => void }) {
+  const { outside, services, guards, settings } = picture.lane;
+  const cards = outside.length + services.length + guards.length + settings.length > 0;
+  const filtered = filtersSet(choices) > 0;
+  let title = 'Nothing to draw';
+  let body = filtered ? 'The filters leave no part.' : null;
+  if (!isComplete(map)) {
+    body = 'KubePulse does not know all of the cluster at the moment, so parts may be missing.';
+  } else if (choices.problems) {
+    title = !cards ? 'Nothing here needs attention' : choices.by === 'node' ? 'No node or pod needs attention' : 'No app needs attention';
+    if (cards) body = `What does is listed ${small ? 'here too' : 'on the left'}.`;
+  }
+  return (
+    <div className="kp-map__empty">
+      <EmptyState title={title}>{body}</EmptyState>
+      {filtered ? (
+        <Button kind="ghost" size="sm" onClick={onClear}>
+          Clear the filters
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -112,7 +140,14 @@ function useExtra(map: ClusterMap | undefined, pick: PartId | null) {
   // A group opens once its nodes are there; until then the one before it stays open.
   const [first] = nodes.data?.items ?? [];
   const group = wanted === null || nodes.data === undefined ? null : nodes.isPlaceholderData && first ? groupKey(first) : wanted;
-  return { group, nodes: nodes.data?.items, pods: large && (kind === 'node' || kind === 'app') ? (pods.data?.items ?? null) : undefined, extraPods: pods.data?.items };
+  const missing = (what: 'pods' | 'nodes', { isError, data, refetch, isFetching }: typeof nodes | typeof pods): Extra['failed'] =>
+    isError && data === undefined ? { what, retry: () => void refetch(), trying: isFetching } : null;
+  const extra: Extra = {
+    pods: large && (kind === 'node' || kind === 'app') ? (pods.data?.items ?? null) : undefined,
+    more: Boolean(pods.data?.next_cursor),
+    failed: kind === 'group' ? missing('nodes', nodes) : missing('pods', pods),
+  };
+  return { group, nodes: nodes.data?.items, pods: pods.data?.items, cut: Boolean(nodes.data?.next_cursor), extra };
 }
 
 /**
@@ -129,9 +164,13 @@ export function MapView() {
 
   const query = useClusterMap();
   const map = query.data;
-  const extra = useExtra(map, choices.pick);
-  const { nodes, extraPods, group } = extra;
-  const index = useMemo(() => (map ? indexMap(map, { nodes: nodes ?? [], pods: extraPods ?? [] }) : null), [map, nodes, extraPods]);
+  const named = useMemo(() => (map && choices.pick ? owningApp(map, choices.pick) : choices.pick), [map, choices.pick]);
+  const { nodes, pods, group, cut, extra } = useExtra(map, named);
+  const index = useMemo(() => (map ? indexMap(map, { nodes: nodes ?? [], pods: pods ?? [] }) : null), [map, nodes, pods]);
+  const moreNodes = useMemo(() => {
+    if (!index || group === null || !cut) return 0;
+    return (index.groups.get(group)?.nodes ?? 0) - [...index.nodes.values()].filter((n) => groupKey(n) === group).length;
+  }, [index, group, cut]);
   const { by, namespace, system, problems, connections } = choices;
   const whole = useMemo(() => (index ? arrange(index, { by, namespace, system, problems, connections, pick: null }, group) : null), [index, by, namespace, system, problems, connections, group]);
 
@@ -139,7 +178,7 @@ export function MapView() {
   const wanted = useDeferredValue(text);
   const found = useMemo(() => (index && wanted.trim() !== '' ? findParts(index, wanted) : null), [index, wanted]);
 
-  const pick = index && choices.pick ? (findPart(index, choices.pick) ?? choices.pick) : choices.pick;
+  const pick = index && named ? (findPart(index, named) ?? named) : named;
   const known = index !== null && pick !== null && findPart(index, pick) !== null;
   // What was found, or the picked part with what it is connected to: it shows, and the rest steps back.
   const keep = useMemo<ReadonlySet<PartId> | null>(() => {
@@ -184,10 +223,30 @@ export function MapView() {
     return shows(arrange(index, { by, namespace: '', system: true, problems: false, connections: false, pick: null }, group), pick);
   }, [index, whole, pick, known, by, namespace, system, problems, group]);
   const unread = map ? unreadWords(map.unread) : null;
+  const clearFilters = () => change({ namespace: '', system: true, problems: false });
+
+  // Escape ends the pick wherever the focus is on the page. It is caught on its way down, because Carbon's
+  // search field keeps it for itself; a field that holds text empties itself first.
+  const stage = useRef<HTMLDivElement>(null);
+  const onEscape = (event: KeyboardEvent<HTMLDivElement>) => {
+    const { target } = event;
+    if (event.key !== 'Escape' || !pick || (target instanceof HTMLInputElement && target.matches('[type="search"], [type="text"]') && target.value !== '')) return;
+    if (target instanceof Node && stage.current?.contains(target)) close(null);
+    else onPick(null);
+  };
 
   return (
-    <div className={`kp-map${small ? ' kp-map--list' : ''}`}>
-      <PageHeader title="Cluster map" description={index && picture ? <StatusLine sentences={statusWords(index, picture.hidden)} answeredAt={query.dataUpdatedAt} found={found?.length ?? null} /> : 'Where things run, what reaches them, and what can hold up an upgrade.'} />
+    <div className={`kp-map${small ? ' kp-map--list' : ''}`} onKeyDownCapture={onEscape}>
+      <PageHeader
+        title="Cluster map"
+        description={
+          map && picture ? (
+            <StatusLine sentences={statusWords(map, picture.hidden)} answeredAt={query.dataUpdatedAt} outOfDate={map.behind?.all ? map.behind.since : null} found={found?.length ?? null} />
+          ) : (
+            'Where things run, what reaches them, and what can hold up an upgrade.'
+          )
+        }
+      />
       <MapToolbar
         choices={choices}
         namespaces={index ? namespacesOf(index) : []}
@@ -200,14 +259,10 @@ export function MapView() {
         }}
         canvas={small ? null : canvas}
       />
-      <div
-        className="kp-map__stage"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && pick) close(null);
-        }}
-      >
+      <div ref={stage} className="kp-map__stage">
         <div className="kp-map__notices">
           <DataNotices query={query} what="the map" />
+          {map?.behind ? <Notice kind="warning" {...behindWords(map.behind)} /> : null}
           {map && !map.synced ? <Notice kind="info" title="KubePulse is still reading the cluster" body="Parts appear on the map as they come in." /> : null}
           {unread ? <Notice kind="warning" title="Some parts may be missing" body={unread} dismissible /> : null}
           {map?.incidents.map((incident) => (
@@ -220,8 +275,8 @@ export function MapView() {
           ))}
         </div>
         {query.isPending ? <Skeleton /> : null}
-        {index && picture ? (
-          <>
+        {map && index && picture ? (
+          <PodsRead.Provider value={index.podsRead}>
             {small ? (
               <MapList
                 picture={picture}
@@ -244,25 +299,16 @@ export function MapView() {
                 covered={pick ? PANEL_WIDTH : 0}
               />
             )}
-            {picture.boxes.length === 0 ? (
-              <div className="kp-map__empty">
-                <EmptyState title={problems ? 'Nothing here needs attention' : 'Nothing to draw'}>{filtersSet(choices) > 0 ? 'The filters leave no part.' : null}</EmptyState>
-                {filtersSet(choices) > 0 ? (
-                  <Button kind="ghost" size="sm" onClick={() => change({ namespace: '', system: true, problems: false })}>
-                    Clear the filters
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </>
+            {picture.boxes.length === 0 ? <NothingDrawn map={map} picture={picture} choices={choices} small={small} onClear={clearFilters} /> : null}
+          </PodsRead.Provider>
         ) : null}
         {present && open && index ? (
           <div ref={panel} className="kp-map__details" data-kp-leaving={leaving || undefined}>
-            <MapDetails index={index} pick={open} pods={extra.pods} takesFocus={small} onPick={close} onShow={hiddenByFilters ? () => change({ namespace: '', system: true, problems: false }) : null} />
+            <MapDetails index={index} pick={open} extra={extra} takesFocus={small} onPick={close} onShow={hiddenByFilters ? clearFilters : null} />
           </div>
         ) : null}
       </div>
-      {map && picture ? <MapKey map={map} picture={picture} lines={lines} /> : null}
+      {map && picture ? <MapKey map={map} picture={picture} lines={lines} moreNodes={moreNodes} /> : null}
     </div>
   );
 }

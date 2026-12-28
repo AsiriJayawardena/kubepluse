@@ -5,6 +5,13 @@
     chart_checks.py workloads RENDERED.yaml...       rendered pod security: no privileged, no added capabilities,
                                                      read-only root, read-only hostPaths, no runtime sockets;
                                                      each pod prefers its neighbour's node and no other's
+    chart_checks.py write-rules off|on RENDERED...   every permission to write, of every ServiceAccount, is on a fixed
+                                                     list. off: and nothing of remediation.fix is rendered;
+                                                     on: with FIX_NAMESPACES and FIX_OBJECTS
+    chart_checks.py fixer RENDERED                   approved fixes: the fixer's Deployment, all its permissions, its
+                                                     network and scrape
+    chart_checks.py fix-policies RENDERED            approved fixes: the two admission policies and their bindings
+    chart_checks.py same-but-config A B              two renders differ in core's configuration only
     chart_checks.py values-spec CONFIG.md VALUES    values.yaml mirrors every key and default in config.md
     chart_checks.py schema-coverage SCHEMA VALUES    every values key is in the schema; every schema
                                                      object sets additionalProperties: false
@@ -23,7 +30,7 @@
                                                      Argo CD and Flux tracking objects; "-" = neither
     chart_checks.py localmodel RENDERED MODE         remediation.localModel: MODE off renders nothing; on:<preset>|on:custom
                                                      checks the Deployment, pinned image, verified download, key, policies,
-                                                     memory request = limit, no old prompts in memory
+                                                     memory, volume and start-up time of that model, no old prompts in memory
     chart_checks.py provider-address RENDERED M N    core's config has remediation.provider.address {mode: M,
                                                      maxStaleMinutes: N}
     chart_checks.py netpols RENDERED                 bundled render: core, VictoriaMetrics and
@@ -150,6 +157,256 @@ def check_rbac(paths: list[str]) -> list[str]:
         problems.append("no Role or ClusterRole found in the rendered output (wrong input?)")
     else:
         print(f"chart_checks: rbac: {roles_checked} role(s) in {len(paths)} render(s) checked")
+    return problems
+
+
+# --------------------------------------------------------------------------- what may be written
+SYSTEM_NAMESPACE = "kubepulse-system"
+AGENT_NAMESPACE = "kubepulse-agent"
+CLUSTER = "*"  # a ClusterRoleBinding: every namespace
+READ_VERBS = {"get", "list", "watch"}
+OWN = "kubepulse.example.io"
+
+# Every permission that is not get, list or watch: ServiceAccount, where, resource[name], verbs. KubePulse writes
+# its own resources and Leases, and nothing else. A new row here is a decision about the security model.
+WRITES = {
+    ("kubepulse-core", CLUSTER, f"{OWN}/rolloutmonitors", "create delete patch update"),
+    ("kubepulse-core", CLUSTER, f"{OWN}/upgradeassessments", "create delete patch update"),
+    ("kubepulse-core", CLUSTER, f"{OWN}/rolloutmonitors/status", "patch update"),
+    ("kubepulse-core", CLUSTER, f"{OWN}/upgradeassessments/status", "patch update"),
+    ("kubepulse-core", SYSTEM_NAMESPACE, "coordination.k8s.io/leases", "create"),
+    ("kubepulse-core", SYSTEM_NAMESPACE, "coordination.k8s.io/leases[kubepulse-core-leader]", "patch update"),
+    ("kubepulse-agent", CLUSTER, f"{OWN}/nodefacts", "create patch update"),
+    ("kubepulse-agent", CLUSTER, f"{OWN}/nodereports", "create patch update"),
+    ("kubepulse-agent", CLUSTER, f"{OWN}/nodefacts/status", "patch update"),
+    ("kubepulse-agent", CLUSTER, f"{OWN}/nodereports/status", "patch update"),
+    ("kubepulse-agent", AGENT_NAMESPACE, "coordination.k8s.io/leases", "create patch update"),
+}
+
+# What hack/check-chart.sh lists under remediation.fix in its renders with the switch on.
+FIX_NAMESPACES = ("shop", "web")
+FIX_OBJECTS = (  # apiVersion, kind, namespace, name, resource
+    ("v1", "ConfigMap", "kube-system", "coredns", "configmaps"),
+    ("apps/v1", "Deployment", "kube-system", "coredns", "deployments"),
+    ("crd.projectcalico.org/v1", "BGPPeer", "", "my-peer", "bgppeers"),
+    ("example.com/v1", "Widget", "shop", "blue", "widgets"),
+)
+FIX_WORKLOADS = ("apps/daemonsets", "apps/deployments", "apps/statefulsets", "policy/poddisruptionbudgets")
+
+
+def group_of(api_version: str) -> str:
+    return api_version.rpartition("/")[0]
+
+
+# With the switch on, core also writes RemediationFix (never its status), and only the fixer writes workloads.
+WRITES_OF_CORE_FOR_FIXES = {
+    ("kubepulse-core", SYSTEM_NAMESPACE, f"{OWN}/remediationfixes", "create delete patch update"),
+}
+GRANTS_OF_THE_FIXER = {
+    ("kubepulse-fixer", SYSTEM_NAMESPACE, f"{OWN}/remediationfixes", "list"),
+    ("kubepulse-fixer", SYSTEM_NAMESPACE, f"{OWN}/remediationfixes/status", "patch"),
+    ("kubepulse-fixer", SYSTEM_NAMESPACE, "coordination.k8s.io/leases", "create"),
+    ("kubepulse-fixer", SYSTEM_NAMESPACE, "coordination.k8s.io/leases[kubepulse-fixer]", "get update"),
+    *(("kubepulse-fixer", ns, resource, "get patch") for ns in FIX_NAMESPACES for resource in FIX_WORKLOADS),
+    *(("kubepulse-fixer", ns, "apps/replicasets", "get") for ns in FIX_NAMESPACES),
+    *(
+        ("kubepulse-fixer", ns or CLUSTER, f"{group_of(api_version)}/{resource}[{name}]", "get patch")
+        for api_version, _, ns, name, resource in FIX_OBJECTS
+    ),
+    # A listed Deployment goes back to an earlier ReplicaSet, whose name nobody knows in advance.
+    ("kubepulse-fixer", "kube-system", "apps/replicasets", "get"),
+}
+
+
+def grants(docs: list[dict[str, Any]], problems: list[str]) -> set[tuple[str, str, str, str]]:
+    """Every permission of a render as (ServiceAccount, namespace or CLUSTER, group/resource[name], verbs)."""
+    roles = {(d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]): d for d in docs if d.get("kind") in ("Role", "ClusterRole")}
+    bound: set[tuple[str, str | None, str]] = set()
+    verbs: dict[tuple[str, str, str], set[str]] = {}
+    for doc in docs:
+        if doc.get("kind") not in ("RoleBinding", "ClusterRoleBinding"):
+            continue
+        where = doc["metadata"].get("namespace") if doc["kind"] == "RoleBinding" else CLUSTER
+        ref = doc["roleRef"]
+        key = (ref["kind"], where if ref["kind"] == "Role" else None, ref["name"])
+        if key not in roles:
+            problems.append(f"{ident(doc)}: no {ref['kind']} {ref['name']} in its namespace")
+            continue
+        bound.add(key)
+        for subject in doc.get("subjects") or []:
+            if subject.get("kind") != "ServiceAccount" or subject.get("namespace") not in (SYSTEM_NAMESPACE, AGENT_NAMESPACE):
+                problems.append(f"{ident(doc)}: binds {subject}, not a ServiceAccount of KubePulse")
+            for rule in roles[key].get("rules") or []:
+                for group in rule["apiGroups"]:
+                    for resource in rule["resources"]:
+                        for name in rule.get("resourceNames") or [""]:
+                            what = f"{group}/{resource}" + (f"[{name}]" if name else "")
+                            verbs.setdefault((subject["name"], where, what), set()).update(rule["verbs"])
+    problems += [f"{kind}/{name}: bound to nobody" for kind, _, name in sorted(roles.keys() - bound, key=str)]
+    return {(*key, " ".join(sorted(v))) for key, v in verbs.items()}
+
+
+def only_writes(rules: set[tuple[str, str, str, str]]) -> set[tuple[str, str, str, str]]:
+    kept = ((*r[:3], " ".join(v for v in r[3].split() if v not in READ_VERBS)) for r in rules)
+    return {r for r in kept if r[3]}
+
+
+def check_write_rules(mode: str, paths: list[str]) -> list[str]:
+    """Nothing that writes is rendered without a row in the lists above. With the switch on, the rows are all
+    there too; with it off, nothing of the feature is."""
+    problems: list[str] = []
+    allowed = WRITES | (WRITES_OF_CORE_FOR_FIXES | only_writes(GRANTS_OF_THE_FIXER) if mode == "on" else set())
+    for path in paths:
+        docs = [d for d in load_docs(path) if d.get("kind") != "CustomResourceDefinition"]
+        found = only_writes(grants(docs, problems))
+        problems += [f"{Path(path).name}: not on the list: {' '.join(r)}" for r in sorted(found - allowed)]
+        if mode == "on":
+            problems += [f"{Path(path).name}: missing: {' '.join(r)}" for r in sorted(allowed - found)]
+            continue
+        problems += [
+            f"{Path(path).name}: {ident(d)} belongs to approved fixes, which are off"
+            for d in docs
+            if "kubepulse-fix" in json.dumps(d) or d["kind"].startswith("ValidatingAdmissionPolic")
+        ]
+    if not problems:
+        print(f"chart_checks: write-rules: {mode}: {len(allowed)} permissions to write at most, in {len(paths)} render(s)")
+    return problems
+
+
+# --------------------------------------------------------------------------- approved fixes
+def check_fixer(rendered: str) -> list[str]:
+    docs = load_docs(rendered)
+    problems: list[str] = []
+    core, dep = find(docs, "Deployment", "kubepulse-core"), find(docs, "Deployment", "kubepulse-fixer")
+    service, policy = find(docs, "Service", "kubepulse-fixer"), find(docs, "NetworkPolicy", "kubepulse-fixer")
+    account = find(docs, "ServiceAccount", "kubepulse-fixer")
+    if not (core and dep and service and policy and account):
+        return ["the Deployment, Service, NetworkPolicy or ServiceAccount kubepulse-fixer is missing"]
+    spec, c = pod_spec(dep), pod_spec(dep)["containers"][0]
+    names = [f"--allow-namespace={ns}" for ns in FIX_NAMESPACES]
+    objects = [f"--allow-object={v}/{kind}/{ns}/{name}" for v, kind, ns, name, _ in FIX_OBJECTS]
+    probe = {"path": "/healthz", "port": "metrics"}
+    for what, got, want in (
+        ("replicas", dep["spec"].get("replicas"), 1),
+        ("strategy", dep["spec"].get("strategy"), {"type": "Recreate"}),
+        ("containers", len(spec["containers"]) + len(spec.get("initContainers") or []), 1),
+        ("image", c.get("image"), pod_spec(core)["containers"][0]["image"]),
+        ("command", c.get("command"), ["kubepulse", "fixer"]),
+        # The flags are the only source of what the fixer may change.
+        ("args", c.get("args"), [*names, *objects, "--max-per-hour=7"]),
+        ("environment", [(e["name"], e["valueFrom"]["fieldRef"]["fieldPath"]) for e in c.get("env") or []],
+         [("POD_NAMESPACE", "metadata.namespace"), ("POD_NAME", "metadata.name")]),
+        ("ServiceAccount", spec.get("serviceAccountName"), "kubepulse-fixer"),
+        ("token", (spec.get("automountServiceAccountToken"), account.get("automountServiceAccountToken")), (True, False)),
+        # It needs no configuration, Secret or disk: everything it knows is in the flags and the API server.
+        ("volumes", spec.get("volumes"), None),
+        ("grace period", spec.get("terminationGracePeriodSeconds"), 60),
+        ("pod securityContext", spec.get("securityContext"),
+         {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}}),
+        ("memory", [c["resources"][k]["memory"] for k in ("requests", "limits")], ["64Mi", "256Mi"]),
+        ("port", c.get("ports"), [{"name": "metrics", "containerPort": 8081, "protocol": "TCP"}]),
+        ("startup probe", c.get("startupProbe", {}).get("httpGet"), probe),
+        ("liveness probe", c.get("livenessProbe", {}).get("httpGet"), probe),
+        ("readiness probe", c.get("readinessProbe", {}).get("httpGet"), {**probe, "path": "/readyz"}),
+        ("Service ports", [p["port"] for p in service["spec"]["ports"]], [8081]),
+    ):
+        if got != want:
+            problems.append(f"the fixer's {what}: {got!r}, expected {want!r}")
+    found = {r for r in grants(docs, problems) if r[0] == "kubepulse-fixer"}
+    problems += [f"the fixer may do more than it needs: {' '.join(r)}" for r in sorted(found - GRANTS_OF_THE_FIXER)]
+    problems += [f"the fixer lacks a permission: {' '.join(r)}" for r in sorted(GRANTS_OF_THE_FIXER - found)]
+    rules = policy["spec"]
+    if set(rules["policyTypes"]) != {"Ingress", "Egress"} or not selects(rules, "fixer"):
+        problems.append("NetworkPolicy kubepulse-fixer must select the fixer, for ingress and egress")
+    if [rule_ports(r) for r in rules["egress"]] != [{443, 6443}] or "to" in rules["egress"][0]:
+        problems.append("the fixer may talk to the ports of the API server and to nothing else, DNS included")
+    store = find(docs, "NetworkPolicy", "kubepulse-vm")
+    scraped = [r for r in rules.get("ingress") or [] if rule_ports(r) == {8081} and all(selects(p, "victoriametrics") for p in r["from"])]
+    if len(rules.get("ingress") or []) != len(scraped) or bool(scraped) != bool(store):
+        problems.append("only the bundled metrics store may connect to the fixer, on 8081")
+    if store:
+        out = [r for r in store["spec"]["egress"] if r.get("to") and all(selects(p, "fixer") for p in r["to"])]
+        if [rule_ports(r) for r in out] != [{8081}]:
+            problems.append("kubepulse-vm: no egress rule to the fixer on 8081")
+        scrape = find(docs, "ConfigMap", "kubepulse-vm-scrape")
+        if "kubepulse-fixer.kubepulse-system.svc:8081" not in scrape["data"]["scrape.yaml"]:
+            problems.append("the metrics store does not scrape the fixer")
+    if not problems:
+        print(f"chart_checks: fixer: one restricted pod with {len(found)} permissions, the API server is its only peer")
+    return problems
+
+
+def check_fix_policies(rendered: str) -> list[str]:
+    """The parts of the two policies that can be told without the API server. What they refuse is tested on
+    a cluster (hack/smoke-fixer.sh)."""
+    docs = load_docs(rendered)
+    problems: list[str] = []
+    policies = {d["metadata"]["name"]: d["spec"] for d in docs if d.get("kind") == "ValidatingAdmissionPolicy"}
+    bindings = {d["metadata"]["name"]: d["spec"] for d in docs if d.get("kind") == "ValidatingAdmissionPolicyBinding"}
+    names = {"kubepulse-fixer-guard", "kubepulse-fix-approval"}
+    if set(policies) != names or set(bindings) != names:
+        return [f"policies {sorted(policies)} with bindings {sorted(bindings)}, expected {sorted(names)} for both"]
+    for name, spec in policies.items():
+        if spec.get("failurePolicy") != "Fail":
+            problems.append(f"{name}: failurePolicy must be Fail")
+        if bindings[name] != {"policyName": name, "validationActions": ["Deny"]}:
+            problems.append(f"{name}: its binding must deny, everywhere: {bindings[name]}")
+        if "dryRun" in json.dumps(spec):
+            problems.append(f"{name}: a dry run must be judged like a real write")
+        if any(not v.get("message") for v in spec["validations"]):
+            problems.append(f"{name}: every rule needs a message for the person who reads the refusal")
+    guard, approval = policies["kubepulse-fixer-guard"], policies["kubepulse-fix-approval"]
+    fixer, core = (f"system:serviceaccount:{SYSTEM_NAMESPACE}:kubepulse-{who}" for who in ("fixer", "core"))
+    everything = {"apiGroups": ["*"], "apiVersions": ["*"], "operations": ["*"], "resources": ["*/*"]}
+    if guard["matchConstraints"]["resourceRules"] != [everything]:
+        problems.append("kubepulse-fixer-guard must see every request, not only those the permissions name")
+    condition = [c["expression"] for c in guard["matchConditions"]]
+    # An error in this expression would refuse every write in the cluster, so it is compared as a whole.
+    if condition != [f"has(request.userInfo.username) && request.userInfo.username == '{fixer}'"]:
+        problems.append(f"kubepulse-fixer-guard is for the fixer only, without an expression that can fail: {condition}")
+    listed = next((v["expression"] for v in guard["variables"] if v["name"] == "listed"), "")
+    for want in (
+        json.dumps(list(FIX_NAMESPACES)),
+        json.dumps([f"{group_of(v)}/{resource}/{ns}/{name}" for v, _, ns, name, resource in FIX_OBJECTS]),
+        json.dumps(list(FIX_WORKLOADS)),
+    ):
+        if want.replace(" ", "") not in listed.replace(" ", ""):
+            problems.append(f"kubepulse-fixer-guard: `listed` lacks {want}")
+    text = json.dumps(guard)
+    for field in (
+        "serviceAccountName", "hostNetwork", "hostPID", "hostIPC", "hostUsers", "hostPath", "privileged", "hostProcess",
+        "allowPrivilegeEscalation", "capabilities", "initContainers", "ephemeralContainers", "jobTemplate",
+    ):
+        if field not in text:
+            problems.append(f"kubepulse-fixer-guard does not look at {field}")
+    rule = approval["matchConstraints"]["resourceRules"][0]
+    if rule["resources"] != ["remediationfixes", "remediationfixes/status"] or set(rule["operations"]) != {"CREATE", "UPDATE", "DELETE"}:
+        problems.append("kubepulse-fix-approval must see every write of a RemediationFix and of its status")
+    if approval.get("matchConditions") or fixer not in json.dumps(approval) or core not in json.dumps(approval):
+        problems.append("kubepulse-fix-approval must know core and the fixer, and exempt nobody")
+    if not problems:
+        print("chart_checks: fix-policies: both deny, for everybody they name, dry runs included")
+    return problems
+
+
+def check_same_but_config(a: str, b: str) -> list[str]:
+    """The same objects, apart from core's configuration and the annotation with its checksum."""
+
+    def without_config(path: str) -> dict[str, Any]:
+        out = {}
+        for doc in load_docs(path):
+            if ident(doc) == f"ConfigMap/{SYSTEM_NAMESPACE}/kubepulse-core-config" or doc.get("kind") == "Secret":
+                continue  # a Secret holds random values, new in every render
+            if ident(doc) == f"Deployment/{SYSTEM_NAMESPACE}/kubepulse-core":
+                doc["spec"]["template"]["metadata"]["annotations"].pop("checksum/config")
+            out[ident(doc)] = doc
+        return out
+
+    first, second = without_config(a), without_config(b)
+    problems = [f"{what} is in one render only" for what in sorted(first.keys() ^ second.keys())]
+    problems += [f"{what} differs" for what in sorted(first.keys() & second.keys()) if first[what] != second[what]]
+    if not problems:
+        print(f"chart_checks: same-but-config: {len(first)} equal objects")
     return problems
 
 
@@ -512,26 +769,35 @@ def check_gitops_token(rendered: str, secret: str) -> list[str]:
 
 # --------------------------------------------------------------------------- in-cluster model
 # The expected values are written out here on purpose, independent of templates/_localmodel.tpl
-# (research: hugging face API 2026-12-16; config.md, Chart-only values). 3B is never a preset.
+# (Hugging Face API, 2026-12-16 and 2026-12-28; config.md, Chart-only values). 3B is never a preset.
+# After the alias: the server's memory (request, limit), the size of the volume, and how many minutes the
+# server may take to load the file.
 LLM_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87450829dc927eca94657029b1a62c951acadc4587c91a786b6e7a2c5a"
 LLM_PRESETS = {
     "tiny": (
         "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "9217f5db79a29953eb74d5343926648285ec7e67",
         "qwen2.5-0.5b-instruct-q4_k_m.gguf", "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
-        "qwen2.5-0.5b-instruct", "3Gi",
+        "qwen2.5-0.5b-instruct", ("3Gi", "3Gi"), "5Gi", 10,
     ),
     "default": (
         "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9",
         "qwen2.5-1.5b-instruct-q4_k_m.gguf", "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
-        "qwen2.5-1.5b-instruct", "3Gi",
+        "qwen2.5-1.5b-instruct", ("3Gi", "3Gi"), "5Gi", 10,
     ),
     "better": (
         "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9",
         "qwen2.5-1.5b-instruct-q8_0.gguf", "d7efb072e7724d25048a4fda0a3e10b04bdef5d06b1403a1c93bd9f1240a63c8",
-        "qwen2.5-1.5b-instruct-q8_0", "3Gi",
+        "qwen2.5-1.5b-instruct-q8_0", ("3Gi", "3Gi"), "5Gi", 10,
+    ),
+    "large": (
+        "bartowski/Qwen2.5-7B-Instruct-GGUF", "8911e8a47f92bac19d6f5c64a2e2095bd2f7d031",
+        "Qwen2.5-7B-Instruct-Q4_K_M.gguf", "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423",
+        "qwen2.5-7b-instruct", ("5632Mi", "7Gi"), "10Gi", 30,
     ),
 }
-LLM_CUSTOM = ("https://example.org/models/custom.gguf", "a" * 64, "model.gguf", "custom-model", "7Gi")
+LLM_CUSTOM = (
+    "https://example.org/models/custom.gguf", "a" * 64, "model.gguf", "custom-model", ("7Gi", "7Gi"), "5Gi", 30,
+)
 LLM_OBJECTS = (
     ("Deployment", "kubepulse-llm"),
     ("Service", "kubepulse-llm"),
@@ -577,9 +843,9 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
     if provider_timeout != 300:
         problems.append(f"core's provider timeoutSeconds is {provider_timeout!r}, want localModel.timeoutSeconds 300")
     if which == "custom":
-        url, sha, file, alias, memory = LLM_CUSTOM
+        url, sha, file, alias, memory, storage, minutes = LLM_CUSTOM
     elif which in LLM_PRESETS:
-        repo, commit, file, sha, alias, memory = LLM_PRESETS[which]
+        repo, commit, file, sha, alias, memory, storage, minutes = LLM_PRESETS[which]
         url = f"https://huggingface.co/{repo}/resolve/{commit}/{file}"
     else:
         return [f"unknown preset {which!r}"]
@@ -615,10 +881,13 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
             problems.append(f"{who}: securityContext must be read-only root, no escalation, drop ALL")
         if (c.get("resources") or {}).get("limits", {}).get("memory") is None:
             problems.append(f"{who}: no memory limit")
-    got = [(srv.get("resources") or {}).get(k, {}).get("memory") for k in ("requests", "limits")]
-    if got != [memory, memory]:
+    got = tuple((srv.get("resources") or {}).get(k, {}).get("memory") for k in ("requests", "limits"))
+    if got != memory:
         # A request below real use can place the pod where the memory is not free, and then it is killed.
-        problems.append(f"llama-server memory request and limit are {got}, expected {memory} for both")
+        problems.append(f"llama-server memory request and limit are {got}, expected {memory}")
+    size = objs["PersistentVolumeClaim"]["spec"]["resources"]["requests"]["storage"]
+    if size != storage:
+        problems.append(f"the model volume is {size}, expected {storage}")
     args = [str(a) for a in srv.get("args") or []]
 
     def flag(name: str) -> str | None:
@@ -629,6 +898,9 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
         ("--parallel", "1"), ("--ctx-size", "12288"), ("--api-key-file", "/etc/kubepulse/llm-key/apiKey"),
         # Without it the server keeps old prompts in memory, up to 8192 MiB: more than its limit.
         ("--cache-ram", "0"),
+        # Without it the file is memory-mapped: near the limit the kernel drops its pages, and the server
+        # reads them from the disk again for every word instead of failing.
+        ("--load-mode", "none"),
     ):
         if flag(name) != want:
             problems.append(f"llama-server {name} is {flag(name)!r}, expected {want!r}")
@@ -649,8 +921,11 @@ def check_localmodel(rendered: str, mode: str) -> list[str]:
     mounts = {m["name"]: m for m in srv.get("volumeMounts") or []}
     if not (mounts.get("models", {}).get("readOnly") and mounts.get("api-key", {}).get("readOnly")):
         problems.append("llama-server mounts the model and the key read-only")
-    if (srv.get("startupProbe") or {}).get("httpGet", {}).get("path") != "/health":
+    startup = srv.get("startupProbe") or {}
+    if startup.get("httpGet", {}).get("path") != "/health":
         problems.append("llama-server needs a startup probe on /health")
+    if startup.get("periodSeconds", 0) * startup.get("failureThreshold", 0) != minutes * 60:
+        problems.append(f"the startup probe does not give the server {minutes} minutes to load the model")
     for probe in ("readinessProbe", "livenessProbe"):
         if (srv.get(probe) or {}).get("httpGet", {}).get("path") != "/health":
             problems.append(f"llama-server needs a {probe} on /health")
@@ -1260,6 +1535,14 @@ def main(argv: list[str]) -> int:
     cmd, args = argv[1], argv[2:]
     if cmd == "rbac" and args:
         problems = check_rbac(args)
+    elif cmd == "write-rules" and len(args) > 1 and args[0] in ("off", "on"):
+        problems = check_write_rules(args[0], args[1:])
+    elif cmd == "fixer" and len(args) == 1:
+        problems = check_fixer(args[0])
+    elif cmd == "fix-policies" and len(args) == 1:
+        problems = check_fix_policies(args[0])
+    elif cmd == "same-but-config" and len(args) == 2:
+        problems = check_same_but_config(*args)
     elif cmd == "workloads" and args:
         problems = check_workloads(args)
     elif cmd == "absent-files" and args:

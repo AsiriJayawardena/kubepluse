@@ -488,12 +488,57 @@ class LimitsConfig(_Model):
     per_finding: int = Field(default=1, ge=1)
 
 
+# The actions of data-formats section 11, in its order.
+FixAction = Literal[
+    "rollback_change",
+    "previous_revision",
+    "restart_workload",
+    "raise_memory_limit",
+    "accept_new_label",
+    "add_toleration",
+    "scale_out",
+    "relax_pdb",
+]
+
+
+class FixObject(_Model):
+    """One object outside the listed namespaces that may be changed. `str()` gives it in the form of the
+    fixer's flag `--allow-object`."""
+
+    api_version: str = Field(min_length=1)
+    kind: str = Field(min_length=1)
+    namespace: str = ""  # empty for a cluster-scoped object
+    name: str = Field(min_length=1)
+    resource: str = ""  # the plural name, for the chart's permissions; core does not use it
+
+    def __str__(self) -> str:
+        return f"{self.api_version}/{self.kind}/{self.namespace}/{self.name}"
+
+
+class FixConfig(_Model):
+    """`remediation.fix`: changes that a person approves (ADR-0011).
+
+    What may be changed is decided by the chart (permissions, admission policies) and by the fixer's own
+    flags. Here it only tells core what it can offer. `paused` is the one runtime override.
+    """
+
+    enabled: bool = False
+    namespaces: list[str] = Field(default_factory=list)
+    objects: list[FixObject] = Field(default_factory=list)
+    actions: list[FixAction] = Field(default_factory=list)  # empty: all of them
+    model: bool = True
+    max_per_hour: int = Field(default=4, ge=1, le=20)
+    approval_ttl_minutes: int = Field(default=60, ge=5, le=1440)
+    paused: bool = False
+
+
 class RemediationConfig(_Model):
     mode: Literal["none", "advise", "pull-request"] = "advise"
     provider: ProviderConfig = Field(default_factory=ProviderConfig)
     grounding: GroundingConfig = Field(default_factory=GroundingConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     gitops: GitopsConfig = Field(default_factory=GitopsConfig)
+    fix: FixConfig = Field(default_factory=FixConfig)
     redaction: RedactionConfig = Field(default_factory=RedactionConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
 

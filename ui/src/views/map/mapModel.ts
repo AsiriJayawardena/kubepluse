@@ -7,6 +7,7 @@
  * because it got better or worse.
  */
 import type { ClusterMap, MapApp, MapGroup, MapGuard, MapNode, MapPod, MapSelection, MapWay } from '../../api/types';
+import { listed, resourceWords } from '../../lib/behind';
 import { readableSearch } from '../../lib/links';
 import { appName, count, groupTitle, isNeedy, needWords, needyPods } from './mapWords';
 
@@ -97,6 +98,9 @@ export interface MapIndex {
   podsOfNode: ReadonlyMap<string, readonly MapPod[]>;
   /** Namespaces with system apps only. */
   systemNamespaces: ReadonlySet<string>;
+  /** Whether core has a list of them. Without one, "no pods" and "gone" would be guesses. */
+  podsRead: boolean;
+  nodesRead: boolean;
 }
 
 /** What a large cluster's map asked for on top: the pods of a node or app, the nodes of a group. */
@@ -117,6 +121,9 @@ function groupBy<T>(items: Iterable<T>, keyOf: (item: T) => string | null): Map<
   return groups;
 }
 
+/** Before core has read everything, nothing at all of a kind means that its list has not come yet. */
+const isRead = (map: ClusterMap, resource: 'pods' | 'nodes') => !map.unread.includes(resource) && (map.synced || map.totals[resource] > 0);
+
 export function indexMap(map: ClusterMap, extra: MapExtra = { nodes: [], pods: [] }): MapIndex {
   // The map's own parts come last: they are the newer ones.
   const nodes = new Map([...extra.nodes, ...map.nodes].map((n) => [n.name, n]));
@@ -135,7 +142,17 @@ export function indexMap(map: ClusterMap, extra: MapExtra = { nodes: [], pods: [
     podsOfApp: groupBy(pods.values(), (p) => p.app),
     podsOfNode: groupBy(pods.values(), (p) => p.node),
     systemNamespaces: new Set([...systemOf].filter(([, system]) => system).map(([namespace]) => namespace)),
+    podsRead: isRead(map, 'pods'),
+    nodesRead: isRead(map, 'nodes'),
   };
+}
+
+/** A workload that the map does not list by itself (of an operator, or a CronJob's Job) goes by its app. */
+export function owningApp(map: ClusterMap, id: PartId): PartId {
+  const key = partKey(id);
+  if (partKind(id) !== 'app' || map.apps.some((app) => app.key === key)) return id;
+  const owner = map.apps.find((app) => app.workloads.includes(key));
+  return owner ? `app:${owner.key}` : id;
 }
 
 /** The part an address names: `setting:` may leave the field out. Null when the map does not hold it. */
@@ -177,11 +194,12 @@ export interface Block {
 export interface Box {
   id: string;
   /**
-   * `node`; `gone`, a node that has left the cluster but not its pods; `waiting`, pods without a node;
+   * `node`; `gone`, a node that has left the cluster but not its pods; `unread`, a node that pods name and
+   * that core has not read; `waiting`, pods without a node;
    * `empty`, apps that need attention and have no pods (never made, or a failed Job); `namespace`; `zone`, the nodes of one zone and
    * pool in a large cluster.
    */
-  kind: 'node' | 'gone' | 'waiting' | 'empty' | 'namespace' | 'zone';
+  kind: 'node' | 'gone' | 'unread' | 'waiting' | 'empty' | 'namespace' | 'zone';
   title: string;
   node: MapNode | null;
   group: MapGroup | null;
@@ -328,7 +346,7 @@ function nodeBoxes(index: MapIndex, choices: MapChoices, shown: ReturnType<typeo
     .map((node) => boxOf(`node:${node.name}`, 'node', node.name, { node, ...blocksOf(index, `node:${node.name}`, byNode.get(node.name) ?? []) }));
 
   const gone = [...byNode.keys()].filter((name) => !index.nodes.has(name)).sort(names.compare);
-  for (const name of gone) boxes.push(boxOf(`gone:${name}`, 'gone', name, blocksOf(index, `gone:${name}`, byNode.get(name) ?? [])));
+  for (const name of gone) boxes.push(boxOf(`gone:${name}`, index.nodesRead ? 'gone' : 'unread', name, blocksOf(index, `gone:${name}`, byNode.get(name) ?? [])));
 
   const waiting = pods.filter((p) => p.node === null);
   if (waiting.length > 0) boxes.push(boxOf('waiting', 'waiting', 'Waiting for a node', blocksOf(index, 'waiting', waiting)));
@@ -554,26 +572,25 @@ export function columnsFor(boxes: readonly Box[], cards: number, room: { width: 
 
 // ------------------------------------------------------------------ the status line
 
-function listed(parts: readonly string[]): string {
-  return parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+/** Whether the map holds everything as it is now: only then does "nothing" mean that there is nothing. */
+export function isComplete(map: ClusterMap): boolean {
+  return map.synced && map.unread.length === 0 && map.behind === null;
 }
 
-/** The sentences beside the title. "Nothing" is said only when core read everything and nothing is open. */
-export function statusWords(index: MapIndex, hidden: number): string[] {
-  const { map } = index;
+/** The sentences beside the title, with core's own numbers: a large cluster's map leaves parts out. */
+export function statusWords(map: ClusterMap, hidden: number): string[] {
   const sentences: string[] = [];
   if (map.upgrade) {
     const { to_version: to, upgraded, pending } = map.upgrade;
     sentences.push(`${to ? `Upgrade to ${to}` : 'Upgrade'}: ${upgraded} of ${count(upgraded + pending, 'node')} done.`);
   }
-  const all = troubles(index).filter((id) => partKind(id) !== 'pod');
-  const many = (kind: PartKind) => all.filter((id) => partKind(id) === kind).length;
+  const { attention } = map.totals;
   const counts: [number, string][] = [
-    [needyPods(map.totals.states), 'pod'],
-    [many('node'), 'node'],
-    [many('app'), 'app'],
-    [many('way'), 'service or ingress'],
-    [many('guard'), 'webhook'],
+    [attention.pods, 'pod'],
+    [attention.nodes, 'node'],
+    [attention.apps, 'app'],
+    [attention.ways, 'service or ingress'],
+    [attention.guards, 'webhook'],
   ];
   const parts = counts.filter(([n]) => n > 0);
   const total = parts.reduce((sum, [n]) => sum + n, 0);
@@ -581,15 +598,17 @@ export function statusWords(index: MapIndex, hidden: number): string[] {
   else if (total > 1) {
     const words = parts.map(([n, one]) => count(n, one, one === 'service or ingress' ? 'services or ingresses' : undefined));
     sentences.push(`${listed(words)} need attention.`);
-  } else if (map.synced && map.unread.length === 0 && map.incidents.length === 0) sentences.push('Nothing on the map needs attention now.');
+  } else if (isComplete(map) && map.incidents.length === 0) sentences.push('Nothing on the map needs attention now.');
   if (hidden > 0) sentences.push(`The filters hide ${hidden === total ? (hidden === 1 ? 'it' : 'them') : `${hidden} of them`}.`);
-  const later = [map.nodes, map.apps, map.ways, map.guards, map.selections].flat().filter((part) => part.attention === 'next_upgrade').length;
-  if (later > 0) sentences.push(`${count(later, 'part')} could hold up or break an upgrade.`);
+  if (attention.next_upgrade > 0) sentences.push(`${count(attention.next_upgrade, 'part')} could hold up or break an upgrade.`);
   return sentences;
 }
 
-/** What the map does not show although it could, in words: what core left out, and what the lane has no room for. */
-export function leftOut(map: ClusterMap, picture: Picture): { text: string; to: string | null }[] {
+/**
+ * What the map does not show although it could, in words: what core left out, and what the lane has no
+ * room for. `moreNodes`: those of the open group that did not come with the first ones.
+ */
+export function leftOut(map: ClusterMap, picture: Picture, moreNodes = 0): { text: string; to: string | null }[] {
   const { omitted, totals } = map;
   const { more } = picture.lane;
   // Core sent these, so the filter and the search still reach them.
@@ -601,6 +620,7 @@ export function leftOut(map: ClusterMap, picture: Picture): { text: string; to: 
     [omitted.guards + more.guards, 'more budget or webhook', reach(omitted.guards), null],
     [omitted.selections + more.settings, 'more setting that picks nodes', 'open Findings', '/findings'],
     [omitted.groups, 'more group of nodes', 'open Nodes', '/nodes'],
+    [moreNodes, 'more node in the open group', 'open Nodes', '/nodes'],
   ];
   const plural: Readonly<Record<string, string>> = {
     'more part that needs attention': 'more parts that need attention',
@@ -608,6 +628,7 @@ export function leftOut(map: ClusterMap, picture: Picture): { text: string; to: 
     'more budget or webhook': 'more budgets or webhooks',
     'more setting that picks nodes': 'more settings that pick nodes',
     'more group of nodes': 'more groups of nodes',
+    'more node in the open group': 'more nodes in the open group',
   };
   const words = rows.filter(([n]) => n > 0).map(([n, one, page, to]) => ({ text: `${count(n, one, plural[one])}${page ? `: ${page}` : ''}`, to }));
   if (totals.elsewhere.findings > 0) {
@@ -622,16 +643,15 @@ export function leftOut(map: ClusterMap, picture: Picture): { text: string; to: 
 /** What core could not list, as a sentence: a missing part is never taken for "there is none". */
 export function unreadWords(unread: readonly string[]): string | null {
   if (unread.length === 0) return null;
-  const known: Readonly<Record<string, [string, string]>> = {
-    'ingresses.networking.k8s.io': ['Ingresses', 'ways from outside'],
-    services: ['Services', 'services'],
-    'poddisruptionbudgets.policy': ['Disruption budgets', 'guards'],
-    'validatingwebhookconfigurations.admissionregistration.k8s.io': ['Validating webhooks', 'guards'],
-    'mutatingwebhookconfigurations.admissionregistration.k8s.io': ['Changing webhooks', 'guards'],
-    nodes: ['Nodes', 'nodes'],
-    pods: ['Pods', 'pods'],
+  const parts: Readonly<Record<string, string>> = {
+    'ingresses.networking.k8s.io': 'ways from outside',
+    services: 'services',
+    'poddisruptionbudgets.policy': 'guards',
+    'validatingwebhookconfigurations.admissionregistration.k8s.io': 'guards',
+    'mutatingwebhookconfigurations.admissionregistration.k8s.io': 'guards',
+    nodes: 'nodes',
+    pods: 'pods',
   };
-  const what = unread.map((name) => known[name]?.[0] ?? name);
-  const missing = [...new Set(unread.map((name) => known[name]?.[1] ?? 'apps'))];
-  return `${listed(what)} could not be read, so ${listed(missing)} may be missing.`;
+  const missing = [...new Set(unread.map((name) => parts[name] ?? 'apps'))];
+  return `${resourceWords(unread)} could not be read, so ${listed(missing)} may be missing.`;
 }

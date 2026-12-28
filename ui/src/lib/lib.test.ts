@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { toRfc3339 } from '../api/hooks';
+import { behindWords } from './behind';
 import { formatDuration, formatPercent, formatRelative, formatTimestamp, minorOf } from './format';
 import { assessmentHref, findingHref, mapHref, mapPartOf, nodeHref } from './links';
 import { nodeNameOf, objectKeyLabel, objectRefKey, objectRefLabel, parseObjectKey } from './objects';
@@ -69,6 +70,20 @@ describe('links', () => {
     expect(findingHref('f_1')).toBe('/findings/f_1');
     expect(nodeHref('a b', 'findings')).toBe('/nodes/a%20b#findings');
     expect(assessmentHref('to-1-24')).toBe('/readiness?assessment=to-1-24');
+  });
+});
+
+describe('a cluster that core cannot follow', () => {
+  it('is said with since when, and with what', () => {
+    const since = '2026-12-28T10:52:07Z';
+    expect(behindWords({ since, all: true, resources: [] })).toEqual({
+      title: 'Kubernetes does not answer',
+      body: 'The dashboard shows the cluster as it was at 2026-12-28 10:52:07 UTC. KubePulse keeps trying.',
+    });
+    expect(behindWords({ since, all: false, resources: ['deployments.apps', 'pods', 'widgets.example.com'] })).toEqual({
+      title: 'KubePulse cannot follow all of the cluster',
+      body: 'The dashboard shows these as they were at 2026-12-28 10:52:07 UTC: Deployments, Pods and widgets.example.com. KubePulse keeps trying.',
+    });
   });
 });
 

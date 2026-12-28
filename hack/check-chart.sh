@@ -171,6 +171,11 @@ render_and_validate() { # label file helm-args...
   fi
   local kv
   for kv in $KUBE_VERSIONS; do
+    # The chart renders an admission policy only for an API server that has ValidatingAdmissionPolicy v1.
+    if grep -q '^kind: ValidatingAdmissionPolicy' "$file" &&
+      [ "$(printf '%s\n' 1.30.0 "$kv" | sort -V | head -n 1)" != 1.30.0 ]; then
+      continue
+    fi
     kubeconform_run "$label" "$kv" "$file"
   done
 }
@@ -227,6 +232,8 @@ LM_ON=(--set remediation.localModel.enabled=true)
 render_and_validate "in-cluster model (remediation.localModel, preset default)" "$TMP/lm-default.yaml" "${LM_ON[@]}"
 render_and_validate "in-cluster model, preset tiny" "$TMP/lm-tiny.yaml" "${LM_ON[@]}" --set remediation.localModel.preset=tiny
 render_and_validate "in-cluster model, preset better" "$TMP/lm-better.yaml" "${LM_ON[@]}" --set remediation.localModel.preset=better
+LM_LARGE=("${LM_ON[@]}" --set remediation.localModel.preset=large)
+render_and_validate "in-cluster model, preset large" "$TMP/lm-large.yaml" "${LM_LARGE[@]}"
 LM_SHA="$(printf 'a%.0s' $(seq 1 64))"
 render_and_validate "in-cluster model, custom url with sha256, memory and cpuLimit" "$TMP/lm-custom.yaml" "${LM_ON[@]}" \
   --set remediation.localModel.custom.url=https://example.org/models/custom.gguf \
@@ -239,9 +246,43 @@ render_and_validate "in-cluster model with networkPolicies off" "$TMP/lm-nonetpo
 render_and_validate "in-cluster model with an existing Prometheus, provider reached by DNS only" "$TMP/lm-existing.yaml" \
   "${LM_ON[@]}" -f "$CHART/ci/existing-prometheus-values.yaml" \
   --set remediation.provider.address.mode=dns --set remediation.provider.address.maxStaleMinutes=5
+# Approved fixes (remediation.fix, ADR-0011). FIX_NAMESPACES and FIX_OBJECTS in hack/chart_checks.py are these lists.
+FIX_LISTS=(--set-json 'remediation.fix.namespaces=["shop","web"]' --set remediation.fix.maxPerHour=7
+  --set-json 'remediation.fix.objects=[
+    {"apiVersion":"v1","kind":"ConfigMap","namespace":"kube-system","name":"coredns"},
+    {"apiVersion":"apps/v1","kind":"Deployment","namespace":"kube-system","name":"coredns"},
+    {"apiVersion":"crd.projectcalico.org/v1","kind":"BGPPeer","name":"my-peer"},
+    {"apiVersion":"example.com/v1","kind":"Widget","namespace":"shop","name":"blue","resource":"widgets"}]')
+render_and_validate "approved fixes off, with everything else under remediation.fix filled in" "$TMP/fixes-off.yaml" "${FIX_LISTS[@]}"
+OFF_RENDERS=("${RENDERS[@]}")
+FIX=(--set remediation.fix.enabled=true --set dashboard.auth.mode=token --set dashboard.auth.tokenSecret=dash
+  --api-versions "$VAP_API")
+render_and_validate "approved fixes on" "$TMP/fixes-on.yaml" "${FIX[@]}" "${FIX_LISTS[@]}"
+render_and_validate "approved fixes on, with an existing Prometheus" "$TMP/fixes-existing.yaml" "${FIX[@]}" "${FIX_LISTS[@]}" \
+  -f "$CHART/ci/existing-prometheus-values.yaml"
+render_and_validate "approved fixes on for one namespace, networkPolicies off" "$TMP/fixes-namespace.yaml" "${FIX[@]}" \
+  --set-json 'remediation.fix.namespaces=["shop"]' --set security.networkPolicies=false
+render_and_validate "approved fixes on for one cluster-scoped object" "$TMP/fixes-object.yaml" "${FIX[@]}" \
+  --set-json 'remediation.fix.objects=[{"apiVersion":"crd.projectcalico.org/v1","kind":"BGPPeer","name":"my-peer"}]'
 
 native_renders=()
 for r in "${RENDERS[@]}"; do native_renders+=("$(native "$r")"); done
+native_off=()
+for r in "${OFF_RENDERS[@]}"; do native_off+=("$(native "$r")"); done
+py_check "approved fixes off, ${#OFF_RENDERS[@]} renders: every permission to write is on the fixed list (KubePulse's own resources and Leases), nothing of the feature is there" \
+  hack/chart_checks.py write-rules off "${native_off[@]}"
+py_check "approved fixes on: every permission to write is on the fixed list for the listed namespaces and objects" \
+  hack/chart_checks.py write-rules on "$(native "$TMP/fixes-on.yaml")" "$(native "$TMP/fixes-existing.yaml")"
+py_check "approved fixes off: the other keys under remediation.fix change core's configuration only" \
+  hack/chart_checks.py same-but-config "$(native "$TMP/vm-auth.yaml")" "$(native "$TMP/fixes-off.yaml")"
+py_check "approved fixes on: one restricted fixer pod with exactly its permissions, the API server as its only peer, scraped" \
+  hack/chart_checks.py fixer "$(native "$TMP/fixes-on.yaml")"
+py_check "approved fixes on, existing Prometheus: the same, and nobody may connect to the fixer" \
+  hack/chart_checks.py fixer "$(native "$TMP/fixes-existing.yaml")"
+py_check "approved fixes on: two admission policies that deny, dry runs included" \
+  hack/chart_checks.py fix-policies "$(native "$TMP/fixes-on.yaml")"
+py_check "NetworkPolicies with approved fixes on: core, VictoriaMetrics and kube-state-metrics policies still hold" \
+  hack/chart_checks.py netpols "$(native "$TMP/fixes-on.yaml")"
 py_check "rendered RBAC in ${#RENDERS[@]} renders: no secrets, no wildcards, no escalation, no built-in roles" \
   hack/chart_checks.py rbac "${native_renders[@]}"
 py_check "rendered workloads in ${#RENDERS[@]} renders: no privileged, no added capabilities, read-only root, read-only hostPaths, no runtime sockets; core and the store prefer one node, the model server prefers core's, never the reverse" \
@@ -274,10 +315,12 @@ py_check "defaults (advise): no Git token mount, no GitOps object access" \
   hack/chart_checks.py gitops-token "$(native "$TMP/defaults.yaml")" -
 py_check "in-cluster model off (defaults): nothing renders, provider untouched" \
   hack/chart_checks.py localmodel "$(native "$TMP/defaults.yaml")" off
-py_check "in-cluster model, preset default: pinned image, non-root, verified download of the exact file, key, policies, core wiring, memory request = limit, no old prompts in memory" \
+py_check "in-cluster model, preset default: pinned image, non-root, verified download of the exact file, key, policies, core wiring, memory request = limit, no old prompts in memory, model not memory-mapped" \
   hack/chart_checks.py localmodel "$(native "$TMP/lm-default.yaml")" on:default
 py_check "in-cluster model, preset tiny: exact URL and sha256" hack/chart_checks.py localmodel "$(native "$TMP/lm-tiny.yaml")" on:tiny
 py_check "in-cluster model, preset better: exact URL and sha256" hack/chart_checks.py localmodel "$(native "$TMP/lm-better.yaml")" on:better
+py_check "in-cluster model, preset large: exact URL and sha256, 5632Mi requested and 7Gi allowed, a 10Gi volume, 30 minutes to load" \
+  hack/chart_checks.py localmodel "$(native "$TMP/lm-large.yaml")" on:large
 py_check "in-cluster model, custom url: its url, sha256, alias and memory" hack/chart_checks.py localmodel "$(native "$TMP/lm-custom.yaml")" on:custom
 py_check "remediation.provider.address reaches core with its defaults" \
   hack/chart_checks.py provider-address "$(native "$TMP/defaults.yaml")" auto 30
@@ -419,11 +462,11 @@ expect_present "in-cluster model on: server image pinned by tag and digest" "$TM
   'image: "ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87450829dc927eca94657029b1a62c951acadc4587c91a786b6e7a2c5a"'
 expect_present "in-cluster model on: runs as UID 65532" "$TMP/lm-default.yaml" 'runAsUser: 65532'
 expect_absent "in-cluster model on: core config has no localModel key" "$TMP/lm-default.yaml" '^        localModel:'
-for lm in lm-default lm-tiny lm-better lm-custom; do
+for lm in lm-default lm-tiny lm-better lm-large lm-custom; do
   expect_absent "no render of the in-cluster model names a 3B model ($lm; Qwen Research License)" "$TMP/$lm.yaml" '[Qq]wen2\.5-3[Bb]'
 done
-expect_present "values.schema.json: the preset enum is tiny, default, better (no 3B)" "$CHART/values.schema.json" \
-  '"preset": \{"enum": \["tiny", "default", "better"\]'
+expect_present "values.schema.json: the preset enum is tiny, default, better, large (no 3B)" "$CHART/values.schema.json" \
+  '"preset": \{"enum": \["tiny", "default", "better", "large"\]'
 
 # ------------------------------------------------------------------ 6. render guards
 section "render guards: each one fails as intended"
@@ -510,6 +553,24 @@ if [ "$(lm_memory --set remediation.localModel.resources.memory=4Gi)" = "4Gi 4Gi
 else
   fail "in-cluster model: resources.memory or memoryLimit alone sets both, together they differ"
 fi
+if [ "$(lm_memory --set remediation.localModel.preset=large)" = "5632Mi 7Gi" ] \
+  && [ "$(lm_memory --set remediation.localModel.preset=large --set remediation.localModel.resources.memory=6Gi)" = "6Gi 6Gi" ] \
+  && [ "$(lm_memory --set remediation.localModel.preset=large --set remediation.localModel.resources.memoryLimit=5121Mi)" = "5121Mi 5121Mi" ]; then
+  pass "in-cluster model, preset large: its own request and limit, and any limit above 5Gi"
+else
+  fail "in-cluster model, preset large: its own request and limit, and any limit above 5Gi"
+fi
+for amount in memory=5Gi memoryLimit=5Gi memoryLimit=5120Mi memoryLimit=3Gi memoryLimit=5368709120 memoryLimit=5.3G memoryLimit=5e9 memory=5000M; do
+  expect_render_failure "in-cluster model, preset large with resources.$amount (5Gi or less)" \
+    'kubepulse: remediation.localModel.preset=large needs a memory limit above 5Gi' \
+    "${LM_LARGE[@]}" --set "remediation.localModel.resources.$amount"
+done
+if render "$TMP/lm-storage.yaml" "${LM_LARGE[@]}" --set remediation.localModel.storage.size=20Gi \
+  && grep -Eq '^ +storage: "20Gi"$' "$TMP/lm-storage.yaml"; then
+  pass "in-cluster model: storage.size replaces the preset's volume size"
+else
+  fail "in-cluster model: storage.size replaces the preset's volume size"
+fi
 expect_render_failure "in-cluster model, custom url without a memory amount" \
   'kubepulse: remediation.localModel.custom.url needs remediation.localModel.resources.memory' \
   "${LM_ON[@]}" --set remediation.localModel.custom.url=https://example.org/models/custom.gguf \
@@ -524,6 +585,57 @@ if render "$TMP/lm-url-same.yaml" "${LM_ON[@]}" \
 else
   fail "in-cluster model: a provider baseUrl and model equal to the rendered ones are accepted"
 fi
+
+# Approved fixes (docs/specs/config.md): what the chart refuses to install, and what it accepts.
+fix_guard() { # label message helm-args...
+  expect_render_failure "approved fixes: $1" "kubepulse: remediation.fix.$2" "${FIX[@]}" "${@:3}"
+}
+fix_object() { # label message object-as-json
+  fix_guard "$1" "objects lists $2" --set-json "remediation.fix.objects=[$3]"
+}
+SHOP=(--set-json 'remediation.fix.namespaces=["shop"]')
+NO_POLICY="kubepulse: remediation.fix.enabled=true needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy"
+expect_render_failure "approved fixes: no ValidatingAdmissionPolicy" "$NO_POLICY" \
+  "${FIX[@]:0:6}" "${SHOP[@]}"
+expect_render_failure "approved fixes: only the v1beta1 policy API" "$NO_POLICY" \
+  "${FIX[@]:0:6}" "${SHOP[@]}" --api-versions "admissionregistration.k8s.io/v1beta1/ValidatingAdmissionPolicy"
+fix_guard "auth mode none, so nobody could approve" "enabled=true needs dashboard.auth.mode token or oidc" \
+  "${SHOP[@]}" --set dashboard.auth.mode=none
+fix_guard "nothing listed" "enabled=true needs an entry in remediation.fix.namespaces or remediation.fix.objects"
+for ns in kube-system kube-public kube-node-lease; do
+  fix_guard "namespace $ns" "namespaces lists $ns, a system namespace" --set-json "remediation.fix.namespaces=[\"shop\",\"$ns\"]"
+done
+for ns in kubepulse-system kubepulse-agent; do
+  fix_guard "namespace $ns" "namespaces lists $ns, one of KubePulse's own" --set-json "remediation.fix.namespaces=[\"$ns\"]"
+  fix_object "an object in $ns" "v1/ConfigMap/$ns/x: it is in one of KubePulse's own namespaces" \
+    "{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"namespace\":\"$ns\",\"name\":\"x\"}"
+done
+fix_object "a Secret" "v1/Secret/shop/db: Secrets are never read or changed" \
+  '{"apiVersion":"v1","kind":"Secret","namespace":"shop","name":"db"}'
+fix_object "a kind called Secret in another group" "example.com/v1/Secret/shop/db: Secrets are never" \
+  '{"apiVersion":"example.com/v1","kind":"Secret","namespace":"shop","name":"db","resource":"secrets"}'
+fix_object "Secrets under the name of another kind" "v1/Thing/shop/db: Secrets are never" \
+  '{"apiVersion":"v1","kind":"Thing","namespace":"shop","name":"db","resource":"secrets"}'
+fix_object "a Node" "v1/Node//worker-1: Nodes are never changed" '{"apiVersion":"v1","kind":"Node","name":"worker-1"}'
+fix_object "Nodes under the name of another kind" "v1/Thing//worker-1: Nodes are never changed" \
+  '{"apiVersion":"v1","kind":"Thing","name":"worker-1","resource":"nodes"}'
+fix_object "an RBAC object" "rbac.authorization.k8s.io/v1/RoleBinding/shop/x: RBAC objects are never changed" \
+  '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"RoleBinding","namespace":"shop","name":"x"}'
+fix_object "an admission policy" "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy//kubepulse-fixer-guard: webhook configurations and admission policies are never changed" \
+  '{"apiVersion":"admissionregistration.k8s.io/v1","kind":"ValidatingAdmissionPolicy","name":"kubepulse-fixer-guard"}'
+fix_object "a CustomResourceDefinition" "apiextensions.k8s.io/v1/CustomResourceDefinition//x.example.com: CustomResourceDefinitions are never changed" \
+  '{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","name":"x.example.com"}'
+fix_object "KubePulse's own resource" "kubepulse.example.io/v1alpha1/RemediationFix/shop/x: KubePulse's own resources are never changed" \
+  '{"apiVersion":"kubepulse.example.io/v1alpha1","kind":"RemediationFix","namespace":"shop","name":"x"}'
+fix_object "a kind whose plural name the chart does not know" "example.com/v1/Widget/shop/blue, and the chart does not know the plural name" \
+  '{"apiVersion":"example.com/v1","kind":"Widget","namespace":"shop","name":"blue"}'
+fix_object "a known kind with another kind's plural name" "v1/ConfigMap/shop/x with resource: pods, but the plural name of this kind is configmaps" \
+  '{"apiVersion":"v1","kind":"ConfigMap","namespace":"shop","name":"x","resource":"pods"}'
+# By name in every namespace: that is what a permission without a namespace would mean.
+fix_object "a namespaced kind without its namespace" "v1/ConfigMap//coredns without a namespace" \
+  '{"apiVersion":"v1","kind":"ConfigMap","name":"coredns"}'
+fix_object "a cluster-scoped kind with a namespace" "crd.projectcalico.org/v1/BGPPeer/shop/x with a namespace" \
+  '{"apiVersion":"crd.projectcalico.org/v1","kind":"BGPPeer","namespace":"shop","name":"x"}'
 
 # ------------------------------------------------------------------ 7. values schema
 section "values.schema.json rejects unknown keys and bad values"
@@ -586,6 +698,27 @@ expect_render_failure "localModel.custom.sha256 in upper case" "$SCHEMA_MSG" \
   --set remediation.localModel.custom.sha256="$(printf 'A%.0s' $(seq 1 64))"
 expect_render_failure "unknown key in localModel" "$SCHEMA_MSG" --set remediation.localModel.bogus=1
 expect_render_failure "localModel server image with a space" "$SCHEMA_MSG" --set 'images.localModel=bad ref'
+# Approved fixes: refused by the schema also while the switch is off.
+fix_schema() { expect_render_failure "remediation.fix: $1" "$SCHEMA_MSG" "${@:2}"; }
+fix_schema "unknown key (there is none that approves automatically)" --set remediation.fix.autoApprove=true
+fix_schema "maxPerHour 0" --set remediation.fix.maxPerHour=0
+fix_schema "maxPerHour 21" --set remediation.fix.maxPerHour=21
+fix_schema "approvalTtlMinutes 4" --set remediation.fix.approvalTtlMinutes=4
+fix_schema "approvalTtlMinutes over a day" --set remediation.fix.approvalTtlMinutes=1441
+fix_schema "unknown action" --set-json 'remediation.fix.actions=["delete_pod"]'
+fix_schema "the same action twice" --set-json 'remediation.fix.actions=["rollback_change","rollback_change"]'
+fix_schema "namespace '*'" --set-json 'remediation.fix.namespaces=["*"]'
+fix_schema "namespace with a quote" --set-json "remediation.fix.namespaces=[\"shop'\"]"
+fix_schema "the same namespace twice" --set-json 'remediation.fix.namespaces=["shop","shop"]'
+fix_schema "object without a name" --set-json 'remediation.fix.objects=[{"apiVersion":"v1","kind":"ConfigMap","namespace":"shop"}]'
+fix_schema "object named '*'" \
+  --set-json 'remediation.fix.objects=[{"apiVersion":"v1","kind":"ConfigMap","namespace":"shop","name":"*"}]'
+fix_schema "resource '*'" \
+  --set-json 'remediation.fix.objects=[{"apiVersion":"example.com/v1","kind":"Widget","name":"x","resource":"*"}]'
+fix_schema "resource with a subresource" \
+  --set-json 'remediation.fix.objects=[{"apiVersion":"example.com/v1","kind":"Widget","name":"x","resource":"widgets/status"}]'
+fix_schema "unknown key in an object" \
+  --set-json 'remediation.fix.objects=[{"apiVersion":"v1","kind":"ConfigMap","namespace":"shop","name":"x","verbs":["*"]}]'
 if render "$TMP/ok.yaml" --set intelligence.preChange.targetVersion=1.35; then
   pass "valid targetVersion 1.35 accepted"
 else

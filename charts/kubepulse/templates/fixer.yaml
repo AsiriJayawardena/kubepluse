@@ -1,0 +1,300 @@
+{{- /*
+kubepulse-fixer (remediation.fix.enabled, ADR-0011): the only program of KubePulse that writes to workloads.
+It carries out one change that a person approved, watches it, and undoes it when it does not work. Off, which
+is the default, renders nothing of this file.
+
+It runs core's image under its own ServiceAccount. Its flags are the only source of what it may change, and
+the chart writes them from remediation.fix.namespaces and .objects. Three more things hold it to that list,
+also when it has a bug or somebody steals its token: the permissions below, the admission policies in
+fixer-policies.yaml, and the NetworkPolicy, which lets it talk to the API server only.
+
+One replica is enough: the state of a fix is in the RemediationFix object, so the next pod continues it. It
+needs no configuration, Secret, volume or DNS.
+*/ -}}
+{{- if include "kubepulse.fixEnabled" . }}
+{{- $ns := include "kubepulse.systemNamespace" . -}}
+{{- $fix := .Values.remediation.fix -}}
+{{- $labels := include "kubepulse.componentLabels" (dict "root" . "component" "fixer") -}}
+{{- /* The listed objects by namespace; "" holds the cluster-scoped ones. */ -}}
+{{- $objects := include "kubepulse.fixObjects" . | fromJsonArray -}}
+{{- $places := dict -}}
+{{- range $objects }}{{ $_ := set $places .namespace (append (get $places .namespace | default list) .) }}{{ end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubepulse-fixer
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+{{- include "kubepulse.imagePullSecrets" . }}
+---
+# KubePulse's own objects: read the approved fixes, write their status, hold the Lease.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubepulse-fixer
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["remediationfixes"]
+    verbs: ["list"]
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["remediationfixes/status"]
+    verbs: ["patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["kubepulse-fixer"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubepulse-fixer
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubepulse-fixer
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-fixer
+    namespace: {{ $ns }}
+{{- range $fix.namespaces }}
+---
+# remediation.fix.namespaces: the four workload kinds, and the ReplicaSets that hold a Deployment's earlier
+# revisions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubepulse-fixer-workloads
+  namespace: {{ . }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["daemonsets", "deployments", "statefulsets"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubepulse-fixer-workloads
+  namespace: {{ . }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubepulse-fixer-workloads
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-fixer
+    namespace: {{ $ns }}
+{{- end }}
+{{- range $place, $listed := $places }}
+{{- $scope := ternary "" "Cluster" (ne $place "") }}
+---
+# remediation.fix.objects: single objects, by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $scope }}Role
+metadata:
+  name: kubepulse-fixer-objects
+  {{- if $place }}
+  namespace: {{ $place }}
+  {{- end }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  {{- $rollback := false }}
+  {{- range $listed }}
+  - apiGroups: [{{ .group | quote }}]
+    resources: [{{ .resource | quote }}]
+    resourceNames: [{{ .name | quote }}]
+    verbs: ["get", "patch"]
+  {{- if and (eq .group "apps") (eq .resource "deployments") }}{{ $rollback = true }}{{ end }}
+  {{- end }}
+  {{- if $rollback }}
+  # A listed Deployment can go back to an earlier ReplicaSet, whose name nobody knows in advance.
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $scope }}RoleBinding
+metadata:
+  name: kubepulse-fixer-objects
+  {{- if $place }}
+  namespace: {{ $place }}
+  {{- end }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ $scope }}Role
+  name: kubepulse-fixer-objects
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-fixer
+    namespace: {{ $ns }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubepulse-fixer
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "fixer") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: kubepulse-fixer
+      automountServiceAccountToken: true
+      nodeSelector:
+        kubernetes.io/os: linux
+      # It ends the step in hand before it stops, which can take 50 seconds.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fixer
+          image: {{ include "kubepulse.image" (dict "root" . "image" .Values.images.core) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["kubepulse", "fixer"]
+          args:
+            {{- range $fix.namespaces }}
+            - {{ printf "--allow-namespace=%s" . | quote }}
+            {{- end }}
+            {{- range $objects }}
+            - {{ printf "--allow-object=%s" .ref | quote }}
+            {{- end }}
+            - {{ printf "--max-per-hour=%d" (int $fix.maxPerHour) | quote }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: metrics
+              containerPort: 8081
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+# For the metrics scrape only (kubepulse_fixer_*). Nobody sends the fixer orders: it reads them from the API server.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubepulse-fixer
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kubepulse.selectorLabels" (dict "root" . "component" "fixer") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 8081
+      targetPort: metrics
+      protocol: TCP
+{{- if .Values.security.networkPolicies }}
+---
+# Out: the API server, by port, because its address is not known to the chart. No DNS: the fixer finds the API
+# server by the address Kubernetes gives every pod. In: the metrics scrape.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubepulse-fixer
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kubepulse.selectorLabels" (dict "root" . "component" "fixer") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  {{- if include "kubepulse.bundled" . }}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "victoriametrics") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8081
+  {{- else }}
+  ingress: []
+  {{- end }}
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+{{- end }}
+{{- end }}

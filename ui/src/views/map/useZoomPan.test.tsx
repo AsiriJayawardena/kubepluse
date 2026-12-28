@@ -59,7 +59,9 @@ describe('the hand on the map', () => {
       </div>
     );
   }
-  const pointer = (x: number, y: number) => ({ clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0 });
+  const pointer = (x: number, y: number) => ({ clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1 });
+  /** A click with the pointer; Enter on a button is one with `detail` 0. */
+  const byHand = { detail: 1 };
 
   beforeEach(() => {
     stubMapLayout();
@@ -85,13 +87,40 @@ describe('the hand on the map', () => {
     expect(zoom.now()).toEqual({ ...before, x: before.x + 60, y: before.y + 30 });
     expect(frame).toHaveAttribute('data-moving');
     fireEvent.pointerUp(frame, pointer(160, 130));
-    fireEvent.click(part);
+    fireEvent.click(part, byHand);
     expect(picked).toEqual([]);
 
     // A press without a move is a click.
     fireEvent.pointerDown(part, pointer(100, 100));
     fireEvent.pointerUp(frame, pointer(100, 100));
-    fireEvent.click(part);
+    fireEvent.click(part, byHand);
+    expect(picked).toEqual(['click']);
+  });
+
+  it('lets go when the button was released outside the frame', () => {
+    const { getByTestId, getByRole } = render(<Canvas />);
+    const frame = getByTestId('frame');
+    const before = zoom.now();
+    fireEvent.pointerDown(getByRole('button'), pointer(100, 100));
+    // Outside, the frame sees neither the way nor the release: the next move comes without a button.
+    fireEvent.pointerMove(frame, { ...pointer(300, 200), buttons: 0 });
+    fireEvent.pointerMove(frame, { ...pointer(360, 240), buttons: 0 });
+    expect(zoom.now()).toEqual(before);
+    expect(frame).not.toHaveAttribute('data-moving');
+  });
+
+  it('takes nothing from the keyboard after a drag that no click ended', () => {
+    const picked: string[] = [];
+    const { getByTestId, getByRole } = render(
+      <div onClick={() => picked.push('click')}>
+        <Canvas />
+      </div>,
+    );
+    const frame = getByTestId('frame');
+    fireEvent.pointerDown(getByRole('button'), pointer(100, 100));
+    fireEvent.pointerMove(frame, pointer(160, 130));
+    fireEvent.pointerUp(frame, pointer(160, 130));
+    fireEvent.click(getByRole('button'), { detail: 0 });
     expect(picked).toEqual(['click']);
   });
 

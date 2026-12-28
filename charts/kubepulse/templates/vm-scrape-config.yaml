@@ -30,4 +30,10 @@ data:
       - job_name: kubepulse-core
         static_configs:
           - targets: ["kubepulse-core.{{ $ns }}.svc:8081"]
+      {{- if include "kubepulse.fixEnabled" . }}
+      # The fixer's own metrics (kubepulse_fixer_*): what it wrote, what it undid, and how it ended.
+      - job_name: kubepulse-fixer
+        static_configs:
+          - targets: ["kubepulse-fixer.{{ $ns }}.svc:8081"]
+      {{- end }}
 {{- end }}

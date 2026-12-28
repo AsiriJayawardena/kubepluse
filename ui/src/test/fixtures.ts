@@ -62,6 +62,7 @@ export const overviewFixture: Overview = {
     completed_at: '2026-12-15T10:00:04Z',
     summary: { critical: 1, high: 0, medium: 1, low: 0, info: 0 },
   },
+  behind: null,
 };
 
 export const cpNode: Node = {

@@ -48,7 +48,7 @@ import {
   type Label,
   type Look,
 } from './mapWords';
-import { PartTabIndex } from './partTabIndex';
+import { PartTabIndex, PodsRead } from './partContext';
 
 function usePart() {
   return { type: 'button', tabIndex: useContext(PartTabIndex) } as const;
@@ -86,7 +86,7 @@ const NodeSquare = memo(function NodeSquare({ node }: { node: MapNode }) {
   const { look } = nodeSign(node);
   const id: PartId = `node:${node.name}`;
   return (
-    <button {...part} className={`kp-map__square kp-map__square--big kp-map__square--${look}`} data-part={id} data-square={id} aria-label={nodeName(node)}>
+    <button {...part} className={`kp-map__square kp-map__square--big kp-map__square--${look}`} data-part={id} data-square={id} aria-label={nodeName(node, useContext(PodsRead))}>
       <LookSign look={look} />
     </button>
   );
@@ -97,7 +97,7 @@ const AppSquare = memo(function AppSquare({ app }: { app: MapApp }) {
   const { look } = appSign(app);
   const id: PartId = `app:${app.key}`;
   return (
-    <button {...part} className={`kp-map__square kp-map__square--big kp-map__square--${look}`} data-part={id} data-square={id} aria-label={appPartName(app.key, app)}>
+    <button {...part} className={`kp-map__square kp-map__square--big kp-map__square--${look}`} data-part={id} data-square={id} aria-label={appPartName(app.key, app, undefined, useContext(PodsRead))}>
       <LookSign look={look} />
     </button>
   );
@@ -128,6 +128,7 @@ const sameBlocks = (a: readonly Block[], b: readonly Block[]) => a.length === b.
 const BlockView = memo(
   function BlockView({ block, where }: { block: Block; where: string }) {
     const part = usePart();
+    const read = useContext(PodsRead);
     const label = block.app ? appLabel(block.app) : null;
     const severity = block.app ? findingSign(block.app.findings) : null;
     const signs =
@@ -139,7 +140,7 @@ const BlockView = memo(
       ) : null;
     return (
       <div className="kp-map__block" data-block={block.id}>
-        <button {...part} className={`kp-map__app${signs ? ' kp-map__app--signs' : ''}`} data-part={`app:${block.key}`} data-anchor={block.id} aria-label={appPartName(block.key, block.app, { pods: block.pods, where })}>
+        <button {...part} className={`kp-map__app${signs ? ' kp-map__app--signs' : ''}`} data-part={`app:${block.key}`} data-anchor={block.id} aria-label={appPartName(block.key, block.app, { pods: block.pods, where }, read)}>
           {signs ? (
             <>
               <span className="kp-map__name">{block.name}</span>
@@ -156,7 +157,7 @@ const BlockView = memo(
             ))}
           </div>
         ) : (
-          <span className="kp-map__none">No pods</span>
+          <span className="kp-map__none">{read ? 'No pods' : 'Pods not read'}</span>
         )}
       </div>
     );
@@ -165,7 +166,7 @@ const BlockView = memo(
 );
 
 function whereOf(box: Box): string {
-  if (box.kind === 'node' || box.kind === 'gone') return `on ${box.title}`;
+  if (box.kind === 'node' || box.kind === 'gone' || box.kind === 'unread') return `on ${box.title}`;
   return box.kind === 'waiting' ? 'without a node' : 'all of them';
 }
 
@@ -208,11 +209,21 @@ export function Blocks({ box }: { box: Box }) {
 const KIND_OF_BOX: Readonly<Record<Box['kind'], string>> = {
   node: 'Node',
   gone: 'No longer in the cluster',
-  waiting: 'No node fits these pods yet',
+  unread: 'KubePulse has not read this node',
+  waiting: 'Not on a node yet',
   empty: 'Every namespace',
   namespace: 'Namespace',
   zone: '',
 };
+
+/** What a box says below its name when it is neither a node nor a group. */
+function secondOf(box: Box): string {
+  if (box.nodes.length > 0) return count(box.nodes.length, 'node');
+  if (box.apps.length > 0) return count(box.apps.length, 'app');
+  // Only the scheduler can say that no node fits; a new pod just has not been given one.
+  const unfit = box.kind === 'waiting' && [...box.blocks, ...box.system].some((block) => block.pods.some((pod) => pod.state === 'unschedulable'));
+  return unfit ? 'No node fits these pods yet' : KIND_OF_BOX[box.kind];
+}
 
 function Head({ icon: Icon, name, second, label, children }: { icon: CarbonIconType; name: string; second: ReactNode; label: Label | null; children?: ReactNode }) {
   return (
@@ -233,10 +244,11 @@ function Head({ icon: Icon, name, second, label, children }: { icon: CarbonIconT
 /** The name of a box. A node and a group of nodes can be picked; a namespace is only a heading. */
 export function BoxHead({ box }: { box: Box }) {
   const part = usePart();
+  const read = useContext(PodsRead);
   const { node, group } = box;
   if (node) {
     return (
-      <button {...part} className="kp-map__head" data-part={`node:${node.name}`} data-anchor={box.id} aria-label={nodeName(node)}>
+      <button {...part} className="kp-map__head" data-part={`node:${node.name}`} data-anchor={box.id} aria-label={nodeName(node, read)}>
         <Head icon={node.control_plane ? KubernetesControlPlaneNode : KubernetesWorkerNode} name={node.name} second={node.version ?? 'Version not reported'} label={nodeLabel(node)}>
           <FindingSign findings={node.findings} />
         </Head>
@@ -251,10 +263,9 @@ export function BoxHead({ box }: { box: Box }) {
       </button>
     );
   }
-  const squares = box.nodes.length > 0 ? count(box.nodes.length, 'node') : box.apps.length > 0 ? count(box.apps.length, 'app') : KIND_OF_BOX[box.kind];
   return (
     <div className="kp-map__head" data-anchor={box.id}>
-      <Head icon={box.kind === 'zone' || box.kind === 'gone' ? KubernetesWorkerNode : Application} name={box.title} second={squares} label={null} />
+      <Head icon={box.kind === 'zone' || box.kind === 'gone' || box.kind === 'unread' ? KubernetesWorkerNode : Application} name={box.title} second={secondOf(box)} label={null} />
     </div>
   );
 }
@@ -284,7 +295,8 @@ function GroupCounts({ box }: { box: Box }) {
 
 /** The name of a box for screen readers. */
 function boxName({ kind, title }: Box): string {
-  if (kind === 'node' || kind === 'gone') return `Node ${title}${kind === 'gone' ? ', no longer in the cluster' : ''}`;
+  if (kind === 'node') return `Node ${title}`;
+  if (kind === 'gone' || kind === 'unread') return `Node ${title}, ${kind === 'gone' ? 'no longer in the cluster' : 'not read'}`;
   return kind === 'namespace' ? `Namespace ${title}` : title;
 }
 

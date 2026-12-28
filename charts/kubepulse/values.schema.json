@@ -474,7 +474,7 @@
           "description": "Chart-only: not passed to core (docs/specs/config.md, Chart-only values). An in-cluster llama.cpp server with a Qwen2.5 instruct model.",
           "properties": {
             "enabled": {"type": "boolean"},
-            "preset": {"enum": ["tiny", "default", "better"], "description": "All Apache-2.0. There is no 3B preset: its licence is research and evaluation only."},
+            "preset": {"enum": ["tiny", "default", "better", "large"], "description": "All Apache-2.0. There is no 3B preset: its licence is research and evaluation only. large is the 7B model."},
             "custom": {
               "type": "object",
               "additionalProperties": false,
@@ -494,7 +494,7 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["cpu", "memory", "memoryLimit"],
-              "description": "cpu is the request; a CPU limit only when cpuLimit is set. memory and memoryLimit empty: what the preset needs, as request and limit; one of them alone sets both. A custom url needs one.",
+              "description": "cpu is the request; a CPU limit only when cpuLimit is set. memory and memoryLimit empty: what the preset needs; one of them alone sets both. A custom url needs one, and the preset large a limit above 5Gi.",
               "properties": {
                 "cpu": {"$ref": "#/definitions/quantity"},
                 "memory": {"$ref": "#/definitions/optionalQuantity"},
@@ -506,7 +506,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "size": {"$ref": "#/definitions/quantity"},
+                "size": {"$ref": "#/definitions/optionalQuantity", "description": "The volume for the model file; empty: what the preset needs (5Gi; large 10Gi)."},
                 "storageClass": {"$ref": "#/definitions/optionalName"}
               }
             }
@@ -560,6 +560,36 @@
           "properties": {
             "enabled": {"type": "boolean"},
             "mask": {"type": "array", "uniqueItems": true, "items": {"enum": ["ips", "hostnames", "uuids", "emails", "tokens", "namespaces", "labels"]}}
+          }
+        },
+        "fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Changes that a person approves (ADR-0011; docs/specs/config.md, Approved fixes).",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "namespaces": {
+              "type": "array",
+              "uniqueItems": true,
+              "description": "Where Deployments, StatefulSets, DaemonSets and PodDisruptionBudgets may be changed.",
+              "items": {"$ref": "#/definitions/namespaceName"}
+            },
+            "objects": {
+              "type": "array",
+              "uniqueItems": true,
+              "description": "Single objects of any other kind or place that may be changed.",
+              "items": {"$ref": "#/definitions/fixObject"}
+            },
+            "actions": {
+              "type": "array",
+              "uniqueItems": true,
+              "description": "Empty: all of them (docs/specs/data-formats.md, section 11).",
+              "items": {"enum": ["rollback_change", "previous_revision", "restart_workload", "raise_memory_limit", "accept_new_label", "add_toleration", "scale_out", "relax_pdb"]}
+            },
+            "model": {"type": "boolean"},
+            "maxPerHour": {"type": "integer", "minimum": 1, "maximum": 20},
+            "approvalTtlMinutes": {"type": "integer", "minimum": 5, "maximum": 1440},
+            "paused": {"type": "boolean"}
           }
         },
         "limits": {
@@ -666,6 +696,25 @@
       "maxLength": 253,
       "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
       "description": "\"\" or a Kubernetes object name (DNS subdomain)."
+    },
+    "namespaceName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "description": "Name of a namespace (DNS label)."
+    },
+    "fixObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apiVersion", "kind", "name"],
+      "properties": {
+        "apiVersion": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?v[0-9][a-z0-9]*$"},
+        "kind": {"type": "string", "maxLength": 63, "pattern": "^[A-Za-z][A-Za-z0-9]*$"},
+        "namespace": {"type": "string", "maxLength": 63, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Empty for a cluster-scoped object."},
+        "name": {"$ref": "#/definitions/requiredName"},
+        "resource": {"type": "string", "maxLength": 63, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "The plural name in the API, like bgppeers. Needed only for a kind the chart does not know."}
+      }
     },
     "optionalUrl": {
       "type": "string",

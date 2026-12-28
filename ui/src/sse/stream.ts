@@ -11,6 +11,8 @@
  * - Sends `Last-Event-ID` on every reconnect; core replays up to 10 minutes of events.
  * - Status: `connecting` (first attempt), `live`, `reconnecting`, and `offline` once the stream has
  *   been down for `offlineAfterMs` (10 s, docs/specs/ui-design.md "What raises what").
+ * - Core sends a comment every 15 s. When nothing at all comes for `silentAfterMs`, the way to core has
+ *   gone without a word (a laptop that slept, a proxy that lost its backend), and the client starts anew.
  * - `onReconnected` fires after each successful reconnect (not the first connect), so callers can
  *   refetch whatever the replay buffer may not cover.
  */
@@ -41,12 +43,15 @@ export interface EventStreamOptions extends StreamHandlers {
   initialDelayMs?: number;
   maxDelayMs?: number;
   offlineAfterMs?: number;
+  silentAfterMs?: number;
   /** Jitter source in [0, 1); injectable for tests. */
   random?: () => number;
 }
 
 export const STREAM_URL = '/api/v1/stream';
 export const OFFLINE_AFTER_MS = 10_000;
+/** Two of core's comments may be lost, or late. */
+export const SILENT_AFTER_MS = 40_000;
 
 /** Backoff delay for the given attempt (0-based): base × 2^attempt, capped, with 50–100% jitter. */
 export function backoffDelay(attempt: number, baseMs: number, maxMs: number, random: number): number {
@@ -97,8 +102,18 @@ export class EventStreamClient {
     const controller = new AbortController();
     this.controller = controller;
     const fetchImpl = this.options.fetch ?? fetch;
+    let silent = false;
+    let silence: ReturnType<typeof setTimeout> | undefined;
+    const heard = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => {
+        silent = true;
+        controller.abort();
+      }, this.options.silentAfterMs ?? SILENT_AFTER_MS);
+    };
 
     try {
+      heard();
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
         ...(this.options.headers?.() ?? {}),
@@ -121,13 +136,16 @@ export class EventStreamClient {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        heard();
         parser.push(decoder.decode(value, { stream: true }));
       }
     } catch {
-      // Network error, refused response or abort: handled below.
+      // Network error, refused response, silence or abort: handled below.
+    } finally {
+      clearTimeout(silence);
     }
 
-    if (!this.running || controller.signal.aborted) return;
+    if (!this.running || (controller.signal.aborted && !silent)) return;
     this.scheduleReconnect();
   }
 

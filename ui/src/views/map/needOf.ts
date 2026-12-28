@@ -8,7 +8,7 @@ export function needOf(index: MapIndex, id: PartId): { title: string; second: st
   switch (partKind(id)) {
     case 'node': {
       const node = index.nodes.get(key);
-      return node ? { title: node.name, second: `Node, ${podsWords(node.pods)}`, label: asLabel(nodeSign(node)) } : null;
+      return node ? { title: node.name, second: `Node, ${podsWords(node.pods, index.podsRead)}`, label: asLabel(nodeSign(node)) } : null;
     }
     case 'app': {
       const app = index.apps.get(key);

@@ -6,7 +6,7 @@ import { Blocks, BoxHead, GuardCard, NeedCard, SettingCard, WayCard } from './Ma
 import type { Box, MapIndex, PartId, Picture } from './mapModel';
 import { needOf } from './needOf';
 import { count, needWords, needyPods, nodeLabel } from './mapWords';
-import { PartTabIndex } from './partTabIndex';
+import { PartTabIndex } from './partContext';
 
 function Row({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (

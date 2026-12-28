@@ -6,11 +6,12 @@
  *                                answer, an image that cannot be pulled (S6, S14 and S15)
  *   /api/mock/map?show=s1        before the upgrade to 1.24: a setting that would lose its node (S1)
  *   /api/mock/map?show=quiet     nothing needs attention
+ *   /api/mock/map?show=lost      the upgrade, after Kubernetes has stopped answering core
  *   /api/mock/map?show=full      60 nodes and 1,500 pods, all drawn
  *   /api/mock/map?show=nodes     240 nodes: one square each
  *   /api/mock/map?show=groups    1,200 nodes: one box per zone and pool
  */
-import type { ClusterMap, FindingDetail, MapNode, NodeDetail, WorkloadDetail, WorkloadStatus } from '../api/types';
+import type { Behind, ClusterMap, FindingDetail, MapNode, NodeDetail, WorkloadDetail, WorkloadStatus } from '../api/types';
 import { criticalFinding, kbEntry, ROLLOUT_ID } from '../test/fixtures';
 import { S14_INCIDENT_ID, S15_INCIDENT_ID } from '../test/incidentFixtures';
 import { beforeS1, clusterMap, manyNodes, midUpgrade, reduced } from '../test/mapFixtures';
@@ -36,6 +37,10 @@ const CLUSTERS: Readonly<Record<string, (now: number, rolloutId: string) => Clus
   upgrade: (now, rolloutId) => clusterMap(mid(now, rolloutId), now),
   s1: (now) => clusterMap(s1, now),
   quiet: (now) => clusterMap({ ...s1, selections: [] }, now),
+  lost: (now, rolloutId) => {
+    const since = now - 4 * 60_000;
+    return clusterMap({ ...mid(since, rolloutId), behind: { since: new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z'), all: true, resources: [] } }, since);
+  },
   full: (now) => clusterMap(manyNodes(60, 26), now),
   nodes: (now) => reduced(clusterMap(manyNodes(240), now), 'nodes'),
   groups: (now) => reduced(clusterMap(manyNodes(1_200, 20), now), 'groups'),
@@ -56,6 +61,11 @@ function current(rolloutId: string, full = false): ClusterMap {
     : (CLUSTERS[name] ?? CLUSTERS.upgrade!)(started, rolloutId);
   built.set(name, map);
   return map;
+}
+
+/** What the overview says of the cluster that is shown. */
+export function behindOfMap(): Behind | null {
+  return current(ROLLOUT_ID).behind;
 }
 
 const needsSomebody = (a: { attention?: unknown }) => (a.attention === 'now' ? 0 : 1);

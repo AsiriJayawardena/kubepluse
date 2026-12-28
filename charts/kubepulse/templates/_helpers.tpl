@@ -207,6 +207,16 @@ The otelcol memory_limiter README recommends 80% of the hard limit.
 {{- end -}}
 
 {{/*
+A Kubernetes quantity as a plain number, to compare two of them. The templates have no function for that.
+*/}}
+{{- define "kubepulse.bytes" -}}
+{{- $q := toString . -}}
+{{- $number := regexFind "^[0-9.]+([eE][-+]?[0-9]+)?" $q -}}
+{{- $units := dict "m" 1e-3 "k" 1e3 "M" 1e6 "G" 1e9 "T" 1e12 "P" 1e15 "E" 1e18 "Ki" 1024.0 "Mi" 1048576.0 "Gi" 1073741824.0 "Ti" 1099511627776.0 "Pi" 1125899906842624.0 "Ei" 1152921504606846976.0 -}}
+{{- mulf (float64 $number) (get $units (trimPrefix $number $q) | default 1.0) -}}
+{{- end -}}
+
+{{/*
 Render guards (helm-chart skill). Each one has a negative test in hack/check-chart.sh, which
 matches on the text after "kubepulse:"; keep the messages stable.
 */}}
@@ -230,6 +240,9 @@ matches on the text after "kubepulse:"; keep the messages stable.
 {{- end -}}
 {{- if and $v.remediation.validation.dryRun (not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")) -}}
 {{- fail "kubepulse: remediation.validation.dryRun=true needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+) to enforce the dry-run-only guard on core's writes, and this cluster does not serve it. Keep remediation.validation.dryRun=false." -}}
+{{- end -}}
+{{- if include "kubepulse.fixEnabled" . -}}
+{{- include "kubepulse.validateFix" . -}}
 {{- end -}}
 {{- if and (eq $v.remediation.mode "pull-request") (or (not $v.remediation.gitops.repo) (not $v.remediation.gitops.tokenSecret)) -}}
 {{- fail "kubepulse: remediation.mode=pull-request requires remediation.gitops.repo and remediation.gitops.tokenSecret (the name of a Secret holding a token scoped to that repository)." -}}

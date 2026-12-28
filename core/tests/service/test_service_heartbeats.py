@@ -166,6 +166,18 @@ def test_an_api_server_restart_does_not_make_the_agents_silent() -> None:
     assert tracker.status("w-1").state == "reporting"
 
 
+def test_since_when_the_api_server_has_not_answered() -> None:
+    now = [T0]
+    assert HeartbeatTracker(10, clock=lambda: now[0]).unanswered_since(15) is None  # core never asked
+    tracker = outage_tracker(now)  # last answer at T0 + 2
+    now[0] = T0 + 17
+    assert tracker.unanswered_since(15) is None
+    now[0] = T0 + 18
+    assert tracker.unanswered_since(15) == T0 + 2
+    tracker.contact()
+    assert tracker.unanswered_since(15) is None
+
+
 def test_an_agent_that_does_not_come_back_after_the_restart_is_silent_later() -> None:
     now = [T0]
     tracker = outage_tracker(now)

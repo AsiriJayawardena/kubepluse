@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from kubepulse.fixer.allow import MAX_PER_HOUR, AllowList
+from kubepulse.fixes.model import ACTIONS
 from kubepulse.incidents.engine import HUMAN_MANAGERS, MAINTENANCE_MAX_AGE_HOURS, IncidentConfig
 from kubepulse.service.settings import ConfigError, Settings, load_settings, parse_settings
 
@@ -56,6 +58,64 @@ def test_defaults_mirror_config_md() -> None:
     ).incidents.maintenance.human_managers == ["oc"]
     with pytest.raises(ConfigError):
         parse_settings({"incidents": {"maintenance": {"maxAgeHours": 0}}})
+
+
+def fix_settings(**fix: object) -> Settings:
+    return parse_settings({"remediation": {"fix": fix}})
+
+
+def test_approved_fixes_are_off_by_default() -> None:
+    fix = Settings().remediation.fix
+    assert fix.enabled is False
+    assert fix.paused is False
+    assert (fix.namespaces, fix.objects, fix.actions) == ([], [], [])
+    assert fix.model is True
+    assert fix.max_per_hour == MAX_PER_HOUR == 4  # the fixer's own default
+    assert fix.approval_ttl_minutes == 60
+
+
+def test_the_listed_objects_read_like_the_flags_of_the_fixer() -> None:
+    fix = fix_settings(
+        enabled=True,
+        namespaces=["shop"],
+        objects=[
+            {"apiVersion": "v1", "kind": "ConfigMap", "namespace": "kube-system", "name": "coredns"},
+            {
+                "apiVersion": "crd.projectcalico.org/v1",
+                "kind": "BGPPeer",
+                "name": "my-peer",
+                "resource": "bgppeers",
+            },
+        ],
+    ).remediation.fix
+    flags = [str(o) for o in fix.objects]
+    assert flags == ["v1/ConfigMap/kube-system/coredns", "crd.projectcalico.org/v1/BGPPeer//my-peer"]
+    allowed = AllowList.from_flags(fix.namespaces, flags, own_namespace="kubepulse-system")
+    assert allowed.namespaces == {"shop"}
+    assert {str(o) for o in allowed.objects} == set(flags)
+
+
+def test_every_action_of_the_plan_can_be_listed_and_no_other() -> None:
+    assert fix_settings(actions=list(ACTIONS)).remediation.fix.actions == list(ACTIONS)
+    with pytest.raises(ConfigError, match=r"remediation\.fix\.actions"):
+        fix_settings(actions=["delete_everything"])
+
+
+@pytest.mark.parametrize(
+    "fix",
+    [
+        {"autoApprove": True},  # nothing approves by itself (ADR-0011), so no key asks for it
+        {"objects": [{"apiVersion": "v1", "kind": "ConfigMap", "name": "a", "verbs": ["delete"]}]},
+        {"objects": [{"kind": "ConfigMap", "name": "a"}]},
+        {"maxPerHour": 0},
+        {"maxPerHour": 21},
+        {"approvalTtlMinutes": 4},
+        {"approvalTtlMinutes": 1441},
+    ],
+)
+def test_unknown_or_unbounded_fix_settings_stop_core(fix: dict[str, object]) -> None:
+    with pytest.raises(ConfigError, match=r"remediation\.fix\."):
+        fix_settings(**fix)
 
 
 def test_secrets_are_excluded_even_when_config_omits_them() -> None:

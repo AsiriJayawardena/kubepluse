@@ -11,6 +11,8 @@ import { queryKeys } from '../queryKeys';
 import type { ClusterMap } from '../types';
 
 export const MAP_POLL_MS = 5_000;
+/** The most that core sends in one list. The first of them are those that need attention. */
+export const MOST_LISTED = 500;
 
 /** The parts of a list that did not change stay the same objects, wherever they stand in it now. */
 function keepList<T>(before: readonly T[], next: T[], keyOf: (part: T) => string): T[] {
@@ -55,7 +57,7 @@ export function useClusterMap() {
 export function useMapPods(part: { node: string } | { app: string } | null) {
   return useQuery({
     queryKey: queryKeys.map.pods(part ?? {}),
-    queryFn: ({ signal }) => apiGet('/api/v1/map/pods', { query: part ?? {}, signal }),
+    queryFn: ({ signal }) => apiGet('/api/v1/map/pods', { query: { ...part, limit: MOST_LISTED }, signal }),
     enabled: part !== null,
     staleTime: MAP_POLL_MS / 2,
     refetchInterval: MAP_POLL_MS,
@@ -66,7 +68,7 @@ export function useMapPods(part: { node: string } | { app: string } | null) {
 export function useMapNodes(group: string | null) {
   return useQuery({
     queryKey: queryKeys.map.nodes(group ?? ''),
-    queryFn: ({ signal }) => apiGet('/api/v1/map/nodes', { query: { group: group ?? '' }, signal }),
+    queryFn: ({ signal }) => apiGet('/api/v1/map/nodes', { query: { group: group ?? '', limit: MOST_LISTED }, signal }),
     enabled: group !== null,
     placeholderData: keepPreviousData,
     staleTime: MAP_POLL_MS / 2,

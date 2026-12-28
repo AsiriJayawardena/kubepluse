@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ClusterMap, MapNodeList, MapPodList } from '../api/types';
 import { answer, compileRoutes } from '../test/routes';
-import { mapRoutes } from './mapDemo';
+import { behindOfMap, mapRoutes } from './mapDemo';
 
 const routes = compileRoutes(mapRoutes('r_demo'));
 const get = (path: string, headers: Record<string, string> = {}) => answer(routes, 'GET', new URL(path, 'http://localhost'), undefined, new Headers(headers));
@@ -19,6 +19,10 @@ describe('the demo clusters of the map', () => {
     expect(full).toMatchObject({ level: 'pods', totals: { nodes: 60 } });
     expect(full.pods.length).toBeGreaterThanOrEqual(1500);
     expect(await show('nodes')).toMatchObject({ level: 'nodes', totals: { nodes: 240 } });
+    expect(await show('lost')).toMatchObject({ behind: { all: true }, upgrade: { to_version: '1.34' } });
+    expect(behindOfMap()).toMatchObject({ all: true });
+    await show('upgrade');
+    expect(behindOfMap()).toBeNull();
     expect((await get('/api/mock/map?show=other')).status).toBe(400);
   });
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { installApi, problem } from '../test/api';
 import { assessmentFixture, overviewFixture } from '../test/fixtures';
-import { apiGet, apiPost, ApiError, authHeaders, describeError, isApiError, setBearerToken } from './client';
+import { apiGet, apiPost, ApiError, authHeaders, describeError, GET_LIMIT_MS, isApiError, setBearerToken } from './client';
 import { shouldRetry } from './queryClient';
 
 afterEach(() => setBearerToken(null));
@@ -51,6 +51,41 @@ describe('apiGet', () => {
 
     expect(error.status).toBe(0);
     expect(describeError(error)).toMatch(/could not be reached/);
+  });
+
+  describe('with a connection that died without a word', () => {
+    const hanging = () => vi.fn((_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
+    afterEach(() => vi.useRealTimers());
+
+    it('gives up after a while, so that the page can say so', async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('fetch', hanging());
+      let error: unknown = null;
+      void apiGet('/api/v1/overview').catch((e: unknown) => (error = e));
+      await vi.advanceTimersByTimeAsync(GET_LIMIT_MS - 1);
+      expect(error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(describeError(error)).toMatch(/could not be reached/);
+    });
+
+    it('stops at once when the page does not need the answer any more, and leaves no clock behind', async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('fetch', hanging());
+      const page = new AbortController();
+      const asked = apiGet('/api/v1/overview', { signal: page.signal }).catch((e: unknown) => e);
+      page.abort();
+      expect(await asked).toMatchObject({ name: 'AbortError' });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('waits for a write as long as it takes: it may have been done', async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('fetch', hanging());
+      const done = vi.fn();
+      void apiPost('/api/v1/assessments', { target_version: '1.34', scope: 'cluster' }).then(done, done);
+      await vi.advanceTimersByTimeAsync(10 * GET_LIMIT_MS);
+      expect(done).not.toHaveBeenCalled();
+    });
   });
 
   it('sends the bearer token, and only when set', async () => {

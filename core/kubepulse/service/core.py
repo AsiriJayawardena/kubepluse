@@ -58,6 +58,7 @@ import contextlib
 import logging
 import secrets
 import threading
+import time
 from collections.abc import Callable, Coroutine, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -73,7 +74,7 @@ from kubepulse.remediation.jobs import RemediationJobs
 from kubepulse.remediation.pullrequests import PullRequests
 from kubepulse.service.assessments import AssessmentController, SpecError, parse_spec
 from kubepulse.service.cache import CacheEvent, ClusterCache
-from kubepulse.service.clustermap import MapInputs, MapService, read_inputs
+from kubepulse.service.clustermap import Behind, MapInputs, MapService, read_inputs, resources_read
 from kubepulse.service.crds import (
     AGENT_NAMESPACE,
     API_VERSION,
@@ -120,6 +121,9 @@ LEADER_STOP_TIMEOUT: Final = 2.0
 PREVIOUS_TERM_TIMEOUT: Final = 10.0
 PERSISTENT_DISCOVERY_FAILURES: Final = 5
 HEARTBEAT_EVAL_INTERVAL: Final = 5.0
+# How long core must be cut off before the map and the overview say so. Slow leader-election rounds can be
+# 10 s apart, and an informer lists again within seconds after a watch that broke.
+BEHIND_AFTER_S: Final = 15.0
 RETENTION_INTERVAL: Final = 86400.0
 SETTINGS_REFRESH_INTERVAL: Final = 10.0  # every replica re-reads the runtime overrides (api.md "Settings")
 AGENT_LEASES: Final = ApiResource(
@@ -499,7 +503,27 @@ class CoreService:
             now=datetime.now(UTC),
             agent=lambda node: self.heartbeats.status(node).state,
             own_namespaces=frozenset(ns for ns in (self.options.namespace, AGENT_NAMESPACE) if ns),
+            behind=self.behind(),
         )
+
+    def behind(self) -> Behind | None:
+        """Since when the map and the overview show the past (api.md "Map"), None while core follows the
+        cluster. A resource core never listed is not among them: it is `unread`."""
+        lost = self.heartbeats.unanswered_since(BEHIND_AFTER_S)
+        if lost is not None:
+            return Behind(datetime.fromtimestamp(lost, UTC))
+        shown, before = resources_read(self.cache), time.time() - BEHIND_AFTER_S
+        failing = {
+            name: since
+            for name, informer in list(self.factory.informers.items())
+            if (since := informer.failing_since) is not None
+            and since < before
+            and name in shown
+            and self.cache.count(name) is not None
+        }
+        if not failing:
+            return None
+        return Behind(datetime.fromtimestamp(min(failing.values()), UTC), tuple(sorted(failing)))
 
     async def _health_call[T](self, fn: Callable[[], T], timeout: float) -> T:
         """`fn` on the health threads (the default executor before `start`), bounded by `timeout`."""

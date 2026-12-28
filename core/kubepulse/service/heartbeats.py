@@ -190,6 +190,13 @@ class HeartbeatTracker:
             if last is not None and now - last > CONTACT_GAP_SECONDS:
                 self._outages.append((last, now))
 
+    def unanswered_since(self, longer_than: float) -> float | None:
+        """The API server's last answer, when that is more than `longer_than` seconds ago. None while it
+        answers, and without leader election, when nobody asks regularly."""
+        with self._lock:
+            last = self._contact_at
+        return last if last is not None and self._clock() - last > longer_than else None
+
     def _silent_from(self, renewed: float, threshold: float, now: float) -> float:
         """When an agent last heard from at `renewed` counts as silent: its threshold later, plus every
         outage that began before then, the current one included. The caller holds the lock."""

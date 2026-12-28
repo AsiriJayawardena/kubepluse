@@ -41,8 +41,14 @@ RESOURCES = (
 NAMES = {(r.group, r.kind): r.name for r in RESOURCES}
 
 
-def fill(cache: ClusterCache, objects: Iterable[Mapping[str, Any]], known: bool = False) -> None:
-    """List `objects` into `cache`, as the informers do. `known`: its resources are registered already."""
+def fill(
+    cache: ClusterCache,
+    objects: Iterable[Mapping[str, Any]],
+    known: bool = False,
+    refused: Iterable[str] = (),
+) -> None:
+    """List `objects` into `cache`, as the informers do. `known`: its resources are registered already.
+    `refused`: names of resources core may not list."""
     grouped: dict[str, list[Mapping[str, Any]]] = {r.name: [] for r in RESOURCES}
     for obj in objects:
         group = str(obj["apiVersion"]).rpartition("/")[0]
@@ -50,18 +56,21 @@ def fill(cache: ClusterCache, objects: Iterable[Mapping[str, Any]], known: bool 
     for resource in RESOURCES:
         if not known or not cache.has_resource(resource.name):
             cache.register(resource)
-        cache.replace(resource.name, grouped[resource.name])
+        if resource.name in refused:
+            cache.mark_failed(resource.name, "forbidden")
+        else:
+            cache.replace(resource.name, grouped[resource.name])
     cache.discovered = True
 
 
-def cache_of(*objects: Mapping[str, Any]) -> ClusterCache:
+def cache_of(*objects: Mapping[str, Any], refused: Iterable[str] = ()) -> ClusterCache:
     cache = ClusterCache()
-    fill(cache, objects)
+    fill(cache, objects, refused=refused)
     return cache
 
 
-def built(*objects: Mapping[str, Any], now: float = 0, **inputs: Any) -> Built:
-    return build_map(MapInputs(cache=cache_of(*objects), now=at(now), **inputs))
+def built(*objects: Mapping[str, Any], now: float = 0, refused: Iterable[str] = (), **inputs: Any) -> Built:
+    return build_map(MapInputs(cache=cache_of(*objects, refused=refused), now=at(now), **inputs))
 
 
 def document(result: Built) -> dict[str, Any]:

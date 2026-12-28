@@ -13,6 +13,7 @@ import {
   indexMap,
   leftOut,
   MOST_CARDS,
+  owningApp,
   readChoices,
   shortLane,
   SIZES,
@@ -23,7 +24,7 @@ import {
   type Picture,
 } from './mapModel';
 import { connectedParts, detailsOf, findParts, linesOf, litAnchors } from './mapRelations';
-import { guardLabel, nodeLabel, podName, podReason, podSign, POD_STATES, stateSign, wayLabel } from './mapWords';
+import { appPartName, causeWords, guardLabel, guardSentence, nodeLabel, nodeName, podName, podReason, podSign, POD_STATES, stateSign, wayLabel, wayReady, withoutSecretNames } from './mapWords';
 import { ZOOM } from './useZoomPan';
 
 const ALL: MapChoices = { by: 'node', namespace: '', system: true, problems: false, connections: false, pick: null };
@@ -91,6 +92,31 @@ describe('words and signs', () => {
     expect(index.map.guards.map((g) => guardLabel(g)?.label ?? null)).toEqual(['Only one pod answers', 'Holds up worker3', null]);
   });
 
+  it('says of an Ingress with several services that one of them does not answer', () => {
+    const down = { node: 'a', state: 'failing' } as const;
+    const ingress = (services: string[], missing: string[] = []) =>
+      look({
+        nodes: [{ name: 'a' }],
+        apps: [{ key: WEB, pods: [down] }, { key: 'apps/Deployment/shop/cart', pods: [{ node: 'a' }] }],
+        ways: [
+          { key: 'networking.k8s.io/Ingress/shop/shop', services, missing },
+          { key: '/Service/shop/web', apps: [WEB] },
+          { key: '/Service/shop/cart', apps: ['apps/Deployment/shop/cart'] },
+        ],
+      }).index.ways.get('networking.k8s.io/Ingress/shop/shop')!;
+    expect(wayLabel(ingress(['/Service/shop/web']))?.label).toBe('Nothing answers');
+    expect(wayLabel(ingress(['/Service/shop/web', '/Service/shop/cart']))?.label).toBe('A service does not answer');
+    expect(wayLabel(ingress([], ['/Service/shop/old']))?.label).toBe('Its service is missing');
+    expect(wayLabel(ingress(['/Service/shop/cart'], ['/Service/shop/old']))?.label).toBe('A service is missing');
+  });
+
+  it('says that a node cannot be drained, not that its drain waits: it may only be cordoned', () => {
+    const { index } = look(mid);
+    expect(guardSentence(index.guards.get('policy/PodDisruptionBudget/kp-e2e/pinned')!)).toBe('Allows no pod to go, so worker3 cannot be drained.');
+    expect(detailsOf(index, 'pod:kp-e2e/pinned-0')?.sentence).toBe('The budget pinned allows no pod to go, so worker3 cannot be drained.');
+    expect(detailsOf(index, BUDGET)?.connections).toContainEqual({ id: 'node:worker3', name: 'worker3', what: 'Node, cannot be drained' });
+  });
+
   it('keeps quiet about a budget in the middle of a drain', () => {
     const { index, lines } = look({
       nodes: [{ name: 'a', cordoned: true }, { name: 'b' }],
@@ -100,6 +126,39 @@ describe('words and signs', () => {
     expect(index.map.guards[0]).toMatchObject({ state: 'none_now', attention: null });
     expect(guardLabel(index.map.guards[0]!)).toBeNull();
     expect(lines()).toEqual([]);
+  });
+});
+
+describe('stored texts', () => {
+  const trigger = '. Likely trigger: change c_1 at 2026-12-27T18:15:41Z by helm (env web: ~DB)';
+
+  it('gives the cause of a configuration error without the message, which can name a Secret in any wording', () => {
+    const rule = 'A referenced ConfigMap or Secret (or a key in it) is missing';
+    for (const message of ['Error: secret "db" not found', "Error: couldn't find key pw in Secret shop/db", 'object "shop"/"db" not registered', 'db: some new wording']) {
+      expect(causeWords('config_error', `${rule}: ${message}${trigger}`)).toBe(`Likely cause: a referenced ConfigMap or Secret (or a key in it) is missing${trigger}`);
+      expect(causeWords('config_error', `${rule}: ${message}`)).toBe('Likely cause: a referenced ConfigMap or Secret (or a key in it) is missing');
+    }
+  });
+
+  it('keeps every other cause as core stored it', () => {
+    const cause = `The image or tag doesn't exist: registry.example/web:v2${trigger}`;
+    expect(causeWords('image_pull', cause)).toBe(`Likely cause: the image or tag doesn't exist: registry.example/web:v2${trigger}`);
+  });
+
+  it('leaves the names of Secrets out of any other text', () => {
+    expect(withoutSecretNames('image web: a → b; changed: spec.template.spec.imagePullSecrets[pull-new], spec.template.spec.imagePullSecrets[pull-old]')).toBe(
+      'image web: a → b; changed: spec.template.spec.imagePullSecrets, spec.template.spec.imagePullSecrets',
+    );
+    // A volume often has the name of the Secret it holds.
+    expect(withoutSecretNames('changed: spec.template.spec.volumes[db-password].secret.secretName')).toBe('changed: spec.template.spec.volumes.secret.secretName');
+    expect(withoutSecretNames('secret "db" not found')).toBe('secret not found');
+    expect(withoutSecretNames('secrets "db.v2" is forbidden')).toBe('secrets is forbidden');
+    // Core cuts long messages, so the closing quote can be missing.
+    expect(withoutSecretNames('Error: secret "a-very-long-na…. Likely trigger: change c_1')).toBe('Error: secret. Likely trigger: change c_1');
+    expect(withoutSecretNames("couldn't find key pw in Secret shop/db.v2. Then more")).toBe("couldn't find key pw in Secret. Then more");
+    expect(withoutSecretNames('MountVolume.SetUp failed for volume "v" : object "shop"/"db" not registered')).toBe('MountVolume.SetUp failed for volume "v" : object not registered');
+    expect(withoutSecretNames('Unable to retrieve some image pull secrets (regcred, other); attempting')).toBe('Unable to retrieve some image pull secrets; attempting');
+    expect(withoutSecretNames('configmap "app-settings" not found')).toBe('configmap "app-settings" not found');
   });
 });
 
@@ -183,7 +242,7 @@ describe('the details', () => {
     const { index } = look(mid);
     expect(detailsOf(index, 'pod:kp-e2e/pinned-0')).toMatchObject({
       state: { label: 'Cannot be moved' },
-      sentence: 'The budget pinned allows no pod to go, so the drain of worker3 waits.',
+      sentence: 'The budget pinned allows no pod to go, so worker3 cannot be drained.',
       noIncident: false,
     });
     expect(detailsOf(index, BUDGET)!.connections.slice(0, 2)).toEqual([
@@ -247,14 +306,54 @@ describe('arranging', () => {
   });
 });
 
+describe('what core has not read', () => {
+  const cluster: MapSpec = {
+    nodes: [{ name: 'a' }],
+    apps: [{ key: WEB, pods: [], desired: 3 }],
+    ways: [
+      { key: 'networking.k8s.io/Ingress/shop/shop', services: ['/Service/shop/web'] },
+      { key: '/Service/shop/web', apps: [WEB] },
+    ],
+    guards: [{ key: 'policy/PodDisruptionBudget/shop/web', apps: [WEB], allowed: 0 }],
+    unread: ['pods'],
+  };
+
+  it('is never taken for "none": without the pods, nothing says that it has no pods', () => {
+    const { index } = look(cluster);
+    const service = index.ways.get('/Service/shop/web')!;
+    expect([wayReady(service), wayLabel(service)]).toEqual(['pods not read', null]);
+    expect(detailsOf(index, 'way:/Service/shop/web')).toMatchObject({ sentence: expect.stringMatching(/^KubePulse has not read everything behind it/), facts: expect.arrayContaining([{ label: 'Pods ready', value: 'Not known' }]) });
+    expect(detailsOf(index, 'way:networking.k8s.io/Ingress/shop/shop')?.facts).toContainEqual({ label: 'Sends to', value: 'web' });
+    expect(detailsOf(index, `app:${WEB}`)?.facts).toContainEqual({ label: 'Pods ready', value: 'Not known' });
+    expect(detailsOf(index, 'node:a')?.facts).toContainEqual({ label: 'Pods', value: 'Not known' });
+    expect(guardLabel(index.map.guards[0]!)).toBeNull();
+    expect(nodeName(index.nodes.get('a')!, index.podsRead)).toBe('Node a: ready, pods not read');
+    expect(appPartName(WEB, index.apps.get(WEB)!, { pods: [], where: 'all of them' }, index.podsRead)).toBe('App web in shop, all of them: pods not read');
+  });
+
+  it('is the same before the first list has come, and over once it has', () => {
+    expect(look({ ...cluster, unread: [], synced: false }).index.podsRead).toBe(false);
+    expect(look({ ...cluster, unread: [] }).index.podsRead).toBe(true);
+    expect(look({ nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [{ node: 'a' }] }], synced: false }).index.podsRead).toBe(true);
+  });
+
+  it('is no sign that a node has left: without the nodes, a box says that KubePulse has not read it', () => {
+    const { index, picture } = look({ nodes: [], apps: [{ key: WEB, pods: [{ node: 'a' }] }], unread: ['nodes'] });
+    expect(picture.boxes.map((b) => [b.kind, b.title])).toEqual([['unread', 'a']]);
+    const [pod] = index.pods.keys();
+    expect(detailsOf(index, `pod:${pod}`)?.connections).toContainEqual({ id: 'node:a', name: 'a', what: 'Node, not read' });
+  });
+});
+
 describe('filters', () => {
   it('leave one namespace, and say what they hide', () => {
     const { picture, index } = look(mid, { namespace: 'shop' });
+    const { map } = index;
     expect(picture.boxes.map((b) => b.title)).toEqual(['worker', 'worker2', 'worker3']);
     expect(picture.lane.services.map((s) => s.name)).toEqual(['cart', 'db', 'web']);
     expect(picture.lane.guards).toEqual([]);
     expect(picture.hidden).toBeGreaterThan(0);
-    expect(statusWords(index, picture.hidden)).toContain(`The filters hide ${picture.hidden} of them.`);
+    expect(statusWords(map, picture.hidden)).toContain(`The filters hide ${picture.hidden} of them.`);
   });
 
   it('hide system parts, but never one that needs attention now', () => {
@@ -284,17 +383,29 @@ describe('the address', () => {
   });
 });
 
+describe('a workload that the map does not list by itself', () => {
+  it('goes by its app: that of an operator, and a Job of a CronJob', () => {
+    const map = clusterMap({ nodes: [], apps: [{ key: 'batch/CronJob/data/nightly', pods: [], workloads: ['batch/Job/data/nightly-29384'] }] });
+    expect(owningApp(map, 'app:batch/Job/data/nightly-29384')).toBe('app:batch/CronJob/data/nightly');
+    expect(owningApp(map, 'app:batch/CronJob/data/nightly')).toBe('app:batch/CronJob/data/nightly');
+    expect(owningApp(map, 'app:batch/Job/data/other')).toBe('app:batch/Job/data/other');
+    expect(owningApp(map, 'node:a')).toBe('node:a');
+  });
+});
+
 describe('the status line', () => {
   it('counts what stands on its own', () => {
-    const { index } = look(mid);
-    expect(statusWords(index, 0)).toEqual(['Upgrade to 1.34: 2 of 4 nodes done.', expect.stringMatching(/^\d+ pods, 1 node and 1 service or ingress need attention\.$/), '1 part could hold up or break an upgrade.']);
+    const { map } = look(mid).index;
+    expect(statusWords(map, 0)).toEqual(['Upgrade to 1.34: 2 of 4 nodes done.', expect.stringMatching(/^\d+ pods, 1 node and 1 service or ingress need attention\.$/), '1 part could hold up or break an upgrade.']);
   });
 
   it('says that nothing needs attention only when core read everything', () => {
     const quiet: MapSpec = { nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [{ node: 'a' }] }] };
-    expect(statusWords(look(quiet).index, 0)).toEqual(['Nothing on the map needs attention now.']);
-    expect(statusWords(look({ ...quiet, unread: ['ingresses.networking.k8s.io'] }).index, 0)).toEqual([]);
-    expect(statusWords(look({ ...quiet, synced: false }).index, 0)).toEqual([]);
+    expect(statusWords(clusterMap(quiet), 0)).toEqual(['Nothing on the map needs attention now.']);
+    expect(statusWords(clusterMap({ ...quiet, unread: ['ingresses.networking.k8s.io'] }), 0)).toEqual([]);
+    expect(statusWords(clusterMap({ ...quiet, synced: false }), 0)).toEqual([]);
+    expect(statusWords(clusterMap({ ...quiet, behind: { since: '2026-12-27T11:58:00Z', all: true, resources: [] } }), 0)).toEqual([]);
+    expect(statusWords(clusterMap({ ...quiet, incidents: [nodeIncident] }), 0)).toEqual([]);
     expect(unreadWords(['ingresses.networking.k8s.io'])).toBe('Ingresses could not be read, so ways from outside may be missing.');
   });
 });
@@ -319,6 +430,17 @@ describe('a large cluster', () => {
     const { picture } = look(map);
     expect(picture.boxes.map((b) => b.group?.nodes).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBe(600);
     expect(leftOut(map, picture)[0]).toEqual({ text: expect.stringMatching(/^[\d,]+ more apps: open Workloads$/), to: '/workloads' });
+    expect(leftOut(map, picture, 1).at(-1)).toEqual({ text: '1 more node in the open group: open Nodes', to: '/nodes' });
+  });
+
+  it('counts with the numbers of the whole cluster, not with the parts that were sent', () => {
+    const all = clusterMap(manyNodes(600, 20));
+    const map = reduced(all, 'groups');
+    const { pods, nodes } = all.totals.attention;
+    // Whatever a limit left out, the sentence is the same.
+    const words = statusWords({ ...map, nodes: [], apps: [], ways: [], pods: [] }, 0);
+    expect(words).toEqual(statusWords(all, 0));
+    expect(words).toContain(`${pods} pods and ${nodes} node need attention.`);
   });
 });
 

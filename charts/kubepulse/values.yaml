@@ -420,8 +420,9 @@ remediation:
   # their defaults.
   localModel:
     enabled: false
-    # tiny (0.5B q4_k_m) | default (1.5B q4_k_m) | better (1.5B q8_0). All Apache-2.0. There is no 3B
-    # preset: that model's licence is research and evaluation only.
+    # tiny (0.5B q4_k_m) | default (1.5B q4_k_m) | better (1.5B q8_0) | large (7B q4_k_m: 5.5 GiB of memory
+    # and a 10Gi volume; set timeoutSeconds: 900 with it). All Apache-2.0. There is no 3B preset: that
+    # model's licence is research and evaluation only.
     preset: default
     # A file of your own instead of the preset: https URL, its SHA-256 (required with a url) and the
     # model name core sends (default custom-model). Check the model's licence first.
@@ -438,17 +439,18 @@ remediation:
     timeoutSeconds: 300
     # 0 = llama-server decides.
     threads: 0
-    # memory "" = what the preset needs (3Gi), as request and limit. Set memory to replace it; a
-    # custom.url needs it (chart README, In-cluster model). memoryLimit "" = the same as memory, on
-    # purpose: with a request below real use the scheduler can pick a node that does not have the
-    # memory, and the server is killed there under pressure. No CPU limit by default (a quota
-    # throttles inference); set cpuLimit to add one.
+    # memory "" = what the preset needs: 3Gi as request and limit; large requests 5632Mi and may use
+    # 7Gi. Set memory to replace both; a custom.url needs it (chart README, In-cluster model).
+    # memoryLimit sets another limit; without memory it sets both, on purpose: with a request below real
+    # use the scheduler can pick a node that does not have the memory, and the server is killed there
+    # under pressure. No CPU limit by default (a quota throttles inference); set cpuLimit to add one.
     resources:
       cpu: "1"
       memory: ""
       memoryLimit: ""
+    # size "" = what the preset needs: 5Gi, and 10Gi for large.
     storage:
-      size: 5Gi
+      size: ""
       storageClass: ""
   grounding:
     # Bundled CHANGELOG index.
@@ -485,6 +487,30 @@ remediation:
     enabled: true
     # Optional extras: namespaces, labels.
     mask: [ips, hostnames, tokens]
+  # Changes that a person approves (ADR-0011; chart README, Approved fixes). Off: the chart renders nothing
+  # that can write to a workload. On: a separate program, the fixer, may change what is listed here, and
+  # only with an approval for that exact change.
+  fix:
+    # Needs Kubernetes 1.30+, dashboard.auth.mode other than none, and at least one namespace or object.
+    enabled: false
+    # The Deployments, StatefulSets, DaemonSets and PodDisruptionBudgets in these namespaces may be changed.
+    # As strong as running code as those workloads. Never system namespaces or KubePulse's own.
+    namespaces: []
+    # Single objects elsewhere:
+    # [{apiVersion: v1, kind: ConfigMap, namespace: kube-system, name: coredns}]
+    # resource (the plural name in the API) is needed only for a kind the chart does not know.
+    objects: []
+    # [] = all: rollback_change, previous_revision, restart_workload, raise_memory_limit, accept_new_label,
+    # add_toleration, scale_out, relax_pdb.
+    actions: []
+    # false: never ask the model which fix to preselect.
+    model: true
+    # Changes per hour (1-20); undos are not counted.
+    maxPerHour: 4
+    # A plan that nobody approved expires after this (5-1440).
+    approvalTtlMinutes: 60
+    # true stops new fixes and approvals. Also a switch in the dashboard.
+    paused: false
   limits:
     concurrentJobs: 4
     perFinding: 1

@@ -127,7 +127,7 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
   const showTip = (part: HTMLElement | null, wait: number) => {
     clearTimeout(tipTimer.current);
     if (!part) setTip(null);
-    else tipTimer.current = setTimeout(() => frame.current && part.isConnected && setTip(tipOf(part, frame.current, index)), wait);
+    else tipTimer.current = setTimeout(() => frame.current && part.isConnected && setTip(tipOf(part, frame.current)), wait);
   };
   useEffect(() => () => clearTimeout(tipTimer.current), []);
 
@@ -363,7 +363,7 @@ export const MapCanvas = memo(function MapCanvas({ handle, index, picture, viewK
         </div>
         <div ref={ghosts} className="kp-map__ghosts" aria-hidden="true" />
       </div>
-      <MapTip tip={tip} />
+      <MapTip tip={tip} index={index} />
     </div>
   );
 });

@@ -379,9 +379,9 @@ kubectl -n kubepulse-system logs deploy/kubepulse-llm -c fetch-model -f    # the
 
 | Object | Detail |
 |---|---|
-| Deployment `kubepulse-llm` | One replica, Recreate. llama.cpp's `llama-server` (`images.localModel`: `ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87...`, CPU, MIT licence, about 316 MB compressed). Non-root UID 65532, read-only root filesystem, no capabilities, seccomp `RuntimeDefault`, no ServiceAccount token. Flags: `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (the binary's default is 9931), `--ctx-size`, `--parallel 1`, `--cache-ram 0` ("Old prompts" below), `--api-key-file`. Startup, readiness and liveness probes on `/health`. Prefers core's node ("During a network failure" below) |
+| Deployment `kubepulse-llm` | One replica, Recreate. llama.cpp's `llama-server` (`images.localModel`: `ghcr.io/ggml-org/llama.cpp:server-b13360@sha256:7a29ee87...`, CPU, MIT licence, about 316 MB compressed). Non-root UID 65532, read-only root filesystem, no capabilities, seccomp `RuntimeDefault`, no ServiceAccount token. Flags: `--model`, `--alias`, `--host 0.0.0.0`, `--port 8080` (the binary's default is 9931), `--ctx-size`, `--parallel 1`, `--cache-ram 0` and `--load-mode none` ("Memory while it runs" below), `--api-key-file`. Startup, readiness and liveness probes on `/health`. Prefers core's node ("During a network failure" below) |
 | Init container `fetch-model` | The same image (it carries `curl` and `sha256sum`, so no second image is pinned). Downloads the pinned URL into the PVC when the file is missing or its SHA-256 differs, verifies the SHA-256 of the download, and **fails on a mismatch**. A present, verified file is never downloaded again |
-| PVC `kubepulse-llm-models` | `storage.size` (5Gi): the model file. Kept by `helm upgrade`; deleted when you disable the option or uninstall (the model is downloaded again on the next enable) |
+| PVC `kubepulse-llm-models` | `storage.size` (what the preset needs: 5Gi, `large` 10Gi): the model file. Kept by `helm upgrade`; deleted when you disable the option or uninstall (the model is downloaded again on the next enable) |
 | Service `kubepulse-llm` | Port 8080 |
 | Secret `kubepulse-llm-key` | Key `apiKey`, random, kept across `helm upgrade` by `lookup` (`helm template` renders a fresh one, for linting only). Mounted into the server (`--api-key-file`) and into core at `/etc/kubepulse/llm/apiKey`. Core sends it only to the Service URL. Rotate it by deleting the Secret and running `helm upgrade`: core re-reads the file when it changes, and the server, which reads the key only at start, is restarted by the pod's `checksum/llm-key` annotation. With GitOps tools that render with `helm template` (Argo CD, Flux with post-rendering), `lookup` returns nothing, so every sync generates a new key and restarts the server. Create the Secret yourself in that case |
 | NetworkPolicy `kubepulse-llm` | Ingress: TCP 8080 only from core. Egress: DNS and TCP 443 to any address (the download; NetworkPolicy matches addresses and ports, never host names, so it cannot be limited to Hugging Face, and it stays open after the download) |
@@ -409,38 +409,50 @@ again, delete its pod; with node-local storage turn the option off and on again,
 again.
 
 **Models.** Pinned by Hugging Face repository commit and SHA-256 (values checked 2026-12-16 against
-the registry; the checksums were not recomputed on a downloaded file until the smoke test runs).
+the registry, `large` 2026-12-28; the init container recomputes the checksum of what it downloads).
 
 | `preset` | Model file | Size | Licence | Use |
 |---|---|---|---|---|
 | `tiny` | Qwen2.5-0.5B-Instruct q4_k_m | 491 MB | Apache-2.0 | Very small nodes. Expect weak grounded fixes |
 | `default` | Qwen2.5-1.5B-Instruct q4_k_m | 1.12 GB | Apache-2.0 | The default |
 | `better` | Qwen2.5-1.5B-Instruct q8_0 | 1.89 GB | Apache-2.0 | More precise, more memory and time |
+| `large` | Qwen2.5-7B-Instruct q4_k_m (bartowski's conversion: Qwen's own file comes in two parts) | 4.68 GB | Apache-2.0 | Better answers, 3 to 5 minutes each on 4 vCPUs. Needs a node with 5.5 GiB of free memory ("The large preset" below) |
 
 **Why there is no 3B preset.** Qwen2.5-3B-Instruct is under the **Qwen Research License**, which
 allows research or evaluation use only ("Non-Commercial"). A preset would put a non-commercial model
 one flag away from a production install, so it is not offered. You may still name any GGUF file with
 `remediation.localModel.custom` (`url` over https, `sha256` required, `alias`); **you** are then
-responsible for its licence. The 7B model is Apache-2.0 but is not a preset either: it needs more memory
-than a laptop has to spare ("A 7B model" below).
+responsible for its licence.
 
 **Disk and memory.** The model file (above) lives on the PVC, and the image adds about 316 MB in each
 node that runs it (about 1.5 GB for the default preset in a kind node). The server needs at least the
-model's size in memory plus the context cache. Every preset asks for 3Gi, as request and as limit, and for
-1 CPU with no CPU limit. The request equals the limit on purpose: with a request below real use the
-scheduler can pick a node that does not have the memory, and the server is killed there under pressure.
-The other side of that: the pod stays `Pending` while no node has 3Gi that other pods have not requested.
+model's size in memory plus the context cache. The three small presets ask for 3Gi, as request and as limit;
+`large` requests 5632Mi and may use 7Gi. All ask for 1 CPU with no CPU limit. The request is never below
+real use, on purpose: the scheduler could then pick a node that does not have the memory, and the server is
+killed there under pressure. The other side of that: the pod stays `Pending` while no node has that much
+memory that other pods have not requested.
 Set `resources.memory` to change the amount; the limit follows, unless you set `resources.memoryLimit` too.
 `kubectl top pod -l app.kubernetes.io/component=llm` shows the use. On an 8 GB laptop running kind, use
 `tiny` if the node comes under memory pressure.
 
-**Old prompts.** The server runs with `--cache-ram 0`, so it keeps no old prompts in memory. llama.cpp's
-own default keeps up to 8192 MiB of them
+**Memory while it runs.** Two flags keep it flat.
+
+The server runs with `--cache-ram 0`, so it keeps no old prompts in memory. llama.cpp's own default keeps up
+to 8192 MiB of them
 ([server README, `--cache-ram`](https://github.com/ggml-org/llama.cpp/blob/b13360/tools/server/README.md)),
 more than the pod's whole limit. Measured without the flag on 2026-12-27 (default preset): each new prompt
 of 4,000 tokens added about 110 MiB, from 1.05 GiB after the first to 2.45 GiB after the fourteenth, and the
 server was killed (OOMKilled) while it read its 20th different prompt. The price of the flag: only the last
 prompt is kept, so asking an earlier question again takes as long as a new one.
+
+It also runs with `--load-mode none`, so the model is in the server's own memory and not memory-mapped from
+the volume. Near the limit the kernel drops mapped pages, and the server then reads them from the disk again
+for every word: it hangs instead of failing. With the flag, a limit that is too low shows at the start.
+
+| Memory with both flags (2026-12-27, 4 vCPUs, `contextSize` 12288) | At the start | After each of 3 new prompts of 4,000 tokens | Peak |
+|---|---|---|---|
+| `default` | 1.44 GiB | 1.51 GiB | 1.51 GiB |
+| `large` | 5.09 GiB | 5.24 GiB | 5.43 GiB |
 
 **Measured (one sample).** First live run of `hack/smoke-localmodel.sh` on 2026-12-20, build `f489f27`,
 with `contextSize` 12288: kind on a Windows laptop (Docker Desktop, 8 CPUs, 7.7 GiB), CPU only, preset
@@ -455,33 +467,34 @@ with `contextSize` 12288: kind on a Windows laptop (Docker Desktop, 8 CPUs, 7.7 
 | One "Suggest a fix", request to completion (includes first-request warm-up) | 175 s |
 
 **Development check with two models.** 2026-12-26, on an Azure VM (Standard_D4as_v6: 4 vCPUs, 16 GiB, no
-GPU) with kind inside and `contextSize` 12288. These are development measurements, not guarantees. The
-memory was measured before `--cache-ram 0` was set, so it includes old prompts.
+GPU) with kind inside and `contextSize` 12288. These are development measurements, not guarantees.
 
-| Model | Memory the server used | One "Explain with AI" answer (7 answers each) |
-|---|---|---|
-| `default` (1.5B q4_k_m) | about 2.6 GB | 48 to 100 s |
-| Qwen2.5-7B-Instruct q4_k_m, through `custom` (one file of 4.4 GiB) | about 5.5 GB | 169 to 299 s |
+| Model | One "Explain with AI" answer (7 answers each) |
+|---|---|
+| `default` (1.5B q4_k_m) | 48 to 100 s |
+| Qwen2.5-7B-Instruct q4_k_m (the file of `large`) | 169 to 299 s |
 
-**A 7B model** needs more memory, disk and time than the defaults give it. Set all of them, not only the
-file:
+**The large preset** brings its own memory and volume size. Set the time an answer may take yourself:
 
 ```yaml
 remediation:
   localModel:
     enabled: true
-    custom:
-      url: https://huggingface.co/<owner>/<repository>/resolve/<commit>/<file>.gguf   # pin the commit; one file, not a split model
-      sha256: <SHA-256 of the file>
-      alias: qwen2.5-7b-instruct
-    resources: {memory: 7Gi}   # request and limit; without it a custom model does not render. One node must have it free
-    storage: {size: 10Gi}      # the file of an earlier preset stays on the volume
-    timeoutSeconds: 900        # a full answer took 3 to 5 minutes on 4 vCPUs
+    preset: large
+    timeoutSeconds: 900        # answers took 3 to 5 minutes on 4 vCPUs, and a full pack takes longer
 ```
 
-Watch the memory with `kubectl top pod` and raise the amount when the use comes close to the limit. A
-volume that already exists grows only when its StorageClass allows expansion; otherwise turn the option off
-first, which deletes the volume.
+- **Memory:** one node must have 5632Mi that no other pod has requested. The chart refuses a limit of 5Gi or
+  less, because the server is killed at that limit while it starts.
+- **Volume:** 10Gi, because the file has 4.36 GiB and the files of earlier presets stay on the volume. A volume
+  that already exists grows only when its StorageClass allows expansion (kind's does not), and `helm upgrade`
+  fails otherwise. Turn the option off first, which deletes the volume, or set `storage.size` to the size it has
+  when the file fits.
+- **Start:** the server may take 30 minutes to read the file before Kubernetes restarts it, which is enough for
+  a volume that reads 2.6 MB/s. The first start also downloads 4.68 GB before that.
+
+A model of your own (`custom`) needs `url` with the commit in it, `sha256`, `alias` and `resources.memory`, and
+`storage.size` when its file does not fit into 5Gi. It must be one file, not a split model.
 
 **Context size and timeout.** Core sends up to `remediation.grounding.maxContextTokens` (6000) tokens
 of evidence plus instructions and asks for `remediation.provider.maxTokens` (1500) in the answer, so

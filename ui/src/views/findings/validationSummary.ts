@@ -48,8 +48,8 @@ export function summarizeValidation(report: ValidationResult): ValidationSummary
 
 /**
  * A remediation job as one status label. "Completed" would say nothing about the result, so a
- * finished job is named by what came out of it: ready to review, partly checked, rejected, or no
- * patch at all.
+ * finished job is named by what came out of it: ready to review, partly checked, flagged unsafe,
+ * rejected, or no patch at all.
  */
 export function remediationJobView(
   job: Pick<Remediation, 'state' | 'suggestion' | 'validation'>,
@@ -64,6 +64,8 @@ export function remediationJobView(
   if (job.suggestion.status === 'insufficient_context') return { state: 'unknown', label: 'No patch: not enough evidence' };
   if (!job.validation) return { state: 'unknown', label: 'Not checked' };
   const summary = summarizeValidation(job.validation);
+  // Such a patch passes its checks and still does something nobody should approve in passing.
+  if (job.validation.valid && job.validation.unsafe.some((flag) => !flag.borderline)) return { state: 'investigate', label: 'Ready to review, flagged unsafe' };
   if (summary.state === 'ok') return { state: 'ok', label: 'Ready to review' };
   if (summary.state === 'partial') return { state: 'partial', label: 'Ready to review, partly checked' };
   return { state: 'unknown', label: summary.text };

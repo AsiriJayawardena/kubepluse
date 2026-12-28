@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from incidentfixtures import ts
 from kubepulse.api.app import create_app, openapi_document
 from kubepulse.api.auth import Authenticator
 from kubepulse.api.models import ClusterMap, MapNodeList, MapPodList
+from kubepulse.service.clustermap import Behind
 from mapfixtures import (
     CANARY,
     budget,
@@ -191,6 +193,17 @@ def test_a_watched_rollout(replica: Replica, client: TestClient) -> None:
         "worker-1": "upgrading",
         "worker-2": "draining",
     }
+
+
+def test_the_map_and_the_overview_say_since_when_they_show_the_past(
+    replica: Replica, client: TestClient
+) -> None:
+    assert client.get("/api/v1/overview").json()["behind"] is None
+    lost = Behind(datetime(2026, 12, 28, 5, 10, 41, tzinfo=UTC))
+    replica.core.behind = lambda: lost  # type: ignore[method-assign]
+    said = {"since": "2026-12-28T05:10:41Z", "all": True, "resources": []}
+    assert client.get("/api/v1/overview").json()["behind"] == said
+    assert client.get("/api/v1/map").json()["behind"] == said
 
 
 def test_an_unchanged_map_costs_nothing(client: TestClient) -> None:

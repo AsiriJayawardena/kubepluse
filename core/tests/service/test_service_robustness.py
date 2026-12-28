@@ -15,6 +15,7 @@ import json
 import threading
 import time
 from collections.abc import Iterable, Iterator, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from urllib3.exceptions import ProtocolError, ReadTimeoutError
 from kubepulse.kb.loader import load_kb
 from kubepulse.service import core as core_module
 from kubepulse.service.cache import CacheEvent
+from kubepulse.service.clustermap import Behind
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.informer import Informer
@@ -238,6 +240,73 @@ def test_an_informer_recovers_from_a_stream_that_dies_mid_body() -> None:
         assert running.factory.informers["pods"].alive
 
 
+class Scripted:
+    """Answers lists and watches in this order, and notes since when the informer was failing each time."""
+
+    def __init__(self, *steps: tuple[str, Exception | None]) -> None:
+        self.steps = list(steps)
+        self.seen: list[float | None] = []
+        self.informer = Informer(
+            self,  # type: ignore[arg-type]
+            ApiResource("", "v1", "pods", "Pod", True, LISTWATCH),
+            RecordingSink(),
+            backoff=FAST,
+            retry_failed_seconds=0,
+        )
+
+    def _step(self, what: str) -> None:
+        expected, error = self.steps.pop(0)
+        assert what == expected
+        self.seen.append(self.informer.failing_since)
+        if not self.steps:
+            self.informer.stop()
+        if error is not None:
+            raise error
+
+    def request(self, *_: Any, **__: Any) -> Any:
+        self._step("list")
+        return {"metadata": {"resourceVersion": "1"}, "items": []}
+
+    def watch(self, *_: Any, **__: Any) -> Any:
+        self._step("watch")
+        return EmptyStream()
+
+
+class EmptyStream:
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        return iter(())
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    "error", [KubeApiError(0, "unreachable"), KubeApiError(403, "Forbidden"), ValueError("a bug")]
+)
+def test_an_informer_knows_since_when_it_cannot_follow(error: Exception) -> None:
+    client = Scripted(
+        ("list", None),
+        ("watch", None),
+        ("watch", error),
+        ("list", error),
+        ("list", None),
+        ("watch", None),
+    )
+    before = time.time()
+    client.informer.run()
+    first, watching, broken, again, still, after = client.seen
+    assert (first, watching, broken, after) == (None, None, None, None)
+    assert again is not None
+    assert before <= again <= time.time()
+    assert still == again  # since the first failure, not the last
+
+
+def test_an_informer_whose_place_in_the_history_is_gone_follows_again_at_once() -> None:
+    client = Scripted(("list", None), ("watch", KubeApiError(410, "Gone")), ("list", None), ("watch", None))
+    client.informer.run()
+    assert client.seen == [None] * 4
+
+
 # ---- the list is staged page by page (finding 12)
 
 
@@ -325,6 +394,40 @@ def test_the_discovery_loop_survives_an_exception_that_is_not_an_api_error(tmp_p
             wait_for(core.cache.synced)
             assert core.discovery_failures == 0
             assert [t for t in core._tasks if t.get_name() == "discovery" and t.done()] == []
+        finally:
+            await core.stop()
+
+    asyncio.run(scenario())
+    core.store.close()
+
+
+# ---------------------------------------------------------------- a picture of the past (api.md "Map")
+
+
+def test_core_says_since_when_it_cannot_follow_the_cluster(tmp_path: Path) -> None:
+    others = [{"apiVersion": "v1", "kind": kind, "metadata": {"name": "x"}} for kind in ("Node", "Namespace")]
+    core = make_core(tmp_path, FakeKubeClient([pod("a"), *others]))
+
+    async def scenario() -> None:
+        await core.start()
+        try:
+            await asyncio.wait_for(core.discovered.wait(), timeout=10)
+            wait_for(core.cache.synced)
+            assert core.behind() is None
+
+            now, informers = time.time(), core.factory.informers
+            informers["namespaces"].failing_since = now - 900  # not a part of the map
+            informers["nodes"].failing_since = now - 14  # a short break does not show
+            assert core.behind() is None
+            informers["nodes"].failing_since = now - 60
+            informers["pods"].failing_since = now - 30
+            assert core.behind() == Behind(datetime.fromtimestamp(now - 60, UTC), ("nodes", "pods"))
+
+            core.heartbeats._contact_at = now - 40  # no answer at all since then
+            assert core.behind() == Behind(datetime.fromtimestamp(now - 40, UTC))
+            core.heartbeats.contact()
+            informers["nodes"].failing_since = informers["pods"].failing_since = None
+            assert core.behind() is None
         finally:
             await core.stop()
 

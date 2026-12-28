@@ -173,6 +173,11 @@ export function useZoomPan(frameRef: RefObject<HTMLElement>, worldRef: RefObject
     const onMove = (event: PointerEvent) => {
       const before = pointers.get(event.pointerId);
       if (!before || !start) return;
+      // The button was let go outside the frame, before the frame had the pointer: no `pointerup` came here.
+      if (event.buttons === 0) {
+        onUp(event);
+        return;
+      }
       const at = place(event);
       if (!dragged) {
         if (Math.hypot(at.x - start.x, at.y - start.y) < SLACK) return;
@@ -197,9 +202,9 @@ export function useZoomPan(frameRef: RefObject<HTMLElement>, worldRef: RefObject
       start = null;
       if (dragged) moving(false);
     };
-    // The click that ends a drag picks nothing.
+    // The click that ends a drag picks nothing. Enter on a part is a click too, without a pointer (`detail` 0).
     const onClick = (event: MouseEvent) => {
-      if (!dragged) return;
+      if (!dragged || event.detail === 0) return;
       dragged = false;
       event.stopPropagation();
       event.preventDefault();

@@ -3,7 +3,7 @@
  * app's pods run; states, counts and `attention` are worked out from that by the rules of
  * docs/specs/api.md ("Map"), so a fixture cannot say something core would not.
  */
-import type { ClusterMap, MapApp, MapFinding, MapGroup, MapGuard, MapIncident, MapNode, MapPod, MapSelection, MapStates, MapWay } from '../api/types';
+import type { Behind, ClusterMap, MapApp, MapFinding, MapGroup, MapGuard, MapIncident, MapNode, MapPod, MapSelection, MapStates, MapWay } from '../api/types';
 
 export interface PodSpec {
   node: string | null;
@@ -24,6 +24,8 @@ export interface AppSpec {
   static?: boolean;
   status?: MapApp['status'];
   desired?: number | null;
+  /** Workloads below it that the map does not list by themselves. */
+  workloads?: string[];
   findings?: MapFinding[];
   incidents?: MapIncident[];
 }
@@ -59,8 +61,10 @@ export interface MapSpec {
   selections?: MapSelection[];
   upgrade?: ClusterMap['upgrade'];
   incidents?: MapIncident[];
+  /** What core could not list. The spec then holds only what is left: no pods without the list of the pods. */
   unread?: string[];
   synced?: boolean;
+  behind?: Behind | null;
   elsewhere?: ClusterMap['totals']['elsewhere'];
 }
 
@@ -78,6 +82,7 @@ const hash = (text: string) => [...text].reduce((h, c) => (h * 33 + c.charCodeAt
 export function clusterMap(spec: MapSpec, now = Date.parse('2026-12-27T12:00:00Z')): ClusterMap {
   const iso = (minutes: number) => new Date(now - minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const cordoned = new Set(spec.nodes.filter((n) => n.cordoned).map((n) => n.name));
+  const unread = (name: string) => spec.unread?.includes(name) ?? false;
 
   const pods: MapPod[] = spec.apps.flatMap((app) => {
     const { kind, namespace, name } = keyParts(app.key);
@@ -106,6 +111,7 @@ export function clusterMap(spec: MapSpec, now = Date.parse('2026-12-27T12:00:00Z
       const { state, attention, services, failClosed } = guard.webhook;
       return { ...head, state, attention, allowed: null, holds: [], fail_closed: failClosed, services, apps: counted(guard.apps ?? []) };
     }
+    if (unread('pods')) return { ...head, state: 'unknown', attention: null, allowed: null, holds: [], fail_closed: null, services: [], apps: [] };
     const held = of(guard.apps ?? []).flatMap(({ list }) => list);
     const moving = held.some((p) => p.state === 'starting' || p.state === 'leaving');
     const holds = [...new Set(held.filter((p) => p.state === 'ready' && p.node !== null && cordoned.has(p.node)).map((p) => p.node ?? ''))].sort();
@@ -140,13 +146,14 @@ export function clusterMap(spec: MapSpec, now = Date.parse('2026-12-27T12:00:00Z
     const incidents = app.incidents ?? [];
     const wanted = app.desired === undefined ? (app.static || keyParts(app.key).kind === 'Pod' ? null : app.pods.length) : app.desired;
     const there = mine.ready + mine.blocked;
-    const status = app.status !== undefined ? app.status : wanted === null ? null : there >= wanted ? 'available' : mine.starting > 0 ? 'progressing' : 'degraded';
+    const status = app.status !== undefined ? app.status : unread('pods') ? 'unknown' : wanted === null ? null : there >= wanted ? 'available' : mine.starting > 0 ? 'progressing' : 'degraded';
     const missing = status === 'degraded' && mine.starting === 0 && mine.leaving === 0;
     return {
       key: app.key,
       ...keyParts(app.key),
       system: app.system ?? false,
       static: app.static ?? false,
+      workloads: app.workloads ?? [],
       status,
       desired: wanted,
       pods: mine,
@@ -188,7 +195,7 @@ export function clusterMap(spec: MapSpec, now = Date.parse('2026-12-27T12:00:00Z
       const behind = counted(way.apps ?? []);
       const total = behind.reduce((sum, a) => sum + a.pods, 0);
       const ready = behind.reduce((sum, a) => sum + a.ready, 0);
-      const state = way.noSelector ? 'no_selector' : total === 0 ? 'no_pods' : ready > 0 ? 'ok' : 'no_ready_pods';
+      const state = way.noSelector ? 'no_selector' : unread('pods') ? 'unknown' : total === 0 ? 'no_pods' : ready > 0 ? 'ok' : 'no_ready_pods';
       const starts = of(way.apps ?? []).some(({ list }) => list.some((p) => p.state === 'starting'));
       const used = (spec.ways ?? []).some((w) => w.services?.includes(way.key));
       const now_ = (state === 'no_ready_pods' && !starts) || (state === 'no_pods' && used);
@@ -199,16 +206,20 @@ export function clusterMap(spec: MapSpec, now = Date.parse('2026-12-27T12:00:00Z
     .map((way): MapWay => {
       const targets = services.filter((s) => way.services?.includes(s.key));
       const silent = targets.find((s) => s.state === 'no_ready_pods' || s.state === 'no_pods');
-      const state = (way.missing ?? []).length > 0 ? 'missing_service' : silent ? 'no_ready_pods' : 'ok';
+      const state = (way.missing ?? []).length > 0 ? 'missing_service' : unread('pods') || unread('services') ? 'unknown' : silent ? 'no_ready_pods' : 'ok';
       const now_ = state === 'missing_service' || silent?.attention === 'now';
       return { ...keyParts(way.key), key: way.key, kind: 'Ingress', type: null, hosts: way.hosts ?? [], services: way.services ?? [], missing: way.missing ?? [], apps: [], state, attention: now_ ? 'now' : nextUpgrade(way.findings ?? []), findings: way.findings ?? [], open_findings: way.findings?.length ?? 0 };
     });
 
   const order = (a: { namespace: string; name: string }, b: { namespace: string; name: string }) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name);
   const listed = pods.filter((p) => p.state !== 'finished').sort(order);
+  const all = states(pods);
+  const selections = spec.selections ?? [];
+  const later = [nodes, apps, services, ingresses, guards, selections].flat().filter((part) => part.attention === 'next_upgrade');
   const body = {
     synced: spec.synced ?? true,
     unread: spec.unread ?? [],
+    behind: spec.behind ?? null,
     level: 'pods' as const,
     totals: {
       nodes: nodes.length,
@@ -216,7 +227,16 @@ export function clusterMap(spec: MapSpec, now = Date.parse('2026-12-27T12:00:00Z
       apps: apps.length,
       pods: listed.length,
       finished_jobs: 0,
-      states: states(pods),
+      states: all,
+      // Each problem once: a pod that needs somebody is not counted as its node or app too.
+      attention: {
+        pods: NEEDY.reduce((sum, state) => sum + all[state], 0),
+        nodes: nodes.filter((n) => !n.ready || n.conditions.length > 0 || n.open_incidents > 0).length,
+        apps: apps.filter((a) => a.attention === 'now' && !needy(a.pods)).length,
+        ways: [...services, ...ingresses].filter((w) => w.attention === 'now').length,
+        guards: guards.filter((g) => g.attention === 'now' && g.state !== 'blocking').length,
+        next_upgrade: later.length,
+      },
       elsewhere: spec.elsewhere ?? { findings: 0, incidents: 0 },
     },
     upgrade: spec.upgrade ?? null,
@@ -226,7 +246,7 @@ export function clusterMap(spec: MapSpec, now = Date.parse('2026-12-27T12:00:00Z
     apps: apps.sort(order),
     ways: [...ingresses, ...services].sort(order),
     guards: guards.sort(order),
-    selections: spec.selections ?? [],
+    selections,
     pods: listed,
     omitted: { nodes: 0, groups: 0, apps: 0, ways: 0, guards: 0, selections: 0, pods: 0 },
   };

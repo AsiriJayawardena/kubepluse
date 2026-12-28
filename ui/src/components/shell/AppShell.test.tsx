@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { handleUnauthorized } from '../../api/auth';
+import { overviewFixture } from '../../test/fixtures';
 import { setViewportWidth } from '../../test/matchMedia';
 import { renderRoute } from '../../test/render';
 import { navMode, SIDE_NAV_STORAGE_KEY } from './nav';
@@ -27,6 +28,30 @@ describe('navMode', () => {
     ['sm', true, true, 'drawer'],
   ] as const)('%s, rail preferred %s, open %s → %s', (bp, rail, open, mode) => {
     expect(navMode(bp, rail, open)).toBe(mode);
+  });
+});
+
+describe('when core cannot follow the cluster', () => {
+  const behind = { since: '2026-12-28T10:52:07Z', all: true, resources: [] };
+  const api = { 'GET /api/v1/overview': { body: { ...overviewFixture, behind } } };
+
+  it('says so on every page, with since when', async () => {
+    const { router } = renderRoute('/nodes', { api });
+    const main = within(screen.getByRole('main'));
+    expect(await main.findByText('Kubernetes does not answer')).toBeInTheDocument();
+    expect(main.getByText('The dashboard shows the cluster as it was at 2026-12-28 10:52:07 UTC. KubePulse keeps trying.')).toBeInTheDocument();
+
+    await act(() => router.navigate('/settings'));
+    expect(main.getByText('Kubernetes does not answer')).toBeInTheDocument();
+    // The map has the same words from its own, newer answer.
+    await act(() => router.navigate('/map'));
+    await waitFor(() => expect(main.queryByText('Kubernetes does not answer')).not.toBeInTheDocument());
+  });
+
+  it('says nothing while core follows it', async () => {
+    renderRoute('/');
+    await screen.findByText(overviewFixture.cluster.version!);
+    expect(screen.queryByText('Kubernetes does not answer')).not.toBeInTheDocument();
   });
 });
 

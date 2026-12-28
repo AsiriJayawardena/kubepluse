@@ -13,9 +13,9 @@ from typing import Any
 
 import pytest
 
-from incidentfixtures import at
+from incidentfixtures import at, ts
 from kubepulse.service.cache import ClusterCache
-from kubepulse.service.clustermap import MapInputs, MapService, build_map, group_nodes, part_pods
+from kubepulse.service.clustermap import Behind, MapInputs, MapService, build_map, group_nodes, part_pods
 from mapfixtures import (
     CANARY,
     RESOURCES,
@@ -346,6 +346,35 @@ def test_jobs_that_are_done_are_only_counted() -> None:
     assert (app["name"], app["status"], app["attention"]) == ("import", "failed", "now")
 
 
+def nightly_run(number: int, condition: str | None) -> dict[str, Any]:
+    status = {"conditions": [{"type": condition, "status": "True"}]} if condition else {"active": 1}
+    job = workload("Job", f"run-{number}", controller=("CronJob", "nightly", "batch/v1"), status=status)
+    job["metadata"]["creationTimestamp"] = ts(number)
+    return job
+
+
+@pytest.mark.parametrize(
+    ("runs", "suspend", "status", "attention", "jobs"),
+    [
+        ([], False, "scheduled", None, []),
+        ([None], False, "scheduled", None, [1]),
+        (["Failed", "Complete"], False, "scheduled", None, [1]),
+        (["Complete", "Failed"], False, "failed", "now", [2]),
+        (["Complete", "Failed", None], False, "failed", "now", [2, 3]),  # the next run has not ended
+        (["Failed"], True, "suspended", None, [1]),
+    ],
+)
+def test_a_scheduled_job_fails_with_its_last_run(
+    runs: list[str | None], suspend: bool, status: str, attention: Any, jobs: list[int]
+) -> None:
+    """Seen in the review of 2026-12-28: its own object never says that its runs fail."""
+    listed = [nightly_run(n, condition) for n, condition in enumerate(runs, start=1)]
+    doc = the_map(workload("CronJob", "nightly", suspend=suspend), *reversed(listed))
+    [app] = doc["apps"]
+    assert (app["key"], app["status"], app["attention"]) == ("batch/CronJob/shop/nightly", status, attention)
+    assert app["workloads"] == [f"batch/Job/shop/run-{n}" for n in jobs]
+
+
 def test_an_operators_own_resource_has_the_status_of_what_it_runs() -> None:
     top = ("Postgres", "orders", "db.example/v1")
     doc = the_map(
@@ -357,6 +386,8 @@ def test_an_operators_own_resource_has_the_status_of_what_it_runs() -> None:
     alone, orders = doc["apps"]
     assert (orders["key"], orders["kind"]) == ("db.example/Postgres/shop/orders", "Postgres")
     assert (orders["status"], orders["desired"], orders["attention"]) == ("degraded", 4, "now")
+    assert orders["workloads"] == ["apps/StatefulSet/shop/orders-a", "apps/StatefulSet/shop/orders-b"]
+    assert alone["workloads"] == []
     assert (alone["status"], alone["desired"], alone["pods"]["ready"]) == (None, None, 1)
 
 
@@ -693,6 +724,78 @@ def test_what_is_not_read_yet_or_cannot_be_read_is_said() -> None:
     assert (doc["synced"], doc["unread"]) == (True, ["ingresses.networking.k8s.io"])
 
 
+def test_without_the_services_none_is_said_to_be_missing() -> None:
+    doc = the_map(ingress("web", "api"), webhook("web"), make_pod("web-0"), refused=["services"])
+    [front], [guard] = doc["ways"], doc["guards"]
+    assert doc["unread"] == ["services"]
+    assert (front["state"], front["missing"], front["attention"]) == ("unknown", [], None)
+    assert front["services"] == ["/Service/shop/api", "/Service/shop/web"]
+    assert (guard["state"], guard["attention"], guard["apps"]) == ("unknown", None, [])
+
+
+def test_without_the_pods_nothing_is_said_to_be_empty() -> None:
+    parts = [
+        make_service(),
+        make_service("elsewhere", None),
+        ingress("web"),
+        budget(allowed=0),
+        webhook("web"),
+    ]
+    doc = the_map(*parts, refused=["pods"])
+    states = {(p["kind"], p["name"]): p["state"] for p in [*doc["ways"], *doc["guards"]]}
+    assert states.pop(("Service", "elsewhere")) == "no_selector"
+    assert (len(states), set(states.values())) == (4, {"unknown"})
+    assert {p["attention"] for p in [*doc["ways"], *doc["guards"]]} == {None}
+    assert {g["allowed"] for g in doc["guards"]} == {None}
+
+    # What does not exist is still missing.
+    doc = the_map(ingress("gone"), webhook("gone"), refused=["pods"])
+    assert [(p["state"], p["attention"]) for p in [*doc["ways"], *doc["guards"]]] == [
+        ("missing_service", "now"),
+        ("down", "now"),
+    ]
+
+
+def test_what_is_not_listed_yet_is_unknown_too() -> None:
+    cache = ClusterCache()
+    for resource in RESOURCES:
+        cache.register(resource)
+    cache.replace("ingresses.networking.k8s.io", [ingress("web")])
+    cache.discovered = True
+    doc = document(build_map(MapInputs(cache=cache, now=at(0))))
+    assert (doc["synced"], doc["ways"][0]["state"], doc["ways"][0]["attention"]) == (False, "unknown", None)
+
+
+# ---------------------------------------------------------------- when core cannot follow the cluster
+
+
+@pytest.mark.parametrize(
+    ("behind", "said", "pod"),
+    [
+        (None, None, "not_ready"),
+        (Behind(at(0)), {"since": ts(0), "all": True, "resources": []}, "starting"),
+        (Behind(at(0), ("pods",)), {"since": ts(0), "all": False, "resources": ["pods"]}, "starting"),
+        (Behind(at(0), ("nodes",)), {"since": ts(0), "all": False, "resources": ["nodes"]}, "not_ready"),
+    ],
+)
+def test_the_map_says_since_when_it_shows_the_past(behind: Behind | None, said: Any, pod: str) -> None:
+    """15 minutes later by core's clock. A pod that was starting then is not late for that."""
+    young = make_pod("web-0", ready=False, created=-10)
+    now = built(young, now=900, behind=behind)
+    doc = document(now)
+    assert (doc["behind"], doc["pods"][0]["state"]) == (said, pod)
+    [row] = part_pods(cache_of(young), now, now=at(900), app=WEB)
+    assert row["state"] == pod
+
+
+def test_a_lost_api_server_changes_the_revision_once() -> None:
+    revisions = [
+        built(make_pod("web-0"), now=now, behind=behind).answer.revision
+        for now, behind in ((0, None), (20, Behind(at(0))), (600, Behind(at(0))))
+    ]
+    assert revisions[0] != revisions[1] == revisions[2]
+
+
 def test_a_kind_the_cluster_does_not_have_is_not_missing() -> None:
     cache = ClusterCache()
     cache.register(RESOURCES[0])
@@ -700,6 +803,39 @@ def test_a_kind_the_cluster_does_not_have_is_not_missing() -> None:
     cache.discovered = True
     doc = document(build_map(MapInputs(cache=cache, now=at(0))))
     assert (doc["synced"], doc["unread"], len(doc["pods"])) == (True, [], 1)
+
+
+def test_the_totals_count_what_needs_somebody_beyond_the_limits_too() -> None:
+    fronts = [ingress("gone") for _ in range(205)]
+    for number, front in enumerate(fronts):
+        front["metadata"]["name"] = f"front-{number:03d}"
+    nodes = [make_node(f"n-{number:02d}", cordoned=number == 0) for number in range(61)]
+    spare = [make_pod(f"spare-{n}", f"n-0{n + 1}", app="spare") for n in range(2)]
+    doc = the_map(
+        *nodes,
+        *fronts,
+        make_pod("web-0", "n-00"),
+        budget(allowed=0),
+        *spare,
+        budget("spare", "spare", allowed=0),
+        findings=[node_set_finding("apps/DaemonSet/shop/agent", ["n-01"], [])],
+    )
+    assert (doc["level"], len(doc["ways"]), doc["omitted"]["ways"]) == ("nodes", 200, 5)
+    # The pod that cannot be moved counts, and not its node, its app and its budget as well.
+    counted = {"pods": 1, "nodes": 0, "apps": 0, "ways": 205, "guards": 0, "next_upgrade": 2}
+    assert doc["totals"]["attention"] == counted
+
+
+def test_the_totals_count_what_is_wrong_with_a_part_itself() -> None:
+    doc = the_map(
+        make_node("n-1", ready="Unknown"),
+        make_node("n-2"),
+        make_pod("api-0", "n-2", app="api", ready=False, waiting="CrashLoopBackOff"),
+        workload("StatefulSet", "db", want=2, have=1),
+        webhook("gone"),
+    )
+    counted = {"pods": 1, "nodes": 1, "apps": 1, "ways": 0, "guards": 1, "next_upgrade": 0}
+    assert doc["totals"]["attention"] == counted
 
 
 # ---------------------------------------------------------------- one answer for many

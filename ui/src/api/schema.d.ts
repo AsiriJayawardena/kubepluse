@@ -1245,6 +1245,24 @@ export interface components {
             scored: number;
         };
         /**
+         * Behind
+         * @description Since when what is shown may be out of date: core cannot follow the cluster.
+         */
+        Behind: {
+            /**
+             * All
+             * @description The API server does not answer core at all.
+             */
+            all: boolean;
+            /**
+             * Resources
+             * @description Otherwise: the resources core cannot follow now.
+             */
+            resources: string[];
+            /** Since */
+            since: string;
+        };
+        /**
          * Change
          * @description A change record (data-formats §8, `kubepulse-change/v1`).
          */
@@ -1356,6 +1374,8 @@ export interface components {
         ClusterMap: {
             /** Apps */
             apps: components["schemas"]["MapApp"][];
+            /** @description null while core follows the cluster. */
+            behind: components["schemas"]["Behind"] | null;
             /** Generated At */
             generated_at: string;
             /** Groups */
@@ -2588,6 +2608,11 @@ export interface components {
             status: ("available" | "progressing" | "degraded" | "failed" | "complete" | "suspended" | "scaled_down" | "scheduled" | "unknown") | null;
             /** System */
             system: boolean;
+            /**
+             * Workloads
+             * @description Keys of the workloads below it that the map does not list by themselves.
+             */
+            workloads: string[];
         };
         /** MapAppPods */
         MapAppPods: {
@@ -2597,6 +2622,36 @@ export interface components {
             pods: number;
             /** Ready */
             ready: number;
+        };
+        /**
+         * MapAttentionCounts
+         * @description What needs somebody now in the whole cluster, each problem once; and the parts an upgrade concerns.
+         */
+        MapAttentionCounts: {
+            /**
+             * Apps
+             * @description Those that need attention for more than one of their pods.
+             */
+            apps: number;
+            /**
+             * Guards
+             * @description Without the budgets whose pods are `blocked`.
+             */
+            guards: number;
+            /**
+             * Next Upgrade
+             * @description Parts of any kind with attention `next_upgrade`.
+             */
+            next_upgrade: number;
+            /**
+             * Nodes
+             * @description Those that need attention for more than one of their pods.
+             */
+            nodes: number;
+            /** Pods */
+            pods: number;
+            /** Ways */
+            ways: number;
         };
         /**
          * MapElsewhere
@@ -2911,6 +2966,7 @@ export interface components {
         MapTotals: {
             /** Apps */
             apps: number;
+            attention: components["schemas"]["MapAttentionCounts"];
             elsewhere: components["schemas"]["MapElsewhere"];
             /** Finished Jobs */
             finished_jobs: number;
@@ -2988,7 +3044,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "ok" | "no_ready_pods" | "no_pods" | "no_selector" | "missing_service";
+            state: "ok" | "no_ready_pods" | "no_pods" | "no_selector" | "missing_service" | "unknown";
             /**
              * Type
              * @description A Service's type; null for an Ingress.
@@ -3190,6 +3246,8 @@ export interface components {
         /** Overview */
         Overview: {
             agents: components["schemas"]["AgentCounts"];
+            /** @description null while core follows the cluster. */
+            behind: components["schemas"]["Behind"] | null;
             cluster: components["schemas"]["ClusterOverview"];
             detections: components["schemas"]["DetectionCounts"];
             findings: components["schemas"]["SeverityCounts"];

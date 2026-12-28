@@ -6,7 +6,7 @@ import { queryKeys } from '../../api/queryKeys';
 import type { ClusterMap } from '../../api/types';
 import { stubAnimations } from '../../test/animations';
 import { never, problem, type Routes } from '../../test/api';
-import { criticalFinding, pdbFinding } from '../../test/fixtures';
+import { criticalFinding, INCIDENTS, pdbFinding } from '../../test/fixtures';
 import { S14_INCIDENT_ID, S15_INCIDENT_ID } from '../../test/incidentFixtures';
 import { beforeS1, clusterMap, manyNodes, midUpgrade, reduced, type MapSpec } from '../../test/mapFixtures';
 import { stubMapLayout } from '../../test/mapLayout';
@@ -111,6 +111,24 @@ describe('MapView', () => {
     expect(frame()).not.toHaveAttribute('data-dim');
   });
 
+  it('never names a Secret, although Kubernetes writes its name into the cause', async () => {
+    const stored = INCIDENTS.details.get(S14_INCIDENT_ID);
+    const { user } = await open('/map', clusterMap(spec()), {
+      [`GET /api/v1/incidents/${S14_INCIDENT_ID}`]: {
+        body: {
+          ...stored,
+          type: 'config_error',
+          likely_cause:
+            'A referenced ConfigMap or Secret (or a key in it) is missing: Error: secret "db-password" not found. Likely trigger: change c_1 at 2026-12-27T18:15:41Z by helm (env web: ~DB)',
+        },
+      },
+    });
+    await user.click(part(FAILING));
+    const details = within(await screen.findByRole('region', { name: /^web-/ }));
+    expect(await details.findByText(/^Likely cause: a referenced ConfigMap or Secret \(or a key in it\) is missing\. Likely trigger: change c_1/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('db-password');
+  });
+
   it('says that there is no incident yet instead of guessing a cause', async () => {
     const { user } = await open();
     await user.click(part(/^Pod of reports without a node/));
@@ -148,11 +166,23 @@ describe('the address', () => {
     expect(address()).toBe('?by=app&ns=shop&problems=1&pick=way:/Service/shop/web');
   });
 
-  it('says when the picked part has gone', async () => {
-    await open('/map?pick=pod:shop/web-gone');
-    const details = within(await screen.findByRole('region', { name: 'web-gone' }));
-    expect(details.getByText('No longer in the cluster.')).toBeInTheDocument();
+  it.each([
+    ['node:worker9', 'worker9', 'No longer in the cluster.'],
+    // The map draws what runs, so these can well be in the cluster still.
+    ['pod:shop/web-gone', 'web-gone', 'This pod has finished or was deleted.'],
+    ['app:batch/Job/shop/import', 'import', 'This Job has finished or was deleted.'],
+  ])('says when the picked part has gone: %s', async (pick, name, words) => {
+    await open(`/map?pick=${pick}`);
+    const details = within(await screen.findByRole('region', { name }));
+    expect(details.getByText(words)).toBeInTheDocument();
     expect(frame()).not.toHaveAttribute('data-dim');
+  });
+
+  it('opens the app of a workload that the map does not list by itself', async () => {
+    const next = spec();
+    const map = clusterMap({ ...next, apps: next.apps.map((a) => (a.key === 'batch/CronJob/data/nightly' ? { ...a, workloads: ['batch/Job/data/nightly-29384'] } : a)) });
+    await open('/map?by=app&pick=app:batch/Job/data/nightly-29384', map);
+    expect(within(await screen.findByRole('region', { name: 'nightly' })).getByText('CronJob in data')).toBeInTheDocument();
   });
 
   it('offers to clear the filters that hide the picked part', async () => {
@@ -170,6 +200,19 @@ describe('the address', () => {
     await user.click(screen.getByRole('button', { name: 'Clear the filters' }));
     expect(address()).toBe('');
     expect(box('Node worker')).toBeInTheDocument();
+  });
+
+  it('says that nothing needs attention only when that is so', async () => {
+    const quiet: MapSpec = { nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [{ node: 'a' }] }] };
+    const { answer } = await open('/map?problems=1', clusterMap(quiet));
+    expect(screen.getByText('Nothing here needs attention')).toBeInTheDocument();
+    // No box is left, but a card is.
+    await answer(clusterMap({ ...quiet, guards: [{ key: 'policy/PodDisruptionBudget/shop/web', apps: [WEB], allowed: 0 }] }));
+    expect(screen.getByText('No node or pod needs attention')).toBeInTheDocument();
+    expect(screen.getByText('What does is listed on the left.')).toBeInTheDocument();
+    await answer(clusterMap({ ...quiet, unread: ['services'] }));
+    expect(screen.queryByText(/needs attention/)).not.toBeInTheDocument();
+    expect(screen.getByText(/^KubePulse does not know all of the cluster/)).toBeInTheDocument();
   });
 });
 
@@ -209,6 +252,23 @@ describe('the keyboard', () => {
     expect(transform()).toEqual(fitted);
   });
 
+  it('ends the pick with Escape from anywhere on the page, but empties a search first', async () => {
+    const { user, address } = await open('/map?pick=node:worker');
+    const field = screen.getByRole('searchbox', { name: 'Find an app, service or node' });
+    await user.type(field, 'web');
+    await user.keyboard('{Escape}');
+    expect(field).toHaveValue('');
+    expect(address()).toBe('?pick=node:worker');
+    await user.keyboard('{Escape}');
+    expect(address()).toBe('');
+    expect(field).toHaveFocus();
+
+    await user.click(part(/^Node worker3: /));
+    await user.click(screen.getByRole('checkbox', { name: 'All connections' }));
+    await user.keyboard('{Escape}');
+    expect(address()).toBe('?connections=1');
+  });
+
   it('explains itself once, for screen readers', async () => {
     await open();
     expect(frame()).toHaveAccessibleDescription(/^Arrow keys move between the parts/);
@@ -227,6 +287,19 @@ describe('live changes', () => {
     expect(pods()).toHaveLength(2);
     await user.hover(part(/^Node worker3: /));
     await waitFor(() => expect(pods()).toHaveLength(3));
+  });
+
+  it('show in the tooltip that is open', async () => {
+    const { user, answer } = await open();
+    const tip = () => document.querySelector('.kp-map__tip');
+    await user.hover(within(box('Node worker')).getAllByRole('button', { name: /^Pod of api on worker: ready/ })[0]!);
+    await waitFor(() => expect(tip()).toHaveTextContent(/Pod in payments.*Ready/));
+    const next = spec();
+    await answer(clusterMap({ ...next, apps: next.apps.map((a) => (a.key === 'apps/Deployment/payments/api' ? { ...a, pods: a.pods.map((p) => ({ ...p, state: 'failing' as const, reason: 'CrashLoopBackOff' })) } : a)) }));
+    expect(tip()).toHaveTextContent(/Pod in payments.*Keeps crashing/);
+    // It keeps its place under the pointer after it has left the cluster.
+    await answer(clusterMap({ ...next, apps: next.apps.filter((a) => a.key !== 'apps/Deployment/payments/api') }));
+    expect(tip()).toHaveTextContent(/^api-.*Pod in payments.*Leaving/);
   });
 
   it('move the map, not the box under the pointer', async () => {
@@ -313,6 +386,36 @@ describe('large clusters', () => {
     expect(await screen.findByRole('region', { name: pods.map((p) => p.name).find((name) => name === screen.getByRole('heading', { level: 2, name: /-/ }).textContent) })).toBeInTheDocument();
   });
 
+  it('ask for as many pods as core sends at once, and say when there are more', async () => {
+    const whole = clusterMap(manyNodes(120));
+    const wanted = whole.nodes[0]!.name;
+    const pods = whole.pods.filter((p) => p.node === wanted);
+    const { user, api } = await open('/map', reduced(whole, 'nodes'), { 'GET /api/v1/map/pods': { body: { items: pods, next_cursor: 'more' } } });
+    await user.click(part(new RegExp(`^Node ${wanted}: `)));
+    expect(await screen.findByText(`Only the first ${pods.length} are here, those that need attention before the others.`)).toBeInTheDocument();
+    expect(api.callsTo('GET', '/api/v1/map/pods')[0]?.searchParams.get('limit')).toBe('500');
+  });
+
+  it('say when the pods or the nodes of a group cannot be loaded, and offer to try again', async () => {
+    const whole = clusterMap(manyNodes(600, 10));
+    const failing = { 'GET /api/v1/map/nodes': problem(500, 'internal', 'boom'), 'GET /api/v1/map/pods': problem(500, 'internal', 'boom') };
+    const { user, api } = await open('/map', reduced(whole, 'groups'), failing);
+    await user.click(within(frame()).getByRole('button', { name: /^Zone a, pool general/ }));
+    const details = within(await screen.findByRole('region', { name: 'Zone a, pool general' }));
+    expect(await details.findByText('The nodes could not be loaded.')).toBeInTheDocument();
+    const nodes = whole.nodes.filter((n) => n.zone === 'a' && n.pool === 'general');
+    api.use({ 'GET /api/v1/map/nodes': { body: { items: nodes.slice(0, 20), next_cursor: 'more' } } });
+    await user.click(details.getByRole('button', { name: 'Try again' }));
+    // The first ones, and those of the group that the map itself holds because they need attention.
+    const squares = () => frame().querySelectorAll('[data-square]').length;
+    await waitFor(() => expect(squares()).toBeGreaterThanOrEqual(20));
+    expect(screen.queryByText('The nodes could not be loaded.')).not.toBeInTheDocument();
+    expect(box('Key')).toHaveTextContent(`${nodes.length - squares()} more nodes in the open group: open Nodes`);
+
+    await user.click(part(new RegExp(`^Node ${nodes[0]!.name}: `)));
+    expect(await within(await screen.findByRole('region', { name: nodes[0]!.name })).findByText('The pods could not be loaded.')).toBeInTheDocument();
+  });
+
   it('open a group into its nodes', async () => {
     const whole = clusterMap(manyNodes(600, 10));
     const map = reduced(whole, 'groups');
@@ -345,6 +448,25 @@ describe('states', () => {
     await refresh(queryClient);
     expect(await screen.findByText('Showing stale data')).toBeInTheDocument();
     expect(part(FAILING)).toBeInTheDocument();
+  });
+
+  it('says that the picture is the past while Kubernetes does not answer core', async () => {
+    const since = '2026-12-27T11:56:00Z';
+    const { answer } = await open('/map', clusterMap({ ...spec(), behind: { since, all: true, resources: [] } }));
+    expect(screen.getByText('Kubernetes does not answer')).toBeInTheDocument();
+    expect(screen.getByText('As of 11:56:00 UTC')).toBeInTheDocument();
+    await answer(clusterMap({ ...spec(), behind: { since, all: false, resources: ['pods'] } }));
+    expect(screen.getByText(/^The dashboard shows these as they were at .*: Pods\./)).toBeInTheDocument();
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+    await answer(clusterMap(spec()));
+    expect(screen.queryByText('KubePulse cannot follow all of the cluster')).not.toBeInTheDocument();
+  });
+
+  it('says of a part without a list that it has not been read', async () => {
+    await open('/map?by=app', clusterMap({ nodes: [{ name: 'a' }], apps: [{ key: WEB, pods: [], desired: 3 }], ways: [{ key: '/Service/shop/web', apps: [WEB] }], unread: ['pods'] }));
+    expect(within(box('Namespace shop')).getByText('Pods not read')).toBeInTheDocument();
+    expect(part('Service web in shop: pods not read')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/no pods/i);
   });
 
   it('names what core could not read, and says when it is still reading', async () => {

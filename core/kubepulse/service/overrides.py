@@ -96,6 +96,12 @@ WRITABLE_KEYS: Final[tuple[WritableKey, ...]] = (
         "Jobs queued or running per finding, and analyses per incident (409 above it).",
     ),
     WritableKey(
+        "remediation.fix.paused",
+        "live",
+        "true stops new fixes and approvals and withdraws the waiting ones; a fix that is being watched "
+        "finishes. It cannot turn on what the chart left off.",
+    ),
+    WritableKey(
         "intelligence.runtime.thresholds.investigate",
         "restart",
         "Risk at or above which a detection or rollout window counts as investigate.",

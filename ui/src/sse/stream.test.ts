@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { backoffDelay, EventStreamClient, type StreamEvent, type StreamStatus } from './stream';
+import { backoffDelay, EventStreamClient, SILENT_AFTER_MS, type StreamEvent, type StreamStatus } from './stream';
 
 const encoder = new TextEncoder();
 
@@ -195,6 +195,38 @@ describe('EventStreamClient', () => {
     t.fetchImpl.mockRejectedValue(new TypeError('Failed to fetch'));
     await vi.advanceTimersByTimeAsync(10_000);
     expect(t.statusLog.at(-1)).toBe('offline');
+    t.client.stop();
+  });
+
+  it('starts anew when the connection has gone silent, and not while core sends its comments', async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.connections[0]?.push('id: 7\nevent: finding.created\ndata: {}\n\n');
+    for (let i = 0; i < 6; i += 1) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      t.connections[0]?.push(': heartbeat\n\n');
+    }
+    expect(t.fetchImpl).toHaveBeenCalledTimes(1);
+
+    // The laptop slept, or a proxy lost its backend: no error, no end, just nothing.
+    await vi.advanceTimersByTimeAsync(SILENT_AFTER_MS);
+    expect(t.statusLog).toEqual(['connecting', 'live', 'reconnecting']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.fetchImpl).toHaveBeenCalledTimes(2);
+    expect(t.fetchCalls[1]?.get('Last-Event-ID')).toBe('7');
+    expect(t.statusLog.at(-1)).toBe('live');
+    expect(t.onReconnected).toHaveBeenCalledTimes(1);
+    t.client.stop();
+  });
+
+  it('does not wait forever for an answer', async () => {
+    const t = setup();
+    t.fetchImpl.mockImplementationOnce((_url, init) => new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))));
+    t.client.start();
+    await vi.advanceTimersByTimeAsync(SILENT_AFTER_MS + 1_000);
+    expect(t.fetchImpl).toHaveBeenCalledTimes(2);
+    expect(t.statusLog.at(-1)).toBe('live');
     t.client.stop();
   });
 

@@ -75,6 +75,7 @@ export type WorkloadImage = Schemas['WorkloadImage'];
 export type WorkloadStatus = Workload['status'];
 export type WorkloadKind = Workload['kind'];
 
+export type Behind = Schemas['Behind'];
 export type ClusterMap = Schemas['ClusterMap'];
 export type MapApp = Schemas['MapApp'];
 export type MapFinding = Schemas['MapFinding'];

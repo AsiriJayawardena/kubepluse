@@ -149,7 +149,40 @@ function buildUrl(path: string, params?: Record<string, unknown>, query?: Record
   return qs ? `${resolved}?${qs}` : resolved;
 }
 
+/**
+ * How long a GET may take. A connection can die without a word, and a page that waits for it forever
+ * keeps its old numbers and looks as if nothing had happened. A write has no limit: it may have been done.
+ */
+export const GET_LIMIT_MS = 30_000;
+
+/** The caller's signal, which also fires when the time is over. `done` ends the clock. */
+function withLimit(signal: AbortSignal | undefined): { signal: AbortSignal; done: () => void } {
+  const controller = new AbortController();
+  const stop = () => controller.abort(signal?.reason);
+  if (signal?.aborted) stop();
+  else signal?.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(() => controller.abort(), GET_LIMIT_MS);
+  return {
+    signal: controller.signal,
+    done: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+    },
+  };
+}
+
 async function request<T>(method: 'GET' | 'POST' | 'PUT', url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  if (method !== 'GET') return send(method, url, body, signal, signal);
+  const limit = withLimit(signal);
+  try {
+    return await send(method, url, body, limit.signal, signal);
+  } finally {
+    limit.done();
+  }
+}
+
+/** `caller`: the signal of whoever asked. When that one fires, nobody waits for the answer or an error any more. */
+async function send<T>(method: 'GET' | 'POST' | 'PUT', url: string, body: unknown, signal: AbortSignal | undefined, caller: AbortSignal | undefined): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', ...authHeaders() };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
@@ -162,7 +195,7 @@ async function request<T>(method: 'GET' | 'POST' | 'PUT', url: string, body: unk
       signal,
     });
   } catch (error) {
-    if (signal?.aborted) throw error;
+    if (caller?.aborted) throw error;
     throw new ApiError(0, null, 'KubePulse core could not be reached');
   }
 
@@ -185,7 +218,13 @@ async function request<T>(method: 'GET' | 'POST' | 'PUT', url: string, body: unk
     });
   }
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch (error) {
+    // The time was over in the middle of the answer.
+    if (signal?.aborted && !caller?.aborted) throw new ApiError(0, null, 'KubePulse core could not be reached');
+    throw error;
+  }
 }
 
 /** GET a typed `/api/v1` path. */

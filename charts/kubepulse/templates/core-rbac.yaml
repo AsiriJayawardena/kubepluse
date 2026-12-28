@@ -203,3 +203,40 @@ subjects:
     name: kubepulse-core
     namespace: {{ include "kubepulse.systemNamespace" . }}
 {{- end }}
+{{- if include "kubepulse.fixEnabled" . }}
+---
+# Approved fixes (ADR-0011). Core gains no permission on a workload: it writes RemediationFix, KubePulse's own
+# resource, in kubepulse-system. Not its status, which only the fixer writes. The fixer's Lease tells core when
+# the fixer was last alive (api.md, FixPolicy).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubepulse-core-fixes
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+rules:
+  - apiGroups: ["kubepulse.example.io"]
+    resources: ["remediationfixes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["kubepulse-fixer"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubepulse-core-fixes
+  namespace: {{ include "kubepulse.systemNamespace" . }}
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "core") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubepulse-core-fixes
+subjects:
+  - kind: ServiceAccount
+    name: kubepulse-core
+    namespace: {{ include "kubepulse.systemNamespace" . }}
+{{- end }}

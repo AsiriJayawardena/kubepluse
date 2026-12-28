@@ -94,19 +94,23 @@ export function podsOf(states: MapStates): number {
   return POD_STATES.reduce((sum, state) => (state === 'finished' ? sum : sum + states[state]), 0);
 }
 
+export const NOT_READ = 'pods not read';
+
 /** `1 needs attention`, `3 pods need attention`. */
 export function needWords(n: number, one?: string): string {
   return `${one ? count(n, one) : n.toLocaleString('en')} ${n === 1 ? 'needs' : 'need'} attention`;
 }
 
-function howMany(all: number, needy: number): string {
+/** `read`: whether core has a list of the pods. Without one, "no pods" would be a guess. */
+function howMany(all: number, needy: number, read: boolean): string {
+  if (!read) return NOT_READ;
   if (all === 0) return 'no pods';
   return needy === 0 ? count(all, 'pod') : `${count(all, 'pod')}, ${needWords(needy)}`;
 }
 
 /** `3 pods, 1 needs attention`. */
-export function podsWords(states: MapStates): string {
-  return howMany(podsOf(states), needyPods(states));
+export function podsWords(states: MapStates, read = true): string {
+  return howMany(podsOf(states), needyPods(states), read);
 }
 
 // ------------------------------------------------------------------ nodes
@@ -187,7 +191,12 @@ export function appSign(app: MapApp): Sign {
 // ------------------------------------------------------------------ ways, guards and settings
 
 export function wayLabel(way: MapWay): Label | null {
-  if (way.attention === 'now') return { state: 'failed', label: way.state === 'missing_service' ? 'Its service is missing' : 'Nothing answers' };
+  if (way.attention === 'now') {
+    // An Ingress can send to several services, and the others may well answer.
+    const several = way.services.length + way.missing.length > 1;
+    if (way.state === 'missing_service') return { state: 'failed', label: several ? 'A service is missing' : 'Its service is missing' };
+    return { state: 'failed', label: several ? 'A service does not answer' : 'Nothing answers' };
+  }
   return way.state === 'no_ready_pods' ? { state: 'progress', label: 'Starting' } : null;
 }
 
@@ -203,6 +212,7 @@ export function wayReady(way: MapWay): string {
     return more > 0 ? `Ingress, ${count(more, 'more address', 'more addresses')}` : 'Ingress';
   }
   if (way.state === 'no_selector') return 'answers from elsewhere';
+  if (way.state === 'unknown') return NOT_READ;
   const pods = way.apps.reduce((sum, app) => sum + app.pods, 0);
   const ready = way.apps.reduce((sum, app) => sum + app.ready, 0);
   return pods === 0 ? 'no pods' : `${ready} of ${count(pods, 'pod')} ready`;
@@ -245,7 +255,7 @@ export function guardSentence(guard: MapGuard): string | null {
   const nodes = guard.holds.length === 1 ? guard.holds[0] : count(guard.holds.length, 'node');
   switch (guard.state) {
     case 'blocking':
-      return `Allows no pod to go, so the drain of ${nodes} waits.`;
+      return `Allows no pod to go, so ${nodes} cannot be drained.`;
     case 'none_allowed':
       return 'Allows no pod to go, so the next drain of a node with one of its pods will wait.';
     case 'none_now':
@@ -299,19 +309,45 @@ export function podName(pod: MapPod): string {
   return `Pod of ${appName(pod.app)} ${where}: ${lower(sign.word)}${reason ? ` (${reason})` : ''}`;
 }
 
+/**
+ * A stored text without the names of Secrets, which Kubernetes writes into its messages and which a change to
+ * `imagePullSecrets` carries. A volume often has the name of the Secret it holds. The page that the panel links to has the whole text.
+ */
+export function withoutSecretNames(text: string): string {
+  return text
+    .replace(/\b(secrets?) "[^"\s…]*…?"?/gi, '$1')
+    .replace(/\b(Secret) [\w.-]+\/[\w.-]*\w/gi, '$1')
+    .replace(/\b(object) "[^"\s…]*…?"?(\/"[^"\s…]*…?"?)?/gi, '$1')
+    .replace(/\b(imagePullSecrets|volumes)\[[^\]]*\]?/g, '$1')
+    .replace(/\b(image pull secrets) \([^)]*\)?/gi, '$1');
+}
+
+const TRIGGER = '. Likely trigger: ';
+
+/**
+ * An incident's likely cause (data-formats.md §9) as the map may show it. For a configuration error the part
+ * after the colon is Kubernetes' own message about a ConfigMap or Secret, so it stays out in any wording.
+ */
+export function causeWords(type: string, stored: string): string {
+  const [cause = '', ...trigger] = stored.split(TRIGGER);
+  const said = type === 'config_error' ? cause.replace(/: .*$/s, '') : cause;
+  const text = withoutSecretNames([said, ...trigger].join(TRIGGER));
+  return `Likely cause: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+}
+
 /** An app, or the pods of it that stand in one box (`here`, and the box in words). */
-export function appPartName(key: string, app: MapApp | null, here?: { pods: readonly MapPod[]; where: string }): string {
+export function appPartName(key: string, app: MapApp | null, here?: { pods: readonly MapPod[]; where: string }, read = true): string {
   const parsed = parseObjectKey(key);
   const name = `App ${parsed?.name ?? key}${parsed?.namespace ? ` in ${parsed.namespace}` : ''}`;
-  const pods = here ? howMany(here.pods.length, here.pods.filter(isNeedy).length) : app ? podsWords(app.pods) : null;
+  const pods = here ? howMany(here.pods.length, here.pods.filter(isNeedy).length, read) : app ? podsWords(app.pods, read) : null;
   const label = app ? appLabel(app) : null;
   return `${name}${here ? `, ${here.where}` : ''}${pods ? `: ${pods}` : ''}${label ? `, ${lower(label.label)}` : ''}${app ? findingWords(app) : ''}`;
 }
 
-export function nodeName(node: MapNode): string {
+export function nodeName(node: MapNode, read = true): string {
   const label = nodeLabel(node);
   const state = label ? `${lower(label.label)}, ` : node.ready ? 'ready, ' : '';
-  return `Node ${node.name}: ${state}${podsWords(node.pods)}${findingWords(node)}`;
+  return `Node ${node.name}: ${state}${podsWords(node.pods, read)}${findingWords(node)}`;
 }
 
 export function wayName(way: MapWay): string {

@@ -31,6 +31,7 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
     )
     rollouts = await store_call(lambda: core.store.count_rollouts("Watching"))
     incidents = await store_call(core.store.incident_counts)
+    behind = core.behind()
     return {
         "cluster": {
             "version": core.cache.server_version,
@@ -53,4 +54,5 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
             if last
             else None
         ),
+        "behind": behind.row() if behind is not None else None,
     }

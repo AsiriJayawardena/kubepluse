@@ -107,6 +107,17 @@ describe('remediationJobView', () => {
     expect(remediationJobView({ ...completedJob, validation: null })).toEqual({ state: 'unknown', label: 'Not checked' });
   });
 
+  it('never calls a patch that is flagged unsafe plainly ready', () => {
+    const flagged = (valid: boolean, borderline = false) =>
+      remediationJobView({
+        ...completedJob,
+        validation: { ...validationFixture, ...withSteps(() => 'pass'), valid, unsafe: [{ category: 'touches_kube_system', detail: 'The patch targets kube-system.', path: null, borderline }] },
+      });
+    expect(flagged(true)).toEqual({ state: 'investigate', label: 'Ready to review, flagged unsafe' });
+    expect(flagged(true, true).label).toBe('Ready to review');
+    expect(flagged(false).label).not.toMatch(/Ready/);
+  });
+
   it('says what rejected an answer', () => {
     expect(remediationJobView(rejectedJob)).toEqual({ state: 'failed', label: 'Failed: rejected by the schema check' });
     expect(remediationJobView({ ...completedJob, suggestion: null, validation: null }).label).toBe('Failed: no usable answer');

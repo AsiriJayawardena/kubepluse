@@ -56,8 +56,13 @@ In-cluster model: llama.cpp serving {{ $lm.alias }} at the Service kubepulse-llm
 its PVC and checks its SHA-256; watch it with:
   kubectl -n {{ include "kubepulse.systemNamespace" . }} logs deploy/kubepulse-llm -c fetch-model -f
 Its pod stays Pending until one node has {{ (include "kubepulse.localModelMemory" . | fromYaml).request }} of memory that no other pod has requested.
-Qwen2.5 1.5B on CPU is slow and weak at grounded fixes: expect minutes per suggestion (chart README,
+A small model on CPU is slow and weak at grounded fixes: expect minutes per suggestion (chart README,
 In-cluster model).
+{{- if and (eq .Values.remediation.localModel.preset "large") (not .Values.remediation.localModel.custom.url) (lt (int .Values.remediation.localModel.timeoutSeconds) 900) }}
+
+WARNING: remediation.localModel.timeoutSeconds is {{ .Values.remediation.localModel.timeoutSeconds }}. An answer of the preset large took up to 299 s on
+4 CPUs, and one with a full evidence pack takes longer. Set it to 900.
+{{- end }}
 {{- if lt (int .Values.remediation.localModel.contextSize) (add (int .Values.remediation.grounding.maxContextTokens) (int .Values.remediation.provider.maxTokens)) }}
 
 WARNING: remediation.localModel.contextSize ({{ .Values.remediation.localModel.contextSize }}) is below

@@ -162,6 +162,22 @@ REUSE_BUILDS: Final = 10  # an answer is used for this many build times
 
 
 @dataclass(frozen=True)
+class Behind:
+    """Since when the map shows the past: core cannot follow these `resources`, or, without any, the API
+    server does not answer at all."""
+
+    since: datetime
+    resources: tuple[str, ...] = ()
+
+    def row(self) -> Row:
+        return {
+            "since": format_time(self.since),
+            "all": not self.resources,
+            "resources": list(self.resources),
+        }
+
+
+@dataclass(frozen=True)
 class MapInputs:
     """What the map is built from. `findings` are the open ones as `{id, kb_id, severity, object_key}`, with
     `field`, `target_version` and `evidence` for those that hold node sets; `incidents` the open ones as
@@ -176,6 +192,7 @@ class MapInputs:
     steps: Sequence[Obj] = ()
     agent: Callable[[str], str] = lambda _: "missing"
     own_namespaces: frozenset[str] = frozenset()
+    behind: Behind | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +224,7 @@ class Built:
     nodes: tuple[Row, ...]  # every node, also those the answer only counts
     cordoned: frozenset[str]
     holding: tuple[Holding, ...]
+    pods_as_of: datetime | None = None  # set while core cannot follow the pods
 
 
 def read_inputs(
@@ -217,6 +235,7 @@ def read_inputs(
     now: datetime,
     agent: Callable[[str], str],
     own_namespaces: frozenset[str],
+    behind: Behind | None = None,
 ) -> MapInputs:
     """The inputs from the cache and the store (blocking)."""
     checks = [entry.id for entry in kb.entries if entry.check_kind in NODE_SET_CHECKS]
@@ -232,6 +251,7 @@ def read_inputs(
         steps=store.open_rollout_steps(rollout_id) if rollout_id else (),
         agent=agent,
         own_namespaces=own_namespaces,
+        behind=behind,
     )
 
 
@@ -332,6 +352,11 @@ class _Owners:
         self._known: dict[tuple[Any, ...], str] = {}
         self.static: set[str] = set()
 
+    def listed(self, kind: tuple[str, str]) -> bool:
+        """False while core has no list of this kind: then "none found" says nothing."""
+        name = self.names.get(kind)
+        return name is None or self._cache.count(name) is not None
+
     def objects(self, kind: tuple[str, str]) -> list[Row]:
         name = self.names.get(kind)
         return self._cache.list_objects(name) if name is not None else []
@@ -423,8 +448,8 @@ class _Builder:
         self.finished_jobs = 0
 
     def build(self) -> Built:
-        inputs = self.inputs
-        young_after = _young_after(inputs.now)
+        inputs, as_of = self.inputs, self._pods_as_of()
+        young_after = _young_after(as_of or inputs.now)
         pods = []
         for obj in self.owners.objects(POD):
             state, reason = pod_state(obj, young_after)
@@ -447,7 +472,14 @@ class _Builder:
             nodes=tuple(self.nodes[name] for name in sorted(self.nodes)),
             cordoned=cordoned,
             holding=holding,
+            pods_as_of=as_of,
         )
+
+    def _pods_as_of(self) -> datetime | None:
+        behind = self.inputs.behind
+        if behind is None or (behind.resources and self.owners.names.get(POD) not in behind.resources):
+            return None
+        return behind.since
 
     # ------------------------------------------------------------ nodes
 
@@ -508,6 +540,8 @@ class _Builder:
                 "attention": None,
                 **_no_marks(),
             }
+            if not self.owners.listed(POD):
+                continue
             raw = spec.get("selector")
             # policy/v1beta1: an empty selector matches no pods.
             old = obj.get("apiVersion") == "policy/v1beta1" and raw == {}
@@ -571,12 +605,13 @@ class _Builder:
 
     def _behind(self, service_key: str) -> list[_Pod] | None:
         """The pods a Service selects; None when that is not known, or there is no such Service."""
+        if not self.owners.listed(POD):
+            return None
         service = self.owners.lookup(service_key)
-        spec = (service or {}).get("spec") or {}
-        if spec.get("type") == "ExternalName" or not spec.get("selector"):
+        if service is None or not _selects(service):
             return None
         try:
-            selector = label_selector_from_map(spec["selector"])
+            selector = label_selector_from_map(service["spec"]["selector"])
         except SelectorError:
             return None
         return self.selected(service_key.split("/", 3)[2], selector)
@@ -585,7 +620,8 @@ class _Builder:
         """The state of a webhook with this backend."""
         pods = self._behind(service_key)
         if pods is None:
-            return "unknown" if self.owners.lookup(service_key) is not None else "down"
+            there = not self.owners.listed(SERVICE) or self.owners.lookup(service_key) is not None
+            return "unknown" if there else "down"
         answering = [p for p in pods if p.state in ANSWERS]
         if not answering:
             return "down"
@@ -600,7 +636,7 @@ class _Builder:
             key = key_of(obj)
             pods, state, attention = self._behind(key), "ok", None
             if pods is None:
-                state = "no_selector"
+                state = "no_selector" if self.owners.listed(POD) or not _selects(obj) else "unknown"
             elif not pods:
                 state = "no_pods"
             elif not any(p.state in ANSWERS for p in pods):
@@ -619,12 +655,13 @@ class _Builder:
             }
 
     def _add_ingresses(self) -> None:
+        known = self.owners.listed(SERVICE)
         for obj in self.owners.objects(INGRESS):
             key, spec = key_of(obj), obj.get("spec") or {}
             namespace = str(obj["metadata"].get("namespace") or "")
             targets = sorted({f"/Service/{namespace}/{name}" for name in _ingress_services(spec)})
             found = [self.ways[t] for t in targets if t in self.ways]
-            missing = [t for t in targets if t not in self.ways]
+            missing = [t for t in targets if t not in self.ways] if known else []
             for service in found:
                 if service["state"] == "no_pods":
                     service["attention"] = NOW  # somebody asks for it, and nothing answers
@@ -633,12 +670,14 @@ class _Builder:
                 state = "missing_service"
             elif any(s["state"] in ("no_ready_pods", "no_pods") for s in found):
                 state = "no_ready_pods"
+            elif not known or any(s["state"] == "unknown" for s in found):
+                state = "unknown"
             hosts = [str(rule["host"]) for rule in spec.get("rules") or () if rule.get("host")]
             self.ways[key] = {
                 **_head(key),
                 "type": None,
                 "hosts": list(dict.fromkeys(hosts))[:MOST_HOSTS],
-                "services": [s["key"] for s in found],
+                "services": [s["key"] for s in found] if known else targets,
                 "missing": missing,
                 "apps": [],
                 "state": state,
@@ -650,9 +689,12 @@ class _Builder:
 
     def _add_apps(self, pods: Sequence[_Pod]) -> None:
         runs: dict[str, list[Obj]] = defaultdict(list)  # app -> its workloads, usually the one it is
+        jobs: dict[str, list[Obj]] = defaultdict(list)  # CronJob -> its Jobs
         for kind, group in GROUPS.items():
             for obj in self.owners.objects((group, kind)):
                 if not is_top_level(obj):
+                    if kind == "Job":
+                        jobs[_cron_job_of(obj)].append(obj)
                     continue
                 if kind == "Job" and status_of(obj) == "complete":
                     self.finished_jobs += 1
@@ -663,7 +705,11 @@ class _Builder:
         }
         for key in {*runs, *(p.app for p in self.alive)}:
             workloads, head = runs.get(key, ()), _head(key)
-            statuses = [status_of(w) for w in workloads]
+            keys = [key_of(w) for w in workloads]
+            statuses = [
+                _last_run(status_of(w), jobs.get(k, ())) for k, w in zip(keys, workloads, strict=True)
+            ]
+            open_jobs = [key_of(j) for k in keys for j in jobs.get(k, ()) if status_of(j) != "complete"]
             wanted = [r["desired"] or 0 for w in workloads if (r := replicas_of(w)) is not None]
             self.apps[key] = {
                 **head,
@@ -671,6 +717,7 @@ class _Builder:
                 or key in critical
                 or any(pod_spec_of(w).get("priorityClassName") in CRITICAL_CLASSES for w in workloads),
                 "static": key in self.owners.static,
+                "workloads": sorted({*keys, *open_jobs} - {key})[:MOST_PART_APPS],
                 "status": min(statuses, key=APP_STATUS_ORDER.index) if statuses else None,
                 "desired": sum(wanted) if wanted else None,
                 "pods": None,
@@ -736,7 +783,7 @@ class _Builder:
     def _judge(self) -> None:
         """What needs somebody now, or before the next upgrade."""
         for node in self.nodes.values():
-            if not node["ready"] or node["conditions"] or node["open_incidents"] or _troubled(node["pods"]):
+            if _own_trouble(node) or _troubled(node["pods"]):
                 node["attention"] = NOW
         for app in self.apps.values():
             missing = app["status"] == "degraded" and not any(app["pods"][s] for s in ON_ITS_WAY)
@@ -749,6 +796,19 @@ class _Builder:
                 for refs in ("findings", "incidents"):
                     if refs in row:
                         del row[refs][MOST_REFS:]
+
+    def _needs(self, selections: Sequence[Row]) -> dict[str, int]:
+        """How much needs somebody, each problem once: a pod that does is not counted as its node too."""
+        apps, ways, guards = self.apps.values(), self.ways.values(), self.guards.values()
+        every = (self.nodes.values(), apps, ways, guards, selections)
+        return {
+            "pods": sum(self.states[state] for state in NEEDS_SOMEBODY),
+            "nodes": sum(_own_trouble(n) for n in self.nodes.values()),
+            "apps": sum(a["attention"] == NOW and not _troubled(a["pods"]) for a in apps),
+            "ways": sum(w["attention"] == NOW for w in ways),
+            "guards": sum(g["attention"] == NOW and g["state"] != "blocking" for g in guards),
+            "next_upgrade": sum(part["attention"] == NEXT_UPGRADE for rows in every for part in rows),
+        }
 
     # ------------------------------------------------------------ the answer
 
@@ -776,7 +836,8 @@ class _Builder:
         cache = self.inputs.cache
         content = {
             "synced": cache.synced(),
-            "unread": _unread(cache, self.owners.names),
+            "unread": _unread(cache),
+            "behind": self.inputs.behind.row() if self.inputs.behind is not None else None,
             "level": level,
             "totals": {
                 "nodes": len(nodes),
@@ -785,6 +846,7 @@ class _Builder:
                 "pods": len(alive),
                 "finished_jobs": self.finished_jobs,
                 "states": _states(self.states),
+                "attention": self._needs(selections),
                 "elsewhere": elsewhere,
             },
             "upgrade": _upgrade(self.inputs.rollout),
@@ -825,12 +887,35 @@ def _troubled(pods: Mapping[str, int]) -> bool:
     return any(pods[state] for state in NEEDS_SOMEBODY)
 
 
+def _own_trouble(node: Obj) -> bool:
+    """Something about the node itself, not only about its pods."""
+    return bool(not node["ready"] or node["conditions"] or node["open_incidents"])
+
+
 def _worst_first(finding_or_incident: Obj) -> tuple[int, str]:
     return -severity_rank(finding_or_incident["severity"]), str(finding_or_incident["id"])
 
 
 def _of_severity(severity: str) -> str | None:
     return NEXT_UPGRADE if severity_rank(severity) >= severity_rank("medium") else None
+
+
+def _selects(service: Obj) -> bool:
+    """Does this Service pick pods? Else its endpoints are kept elsewhere."""
+    spec = service.get("spec") or {}
+    return spec.get("type") != "ExternalName" and bool(spec.get("selector"))
+
+
+def _cron_job_of(job: Obj) -> str:
+    ref = controller_ref(job) or {}
+    return f"{GROUPS['CronJob']}/{ref.get('kind')}/{job['metadata'].get('namespace') or ''}/{ref.get('name')}"
+
+
+def _last_run(status: str, jobs: Iterable[Obj]) -> str:
+    """A CronJob's own object never says that its Jobs fail, so the newest one that ended does."""
+    ended = [job for job in jobs if status_of(job) in ("complete", "failed")]
+    newest = max(ended, key=lambda job: str(job["metadata"].get("creationTimestamp") or ""), default=None)
+    return "failed" if status == "scheduled" and newest and status_of(newest) == "failed" else status
 
 
 def _tally(pods: Iterable[_Pod]) -> list[Row]:
@@ -958,11 +1043,15 @@ def _one_of_each_app(pods: Iterable[_Pod]) -> list[_Pod]:
     return sorted((pod for _, pod in ranked[:MOST_PODS]), key=_pod_order)
 
 
-def _unread(cache: ClusterCache, names: Mapping[tuple[str, str], str]) -> list[str]:
-    """The resources of the map that could not be listed. One the cluster does not have is not among them."""
+def resources_read(cache: ClusterCache) -> set[str]:
+    """The names of the resources the map is drawn from. One the cluster does not have is not among them."""
+    return {r.name for r in cache.resources() if (r.group, r.kind) in READ}
+
+
+def _unread(cache: ClusterCache) -> list[str]:
+    """The resources of the map that could not be listed."""
     waiting = set(cache.pending())
-    wanted = {names[kind] for kind in READ if kind in names}
-    return sorted(name for name in wanted - waiting if cache.count(name) is None)
+    return sorted(name for name in resources_read(cache) - waiting if cache.count(name) is None)
 
 
 # ---------------------------------------------------------------- more of a large cluster
@@ -972,7 +1061,7 @@ def part_pods(
     cache: ClusterCache, built: Built, *, now: datetime, node: str | None = None, app: str | None = None
 ) -> list[Row]:
     """The pods of one node or one app that have not finished, those that need somebody first."""
-    owners, young_after = _Owners(cache), _young_after(now)
+    owners, young_after = _Owners(cache), _young_after(built.pods_as_of or now)
     parts = (app or "").split("/", 3)
     if app is not None and len(parts) != 4:
         return []

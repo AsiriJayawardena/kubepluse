@@ -7,6 +7,7 @@ import { ToastRegion } from '../feedback/ToastRegion';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { AppHeader, MENU_BUTTON_ID } from './AppHeader';
 import { AppSideNav } from './AppSideNav';
+import { BehindBanner } from './BehindBanner';
 import { isOverlayMode, navMode, readRailPreferred, storeRailPreferred } from './nav';
 import { MAIN_CONTENT_ID, TitleFocusContext } from './pageArrival';
 import { SignInModal } from './SignInModal';
@@ -142,6 +143,7 @@ export function AppShell() {
         className={`kp-shell__content kp-shell__content--${mode}`}
         {...backgroundInert}
       >
+        <BehindBanner />
         <TitleFocusContext.Provider value={titleWaits}>
           <Outlet />
         </TitleFocusContext.Provider>

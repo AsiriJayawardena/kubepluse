@@ -40,6 +40,9 @@ const KINDS: readonly { value: PanelFilter['kind']; label: string }[] = [
 ];
 
 const TIMELINE = { windowHours: PANEL_HOURS, types: PANEL_TYPES, actor: 'all' } as const;
+/** Low-risk detections are left out (panelEntries.ts) and can fill whole pages of the timeline, so the panel reads on. */
+const ENOUGH = 20;
+const MOST_PAGES = 5;
 
 function Entry({ entry, now, onFollow }: { entry: PanelEntry; now: number; onFollow: () => void }) {
   const Icon = ICONS[entry.kind];
@@ -91,6 +94,13 @@ export const NotificationPanel = forwardRef<HTMLDivElement, NotificationPanelPro
     [history, unread, timeline.data],
   );
   const shown = entries.filter((entry) => matchesFilter(entry, filter));
+
+  const { hasNextPage, isFetching, fetchNextPage } = timeline;
+  const more = hasNextPage && !timeline.isError;
+  const reading = more && shown.length < ENOUGH && (timeline.data?.pages.length ?? 0) < MOST_PAGES;
+  useEffect(() => {
+    if (reading && !isFetching) void fetchNextPage();
+  }, [reading, isFetching, fetchNextPage]);
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -175,11 +185,13 @@ export const NotificationPanel = forwardRef<HTMLDivElement, NotificationPanelPro
               </section>
             ))}
           </div>
-          {timeline.isPending ? (
+          {timeline.isPending || (reading && shown.length === 0) ? (
             <Loading what="the last 24 hours" />
           ) : shown.length === 0 ? (
             entries.length === 0 ? (
-              timeline.isError ? null : (
+              timeline.isError ? null : more ? (
+                <EmptyState title="Nothing among the newest entries">The timeline has the rest of the last 24 hours.</EmptyState>
+              ) : (
                 <EmptyState title="Nothing in the last 24 hours">Findings, incidents, detections and suggestions show up here.</EmptyState>
               )
             ) : (
@@ -188,6 +200,7 @@ export const NotificationPanel = forwardRef<HTMLDivElement, NotificationPanelPro
           ) : null}
         </div>
         <p className="kp-panel__foot">
+          {more && !reading ? 'There is more in the last 24 hours. ' : null}
           <Link as={RouterLink} to="/timeline" onClick={() => store?.closePanel()}>
             Open the timeline
           </Link>

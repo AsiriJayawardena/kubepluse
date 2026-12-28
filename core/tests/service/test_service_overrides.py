@@ -54,6 +54,22 @@ def config() -> Settings:
 # ---------------------------------------------------------------- the table
 
 
+def test_pausing_is_the_only_part_of_the_approved_fixes_that_changes_at_run_time(config: Settings) -> None:
+    assert [k for k in WRITABLE if k.startswith("remediation.fix.")] == ["remediation.fix.paused"]
+    assert WRITABLE["remediation.fix.paused"].applies == "live"
+    fix = config_tree(config)["remediation"]["fix"]
+    others = {f"remediation.fix.{key}": value for key, value in fix.items() if key != "paused"}
+    assert "remediation.fix.enabled" in others
+    for key, value in others.items():
+        with pytest.raises(NotWritableError):
+            check_change(config, {}, {key: value}, [])
+    # Neither value of the switch turns on what the chart left off.
+    for paused in (True, False):
+        changed = check_change(config, {}, {"remediation.fix.paused": paused}, [])
+        assert changed.remediation.fix.paused is paused
+        assert changed.remediation.fix.enabled is False
+
+
 def test_the_writable_table_matches_config_md_in_order_and_applies() -> None:
     text = (REPO_ROOT / "docs/specs/config.md").read_text(encoding="utf-8")
     section = text.split("## Runtime overrides", 1)[1].split("\n## ", 1)[0]

@@ -552,6 +552,14 @@ class DetectionCounts(_Out):
     pause: int = Field(description="... with risk at or above thresholds.pause.")
 
 
+class Behind(_Out):
+    """Since when what is shown may be out of date: core cannot follow the cluster."""
+
+    since: str
+    all: bool = Field(description="The API server does not answer core at all.")
+    resources: list[str] = Field(description="Otherwise: the resources core cannot follow now.")
+
+
 class Overview(_Out):
     cluster: ClusterOverview
     findings: SeverityCounts
@@ -560,6 +568,7 @@ class Overview(_Out):
     agents: AgentCounts
     detections: DetectionCounts
     last_assessment: LastAssessment | None = None
+    behind: Behind | None = Field(description="null while core follows the cluster.")
 
 
 # ---------------------------------------------------------------- KB
@@ -1524,6 +1533,9 @@ class MapApp(_MapIncidents):
     name: str
     system: bool
     static: bool = Field(description="The copies of a static pod, named without the node.")
+    workloads: list[str] = Field(
+        description="Keys of the workloads below it that the map does not list by themselves."
+    )
     status: WorkloadStatus | None
     desired: int | None
     pods: MapStates
@@ -1548,7 +1560,7 @@ class MapWay(_MapFindings):
     services: list[str] = Field(description="An Ingress: keys of the Services it sends to.")
     missing: list[str] = Field(description="An Ingress: keys of Services that do not exist.")
     apps: list[MapAppPods]
-    state: Literal["ok", "no_ready_pods", "no_pods", "no_selector", "missing_service"]
+    state: Literal["ok", "no_ready_pods", "no_pods", "no_selector", "missing_service", "unknown"]
     attention: MapAttention = Field(description=_ATTENTION)
 
 
@@ -1598,6 +1610,17 @@ class MapSelection(_Out):
     finding: MapFinding
 
 
+class MapAttentionCounts(_Out):
+    """What needs somebody now in the whole cluster, each problem once; and the parts an upgrade concerns."""
+
+    pods: int
+    nodes: int = Field(description="Those that need attention for more than one of their pods.")
+    apps: int = Field(description="Those that need attention for more than one of their pods.")
+    ways: int
+    guards: int = Field(description="Without the budgets whose pods are `blocked`.")
+    next_upgrade: int = Field(description="Parts of any kind with attention `next_upgrade`.")
+
+
 class MapElsewhere(_Out):
     """Open findings and incidents about objects the map does not draw."""
 
@@ -1612,6 +1635,7 @@ class MapTotals(_Out):
     pods: int = Field(description="Without the finished ones.")
     finished_jobs: int
     states: MapStates
+    attention: MapAttentionCounts
     elsewhere: MapElsewhere
 
 
@@ -1642,6 +1666,7 @@ class ClusterMap(_Out):
     generated_at: str
     synced: bool
     unread: list[str] = Field(description="Resources core could not list.")
+    behind: Behind | None = Field(description="null while core follows the cluster.")
     level: Literal["pods", "nodes", "groups"]
     totals: MapTotals
     upgrade: MapUpgrade | None

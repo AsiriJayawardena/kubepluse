@@ -39,7 +39,7 @@ Tokens live in a Secret that core mounts. Core does not read Secrets through the
 |---|---|---|---|
 | GET | `/healthz`, `/readyz` | Liveness and readiness. Readiness requires informers synced plus store connectivity, and no background loop that has stopped. The metrics store does **not** gate readiness (decided 2026-12-15): when it is down, core stays ready and degrades, `checks.metrics_store.ok` is `false`, and only the series endpoints fail (503), so the dashboard, findings and change history stay reachable during a metrics outage. `checks.loops` is `{ok, stopped, failing}`: `stopped` names loops (informers, discovery, heartbeats, leader tasks) that ended on their own and makes the replica not ready; `failing` names loops that keep failing (five rounds in a row: an informer, discovery, the elector) and is reported without changing readiness, so one broken API group cannot take a replica out. Loops survive any exception and retry with backoff. Each check has its own schema in the OpenAPI document (see "Readiness") | 200 or 503 `{ready, checks}` |
 | GET | `/api/v1/about` | What this core is and how it is set up: version and commit, auth mode, remediation mode, AI provider and model, never a secret (see "About") | `About` |
-| GET | `/api/v1/overview` | Cluster overview view. `detections` counts the runtime detections of the last 24 h (see "Runtime detections"); `rollouts.active` counts the stored rollouts in phase `Watching` (see "Rollouts"); `incidents.open` counts the open incidents and `incidents.critical` those of them at `critical` (see "Incidents") | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, detections:{last_24h, investigate, pause}, last_assessment}` |
+| GET | `/api/v1/overview` | Cluster overview view. `detections` counts the runtime detections of the last 24 h (see "Runtime detections"); `rollouts.active` counts the stored rollouts in phase `Watching` (see "Rollouts"); `incidents.open` counts the open incidents and `incidents.critical` those of them at `critical` (see "Incidents"); `behind` says since when core's picture of the cluster may be old, or null (see "Map") | `{cluster:{version, nodes, nodes_ready}, findings:{critical, high, medium, low, info}, incidents:{open, critical}, rollouts:{active}, agents:{reporting, silent}, detections:{last_24h, investigate, pause}, last_assessment, behind}` |
 | GET | `/api/v1/findings?severity=&phase=&kb_id=&namespace=&kind=&q=&status=open\|resolved` | List findings | `{items: Finding[], next_cursor}` |
 | GET | `/api/v1/findings/{id}` | Finding detail. `remediations` holds the finding's 20 newest remediation jobs, newest first, in the `GET /remediations/{id}` shape | `Finding` + `{kb_entry, remediations: Remediation[], history}` |
 | POST | `/api/v1/assessments` | `{target_version, scope, namespaces?, include_readiness?}`; creates or reruns an `UpgradeAssessment`. When an existing object (made through the API or with `kubectl`) has the same `targetVersion`, `scope`, sorted `namespaces` and `includeReadiness`, core sets its rerun annotation and returns its id, so findings that have disappeared are resolved; the newest match wins. It creates a new object only when none matches. The audit action is `assessment.rerun` or `assessment.create` | 202 `{id}` |
@@ -475,10 +475,11 @@ The map answers three questions: where things run, what reaches them, and what c
 **What it never holds:** a Secret's name, an env value, a volume, an image, or a message from a container or a condition (such a message can name a Secret). The one message in it is the scheduler's, on a pod no node fits.
 
 ```json
-{"revision": "5d1f0c2a9b7e4c31", "generated_at": "…", "synced": true, "unread": [], "level": "pods",
+{"revision": "5d1f0c2a9b7e4c31", "generated_at": "…", "synced": true, "unread": [], "behind": null, "level": "pods",
  "totals": {"nodes": 4, "nodes_ready": 4, "apps": 18, "pods": 33, "finished_jobs": 1,
             "states": {"ready": 30, "starting": 1, "not_ready": 0, "failing": 1, "unschedulable": 0,
                        "blocked": 1, "leaving": 0, "finished": 2},
+            "attention": {"pods": 2, "nodes": 0, "apps": 0, "ways": 0, "guards": 0, "next_upgrade": 1},
             "elsewhere": {"findings": 1, "incidents": 0}},
  "upgrade": {"rollout_id": "r_…", "from_version": "1.34", "to_version": "1.35", "started_at": "…",
              "upgraded": 2, "pending": 2, "action": "continue"},
@@ -488,8 +489,12 @@ The map answers three questions: where things run, what reaches them, and what c
 ```
 
 - `revision` is a hash of the answer without `generated_at`. `generated_at` is when core built this content, not when it last checked it.
-- `synced` is false until the cache has listed everything; the answer then holds what it has so far. `unread` names the resources of the map that core could not list (`ingresses.networking.k8s.io`), so a missing part is never taken for "there is none".
-- `totals` counts the whole cluster, whatever the level. `pods` leaves out the finished ones. `elsewhere` counts open findings and incidents about objects the map does not draw (a ConfigMap, a deleted app).
+- `synced` is false until the cache has listed everything; the answer then holds what it has so far. `unread` names the resources of the map that core could not list (`ingresses.networking.k8s.io`), so a missing part is never taken for "there is none". What depends on such a resource, or on one core has not listed yet, has the state `unknown` and needs nobody: without the Services, no Ingress is said to lack one.
+- `behind` is null while core follows the cluster. Otherwise the map shows the past, and it is `{"since": "…", "all": true, "resources": []}`:
+  - `all` is true when the API server does not answer core at all. `since` is its last answer to core's Lease request, which core sends every 2 s.
+  - Otherwise `resources` names the resources of the map that core had listed and cannot follow now (a watch that breaks again and again, a permission that was taken away), and `since` is the time the first of them failed.
+  - It appears after 15 s, so a short break does not show. A pod's age is then taken at `since`: a pod that was starting does not become `not_ready` because time went on.
+- `totals` counts the whole cluster, whatever the level, also what `omitted` leaves out. `pods` leaves out the finished ones. `attention` counts what needs somebody now, each problem once: the pods, the nodes and apps that need attention for more than such a pod, the ways, and the guards except a budget whose pods are `blocked`. Its `next_upgrade` counts the parts of any kind with that attention. `elsewhere` counts open findings and incidents about objects the map does not draw (a ConfigMap, a deleted app).
 - `upgrade` is the watched rollout ("Rollouts") or null; `action` is its latest recommendation, or null.
 - `incidents` holds the open incidents about the whole cluster.
 - `omitted` counts what a list leaves out because of the level or a limit.
@@ -524,7 +529,7 @@ At level `pods` at most 2,000 apps and 500 each of `ways`, `guards` and `selecti
 | `unschedulable` | no node, and the `PodScheduled` condition says `Unschedulable`; `message` is the scheduler's, scrubbed like an Event note (data-formats §10) and cut to 300 characters | `now` |
 | `blocked` | Ready, on a cordoned node, and held by a budget in state `blocking`; `blocked_by` is that budget's key (the first, when several hold it). Pods a drain never sends through a budget (DaemonSet and static pods) are not blocked | `now` |
 | `ready` | the `Ready` condition is True | none |
-| `starting` | created less than 5 minutes ago, or held back by a scheduling gate, however old; `reason` is what it waits for, when it says so | none |
+| `starting` | created less than 5 minutes ago (at `behind.since` when core cannot follow the pods), or held back by a scheduling gate, however old; `reason` is what it waits for, when it says so | none |
 | `not_ready` | anything else; `reason` as above, else that of the `Ready` condition | `now` |
 
 **MapNode**
@@ -546,12 +551,13 @@ At level `pods` at most 2,000 apps and 500 each of `ways`, `guards` and `selecti
 
 ```json
 {"key": "apps/Deployment/shop/checkout", "kind": "Deployment", "namespace": "shop", "name": "checkout",
- "system": false, "static": false, "status": "available", "desired": 2, "pods": {"ready": 2, "…": 0},
+ "system": false, "static": false, "workloads": [], "status": "available", "desired": 2, "pods": {"ready": 2, "…": 0},
  "attention": "now", "open_findings": 0, "findings": [], "open_incidents": 1, "incidents": [{"id": "i_…", "type": "image_pull", "severity": "high"}]}
 ```
 
 - Workloads without pods are listed too. A completed Job is not, only counted in `totals.finished_jobs`; a failed one is listed. A pod without a controller is its own app until it finishes. The copies of a static pod are one app, named without the node (`/Pod/kube-system/kube-apiserver`, `static: true`).
-- `status` and `desired` are those of "Workloads". When the top of the chain is not a workload kind (an operator's own resource), `status` is the worst and `desired` the sum of the workloads right below it; both are null when it has pods only.
+- `status` and `desired` are those of "Workloads". When the top of the chain is not a workload kind (an operator's own resource), `status` is the worst and `desired` the sum of the workloads right below it; both are null when it has pods only. A CronJob that is not suspended counts as `failed` while the newest of its Jobs that ended has failed.
+- `workloads` names the workloads below the app that the map does not list by themselves (at most 20): those of an operator's own resource, and the Jobs of a CronJob that have not completed. Whoever looks for one of them finds its app here.
 - `system`: it runs in `kube-system`, `kube-public`, `kube-node-lease` or a namespace of KubePulse, or its pods have a `system-…-critical` priority class.
 - `attention` is `now` with an open incident, a pod that needs attention, status `failed`, or status `degraded` while no pod of it starts or leaves (pods are missing).
 
@@ -563,8 +569,8 @@ At level `pods` at most 2,000 apps and 500 each of `ways`, `guards` and `selecti
  "state": "ok", "attention": null, "open_findings": 0, "findings": []}
 ```
 
-- **Service:** `apps` are the apps whose pods it selects (at most 20). `state`: `ok` (a Ready pod answers), `no_ready_pods`, `no_pods`, or `no_selector` (its endpoints are kept elsewhere, or it is an ExternalName).
-- **Ingress:** `hosts` (at most 5), `services` the keys of the Services it sends to, `missing` those that do not exist; `type` is null and `apps` empty. `state`: `missing_service`, `no_ready_pods` (a Service it sends to has no Ready pod), else `ok`.
+- **Service:** `apps` are the apps whose pods it selects (at most 20). `state`: `ok` (a Ready pod answers), `no_ready_pods`, `no_pods`, `no_selector` (its endpoints are kept elsewhere, or it is an ExternalName), or `unknown` (core has no list of the pods).
+- **Ingress:** `hosts` (at most 5), `services` the keys of the Services it sends to, `missing` those that do not exist; `type` is null and `apps` empty. `state`: `missing_service`, `no_ready_pods` (a Service it sends to has no Ready pod), `unknown` (core has no list of the pods, or none of the Services: `services` then holds every Service it sends to), else `ok`.
 - `attention` is `now` for `missing_service`, for `no_ready_pods` unless one of the pods starts, and for a Service with `no_pods` that an Ingress sends to.
 
 **MapGuard**: what can hold up a drain or refuse a change, a PodDisruptionBudget or a webhook configuration.
@@ -576,8 +582,8 @@ At level `pods` at most 2,000 apps and 500 each of `ways`, `guards` and `selecti
  "attention": "now", "open_findings": 1, "findings": [{"id": "f_…", "kb_id": "readiness-pdb-blocks-drain", "severity": "medium"}]}
 ```
 
-- **Budget:** `allowed` as the check `pdb_blocks_drain` reads it (data-formats §3.2). When it allows none, `state` is `blocking` if it holds Ready pods on the cordoned nodes in `holds` and none of its pods starts or leaves, so waiting will not help (attention `now`); `none_allowed` if all its pods are Ready, so the next drain will wait (`next_upgrade`); else `none_now`, as in the middle of every drain. Without pods it is `no_pods`, else `ok`. `allowed` is null and the state `unknown` when its fields cannot be read. `apps` are those whose pods it selects (at most 20).
-- **Webhook configuration:** `services` its backends, `apps` the apps behind them (at most 20), `fail_closed` whether one of its webhooks has `failurePolicy: Fail`. `state`, the worst of those that fail closed: `down` (its Service is missing or has no Ready pod, so matching writes are refused; `now`), `one_pod` and `one_node` (all Ready backends are one pod, or run on one node; `next_upgrade` when its rules cover core objects such as Pods), `unknown` (a Service without a selector), `outside` (a URL), else `ok`. A configuration that only has `failurePolicy: Ignore` is `ok`.
+- **Budget:** `allowed` as the check `pdb_blocks_drain` reads it (data-formats §3.2). When it allows none, `state` is `blocking` if it holds Ready pods on the cordoned nodes in `holds` and none of its pods starts or leaves, so waiting will not help (attention `now`); `none_allowed` if all its pods are Ready, so the next drain will wait (`next_upgrade`); else `none_now`, as in the middle of every drain. Without pods it is `no_pods`, else `ok`. `allowed` is null and the state `unknown` when its fields cannot be read, or core has no list of the pods. `apps` are those whose pods it selects (at most 20).
+- **Webhook configuration:** `services` its backends, `apps` the apps behind them (at most 20), `fail_closed` whether one of its webhooks has `failurePolicy: Fail`. `state`, the worst of those that fail closed: `down` (its Service is missing or has no Ready pod, so matching writes are refused; `now`), `one_pod` and `one_node` (all Ready backends are one pod, or run on one node; `next_upgrade` when its rules cover core objects such as Pods), `unknown` (a Service without a selector, or core has no list of the Services or the pods), `outside` (a URL), else `ok`. A configuration that only has `failurePolicy: Ignore` is `ok`.
 
 **MapSelection**: a setting that picks nodes and would pick others after the upgrade, from an open finding whose evidence holds the node sets before and after.
 

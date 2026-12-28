@@ -12,13 +12,14 @@ import { Timestamp } from '../../components/data/Timestamp';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { StateLabel } from '../../components/status/StateLabel';
 import { findingHref, incidentHref } from '../../lib/links';
+import { parseObjectKey } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
 import { INCIDENT_TYPE_LABEL, isIncidentType } from '../incidents/incidentModel';
 import { partKey, partKind, podId, type MapIndex, type PartId, type PartKind } from './mapModel';
 import { PodSquare } from './MapParts';
 import { detailsOf, type Connection, type Details, type Stored } from './mapRelations';
-import { appName, count } from './mapWords';
-import { PartTabIndex } from './partTabIndex';
+import { appName, causeWords, count, withoutSecretNames } from './mapWords';
+import { PartTabIndex } from './partContext';
 
 const ICONS: Readonly<Record<PartKind, CarbonIconType>> = {
   pod: KubernetesPod,
@@ -35,7 +36,7 @@ const FIRST = 8;
 
 const typeWords = (type: string) => (isIncidentType(type) ? INCIDENT_TYPE_LABEL[type] : type);
 
-/** What core stored about it: the incident's likely cause, or the finding's message, and where to read on. */
+/** What core stored about it, without the names of Secrets: the incident's likely cause, or the finding's message, and where to read on. */
 function StoredText({ severity, title, about, text, waiting, to, open }: { severity: MapFinding['severity']; title: string; about: string | null; text: string | null; waiting: boolean; to: string; open: string }) {
   return (
     <div className="kp-map__stored">
@@ -51,14 +52,14 @@ function StoredText({ severity, title, about, text, waiting, to, open }: { sever
 
 function StoredIncident({ incident }: { incident: Stored<MapIncident> }) {
   const { data, isPending } = useIncident(incident.id);
-  const cause = data?.likely_cause ? `Likely cause: ${data.likely_cause.charAt(0).toLowerCase()}${data.likely_cause.slice(1)}` : null;
+  const cause = data?.likely_cause ? causeWords(data.type, data.likely_cause) : null;
   return <StoredText severity={incident.severity} title={typeWords(incident.type)} about={incident.about} text={cause} waiting={isPending} to={incidentHref(incident.id)} open="Open the incident" />;
 }
 
 function StoredFinding({ finding }: { finding: Stored<MapFinding> }) {
   const { data, isPending } = useFinding(finding.id);
   return (
-    <StoredText severity={finding.severity} title="Open finding" about={finding.about} text={data?.message ?? null} waiting={isPending} to={findingHref(finding.id)} open="Open the finding" />
+    <StoredText severity={finding.severity} title="Open finding" about={finding.about} text={data?.message ? withoutSecretNames(data.message) : null} waiting={isPending} to={findingHref(finding.id)} open="Open the finding" />
   );
 }
 
@@ -119,6 +120,29 @@ function Connections({ connections, onPick }: { connections: readonly Connection
   );
 }
 
+/**
+ * What a large cluster's map asked for on top of its own answer (MapView.tsx): the pods of the picked
+ * node or app, or the nodes of the open group.
+ */
+export interface Extra {
+  /** Null while they load, undefined when all pods are on the map. */
+  pods?: readonly MapPod[] | null;
+  /** There are more than the ones that came. */
+  more: boolean;
+  failed: { what: 'pods' | 'nodes'; retry: () => void; trying: boolean } | null;
+}
+
+function NotLoaded({ what, retry, trying }: NonNullable<Extra['failed']>) {
+  return (
+    <p className="kp-map__hint" role="alert">
+      {`The ${what} could not be loaded.`}{' '}
+      <Button kind="ghost" size="sm" disabled={trying} onClick={retry}>
+        {trying ? 'Trying again…' : 'Try again'}
+      </Button>
+    </p>
+  );
+}
+
 /** The pods of a node or app in a large cluster, whose map draws none of the healthy ones. */
 function PodSquares({ pods, onPick }: { pods: readonly MapPod[]; onPick: (id: PartId) => void }) {
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -138,13 +162,17 @@ function PodSquares({ pods, onPick }: { pods: readonly MapPod[]; onPick: (id: Pa
 
 /** What to say about a part that the answer does not hold: that it has gone only when core would have it. */
 function Gone({ index, pick }: { index: MapIndex; pick: PartId }) {
-  const { synced, omitted, unread } = index.map;
+  const { synced, omitted, unread, behind } = index.map;
   const kind = partKind(pick);
   const left = { pod: omitted.pods, app: omitted.apps, node: omitted.nodes, group: omitted.groups, way: omitted.ways, guard: omitted.guards, setting: omitted.selections }[kind];
   if (!synced) return <p>KubePulse has not read this part yet.</p>;
   if (left > 0) return <p>The map of a cluster this size does not hold every part. Look for it in Workloads or Nodes.</p>;
   if (kind === 'setting') return <p>No open finding says that an upgrade changes which nodes it picks.</p>;
   if (unread.length > 0) return <p>Not on the map. KubePulse could not read every kind of part.</p>;
+  if (behind) return <p>Not on the map, which is out of date.</p>;
+  // The map draws what runs: a pod or Job that is done is not on it, although the cluster can still have it.
+  if (kind === 'pod') return <p>This pod has finished or was deleted.</p>;
+  if (parseObjectKey(partKey(pick))?.kind === 'Job') return <p>This Job has finished or was deleted.</p>;
   return <p>No longer in the cluster.</p>;
 }
 
@@ -157,8 +185,7 @@ function nameOf(pick: PartId): string {
 export interface MapDetailsProps {
   index: MapIndex;
   pick: PartId;
-  /** Pods of the picked node or app in a large cluster, whose map draws none; null while they load, undefined when they are on the map. */
-  pods?: readonly MapPod[] | null;
+  extra: Extra;
   /** The filters hide the picked part; this shows it. */
   onShow: (() => void) | null;
   onPick: (id: PartId | null) => void;
@@ -170,8 +197,9 @@ export interface MapDetailsProps {
  * The details of the picked part (docs/specs/ui-design.md, "Cluster map"): what it is, its state, what
  * is wrong as core stored it, and what it is connected to. It never names a cause of its own.
  */
-export function MapDetails({ index, pick, pods, onShow, onPick, takesFocus }: MapDetailsProps) {
+export function MapDetails({ index, pick, extra, onShow, onPick, takesFocus }: MapDetailsProps) {
   const details = detailsOf(index, pick);
+  const { pods, more, failed } = extra;
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const now = useNow(10_000);
@@ -230,15 +258,19 @@ export function MapDetails({ index, pick, pods, onShow, onPick, takesFocus }: Ma
           {pods === undefined ? null : (
             <section>
               <h3 className="kp-map__heading">Pods</h3>
-              {pods === null ? (
+              {failed?.what === 'pods' ? (
+                <NotLoaded {...failed} />
+              ) : pods === null ? (
                 <SkeletonText className="kp-map__waiting" />
               ) : pods.length === 0 ? (
-                <p className="kp-map__hint">None</p>
+                <p className="kp-map__hint">{index.podsRead ? 'None' : 'KubePulse has not read the pods.'}</p>
               ) : (
                 <PodSquares pods={pods} onPick={follow} />
               )}
+              {more ? <p className="kp-map__hint">{`Only the first ${pods?.length} are here, those that need attention before the others.`}</p> : null}
             </section>
           )}
+          {failed?.what === 'nodes' && partKind(pick) === 'group' ? <NotLoaded {...failed} /> : null}
           <Connections key={pick} connections={details.connections} onPick={follow} />
           {details.page ? (
             <Link as={RouterLink} to={details.page.to} className="kp-map__page">

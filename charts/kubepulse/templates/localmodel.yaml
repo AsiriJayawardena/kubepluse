@@ -13,9 +13,10 @@ Service's ClusterIP from its own cache (remediation.provider.address, mode auto)
   gone (S1). One way only: core prefers the metrics store and never the model, or a large model could
   pull core away from the store. A preference: with no room on core's node, or a volume that belongs to
   another node, the pod runs elsewhere.
-- Memory: request = limit, from the preset's row in _localmodel.tpl or from resources.memory. With a
-  request below real use the scheduler can pick a node that does not have the memory, and the server is
-  killed there under pressure. --cache-ram 0 keeps the use from growing with every new prompt.
+- Memory: from the preset's row in _localmodel.tpl or from resources.memory, and never a request below real
+  use: the scheduler could then pick a node that does not have the memory, and the server is killed there
+  under pressure. --cache-ram 0 keeps the use from growing with every new prompt, and --load-mode none puts
+  the model into the server's own memory, so a limit that is too low fails at the start.
 - Init container fetch-model: the same image (it carries curl and sha256sum; its Dockerfile has a curl
   HEALTHCHECK), so no second image is pinned. It downloads the pinned URL when the file is missing or
   its SHA-256 differs, checks the SHA-256 of what it downloaded, and fails (deleting the partial file)
@@ -67,7 +68,7 @@ spec:
   {{- end }}
   resources:
     requests:
-      storage: {{ $lmv.storage.size | quote }}
+      storage: {{ include "kubepulse.localModelStorage" . | quote }}
 ---
 apiVersion: v1
 kind: Service
@@ -194,6 +195,11 @@ spec:
             # the server was OOM-killed while it read its 20th different one.
             - --cache-ram
             - "0"
+            # Read the model into the server's own memory instead of mapping the file. Mapped pages count as
+            # page cache: near the limit the kernel drops them, and the server hangs on reading them again
+            # (2026-12-27: about 137 GB in 200 s without an answer). llama.cpp at b13360 has no --no-mmap.
+            - --load-mode
+            - none
             {{- if gt (int $lmv.threads) 0 }}
             - --threads
             - {{ $lmv.threads | quote }}
@@ -208,14 +214,15 @@ spec:
               containerPort: 8080
               protocol: TCP
           # /health answers 503 while the model loads and needs no key. The startup probe covers the
-          # load (up to 10 minutes); it does not include the download, which the init container does.
+          # load (startMinutes in _localmodel.tpl: enough for a volume that reads 3.2 MB/s); it does not
+          # include the download, which the init container does.
           startupProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 5
             timeoutSeconds: 5
-            failureThreshold: 120
+            failureThreshold: {{ mul 12 (int $m.startMinutes) }}
           readinessProbe:
             httpGet:
               path: /health

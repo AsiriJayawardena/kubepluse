@@ -211,6 +211,15 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
+    {{- if include "kubepulse.fixEnabled" . }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kubepulse.selectorLabels" (dict "root" . "component" "fixer") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8081
+    {{- end }}
     {{- if $ksm }}
     - to:
         - podSelector:
