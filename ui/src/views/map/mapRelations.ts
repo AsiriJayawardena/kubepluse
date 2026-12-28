@@ -4,6 +4,7 @@
  * comes from core's answer; where core stored no incident or finding, there is no cause here either.
  */
 import type { MapApp, MapFinding, MapGuard, MapIncident, MapPod, MapWay } from '../../api/types';
+import { count } from '../../lib/format';
 import { nodeHref, workloadHref } from '../../lib/links';
 import { parseObjectKey } from '../../lib/objects';
 import { isWorkloadKind, WORKLOAD_STATUS } from '../workloads/workloadModel';
@@ -12,7 +13,6 @@ import {
   appLabel,
   appName,
   appSign,
-  count,
   groupTitle,
   guardKind,
   guardLabel,

@@ -12,8 +12,8 @@ import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
 import { ShowOnMap } from '../../components/data/ShowOnMap';
-import { EmptyState, Loading, TableLoading } from '../../components/data/states';
-import { ClampedText, EmptyValue, Mono } from '../../components/data/text';
+import { EmptyState, Loads, SummaryLoading, TableLoading } from '../../components/data/states';
+import { ClampedText, EmptyValue, Mono, Num } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
 import { PageHeader } from '../../components/shell/PageHeader';
@@ -54,6 +54,7 @@ function PodsTable({ pods, what }: { pods: readonly WorkloadPod[]; what: string 
       rows={pods}
       rowKey={(p) => p.name}
       cardsBelowMd
+      live={{ noun: 'pod' }}
       initialSort={{ key: 'state', direction: 'ASC' }}
       columns={[
         { key: 'name', header: 'Pod', sortValue: (p) => p.name, render: (p) => <Mono>{p.name}</Mono> },
@@ -65,7 +66,7 @@ function PodsTable({ pods, what }: { pods: readonly WorkloadPod[]; what: string 
           render: (p) => <StateLabel {...podState(p)} />,
         },
         { key: 'phase', header: 'Phase', sortValue: (p) => p.phase, render: (p) => p.phase ?? <EmptyValue label="Not reported" /> },
-        { key: 'restarts', header: 'Restarts', sortValue: (p) => p.restarts, render: (p) => <span className="kp-num">{p.restarts}</span> },
+        { key: 'restarts', header: 'Restarts', sortValue: (p) => p.restarts, render: (p) => <Num value={p.restarts} /> },
         {
           key: 'node',
           header: 'Node',
@@ -278,7 +279,7 @@ export function WorkloadDetailView() {
       <Grid>
         <Column sm={4} md={8} lg={16}>
           {header}
-          <Loading what="this workload" />
+          <SummaryLoading what="this workload" rows={9} />
         </Column>
       </Grid>
     );
@@ -319,24 +320,24 @@ export function WorkloadDetailView() {
         ) : null}
         <Section id="incidents" title="Open incidents" description="Incidents opened on this workload that are not resolved yet.">
           <DataNotices query={incidents} what="this workload's incidents" />
-          {incidents.isPending ? (
-            <TableLoading what="this workload's incidents" columns={['Severity', 'Incident', 'Likely cause', 'Opened']} rows={1} />
-          ) : incidents.data ? (
-            <>
-              <IncidentsTable
-                label={`Open incidents on ${what}`}
-                incidents={incidentRows}
-                now={now}
-                hideEntity
-                empty={<EmptyState title="No open incidents">KubePulse has no open incident on this workload.</EmptyState>}
-              />
-              {incidents.hasNextPage ? (
-                <Link as={RouterLink} to={incidentsHref({ state: 'open', entity_kind: 'workload', namespace: ns })}>
-                  View every open incident in this namespace
-                </Link>
-              ) : null}
-            </>
-          ) : null}
+          <Loads pending={incidents.isPending} skeleton={<TableLoading what="this workload's incidents" columns={['Severity', 'Incident', 'Likely cause', 'Opened']} rows={1} />}>
+            {incidents.data ? (
+              <>
+                <IncidentsTable
+                  label={`Open incidents on ${what}`}
+                  incidents={incidentRows}
+                  now={now}
+                  hideEntity
+                  empty={<EmptyState title="No open incidents">KubePulse has no open incident on this workload.</EmptyState>}
+                />
+                {incidents.hasNextPage ? (
+                  <Link as={RouterLink} to={incidentsHref({ state: 'open', entity_kind: 'workload', namespace: ns })}>
+                    View every open incident in this namespace
+                  </Link>
+                ) : null}
+              </>
+            ) : null}
+          </Loads>
         </Section>
         <Section id="changes" title="Recent changes" description="Changes recorded for this workload in the last 7 days: what changed, which tool changed it, and the diff.">
           <RecentChanges namespace={ns} kind={kind} name={name} now={now} what={what} />
@@ -350,16 +351,16 @@ export function WorkloadDetailView() {
         </Section>
         <Section id="findings" title="Findings" description="Open and resolved findings about this workload, from upgrade assessments and detections.">
           <DataNotices query={findings} what="this workload's findings" />
-          {findings.isPending ? (
-            <TableLoading what="this workload's findings" columns={['Severity', 'Finding', 'Object', 'Message']} rows={2} />
-          ) : findings.data ? (
-            <FindingsTable
-              label={`Findings for ${what}`}
-              findings={mine}
-              showStatus
-              empty={<EmptyState title="No findings">No assessment or detector has reported a finding about this workload.</EmptyState>}
-            />
-          ) : null}
+          <Loads pending={findings.isPending} skeleton={<TableLoading what="this workload's findings" columns={['Severity', 'Finding', 'Object', 'Message']} rows={2} />}>
+            {findings.data ? (
+              <FindingsTable
+                label={`Findings for ${what}`}
+                findings={mine}
+                showStatus
+                empty={<EmptyState title="No findings">No assessment or detector has reported a finding about this workload.</EmptyState>}
+              />
+            ) : null}
+          </Loads>
         </Section>
         <Section id="metrics" title="Risk and log templates">
           <Notice

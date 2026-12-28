@@ -10,7 +10,8 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
-import { EmptyState, Loading, NotReported, TableLoading } from '../../components/data/states';
+import { EmptyState, Loading, Loads, NotReported, TableLoading } from '../../components/data/states';
+import { Num } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
@@ -85,16 +86,21 @@ function AssessmentPanel({ id, justCreated, now }: { id: string; justCreated: bo
       ) : (
         <DataNotices query={query} what="this assessment" />
       )}
-      {query.isPending ? (
-        // While a just-created assessment 404s, the query stays pending and retries (useAssessment).
-        <Loading what={`assessment ${id}`}>
-          {justCreated ? (
-            <InlineLoading status="active" description="Waiting for core's controller to pick up the assessment" />
-          ) : undefined}
-        </Loading>
-      ) : query.data ? (
-        <AssessmentDetails assessment={query.data} now={now} />
-      ) : null}
+      <Loads
+        pending={query.isPending}
+        skeleton={
+          // While a just-created assessment 404s, the query stays pending and retries (useAssessment).
+          <Loading what={`assessment ${id}`}>
+            {justCreated ? (
+              <InlineLoading status="active" description="Waiting for core's controller to pick up the assessment" />
+            ) : undefined}
+          </Loading>
+        }
+      >
+        {query.data ? (
+          <AssessmentDetails assessment={query.data} now={now} />
+        ) : null}
+      </Loads>
     </Section>
   );
 }
@@ -220,54 +226,55 @@ export function ReadinessView() {
 
         <Section id="assessments" title="Assessments">
           <DataNotices query={assessments} what="the assessments" />
-          {assessments.isPending ? (
-            <TableLoading what="assessments" columns={LIST_COLUMNS} rows={3} />
-          ) : assessments.data ? (
-            <KpTable<Assessment>
-              label="Assessments"
-              cardsBelowMd
-              rows={items}
-              rowKey={(a) => a.id}
-              isSelected={(a) => a.id === selectedId}
-              columns={[
-                {
-                  key: 'id',
-                  header: 'Assessment',
-                  sortValue: (a) => a.id,
-                  render: (a) => (
-                    <Link
-                      as={RouterLink}
-                      to={assessmentHref(a.id)}
-                      aria-current={a.id === selectedId ? 'true' : undefined}
-                      className="kp-code"
-                    >
-                      {a.id}
-                    </Link>
-                  ),
-                },
-                { key: 'target', header: 'Target', sortValue: (a) => a.target_version, render: (a) => a.target_version },
-                {
-                  key: 'phase',
-                  header: 'Phase',
-                  sortValue: (a) => a.phase,
-                  render: (a) => <StateLabel {...assessmentState(a.phase)} />,
-                },
-                { key: 'summary', header: 'Findings', render: (a) => <SummaryCell summary={a.summary} /> },
-                { key: 'runs', header: 'Runs', sortValue: (a) => a.runs, render: (a) => <span className="kp-num">{a.runs}</span> },
-                {
-                  key: 'updated',
-                  header: 'Updated',
-                  sortValue: (a) => a.updated_at,
-                  render: (a) => <Timestamp iso={a.updated_at} relativeTo={now} />,
-                },
-              ]}
-              empty={
-                <EmptyState title="No assessments yet">
-                  Run one above, or create an UpgradeAssessment object with kubectl.
-                </EmptyState>
-              }
-            />
-          ) : null}
+          <Loads pending={assessments.isPending} skeleton={<TableLoading what="assessments" columns={LIST_COLUMNS} rows={3} />}>
+            {assessments.data ? (
+              <KpTable<Assessment>
+                label="Assessments"
+                cardsBelowMd
+                live={{ noun: 'assessment' }}
+                rows={items}
+                rowKey={(a) => a.id}
+                isSelected={(a) => a.id === selectedId}
+                columns={[
+                  {
+                    key: 'id',
+                    header: 'Assessment',
+                    sortValue: (a) => a.id,
+                    render: (a) => (
+                      <Link
+                        as={RouterLink}
+                        to={assessmentHref(a.id)}
+                        aria-current={a.id === selectedId ? 'true' : undefined}
+                        className="kp-code"
+                      >
+                        {a.id}
+                      </Link>
+                    ),
+                  },
+                  { key: 'target', header: 'Target', sortValue: (a) => a.target_version, render: (a) => a.target_version },
+                  {
+                    key: 'phase',
+                    header: 'Phase',
+                    sortValue: (a) => a.phase,
+                    render: (a) => <StateLabel {...assessmentState(a.phase)} />,
+                  },
+                  { key: 'summary', header: 'Findings', render: (a) => <SummaryCell summary={a.summary} /> },
+                  { key: 'runs', header: 'Runs', sortValue: (a) => a.runs, render: (a) => <Num value={a.runs} /> },
+                  {
+                    key: 'updated',
+                    header: 'Updated',
+                    sortValue: (a) => a.updated_at,
+                    render: (a) => <Timestamp iso={a.updated_at} relativeTo={now} />,
+                  },
+                ]}
+                empty={
+                  <EmptyState title="No assessments yet">
+                    Run one above, or create an UpgradeAssessment object with kubectl.
+                  </EmptyState>
+                }
+              />
+            ) : null}
+          </Loads>
         </Section>
 
         {selectedId ? <AssessmentPanel id={selectedId} justCreated={selectedId === createdId} now={now} /> : null}

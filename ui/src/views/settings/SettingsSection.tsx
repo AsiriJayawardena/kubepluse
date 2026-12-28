@@ -7,7 +7,7 @@ import { useSettings, useUpdateSettings } from '../../api/hooks/settings';
 import type { SettingField as Field, SettingsUpdate } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { Section } from '../../components/data/Section';
-import { Loading } from '../../components/data/states';
+import { Loading, Loads } from '../../components/data/states';
 import { Disclosure, Mono } from '../../components/data/text';
 import { Notice, useNotify } from '../../components/feedback';
 import { INSTALL_HINT } from '../findings/remediationErrors';
@@ -245,135 +245,135 @@ export function SettingsSection({ now }: { now: number }) {
       description="The settings core lets you change while it runs. A change is stored as a runtime override and audited; the chart or config file value stays as it was and can be restored per setting."
     >
       <DataNotices query={query} what="the settings" />
-      {query.isPending ? (
-        <Loading what="the settings" />
-      ) : view ? (
-        <>
-          {readOnly ? (
-            <Notice
-              kind="info"
-              title="Settings are read-only here"
-              body="Core refuses writes in auth mode none, so the values below cannot be edited. Change a value in the Helm release and upgrade it; core re-reads its configuration when it restarts."
-            />
-          ) : null}
-          {saved ? (
-            <Notice
-              kind="success"
-              title={`Saved ${saved.count} ${saved.count === 1 ? 'change' : 'changes'}`}
-              body={
-                saved.restart.length > 0
-                  ? `${saved.restart.map(labelOf).join(', ')} ${saved.restart.length === 1 ? 'applies' : 'apply'} when core restarts. Live settings apply within 10 seconds.`
-                  : 'Live settings apply within 10 seconds on every replica.'
-              }
-            />
-          ) : null}
-          {pendingRestart.length > 0 ? (
-            <>
+      <Loads pending={query.isPending} skeleton={<Loading what="the settings" />}>
+        {view ? (
+          <>
+            {readOnly ? (
               <Notice
-                kind="warning"
-                title={`${pendingRestart.length} ${pendingRestart.length === 1 ? 'setting is' : 'settings are'} waiting for a core restart`}
-                body={`${pendingRestart.map(labelOf).join(', ')}. The stored value is not in effect until each core replica restarts:`}
+                kind="info"
+                title="Settings are read-only here"
+                body="Core refuses writes in auth mode none, so the values below cannot be edited. Change a value in the Helm release and upgrade it; core re-reads its configuration when it restarts."
               />
-              <CodeSnippet type="inline" feedback="Copied">
-                {RESTART_COMMAND}
-              </CodeSnippet>
-            </>
-          ) : null}
-          {rejected.length > 0 ? (
-            <>
+            ) : null}
+            {saved ? (
               <Notice
-                kind="warning"
-                title="Core could not apply some stored overrides"
-                body={rejected.map((r) => `${r.key}: ${r.reason}`).join(' ')}
-              />
-              {rejected.map((r) => (
-                <Button key={r.key} kind="ghost" size="sm" disabled={frozen || resets.has(r.key)} onClick={() => reset(r.key)}>
-                  {`Remove the stored override of ${r.key}`}
-                </Button>
-              ))}
-            </>
-          ) : null}
-          {failure && (failure.general || unmapped.length > 0 || failure.byKey.size > 0) && failure.session !== 'writes-disabled' ? (
-            <>
-              <Notice
-                kind="error"
-                title={failure.title}
+                kind="success"
+                title={`Saved ${saved.count} ${saved.count === 1 ? 'change' : 'changes'}`}
                 body={
-                  failure.general ??
-                  (failure.byKey.size > 0 ? 'Nothing was saved. Each refused setting says why below; fix it and review again.' : undefined)
+                  saved.restart.length > 0
+                    ? `${saved.restart.map(labelOf).join(', ')} ${saved.restart.length === 1 ? 'applies' : 'apply'} when core restarts. Live settings apply within 10 seconds.`
+                    : 'Live settings apply within 10 seconds on every replica.'
                 }
-                          />
-              {unmapped.map(([key, message]) => (
-                <p key={key} className="kp-prose">
-                  <Mono>{key}</Mono>: {message}
-                </p>
-              ))}
-            </>
-          ) : null}
-
-          {groupFields(view.fields).map(({ group, fields }) => (
-            <div key={group.id} className="kp-setting-group" role="group" aria-labelledby={`kp-group-${group.id}`}>
-              <h3 id={`kp-group-${group.id}`} className="kp-subheading">
-                {group.title}
-              </h3>
-              {group.description ? <p className="kp-muted kp-setting-group__description">{group.description}</p> : null}
-              <div className="kp-setting-group__fields">
-                {fields.map((field) => {
-                  const row = rows.find((r) => r.field.key === field.key);
-                  if (!row) return null;
-                  return (
-                    <SettingField
-                      key={field.key}
-                      field={field}
-                      control={row.control}
-                      edit={row.edit}
-                      onEdit={(value) => edit(field.key, value)}
-                      disabled={frozen}
-                      error={errors.get(field.key) ?? row.clientError}
-                      resetting={resets.has(field.key)}
-                      onReset={() => reset(field.key)}
-                      onUndoReset={() => undoReset(field.key)}
-                      now={now}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-
-          {!readOnly ? (
-            reviewing ? (
-              <ReviewChanges pending={pending} saving={update.isPending} onSave={save} onBack={() => setReviewing(false)} />
-            ) : (
-              <div className="kp-review__actions">
-                <Button kind="primary" size="md" disabled={total === 0 || invalidCount > 0 || update.isPending} onClick={() => setReviewing(true)}>
-                  {total === 0 ? 'Review changes' : `Review ${total} ${total === 1 ? 'change' : 'changes'}`}
-                </Button>
-                {total > 0 || Object.keys(draft).length > 0 || failure ? (
-                  <Button kind="ghost" size="md" onClick={discard}>
-                    Discard changes
+              />
+            ) : null}
+            {pendingRestart.length > 0 ? (
+              <>
+                <Notice
+                  kind="warning"
+                  title={`${pendingRestart.length} ${pendingRestart.length === 1 ? 'setting is' : 'settings are'} waiting for a core restart`}
+                  body={`${pendingRestart.map(labelOf).join(', ')}. The stored value is not in effect until each core replica restarts:`}
+                />
+                <CodeSnippet type="inline" feedback="Copied">
+                  {RESTART_COMMAND}
+                </CodeSnippet>
+              </>
+            ) : null}
+            {rejected.length > 0 ? (
+              <>
+                <Notice
+                  kind="warning"
+                  title="Core could not apply some stored overrides"
+                  body={rejected.map((r) => `${r.key}: ${r.reason}`).join(' ')}
+                />
+                {rejected.map((r) => (
+                  <Button key={r.key} kind="ghost" size="sm" disabled={frozen || resets.has(r.key)} onClick={() => reset(r.key)}>
+                    {`Remove the stored override of ${r.key}`}
                   </Button>
-                ) : null}
-                {invalidCount > 0 ? (
-                  <span className="kp-muted">{`${invalidCount} ${invalidCount === 1 ? 'value needs' : 'values need'} fixing first.`}</span>
-                ) : null}
-              </div>
-            )
-          ) : null}
+                ))}
+              </>
+            ) : null}
+            {failure && (failure.general || unmapped.length > 0 || failure.byKey.size > 0) && failure.session !== 'writes-disabled' ? (
+              <>
+                <Notice
+                  kind="error"
+                  title={failure.title}
+                  body={
+                    failure.general ??
+                    (failure.byKey.size > 0 ? 'Nothing was saved. Each refused setting says why below; fix it and review again.' : undefined)
+                  }
+                            />
+                {unmapped.map(([key, message]) => (
+                  <p key={key} className="kp-prose">
+                    <Mono>{key}</Mono>: {message}
+                  </p>
+                ))}
+              </>
+            ) : null}
 
-          <p className="kp-muted">
-            The AI endpoint and API key are set by the chart and never edited here (see About). The redaction list can only grow: removing a mask
-            the chart sets needs a chart change.
-          </p>
-          <Disclosure label="Show the configuration in effect" openLabel="Hide the configuration in effect">
-            <p className="kp-muted">Secrets appear as Secret names only, and URLs have their user-info and query values removed.</p>
-            <CodeSnippet type="multi" feedback="Copied" aria-label="Configuration in effect">
-              {JSON.stringify(view.settings, null, 2)}
-            </CodeSnippet>
-          </Disclosure>
-          <WriteGate writesOff={writesOff} />
-        </>
-      ) : null}
+            {groupFields(view.fields).map(({ group, fields }) => (
+              <div key={group.id} className="kp-setting-group" role="group" aria-labelledby={`kp-group-${group.id}`}>
+                <h3 id={`kp-group-${group.id}`} className="kp-subheading">
+                  {group.title}
+                </h3>
+                {group.description ? <p className="kp-muted kp-setting-group__description">{group.description}</p> : null}
+                <div className="kp-setting-group__fields">
+                  {fields.map((field) => {
+                    const row = rows.find((r) => r.field.key === field.key);
+                    if (!row) return null;
+                    return (
+                      <SettingField
+                        key={field.key}
+                        field={field}
+                        control={row.control}
+                        edit={row.edit}
+                        onEdit={(value) => edit(field.key, value)}
+                        disabled={frozen}
+                        error={errors.get(field.key) ?? row.clientError}
+                        resetting={resets.has(field.key)}
+                        onReset={() => reset(field.key)}
+                        onUndoReset={() => undoReset(field.key)}
+                        now={now}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {!readOnly ? (
+              reviewing ? (
+                <ReviewChanges pending={pending} saving={update.isPending} onSave={save} onBack={() => setReviewing(false)} />
+              ) : (
+                <div className="kp-review__actions">
+                  <Button kind="primary" size="md" disabled={total === 0 || invalidCount > 0 || update.isPending} onClick={() => setReviewing(true)}>
+                    {total === 0 ? 'Review changes' : `Review ${total} ${total === 1 ? 'change' : 'changes'}`}
+                  </Button>
+                  {total > 0 || Object.keys(draft).length > 0 || failure ? (
+                    <Button kind="ghost" size="md" onClick={discard}>
+                      Discard changes
+                    </Button>
+                  ) : null}
+                  {invalidCount > 0 ? (
+                    <span className="kp-muted">{`${invalidCount} ${invalidCount === 1 ? 'value needs' : 'values need'} fixing first.`}</span>
+                  ) : null}
+                </div>
+              )
+            ) : null}
+
+            <p className="kp-muted">
+              The AI endpoint and API key are set by the chart and never edited here (see About). The redaction list can only grow: removing a mask
+              the chart sets needs a chart change.
+            </p>
+            <Disclosure label="Show the configuration in effect" openLabel="Hide the configuration in effect">
+              <p className="kp-muted">Secrets appear as Secret names only, and URLs have their user-info and query values removed.</p>
+              <CodeSnippet type="multi" feedback="Copied" aria-label="Configuration in effect">
+                {JSON.stringify(view.settings, null, 2)}
+              </CodeSnippet>
+            </Disclosure>
+            <WriteGate writesOff={writesOff} />
+          </>
+        ) : null}
+      </Loads>
     </Section>
   );
 }

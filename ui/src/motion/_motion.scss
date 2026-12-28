@@ -26,6 +26,12 @@
   pointer-events: none;
 }
 
+/// A row on its way out of a live list (useLiveRows.ts).
+@mixin row-leaves {
+  animation: kp-leave $duration-fast-02 motion(exit, productive) forwards;
+  pointer-events: none;
+}
+
 /// Fades content in once, when it takes the place of a skeleton or a chart is first drawn.
 @mixin appears {
   animation: kp-enter $duration-moderate-01 motion(entrance, productive);

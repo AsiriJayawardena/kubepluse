@@ -10,7 +10,7 @@ import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
 import { ShowOnMap } from '../../components/data/ShowOnMap';
-import { EmptyState, Loading, NotReported } from '../../components/data/states';
+import { EmptyState, Loads, NotReported, SummaryLoading } from '../../components/data/states';
 import { EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { isBlank } from '../../lib/blank';
@@ -368,11 +368,9 @@ export function NodeDetailView() {
         ) : (
           <DataNotices query={query} what="this node" />
         )}
-        {query.isPending ? (
-          <Loading what={`node ${name}`} />
-        ) : query.data ? (
-          <NodeBody node={query.data} fetchedAt={query.dataUpdatedAt} now={now} />
-        ) : null}
+        <Loads pending={query.isPending} skeleton={<SummaryLoading what={`node ${name}`} title="Status" />}>
+          {query.data ? <NodeBody node={query.data} fetchedAt={query.dataUpdatedAt} now={now} /> : null}
+        </Loads>
       </Column>
     </Grid>
   );

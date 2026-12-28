@@ -2,6 +2,8 @@ import { Button } from '@carbon/react';
 import { ChevronDown, ChevronRight } from '@carbon/icons-react';
 import { Fragment, useId, useState, type ReactNode } from 'react';
 
+import { LiveValue } from '../../motion/LiveValue';
+
 /**
  * An empty value: an em dash on screen, and `label` ("Not applicable" by default) for screen
  * readers, so nothing reads as a stray word like "None". Use NotReported instead for a value core
@@ -13,6 +15,15 @@ export function EmptyValue({ label = 'Not applicable' }: { label?: string }) {
       <span aria-hidden="true">—</span>
       <span className="kp-visually-hidden">{label}</span>
     </span>
+  );
+}
+
+/** A number, or words around one, that can change while it is on the screen. */
+export function Num({ value }: { value: string | number }) {
+  return (
+    <LiveValue value={value} className="kp-num">
+      {value}
+    </LiveValue>
   );
 }
 

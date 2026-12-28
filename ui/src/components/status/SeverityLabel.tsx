@@ -8,6 +8,7 @@ import {
 } from '@carbon/icons-react';
 
 import type { Severity } from '../../api/types';
+import { LiveValue } from '../../motion/LiveValue';
 import { SEVERITY_LABEL } from './severity';
 
 /**
@@ -29,13 +30,13 @@ export interface SeverityLabelProps {
   className?: string;
 }
 
-/** Icon shape plus text plus colour; never a coloured badge alone. */
+/** Icon shape plus text plus colour; never a coloured badge alone. One that changes gets a tint. */
 export function SeverityLabel({ severity, children, className }: SeverityLabelProps) {
   const Icon = ICONS[severity];
   return (
-    <span className={['kp-status', `kp-status--${severity}`, className].filter(Boolean).join(' ')}>
+    <LiveValue value={`${severity} ${children ?? ''}`} className={['kp-status', `kp-status--${severity}`, className].filter(Boolean).join(' ')}>
       <Icon size={16} className="kp-status__icon" aria-hidden="true" />
       <span className="kp-status__text">{children ?? SEVERITY_LABEL[severity]}</span>
-    </span>
+    </LiveValue>
   );
 }

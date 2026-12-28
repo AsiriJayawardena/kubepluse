@@ -11,6 +11,7 @@ import { ClampedText, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { StateLabel } from '../../components/status/StateLabel';
+import { count } from '../../lib/format';
 import { findingHref, incidentHref } from '../../lib/links';
 import { parseObjectKey } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
@@ -18,7 +19,7 @@ import { INCIDENT_TYPE_LABEL, isIncidentType } from '../incidents/incidentModel'
 import { partKey, partKind, podId, type MapIndex, type PartId, type PartKind } from './mapModel';
 import { PodSquare } from './MapParts';
 import { detailsOf, type Connection, type Details, type Stored } from './mapRelations';
-import { appName, causeWords, count, withoutSecretNames } from './mapWords';
+import { appName, causeWords, withoutSecretNames } from './mapWords';
 import { PartTabIndex } from './partContext';
 
 const ICONS: Readonly<Record<PartKind, CarbonIconType>> = {

@@ -39,7 +39,6 @@ START = datetime(2026, 12, 27, 9, 0, tzinfo=UTC)
 SCHEMA = REPO_ROOT / "charts" / "kubepulse" / "schemas" / "remediationfix_v1alpha1.json"
 VALIDATOR = jsonschema.Draft202012Validator(json.loads(SCHEMA.read_text("utf-8")))
 
-KNOWN_KINDS.setdefault(("kubepulse.example.io", "RemediationFix"), ("remediationfixes", True))
 KNOWN_KINDS.setdefault(("apps", "ReplicaSet"), ("replicasets", True))
 SERVED = (
     ApiResource("kubepulse.example.io", "v1alpha1", "remediationfixes", "RemediationFix", True, LISTWATCH),
@@ -101,11 +100,10 @@ def no(status: int, reason: str, message: str) -> KubeApiError:
 
 
 def denied_by(policy: str) -> KubeApiError:
-    """What a ValidatingAdmissionPolicy answers, as an API server of version 1.31 words it."""
-    text = (
-        f'leases.coordination.k8s.io "{GUARD_CHECK}" is forbidden: ValidatingAdmissionPolicy \'{policy}\' '
-        f"with binding '{policy}' denied request: KubePulse's fixer may only update what remediation.fix lists."
-    )
+    """What a ValidatingAdmissionPolicy answers, in the words of an API server."""
+    who = f"ValidatingAdmissionPolicy '{policy}' with binding '{policy}'"
+    why = "KubePulse's fixer may only update what remediation.fix lists."
+    text = f'leases.coordination.k8s.io "{GUARD_CHECK}" is forbidden: {who} denied request: {why}'
     return no(422, "Invalid", text)
 
 

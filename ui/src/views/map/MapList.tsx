@@ -2,10 +2,11 @@ import { Accordion, AccordionItem } from '@carbon/react';
 import type { MouseEvent, ReactNode } from 'react';
 
 import { StateLabel } from '../../components/status/StateLabel';
+import { count } from '../../lib/format';
 import { Blocks, BoxHead, GuardCard, NeedCard, SettingCard, WayCard } from './MapParts';
 import type { Box, MapIndex, PartId, Picture } from './mapModel';
 import { needOf } from './needOf';
-import { count, needWords, needyPods, nodeLabel } from './mapWords';
+import { needWords, needyPods, nodeLabel } from './mapWords';
 import { PartTabIndex } from './partContext';
 
 function Row({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {

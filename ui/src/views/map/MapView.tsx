@@ -10,7 +10,7 @@ import { Notice } from '../../components/feedback';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { behindWords } from '../../lib/behind';
 import { useBreakpoint } from '../../lib/breakpoints';
-import { formatTimestamp } from '../../lib/format';
+import { count, formatTimestamp } from '../../lib/format';
 import { incidentHref } from '../../lib/links';
 import { usePresence } from '../../motion/usePresence';
 import { INCIDENT_TYPE_LABEL, isIncidentType } from '../incidents/incidentModel';
@@ -21,7 +21,7 @@ import { MapList } from './MapList';
 import { LookSign } from './MapParts';
 import { connectedParts, findParts, linesOf, litAnchors, type Line } from './mapRelations';
 import { MapToolbar } from './MapToolbar';
-import { count, keyOfSigns } from './mapWords';
+import { keyOfSigns } from './mapWords';
 import { PodsRead } from './partContext';
 import './map.scss';
 

@@ -39,6 +39,10 @@ change writes the rows and its `settings.update` audit action in one transaction
 
 A remediation's PullRequest (revision 0011, api.md "Pull requests") is a JSON column on its row,
 claimed in one transaction (`claim_pull_request`) so two requests never open two pull requests.
+
+Approved fixes (revision 0014, data-formats §11) change only through `start_fix` and `change_fix`: one
+decision per transaction, under the start lock, with its audit entry (`store/fixes.py`). The ones that
+are being planned count against `remediation.limits.concurrentJobs` like the other jobs.
 """
 
 from __future__ import annotations
@@ -79,6 +83,7 @@ from kubepulse.kb.model import SEVERITIES, severity_rank
 from kubepulse.service.metrics import STORE_SECONDS
 from kubepulse.snapshot.formats import utc_now
 from kubepulse.store import events as event_ops
+from kubepulse.store import fixes as fix_ops
 from kubepulse.store.events import EventFilter, EventObservation, MergeStats
 from kubepulse.store.models import (
     AnalysisRecord,
@@ -87,6 +92,7 @@ from kubepulse.store.models import (
     Change,
     Detection,
     Finding,
+    FixRecord,
     IncidentLink,
     IncidentRecord,
     IncidentTriggerRecord,
@@ -478,6 +484,7 @@ def provider_call_document(row: ProviderCall) -> dict[str, Any]:
         "cost_usd": row.cost_usd,
         "suggestion_id": row.suggestion_id,
         "analysis_id": row.analysis_id,
+        "fix_id": row.fix_id,
     }
 
 
@@ -1618,8 +1625,8 @@ class Store:
 
         Counting and inserting happen in one transaction that holds the start lock: core's write
         lock in this process, plus a transaction-scoped advisory lock on Postgres, so two replicas
-        cannot both see room under a limit and both insert. Active incident analyses count toward
-        `concurrent` too (api.md, "Rate limits and safety").
+        cannot both see room under a limit and both insert. Active incident analyses and fixes that
+        are being planned count toward `concurrent` too (api.md, "Rate limits and safety").
         """
         now = self._clock()
         swept = self.sweep_remediations(stale_before=stale_before)  # kept even when a limit refuses
@@ -1633,9 +1640,9 @@ class Store:
             same = [r.id for r in active if r.finding_id == finding_id]
             if len(same) >= per_finding:
                 raise LimitError("per_finding", same)
-            analyses = self._active_analysis_ids(session)
-            if len(active) + len(analyses) >= concurrent:
-                raise LimitError("concurrent", [*(r.id for r in active), *analyses])
+            others = [*self._active_analysis_ids(session), *fix_ops.active_ids(session)]
+            if len(active) + len(others) >= concurrent:
+                raise LimitError("concurrent", [*(r.id for r in active), *others])
             row = Remediation(
                 id=remediation_id,
                 finding_id=finding_id,
@@ -1767,7 +1774,7 @@ class Store:
 
     def add_provider_calls(self, records: Sequence[Mapping[str, Any]]) -> None:
         """Store ProviderCall documents and count them on their remediation or incident analysis
-        (one transaction)."""
+        (one transaction). A fix has no count: its calls are found by their `fix_id`."""
         if not records:
             return
         with self._write("provider_calls_add") as session:
@@ -1793,6 +1800,7 @@ class Store:
                         cost_usd=doc.get("cost_usd"),
                         suggestion_id=doc.get("suggestion_id"),
                         analysis_id=doc.get("analysis_id"),
+                        fix_id=doc.get("fix_id"),
                     )
                 )
                 if doc.get("suggestion_id"):
@@ -1810,7 +1818,12 @@ class Store:
                     analysis.provider_calls = analysis.provider_calls + count
 
     def list_provider_calls(
-        self, *, suggestion_id: str | None = None, analysis_id: str | None = None, limit: int = 100
+        self,
+        *,
+        suggestion_id: str | None = None,
+        analysis_id: str | None = None,
+        fix_id: str | None = None,
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         with self._read("provider_calls_list") as session:
             query = select(ProviderCall)
@@ -1818,8 +1831,17 @@ class Store:
                 query = query.where(ProviderCall.suggestion_id == suggestion_id)
             if analysis_id is not None:
                 query = query.where(ProviderCall.analysis_id == analysis_id)
+            if fix_id is not None:
+                query = query.where(ProviderCall.fix_id == fix_id)
             rows = session.scalars(query.order_by(ProviderCall.seq).limit(limit)).all()
             return [provider_call_document(r) for r in rows]
+
+    def last_provider_outcome(self) -> str | None:
+        """How the last request to the model ended, for any feature. One that was cancelled says nothing
+        about the model and does not count."""
+        with self._read("provider_calls_last") as session:
+            query = select(ProviderCall.outcome).where(ProviderCall.outcome != "cancelled")
+            return session.scalars(query.order_by(ProviderCall.seq.desc()).limit(1)).first()
 
     def prune_provider_calls(self, retention_days: int, *, now: datetime | None = None) -> int:
         cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1902,7 +1924,8 @@ class Store:
            queued, running, or completed with outcome `ok` or `insufficient_context` is returned as
            it is (`reused`: no new job, no provider call);
         2. otherwise `per_incident` active analyses of the incident raise LimitError("per_incident"),
-           and `concurrent` active remediation and analysis jobs together LimitError("concurrent");
+           and `concurrent` active remediation and analysis jobs and fixes that are being planned
+           together LimitError("concurrent");
         3. otherwise the job is inserted and its id appended to the incident's `analyses` link.
 
         Analyses still active with `updated_at` before `stale_before` are failed first as
@@ -1947,8 +1970,9 @@ class Store:
                     .order_by(Remediation.created_at.desc(), Remediation.id.desc())
                 )
             )
-            if len(active) + len(remediations) >= concurrent:
-                raise LimitError("concurrent", [*(str(i) for i, _ in active), *remediations])
+            others = [*remediations, *fix_ops.active_ids(session)]
+            if len(active) + len(others) >= concurrent:
+                raise LimitError("concurrent", [*(str(i) for i, _ in active), *others])
             row = AnalysisRecord(
                 id=analysis_id,
                 incident_id=incident_id,
@@ -2826,3 +2850,107 @@ class Store:
     def count_events(self) -> int:
         with self._read("events_count") as session:
             return event_ops.count_rows(session)
+
+    # ------------------------------------------------------------ approved fixes (revision 0014)
+
+    @contextmanager
+    def _decision(self, op: str) -> Iterator[Session]:
+        """A write transaction that nobody else's decision can overlap, on any replica."""
+        with self._write(op) as session:
+            lock_remediation_starts(session)
+            yield session
+
+    def start_fix(
+        self,
+        fix_id: str,
+        *,
+        trigger: fix_ops.Trigger,
+        ask_model: bool,
+        requested_by: str,
+        request_id: str | None,
+        text: str,
+        check: Callable[[fix_ops.Facts], None],
+        audit: fix_ops.Audit | None = None,
+    ) -> dict[str, Any]:
+        """Store a request for a fix (`planning`), unless `check` raises. One decision (store/fixes.py)."""
+        with self._decision("fix_start") as session:
+            return fix_ops.start(
+                session,
+                fix_id,
+                trigger=trigger,
+                ask_model=ask_model,
+                requested_by=requested_by,
+                request_id=request_id,
+                text=text,
+                audit=audit,
+                check=check,
+                now=self._clock(),
+            )
+
+    def change_fix(
+        self, fix_id: str, decide: Callable[[fix_ops.Facts], fix_ops.Change | None]
+    ) -> fix_ops.Changed | None:
+        """One decision about a fix (store/fixes.py): `decide` gets the facts and returns the change,
+        None for no change, or raises. The result is None when nothing was changed."""
+        with self._decision("fix_change") as session:
+            return fix_ops.change(session, fix_id, decide, now=self._clock())
+
+    def get_fix(self, fix_id: str) -> dict[str, Any] | None:
+        with self._read("fix_get") as session:
+            row = session.get(FixRecord, fix_id)
+            return fix_ops.fix_document(row) if row is not None else None
+
+    def list_fixes(self, flt: fix_ops.FixFilter, *, limit: int, cursor: str | None = None) -> Page:
+        """Newest first, by (created_at desc, id desc), without `pack` and `timeline`."""
+        after = decode_cursor(cursor, 2) if cursor else None
+        with self._read("fix_list") as session:
+            rows = session.scalars(fix_ops.list_statement(flt, after=after, limit=limit + 1)).all()
+            last = rows[limit - 1] if len(rows) > limit else None
+            next_cursor = encode_cursor([last.created_at, last.id]) if last is not None else None
+            return Page([fix_ops.fix_summary(row) for row in rows[:limit]], next_cursor)
+
+    def open_fixes(self) -> list[fix_ops.StoredFix]:
+        """Every fix that has not ended, the oldest first. A failed undo that a person has acknowledged
+        counts as ended."""
+        with self._read("fix_open") as session:
+            return [
+                fix_ops.StoredFix(fix_ops.fix_document(row), row.owner, row.ask_model)
+                for row in session.scalars(fix_ops.open_statement())
+            ]
+
+    def fix_counts(self) -> dict[str, int]:
+        with self._read("fix_counts") as session:
+            return fix_ops.counts(session)
+
+    def fix_pause(self) -> fix_ops.Pause | None:
+        """The runtime override of `remediation.fix.paused`, None when nobody has set it."""
+        with self._read("fix_pause") as session:
+            return fix_ops.pause(session)
+
+    def unacknowledged_fix(self) -> str | None:
+        """The fix whose undo failed and that no person has confirmed to have seen."""
+        with self._read("fix_unacknowledged") as session:
+            return fix_ops.unacknowledged(session)
+
+    def recent_choice_ms(self, limit: int = 20) -> list[int]:
+        with self._read("fix_choice_ms") as session:
+            return [int(ms) for ms in session.scalars(fix_ops.choice_ms_statement(limit)) if ms is not None]
+
+    def timeline_fixes(
+        self, *, from_ts: str, to_ts: str, after: Sequence[Any] | None, limit: int
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """(when the fixer wrote, fix) in the window, in timeline order, after the cursor."""
+        with self._read("timeline_fixes") as session:
+            query = select(FixRecord).where(FixRecord.applied_at >= from_ts, FixRecord.applied_at <= to_ts)
+            if after is not None:
+                query = query.where(keyset_after(FixRecord.applied_at, FixRecord.id, "remediation", after))
+            rows = session.scalars(query.order_by(FixRecord.applied_at.desc(), FixRecord.id).limit(limit))
+            return [(str(row.applied_at), fix_ops.fix_summary(row)) for row in rows]
+
+    def prune_fixes(self, retention_days: int, *, now: datetime | None = None) -> int:
+        """Delete fixes that ended before the cutoff; never one that is open or whose failed undo nobody
+        has acknowledged."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write("fixes_prune") as session:
+            result = session.execute(delete(FixRecord).where(fix_ops.ended_before(cutoff)))
+            return int(getattr(result, "rowcount", 0) or 0)

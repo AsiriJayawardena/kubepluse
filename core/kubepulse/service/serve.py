@@ -154,6 +154,8 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
     namespace = args.namespace or os.environ.get("POD_NAMESPACE") or None
     if args.leader_elect and not namespace:
         raise ServeError("leader election needs core's namespace: set POD_NAMESPACE or pass --namespace")
+    if settings.remediation.fix.enabled and not namespace:
+        raise ServeError("approved fixes need core's namespace: set POD_NAMESPACE or pass --namespace")
 
     auth_mode = settings.dashboard.auth.mode
     token_file = args.token_file or (DEFAULT_TOKEN_FILE if auth_mode == "token" else None)

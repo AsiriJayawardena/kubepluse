@@ -53,7 +53,7 @@ export function UpgradeWindowSummary({ window: upgradeWindow, now }: { window: U
   const label = Number.isNaN(since) ? 'Active' : `Active for ${formatDuration((now - since) / 1_000)}`;
   return (
     <span className="kp-cell-stack">
-      <StateLabel state="investigate" label={label} />
+      <StateLabel state="investigate" label={label} value="Active" />
       {upgradeWindow.reasons.length > 0 ? <span className="kp-muted">{upgradeWindow.reasons.join(', ')}</span> : null}
     </span>
   );

@@ -166,6 +166,8 @@ status:
 
 One planned change and its result (data-formats §11, ADR-0011). Core and the fixer talk only through this object, so either can restart, and neither needs the other's network address. It is namespaced and lives only in KubePulse's own namespace (`kubepulse-system`); the fixer looks nowhere else. The CRD is always installed. Objects exist only while `remediation.fix.enabled` is true.
 
+Core may read the kind only in this namespace, and only while the switch is on. So it has an informer of its own that starts with the switch. The generic informers, snapshots and the change journal leave the kind out (data-formats §1).
+
 | Part | Written by | Holds |
 |---|---|---|
 | `spec.trigger`, `spec.planHash`, `spec.expiresAt`, `spec.candidates` | Core, once, at creation | The plan: only candidates whose target the operator allowed |
@@ -273,7 +275,7 @@ The decision table, state by state, is the docstring of `fixer/decide.py`; a tes
 - Everybody else may change metadata only, if RBAC allows it: the garbage collector has to remove finalizers.
 - While the namespace itself is being deleted, its objects may go too. Without that exception an uninstall would hang.
 
-**Retention.** Core deletes ended objects after 7 days, and the oldest above 50. Its store keeps the record for `audit.retentionDays`. A fix in `UndoFailed` is never deleted before a person has acknowledged it.
+**Retention.** Core deletes ended objects after 7 days, and the oldest above 50. A plan that was withdrawn or ran out counts as ended, too. Its store keeps the record for `audit.retentionDays`. A fix in `UndoFailed` is never deleted before a person has acknowledged it.
 
 ## Hardening
 

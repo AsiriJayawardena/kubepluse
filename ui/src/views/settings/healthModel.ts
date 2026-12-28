@@ -16,7 +16,7 @@ import type {
   StoreCheck,
 } from '../../api/types';
 import type { StateKind } from '../../components/status/StateLabel';
-import { formatTimestamp } from '../../lib/format';
+import { count, formatTimestamp } from '../../lib/format';
 
 // ------------------------------------------------------------------ view models
 
@@ -89,10 +89,6 @@ function errorsFact(errors: [string, string][]): Fact {
   };
 }
 
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
 function missingCheck(id: string, title: string): HealthCheck {
   return {
     id,
@@ -120,7 +116,7 @@ function informers(c: InformersCheck | undefined): HealthCheck {
     { label: 'Still loading', value: pending.length === 0 ? 'None' : pending.join(', '), mono: pending.length > 0 },
   ];
   if (c.synced) {
-    return { ...base, state: 'ok', label: 'Synced', summary: `Core has loaded ${plural(c.resources, 'resource type')}.`, explanation: null, facts };
+    return { ...base, state: 'ok', label: 'Synced', summary: `Core has loaded ${count(c.resources, 'resource type')}.`, explanation: null, facts };
   }
   return {
     ...base,
@@ -216,7 +212,7 @@ function metricsStore(c: MetricsStoreCheck | undefined): HealthCheck {
       ...base,
       state: 'investigate',
       label: 'Missing series',
-      summary: `Reachable, but ${plural(missing.length, 'feature has', 'features have')} no samples in the last 5 minutes.`,
+      summary: `Reachable, but ${count(missing.length, 'feature has', 'features have')} no samples in the last 5 minutes.`,
       explanation:
         'A feature with no samples draws an empty chart and gives the detectors nothing to score. Check that the agent\'s otelcol sidecar (or kube-state-metrics) is remote-writing.',
       facts,
@@ -246,7 +242,7 @@ function loops(c: LoopsCheck | undefined): HealthCheck {
       ...base,
       state: 'failed',
       label: 'Stopped',
-      summary: `${plural(stopped.length, 'loop has', 'loops have')} ended on their own.`,
+      summary: `${count(stopped.length, 'loop has', 'loops have')} ended on their own.`,
       explanation:
         'A watch, heartbeat or leader task that stops does not restart by itself, so core reports not ready and the kubelet will restart it. If it keeps happening, read core\'s logs for the first error.',
     };
@@ -256,7 +252,7 @@ function loops(c: LoopsCheck | undefined): HealthCheck {
       ...base,
       state: 'investigate',
       label: 'Failing',
-      summary: `${plural(failing.length, 'loop is', 'loops are')} failing, and core keeps retrying with backoff.`,
+      summary: `${count(failing.length, 'loop is', 'loops are')} failing, and core keeps retrying with backoff.`,
       explanation:
         'Five rounds in a row failed. Core stays ready so one broken API group cannot take the replica out, but what that loop feeds is stale until it recovers.',
     };
@@ -324,7 +320,7 @@ function detectors(c: DetectorsCheck | undefined): { check: HealthCheck; costs: 
       ...base,
       state: 'investigate',
       label: 'Errors',
-      summary: `The last window had ${plural(Math.max(errors.length, 1), 'error')}.`,
+      summary: `The last window had ${count(Math.max(errors.length, 1), 'error')}.`,
       explanation: 'A detector raised an exception while scoring. Core keeps scoring the other detectors and tries again next window; the exception class is listed with each stage.',
     };
   } else if (featureErrors.length > 0) {
@@ -332,7 +328,7 @@ function detectors(c: DetectorsCheck | undefined): { check: HealthCheck; costs: 
       ...base,
       state: 'investigate',
       label: 'Features left out',
-      summary: `${plural(featureErrors.length, 'feature query')} failed in the last window.`,
+      summary: `${count(featureErrors.length, 'feature query')} failed in the last window.`,
       explanation: 'Those features were left out of the last window\'s scoring, so detections that depend on them are weaker. Each failing feature and its error kind is listed below.',
     };
   } else if (!c.running) {
@@ -374,7 +370,7 @@ function incidents(c: IncidentsCheck | undefined): HealthCheck {
   if (!c.running) {
     return { ...base, state: 'progress', label: 'Starting', summary: 'The incident loop has not evaluated yet.', explanation: 'It runs on the leader only, so a standby replica shows this.' };
   }
-  return { ...base, state: 'ok', label: 'Evaluating', summary: `Evaluating every cycle; ${plural(c.open, 'open incident')}.`, explanation: null };
+  return { ...base, state: 'ok', label: 'Evaluating', summary: `Evaluating every cycle; ${count(c.open, 'open incident')}.`, explanation: null };
 }
 
 /** A short, plain reading of the informer's list failure reason. */
@@ -413,7 +409,7 @@ function events(c: EventsCheck | undefined): HealthCheck {
       ...base,
       state: 'investigate',
       label: 'Write errors',
-      summary: `${plural(Math.max(failures, errors.length), 'write')} failed.`,
+      summary: `${count(Math.max(failures, errors.length), 'write')} failed.`,
       explanation: 'Events are buffered in memory and written in batches. While writes fail the buffer grows and the oldest Events can be dropped; "Recent events" lists can be behind.',
     };
   }
@@ -423,7 +419,7 @@ function events(c: EventsCheck | undefined): HealthCheck {
   if (!c.synced) {
     return { ...base, state: 'progress', label: 'Syncing', summary: 'The Events watch is loading the first list.', explanation: null };
   }
-  return { ...base, state: 'ok', label: 'Storing', summary: `${plural(c.rows ?? 0, 'row')} stored, ${c.buffer} waiting to be written.`, explanation: null };
+  return { ...base, state: 'ok', label: 'Storing', summary: `${count(c.rows ?? 0, 'row')} stored, ${c.buffer} waiting to be written.`, explanation: null };
 }
 
 /**

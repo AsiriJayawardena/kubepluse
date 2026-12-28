@@ -42,3 +42,7 @@
 .kp-comes-late {
   @include motion.comes-late;
 }
+
+[data-kp-row][data-kp-leaving] {
+  @include motion.row-leaves;
+}

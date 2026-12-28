@@ -57,6 +57,7 @@ KNOWN_KINDS: dict[tuple[str, str], tuple[str, bool]] = {
     ("kubepulse.example.io", "RolloutMonitor"): ("rolloutmonitors", False),
     ("kubepulse.example.io", "NodeFacts"): ("nodefacts", False),
     ("kubepulse.example.io", "NodeReport"): ("nodereports", False),
+    ("kubepulse.example.io", "RemediationFix"): ("remediationfixes", True),
 }
 
 KUBEPULSE_CRDS = (
@@ -66,6 +67,7 @@ KUBEPULSE_CRDS = (
     ApiResource("kubepulse.example.io", "v1alpha1", "rolloutmonitors", "RolloutMonitor", False, LISTWATCH),
     ApiResource("kubepulse.example.io", "v1alpha1", "nodefacts", "NodeFacts", False, LISTWATCH),
     ApiResource("kubepulse.example.io", "v1alpha1", "nodereports", "NodeReport", False, LISTWATCH),
+    ApiResource("kubepulse.example.io", "v1alpha1", "remediationfixes", "RemediationFix", True, LISTWATCH),
 )
 # Resources a real cluster serves that core must never request (or never build informers for).
 NEVER = (

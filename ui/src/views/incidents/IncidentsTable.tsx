@@ -9,6 +9,7 @@ import { Timestamp } from '../../components/data/Timestamp';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { severityRank } from '../../components/status/severity';
 import { incidentHref } from '../../lib/links';
+import { LiveValue } from '../../motion/LiveValue';
 import { DuringRolloutTag, IncidentStateLabel, PlannedMaintenanceTag } from './IncidentLabels';
 import { affectedText, entityLabel, formatConfidence, INCIDENT_TYPE_LABEL } from './incidentModel';
 
@@ -21,6 +22,8 @@ export interface IncidentsTableProps {
   showState?: boolean;
   /** Leave out the entity (a node page lists its own incidents). */
   hideEntity?: boolean;
+  /** Which incidents are asked for (`viewOf`), on a page with filters or several pages. */
+  view?: string;
 }
 
 /**
@@ -28,7 +31,7 @@ export interface IncidentsTableProps {
  * incident, the likely cause, the rule's confidence, timing, affected pods and nodes. Cards below lg,
  * like the findings table.
  */
-export function IncidentsTable({ label, incidents, now, empty, showState = false, hideEntity = false }: IncidentsTableProps) {
+export function IncidentsTable({ label, incidents, now, empty, showState = false, hideEntity = false, view }: IncidentsTableProps) {
   return (
     <KpTable<IncidentSummary>
       label={label}
@@ -36,6 +39,7 @@ export function IncidentsTable({ label, incidents, now, empty, showState = false
       rowKey={(i) => i.id}
       cardsBelowLg
       cardTitleKey="incident"
+      live={{ noun: 'incident', view }}
       columns={[
         {
           key: 'severity',
@@ -118,7 +122,7 @@ export function IncidentsTable({ label, incidents, now, empty, showState = false
           header: 'Affected',
           sortValue: (i) => i.affected.pods,
           sortLabels: ['fewest pods first', 'most pods first'],
-          render: (i) => affectedText(i.affected),
+          render: (i) => <LiveValue value={affectedText(i.affected)}>{affectedText(i.affected)}</LiveValue>,
         },
       ]}
       empty={empty}

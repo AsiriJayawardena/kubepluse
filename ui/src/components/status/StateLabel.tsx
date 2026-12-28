@@ -11,6 +11,8 @@ import {
   type CarbonIconType,
 } from '@carbon/icons-react';
 
+import { LiveValue } from '../../motion/LiveValue';
+
 /**
  * States (docs/specs/ui-design.md, "Status and severity"):
  *
@@ -53,16 +55,18 @@ export interface StateLabelProps {
   state: StateKind;
   /** The text, always shown: "Healthy", "Silent", "Not ready", "Running", ... */
   label: string;
+  /** What counts as a change, for a label that follows the clock (default: the label). */
+  value?: string;
   className?: string;
 }
 
-/** Icon shape plus text plus colour. */
-export function StateLabel({ state, label, className }: StateLabelProps) {
+/** Icon shape plus text plus colour. A state that changes while it is on the screen gets a tint. */
+export function StateLabel({ state, label, value = label, className }: StateLabelProps) {
   const Icon = ICONS[state];
   return (
-    <span className={['kp-status', `kp-status--${state}`, className].filter(Boolean).join(' ')}>
+    <LiveValue value={`${state} ${value}`} className={['kp-status', `kp-status--${state}`, className].filter(Boolean).join(' ')}>
       <Icon size={16} className="kp-status__icon" aria-hidden="true" />
       <span className="kp-status__text">{label}</span>
-    </span>
+    </LiveValue>
   );
 }

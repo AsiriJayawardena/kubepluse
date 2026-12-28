@@ -3,13 +3,14 @@ import { Link as RouterLink, useParams } from 'react-router';
 
 import { describeError, isApiError } from '../../api/client';
 import { useFinding } from '../../api/hooks';
+import { useKnownFindingTitle } from '../../api/hooks/known';
 import type { FindingDetail, FindingHistoryItem } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
 import { ShowOnMap } from '../../components/data/ShowOnMap';
-import { EmptyState, Loading } from '../../components/data/states';
+import { EmptyState, Loads, SummaryLoading } from '../../components/data/states';
 import { Breakable, EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { isBlank } from '../../lib/blank';
@@ -165,6 +166,7 @@ export function FindingDetailView() {
   const { id = '' } = useParams();
   const query = useFinding(id);
   const finding = query.data;
+  const knownTitle = useKnownFindingTitle(id);
   const notFound = isApiError(query.error) && query.error.notFound && !finding;
 
   const crumbs: Crumb[] = finding?.assessment_id
@@ -175,7 +177,7 @@ export function FindingDetailView() {
     <Grid>
       <Column sm={4} md={8} lg={16}>
         <PageHeader
-          title={finding ? (finding.kb_entry?.title ?? finding.kb_id) : 'Finding'}
+          title={finding ? (finding.kb_entry?.title ?? finding.kb_id) : (knownTitle ?? 'Finding')}
           documentTitle={finding ? `Finding ${finding.kb_id}` : 'Finding'}
           description={finding ? finding.message : <code className="kp-code">{id}</code>}
           breadcrumbs={crumbs}
@@ -186,7 +188,9 @@ export function FindingDetailView() {
         ) : (
           <DataNotices query={query} what="this finding" />
         )}
-        {query.isPending ? <Loading what="the finding" /> : finding ? <FindingBody finding={finding} /> : null}
+        <Loads pending={query.isPending} skeleton={<SummaryLoading what="the finding" rows={8} />}>
+          {finding ? <FindingBody finding={finding} /> : null}
+        </Loads>
       </Column>
     </Grid>
   );

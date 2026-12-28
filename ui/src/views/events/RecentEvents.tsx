@@ -6,9 +6,10 @@ import { useEvents, type EventFilters } from '../../api/hooks/events';
 import type { KubeEvent } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KpTable } from '../../components/data/KpTable';
-import { EmptyState, TableLoading } from '../../components/data/states';
-import { ClampedText, EmptyValue, Mono } from '../../components/data/text';
+import { EmptyState, Loads, TableLoading } from '../../components/data/states';
+import { ClampedText, EmptyValue, Mono, Num } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
+import { viewOf } from '../../components/data/viewOf';
 import { StateLabel } from '../../components/status/StateLabel';
 import { aboutWorkload, eventObjectHref, eventObjectLabel, warningsFirst, type WorkloadTarget } from './eventModel';
 
@@ -63,69 +64,70 @@ export function RecentEvents({ target, now, what }: { target: EventsTarget; now:
         </p>
       ) : null}
       <DataNotices query={failed ?? (warnings.data ? warnings : normals)} what={what} />
-      {pending ? (
-        <TableLoading what={what} columns={['Type', 'Reason', 'Message', 'Count', 'Last seen']} rows={3} />
-      ) : warnings.data || normals.data ? (
-        <>
-          <KpTable<KubeEvent>
-            label={`Recent events: ${what}`}
-            cardsBelowMd
-            rows={shown}
-            rowKey={(e) => e.id}
-            columns={[
-              { key: 'type', header: 'Type', render: (e) => <TypeCell type={e.type} /> },
-              { key: 'reason', header: 'Reason', render: (e) => e.reason },
-              ...(workload
-                ? [
-                    {
-                      key: 'object',
-                      header: 'Object',
-                      render: (e: KubeEvent) => {
-                        const href = eventObjectHref(e.regarding);
-                        return href ? (
-                          <Link as={RouterLink} to={href}>
-                            {eventObjectLabel(e.regarding)}
-                          </Link>
-                        ) : (
-                          <Mono>{eventObjectLabel(e.regarding)}</Mono>
-                        );
+      <Loads pending={pending} skeleton={<TableLoading what={what} columns={['Type', 'Reason', 'Message', 'Count', 'Last seen']} rows={3} />}>
+        {warnings.data || normals.data ? (
+          <>
+            <KpTable<KubeEvent>
+              label={`Recent events: ${what}`}
+              cardsBelowMd
+              live={{ noun: 'event', view: `${all} ${viewOf(warnings)} ${viewOf(normals)}` }}
+              rows={shown}
+              rowKey={(e) => e.id}
+              columns={[
+                { key: 'type', header: 'Type', render: (e) => <TypeCell type={e.type} /> },
+                { key: 'reason', header: 'Reason', render: (e) => e.reason },
+                ...(workload
+                  ? [
+                      {
+                        key: 'object',
+                        header: 'Object',
+                        render: (e: KubeEvent) => {
+                          const href = eventObjectHref(e.regarding);
+                          return href ? (
+                            <Link as={RouterLink} to={href}>
+                              {eventObjectLabel(e.regarding)}
+                            </Link>
+                          ) : (
+                            <Mono>{eventObjectLabel(e.regarding)}</Mono>
+                          );
+                        },
                       },
-                    },
-                  ]
-                : []),
-              { key: 'note', header: 'Message', render: (e) => (e.note ? <ClampedText text={e.note} /> : <EmptyValue label="No message" />) },
-              { key: 'count', header: 'Count', render: (e) => <span className="kp-num">{e.count}</span> },
-              { key: 'ts', header: 'Last seen', render: (e) => <Timestamp iso={e.ts} relativeTo={now} /> },
-              {
-                key: 'controller',
-                header: 'Reported by',
-                render: (e) => (e.reporting_controller ? <code className="kp-code">{e.reporting_controller}</code> : <EmptyValue label="Not reported" />),
-              },
-            ]}
-            empty={
-              <EmptyState title="No events stored">
-                KubePulse has no Kubernetes Event for {workload ? 'this workload' : 'this node'}. Events are kept for the retention period
-                (collection.events.retentionDays).
-              </EmptyState>
-            }
-          />
-          {!all && (rows.length > RECENT_EVENTS_SHOWN || more) ? (
-            <Button kind="tertiary" size="sm" onClick={() => void showAll()}>
-              Show all events
-            </Button>
-          ) : null}
-          {all && more ? (
-            <Button
-              kind="tertiary"
-              size="sm"
-              onClick={() => void showAll()}
-              disabled={warnings.isFetchingNextPage || normals.isFetchingNextPage}
-            >
-              {warnings.isFetchingNextPage || normals.isFetchingNextPage ? 'Loading…' : 'Load more events'}
-            </Button>
-          ) : null}
-        </>
-      ) : null}
+                    ]
+                  : []),
+                { key: 'note', header: 'Message', render: (e) => (e.note ? <ClampedText text={e.note} /> : <EmptyValue label="No message" />) },
+                { key: 'count', header: 'Count', render: (e) => <Num value={e.count} /> },
+                { key: 'ts', header: 'Last seen', render: (e) => <Timestamp iso={e.ts} relativeTo={now} /> },
+                {
+                  key: 'controller',
+                  header: 'Reported by',
+                  render: (e) => (e.reporting_controller ? <code className="kp-code">{e.reporting_controller}</code> : <EmptyValue label="Not reported" />),
+                },
+              ]}
+              empty={
+                <EmptyState title="No events stored">
+                  KubePulse has no Kubernetes Event for {workload ? 'this workload' : 'this node'}. Events are kept for the retention period
+                  (collection.events.retentionDays).
+                </EmptyState>
+              }
+            />
+            {!all && (rows.length > RECENT_EVENTS_SHOWN || more) ? (
+              <Button kind="tertiary" size="sm" onClick={() => void showAll()}>
+                Show all events
+              </Button>
+            ) : null}
+            {all && more ? (
+              <Button
+                kind="tertiary"
+                size="sm"
+                onClick={() => void showAll()}
+                disabled={warnings.isFetchingNextPage || normals.isFetchingNextPage}
+              >
+                {warnings.isFetchingNextPage || normals.isFetchingNextPage ? 'Loading…' : 'Load more events'}
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </Loads>
     </>
   );
 }

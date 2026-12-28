@@ -5,12 +5,13 @@ import { Link as RouterLink, useParams } from 'react-router';
 
 import { describeError, isApiError } from '../../api/client';
 import { useIncident } from '../../api/hooks/incidents';
+import { useKnownIncident } from '../../api/hooks/known';
 import type { IncidentDetail, IncidentMaintenance } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { Section } from '../../components/data/Section';
 import { ShowOnMap } from '../../components/data/ShowOnMap';
-import { EmptyState, Loading } from '../../components/data/states';
+import { EmptyState, Loads, SummaryLoading } from '../../components/data/states';
 import { Disclosure, EmptyValue, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
@@ -355,14 +356,16 @@ export function IncidentDetailView() {
   const query = useIncident(id);
   const now = useNow(5_000);
   const missing = isApiError(query.error) && (query.error.notFound || query.error.status === 422) && !query.data;
-  const title = query.data ? incidentTitle(query.data) : 'Incident';
+  const known = useKnownIncident(id);
+  const incident = query.data ?? known;
+  const title = incident ? incidentTitle(incident) : 'Incident';
 
   return (
     <Grid>
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title={title}
-          documentTitle={query.data ? title : `Incident ${id}`}
+          documentTitle={incident ? title : `Incident ${id}`}
           breadcrumbs={CRUMBS}
           description={
             <>
@@ -380,7 +383,9 @@ export function IncidentDetailView() {
         ) : (
           <DataNotices query={query} what="this incident" />
         )}
-        {query.isPending ? <Loading what={`incident ${id}`} /> : query.data ? <IncidentBody incident={query.data} now={now} /> : null}
+        <Loads pending={query.isPending} skeleton={<SummaryLoading what={`incident ${id}`} rows={8} />}>
+          {query.data ? <IncidentBody incident={query.data} now={now} /> : null}
+        </Loads>
       </Column>
     </Grid>
   );

@@ -14,7 +14,7 @@ import { TimeWindowPicker } from '../../components/charts/TimeWindowPicker';
 import { useTimeWindow } from '../../components/charts/useTimeWindow';
 import { Section } from '../../components/data/Section';
 import { DataNotices } from '../../components/data/DataNotices';
-import { Loading, NotReported } from '../../components/data/states';
+import { Loading, Loads, NotReported } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { SEVERITIES } from '../../components/status/severity';
@@ -22,6 +22,7 @@ import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { assessmentHref, incidentsHref, rolloutHref } from '../../lib/links';
 import { useNow } from '../../lib/useNow';
+import { LiveValue } from '../../motion/LiveValue';
 import { assessmentState } from '../readiness/assessmentState';
 import { RecommendationLabel } from '../rollouts/RolloutLabels';
 import { versionsText } from '../rollouts/rolloutModel';
@@ -45,7 +46,7 @@ function OverviewTile({ label, value, children, link }: OverviewTileProps) {
       <h3 id={id} className="kp-tile__label">
         {label}
       </h3>
-      <div className="kp-tile__value">{value}</div>
+      <div className="kp-tile__value">{typeof value === 'object' ? value : <LiveValue value={String(value)}>{value}</LiveValue>}</div>
       {children ? <div className="kp-tile__meta">{children}</div> : null}
       {link ? (
         <Link as={RouterLink} to={link.to} className="kp-tile__link" renderIcon={ArrowRight}>
@@ -327,13 +328,13 @@ const ClusterMetrics = memo(function ClusterMetrics() {
 function TilesLoading() {
   return (
     <Loading what="the cluster overview">
-      <Grid className="kp-tiles">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Column key={i} sm={4} md={4} lg={4} className="kp-tiles__cell">
+      <TileGrid>
+        {[false, false, false, false, true, false, false].map((wide, i) => (
+          <Cell key={i} wide={wide}>
             <SkeletonPlaceholder className="kp-tile-skeleton" />
-          </Column>
+          </Cell>
         ))}
-      </Grid>
+      </TileGrid>
     </Loading>
   );
 }
@@ -348,7 +349,7 @@ export function OverviewView() {
   const now = useNow(10_000);
 
   return (
-    <Grid>
+    <Grid className="kp-in-order">
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title="Cluster overview"
@@ -366,7 +367,9 @@ export function OverviewView() {
           <h2 id="kp-health-heading" className="kp-section__title">
             Health
           </h2>
-          {query.isPending ? <TilesLoading /> : query.data ? <HealthTiles data={query.data} /> : null}
+          <Loads pending={query.isPending} skeleton={<TilesLoading />}>
+            {query.data ? <HealthTiles data={query.data} /> : null}
+          </Loads>
         </section>
       </Column>
       <Column sm={4} md={8} lg={16}>

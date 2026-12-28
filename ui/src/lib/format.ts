@@ -36,6 +36,11 @@ export function formatPercent(ratio: number): string {
   return `${Number.isInteger(pct) ? pct.toFixed(0) : pct.toFixed(1)}%`;
 }
 
+/** `1 pod`, `1,200 pods`. */
+export function count(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+}
+
 /** `v1.31.2` or `1.31` → minor 31 (major 1 only); null otherwise. */
 export function minorOf(version: string | null | undefined): number | null {
   const match = /^v?1\.(\d+)(?:\.|$|-|\+)/.exec(version ?? '');

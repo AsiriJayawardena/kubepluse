@@ -8,9 +8,9 @@
  */
 import type { ClusterMap, MapApp, MapGroup, MapGuard, MapNode, MapPod, MapSelection, MapWay } from '../../api/types';
 import { listed, resourceWords } from '../../lib/behind';
-import { formatTimestamp } from '../../lib/format';
+import { count, formatTimestamp } from '../../lib/format';
 import { readableSearch } from '../../lib/links';
-import { appName, count, groupTitle, isNeedy, needWords, needyPods } from './mapWords';
+import { appName, groupTitle, isNeedy, needWords, needyPods } from './mapWords';
 
 // ------------------------------------------------------------------ parts and the address
 

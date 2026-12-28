@@ -5,7 +5,8 @@ import { useFindings, type FindingListFilters } from '../../api/hooks/findings';
 import type { Severity } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
-import { EmptyState, TableLoading } from '../../components/data/states';
+import { EmptyState, Loads, TableLoading } from '../../components/data/states';
+import { viewOf } from '../../components/data/viewOf';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { SEVERITIES, SEVERITY_LABEL } from '../../components/status/severity';
 import { CLUSTER_SCOPED, filterChoices } from '../readiness/readinessModel';
@@ -101,29 +102,30 @@ export function FindingsView() {
           </Select>
         </ResponsiveFilters>
         <DataNotices query={query} what="findings" />
-        {query.isPending ? (
-          <TableLoading what="findings" columns={['Severity', 'Finding', 'Object', 'Field', 'Message']} rows={4} />
-        ) : query.data ? (
-          <>
-            <FindingsTable
-              label="Findings"
-              findings={items}
-              showStatus={status !== 'open'}
-              empty={
-                <EmptyState title={narrowed || status !== 'open' ? 'No findings match these filters' : 'No open findings'}>
-                  {narrowed || status !== 'open'
-                    ? 'Change or clear the filters to see more.'
-                    : 'Nothing needs attention. Run an assessment on the Upgrade readiness page to check a target version.'}
-                </EmptyState>
-              }
-            />
-            {query.hasNextPage ? (
-              <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
-                {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load more findings'}
-              </Button>
-            ) : null}
-          </>
-        ) : null}
+        <Loads pending={query.isPending} skeleton={<TableLoading what="findings" columns={['Severity', 'Finding', 'Object', 'Field', 'Message']} rows={4} />}>
+          {query.data ? (
+            <>
+              <FindingsTable
+                label="Findings"
+                findings={items}
+                showStatus={status !== 'open'}
+                view={viewOf(query, filters)}
+                empty={
+                  <EmptyState title={narrowed || status !== 'open' ? 'No findings match these filters' : 'No open findings'}>
+                    {narrowed || status !== 'open'
+                      ? 'Change or clear the filters to see more.'
+                      : 'Nothing needs attention. Run an assessment on the Upgrade readiness page to check a target version.'}
+                  </EmptyState>
+                }
+              />
+              {query.hasNextPage ? (
+                <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+                  {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load more findings'}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </Loads>
       </Column>
     </Grid>
   );

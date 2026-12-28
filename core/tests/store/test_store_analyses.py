@@ -186,6 +186,7 @@ def test_the_analyses_revision_upgrades_a_populated_store_and_downgrades_cleanly
     }
     upgrade(engine, REVISION)
     assert Store(engine).get_analysis("a_0000000000000001") is None  # recreated empty
+    upgrade(engine)  # today's models read the columns later revisions add (0014: provider_calls.fix_id)
     assert len(Store(engine).list_provider_calls()) == 2
     upgrade(engine)  # idempotent at head
 

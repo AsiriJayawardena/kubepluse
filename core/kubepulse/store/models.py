@@ -12,9 +12,9 @@ and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remedi
 (revision 0008), `rollouts.settled_at` (revision 0009), the Phase 4 API track
 `settings_overrides` (revision 0010), pull-request mode's `remediations.pull_request` (revision
 0011), planned maintenance's `incidents.during_maintenance` and `incidents.maintenance`
-(revision 0012) and late windows' `detections.evaluated_at` and `detections.late` (revision
-0013). Later tracks add their own tables in new Alembic revisions;
-nothing here assumes they are absent.
+(revision 0012), late windows' `detections.evaluated_at` and `detections.late` (revision
+0013), and approved fixes' `fixes` plus `provider_calls.fix_id` (revision 0014). Later tracks add
+their own tables in new Alembic revisions; nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -200,7 +200,7 @@ class ProviderCall(Base):
     `prompt_redacted` is the redacted prompt exactly as sent; `response` is the model's content as
     returned (placeholders included). Kept for `audit.retentionDays`. `suggestion_id` names a
     remediation job (`kind` remediation), `analysis_id` an incident analysis (`kind`
-    incident_analysis, revision 0007).
+    incident_analysis, revision 0007), `fix_id` a fix (`kind` fix_choice, revision 0014).
     """
 
     __tablename__ = "provider_calls"
@@ -223,12 +223,14 @@ class ProviderCall(Base):
     cost_usd: Mapped[float | None] = mapped_column(Float)
     suggestion_id: Mapped[str | None] = mapped_column(String(32))
     analysis_id: Mapped[str | None] = mapped_column(String(32))
+    fix_id: Mapped[str | None] = mapped_column(String(32))
 
     __table_args__ = (
         Index("ux_provider_calls_id", "id", unique=True),
         Index("ix_provider_calls_ts", "ts", "id"),
         Index("ix_provider_calls_suggestion", "suggestion_id"),
         Index("ix_provider_calls_analysis", "analysis_id"),  # revision 0007
+        Index("ix_provider_calls_fix", "fix_id"),  # revision 0014
     )
 
 
@@ -271,6 +273,55 @@ class AnalysisRecord(Base):
         Index("ix_analyses_pack", "incident_id", "prompt_sha256"),
         Index("ix_analyses_state", "state", "updated_at"),
         Index("ix_analyses_completed", "completed_at", "id"),
+    )
+
+
+class FixRecord(Base):
+    """An approved fix, from the request to its end (data-formats §11; revision 0014). The queries and
+    the states live in `store/fixes.py`.
+
+    - `candidates`, `choice`, `approval`, `verification`, `undo`, `pack` and `timeline` hold the parts of
+      the §11 document. `pack` keeps ids, kinds and sources only.
+    - `owner` is the core process that plans it, null until a leader picked the request up. `ask_model`
+      is false when the request asked for the fixed order. Neither is part of the document.
+    - `choice_ms` is how long the model took, when a model picked. `applied_at` is the time of the write,
+      once the fixer has said so. `acknowledged_at` is when a person confirmed a failed undo.
+    """
+
+    __tablename__ = "fixes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    state: Mapped[str] = mapped_column(String(20))
+    trigger_type: Mapped[str] = mapped_column(String(16))
+    trigger_id: Mapped[str] = mapped_column(String(64))
+    ask_model: Mapped[bool] = mapped_column(Boolean)
+    requested_by: Mapped[str] = mapped_column(String(256))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    owner: Mapped[str | None] = mapped_column(String(128))
+    plan_hash: Mapped[str | None] = mapped_column(String(64))
+    candidates: Mapped[list[Any]] = mapped_column(default=list)
+    dropped: Mapped[list[Any]] = mapped_column(default=list)
+    choice: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    choice_ms: Mapped[int | None] = mapped_column(Integer)
+    approval: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    verification: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    undo: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    pack: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    timeline: Mapped[list[Any]] = mapped_column(default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(TS)
+    updated_at: Mapped[str] = mapped_column(TS)
+    expires_at: Mapped[str | None] = mapped_column(TS)
+    applied_at: Mapped[str | None] = mapped_column(TS)
+    completed_at: Mapped[str | None] = mapped_column(TS)
+    acknowledged_at: Mapped[str | None] = mapped_column(TS)
+
+    __table_args__ = (
+        Index("ix_fixes_created", "created_at", "id"),
+        Index("ix_fixes_state", "state", "created_at"),
+        Index("ix_fixes_trigger", "trigger_type", "trigger_id", "created_at"),
+        Index("ix_fixes_applied", "applied_at", "id"),
+        Index("ix_fixes_completed", "completed_at"),
     )
 
 

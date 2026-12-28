@@ -145,7 +145,8 @@ export function AppShell() {
       >
         <BehindBanner />
         <TitleFocusContext.Provider value={titleWaits}>
-          <Outlet />
+          {/* Another address is another page: nothing on it changed, it is new. */}
+          <Outlet key={pathname} />
         </TitleFocusContext.Provider>
       </Content>
       <ToastRegion />

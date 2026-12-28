@@ -4,13 +4,10 @@ import { Link as RouterLink } from 'react-router';
 import { StatList } from '../../components/data/StatList';
 import { NotReported } from '../../components/data/states';
 import { Disclosure, Mono } from '../../components/data/text';
+import { count } from '../../lib/format';
 import { nodeHref } from '../../lib/links';
 import { useKbIndex } from '../findings/useKbTitles';
 import { describeNotApplicable, readAnalyzerErrors, readCoverage } from './readinessModel';
-
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
 
 /**
  * Coverage note (dashboard-ui skill, "/readiness"): how many KB entries apply and were evaluated,
@@ -57,7 +54,7 @@ export function CoverageNotes({ coverage, errors }: { coverage: unknown; errors:
 
       {problems.length > 0 ? (
         <>
-          <h3 className="kp-subheading">Could not check ({plural(problems.length, 'object')})</h3>
+          <h3 className="kp-subheading">Could not check ({count(problems.length, 'object')})</h3>
           <ul className="kp-notes-list">
             {problems.map((p, i) => (
               <li key={i}>
@@ -90,7 +87,7 @@ export function CoverageNotes({ coverage, errors }: { coverage: unknown; errors:
 
       {view.notEvaluated.length > 0 ? (
         <>
-          <h3 className="kp-subheading">Not evaluated ({plural(view.notEvaluated.length, 'object')})</h3>
+          <h3 className="kp-subheading">Not evaluated ({count(view.notEvaluated.length, 'object')})</h3>
           <ul className="kp-notes-list">
             {view.notEvaluated.map((item, i) => (
               <li key={i}>
@@ -111,7 +108,7 @@ export function CoverageNotes({ coverage, errors }: { coverage: unknown; errors:
 
       {view.notApplicable.length > 0 ? (
         <>
-          <h3 className="kp-subheading">Not applicable ({plural(view.notApplicable.length, 'entry', 'entries')})</h3>
+          <h3 className="kp-subheading">Not applicable ({count(view.notApplicable.length, 'entry', 'entries')})</h3>
           <p className="kp-muted">The version matched, but the entry is about something this cluster doesn&apos;t run.</p>
           <ul className="kp-entry-list">
             {view.notApplicable.map((item) => {

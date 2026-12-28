@@ -72,12 +72,14 @@ export interface DetectionsTableProps {
   showMode?: boolean;
   now?: number;
   empty: ReactNode;
+  /** Which detections are asked for (`viewOf`), on a page with filters or several pages. */
+  view?: string;
 }
 
 const MODE_LABEL: Readonly<Record<string, string>> = { baseline: 'Baseline', step: 'Step', cohort: 'Cohort' };
 
 /** Detections newest first: time, detector, risk band, explanation and contributing signals. */
-export function DetectionsTable({ label, detections, showEntity = false, showMode = false, now, empty }: DetectionsTableProps) {
+export function DetectionsTable({ label, detections, showEntity = false, showMode = false, now, empty, view }: DetectionsTableProps) {
   return (
     <KpTable<Detection>
       label={label}
@@ -142,6 +144,7 @@ export function DetectionsTable({ label, detections, showEntity = false, showMod
       expandLabel={(d) => `Show when this detection on ${d.entity} was scored`}
       cardsBelowMd
       cardTitleKey="risk"
+      live={{ noun: 'detection', view }}
       empty={empty}
     />
   );

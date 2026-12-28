@@ -4,7 +4,7 @@ import { HEALTH_POLL_MS, useReadiness } from '../../api/hooks/health';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KpTable } from '../../components/data/KpTable';
 import { Section } from '../../components/data/Section';
-import { EmptyState, Loading, NotReported } from '../../components/data/states';
+import { EmptyState, Loading, Loads, NotReported } from '../../components/data/states';
 import { Disclosure, Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
@@ -132,33 +132,33 @@ export function SystemHealth({ now }: { now: number }) {
       description={`Core's own readiness checks, re-read every ${formatDuration(HEALTH_POLL_MS / 1000)}.`}
     >
       <DataNotices query={query} what="core's readiness checks" />
-      {query.isPending ? (
-        <Loading what="core's readiness checks" />
-      ) : health ? (
-        <>
-          <Verdict health={health} />
-          <ul className="kp-health" aria-label="Readiness checks">
-            {health.checks.map((check) => (
-              <CheckCard key={check.id} check={check} now={now} />
-            ))}
-          </ul>
-          <p className="kp-muted">
-            Last checked <Timestamp iso={new Date(query.dataUpdatedAt).toISOString()} relativeTo={now} />.
-          </p>
-          <DetectorCosts costs={health.costs} />
-          {health.featureErrors.length > 0 ? <FeatureErrors errors={health.featureErrors} /> : null}
-          {query.data ? (
-            <Disclosure label="Show the raw readiness answer" openLabel="Hide the raw readiness answer">
-              {health.unknown.length > 0 ? (
-                <p className="kp-muted">
-                  Checks this page has no reading for: <Mono>{health.unknown.join(', ')}</Mono>.
-                </p>
-              ) : null}
-              <pre className="kp-json">{JSON.stringify(query.data, null, 2)}</pre>
-            </Disclosure>
-          ) : null}
-        </>
-      ) : null}
+      <Loads pending={query.isPending} skeleton={<Loading what="core's readiness checks" />}>
+        {health ? (
+          <>
+            <Verdict health={health} />
+            <ul className="kp-health" aria-label="Readiness checks">
+              {health.checks.map((check) => (
+                <CheckCard key={check.id} check={check} now={now} />
+              ))}
+            </ul>
+            <p className="kp-muted">
+              Last checked <Timestamp iso={new Date(query.dataUpdatedAt).toISOString()} relativeTo={now} />.
+            </p>
+            <DetectorCosts costs={health.costs} />
+            {health.featureErrors.length > 0 ? <FeatureErrors errors={health.featureErrors} /> : null}
+            {query.data ? (
+              <Disclosure label="Show the raw readiness answer" openLabel="Hide the raw readiness answer">
+                {health.unknown.length > 0 ? (
+                  <p className="kp-muted">
+                    Checks this page has no reading for: <Mono>{health.unknown.join(', ')}</Mono>.
+                  </p>
+                ) : null}
+                <pre className="kp-json">{JSON.stringify(query.data, null, 2)}</pre>
+              </Disclosure>
+            ) : null}
+          </>
+        ) : null}
+      </Loads>
     </Section>
   );
 }

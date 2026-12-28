@@ -8,10 +8,12 @@ import { LIVE_TIMELINE_TYPES, useChange, useChanges, useTimeline, type ActorFilt
 import { useEvents } from '../../api/hooks/events';
 import type { Change, KubeEvent, TimelineItem, TimelineType } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
+import { LiveList } from '../../components/data/LiveList';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { Mono } from '../../components/data/text';
-import { EmptyState, Loading } from '../../components/data/states';
+import { EmptyState, Loading, Loads } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
+import { viewOf } from '../../components/data/viewOf';
 import { Notice } from '../../components/feedback';
 import { RiskLabel } from '../../components/status/RiskLabel';
 import { StateLabel } from '../../components/status/StateLabel';
@@ -22,6 +24,8 @@ import { findingHref, incidentHref, nodeHref, rolloutHref } from '../../lib/link
 import { nodeNameOf, objectKeyLabel } from '../../lib/objects';
 import { riskFromTitle } from '../../lib/risk';
 import { useNow } from '../../lib/useNow';
+import type { Shown } from '../../motion/useLeaving';
+import { rowMark } from '../../motion/useLiveRows';
 import { eventObjectHref } from '../events/eventModel';
 import { ChangeDetails } from './ChangeDetails';
 
@@ -286,16 +290,18 @@ function StepRow({ item, now }: { item: TimelineItem; now: number }) {
 }
 
 /** Items grouped by UTC day, newest first (the API's order). */
-function groupByDay(items: readonly TimelineItem[]): { day: string; items: TimelineItem[] }[] {
-  const groups: { day: string; items: TimelineItem[] }[] = [];
-  for (const item of items) {
-    const day = (formatTimestamp(item.ts) ?? item.ts).slice(0, 10);
+function groupByDay(shown: readonly Shown<TimelineItem>[]): { day: string; items: Shown<TimelineItem>[] }[] {
+  const groups: { day: string; items: Shown<TimelineItem>[] }[] = [];
+  for (const entry of shown) {
+    const day = (formatTimestamp(entry.item.ts) ?? entry.item.ts).slice(0, 10);
     const last = groups.at(-1);
-    if (last && last.day === day) last.items.push(item);
-    else groups.push({ day, items: [item] });
+    if (last && last.day === day) last.items.push(entry);
+    else groups.push({ day, items: [entry] });
   }
   return groups;
 }
+
+const idOf = (item: TimelineItem) => `${item.type}-${item.ref}-${item.ts}`;
 
 /**
  * Route `/timeline`: config changes from the change journal, findings, incidents, detections,
@@ -317,7 +323,6 @@ export function TimelineView() {
   const events = useEvents({ windowHours, type: 'Warning' }, { enabled: types.includes('event'), pageSize: 500 });
   const eventById = useMemo(() => new Map((events.data?.pages ?? []).flatMap((p) => p.items).map((e) => [e.id, e])), [events.data]);
   const items = useMemo(() => timeline.data?.pages.flatMap((page) => page.items) ?? [], [timeline.data]);
-  const groups = useMemo(() => groupByDay(items), [items]);
 
   function toggleType(type: TimelineType, checked: boolean) {
     setTypes((current) =>
@@ -380,43 +385,47 @@ export function TimelineView() {
         ) : (
           <>
             <DataNotices query={timeline} what="the timeline" />
-            {timeline.isPending ? (
-              <Loading what="the timeline" />
-            ) : timeline.data ? (
-              items.length === 0 ? (
-                <EmptyState title="Nothing in this window">
-                  Widen the time window, or include controller changes under "Changes by".
-                </EmptyState>
-              ) : (
+            <Loads pending={timeline.isPending} skeleton={<Loading what="the timeline" />}>
+              {timeline.data ? (
                 <>
-                  {groups.map((group) => (
-                    <section key={group.day} className="kp-timeline__day" aria-label={group.day}>
-                      <h2 className="kp-timeline__day-title">{group.day}</h2>
-                      <ol className="kp-timeline">
-                        {group.items.map((item) => (
-                          <li key={`${item.type}-${item.ref}-${item.ts}`} className="kp-timeline__item">
-                            {item.type === 'change' ? (
-                              <ChangeRow item={item} change={changeById.get(item.ref)} now={now} />
-                            ) : item.type === 'finding' ? (
-                              <FindingRow item={item} now={now} />
-                            ) : item.type === 'incident' ? (
-                              <IncidentRow item={item} now={now} />
-                            ) : item.type === 'detection' ? (
-                              <DetectionRow item={item} now={now} />
-                            ) : item.type === 'remediation' ? (
-                              <RemediationRow item={item} now={now} />
-                            ) : item.type === 'step' ? (
-                              <StepRow item={item} now={now} />
-                            ) : item.type === 'event' ? (
-                              <EventRow item={item} event={eventById.get(item.ref)} now={now} />
-                            ) : (
-                              <p>{item.title}</p>
-                            )}
-                          </li>
-                        ))}
-                      </ol>
-                    </section>
-                  ))}
+                  <LiveList rows={items} idOf={idOf} live={{ noun: 'item', view: viewOf(timeline, params) }}>
+                    {(shown) =>
+                      shown.length === 0 ? (
+                        <EmptyState title="Nothing in this window">
+                          Widen the time window, or include controller changes under "Changes by".
+                        </EmptyState>
+                      ) : (
+                        groupByDay(shown).map((group) => (
+                          <section key={group.day} className="kp-timeline__day" aria-label={group.day}>
+                            <h2 className="kp-timeline__day-title">{group.day}</h2>
+                            <ol className="kp-timeline">
+                              {group.items.map(({ item, leaving }) => (
+                                <li key={idOf(item)} className="kp-timeline__item" {...rowMark(idOf(item), leaving)}>
+                                  {item.type === 'change' ? (
+                                    <ChangeRow item={item} change={changeById.get(item.ref)} now={now} />
+                                  ) : item.type === 'finding' ? (
+                                    <FindingRow item={item} now={now} />
+                                  ) : item.type === 'incident' ? (
+                                    <IncidentRow item={item} now={now} />
+                                  ) : item.type === 'detection' ? (
+                                    <DetectionRow item={item} now={now} />
+                                  ) : item.type === 'remediation' ? (
+                                    <RemediationRow item={item} now={now} />
+                                  ) : item.type === 'step' ? (
+                                    <StepRow item={item} now={now} />
+                                  ) : item.type === 'event' ? (
+                                    <EventRow item={item} event={eventById.get(item.ref)} now={now} />
+                                  ) : (
+                                    <p>{item.title}</p>
+                                  )}
+                                </li>
+                              ))}
+                            </ol>
+                          </section>
+                        ))
+                      )
+                    }
+                  </LiveList>
                   {timeline.hasNextPage ? (
                     <Button
                       kind="tertiary"
@@ -428,8 +437,8 @@ export function TimelineView() {
                     </Button>
                   ) : null}
                 </>
-              )
-            ) : null}
+              ) : null}
+            </Loads>
           </>
         )}
       </Column>

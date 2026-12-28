@@ -7,7 +7,8 @@ import type { IncidentEntityKind, IncidentSeverity, IncidentSummary, IncidentTyp
 import { DataNotices } from '../../components/data/DataNotices';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { Section } from '../../components/data/Section';
-import { EmptyState, TableLoading } from '../../components/data/states';
+import { EmptyState, Loads, TableLoading } from '../../components/data/states';
+import { viewOf } from '../../components/data/viewOf';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { SEVERITY_LABEL } from '../../components/status/severity';
 import { useNow } from '../../lib/useNow';
@@ -84,6 +85,7 @@ function IncidentList({
   now,
   showState,
   empty,
+  filters,
 }: {
   query: IncidentsQuery;
   items: readonly IncidentSummary[];
@@ -92,22 +94,23 @@ function IncidentList({
   now: number;
   showState: boolean;
   empty: ReactNode;
+  filters: unknown;
 }) {
   return (
     <>
       <DataNotices query={query} what={what} />
-      {query.isPending ? (
-        <TableLoading what={what} columns={['Severity', 'Incident', 'Likely cause', 'Confidence', 'Opened', 'Last signal']} rows={3} />
-      ) : query.data ? (
-        <>
-          <IncidentsTable label={label} incidents={items} now={now} showState={showState} empty={empty} />
-          {query.hasNextPage ? (
-            <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
-              {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older incidents'}
-            </Button>
-          ) : null}
-        </>
-      ) : null}
+      <Loads pending={query.isPending} skeleton={<TableLoading what={what} columns={['Severity', 'Incident', 'Likely cause', 'Confidence', 'Opened', 'Last signal']} rows={3} />}>
+        {query.data ? (
+          <>
+            <IncidentsTable label={label} incidents={items} now={now} showState={showState} empty={empty} view={viewOf(query, filters)} />
+            {query.hasNextPage ? (
+              <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+                {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older incidents'}
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </Loads>
     </>
   );
 }
@@ -253,6 +256,7 @@ export function IncidentsView() {
               <IncidentList
                 query={primary}
                 items={primaryItems}
+                filters={base}
                 label="Open incidents"
                 what="open incidents"
                 now={now}
@@ -270,6 +274,7 @@ export function IncidentsView() {
                 <IncidentList
                   query={resolved}
                   items={resolvedItems}
+                  filters={base}
                   label="Resolved incidents"
                   what="resolved incidents"
                   now={now}
@@ -287,6 +292,7 @@ export function IncidentsView() {
           <IncidentList
             query={primary}
             items={primaryItems}
+            filters={{ ...base, state }}
             label="Incidents"
             what="incidents"
             now={now}

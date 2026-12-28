@@ -10,14 +10,16 @@ import {
   type RolloutDetectionFilters,
   type RolloutDetectionMode,
 } from '../../api/hooks/rollouts';
+import { useKnownRollout } from '../../api/hooks/known';
 import type { RolloutDetail } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KeyValueList } from '../../components/data/KeyValueList';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { Section } from '../../components/data/Section';
-import { EmptyState, Loading, TableLoading } from '../../components/data/states';
+import { EmptyState, Loads, SummaryLoading, TableLoading } from '../../components/data/states';
 import { Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
+import { viewOf } from '../../components/data/viewOf';
 import { Banner, Notice } from '../../components/feedback';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatRisk } from '../../lib/risk';
@@ -64,31 +66,32 @@ function RolloutDetections({ rollout, now }: { rollout: RolloutDetail; now: numb
         </Select>
       </ResponsiveFilters>
       <DataNotices query={query} what="this rollout's detections" />
-      {query.isPending ? (
-        <TableLoading what="this rollout's detections" columns={['Time', 'Entity', 'Detector', 'Mode', 'Risk', 'Explanation']} rows={3} />
-      ) : query.data ? (
-        <>
-          <DetectionsTable
-            label={`Detections for rollout ${versionsText(rollout)}`}
-            detections={items}
-            showEntity
-            showMode
-            now={now}
-            empty={
-              <EmptyState title={narrowed ? 'No detections match these filters' : 'No detections tied to this rollout'}>
-                {narrowed
-                  ? 'Choose another mode or step to see more.'
-                  : 'The detectors found nothing unusual on the upgraded nodes or around the rollout steps.'}
-              </EmptyState>
-            }
-          />
-          {query.hasNextPage ? (
-            <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
-              {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older detections'}
-            </Button>
-          ) : null}
-        </>
-      ) : null}
+      <Loads pending={query.isPending} skeleton={<TableLoading what="this rollout's detections" columns={['Time', 'Entity', 'Detector', 'Mode', 'Risk', 'Explanation']} rows={3} />}>
+        {query.data ? (
+          <>
+            <DetectionsTable
+              label={`Detections for rollout ${versionsText(rollout)}`}
+              detections={items}
+              showEntity
+              showMode
+              now={now}
+              view={viewOf(query, [mode, stepId])}
+              empty={
+                <EmptyState title={narrowed ? 'No detections match these filters' : 'No detections tied to this rollout'}>
+                  {narrowed
+                    ? 'Choose another mode or step to see more.'
+                    : 'The detectors found nothing unusual on the upgraded nodes or around the rollout steps.'}
+                </EmptyState>
+              }
+            />
+            {query.hasNextPage ? (
+              <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+                {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older detections'}
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </Loads>
     </>
   );
 }
@@ -197,20 +200,22 @@ export function RolloutMonitorView() {
   const query = useRollout(id);
   const now = useNow(5_000);
   const missing = isApiError(query.error) && (query.error.notFound || query.error.status === 422) && !query.data;
-  const title = query.data ? `Rollout ${versionsText(query.data)}` : 'Rollout';
+  const known = useKnownRollout(id);
+  const rollout = query.data ?? known;
+  const title = rollout ? `Rollout ${versionsText(rollout)}` : 'Rollout';
 
   return (
     <Grid>
       <Column sm={4} md={8} lg={16}>
         <PageHeader
           title={title}
-          documentTitle={query.data ? title : `Rollout ${id}`}
+          documentTitle={rollout ? title : `Rollout ${id}`}
           breadcrumbs={CRUMBS}
           description={
-            query.data ? (
-              query.data.name ? (
+            rollout ? (
+              rollout.name ? (
                 <>
-                  RolloutMonitor <Mono>{query.data.name}</Mono>
+                  RolloutMonitor <Mono>{rollout.name}</Mono>
                 </>
               ) : (
                 'Tracked without a RolloutMonitor.'
@@ -223,7 +228,9 @@ export function RolloutMonitorView() {
         ) : (
           <DataNotices query={query} what="this rollout" />
         )}
-        {query.isPending ? <Loading what={`rollout ${id}`} /> : query.data ? <RolloutBody rollout={query.data} now={now} /> : null}
+        <Loads pending={query.isPending} skeleton={<SummaryLoading what={`rollout ${id}`} />}>
+          {query.data ? <RolloutBody rollout={query.data} now={now} /> : null}
+        </Loads>
       </Column>
     </Grid>
   );

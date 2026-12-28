@@ -7,7 +7,7 @@ import { useNodes } from '../../api/hooks';
 import type { Node } from '../../api/types';
 import { DataNotices } from '../../components/data/DataNotices';
 import { KpTable, type Column as TableColumn } from '../../components/data/KpTable';
-import { EmptyState, NotReported, TableLoading } from '../../components/data/states';
+import { EmptyState, Loads, NotReported, TableLoading } from '../../components/data/states';
 import { StateLabel } from '../../components/status/StateLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { nodeHref } from '../../lib/links';
@@ -124,19 +124,20 @@ export function NodesView() {
           description="Every node with its readiness, its KubePulse agent's heartbeat, probe results and upgrade window. Updates live."
         />
         <DataNotices query={query} what="the node list" />
-        {query.isPending ? (
-          <TableLoading what="nodes" columns={COLUMN_HEADERS} rows={3} />
-        ) : query.data ? (
-          <KpTable
-            label="Nodes"
-            columns={cols}
-            rows={nodes}
-            rowKey={(n) => n.name}
-            initialSort={{ key: 'name', direction: 'ASC' }}
-            cardsBelowLg
-            empty={<EmptyState title="No nodes yet">Core's cluster cache has no Node objects.</EmptyState>}
-          />
-        ) : null}
+        <Loads pending={query.isPending} skeleton={<TableLoading what="nodes" columns={COLUMN_HEADERS} rows={3} />}>
+          {query.data ? (
+            <KpTable
+              label="Nodes"
+              columns={cols}
+              rows={nodes}
+              rowKey={(n) => n.name}
+              initialSort={{ key: 'name', direction: 'ASC' }}
+              cardsBelowLg
+              live={{ noun: 'node' }}
+              empty={<EmptyState title="No nodes yet">Core's cluster cache has no Node objects.</EmptyState>}
+            />
+          ) : null}
+        </Loads>
       </Column>
     </Grid>
   );

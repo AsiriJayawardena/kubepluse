@@ -56,6 +56,7 @@ EXCLUDED_RESOURCES: Final[tuple[str, ...]] = (
     "endpointslices.discovery.k8s.io",
     "controllerrevisions.apps",
     "componentstatuses",
+    "remediationfixes.kubepulse.example.io",
 )
 # "Anything in metrics.k8s.io". Subgroups such as custom.metrics.k8s.io and external.metrics.k8s.io
 # are metrics APIs too and are excluded as well.
@@ -76,6 +77,7 @@ EXCLUDED_KINDS: Final[frozenset[tuple[str, str]]] = frozenset(
         ("discovery.k8s.io", "EndpointSlice"),
         ("apps", "ControllerRevision"),
         ("", "ComponentStatus"),
+        ("kubepulse.example.io", "RemediationFix"),
     }
 )
 # Defense in depth: an object of kind `Secret` is dropped whatever its group.

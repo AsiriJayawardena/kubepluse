@@ -95,6 +95,7 @@ def call_record(
         "cost_usd": None,
         "suggestion_id": None,
         "analysis_id": None,
+        "fix_id": None,
         **ids,
     }
 

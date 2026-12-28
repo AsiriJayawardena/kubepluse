@@ -21,13 +21,13 @@ import { memo, useContext, type ReactNode } from 'react';
 import type { MapApp, MapGuard, MapNode, MapPod, MapSelection, MapWay } from '../../api/types';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { StateLabel } from '../../components/status/StateLabel';
+import { count } from '../../lib/format';
 import { podId, settingId, type Block, type Box, type PartId } from './mapModel';
 import { versionWords } from './mapRelations';
 import {
   appLabel,
   appPartName,
   appSign,
-  count,
   findingSign,
   groupName,
   guardKind,

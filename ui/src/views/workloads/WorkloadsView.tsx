@@ -8,9 +8,10 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { KpTable } from '../../components/data/KpTable';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { Section } from '../../components/data/Section';
-import { EmptyState, TableLoading } from '../../components/data/states';
-import { EmptyValue, Mono } from '../../components/data/text';
+import { EmptyState, Loads, TableLoading } from '../../components/data/states';
+import { EmptyValue, Mono, Num } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
+import { viewOf } from '../../components/data/viewOf';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { workloadHref } from '../../lib/links';
 import { useNow } from '../../lib/useNow';
@@ -38,7 +39,7 @@ function readFilters(params: URLSearchParams) {
   };
 }
 
-function WorkloadsTable({ workloads, now, empty }: { workloads: readonly Workload[]; now: number; empty: ReactNode }) {
+function WorkloadsTable({ workloads, now, empty, view }: { workloads: readonly Workload[]; now: number; empty: ReactNode; view: string }) {
   return (
     <KpTable<Workload>
       label="Workloads"
@@ -46,6 +47,7 @@ function WorkloadsTable({ workloads, now, empty }: { workloads: readonly Workloa
       rowKey={(w) => w.key}
       cardsBelowMd
       cardTitleKey="workload"
+      live={{ noun: 'workload', view }}
       columns={[
         {
           key: 'workload',
@@ -81,18 +83,17 @@ function WorkloadsTable({ workloads, now, empty }: { workloads: readonly Workloa
           sortValue: (w) => (w.replicas ? w.replicas.available / Math.max(1, w.replicas.desired) : null),
           render: (w) => {
             const short = replicasShort(w);
-            if (short) return <span className="kp-num">{`${short} available`}</span>;
-            const job = jobText(w);
-            return job ? <span className="kp-num">{job}</span> : <EmptyValue label="Not reported" />;
+            const text = short ? `${short} available` : jobText(w);
+            return text ? <Num value={text} /> : <EmptyValue label="Not reported" />;
           },
         },
         {
           key: 'pods',
           header: 'Pods ready',
           sortValue: (w) => (w.pods.total === 0 ? null : w.pods.ready / w.pods.total),
-          render: (w) => <span className="kp-num">{`${w.pods.ready} of ${w.pods.total}`}</span>,
+          render: (w) => <Num value={`${w.pods.ready} of ${w.pods.total}`} />,
         },
-        { key: 'restarts', header: 'Restarts', sortValue: (w) => w.pods.restarts, render: (w) => <span className="kp-num">{w.pods.restarts}</span> },
+        { key: 'restarts', header: 'Restarts', sortValue: (w) => w.pods.restarts, render: (w) => <Num value={w.pods.restarts} /> },
         {
           key: 'images',
           header: 'Image',
@@ -108,8 +109,8 @@ function WorkloadsTable({ workloads, now, empty }: { workloads: readonly Workloa
             );
           },
         },
-        { key: 'findings', header: 'Open findings', sortValue: (w) => w.open_findings, render: (w) => <span className="kp-num">{w.open_findings}</span> },
-        { key: 'incidents', header: 'Open incidents', sortValue: (w) => w.open_incidents, render: (w) => <span className="kp-num">{w.open_incidents}</span> },
+        { key: 'findings', header: 'Open findings', sortValue: (w) => w.open_findings, render: (w) => <Num value={w.open_findings} /> },
+        { key: 'incidents', header: 'Open incidents', sortValue: (w) => w.open_incidents, render: (w) => <Num value={w.open_incidents} /> },
         {
           key: 'created',
           header: 'Created',
@@ -195,30 +196,31 @@ export function WorkloadsView() {
             </Select>
           </ResponsiveFilters>
           <DataNotices query={list} what="workloads" />
-          {list.isPending ? (
-            <TableLoading what="workloads" columns={['Workload', 'Status', 'Replicas', 'Pods ready', 'Restarts', 'Open findings']} rows={4} />
-          ) : list.data ? (
-            <>
-              <WorkloadsTable
-                workloads={rows}
-                now={now}
-                empty={
-                  <EmptyState title={filtered ? 'No workloads match these filters' : 'No workloads yet'}>
-                    {filters.status && loaded.length > 0 && list.hasNextPage
-                      ? 'None of the rows loaded so far has this status. Load more rows, or choose another status.'
-                      : filtered
-                        ? 'Change or clear a filter to see more.'
-                        : "Core's cluster cache holds no workload yet: it is still syncing, or the cluster has none."}
-                  </EmptyState>
-                }
-              />
-              {list.hasNextPage ? (
-                <Button kind="tertiary" size="md" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
-                  {list.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load more workloads'}
-                </Button>
-              ) : null}
-            </>
-          ) : null}
+          <Loads pending={list.isPending} skeleton={<TableLoading what="workloads" columns={['Workload', 'Status', 'Replicas', 'Pods ready', 'Restarts', 'Open findings']} rows={4} />}>
+            {list.data ? (
+              <>
+                <WorkloadsTable
+                  workloads={rows}
+                  now={now}
+                  view={viewOf(list, filters)}
+                  empty={
+                    <EmptyState title={filtered ? 'No workloads match these filters' : 'No workloads yet'}>
+                      {filters.status && loaded.length > 0 && list.hasNextPage
+                        ? 'None of the rows loaded so far has this status. Load more rows, or choose another status.'
+                        : filtered
+                          ? 'Change or clear a filter to see more.'
+                          : "Core's cluster cache holds no workload yet: it is still syncing, or the cluster has none."}
+                    </EmptyState>
+                  }
+                />
+                {list.hasNextPage ? (
+                  <Button kind="tertiary" size="md" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+                    {list.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load more workloads'}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
+          </Loads>
         </Section>
       </Column>
     </Grid>

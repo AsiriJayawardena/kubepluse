@@ -109,6 +109,8 @@ export interface FindingsTableProps {
   showStatus?: boolean;
   /** Group similar findings (same KB entry and message, different objects); a toggle turns it off. */
   groupable?: boolean;
+  /** Which findings are asked for (`viewOf`), on a page with filters or several pages. */
+  view?: string;
 }
 
 /**
@@ -117,7 +119,7 @@ export interface FindingsTableProps {
  * same thing about several objects are one row ("affects 3 nodes") that expands to each object's
  * finding; "Group similar findings" turns that off. Below md, rows are cards.
  */
-export function FindingsTable({ label, findings, toolbar, empty, showStatus = false, groupable = true }: FindingsTableProps) {
+export function FindingsTable({ label, findings, toolbar, empty, showStatus = false, groupable = true, view = '' }: FindingsTableProps) {
   const titles = useKbIndex();
   const [grouped, setGrouped] = useState(true);
   const toggleId = useId();
@@ -151,6 +153,7 @@ export function FindingsTable({ label, findings, toolbar, empty, showStatus = fa
         empty={empty}
         cardsBelowLg
         cardTitleKey="finding"
+        live={{ noun: 'finding', view: `${view} ${grouped}` }}
         renderExpanded={
           anyGroup && grouped ? (g) => (g.findings.length > 1 ? <GroupObjects group={g} showStatus={showStatus} /> : null) : undefined
         }

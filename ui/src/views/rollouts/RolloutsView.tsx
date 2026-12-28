@@ -9,9 +9,10 @@ import { DataNotices } from '../../components/data/DataNotices';
 import { KpTable } from '../../components/data/KpTable';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { Section } from '../../components/data/Section';
-import { EmptyState, Loading, TableLoading } from '../../components/data/states';
-import { EmptyValue, Mono } from '../../components/data/text';
+import { EmptyState, Loading, Loads, TableLoading } from '../../components/data/states';
+import { EmptyValue, Mono, Num } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
+import { viewOf } from '../../components/data/viewOf';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { rolloutHref } from '../../lib/links';
 import { useNow } from '../../lib/useNow';
@@ -70,7 +71,7 @@ function ActiveRolloutPanel({ rollout, now }: { rollout: Rollout; now: number })
 }
 
 /** Rollouts, newest first: versions, phase, recommendation, progress, current step and timing. */
-function RolloutsTable({ rollouts, now, empty }: { rollouts: readonly Rollout[]; now: number; empty: ReactNode }) {
+function RolloutsTable({ rollouts, now, empty, view }: { rollouts: readonly Rollout[]; now: number; empty: ReactNode; view: string }) {
   return (
     <KpTable<Rollout>
       label="Rollouts"
@@ -79,6 +80,7 @@ function RolloutsTable({ rollouts, now, empty }: { rollouts: readonly Rollout[];
       initialSort={{ key: 'started', direction: 'DESC' }}
       cardsBelowMd
       cardTitleKey="rollout"
+      live={{ noun: 'rollout', view }}
       columns={[
         {
           key: 'rollout',
@@ -105,7 +107,7 @@ function RolloutsTable({ rollouts, now, empty }: { rollouts: readonly Rollout[];
           key: 'cohorts',
           header: 'Upgraded',
           sortValue: (r) => r.cohorts.upgraded / Math.max(1, r.cohorts.upgraded + r.cohorts.pending),
-          render: (r) => <span className="kp-num">{`${r.cohorts.upgraded} of ${r.cohorts.upgraded + r.cohorts.pending}`}</span>,
+          render: (r) => <Num value={`${r.cohorts.upgraded} of ${r.cohorts.upgraded + r.cohorts.pending}`} />,
         },
         { key: 'step', header: 'Current step', render: (r) => <StepSummary step={r.current_step} now={now} /> },
         { key: 'kind', header: 'Kind', sortValue: (r) => r.kind, render: (r) => ROLLOUT_KIND_LABEL[r.kind] },
@@ -159,17 +161,22 @@ export function RolloutsView() {
         />
         <Section id="watching" title="Watching now">
           <DataNotices query={active} what="the watched rollout" />
-          {active.isPending ? (
-            <Loading what="the watched rollout">
-              <SkeletonPlaceholder className="kp-rollout-panel__skeleton" />
-            </Loading>
-          ) : active.data ? (
-            <ActiveRolloutPanel rollout={active.data} now={now} />
-          ) : active.data === null && !nothingAtAll ? (
-            <EmptyState title="No rollout is being watched">
-              KubePulse starts watching when node versions begin to diverge. Past rollouts are listed below.
-            </EmptyState>
-          ) : null}
+          <Loads
+            pending={active.isPending}
+            skeleton={
+              <Loading what="the watched rollout">
+                <SkeletonPlaceholder className="kp-rollout-panel__skeleton" />
+              </Loading>
+            }
+          >
+            {active.data ? (
+              <ActiveRolloutPanel rollout={active.data} now={now} />
+            ) : active.data === null && !nothingAtAll ? (
+              <EmptyState title="No rollout is being watched">
+                KubePulse starts watching when node versions begin to diverge. Past rollouts are listed below.
+              </EmptyState>
+            ) : null}
+          </Loads>
           {nothingAtAll ? <NoRollouts /> : null}
         </Section>
 
@@ -188,28 +195,29 @@ export function RolloutsView() {
             </Select>
           </ResponsiveFilters>
           <DataNotices query={list} what="rollouts" />
-          {list.isPending ? (
-            <TableLoading what="rollouts" columns={['Rollout', 'Phase', 'Recommendation', 'Upgraded', 'Current step', 'Started']} rows={3} />
-          ) : list.data ? (
-            <>
-              <RolloutsTable
-                rollouts={items}
-                now={now}
-                empty={
-                  <EmptyState title={phase === DEFAULT_PHASE ? 'No ended rollouts' : 'No rollouts match this filter'}>
-                    {phase === DEFAULT_PHASE
-                      ? 'Rollouts appear here once they complete or are aborted. Choose All to include the one being watched.'
-                      : 'Choose another phase to see more.'}
-                  </EmptyState>
-                }
-              />
-              {list.hasNextPage ? (
-                <Button kind="tertiary" size="md" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
-                  {list.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older rollouts'}
-                </Button>
-              ) : null}
-            </>
-          ) : null}
+          <Loads pending={list.isPending} skeleton={<TableLoading what="rollouts" columns={['Rollout', 'Phase', 'Recommendation', 'Upgraded', 'Current step', 'Started']} rows={3} />}>
+            {list.data ? (
+              <>
+                <RolloutsTable
+                  rollouts={items}
+                  now={now}
+                  view={viewOf(list, phase)}
+                  empty={
+                    <EmptyState title={phase === DEFAULT_PHASE ? 'No ended rollouts' : 'No rollouts match this filter'}>
+                      {phase === DEFAULT_PHASE
+                        ? 'Rollouts appear here once they complete or are aborted. Choose All to include the one being watched.'
+                        : 'Choose another phase to see more.'}
+                    </EmptyState>
+                  }
+                />
+                {list.hasNextPage ? (
+                  <Button kind="tertiary" size="md" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+                    {list.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older rollouts'}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
+          </Loads>
         </Section>
       </Column>
     </Grid>

@@ -6,7 +6,8 @@ import { useNodes } from '../../api/hooks';
 import { useDetections, type DetectionFilters } from '../../api/hooks/detections';
 import { DataNotices } from '../../components/data/DataNotices';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
-import { EmptyState, TableLoading } from '../../components/data/states';
+import { EmptyState, Loads, TableLoading } from '../../components/data/states';
+import { viewOf } from '../../components/data/viewOf';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { INVESTIGATE_RISK, PAUSE_RISK, RISK_FLOOR } from '../../lib/risk';
 import { useNow } from '../../lib/useNow';
@@ -92,28 +93,29 @@ export function DetectionsView() {
           </Select>
         </ResponsiveFilters>
         <DataNotices query={query} what="detections" />
-        {query.isPending ? (
-          <TableLoading what="detections" columns={['Time', 'Entity', 'Detector', 'Risk', 'Explanation', 'Signals']} rows={4} />
-        ) : query.data ? (
-          <>
-            <DetectionsTable
-              label="Detections"
-              detections={items}
-              showEntity
-              now={now}
-              empty={
-                <EmptyState title="No unusual behaviour found">
-                  No detection matches these filters in this window. Widen the window or lower the risk filter.
-                </EmptyState>
-              }
-            />
-            {query.hasNextPage ? (
-              <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
-                {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older detections'}
-              </Button>
-            ) : null}
-          </>
-        ) : null}
+        <Loads pending={query.isPending} skeleton={<TableLoading what="detections" columns={['Time', 'Entity', 'Detector', 'Risk', 'Explanation', 'Signals']} rows={4} />}>
+          {query.data ? (
+            <>
+              <DetectionsTable
+                label="Detections"
+                detections={items}
+                showEntity
+                now={now}
+                view={viewOf(query, filters)}
+                empty={
+                  <EmptyState title="No unusual behaviour found">
+                    No detection matches these filters in this window. Widen the window or lower the risk filter.
+                  </EmptyState>
+                }
+              />
+              {query.hasNextPage ? (
+                <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+                  {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older detections'}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </Loads>
       </Column>
     </Grid>
   );

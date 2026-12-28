@@ -32,7 +32,7 @@ Producers:
   "node_versions": {"cp-1": "v1.23.17", "worker-1": "v1.23.17"},
   "context_sha256_12": "3f1c9a0b7d2e",
   "resource_counts": {"pods": 42, "bgppeers.crd.projectcalico.org": 1},
-  "excluded_resources": ["secrets", "events", "events.events.k8s.io", "leases.coordination.k8s.io", "endpoints", "endpointslices.discovery.k8s.io", "controllerrevisions.apps", "componentstatuses", "*.metrics.k8s.io"],
+  "excluded_resources": ["secrets", "events", "events.events.k8s.io", "leases.coordination.k8s.io", "endpoints", "endpointslices.discovery.k8s.io", "controllerrevisions.apps", "componentstatuses", "remediationfixes.kubepulse.example.io", "*.metrics.k8s.io"],
   "redaction": {"env_values": true, "configmap_data": "allowlist", "managed_fields": "reduced", "last_applied": "reduced", "nodefacts_flags": "redacted", "manifest_identities": false},
   "warnings": ["bgpfilters.crd.projectcalico.org: forbidden"]
 }
@@ -46,7 +46,7 @@ Core's cache snapshots leave the `NodeFacts` and `NodeReport` custom resources o
 
 ### Privacy and reduction rules (never weaken without an ADR)
 
-- **Never collected:** Secrets, Events (core stores Events separately, §10), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, and anything in `metrics.k8s.io` or its subgroups (`custom.metrics.k8s.io`, `external.metrics.k8s.io`). As defence in depth, a resource whose plural is `secrets` is never requested in any API group, and an object of kind `Secret` in any group is dropped during reduction.
+- **Never collected:** Secrets, Events (core stores Events separately, §10), Leases, Endpoints/EndpointSlices, ControllerRevisions, ComponentStatuses, KubePulse's own `RemediationFix` objects (they describe KubePulse's work, not the cluster), and anything in `metrics.k8s.io` or its subgroups (`custom.metrics.k8s.io`, `external.metrics.k8s.io`). As defence in depth, a resource whose plural is `secrets` is never requested in any API group, and an object of kind `Secret` in any group is dropped during reduction.
   - **Manifest input (ADR-0008):** when objects come from manifest files (`--from-manifests`, a fixture's `manifests/`), an object of a never-collected kind other than Secret is kept as its identity only, `{apiVersion, kind, metadata: {name, namespace}}`, and `meta.redaction.manifest_identities` is `true` (otherwise it is `false` or absent). Secrets are still dropped. Live collection never requests these kinds.
 - **Helm releases (opt-in):** decoded in memory from release Secrets. Only manifest identities are kept; values and manifest bodies are dropped.
 - **ConfigMaps:** data is kept only for the allowlist below. Every other ConfigMap keeps its metadata plus `kubepulseRedactedKeys: [key names]`.
@@ -833,7 +833,7 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
  "params": {"temperature": 0.2, "max_tokens": 1500, "seed": 7, "structured_output": true, "prompt_version": "remediate.v1", "attempt": 1},
  "prompt_sha256": "…", "prompt_redacted": "…", "response": "…",
  "outcome": "ok | http_<status> | timeout | transport_error | malformed | no_recording | cancelled", "error": null,
- "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…", "analysis_id": null}
+ "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…", "analysis_id": null, "fix_id": null}
 ```
 
 - `kind` is `remediation` for a remediation job's calls (`suggestion_id` set, `analysis_id` null) and `incident_analysis` for an incident analysis job's calls (§9; `analysis_id` set, `suggestion_id` null, `params.prompt_version` `incident.v1`). For the model's pick of a fix it is `fix_choice` (§11; both ids null, `fix_id` set, `params.prompt_version` `choose.v1`).
@@ -934,7 +934,7 @@ Core's change journal writes one record for each change to an object's desired s
   - controller bookkeeping annotations: `core.changes.ignoreAnnotations`, plus the built-in `control-plane.alpha.kubernetes.io/leader`;
   - objects owned by a controller (an ownerReference with `controller: true`: ReplicaSets, Pods, Jobs of CronJobs). Their owner's record carries the change;
   - custom resources that hold runtime state rather than configuration: Calico `IPAMBlock`, `IPAMHandle` and `BlockAffinity`; Cilium `CiliumEndpoint`, `CiliumEndpointSlice`, `CiliumIdentity` and `CiliumNode`; KubePulse `NodeFacts` and `NodeReport`;
-  - everything excluded from the cache (Secrets, Events, Leases, Endpoints, EndpointSlices, ControllerRevisions). Secrets are never requested, so they can never be recorded.
+  - everything excluded from the cache (Secrets, Events, Leases, Endpoints, EndpointSlices, ControllerRevisions, `RemediationFix`). Secrets are never requested, so they can never be recorded.
 
 **Fields**
 - **`id`:** `c_` plus 16 hex digits of a sha256 over the object key, its uid, the op and (for updates) the new `resourceVersion`. Ids are deterministic, so a record built by two replicas, or written again after a leader change, is stored once.
@@ -1346,32 +1346,43 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 ```
 
 - `id` is `fx_` plus 16 random hex digits.
-- `pack` has the stored form of §6: ids, kinds and sources, never item texts.
-- `timeline` has one entry per state change, oldest first.
+- `pack` has the stored form of §6: ids, kinds and sources, never item texts. It is null when no model was asked.
+- `timeline` has one entry per state change, oldest first. `text` is one sentence for people.
 
 **States**
 
 | State | Meaning | Next | RemediationFix (crds.md) |
 |---|---|---|---|
-| `planning` | Core collects the evidence and computes the candidates | `choosing`, `no_action`, `failed` | none yet |
-| `choosing` | The model picks | `checking`, `failed` | none yet |
-| `checking` | The fixer runs the server-side dry run for every candidate it may apply | `awaiting_approval`, `refused`, `failed` | created, `Pending` |
+| `planning` | Core collects the evidence and computes the candidates | `choosing`, `no_action`, `rejected`, `failed` | none yet |
+| `choosing` | The model picks. The candidates can already be read | `checking`, `rejected`, `failed` | none yet |
+| `checking` | The fixer runs the server-side dry run for every candidate it may apply | `awaiting_approval`, `refused`, `rejected`, `failed` | created, `Pending` |
 | `awaiting_approval` | A person decides: approve, approve another candidate, or decline | `applying`, `rejected`, `expired`, `refused` | `Checked` |
-| `applying` | The fixer stores the old values and writes | `verifying`, `refused`, `superseded` | `approval` set; `Applying` |
-| `verifying` | Core watches the signals | `fixed`, `undoing`, `partly_works`, `superseded` | `Verifying` |
+| `applying` | The fixer stores the old values and writes | `verifying`, `refused`, `superseded`, `undo_failed` | `approval` set; `Applying` |
+| `verifying` | Core watches the signals | `fixed`, `undoing`, `partly_works`, `superseded`, `undo_failed` | `Verifying` |
 | `undoing` | The fixer puts the old values back | `undone`, `undo_failed`, `superseded` | `Undoing` |
-| `partly_works` | More pods work than before the fix, but not all. A person keeps the change or undoes it | `fixed`, `undoing` | `Verifying`, verdict `partly_works` |
-| `undo_failed` | The undo did not succeed within 10 minutes. No new fix starts until a person acknowledges it | `undoing`, when a person asks again | `UndoFailed` |
+| `partly_works` | More pods work than before the fix, but not all. A person keeps the change or undoes it | `fixed`, `undoing`, `superseded`, `undo_failed` | `Verifying`, verdict `partly_works` |
+| `undo_failed` | The change may still be there: the undo did not succeed within 10 minutes, nobody could tell whether the write arrived, or the RemediationFix is gone. No new fix starts until a person acknowledges it | `undoing`, when a person asks again | `UndoFailed` |
 | `fixed` | It worked, or a person kept it | end | `Done`, verdict `works` |
 | `undone` | The old values are back | end | `Done`, undo `restored` |
 | `superseded` | After the write, someone else changed the same fields. Their change stays | end | `Superseded` |
 | `no_action` | Nothing to approve: no candidate is left, or none may be applied here. Candidates that may not be applied stay visible as advice | end | none |
 | `refused` | Nothing was changed: every dry run failed, or the fixer refused the write. `error` has the reason | end | `Refused` |
-| `rejected`, `expired` | Nothing was changed: a person declined, or nobody decided in time | end | `withdrawn: true` |
+| `rejected`, `expired` | Nothing was changed: a person declined it, cancelled it or paused all fixes, or nobody decided in time | end | `withdrawn: true` |
 | `failed` | Nothing was changed: planning was interrupted or broke. `error` has the reason | end | none, or `withdrawn: true` |
 
 - Only the approve call leads to `applying` (api.md, "Fixes").
-- A core restart turns `planning`, `choosing` and `checking` into `failed` with `error: interrupted`. Every later state survives a restart of core and of the fixer.
+- A core restart turns `planning`, `choosing` and `checking` into `failed` with `error: interrupted`, and so does a change of leader, because only the leader plans. A request that no leader has picked up yet waits for the next one. Every later state survives a restart of core and of the fixer.
+
+**The record and the resource.** Core keeps every fix in its store, and the fixer sees only the RemediationFix. After a crash the two can disagree. Then this counts:
+
+| What | Counts | So |
+|---|---|---|
+| The plan, the choice, `expires_at` | The record | The resource gets its copy once, when it is created |
+| The dry runs | The resource | The record gets them once, when the fixer has checked the plan. After a crash before that, the fix is `failed`, and core withdraws the resource |
+| A decision: approved, declined, expired, paused | The record | It is stored first, together with its audit entry. Core then sends it to the resource, and again until it is there. An approval is not sent any more when it is 2 minutes old; the fix is then `refused` |
+| What happened after the approval: `phase`, `applied`, `undo` | The resource | Only the fixer knows. The record follows, through every state in between |
+| The resource is gone | The record | Before the write the fix is `refused`. After the write it is `undo_failed`, with the command to run by hand, because nothing can undo the change any more |
+| There is no record | The resource | Nobody can approve it, so core withdraws a plan that still waits. Everything else stays until the retention rule deletes it (crds.md) |
 
 **Candidate** (at most 6, with the ids `A1` to `A6` in the order in which the list is shown):
 
@@ -1427,7 +1438,7 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 ```
 
 - `by: model` with `candidate_id: null`: the model answered "none". The list stays visible, nothing is preselected, and a person can still approve a candidate.
-- `by: rules`: there is no usable answer from the model. `error` says why, starting with `timeout`, `unreachable`, `bad answer` or another kind of provider failure, or `off` (`remediation.fix.model: false`). `candidate_id` is then the candidate with rank 1, and `explanation`, `model`, `prompt_version` and `latency_ms` are null.
+- `by: rules`: there is no usable answer from the model. `error` says why, starting with `timeout`, `unreachable`, `bad answer` or another kind of provider failure, or `off` (`remediation.fix.model: false`, `remediation.mode: none`, or the request asked for the fixed order). `candidate_id` is then the candidate with rank 1, and `explanation`, `model`, `prompt_version` and `latency_ms` are null.
 - `explanation` is model text: untrusted, shown as plain text, never parsed.
 - `latency_ms` counts every request of the pick.
 

@@ -45,7 +45,11 @@ function StepText({ s }: { s: TimelineStep }) {
       {s.open ? (
         <>
           {' '}
-          <StateLabel state="progress" label={s.active ? `In progress, current step (${formatSpan(s.seconds)} so far)` : `In progress (${formatSpan(s.seconds)} so far)`} />
+          <StateLabel
+            state="progress"
+            label={s.active ? `In progress, current step (${formatSpan(s.seconds)} so far)` : `In progress (${formatSpan(s.seconds)} so far)`}
+            value={s.active ? 'current' : 'open'}
+          />
         </>
       ) : s.step.ts_end ? (
         <span className="kp-muted">{s.seconds < 1 ? ', instant' : `, ${formatSpan(s.seconds)}`}</span>

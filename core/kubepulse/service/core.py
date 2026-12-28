@@ -81,6 +81,7 @@ from kubepulse.service.crds import (
     GROUP,
     LEADER_LEASE_NAME,
     NODE_REPORTS,
+    REMEDIATION_FIXES,
     RERUN_ANNOTATION,
     UPGRADE_ASSESSMENTS,
 )
@@ -88,6 +89,7 @@ from kubepulse.service.detections import DetectionLoop
 from kubepulse.service.discovery import ApiResource
 from kubepulse.service.events import Broadcaster
 from kubepulse.service.eventstore import EventStore
+from kubepulse.service.fixwatch import FixWatch
 from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.service.incidents import IncidentController, analysis_inputs
 from kubepulse.service.informer import PERSISTENT_FAILURES, Informer, InformerFactory
@@ -245,6 +247,20 @@ class CoreService:
                 self.heartbeats,
                 name=AGENT_LEASES_NAME,
                 namespace=AGENT_NAMESPACE,
+                **options.informer_kwargs,
+            )
+        # RemediationFix objects: in core's own namespace, and only with the switch (service/fixwatch.py).
+        self.fix_watch = FixWatch()
+        self.fix_informer: Informer | None = None
+        if settings.remediation.fix.enabled:
+            if not options.namespace:
+                raise RuntimeError("approved fixes need the pod namespace (POD_NAMESPACE or --namespace)")
+            self.fix_informer = Informer(
+                kube,
+                REMEDIATION_FIXES,
+                self.fix_watch,
+                name=f"{REMEDIATION_FIXES.name}@{options.namespace}",
+                namespace=options.namespace,
                 **options.informer_kwargs,
             )
         self.snapshotter = Snapshotter(
@@ -442,6 +458,8 @@ class CoreService:
         if self.heartbeat_informer is not None:
             self.heartbeat_informer.start()
             self._spawn(self._heartbeat_loop(), "heartbeats")
+        if self.fix_informer is not None:
+            self.fix_informer.start()
         if self.options.leader_elect:
             if not self.options.namespace:
                 raise RuntimeError("leader election needs the pod namespace (POD_NAMESPACE or --namespace)")
@@ -481,8 +499,8 @@ class CoreService:
             if pending:
                 await asyncio.wait(pending, timeout=1.0)
         await asyncio.to_thread(self.factory.stop)
-        if self.heartbeat_informer is not None:
-            self.heartbeat_informer.stop()
+        for informer in self._own_informers():
+            informer.stop()
         self.broadcaster.close()
         if self._loopwatch_task is not None:
             self._loopwatch_task.cancel()
@@ -493,6 +511,10 @@ class CoreService:
         if self._health_executor is not None:
             self._health_executor.shutdown(wait=False, cancel_futures=True)
             self._health_executor = None
+
+    def _own_informers(self) -> list[Informer]:
+        """The informers that do not feed the cluster cache."""
+        return [i for i in (self.heartbeat_informer, self.fix_informer) if i is not None]
 
     def _map_inputs(self) -> MapInputs:
         """What the cluster map is built from. Blocking: it reads the store."""
@@ -883,8 +905,8 @@ class CoreService:
 
     async def readiness(self) -> Readiness:
         pending = self.cache.pending()
-        informers_ok = self.discovered.is_set() and self.cache.synced()
-        heartbeat_ok = self.heartbeat_informer is None or self.heartbeat_informer.synced.is_set()
+        own_pending = [i.name for i in self._own_informers() if not i.synced.is_set()]
+        informers_ok = self.discovered.is_set() and self.cache.synced() and not own_pending
         try:
             # Under the probe's 3 s timeout, so a slow store answers 503 instead of a timed-out probe.
             store_ok = await self._health_call(self.store.ping, STORE_PING_TIMEOUT)
@@ -893,9 +915,9 @@ class CoreService:
         metrics_check = await self._metrics_store_check()
         checks: dict[str, Any] = {
             "informers": {
-                "synced": informers_ok and heartbeat_ok,
+                "synced": informers_ok,
                 "resources": len(self.cache.resources()),
-                "pending": pending[:20] + ([] if heartbeat_ok else [AGENT_LEASES_NAME]),
+                "pending": pending[:20] + own_pending,
             },
             "store": {"ok": store_ok},
             "metrics_store": metrics_check,
@@ -909,7 +931,7 @@ class CoreService:
         checks["large_cluster"] = self.large_cluster.report()
         # The metrics store is reported but never gates readiness (api.md, decided 2026-12-15): a
         # metrics outage must not take the dashboard, findings and change history out of the Service.
-        return Readiness(informers_ok and heartbeat_ok and store_ok and not loops["stopped"], checks)
+        return Readiness(informers_ok and store_ok and not loops["stopped"], checks)
 
     async def _metrics_store_check(self) -> dict[str, Any]:
         """`checks.metrics_store` (api.md): the background ping's last result; it never gates
@@ -941,9 +963,7 @@ class CoreService:
         failing: list[str] = []
         if not self._stop.is_set():
             stopped.extend(t.get_name() for t in [*self._tasks, *self._leader_tasks] if t.done())
-            informers = list(self.factory.informers.values())
-            if self.heartbeat_informer is not None:
-                informers.append(self.heartbeat_informer)
+            informers = [*self.factory.informers.values(), *self._own_informers()]
             stopped.extend(f"informer:{i.name}" for i in informers if not i.alive)
             failing.extend(f"informer:{i.name}" for i in informers if i.failures >= PERSISTENT_FAILURES)
             if self.elector is not None and self.elector.consecutive_errors >= PERSISTENT_ERRORS:

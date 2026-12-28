@@ -35,7 +35,8 @@ function sectionId(hash: string): string {
 
 function showSection(id: string): boolean {
   const section = document.getElementById(id);
-  if (!section) return false;
+  // A section below one that still loads is on the page, but out of sight (data.scss, "kp-section").
+  if (!section || section.checkVisibility?.() === false) return false;
   section.scrollIntoView?.({ block: 'start' });
   const heading = section.querySelector<HTMLElement>('h1, h2, h3') ?? section;
   if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');

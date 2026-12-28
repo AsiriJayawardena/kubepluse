@@ -6,6 +6,7 @@
 import type { MapApp, MapFinding, MapGroup, MapGuard, MapNode, MapPod, MapSelection, MapStates, MapWay, Severity } from '../../api/types';
 import type { StateKind } from '../../components/status/StateLabel';
 import { severityRank } from '../../components/status/severity';
+import { count } from '../../lib/format';
 import { parseObjectKey } from '../../lib/objects';
 import { WORKLOAD_STATUS } from '../workloads/workloadModel';
 
@@ -25,10 +26,6 @@ export interface Sign {
 export interface Label {
   state: StateKind;
   label: string;
-}
-
-export function count(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 }
 
 /** `Image cannot be pulled` inside a sentence: `image cannot be pulled`. */

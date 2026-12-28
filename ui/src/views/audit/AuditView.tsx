@@ -10,7 +10,7 @@ import { KeyValueList } from '../../components/data/KeyValueList';
 import { ResponsiveFilters } from '../../components/data/ResponsiveFilters';
 import { EmptyValue } from '../../components/data/text';
 import { isBlank } from '../../lib/blank';
-import { EmptyState, Loading } from '../../components/data/states';
+import { EmptyState, Loading, Loads } from '../../components/data/states';
 import { Timestamp } from '../../components/data/Timestamp';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { StateLabel } from '../../components/status/StateLabel';
@@ -208,27 +208,27 @@ export function AuditView() {
           </Select>
         </ResponsiveFilters>
         <DataNotices query={query} what="the audit log" />
-        {query.isPending ? (
-          <Loading what="the audit log" />
-        ) : query.data ? (
-          items.length === 0 ? (
-            <EmptyState title="Nothing in the audit log">
-              {suggestion
-                ? 'No loaded entry matches this suggestion. Widen the window or load older entries.'
-                : analysis
-                  ? 'No loaded entry matches this incident analysis. Widen the window or load older entries.'
-                  : 'No entries in this window.'}
-            </EmptyState>
-          ) : (
-            <ol className="kp-timeline" aria-label="Audit entries">
-              {items.map((item) => (
-                <li key={`${item.type}-${item.ref}`} className="kp-timeline__item">
-                  {item.provider_call ? <ProviderCall call={item.provider_call} now={now} /> : <ActionRow item={item} now={now} />}
-                </li>
-              ))}
-            </ol>
-          )
-        ) : null}
+        <Loads pending={query.isPending} skeleton={<Loading what="the audit log" />}>
+          {query.data ? (
+            items.length === 0 ? (
+              <EmptyState title="Nothing in the audit log">
+                {suggestion
+                  ? 'No loaded entry matches this suggestion. Widen the window or load older entries.'
+                  : analysis
+                    ? 'No loaded entry matches this incident analysis. Widen the window or load older entries.'
+                    : 'No entries in this window.'}
+              </EmptyState>
+            ) : (
+              <ol className="kp-timeline" aria-label="Audit entries">
+                {items.map((item) => (
+                  <li key={`${item.type}-${item.ref}`} className="kp-timeline__item">
+                    {item.provider_call ? <ProviderCall call={item.provider_call} now={now} /> : <ActionRow item={item} now={now} />}
+                  </li>
+                ))}
+              </ol>
+            )
+          ) : null}
+        </Loads>
         {query.hasNextPage ? (
           <Button kind="tertiary" size="md" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
             {query.isFetchingNextPage ? <InlineLoading description="Loading" /> : 'Load older entries'}

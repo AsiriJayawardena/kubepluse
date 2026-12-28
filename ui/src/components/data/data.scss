@@ -5,6 +5,7 @@
 @use '@carbon/styles/scss/spacing' as *;
 @use '@carbon/styles/scss/theme' as *;
 @use '@carbon/styles/scss/type';
+@use '@carbon/styles/scss/utilities/box-shadow' as *;
 @use '@carbon/styles/scss/utilities/convert';
 
 // Text helpers.
@@ -316,6 +317,18 @@
   margin-block: $spacing-05;
 }
 
+// A section shows when the one above it has its content or its error, so nothing moves down while it is
+// read. All of them are on the page from the start, and so asked for at once. A chart holds nobody back:
+// its skeleton is as high as the chart.
+.kp-section:has(> .kp-loading) ~ .kp-section,
+.kp-in-order > :has(> section > .kp-loading) ~ * {
+  display: none;
+}
+
+.kp-kv__bone {
+  margin-block: $spacing-01;
+}
+
 // Carbon keeps an inline snippet on one line, inside inline-block wrappers; a whole command is wider
 // than a small screen, so it wraps instead of making the page scroll sideways.
 .cds--popover-container:has(> * > .cds--snippet--inline),
@@ -382,6 +395,30 @@
 
 .kp-table__sort {
   max-inline-size: 20rem;
+}
+
+// A list that changes while it is read (LiveList.tsx). The button for new rows that wait floats over
+// the list and takes no room, so nothing moves when it comes.
+.kp-live {
+  scroll-margin-block-start: calc(3rem + #{$spacing-06});
+
+  &:focus-visible {
+    outline: 2px solid $focus;
+  }
+}
+
+.kp-live__news {
+  position: sticky;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  block-size: 0;
+  inset-block-start: calc(3rem + #{$spacing-03});
+}
+
+.kp-live__news > button {
+  @include box-shadow;
 }
 
 .kp-cards {

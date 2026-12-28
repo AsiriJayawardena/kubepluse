@@ -19,7 +19,7 @@ NO_PROOF = {
     "a gateway quotes the policy": no(502, "BadGateway", denied_by("kubepulse-fixer-guard").message),
     "no answer": KubeApiError(0, "unreachable (ProtocolError)"),
 }
-unproven = pytest.mark.parametrize("answer", list(NO_PROOF.values()), ids=[k.replace(" ", "-") for k in NO_PROOF])
+unproven = pytest.mark.parametrize("answer", NO_PROOF.values(), ids=NO_PROOF.keys())
 
 
 def approved(bench: Bench) -> Bench:

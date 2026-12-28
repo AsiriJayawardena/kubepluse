@@ -17,6 +17,8 @@ import {
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
 
 import { useBreakpoint } from '../../lib/breakpoints';
+import { rowMark } from '../../motion/useLiveRows';
+import { LiveList, type Live } from './LiveList';
 import { Disclosure } from './text';
 
 export interface Column<T> {
@@ -65,6 +67,8 @@ export interface KpTableProps<T> {
   expandLabel?: (row: T) => string;
   /** The column whose value titles each card (default: the first column). */
   cardTitleKey?: string;
+  /** For rows that come and go while they are read. */
+  live?: Live;
 }
 
 function compare(a: string | number | null | undefined, b: string | number | null | undefined): number {
@@ -117,6 +121,7 @@ export function KpTable<T>({
   renderExpanded,
   expandLabel,
   cardTitleKey,
+  live,
 }: KpTableProps<T>) {
   const [sort, setSort] = useState<{ key: string; direction: Direction } | null>(initialSort ?? null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -127,6 +132,7 @@ export function KpTable<T>({
   const expandHeaderId = `${baseId}-expand`;
 
   const sorted = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
+  const order = sort ? `${sort.key}:${sort.direction}` : '';
 
   function toggle(key: string) {
     setSort((current) => {
@@ -168,7 +174,6 @@ export function KpTable<T>({
     const primary = columns.find((c) => c.key === cardTitleKey) ?? columns[0];
     const rest = columns.filter((c) => c !== primary);
     const sortable = columns.filter((c) => c.sortValue);
-    const sortValue = sort ? `${sort.key}:${sort.direction}` : '';
     return (
       <div className="kp-table kp-table--cards">
         {title ? <h3 className="kp-table__title">{title}</h3> : null}
@@ -180,13 +185,13 @@ export function KpTable<T>({
             className="kp-table__sort"
             labelText="Sort by"
             size="sm"
-            value={sortValue}
+            value={order}
             onChange={(e) => {
               const [key = '', direction = 'ASC'] = e.target.value.split(':');
               setSort(key ? { key, direction: direction as Direction } : null);
             }}
           >
-            {sortValue === '' ? <SelectItem value="" text="Default order" /> : null}
+            {order === '' ? <SelectItem value="" text="Default order" /> : null}
             {sortable.flatMap((c) => {
               const [asc, desc] = c.sortLabels ?? ['ascending', 'descending'];
               return [
@@ -196,37 +201,41 @@ export function KpTable<T>({
             })}
           </Select>
         ) : null}
-        {sorted.length === 0 ? (
-          <div className="kp-card kp-card--empty">{empty}</div>
-        ) : (
-          <ul className="kp-cards" aria-label={label}>
-            {sorted.map((row) => {
-              const key = rowKey(row);
-              const more = renderExpanded?.(row) ?? null;
-              const selected = isSelected?.(row) ?? false;
-              return (
-                <li key={key} className={selected ? 'kp-card kp-card--selected' : 'kp-card'}>
-                  {primary ? <div className="kp-card__title">{primary.render(row)}</div> : null}
-                  <dl className="kp-card__fields">
-                    {rest
-                      .filter((c) => !c.hideInCards)
-                      .map((c) => (
-                        <div key={c.key} className="kp-card__field">
-                          <dt className="kp-card__label">{c.header}</dt>
-                          <dd className="kp-card__value">{c.render(row)}</dd>
-                        </div>
-                      ))}
-                  </dl>
-                  {more ? (
-                    <Disclosure label={expandLabel?.(row) ?? 'Show details'} openLabel="Hide details">
-                      {more}
-                    </Disclosure>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <LiveList rows={sorted} idOf={rowKey} live={live} order={order}>
+          {(shown) =>
+            shown.length === 0 ? (
+              <div className="kp-card kp-card--empty">{empty}</div>
+            ) : (
+              <ul className="kp-cards" aria-label={label}>
+                {shown.map(({ item: row, leaving }) => {
+                  const key = rowKey(row);
+                  const more = renderExpanded?.(row) ?? null;
+                  const selected = isSelected?.(row) ?? false;
+                  return (
+                    <li key={key} className={selected ? 'kp-card kp-card--selected' : 'kp-card'} {...rowMark(key, leaving)}>
+                      {primary ? <div className="kp-card__title">{primary.render(row)}</div> : null}
+                      <dl className="kp-card__fields">
+                        {rest
+                          .filter((c) => !c.hideInCards)
+                          .map((c) => (
+                            <div key={c.key} className="kp-card__field">
+                              <dt className="kp-card__label">{c.header}</dt>
+                              <dd className="kp-card__value">{c.render(row)}</dd>
+                            </div>
+                          ))}
+                      </dl>
+                      {more ? (
+                        <Disclosure label={expandLabel?.(row) ?? 'Show details'} openLabel="Hide details">
+                          {more}
+                        </Disclosure>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )
+          }
+        </LiveList>
       </div>
     );
   }
@@ -237,83 +246,89 @@ export function KpTable<T>({
   return (
     <TableContainer title={title} description={description} className="kp-table">
       {filters}
-      <Table size={size} aria-label={label}>
-        <TableHead>
-          <TableRow>
-            {expandable ? (
-              <TableExpandHeader id={expandHeaderId}>
-                <span className="kp-visually-hidden">Expand</span>
-              </TableExpandHeader>
-            ) : null}
-            {columns.map((column) =>
-              column.sortValue ? (
-                <TableHeader
-                  key={column.key}
-                  isSortable
-                  isSortHeader={sort?.key === column.key}
-                  sortDirection={sort?.key === column.key ? sort.direction : 'NONE'}
-                  onClick={() => toggle(column.key)}
-                >
-                  {column.header}
-                </TableHeader>
+      <LiveList rows={sorted} idOf={rowKey} live={live} order={order}>
+        {(shown) => (
+          <Table size={size} aria-label={label}>
+            <TableHead>
+              <TableRow>
+                {expandable ? (
+                  <TableExpandHeader id={expandHeaderId}>
+                    <span className="kp-visually-hidden">Expand</span>
+                  </TableExpandHeader>
+                ) : null}
+                {columns.map((column) =>
+                  column.sortValue ? (
+                    <TableHeader
+                      key={column.key}
+                      isSortable
+                      isSortHeader={sort?.key === column.key}
+                      sortDirection={sort?.key === column.key ? sort.direction : 'NONE'}
+                      onClick={() => toggle(column.key)}
+                    >
+                      {column.header}
+                    </TableHeader>
+                  ) : (
+                    <TableHeader key={column.key}>{column.header}</TableHeader>
+                  ),
+                )}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {shown.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={span}>{empty}</TableCell>
+                </TableRow>
               ) : (
-                <TableHeader key={column.key}>{column.header}</TableHeader>
-              ),
-            )}
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {sorted.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={span}>{empty}</TableCell>
-            </TableRow>
-          ) : (
-            sorted.map((row) => {
-              const key = rowKey(row);
-              const selected = isSelected?.(row) ?? false;
-              const cells = columns.map((column) => <TableCell key={column.key}>{column.render(row)}</TableCell>);
-              const more = expandable ? (renderExpanded?.(row) ?? null) : null;
-              if (!expandable) {
-                return (
-                  <TableRow key={key} isSelected={selected}>
-                    {cells}
-                  </TableRow>
-                );
-              }
-              if (!more) {
-                return (
-                  <TableRow key={key} isSelected={selected}>
-                    <TableCell className="kp-table__no-expand" />
-                    {cells}
-                  </TableRow>
-                );
-              }
-              const isOpen = expanded.has(key);
-              const childId = `${baseId}-${key}-more`;
-              return (
-                <Fragment key={key}>
-                  <TableExpandRow
-                    isExpanded={isOpen}
-                    isSelected={selected}
-                    onExpand={() => toggleExpanded(key)}
-                    aria-label={expandLabel?.(row) ?? 'Show details'}
-                    aria-controls={childId}
-                    expandIconDescription={expandLabel?.(row) ?? 'Show details'}
-                    expandHeader={expandHeaderId}
-                  >
-                    {cells}
-                  </TableExpandRow>
-                  {isOpen ? (
-                    <TableExpandedRow colSpan={span}>
-                      <div id={childId}>{more}</div>
-                    </TableExpandedRow>
-                  ) : null}
-                </Fragment>
-              );
-            })
-          )}
-        </TableBody>
-      </Table>
+                shown.map(({ item: row, leaving }) => {
+                  const key = rowKey(row);
+                  const selected = isSelected?.(row) ?? false;
+                  const mark = rowMark(key, leaving);
+                  const cells = columns.map((column) => <TableCell key={column.key}>{column.render(row)}</TableCell>);
+                  const more = expandable ? (renderExpanded?.(row) ?? null) : null;
+                  if (!expandable) {
+                    return (
+                      <TableRow key={key} isSelected={selected} {...mark}>
+                        {cells}
+                      </TableRow>
+                    );
+                  }
+                  if (!more) {
+                    return (
+                      <TableRow key={key} isSelected={selected} {...mark}>
+                        <TableCell className="kp-table__no-expand" />
+                        {cells}
+                      </TableRow>
+                    );
+                  }
+                  const isOpen = expanded.has(key);
+                  const childId = `${baseId}-${key}-more`;
+                  return (
+                    <Fragment key={key}>
+                      <TableExpandRow
+                        isExpanded={isOpen}
+                        isSelected={selected}
+                        onExpand={() => toggleExpanded(key)}
+                        aria-label={expandLabel?.(row) ?? 'Show details'}
+                        aria-controls={childId}
+                        expandIconDescription={expandLabel?.(row) ?? 'Show details'}
+                        expandHeader={expandHeaderId}
+                        {...mark}
+                      >
+                        {cells}
+                      </TableExpandRow>
+                      {isOpen ? (
+                        <TableExpandedRow colSpan={span} {...mark}>
+                          <div id={childId}>{more}</div>
+                        </TableExpandedRow>
+                      ) : null}
+                    </Fragment>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        )}
+      </LiveList>
     </TableContainer>
   );
 }

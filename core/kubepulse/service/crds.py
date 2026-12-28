@@ -28,6 +28,11 @@ NODE_REPORTS: Final = ApiResource(
     GROUP, VERSION, "nodereports", "NodeReport", False, frozenset({"list", "watch"})
 )
 
+# Only in core's own namespace, and only with `remediation.fix.enabled` (crds.md, "RemediationFix").
+REMEDIATION_FIXES: Final = ApiResource(
+    GROUP, VERSION, "remediationfixes", "RemediationFix", True, frozenset({"list", "watch"})
+)
+
 RERUN_ANNOTATION: Final = f"{GROUP}/rerun"
 
 # Leader election and agent heartbeats (core-service skill; crds.md "Heartbeat").

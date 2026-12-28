@@ -38,6 +38,7 @@ def test_excluded_resources_match_spec_list() -> None:
         "endpointslices.discovery.k8s.io",
         "controllerrevisions.apps",
         "componentstatuses",
+        "remediationfixes.kubepulse.example.io",
     )
     meta_list = formats.excluded_resources_for_meta()
     assert meta_list[: len(formats.EXCLUDED_RESOURCES)] == list(formats.EXCLUDED_RESOURCES)
@@ -91,6 +92,8 @@ def test_allowed_resources(resource: str) -> None:
         ("", "ComponentStatus", True),
         ("metrics.k8s.io", "PodMetrics", True),
         ("metrics.k8s.io", "NodeMetrics", True),
+        ("kubepulse.example.io", "RemediationFix", True),
+        ("kubepulse.example.io", "UpgradeAssessment", False),
         ("", "ConfigMap", False),
         ("", "Pod", False),
         ("example.io", "Event", False),

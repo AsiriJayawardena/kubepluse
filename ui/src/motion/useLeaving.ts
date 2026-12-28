@@ -28,13 +28,28 @@ export function withLeaving<T>(shown: readonly Shown<T>[], items: readonly T[], 
   return same ? shown : next;
 }
 
-/** Keeps items that left a list on the screen until their way out has ended (`gone`). */
-export function useLeaving<T>(items: readonly T[], idOf: (item: T) => string): { shown: readonly Shown<T>[]; gone: (id: string) => void } {
-  const [shown, setShown] = useState<readonly Shown<T>[]>(() => items.map((item) => ({ item, leaving: false })));
-  const next = withLeaving(shown, items, idOf);
-  if (next !== shown) setShown(next);
-  const gone = useCallback((id: string) => setShown((now) => now.filter((entry) => !entry.leaving || idOf(entry.item) !== id)), [idOf]);
-  return { shown: next, gone };
+function still<T>(items: readonly T[]): readonly Shown<T>[] {
+  return items.map((item) => ({ item, leaving: false }));
+}
+
+/**
+ * Keeps items that left a list on the screen until their way out has ended (`gone`). With another
+ * `view` (a filter, say) the old items are gone at once, and with `view` null they always are.
+ */
+export function useLeaving<T>(
+  items: readonly T[],
+  idOf: (item: T) => string,
+  view: string | null = '',
+): { shown: readonly Shown<T>[]; gone: (id: string) => void } {
+  const [state, setState] = useState(() => ({ view, shown: still(items) }));
+  const gone = useCallback(
+    (id: string) => setState((now) => ({ ...now, shown: now.shown.filter((entry) => !entry.leaving || idOf(entry.item) !== id) })),
+    [idOf],
+  );
+  if (view === null) return { shown: still(items), gone };
+  const shown = state.view === view ? withLeaving(state.shown, items, idOf) : still(items);
+  if (shown !== state.shown) setState({ view, shown });
+  return { shown, gone };
 }
 
 /** The ref of one such item: calls `gone(id)` when it has left the screen. */
