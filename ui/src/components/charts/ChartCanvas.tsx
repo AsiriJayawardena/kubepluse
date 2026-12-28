@@ -52,7 +52,7 @@ function ChartCanvasImpl({
       }),
     [series, unit, theme, colors, markerColor, height, domain, markers, detections, bandColors, compact, steps, accentColor, valueThresholds, area],
   );
-  return area ? <AreaChart data={data} options={options} /> : <LineChart data={data} options={options} />;
+  return <div className="kp-appears">{area ? <AreaChart data={data} options={options} /> : <LineChart data={data} options={options} />}</div>;
 }
 
 /** Re-renders only when what it draws changes (canvasEquality.ts): a redraw rebuilds the whole SVG. */

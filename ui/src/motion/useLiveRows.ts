@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore, type RefObject } from 'react';
 
 import { CURVE, DURATION, play, tint, whenStill } from './play';
 import { useGlide } from './useGlide';
@@ -9,7 +9,7 @@ const MOVES_AT_MOST = 5;
 /** The header that stays above the page: a row under it is out of sight. */
 const HEADER_PX = 48;
 const ROW = '[data-kp-row]';
-/** After any of these the reader may have turned away from the list. */
+/** With any of these the reader may turn to the list, or away from it. */
 const READER_MOVES = ['pointerover', 'pointerout', 'focusin', 'focusout', 'scroll'] as const;
 const NONE: ReadonlySet<string> = new Set();
 
@@ -24,11 +24,30 @@ export function isScrolledInto(element: Element | null | undefined): boolean {
   return box !== undefined && box.top < HEADER_PX;
 }
 
-/** The reader has scrolled into the list, points at one of its rows, or has focus in one. */
+/**
+ * The reader points at the list, has focus in a row or on the button for new rows, or has scrolled into
+ * the list. Focus on a column's header is none of these: it stays there after a click that sorts.
+ */
 function isBusy(list: HTMLElement | null): boolean {
   if (!list) return false;
-  return list.querySelector(`${ROW}:hover, ${ROW}:focus-within`) !== null || isScrolledInto(list.querySelector(ROW));
+  return list.matches(':hover') || list.querySelector(`${ROW}:focus-within, [aria-live]:focus-within`) !== null || isScrolledInto(list.querySelector(ROW));
 }
+
+/** Calls `changed` with the next frame after a move of the reader: focus and pointer are in their new place by then. */
+function onReaderMoves(changed: () => void): () => void {
+  let frame = 0;
+  const soon = () => {
+    window.cancelAnimationFrame(frame);
+    frame = window.requestAnimationFrame(changed);
+  };
+  for (const type of READER_MOVES) window.addEventListener(type, soon, { capture: true, passive: true });
+  return () => {
+    window.cancelAnimationFrame(frame);
+    for (const type of READER_MOVES) window.removeEventListener(type, soon, true);
+  };
+}
+
+const nothingToWatch = () => () => {};
 
 interface Seen {
   view: string | null;
@@ -56,51 +75,17 @@ export interface LiveRows<T> {
 export function useLiveRows<T>(list: RefObject<HTMLElement | null>, rows: readonly T[], idOf: (row: T) => string, view: string | null): LiveRows<T> {
   const ids = rows.map(idOf);
   const [seen, setSeen] = useState<Seen>(() => ({ view, ids: new Set(ids), fresh: NONE }));
-  const [held, setHeld] = useState(false);
-  let now = seen;
-  if (seen.view !== view) {
-    now = { view, ids: new Set(ids), fresh: NONE };
-    setSeen(now);
+  const came = view === null || seen.view !== view ? [] : ids.filter((id) => !seen.ids.has(id));
+  const news = came.length > 0;
+  const busy = useSyncExternalStore(news ? onReaderMoves : nothingToWatch, () => news && isBusy(list.current));
+
+  function letIn() {
+    setSeen({ view, ids: new Set(ids), fresh: news && came.length <= MOVES_AT_MOST ? new Set(came) : NONE });
   }
-  const fresh = view === null ? 0 : ids.filter((id) => !now.ids.has(id)).length;
-  const { shown, gone } = useLeaving(fresh > 0 ? rows.filter((row) => now.ids.has(idOf(row))) : rows, idOf, view);
+  // One that left is forgotten, so that it is news when it returns.
+  if (seen.view !== view || (news ? !busy : view !== null && seen.ids.size > new Set(ids).size)) letIn();
 
-  const latest = useRef<readonly string[]>(ids);
-  const letIn = useCallback(() => {
-    setSeen((before) => {
-      const came = latest.current.filter((id) => !before.ids.has(id));
-      return { view: before.view, ids: new Set(latest.current), fresh: came.length > 0 && came.length <= MOVES_AT_MOST ? new Set(came) : NONE };
-    });
-  }, []);
-
-  // Before the browser paints: new rows come in at once, or wait. One that left is forgotten, so that it is news when it returns.
-  const known = now.ids.size;
-  useLayoutEffect(() => {
-    latest.current = ids;
-    if (view === null || (fresh === 0 && known <= ids.length)) return;
-    const busy = fresh > 0 && isBusy(list.current);
-    setHeld(busy);
-    if (!busy) letIn();
-  }, [ids, view, fresh, known, list, letIn]);
-
-  const waiting = held ? fresh : 0;
-  const waits = waiting > 0;
-  useEffect(() => {
-    if (!waits) return undefined;
-    let frame = 0;
-    const look = () => {
-      frame = 0;
-      if (!isBusy(list.current)) letIn();
-    };
-    const soon = () => {
-      if (frame === 0) frame = window.requestAnimationFrame(look);
-    };
-    for (const type of READER_MOVES) window.addEventListener(type, soon, { capture: true, passive: true });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      for (const type of READER_MOVES) window.removeEventListener(type, soon, true);
-    };
-  }, [waits, list, letIn]);
+  const { shown, gone } = useLeaving(busy ? rows.filter((row) => seen.ids.has(idOf(row))) : rows, idOf, view);
 
   useGlide(list, view === null ? null : shown, { parts: ROW, duration: DURATION.row, view });
 
@@ -121,5 +106,5 @@ export function useLiveRows<T>(list: RefObject<HTMLElement | null>, rows: readon
     return () => waits.forEach((takeBack) => takeBack());
   }, [shown, view, list, gone]);
 
-  return { shown, waiting, letIn };
+  return { shown, waiting: busy ? came.length : 0, letIn };
 }

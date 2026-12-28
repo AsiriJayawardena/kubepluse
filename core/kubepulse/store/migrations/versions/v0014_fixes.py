@@ -47,6 +47,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.String(32), nullable=False),
         sa.Column("expires_at", sa.String(32), nullable=True),
         sa.Column("applied_at", sa.String(32), nullable=True),
+        sa.Column("undo_command", sa.Text(), nullable=True),
         sa.Column("completed_at", sa.String(32), nullable=True),
         sa.Column("acknowledged_at", sa.String(32), nullable=True),
     )

@@ -77,6 +77,7 @@ VALUES: Final = frozenset(
         "error",
         "expires_at",
         "applied_at",
+        "undo_command",
         "acknowledged_at",
     }
 )
@@ -134,6 +135,7 @@ class StoredFix:
     document: dict[str, Any]
     owner: str | None  # the process that plans it; None until a leader picked it up
     ask_model: bool
+    undo_command: str | None  # what undoes the change by hand, once it is made
 
 
 @dataclass(frozen=True)
@@ -169,6 +171,10 @@ def fix_document(row: FixRecord) -> dict[str, Any]:
     }
 
 
+def stored_fix(row: FixRecord) -> StoredFix:
+    return StoredFix(fix_document(row), row.owner, row.ask_model, row.undo_command)
+
+
 def fix_summary(row: FixRecord) -> dict[str, Any]:
     """The same without `pack` and `timeline`, for lists."""
     return {key: value for key, value in fix_document(row).items() if key not in ("pack", "timeline")}
@@ -186,12 +192,8 @@ class Facts:
         self.now = now
 
     @property
-    def fix(self) -> dict[str, Any] | None:
-        return None if self._row is None else fix_document(self._row)
-
-    @property
-    def owner(self) -> str | None:
-        return None if self._row is None else self._row.owner
+    def fix(self) -> StoredFix | None:
+        return None if self._row is None else stored_fix(self._row)
 
     @property
     def pause(self) -> Pause | None:

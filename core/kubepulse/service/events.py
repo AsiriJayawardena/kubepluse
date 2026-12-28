@@ -32,6 +32,7 @@ EVENT_TYPES: Final = frozenset(
         "agent.silent",
         "agent.recovered",
         "remediation.updated",
+        "fix.updated",
         "change.recorded",
         "incident.opened",
         "incident.updated",

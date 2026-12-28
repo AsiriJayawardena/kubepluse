@@ -114,14 +114,27 @@ describe('new rows while the reader is busy', () => {
     expect(document.activeElement).toHaveClass('kp-live');
   });
 
-  it('come in when the reader turns to something else', async () => {
+  it('come in with the keyboard too: the way to the button is not a way out of the list', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<Incidents rows={['a']} />);
     await user.click(screen.getByRole('button', { name: 'a' }));
     rerender(<Incidents rows={['b', 'a']} />);
+
+    await user.tab({ shift: true });
+    await nextFrame();
+    expect(waiting()).toHaveFocus();
+    expect(listed()).toEqual(['a']);
+    await user.keyboard('{Enter}');
+    expect(listed()).toEqual(['b', 'a']);
+  });
+
+  it('come in when the reader turns to something else', async () => {
+    const { rerender } = render(<Incidents rows={['a']} />);
+    act(() => screen.getByRole('button', { name: 'a' }).focus());
+    rerender(<Incidents rows={['b', 'a']} />);
     expect(listed()).toEqual(['a']);
 
-    await user.click(screen.getByRole('button', { name: 'elsewhere' }));
+    act(() => screen.getByRole('button', { name: 'elsewhere' }).focus());
     await nextFrame();
     expect(listed()).toEqual(['b', 'a']);
     expect(waiting()).toBeNull();

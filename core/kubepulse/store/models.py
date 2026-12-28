@@ -285,7 +285,8 @@ class FixRecord(Base):
     - `owner` is the core process that plans it, null until a leader picked the request up. `ask_model`
       is false when the request asked for the fixed order. Neither is part of the document.
     - `choice_ms` is how long the model took, when a model picked. `applied_at` is the time of the write,
-      once the fixer has said so. `acknowledged_at` is when a person confirmed a failed undo.
+      once the fixer has said so, and `undo_command` what undoes it by hand: it is needed when the
+      resource is gone. `acknowledged_at` is when a person confirmed a failed undo.
     """
 
     __tablename__ = "fixes"
@@ -313,6 +314,7 @@ class FixRecord(Base):
     updated_at: Mapped[str] = mapped_column(TS)
     expires_at: Mapped[str | None] = mapped_column(TS)
     applied_at: Mapped[str | None] = mapped_column(TS)
+    undo_command: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[str | None] = mapped_column(TS)
     acknowledged_at: Mapped[str | None] = mapped_column(TS)
 

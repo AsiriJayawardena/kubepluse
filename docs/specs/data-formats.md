@@ -1373,15 +1373,15 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 - Only the approve call leads to `applying` (api.md, "Fixes").
 - A core restart turns `planning`, `choosing` and `checking` into `failed` with `error: interrupted`, and so does a change of leader, because only the leader plans. A request that no leader has picked up yet waits for the next one. Every later state survives a restart of core and of the fixer.
 
-**The record and the resource.** Core keeps every fix in its store, and the fixer sees only the RemediationFix. After a crash the two can disagree. Then this counts:
+**The record and the resource.** Core keeps every fix in its store, and the fixer sees only the RemediationFix. Any replica can change the record, always in one transaction. Only the leader writes the resource. After a crash the two can disagree. Then this counts:
 
 | What | Counts | So |
 |---|---|---|
 | The plan, the choice, `expires_at` | The record | The resource gets its copy once, when it is created |
-| The dry runs | The resource | The record gets them once, when the fixer has checked the plan. After a crash before that, the fix is `failed`, and core withdraws the resource |
+| The dry runs | The resource | The record gets them once, when the fixer has checked the plan. After a crash before that, or without an answer of the fixer for 5 minutes, the fix is `failed`, and core withdraws the resource |
 | A decision: approved, declined, expired, paused | The record | It is stored first, together with its audit entry. Core then sends it to the resource, and again until it is there. An approval is not sent any more when it is 2 minutes old; the fix is then `refused` |
 | What happened after the approval: `phase`, `applied`, `undo` | The resource | Only the fixer knows. The record follows, through every state in between |
-| The resource is gone | The record | Before the write the fix is `refused`. After the write it is `undo_failed`, with the command to run by hand, because nothing can undo the change any more |
+| The resource is gone, or cannot be read | The record | Before the write the fix is `refused`. After the write it is `undo_failed`, with the command to run by hand, because nothing can undo the change any more. When core cannot tell which it was, it counts as after the write |
 | There is no record | The resource | Nobody can approve it, so core withdraws a plan that still waits. Everything else stays until the retention rule deletes it (crds.md) |
 
 **Candidate** (at most 6, with the ids `A1` to `A6` in the order in which the list is shown):
@@ -1519,6 +1519,7 @@ Whole numbers are written without a fraction, as the API server returns them.
 - The fixer computes it from the live object just before the write, never from the model or a change record. Without a stored undo there is no write.
 - It restores only the fields the fix changed, and only while they still hold the fix's values.
 - For `previous_revision` the fixer stores the name and uid of the replaced ReplicaSet, not its pod template, because a template can hold values KubePulse must not keep.
+- `reason` and `started_at` are null when no undo had begun: someone else had changed the fields before (`superseded`), or nobody could tell whether the write arrived (`failed`).
 - `remaining`, `error` and `command` (what a person can run by hand) are set when the undo failed. `acknowledged` is `{by, stated_name, at}` once a person has confirmed that they saw it.
 
 ## 12. A fix from stored data (`kubepulse-remediate/v1`)

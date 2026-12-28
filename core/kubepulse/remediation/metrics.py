@@ -1,5 +1,5 @@
-"""Remediation and incident-analysis metrics, `kubepulse_core_*` (AGENTS.md rule 24; api.md
-"Incident analyses"). Labels carry no names or content."""
+"""Remediation, incident-analysis and fix metrics, `kubepulse_core_*` (AGENTS.md rule 24; api.md
+"Incident analyses" and "Fixes"). Labels carry no names or content."""
 
 from __future__ import annotations
 
@@ -51,6 +51,21 @@ ANALYSIS_TOKENS: Final = Counter(
 ANALYSIS_COST: Final = Counter(
     "kubepulse_core_analysis_cost_usd_total",
     "Cost of incident analysis provider calls in US dollars; stays 0 until a price table exists.",
+)
+FIXES: Final = Counter(
+    "kubepulse_core_fixes_total",
+    "Fixes that ended, and undos that failed, by state (data-formats section 11).",
+    ["state"],
+)
+FIX_CHOICES: Final = Counter(
+    "kubepulse_core_fix_choice_total",
+    "Fixes with a pick: by the model, or by the fixed order of the rules.",
+    ["by"],
+)
+FIX_CHOICE_SECONDS: Final = Histogram(
+    "kubepulse_core_fix_choice_seconds",
+    "How long a model took to pick a fix, all its requests together.",
+    buckets=(1, 2.5, 5, 10, 20, 30, 60, 120, 180, 300, 600),
 )
 PULL_REQUESTS: Final = Counter(
     "kubepulse_core_pull_requests_total",

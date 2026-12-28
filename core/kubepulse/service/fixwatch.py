@@ -10,7 +10,9 @@ from __future__ import annotations
 import copy
 import threading
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, Final
+
+KEEP_DELETED: Final = 100
 
 
 def _name(raw: Mapping[str, Any]) -> str | None:
@@ -41,6 +43,7 @@ class FixWatch:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._objects: dict[str, Mapping[str, Any]] = {}
+        self._deleted: dict[str, Mapping[str, Any]] = {}  # the newest deletions, as they were
         self.listed = False
         self.failure: str | None = None  # why the last list did not work
 
@@ -66,6 +69,9 @@ class FixWatch:
         with self._lock:
             if event_type == "DELETED":
                 self._objects.pop(key, None)
+                self._deleted[key] = raw
+                if len(self._deleted) > KEEP_DELETED:
+                    del self._deleted[next(iter(self._deleted))]
             else:
                 self._objects[key] = raw
 
@@ -83,4 +89,11 @@ class FixWatch:
         """A copy of the object, or None when the API server has none of this name."""
         with self._lock:
             held = self._objects.get(name)
+        return None if held is None else copy.deepcopy(held)
+
+    def last(self, name: str) -> Mapping[str, Any] | None:
+        """A copy of the object as it was when it was deleted. None when this process did not see that:
+        core was down then, or the watch was cut and only the next list showed that it is gone."""
+        with self._lock:
+            held = self._deleted.get(name)
         return None if held is None else copy.deepcopy(held)

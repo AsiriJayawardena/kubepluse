@@ -102,7 +102,7 @@ describe('the bell and its panel', () => {
     await user.click(within(await panel()).getByRole('link', { name: 'The agent on worker-2 went silent' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/nodes/worker-2'));
     expect(screen.queryByRole('region', { name: 'Notification panel' })).toBeNull();
-    expect(document.activeElement?.closest('#main-content')).not.toBeNull();
+    await waitFor(() => expect(document.activeElement?.closest('#main-content')).not.toBeNull());
   });
 
   it('closes on a click elsewhere', async () => {

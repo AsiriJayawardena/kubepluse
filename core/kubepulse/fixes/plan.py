@@ -89,6 +89,11 @@ _WATCH: Final[Mapping[str, _Watch]] = {
 }
 _DNS_WATCH: Final = _Watch(120, 360, "Names resolve again on every node")
 
+_PUTS_BACK: Final = "manages this object and would put the old value back"
+_PULL_REQUEST: Final = (
+    "change it in Git instead: ask for a suggestion, then POST /api/v1/remediations/{id}/pull-request"
+)
+
 
 # ---------------------------------------------------------------- public functions
 
@@ -365,8 +370,11 @@ class _Planner:
         target = candidate.target
         if reason := self.policy.why_not(candidate.action, target):
             return reason
-        if manager := managed_by(obj, self.snapshot) or _owner(obj):
-            return f"{manager} manages this object and would put the old value back"
+        if manager := managed_by(obj, self.snapshot):
+            reason = f"{manager} {_PUTS_BACK}"
+            return f"{reason}; {_PULL_REQUEST}" if self.policy.pull_requests else reason
+        if owner := _owner(obj):
+            return f"{owner} {_PUTS_BACK}"
         if serious := [f for f in candidate.unsafe if self._counts(f, target)]:
             return f"it is not safe: {serious[0].detail}"
         if not target.uid:

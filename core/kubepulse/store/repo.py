@@ -2913,10 +2913,7 @@ class Store:
         """Every fix that has not ended, the oldest first. A failed undo that a person has acknowledged
         counts as ended."""
         with self._read("fix_open") as session:
-            return [
-                fix_ops.StoredFix(fix_ops.fix_document(row), row.owner, row.ask_model)
-                for row in session.scalars(fix_ops.open_statement())
-            ]
+            return [fix_ops.stored_fix(row) for row in session.scalars(fix_ops.open_statement())]
 
     def fix_counts(self) -> dict[str, int]:
         with self._read("fix_counts") as session:

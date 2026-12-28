@@ -238,6 +238,7 @@ class Policy:
 
     allow: AllowList | None = None
     actions: frozenset[str] = frozenset(ACTIONS)
+    pull_requests: bool = False  # `remediation.mode: pull-request`: there is a way for a GitOps object
 
     def why_not(self, action: str, target: Target) -> str | None:
         """Why the operator does not let KubePulse make this change, or None."""
