@@ -97,10 +97,12 @@ export const NotificationPanel = forwardRef<HTMLDivElement, NotificationPanelPro
 
   const { hasNextPage, isFetching, fetchNextPage } = timeline;
   const more = hasNextPage && !timeline.isError;
-  const reading = more && shown.length < ENOUGH && (timeline.data?.pages.length ?? 0) < MOST_PAGES;
+  const pages = timeline.data?.pages.length ?? 0;
+  const reading = more && shown.length < ENOUGH && pages < MOST_PAGES;
   useEffect(() => {
+    // Asked again for every page: one that comes at once may never show as being fetched.
     if (reading && !isFetching) void fetchNextPage();
-  }, [reading, isFetching, fetchNextPage]);
+  }, [reading, isFetching, pages, fetchNextPage]);
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });

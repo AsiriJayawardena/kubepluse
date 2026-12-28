@@ -246,7 +246,7 @@ describe('the details', () => {
       noIncident: false,
     });
     expect(detailsOf(index, BUDGET)!.connections.slice(0, 2)).toEqual([
-      { id: 'node:worker3', name: 'worker3', what: 'Node, its drain waits' },
+      { id: 'node:worker3', name: 'worker3', what: 'Node, cannot be drained' },
       { id: 'pod:kp-e2e/pinned-0', name: 'pinned-0', what: 'Pod, cannot be moved' },
     ]);
   });
@@ -406,6 +406,9 @@ describe('the status line', () => {
     expect(statusWords(clusterMap({ ...quiet, synced: false }), 0)).toEqual([]);
     expect(statusWords(clusterMap({ ...quiet, behind: { since: '2026-12-27T11:58:00Z', all: true, resources: [] } }), 0)).toEqual([]);
     expect(statusWords(clusterMap({ ...quiet, incidents: [nodeIncident] }), 0)).toEqual([]);
+    const behind = (resources: string[]) => statusWords(clusterMap({ ...quiet, behind: { since: '2026-12-27T11:58:00Z', all: false, resources } }), 0);
+    expect(behind(['nodes', 'pods'])).toEqual(['Nodes and Pods: as of 11:58:00 UTC.']);
+    expect(behind(['deployments.apps', 'nodes', 'pods', 'services'])).toEqual(['4 kinds of part: as of 11:58:00 UTC.']);
     expect(unreadWords(['ingresses.networking.k8s.io'])).toBe('Ingresses could not be read, so ways from outside may be missing.');
   });
 });

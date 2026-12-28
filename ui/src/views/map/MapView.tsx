@@ -262,7 +262,8 @@ export function MapView() {
       <div ref={stage} className="kp-map__stage">
         <div className="kp-map__notices">
           <DataNotices query={query} what="the map" />
-          {map?.behind ? <Notice kind="warning" {...behindWords(map.behind)} /> : null}
+          {/* It covers a corner of the map, so it can go: the status line keeps saying it. */}
+          {map?.behind ? <Notice key={map.behind.since} kind="warning" {...behindWords(map.behind)} dismissible /> : null}
           {map && !map.synced ? <Notice kind="info" title="KubePulse is still reading the cluster" body="Parts appear on the map as they come in." /> : null}
           {unread ? <Notice kind="warning" title="Some parts may be missing" body={unread} dismissible /> : null}
           {map?.incidents.map((incident) => (

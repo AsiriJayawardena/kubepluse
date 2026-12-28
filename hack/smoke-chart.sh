@@ -74,7 +74,7 @@ trap 'rm -rf "$TMP"' EXIT
 # ------------------------------------------------------------------ 1. installed state
 log "1. installed state"
 check "release $RELEASE is deployed" h status "$RELEASE"
-for crd in upgradeassessments rolloutmonitors nodefacts nodereports; do
+for crd in upgradeassessments rolloutmonitors nodefacts nodereports remediationfixes; do
   check "CRD $crd Established" k wait --for condition=Established --timeout=60s "crd/$crd.kubepulse.example.io"
 done
 check "kubepulse-system enforces restricted" test "$(psa_level kubepulse-system)" = restricted
@@ -244,7 +244,7 @@ else
   bad "orphans: $(printf '%s' "$left" | tr '\n' ' ')"
 fi
 crds="$(k get crd -l app.kubernetes.io/part-of=kubepulse -o name 2>/dev/null | tr -d '\r' | wc -l | tr -d ' ' || true)"
-check "the 4 CRDs remain, as documented (found $crds)" test "$crds" = 4
+check "the 5 CRDs remain, as documented (found $crds)" test "$crds" = 5
 k delete upgradeassessment kubepulse-smoke --ignore-not-found >/dev/null
 
 if [ "$failures" -gt 0 ]; then

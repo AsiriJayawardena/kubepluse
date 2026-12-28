@@ -20,6 +20,7 @@ risk introduced by version upgrades. The project overview is in the repository `
 | agent DaemonSet (hostNetwork) with the otelcol sidecar (`agent.otelcol.enabled`), canary DaemonSet (pod network) | |
 | bundled metrics stack (`collection.mode: bundled`): VictoriaMetrics single-node (StatefulSet, PVC, Service `kubepulse-vm`) and kube-state-metrics | |
 | in-cluster model (`remediation.localModel.enabled`, default off): llama.cpp server, PVC, Service `kubepulse-llm`, generated key, NetworkPolicy ([In-cluster model](#in-cluster-model)) | |
+| approved fixes (`remediation.fix.enabled`, default off): Deployment `kubepulse-fixer`, its permissions and NetworkPolicy, two admission policies ([Approved fixes](#approved-fixes)) | |
 | NetworkPolicies for core, VictoriaMetrics and kube-state-metrics (`security.networkPolicies`) | |
 | Render guards and a strict values schema | |
 
@@ -81,6 +82,7 @@ helm uninstall kubepulse --namespace default
 
 This deletes both namespaces **and everything in them**, including the SQLite PVC with the
 findings and the VictoriaMetrics PVC with the metrics. Back up first if you want to keep them.
+With approved fixes on, first let the last fix end ([Pause and turn off](#pause-and-turn-off)).
 Afterwards, no cluster-scoped object of the release remains except the CRDs (checked in CI). The
 otelcol write-ahead log stays on each node under `/var/lib/kubepulse` (a hostPath; empty unless
 the store was unreachable at the time).
@@ -185,7 +187,7 @@ ADR-0004: the agent's data channel and a reused metrics store; KubePulse builds 
 |---|---|
 | StatefulSet and Service `kubepulse-vm` | VictoriaMetrics single-node, one replica, `-retentionPeriod` from `collection.bundled.victoriametrics.retention`, resources from values (requests = limits). UID 65532, read-only root filesystem, no token. Probes on `/health` |
 | PVC `kubepulse-vm-data` | `collection.bundled.victoriametrics.storage`, the cluster's default StorageClass. A separate object rather than a `volumeClaimTemplate`, so changing the size is an ordinary PVC update (expansion where the StorageClass allows it) |
-| ConfigMap `kubepulse-vm-scrape` | `-promscrape.config`: kube-state-metrics (`honor_labels`) and core's `:8081/metrics`, every 15 s, static targets through their Services (no API access for VictoriaMetrics) |
+| ConfigMap `kubepulse-vm-scrape` | `-promscrape.config`: kube-state-metrics (`honor_labels`), core's `:8081/metrics` and, with approved fixes, the fixer's, every 15 s, static targets through their Services (no API access for VictoriaMetrics) |
 | Deployment, Service, ClusterRole(Binding) `kubepulse-kube-state-metrics` | `collection.bundled.kubeStateMetrics.enabled`; see [RBAC](#rbac-enumerated-least-privilege). Resources are fixed in the chart (requests 50m/128Mi, limits 200m/256Mi) |
 
 - **Core queries** `http://kubepulse-vm.kubepulse-system.svc:8428` (PromQL at `/api/v1/query` and
@@ -596,6 +598,99 @@ Every Git host request is written to the audit log (`GET /api/v1/audit`, actions
 the repository, branch, file and pull request URL, never the token. Titles and descriptions pass
 the redaction layer; the commit itself carries the real change.
 
+## Approved fixes
+
+With `remediation.fix.enabled`, KubePulse can carry out a fix after a person approved exactly that change
+(ADR-0011; every key is in `docs/specs/config.md`, "Approved fixes"). It is off by default. Off means that
+the chart installs nothing that can write to a workload, and `hack/check-chart.sh` checks that in every render.
+
+1. Core computes the possible fixes for a finding or an incident. Each is one small change to one object,
+   never free text from a model. The fixer sends each one to the API server as a dry run.
+2. A person reads the exact change in the dashboard and approves it. The approval is for this change only.
+3. The fixer makes the change, and core watches the workload. When the change does not work, or when nobody
+   can tell, the fixer puts the old values back.
+
+The fixer is a program of its own, the Deployment `kubepulse-fixer`. It runs core's image under its own
+ServiceAccount, with one replica that asks for 50m CPU and 64Mi and is limited to 500m and 256Mi. Core itself
+gets no permission on a workload.
+
+### Turn it on
+
+- **Kubernetes 1.30 or newer.** Two admission policies hold the fixer to your list, and they need
+  ValidatingAdmissionPolicy v1.
+- **Token auth or OIDC** (`dashboard.auth.mode`). With `none`, anybody who reaches the dashboard could approve.
+- **A list of what may be changed.** There is no default. The namespaces must exist before you install,
+  because the chart puts a Role in each of them.
+- **The CRDs of this chart version**, when you upgrade ([Upgrade](#upgrade)).
+
+```yaml
+dashboard:
+  auth: {mode: token, tokenSecret: kubepulse-dashboard-token}
+remediation:
+  fix:
+    enabled: true
+    namespaces: [shop, web]
+    objects:
+      - {apiVersion: v1, kind: ConfigMap, namespace: kube-system, name: coredns}
+      - {apiVersion: crd.projectcalico.org/v1, kind: BGPPeer, name: my-peer}
+      - {apiVersion: example.com/v1, kind: Widget, namespace: shop, name: blue, resource: widgets}
+```
+
+| Key | What the fixer may change |
+|---|---|
+| `namespaces` | Every Deployment, StatefulSet, DaemonSet and PodDisruptionBudget in these namespaces |
+| `objects` | One object by its name, in a system namespace too. Leave `namespace` out when the object has none. Add `resource`, the plural name that `kubectl api-resources` prints, for a kind the chart does not know: the render tells you when it is missing |
+
+Never possible, whatever you list: Secrets, RBAC objects, Nodes, webhook configurations and admission
+policies, CustomResourceDefinitions, KubePulse's own resources and namespaces, and whole system namespaces
+([Render guards](#render-guards)).
+
+With the bundled metrics store, the fixer's metrics (`kubepulse_fixer_*`) are collected. For an existing
+Prometheus, add a scrape job for `kubepulse-fixer.kubepulse-system.svc:8081` and a NetworkPolicy that lets
+your Prometheus in.
+
+### What the permission means
+
+Changing a pod template is as strong as running code as that workload. Whoever controls the fixer could start
+any image with the ServiceAccount of a listed workload, and could read every Secret and ConfigMap of its
+namespace, because a pod template can mount them. **List only namespaces where you would give a person that
+right.**
+
+Four things hold the fixer to your list, also when it has a bug or somebody steals its token:
+
+- **Its flags.** The chart writes them from these values. Nothing in the cluster can add to them.
+- **Its permissions:** `get` and `patch` on what you list ([RBAC](#rbac-enumerated-least-privilege)). It can
+  delete nothing, and create nothing but its Lease.
+- **The policy `kubepulse-fixer-guard`.** The API server refuses every write of the fixer outside the list, even
+  if somebody gives its ServiceAccount more rights. It also refuses a pod template that gains another
+  ServiceAccount, the host's network, PID, IPC or user namespace, a `hostPath` volume, a privileged container,
+  privilege escalation or an added capability. That closes the usual ways from a pod to its node.
+- **The NetworkPolicy.** The fixer can talk to the API server and to nobody else.
+
+The policy `kubepulse-fix-approval` guards the approvals: only core writes a `RemediationFix`, and only the
+fixer its status. So nobody can approve with `kubectl`, not even a cluster admin. An admin can still delete the
+policies. They protect against mistakes and stolen tokens, not against the owner of the cluster.
+`docs/specs/crds.md`, "Admission policies", has the exact rules.
+
+Know these limits:
+
+- The policies do not judge an image, a command, or a `capabilities.drop` that goes away. Going back to an
+  earlier revision needs all three.
+- The fixer cannot give back what the guard refuses. A fix that takes such a right away, like the return to a
+  revision without `hostNetwork`, cannot be undone by the fixer. If it has to be, it ends as `undo_failed` with
+  the command to run by hand.
+
+### Pause and turn off
+
+- **Pause** in the dashboard, or with `remediation.fix.paused: true`. New plans and approvals stop at once, and
+  waiting ones are withdrawn. A fix that is being watched still finishes, undo included.
+- **Turn off** in this order: pause; wait until `kubectl -n kubepulse-system get remediationfixes` shows no fix
+  in the phase `Applying`, `Verifying` or `Undoing`; then set `enabled: false`, or uninstall. Without the fixer,
+  nothing undoes a change any more.
+
+`hack/smoke-fixer.sh` tests all of this on a kind cluster: both policies, the permissions, and one fix from the
+plan to the undo.
+
 ## Dashboard token auth on kind
 
 ```bash
@@ -623,17 +718,24 @@ The chart refuses to render, with a message that starts with `kubepulse:`, when:
 | release namespace `kubepulse-system` or `kubepulse-agent` | see [Namespaces](#namespaces) |
 | `remediation.localModel.enabled` with `remediation.mode: none`, or with a `remediation.provider.baseUrl`, `model` or `apiKeySecret` other than the chart defaults | the chart renders the provider itself; a different value would be silently overridden |
 | `remediation.localModel.custom.url` without `remediation.localModel.resources.memory` (or `memoryLimit`) | the chart knows what its presets need, not what your model needs; too little memory would only show at the first question |
+| `remediation.fix.enabled` without `admissionregistration.k8s.io/v1` `ValidatingAdmissionPolicy` (Kubernetes 1.30+) | two policies hold the fixer to your list; there is no fixer without them |
+| `remediation.fix.enabled` with `dashboard.auth.mode: none` | an approval needs a person who can be named |
+| `remediation.fix.enabled` with neither `namespaces` nor `objects` | the fixer may change what you list and nothing else |
+| `remediation.fix.namespaces` with `kube-system`, `kube-public`, `kube-node-lease`, `kubepulse-system` or `kubepulse-agent` | list the single objects you mean; KubePulse never changes itself |
+| `remediation.fix.objects` with a Secret, an RBAC object, a Node, a webhook configuration, an admission policy, a CustomResourceDefinition, a KubePulse resource, or anything in KubePulse's namespaces | these decide who may do what in the cluster |
+| `remediation.fix.objects` with a kind the chart does not know and no `resource`, or with a `resource` or `namespace` that does not fit the kind | a permission needs the right plural name, and one without a namespace would be for that name in every namespace |
 
 `helm template` does not know the cluster's API kinds; add
 `--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy` to render the dry-run
-option offline.
+option or approved fixes offline.
 
 ## Security
 
 ### RBAC (enumerated, least privilege)
 
 No identity can read Secrets, no rule uses a wildcard, and no binding references a built-in role.
-`hack/check-chart.sh` checks the rendered RBAC of every values file and variant.
+`hack/check-chart.sh` checks the rendered RBAC of every values file and variant. It compares every
+permission to write with a fixed list, one for approved fixes off and one for on.
 
 | Identity | Grants |
 |---|---|
@@ -644,11 +746,15 @@ No identity can read Secrets, no rule uses a wildcard, and no binding references
 | `kubepulse-agent` (Role, `kubepulse-agent`) | `get`, `create`, `update`, `patch` Leases (heartbeat `kubepulse-agent-<node>`); `get`, `list`, `watch` pods (canary discovery, only when `canary.enabled`) |
 | `kubepulse-agent` (Role, `kubepulse-system`) | `get` on the one Service `kubepulse-vm` (`resourceNames`), for the remote-write address; only with the bundled store, `collection.storeAddress.mode: auto` and `agent.otelcol.enabled` ([Remote-write address](#remote-write-address-collectionstoreaddress)) |
 | `kubepulse-kube-state-metrics` (ClusterRole; bundled) | `list`, `watch` only, on exactly the collectors in its `--resources` flag (both come from one list in `_helpers.tpl`): nodes, pods, and the daemon sets, stateful sets and deployments that own them. Only what the series catalogue and the detector features use (`kube_pod_info`, `kube_pod_container_status_restarts_total`, and `kube_pod_container_status_last_terminated_reason` for `oom_kills_rate`; all from the pods collector); add a resource only together with the series that needs it. **Not** `secrets` (kube-state-metrics enables that collector by default; the chart sets `--resources` explicitly and adds `--metric-denylist=kube_secret_.*`) and not `configmaps`. `chart_checks.py ksm` enforces all of this |
+| `kubepulse-core` (Role `kubepulse-core-fixes`, `kubepulse-system`; approved fixes only) | `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` `remediationfixes`, KubePulse's own resource, but not their status; `get` the Lease `kubepulse-fixer` |
+| `kubepulse-fixer` (Role, `kubepulse-system`; approved fixes only) | `list` `remediationfixes`; `patch` `remediationfixes/status`; `create` Leases; `get`, `update` the Lease `kubepulse-fixer` |
+| `kubepulse-fixer` (Role `kubepulse-fixer-workloads` in each of `remediation.fix.namespaces`) | `get`, `patch` `deployments`, `statefulsets`, `daemonsets`, `poddisruptionbudgets`; `get` `replicasets` ([what this means](#what-the-permission-means)) |
+| `kubepulse-fixer` (Role `kubepulse-fixer-objects` in the namespace of each of `remediation.fix.objects`; a ClusterRole for objects without a namespace) | `get`, `patch` that one object (`resourceNames`); `get` `replicasets` where a Deployment is listed |
 | `kubepulse-vm` (VictoriaMetrics) | none: no bindings, no token |
 | `kubepulse-canary` | none: no bindings, no token |
 
-ServiceAccounts set `automountServiceAccountToken: false`; the core, agent and kube-state-metrics
-pods opt in explicitly (`automountServiceAccountToken: true`); the canary and VictoriaMetrics never do.
+ServiceAccounts set `automountServiceAccountToken: false`; the core, agent, kube-state-metrics and
+fixer pods opt in explicitly (`automountServiceAccountToken: true`); the canary and VictoriaMetrics never do.
 
 - **Helm releases.** `core.snapshots.includeHelmReleases` would need read access to release Secrets.
   The chart never grants it, so in-cluster core cannot decode Helm releases. Decode them with the
@@ -662,7 +768,7 @@ pods opt in explicitly (`automountServiceAccountToken: true`); the canary and Vi
 
 | Namespace | Enforce | Why |
 |---|---|---|
-| `kubepulse-system` | `restricted` (audit and warn `restricted`) | core and UI: non-root, read-only root filesystem, all capabilities dropped, seccomp `RuntimeDefault` |
+| `kubepulse-system` | `restricted` (audit and warn `restricted`) | core, UI and fixer: non-root, read-only root filesystem, all capabilities dropped, seccomp `RuntimeDefault` |
 | `kubepulse-agent` | `privileged` | the agent needs hostNetwork and hostPath, which no lower level admits |
 
 **Agent trade-off (ADR-0004).** The agent runs with `hostNetwork: true` so that its control channel
@@ -741,8 +847,9 @@ unless your CNI loses the SNAT path to the API server.
 |---|---|---|
 | `kubepulse-core` | Default deny. Allowed: the kubelet's probes (node-originated traffic, which the common CNIs permit without a rule); TCP 8080 from any namespace only with `dashboard.ingress.enabled` (which needs token or oidc auth; the ingress controller's namespace is unknown to the chart, so narrow it with your own policy); TCP 8081 from VictoriaMetrics (bundled) | DNS (53/UDP and TCP, any address, so node-local DNS caches work); the API server (TCP 443 and 6443, any address); VictoriaMetrics pods on 8428 (bundled) or the port of `prometheusUrl`; the LLM provider's port from `remediation.provider.baseUrl` (when `remediation.mode` is not `none` or `incidents.explain` is not `off`; 443 for an https provider); the Git host's port in PR mode (from `remediation.gitops.repo`; 443, already open, for an https URL without a port or `owner/repo`); the KB git URL's port; 5432 for Postgres. With the in-cluster model on, the provider rule is instead TCP 8080 to the `kubepulse-llm` pods only |
 | `kubepulse-llm` (in-cluster model) | TCP 8080 only from core | DNS; TCP 443 to any address (the model download; NetworkPolicy cannot name Hugging Face) |
-| `kubepulse-vm` (bundled) | TCP 8428 only from core, the agent pods (when off the host network), and `platform.nodeCidrs` | DNS; kube-state-metrics 8080; core 8081 |
+| `kubepulse-vm` (bundled) | TCP 8428 only from core, the agent pods (when off the host network), and `platform.nodeCidrs` | DNS; kube-state-metrics 8080; core 8081; the fixer 8081 |
 | `kubepulse-kube-state-metrics` (bundled) | TCP 8080 only from VictoriaMetrics | The API server (443, 6443) |
+| `kubepulse-fixer` (approved fixes) | TCP 8081 only from the bundled VictoriaMetrics; nobody with an existing Prometheus | The API server (443, 6443). No DNS |
 
 - **Why core egress is by port.** Kubernetes NetworkPolicy matches IP addresses and ports, never
   host names. The API server's address is not known to the chart, so TCP 443 and 6443 are one rule
@@ -823,6 +930,7 @@ are printed in the log. Image signing is not done yet.
 bash hack/check-chart.sh                       # make test-chart: lint, kubeconform, RBAC, guards, schema
 python hack/gen-crd-schemas.py                 # after editing crds/: regenerate schemas/
 python hack/gen-crd-schemas.py --crd-meta-schema   # also regenerate the CustomResourceDefinition schema
+bash hack/smoke-fixer.sh kind-kubepulse-default    # after editing fixer.yaml or fixer-policies.yaml; uninstalls at the end
 ```
 
 - `schemas/` holds JSON schemas generated from `crds/` for kubeconform

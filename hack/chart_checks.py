@@ -353,13 +353,13 @@ def check_fix_policies(rendered: str) -> list[str]:
             problems.append(f"{name}: its binding must deny, everywhere: {bindings[name]}")
         if "dryRun" in json.dumps(spec):
             problems.append(f"{name}: a dry run must be judged like a real write")
-        if any(not v.get("message") for v in spec["validations"]):
-            problems.append(f"{name}: every rule needs a message for the person who reads the refusal")
+        if any("\n" in v.get("message", "\n") for v in spec["validations"]):  # the API server refuses line breaks
+            problems.append(f"{name}: every rule needs a message of one line for the person who reads the refusal")
     guard, approval = policies["kubepulse-fixer-guard"], policies["kubepulse-fix-approval"]
     fixer, core = (f"system:serviceaccount:{SYSTEM_NAMESPACE}:kubepulse-{who}" for who in ("fixer", "core"))
     everything = {"apiGroups": ["*"], "apiVersions": ["*"], "operations": ["*"], "resources": ["*/*"]}
-    if guard["matchConstraints"]["resourceRules"] != [everything]:
-        problems.append("kubepulse-fixer-guard must see every request, not only those the permissions name")
+    if guard["matchConstraints"] != {"resourceRules": [everything]}:
+        problems.append("kubepulse-fixer-guard must see every write, not only those that RBAC allows")
     condition = [c["expression"] for c in guard["matchConditions"]]
     # An error in this expression would refuse every write in the cluster, so it is compared as a whole.
     if condition != [f"has(request.userInfo.username) && request.userInfo.username == '{fixer}'"]:
@@ -379,8 +379,16 @@ def check_fix_policies(rendered: str) -> list[str]:
     ):
         if field not in text:
             problems.append(f"kubepulse-fixer-guard does not look at {field}")
-    rule = approval["matchConstraints"]["resourceRules"][0]
-    if rule["resources"] != ["remediationfixes", "remediationfixes/status"] or set(rule["operations"]) != {"CREATE", "UPDATE", "DELETE"}:
+    if approval["matchConstraints"] != {
+        "resourceRules": [
+            {
+                "apiGroups": [OWN],
+                "apiVersions": ["*"],
+                "operations": ["CREATE", "UPDATE", "DELETE"],
+                "resources": ["remediationfixes", "remediationfixes/status"],
+            }
+        ]
+    }:
         problems.append("kubepulse-fix-approval must see every write of a RemediationFix and of its status")
     if approval.get("matchConditions") or fixer not in json.dumps(approval) or core not in json.dumps(approval):
         problems.append("kubepulse-fix-approval must know core and the fixer, and exempt nobody")

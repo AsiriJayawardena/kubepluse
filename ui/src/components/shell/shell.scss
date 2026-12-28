@@ -189,6 +189,12 @@
   margin-inline-start: 0;
 }
 
+// Carbon `.cds--inline-notification`: a banner of the whole dashboard stands right below the header, over
+// the whole width. One of a page stands in that page's grid.
+.kp-shell__content > .cds--inline-notification.kp-banner {
+  margin-block: (-$spacing-07) $spacing-07;
+}
+
 // ------------------------------------------------------------------ header
 
 // Compact header below md: the live indicator shows its icon; its label stays for screen readers.

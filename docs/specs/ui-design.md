@@ -216,7 +216,7 @@ The tenth view (api.md "Map"). It shows where things run, what reaches them, and
 
 **Below `md`** there is no canvas: the same parts are a list, problems first, then one expandable row per node or namespace, and one for each heading of the left lane. The details sheet takes the focus and gives it back to the row it came from.
 
-**States.** Loading is a skeleton with four boxes. While core is still reading the cluster a notice says so. Resources core could not list are named in a notice ("Ingresses could not be read, so ways from outside may be missing"), and nothing that depends on them is called wrong or missing: a service says "Pods not read", never "no pods". While core cannot follow the cluster (`behind` in api.md), a notice says since when the map is out of date, and for which kinds of part. An error and a stale answer keep the last map with the usual notices. When the filters leave no box, the page says "Nothing here needs attention" only if that is so: with cards left in the lane it points to them, and with something unread it says that parts may be missing. The key ends with "Not drawn: Secrets, volumes, network policies, traffic".
+**States.** Loading is a skeleton with four boxes. While core is still reading the cluster a notice says so. Resources core could not list are named in a notice ("Ingresses could not be read, so ways from outside may be missing"), and nothing that depends on them is called wrong or missing: a service says "Pods not read", never "no pods". While core cannot follow the cluster (`behind` in api.md), a notice says since when the map is out of date, and for which kinds of part. The reader can close it, because it covers a corner of the map; the status line keeps saying it ("Pods: as of 10:52:07 UTC."). An error and a stale answer keep the last map with the usual notices. When the filters leave no box, the page says "Nothing here needs attention" only if that is so: with cards left in the lane it points to them, and with something unread it says that parts may be missing. The key ends with "Not drawn: Secrets, volumes, network policies, traffic".
 
 ### Workloads (`/workloads`)
 
@@ -382,7 +382,7 @@ There are four surfaces, all built on Carbon notification components wrapped in 
 | `fix.updated` | any other state | none | The fix page updates in place |
 | `change.recorded` | any | none | Timeline and workload pages update live; no notification |
 | Stream disconnected for over 10 s | | warning | Header live indicator; inline notice on live views |
-| none (`behind` of `GET /overview`) | Kubernetes does not answer core, or core cannot follow a part of the cluster | warning | Banner on every page while it lasts: "Kubernetes does not answer", since when, and that the dashboard shows the cluster as it was then. The cluster map has its own notice instead |
+| none (`behind` of `GET /overview`) | Kubernetes does not answer core, or core cannot follow a part of the cluster | warning | Banner on every page while it lasts: "Kubernetes does not answer", since when, and that the dashboard shows the cluster as it was then. It stands right below the header, over the whole width. The cluster map has its own notice instead |
 
 ## Charts
 

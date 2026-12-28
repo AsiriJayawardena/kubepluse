@@ -374,6 +374,9 @@ expect_absent "defaults: no /var/log/pods mount (log mining off)" "$TMP/defaults
 expect_present "agent.logTemplates.enabled mounts /var/log/pods" "$TMP/mining.yaml" 'path: /var/log/pods'
 expect_present "defaults render the core NetworkPolicy" "$TMP/defaults.yaml" '^kind: NetworkPolicy$'
 expect_absent "security.networkPolicies=false renders no NetworkPolicy" "$TMP/no-netpol.yaml" '^kind: NetworkPolicy$'
+expect_absent "approved fixes with networkPolicies=false: no NetworkPolicy for the fixer either" "$TMP/fixes-namespace.yaml" '^kind: NetworkPolicy$'
+expect_absent "approved fixes for one namespace: no permission on single objects" "$TMP/fixes-namespace.yaml" 'kubepulse-fixer-objects'
+expect_absent "approved fixes for one object: no permission on a namespace" "$TMP/fixes-object.yaml" 'kubepulse-fixer-workloads'
 expect_absent "agent without otelcol gets no nodes/stats" "$TMP/agent-only.yaml" 'nodes/stats'
 agent_role_reads_pods() { # rendered-file: exit 0 when the agent's Role grants pods
   "${PY[@]}" -c 'import sys, yaml

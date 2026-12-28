@@ -458,6 +458,7 @@ describe('states', () => {
     await answer(clusterMap({ ...spec(), behind: { since, all: false, resources: ['pods'] } }));
     expect(screen.getByText(/^The dashboard shows these as they were at .*: Pods\./)).toBeInTheDocument();
     expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+    expect(screen.getByText(/^Pods: as of 11:56:00 UTC\. Upgrade to 1\.34/)).toBeInTheDocument();
     await answer(clusterMap(spec()));
     expect(screen.queryByText('KubePulse cannot follow all of the cluster')).not.toBeInTheDocument();
   });

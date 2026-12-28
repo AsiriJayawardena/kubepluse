@@ -3,7 +3,7 @@ The Helm release record is in namespace "{{ .Release.Namespace }}"; KubePulse it
 {{ include "kubepulse.systemNamespace" . }}{{ if include "kubepulse.agentNamespaceEnabled" . }} and {{ include "kubepulse.agentNamespace" . }}{{ end }}.
 
 Installed:
-  - CRDs upgradeassessments, rolloutmonitors, nodefacts, nodereports (group kubepulse.example.io)
+  - CRDs upgradeassessments, rolloutmonitors, nodefacts, nodereports, remediationfixes (group kubepulse.example.io)
   - core (Deployment kubepulse-core: API, /healthz, /readyz; SQLite PVC kubepulse-core-data)
 {{- if .Values.agent.enabled }}
   - agent DaemonSet kubepulse-agent (host network){{ if .Values.agent.otelcol.enabled }} with the otelcol data channel{{ end }}
@@ -16,6 +16,9 @@ Installed:
     core queries {{ include "kubepulse.promqlUrl" . }}
 {{- else }}
   - existing Prometheus: core queries {{ .Values.collection.prometheusUrl }}
+{{- end }}
+{{- if include "kubepulse.fixEnabled" . }}
+  - fixer (Deployment kubepulse-fixer) and the admission policies kubepulse-fixer-guard, kubepulse-fix-approval
 {{- end }}
 {{- if .Values.security.networkPolicies }}
   - NetworkPolicies for core{{ if include "kubepulse.bundled" . }}, VictoriaMetrics{{ end }}{{ if include "kubepulse.ksmEnabled" . }} and kube-state-metrics{{ end }}
@@ -70,6 +73,20 @@ remediation.grounding.maxContextTokens + remediation.provider.maxTokens ({{ add 
 long grounding pack plus the answer may not fit the model's context and the server will refuse it.
 Lower remediation.grounding.maxContextTokens or raise remediation.localModel.contextSize (more memory).
 {{- end }}
+{{- end }}
+{{- if include "kubepulse.fixEnabled" . }}
+
+Approved fixes are {{ if .Values.remediation.fix.paused }}installed and paused{{ else }}on{{ end }}. After a person approves a change in the dashboard, the fixer makes
+it, and undoes it when it does not work. It may change:
+{{- with .Values.remediation.fix.namespaces }}
+  - Deployments, StatefulSets, DaemonSets and PodDisruptionBudgets in {{ join ", " . }}
+{{- end }}
+{{- range include "kubepulse.fixObjects" . | fromJsonArray }}
+  - {{ .kind }} {{ with .namespace }}{{ . }}/{{ end }}{{ .name }}
+{{- end }}
+Before you turn this off or uninstall, pause it and wait until no fix is being watched or undone:
+  kubectl -n {{ include "kubepulse.systemNamespace" . }} get remediationfixes
+What the permission means, and its limits: the chart README, Approved fixes.
 {{- end }}
 {{- if not .Values.agent.enabled }}
 

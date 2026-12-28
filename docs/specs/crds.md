@@ -246,10 +246,26 @@ The decision table, state by state, is the docstring of `fixer/decide.py`; a tes
 
 **Validation in the CRD (CEL).** `spec.trigger`, `spec.planHash`, `spec.expiresAt` and `spec.candidates` never change. A null `value` in a candidate's operation is not stored: the API server drops it, and a `test` without a value means that the field is absent. (The field must not become `nullable`. CEL takes a stored null for an absent field, so an unchanged plan would count as changed, and the API server would refuse every update.) `approval` can be set only after the fixer has checked the plan, so not at creation, and once set it never changes. `verdict` never changes once set, except from `partly_works` to `works` (a person kept the change). `undoRequest.count` only goes up. `withdrawn` never goes back to false; after the write the fixer ignores it. Kubernetes enforces these rules from 1.25 on. 1.23 and 1.24 ignore them unless their feature gate is switched on, so there only RBAC protects the spec, and the fixer compares the plan with its hash again right before it writes.
 
-**Admission policies** (rendered with the feature; ValidatingAdmissionPolicy v1, `failurePolicy: Fail`)
+**Admission policies** (rendered with the feature; ValidatingAdmissionPolicy v1, `failurePolicy: Fail`, action `Deny`). A dry run is judged like a real write.
 
-- `kubepulse-fixer-guard`, on every request of the fixer's ServiceAccount outside its own resource and Lease: updates only, and only to the four kinds (Deployment, StatefulSet, DaemonSet, PodDisruptionBudget) and the listed objects. A pod template keeps its `serviceAccountName` and gains no `hostNetwork`, `hostPID`, `hostIPC`, `hostPath` volume, privileged container, privilege escalation or added capability. It cannot judge an image: undoing an image change needs that permission, and the chart README says what it means.
-- `kubepulse-fix-approval`, on RemediationFix: only core's ServiceAccount may create it or change `spec`, and only the fixer's may change `status`. So nobody can approve past the API, its audit log and its checks.
+`kubepulse-fixer-guard` looks at every write of the fixer's ServiceAccount, whatever RBAC would allow it.
+
+- Of KubePulse's own objects, it may update the status of a `RemediationFix`, and create or update the Lease `kubepulse-fixer`, both in `kubepulse-system`.
+- Everything else must be an update of the object itself: no create, no delete, no subresource. And it must be a Deployment, StatefulSet, DaemonSet or PodDisruptionBudget in a listed namespace, or a listed object.
+- A pod template (`spec.template` or `spec.jobTemplate`) keeps its ServiceAccount and gains none of the following. What was there before may stay. Init and ephemeral containers count like the others, and a container is compared with the one of the same name.
+  - the host's network, PID, IPC or user namespace (`hostNetwork`, `hostPID`, `hostIPC`; `hostUsers: false` stays);
+  - a `hostPath` volume with a path the template did not have, or a writable mount of one that was read-only;
+  - a privileged container, on Windows a `hostProcess` container;
+  - privilege escalation: a container with `allowPrivilegeEscalation: false` keeps it, and a new container needs it when all others had it;
+  - an entry in `capabilities.add`.
+- An undo is a write like any other. So the fixer cannot put back one of these that a fix took away: such an undo ends as `UndoFailed` (rule 7).
+- It does not judge an image, a command, the Secrets and ConfigMaps a pod uses, or a `capabilities.drop` that goes away. Going back to an earlier revision needs all of these. The chart README says what the permission means.
+
+`kubepulse-fix-approval` looks at every write of a `RemediationFix`, by anybody.
+
+- Only core's ServiceAccount may create one, delete one or change its `spec`, and only the fixer's may write its `status`. So nobody can approve past the API, its audit log and its checks, and nobody can remove a fix that is still being watched.
+- Everybody else may change metadata only, if RBAC allows it: the garbage collector has to remove finalizers.
+- While the namespace itself is being deleted, its objects may go too. Without that exception an uninstall would hang.
 
 **Retention.** Core deletes ended objects after 7 days, and the oldest above 50. Its store keeps the record for `audit.retentionDays`. A fix in `UndoFailed` is never deleted before a person has acknowledged it.
 

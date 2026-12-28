@@ -8,6 +8,7 @@
  */
 import type { ClusterMap, MapApp, MapGroup, MapGuard, MapNode, MapPod, MapSelection, MapWay } from '../../api/types';
 import { listed, resourceWords } from '../../lib/behind';
+import { formatTimestamp } from '../../lib/format';
 import { readableSearch } from '../../lib/links';
 import { appName, count, groupTitle, isNeedy, needWords, needyPods } from './mapWords';
 
@@ -580,6 +581,11 @@ export function isComplete(map: ClusterMap): boolean {
 /** The sentences beside the title, with core's own numbers: a large cluster's map leaves parts out. */
 export function statusWords(map: ClusterMap, hidden: number): string[] {
   const sentences: string[] = [];
+  // When nothing is followed any more, the time beside these sentences says so.
+  if (map.behind && !map.behind.all) {
+    const { since, resources } = map.behind;
+    sentences.push(`${resources.length > 3 ? `${resources.length} kinds of part` : resourceWords(resources)}: as of ${formatTimestamp(since)?.slice(11) ?? since}.`);
+  }
   if (map.upgrade) {
     const { to_version: to, upgraded, pending } = map.upgrade;
     sentences.push(`${to ? `Upgrade to ${to}` : 'Upgrade'}: ${upgraded} of ${count(upgraded + pending, 'node')} done.`);

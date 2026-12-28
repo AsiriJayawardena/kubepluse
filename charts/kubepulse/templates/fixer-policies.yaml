@@ -1,0 +1,183 @@
+{{- /*
+The two admission policies of approved fixes (remediation.fix.enabled; docs/specs/crds.md, "Admission
+policies"). The API server enforces them, so they hold when the fixer has a bug and when somebody steals its
+token. RBAC cannot replace them: it knows neither what an update changes nor who approved it.
+
+Rules for editing them:
+- failurePolicy is Fail: an expression that ends in an error refuses the request. So the match condition of
+  kubepulse-fixer-guard, which the API server evaluates for every write in the cluster, must never end in one.
+- Never look at request.dryRun: a dry run is judged like a real write.
+- The lists come from values that values.schema.json holds to the characters of Kubernetes names.
+- hack/check-chart.sh checks the structure. Only an API server can say that an expression compiles and what it
+  refuses: run hack/smoke-fixer.sh on a kind cluster after every change here.
+*/ -}}
+{{- if include "kubepulse.fixEnabled" . }}
+{{- $ns := include "kubepulse.systemNamespace" . -}}
+{{- $core := include "kubepulse.userName" (dict "root" . "account" "kubepulse-core") -}}
+{{- $fixer := include "kubepulse.userName" (dict "root" . "account" "kubepulse-fixer") -}}
+{{- $listed := list -}}
+{{- range include "kubepulse.fixObjects" . | fromJsonArray -}}
+{{- $listed = append $listed (printf "%s/%s/%s/%s" .group .resource .namespace .name) -}}
+{{- end -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kubepulse-fixer-guard
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "fixer") | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["*"]
+        resources: ["*/*"]
+  matchConditions:
+    - name: the-fixer
+      expression: "has(request.userInfo.username) && request.userInfo.username == '{{ $fixer }}'"
+  variables:
+    - name: ns
+      expression: "has(request.namespace) ? request.namespace : ''"
+    - name: name
+      expression: "has(request.name) ? request.name : ''"
+    - name: subresource
+      expression: "has(request.subResource) ? request.subResource : ''"
+    - name: resource
+      expression: "request.resource.group + '/' + request.resource.resource"
+    - name: own
+      expression: >-
+        variables.ns == '{{ $ns }}' && (
+          (variables.resource == 'kubepulse.example.io/remediationfixes' && variables.subresource == 'status' &&
+            request.operation == 'UPDATE') ||
+          (variables.resource == 'coordination.k8s.io/leases' && variables.subresource == '' &&
+            variables.name == 'kubepulse-fixer' && request.operation in ['CREATE', 'UPDATE']))
+    # remediation.fix.namespaces, then remediation.fix.objects as group/resource/namespace/name.
+    - name: listed
+      expression: >-
+        request.operation == 'UPDATE' && variables.subresource == '' && (
+          (variables.ns in {{ toJson .Values.remediation.fix.namespaces }} &&
+            variables.resource in ["apps/daemonsets","apps/deployments","apps/statefulsets","policy/poddisruptionbudgets"]) ||
+          (variables.resource + '/' + variables.ns + '/' + variables.name) in {{ toJson $listed }})
+    # The pod spec in the object's template, or an empty map when it has none.
+    - name: now
+      expression: >-
+        object.?spec.?template.?spec.or(object.?spec.?jobTemplate.?spec.?template.?spec).orValue({})
+    - name: before
+      expression: >-
+        oldObject.?spec.?template.?spec.or(oldObject.?spec.?jobTemplate.?spec.?template.?spec).orValue({})
+    - name: containers
+      expression: >-
+        variables.now.?containers.orValue([]) + variables.now.?initContainers.orValue([]) +
+        variables.now.?ephemeralContainers.orValue([])
+    - name: containersBefore
+      expression: >-
+        variables.before.?containers.orValue([]) + variables.before.?initContainers.orValue([]) +
+        variables.before.?ephemeralContainers.orValue([])
+  validations:
+    - expression: "variables.own || variables.listed"
+      message: >-
+        KubePulse's fixer may only update what remediation.fix lists: Deployments, StatefulSets, DaemonSets and
+        PodDisruptionBudgets of a listed namespace, and the listed objects.
+    - expression: >-
+        !variables.listed || ['serviceAccountName', 'serviceAccount'].all(f,
+          variables.now[?f].orValue('default') == variables.before[?f].orValue('default'))
+      message: KubePulse's fixer may not change the ServiceAccount of a pod template.
+    - expression: >-
+        !variables.listed || (['hostNetwork', 'hostPID', 'hostIPC'].all(f,
+          !variables.now[?f].orValue(false) || variables.before[?f].orValue(false)) &&
+          (!variables.now.?hostUsers.orValue(true) || variables.before.?hostUsers.orValue(true)))
+      message: KubePulse's fixer may not give a pod template hostNetwork, hostPID, hostIPC or the host's user namespace.
+    # A path counts as writable when a container mounts it without readOnly.
+    - expression: >-
+        !variables.listed || variables.now.?volumes.orValue([]).all(v, !has(v.hostPath) ||
+          variables.before.?volumes.orValue([]).exists(o, has(o.hostPath) && o.hostPath.path == v.hostPath.path && (
+            !variables.containers.exists(c, c.?volumeMounts.orValue([]).exists(m,
+              m.name == v.name && !m.?readOnly.orValue(false))) ||
+            variables.containersBefore.exists(c, c.?volumeMounts.orValue([]).exists(m,
+              m.name == o.name && !m.?readOnly.orValue(false))))))
+      message: KubePulse's fixer may not add a hostPath volume to a pod template, or make one writable.
+    # privileged is a field of the container only. hostProcess, its counterpart on Windows, is also a field of the
+    # pod, and the container's own value wins.
+    - expression: >-
+        !variables.listed || variables.containers.all(c, !c.?securityContext.?privileged.orValue(false) ||
+          variables.containersBefore.exists(o, o.name == c.name && o.?securityContext.?privileged.orValue(false)))
+      message: KubePulse's fixer may not make a container privileged.
+    - expression: >-
+        !variables.listed || variables.containers.all(c,
+          !c.?securityContext.?windowsOptions.?hostProcess.or(
+            variables.now.?securityContext.?windowsOptions.?hostProcess).orValue(false) ||
+          variables.containersBefore.exists(o, o.name == c.name &&
+            o.?securityContext.?windowsOptions.?hostProcess.or(
+              variables.before.?securityContext.?windowsOptions.?hostProcess).orValue(false)))
+      message: KubePulse's fixer may not make a container a Windows hostProcess container.
+    # An absent field allows the escalation. A container that is new to the template is measured by the others.
+    - expression: >-
+        !variables.listed || variables.containers.all(c,
+          !c.?securityContext.?allowPrivilegeEscalation.orValue(true) ||
+          variables.containersBefore.exists(o, o.?securityContext.?allowPrivilegeEscalation.orValue(true) &&
+            (o.name == c.name || !variables.containersBefore.exists(p, p.name == c.name))))
+      message: KubePulse's fixer may not allow privilege escalation in a container.
+    - expression: >-
+        !variables.listed || variables.containers.all(c, c.?securityContext.?capabilities.?add.orValue([]).all(k,
+          variables.containersBefore.exists(o, o.name == c.name &&
+            k in o.?securityContext.?capabilities.?add.orValue([]))))
+      message: KubePulse's fixer may not add a capability to a container.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kubepulse-fixer-guard
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "fixer") | nindent 4 }}
+spec:
+  policyName: kubepulse-fixer-guard
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kubepulse-fix-approval
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "fixer") | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubepulse.example.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["remediationfixes", "remediationfixes/status"]
+  variables:
+    - name: user
+      expression: "has(request.userInfo.username) ? request.userInfo.username : ''"
+    - name: status
+      expression: "has(request.subResource) && request.subResource == 'status'"
+  validations:
+    - expression: "!variables.status || variables.user == '{{ $fixer }}'"
+      message: Only KubePulse's fixer writes the status of a RemediationFix.
+    - expression: "variables.status || request.operation != 'CREATE' || variables.user == '{{ $core }}'"
+      message: Only KubePulse's core creates a RemediationFix. Ask for the fix in the dashboard.
+    # Metadata stays open to others, if RBAC allows it: the garbage collector removes finalizers.
+    - expression: >-
+        variables.status || request.operation != 'UPDATE' || variables.user == '{{ $core }}' ||
+        object.?spec == oldObject.?spec
+      message: >-
+        Only KubePulse's core changes the spec of a RemediationFix, approval included. Approve or cancel the fix in
+        the dashboard.
+    # The namespace controller empties a namespace that is being deleted, on an uninstall for example.
+    - expression: >-
+        request.operation != 'DELETE' || variables.user == '{{ $core }}' ||
+        has(namespaceObject.metadata.deletionTimestamp)
+      message: Only KubePulse's core deletes a RemediationFix, because it may still be watched. Cancel it in the dashboard.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kubepulse-fix-approval
+  labels:
+    {{- include "kubepulse.componentLabels" (dict "root" . "component" "fixer") | nindent 4 }}
+spec:
+  policyName: kubepulse-fix-approval
+  validationActions: ["Deny"]
+{{- end }}

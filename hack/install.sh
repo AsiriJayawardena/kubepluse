@@ -15,7 +15,8 @@
 # the Secret is then created with that value (32 to 256 URL-safe characters, passed through the
 # environment only), so the caller can use the API without anyone reading the Secret. The chart
 # creates kubepulse-system, so on a first install the release is installed once without token
-# auth, then the Secret is created and the release upgraded. Pass the flag on every later
+# auth (and without approved fixes, which need it), then the Secret is created and the release
+# upgraded. Pass the flag on every later
 # install to keep token mode; without it the release goes back to auth mode none (the Secret
 # stays until uninstall deletes the namespace).
 #
@@ -101,7 +102,7 @@ apply_crds() {
   log "applying CRDs (server-side apply; Helm never upgrades crds/)"
   k apply --server-side --force-conflicts --field-manager kubepulse-install -f "$CHART/crds/"
   local crd
-  for crd in upgradeassessments rolloutmonitors nodefacts nodereports; do
+  for crd in upgradeassessments rolloutmonitors nodefacts nodereports remediationfixes; do
     k wait --for condition=Established --timeout=120s "crd/$crd.kubepulse.example.io"
   done
 }
@@ -173,7 +174,7 @@ case "$ACTION" in
     if [ "$DASHBOARD_TOKEN" = 1 ]; then
       if ! k get namespace "$SYSTEM_NS" >/dev/null 2>&1; then
         log "$SYSTEM_NS does not exist yet: installing once with auth mode none so the chart creates it"
-        helm_install
+        helm_install --set dashboard.auth.mode=none --set remediation.fix.enabled=false
       fi
       create_token_secret
       log "installing with dashboard.auth.mode=token (tokenSecret $TOKEN_SECRET)"

@@ -89,8 +89,6 @@ describe('the bell and its panel', () => {
       const { user, api } = renderRoute('/', { api: pages(50, [incidentItem]) });
       await user.click(await screen.findByRole('button', { name: 'Notifications' }));
       const opened = await panel();
-      await new Promise((r) => setTimeout(r, 1500));
-      console.log('PANEL', opened.textContent, api.callsTo('GET', '/api/v1/timeline').map((u) => u.search));
       expect(await within(opened).findByText('Nothing among the newest entries')).toBeInTheDocument();
       expect(within(opened).getByText(/There is more in the last 24 hours\./)).toBeInTheDocument();
       expect(new Set(api.callsTo('GET', '/api/v1/timeline').filter((url) => url.searchParams.get('types') === PANEL_TYPES.join(',')).map((url) => url.searchParams.get('cursor')))).toEqual(new Set([null, '1', '2', '3', '4']));
