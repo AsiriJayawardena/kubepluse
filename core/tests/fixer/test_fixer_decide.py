@@ -140,6 +140,13 @@ ROWS = [
         a_fix(PENDING, candidates=(A1, ELSEWHERE), checks={"A1": "pass"}),
         FailCheck(ELSEWHERE, "nothing in the namespace other may be changed"),
     ),
+    Row(
+        PENDING,
+        "the policy that guards the fixer is not proven",
+        a_fix(PENDING),
+        Wait(),
+        now=replace(IDLE, guarded=False),
+    ),
     Row(PENDING, "a candidate without a dry run", a_fix(PENDING), DryRun(A1)),
     Row(
         PENDING,
@@ -245,6 +252,13 @@ ROWS = [
         a_fix(CHECKED, approval=approved()),
         Wait(),
         others=Recent(another=True),
+    ),
+    Row(
+        CHECKED,
+        "the policy that guards the fixer is not proven",
+        a_fix(CHECKED, approval=approved()),
+        Wait(),
+        now=replace(IDLE, guarded=False),
     ),
     Row(CHECKED, "the target cannot be read", a_fix(CHECKED, approval=approved()), Wait(), seen=None),
     *(

@@ -677,11 +677,12 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["cpu", "memory"],
-      "description": "Requests = limits, except the CPU limit when cpuLimit is set (every template that renders resources honours it).",
+      "description": "Requests = limits, except where cpuLimit or memoryLimit is set (every template that renders resources honours them).",
       "properties": {
         "cpu": {"$ref": "#/definitions/quantity"},
         "memory": {"$ref": "#/definitions/quantity"},
-        "cpuLimit": {"$ref": "#/definitions/quantity"}
+        "cpuLimit": {"$ref": "#/definitions/quantity"},
+        "memoryLimit": {"$ref": "#/definitions/quantity"}
       }
     },
     "requiredName": {

@@ -139,15 +139,16 @@ if k -n kubepulse-system get statefulset kubepulse-vm >/dev/null 2>&1; then
   check "kube-state-metrics Deployment ready (within 120 s)" \
     k -n kubepulse-system rollout status deploy/kubepulse-kube-state-metrics --timeout=120s
   vm_pvc_uid_before="$(k -n kubepulse-system get pvc kubepulse-vm-data -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
-  vm_port=""
-  for candidate in $(seq 18428 18447); do
-    if port_free "$candidate"; then vm_port="$candidate"; break; fi
-  done
-  [ -n "$vm_port" ] || die "no free local port in 18428-18447 for VictoriaMetrics"
-  k -n kubepulse-system port-forward svc/kubepulse-vm "$vm_port:8428" >/dev/null 2>&1 &
-  vm_pf_pid=$!
-  trap 'kill "$pf_pid" "$vm_pf_pid" 2>/dev/null || true; rm -rf "$TMP"' EXIT
-  promql() { kp_curl -s -G --data-urlencode "query=$1" "http://127.0.0.1:$vm_port/api/v1/query" 2>/dev/null; }
+  # The store asks for a password (platform.metricsAuth), and this script never reads a Secret. So core asks the
+  # store, with the credentials mounted into its pod; only the answer comes back.
+  ask_store='import base64, pathlib, sys, urllib.parse, urllib.request as u
+auth = pathlib.Path("/etc/kubepulse/metrics-auth")
+query = u.Request("http://kubepulse-vm:8428/api/v1/query?" + urllib.parse.urlencode({"query": sys.argv[1]}))
+if auth.is_dir():
+    pair = b":".join((auth / name).read_bytes().strip() for name in ("username", "password"))
+    query.add_header("Authorization", "Basic " + base64.b64encode(pair).decode())
+print(u.urlopen(query, timeout=10).read().decode())'
+  promql() { k -n kubepulse-system exec deploy/kubepulse-core -c core -- python -c "$ask_store" "$1" 2>/dev/null; }
   # Node names that have at least one series of the expression, sorted.
   nodes_of() {
     promql "count by (node) ($1)" | kp_py -c 'import json, sys
@@ -175,7 +176,6 @@ print(r[0]["value"][1] if r else 0)' 2>/dev/null | tr -d '\r'
   check "catalogue: kube_pod_container_status_restarts_total exists" wait_until 60 10 has_series kube_pod_container_status_restarts_total
   check "no node label is merged from two sources (no ';' in node values)" \
     test -z "$(nodes_of '{job="kubepulse-agent"}' | grep ';' || true)"
-  kill "$vm_pf_pid" 2>/dev/null || true
 else
   log "1c. skipped: no bundled VictoriaMetrics (collection.mode existing-prometheus)"
 fi

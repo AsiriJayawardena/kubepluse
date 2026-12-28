@@ -142,7 +142,7 @@ const BUDGET = [
     files: (name) => named(/<(?:script|link rel="modulepreload")[^>]*?(?:src|href)="([^"]+\.js)"/g).includes(name),
     limit: 200,
   },
-  { what: 'main CSS', files: (name) => named(/<link rel="stylesheet"[^>]*?href="([^"]+\.css)"/g).includes(name), limit: 125 },
+  { what: 'main CSS', files: (name) => named(/<link rel="stylesheet"[^>]*?href="([^"]+\.css)"/g).includes(name), limit: 70 },
   { what: 'map view', files: (name) => /^assets\/MapView-[\w-]+\.js$/.test(name), limit: 30 },
   { what: 'fixes views', files: (name) => /^assets\/Fix(?:es|Detail)View-[\w-]+\.js$/.test(name), limit: 25 },
 ];

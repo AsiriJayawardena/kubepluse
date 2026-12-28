@@ -23,7 +23,7 @@ from typing import Any
 import jsonschema
 
 from kubepulse.fixer.allow import AllowList
-from kubepulse.fixer.api import FixerApi
+from kubepulse.fixer.api import GUARD_CHECK, FixerApi
 from kubepulse.fixer.loop import Fixer
 from kubepulse.fixer.metrics import FixerMetrics
 from kubepulse.fixer.model import format_time, parse_candidates, plan_hash
@@ -86,6 +86,11 @@ class Call:
         """A real change of a target."""
         return self.method == "PATCH" and not self.status and not self.dry_run
 
+    @property
+    def proof(self) -> bool:
+        """The question that only the admission policy `kubepulse-fixer-guard` answers with a no."""
+        return self.method == "POST" and self.body["metadata"]["name"] == GUARD_CHECK
+
 
 Hook = Callable[[Call, str], None]  # the call, and "before" or "after"
 Webhook = Callable[[dict[str, Any], bool], None]  # the new object, to change or refuse; and a dry run?
@@ -93,6 +98,15 @@ Webhook = Callable[[dict[str, Any], bool], None]  # the new object, to change or
 
 def no(status: int, reason: str, message: str) -> KubeApiError:
     return KubeApiError(status, reason, message=message)
+
+
+def denied_by(policy: str) -> KubeApiError:
+    """What a ValidatingAdmissionPolicy answers, as an API server of version 1.31 words it."""
+    text = (
+        f'leases.coordination.k8s.io "{GUARD_CHECK}" is forbidden: ValidatingAdmissionPolicy \'{policy}\' '
+        f"with binding '{policy}' denied request: KubePulse's fixer may only update what remediation.fix lists."
+    )
+    return no(422, "Invalid", text)
 
 
 def _typed(value: Any, key: str = "") -> Any:
@@ -126,6 +140,8 @@ class FixerServer(FakeKubeClient):
         self.denied: set[tuple[str, str]] = set()  # (verb, plural)
         self.unknown = ""  # a part of status.applied that this cluster's older CRD does not have...
         self.strict = True  # ... and whether the API server says so, or drops it without a word
+        # What the API server says to the proof of the guard. None: there is no policy, and it passes.
+        self.guard: KubeApiError | None = denied_by("kubepulse-fixer-guard")
         self.webhooks: list[Webhook] = []
         self.hooks: list[Hook] = []
         self.calls: list[Call] = []
@@ -174,6 +190,12 @@ class FixerServer(FakeKubeClient):
                 user = f"system:serviceaccount:{NAMESPACE}:kubepulse-fixer"
                 text = f'{coll.resource.plural} "{name}" is forbidden: User "{user}" cannot {verb} it'
                 raise no(403, "Forbidden", text)
+        if call.proof:
+            assert call.dry_run, "a Lease nobody needs must never be created"
+            assert call.path == f"/apis/coordination.k8s.io/v1/namespaces/{NAMESPACE}/leases"
+            if self.guard is not None:
+                raise self.guard
+            return call.body
         if call.method != "PATCH":
             assert call.method == "GET" or "/leases" in call.path
             return super().request(call.method, call.path, **options)

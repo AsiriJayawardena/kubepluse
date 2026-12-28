@@ -165,7 +165,7 @@ spec:
               memory: {{ $vm.resources.memory | quote }}
             limits:
               cpu: {{ $vm.resources.cpuLimit | default $vm.resources.cpu | quote }}
-              memory: {{ $vm.resources.memory | quote }}
+              memory: {{ $vm.resources.memoryLimit | default $vm.resources.memory | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

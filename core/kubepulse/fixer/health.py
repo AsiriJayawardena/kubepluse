@@ -15,7 +15,7 @@ from typing import Final
 from prometheus_client import CONTENT_TYPE_LATEST
 
 LOOP_S: Final = 30.0  # the event loop beats every second
-STEP_S: Final = 180.0  # the timeouts of all requests of one step add up to less than two minutes
+STEP_S: Final = 180.0  # the timeouts of all requests of one step add up to 130 s
 CONTACT_S: Final = 30.0  # the Lease is renewed every 2 s
 
 
@@ -28,6 +28,7 @@ class Health:
         self._contact: float | None = None
         self.leads = False
         self.lists = True  # the last list of the RemediationFix objects succeeded
+        self.unguarded = ""  # why the admission policy is not proven to be at work
 
     def beat(self) -> None:
         """The event loop, which renews the Lease, is not stuck."""
@@ -55,6 +56,8 @@ class Health:
             return "the API server does not answer"
         if self.leads and not self.lists:
             return "the RemediationFix objects cannot be listed"
+        if self.leads and self.unguarded:
+            return f"no change is made: {self.unguarded}"
         return self.not_alive()
 
 

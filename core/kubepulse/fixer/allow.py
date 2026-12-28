@@ -40,6 +40,7 @@ NEVER_GROUPS: Final = {
     "rbac.authorization.k8s.io": "RBAC objects",
     "admissionregistration.k8s.io": "webhook configurations and admission policies",
     "apiextensions.k8s.io": "CustomResourceDefinitions",
+    "apiregistration.k8s.io": "APIServices",  # one can send a whole API group to another server
     KUBEPULSE_GROUP: "KubePulse's own resources",
 }
 

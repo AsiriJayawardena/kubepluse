@@ -73,7 +73,7 @@ Render guards (docs/specs/config.md, "Approved fixes"). The fixer checks the sam
 {{- $fix := .Values.remediation.fix -}}
 {{- $system := list "kube-system" "kube-public" "kube-node-lease" -}}
 {{- $own := list (include "kubepulse.systemNamespace" .) (include "kubepulse.agentNamespace" .) -}}
-{{- $never := dict "rbac.authorization.k8s.io" "RBAC objects" "admissionregistration.k8s.io" "webhook configurations and admission policies" "apiextensions.k8s.io" "CustomResourceDefinitions" "kubepulse.example.io" "KubePulse's own resources" -}}
+{{- $never := dict "rbac.authorization.k8s.io" "RBAC objects" "admissionregistration.k8s.io" "webhook configurations and admission policies" "apiextensions.k8s.io" "CustomResourceDefinitions" "apiregistration.k8s.io" "APIServices" "kubepulse.example.io" "KubePulse's own resources" -}}
 {{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") -}}
 {{- fail "kubepulse: remediation.fix.enabled=true needs admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+), and this cluster does not serve it. Two admission policies hold the fixer to what you listed, and there is no fixer without them. Keep remediation.fix.enabled=false. (helm template does not ask a cluster: add --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy.)" -}}
 {{- end -}}

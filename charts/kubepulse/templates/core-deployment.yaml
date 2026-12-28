@@ -116,7 +116,7 @@ spec:
               memory: {{ .Values.core.resources.memory | quote }}
             limits:
               cpu: {{ .Values.core.resources.cpuLimit | default .Values.core.resources.cpu | quote }}
-              memory: {{ .Values.core.resources.memory | quote }}
+              memory: {{ .Values.core.resources.memoryLimit | default .Values.core.resources.memory | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

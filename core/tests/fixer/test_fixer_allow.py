@@ -86,6 +86,7 @@ def test_system_namespaces_and_its_own_are_refused(namespace: str) -> None:
         "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding//gate",
         "admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy//gate",
         "apiextensions.k8s.io/v1/CustomResourceDefinition//bgppeers.crd.projectcalico.org",
+        "apiregistration.k8s.io/v1/APIService//v1.apps",
         "kubepulse.example.io/v1alpha1/RemediationFix/kubepulse-system/fx-1",
         "kubepulse.example.io/v1alpha1/RolloutMonitor//r-1",
         "apps/v1/Deployment/kubepulse-system/kubepulse-core",

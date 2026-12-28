@@ -118,6 +118,26 @@ def plan(*operations: dict[str, Any]) -> Candidate:
     return replace(PLAN, operations=operations)
 
 
+@pytest.mark.parametrize("kind", ["operations", "previous_revision"])
+def test_a_change_that_takes_a_right_away_is_refused(kind: str) -> None:
+    """The undo would have to give it back, and the admission policy never lets the fixer do that."""
+    where = "/spec/template/spec/containers/0/securityContext"
+    given: Any = {"privileged": True}
+    before, sets = deployment(), copy.deepcopy(SETS)
+    for obj in (before, sets["web-b"]):
+        obj["spec"]["template"]["spec"]["containers"][0]["securityContext"] = given
+    candidate = plan({"op": "remove", "path": where}) if kind == "operations" else REVISION
+    after = apply(before, change.operations(candidate, before, sets))
+    with pytest.raises(CannotChangeError) as caught:
+        change.undo_of(candidate, before, after, sets)
+    assert str(caught.value) == (
+        "the change could not be undone, because the fixer may not make a container privileged (web)"
+    )
+    # The other way round the API server decides, and the undo only takes the right away again.
+    given_back = plan({"op": "add", "path": where, "value": given})
+    assert change.undo_of(given_back, after, before, sets)["undoOperations"]
+
+
 @pytest.mark.parametrize(
     ("operation", "stored"),
     [

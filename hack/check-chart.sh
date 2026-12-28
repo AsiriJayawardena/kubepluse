@@ -198,11 +198,14 @@ render_and_validate "agent.otelcol.enabled and agent.logTemplates.enabled" "$TMP
 render_and_validate "bundled VictoriaMetrics basic auth (defaults: metricsAuth on, otelcol on, no nodeCidrs)" "$TMP/vm-auth.yaml"
 render_and_validate "metricsAuth off with nodeCidrs" "$TMP/vm-noauth.yaml" \
   --set platform.metricsAuth.enabled=false --set-json 'platform.nodeCidrs=["10.0.0.0/8"]'
-render_and_validate "cpuLimit on every resources block" "$TMP/cpu-limit.yaml" \
+render_and_validate "cpuLimit and memoryLimit on every resources block" "$TMP/cpu-limit.yaml" \
   --set agent.otelcol.enabled=true --set-json 'platform.nodeCidrs=["10.0.0.0/8"]' \
   --set agent.resources.cpuLimit=777m --set agent.otelcol.resources.cpuLimit=777m \
   --set core.resources.cpuLimit=777m --set canary.resources.cpuLimit=777m \
-  --set collection.bundled.victoriametrics.resources.cpuLimit=777m
+  --set collection.bundled.victoriametrics.resources.cpuLimit=777m \
+  --set agent.resources.memoryLimit=777Mi --set agent.otelcol.resources.memoryLimit=777Mi \
+  --set core.resources.memoryLimit=777Mi --set canary.resources.memoryLimit=777Mi \
+  --set collection.bundled.victoriametrics.resources.memoryLimit=777Mi
 render_and_validate "dryRun with ValidatingAdmissionPolicy served" "$TMP/dryrun.yaml" \
   --set remediation.validation.dryRun=true --api-versions "$VAP_API"
 render_and_validate "ingress with token auth, pull-request mode, postgres, pull secrets" "$TMP/full.yaml" \
@@ -630,6 +633,8 @@ fix_object "an admission policy" "admissionregistration.k8s.io/v1/ValidatingAdmi
   '{"apiVersion":"admissionregistration.k8s.io/v1","kind":"ValidatingAdmissionPolicy","name":"kubepulse-fixer-guard"}'
 fix_object "a CustomResourceDefinition" "apiextensions.k8s.io/v1/CustomResourceDefinition//x.example.com: CustomResourceDefinitions are never changed" \
   '{"apiVersion":"apiextensions.k8s.io/v1","kind":"CustomResourceDefinition","name":"x.example.com"}'
+fix_object "an APIService" "apiregistration.k8s.io/v1/APIService//v1.apps: APIServices are never changed" \
+  '{"apiVersion":"apiregistration.k8s.io/v1","kind":"APIService","name":"v1.apps"}'
 fix_object "KubePulse's own resource" "kubepulse.example.io/v1alpha1/RemediationFix/shop/x: KubePulse's own resources are never changed" \
   '{"apiVersion":"kubepulse.example.io/v1alpha1","kind":"RemediationFix","namespace":"shop","name":"x"}'
 fix_object "a kind whose plural name the chart does not know" "example.com/v1/Widget/shop/blue, and the chart does not know the plural name" \

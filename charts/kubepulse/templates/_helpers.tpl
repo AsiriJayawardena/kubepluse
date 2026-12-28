@@ -194,15 +194,24 @@ only be narrowed to its port. Usage: include "kubepulse.urlPort" "https://api.ex
 {{- end -}}
 
 {{/*
+A memory quantity in Mi or Gi as a number of MiB ("" for other forms).
+*/}}
+{{- define "kubepulse.mebibytes" -}}
+{{- $m := toString . -}}
+{{- if regexMatch "^[0-9]+Mi$" $m -}}
+{{- trimSuffix "Mi" $m -}}
+{{- else if regexMatch "^[0-9]+Gi$" $m -}}
+{{- mul (trimSuffix "Gi" $m | atoi) 1024 -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 GOMEMLIMIT at 80% of a memory quantity in Mi or Gi ("" for other forms, which leaves it unset).
 The otelcol memory_limiter README recommends 80% of the hard limit.
 */}}
 {{- define "kubepulse.gomemlimit" -}}
-{{- $m := toString . -}}
-{{- if regexMatch "^[0-9]+Mi$" $m -}}
-{{- div (mul (trimSuffix "Mi" $m | atoi) 80) 100 }}MiB
-{{- else if regexMatch "^[0-9]+Gi$" $m -}}
-{{- div (mul (trimSuffix "Gi" $m | atoi) 1024 80) 100 }}MiB
+{{- with include "kubepulse.mebibytes" . -}}
+{{- div (mul (atoi .) 80) 100 }}MiB
 {{- end -}}
 {{- end -}}
 

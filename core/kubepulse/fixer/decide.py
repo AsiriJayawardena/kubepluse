@@ -8,6 +8,7 @@ goes straight on to `Verifying`.
     Pending     no approval, and withdrawn or expired            wait: it ends without a change
                 the plan does not match its own hash             Refused
                 a candidate without a dry run is not allowed     its check fails, without a request
+                the policy that guards the fixer is not proven   wait: a dry run would say too little
                 a candidate without a dry run                    send its dry run
                 every dry run failed                             Refused, with each reason
                 otherwise                                        Checked
@@ -22,6 +23,7 @@ goes straight on to `Verifying`.
                 its target is not allowed                        Refused
                 too many changes in the last hour                Refused
                 another change is made, watched or undone        wait
+                the policy that guards the fixer is not proven   wait: the approval runs out
                 the target cannot be read                        wait: the approval runs out
                 the target is gone, replaced or being deleted    Refused
                 the change does not fit the target now           Refused
@@ -126,6 +128,7 @@ class Now:
     api_back_for: float = 0.0  # seconds since when the API server has answered every time
     undo_refused_for: float = 0.0  # seconds since the undo was refused for the first time
     may_retry: bool = True  # False for a short while after a refused undo
+    guarded: bool = True  # the admission policy `kubepulse-fixer-guard` has proven to be at work
 
 
 @dataclass(frozen=True)
@@ -268,8 +271,9 @@ def _pending(fix: Fix, now: Now, allowed: AllowList) -> Step:
         return refused("the plan does not match its own hash")
     for candidate in fix.candidates:
         if candidate.id not in fix.checks:
-            reason = allowed.why_not(candidate.target)
-            return DryRun(candidate) if reason is None else FailCheck(candidate, reason)
+            if (reason := allowed.why_not(candidate.target)) is not None:
+                return FailCheck(candidate, reason)
+            return DryRun(candidate) if now.guarded else Wait()
     if "pass" not in fix.checks.values():
         details = {c["candidateId"]: c.get("detail") for c in fix.status.get("checks") or ()}
         return refused("; ".join(f"{c.id}: {details.get(c.id)}" for c in fix.candidates))
@@ -301,7 +305,7 @@ def _checked(fix: Fix, seen: Seen | None, now: Now, allowed: AllowList, others: 
         return refused(reason)
     if others.changes >= allowed.max_per_hour:
         return refused(f"the limit of changes in one hour ({allowed.max_per_hour}) is reached")
-    if others.another or seen is None:
+    if others.another or not now.guarded or seen is None:
         return Wait()
     if seen.place != HERE:
         return refused(GONE_TEXT[seen.place])

@@ -23,7 +23,7 @@ description: How to build KubePulse's dashboard - React + TypeScript + Vite on I
 
 ```
 ui/src/
-  theme/            ThemeProvider, themes.scss, tokens.ts (--kp-* from @carbon/colors), palette.ts, overrides.scss, reduced-motion.scss
+  theme/            ThemeProvider, themes.scss, tokens.ts (--kp-* from @carbon/colors), palette.ts, overrides.scss, reduced-motion.scss, carbon.scss (the styles of the Carbon components we use; a new component needs its line there, carbon.test.ts says which and where)
   motion/           the only place besides theme/ that writes a transition or an animation (a test scans the sources): play.ts (DURATION, CURVE, play, whenStill, tint), usePresence, useLeaving, useGlide, LiveValue, mixins in _motion.scss
   components/
     feedback/       Notice (`action` for a button such as "Try again"), Toast, ToastRegion (in AppShell), Banner, notify() store (NotificationProvider), NotificationPanel (loaded when first opened)
@@ -142,4 +142,4 @@ Follow `docs/specs/ui-design.md` ("UI shell", "Responsive layout", "Presenting d
 
   Plus one nightly run against core on kind.
 - **Lint:** ESLint (restricted notification imports) and Stylelint (no hex or `!important` outside `theme/`; no coloured start or top borders).
-- **Bundle budget:** `scripts/check-dist.mjs` fails the build above 200 kB for the main script, 125 kB for the main CSS, 30 kB for the map and 25 kB for the fixes (gzip).
+- **Bundle budget:** `scripts/check-dist.mjs` fails the build above 200 kB for the main script, 70 kB for the main CSS, 30 kB for the map and 25 kB for the fixes (gzip).

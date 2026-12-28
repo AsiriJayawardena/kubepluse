@@ -7,6 +7,7 @@
 | read a target | the target: get |
 | read the ReplicaSets of a Deployment | `replicasets`: get |
 | change a target, or try that with `dryRun=All` | the target: patch |
+| try to create a Lease that the admission policy must refuse, with `dryRun=All` | `leases`: create |
 | ask how a listed kind is addressed | discovery, which every ServiceAccount may read |
 
 The Lease requests come from `kubepulse.service.leader`.
@@ -15,7 +16,8 @@ The Lease requests come from `kubepulse.service.leader`.
   repeat a PATCH either: after a broken connection it gives up, and the loop looks at the object.
 - **Nothing is sent on old knowledge.** A PATCH names the resourceVersion of the object it was computed
   from, so the API server answers 409 when anyone changed that object in between.
-- **Nothing is sent without the Lease.** `may_write` is asked right before each PATCH.
+- **Nothing is sent without the Lease.** `may_write` is asked right before each PATCH, and before the
+  question about the admission policy.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from kubepulse.fixer.change import Sets, replica_sets
 from kubepulse.fixer.fields import CannotChangeError
 from kubepulse.fixer.model import Candidate, Target
 from kubepulse.fixer.owners import FIELD_MANAGER
+from kubepulse.fixer.privacy import readable
 from kubepulse.service.crds import GROUP, VERSION
 from kubepulse.service.kube import KubeApiError, KubeClient, resource_path
 
@@ -36,6 +39,10 @@ DRY_RUN_S: Final = 15.0
 # Longer than the API server works on a request (34 s), so its answer is lost only with the connection.
 WRITE_S: Final = 40.0
 PAGE: Final = "100"
+# The admission policy that holds the fixer to its list, and the Lease that only this policy refuses. RBAC
+# lets the fixer create Leases of any name, because it cannot limit a creation to one.
+GUARD: Final = "kubepulse-fixer-guard"
+GUARD_CHECK: Final = "kubepulse-fixer-guard-check"
 
 # The resource name of the usual kinds. Discovery names the rest.
 PLURALS: Final = {
@@ -89,6 +96,31 @@ class FixerApi:
         """Replace the whole status. Not a merge patch: that would drop the nulls in an undo."""
         operations = [{"op": "add", "path": "/status", "value": status}]
         return self._patch(f"{self._fix_path(name)}/status", resource_version, operations, READ_S)
+
+    # ------------------------------------------------------------ the admission policy
+
+    def unguarded(self) -> str:
+        """Why nobody can say that the admission policy is at work, or nothing when it has just refused what
+        only it refuses. A dry run: without the policy the Lease would pass, but nobody would get one."""
+        path = resource_path("coordination.k8s.io", "v1", "leases", namespace=self._namespace)
+        lease = {
+            "apiVersion": "coordination.k8s.io/v1",
+            "kind": "Lease",
+            "metadata": {"name": GUARD_CHECK, "namespace": self._namespace},
+        }
+        self._check_lease()
+        try:
+            self._client.request(
+                "POST", path, query={"dryRun": "All"}, body=lease, timeout=DRY_RUN_S, retry=False
+            )
+        except KubeApiError as exc:
+            words = (f"ValidatingAdmissionPolicy '{GUARD}'", "denied request")
+            if nothing_changed(exc) and all(word in exc.message for word in words):
+                return ""
+            reason = readable(exc)
+        else:
+            reason = "a request passed that it must refuse"
+        return f"the admission policy {GUARD} is not proven to be at work: {reason}"
 
     # ------------------------------------------------------------ the targets
 
@@ -151,6 +183,10 @@ class FixerApi:
 
     # ------------------------------------------------------------ one request
 
+    def _check_lease(self) -> None:
+        if not self._may_write():
+            raise LostLeaseError
+
     def _get(self, path: str, query: Mapping[str, str] | None = None) -> dict[str, Any]:
         return _object(self._client.request("GET", path, query=query, timeout=READ_S, retry=False), path)
 
@@ -171,8 +207,7 @@ class FixerApi:
         query: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         same = {"op": "replace", "path": "/metadata/resourceVersion", "value": resource_version}
-        if not self._may_write():
-            raise LostLeaseError
+        self._check_lease()
         answer = self._client.request(
             "PATCH",
             path,

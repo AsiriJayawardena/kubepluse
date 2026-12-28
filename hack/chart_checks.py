@@ -19,7 +19,7 @@
     chart_checks.py config-contract RENDERED VALUES  the core ConfigMap's config.yaml equals the values
                                                      (plus the derived bundled PromQL URL)
     chart_checks.py vm-auth RENDERED.yaml on|off     bundled VictoriaMetrics basic auth wiring (never prints values)
-    chart_checks.py cpu-limit RENDERED.yaml          cpuLimit honoured by every template that renders resources
+    chart_checks.py cpu-limit RENDERED.yaml          cpuLimit and memoryLimit honoured by every template that renders resources
     chart_checks.py ksm RENDERED.yaml...             kube-state-metrics: explicit --resources without
                                                      secrets or configmaps, RBAC = list/watch on exactly those
     chart_checks.py pinned-images RENDERED.yaml...   third-party images (VictoriaMetrics, kube-state-metrics,
@@ -1165,8 +1165,8 @@ def check_vm_auth(rendered: str, expect: str) -> list[str]:
 
 # --------------------------------------------------------------------------- cpuLimit
 def check_cpu_limit(rendered: str) -> list[str]:
-    """Render with cpuLimit set on every resources block (marker 777m): every container the chart
-    renders for them (core, agent, otelcol, canary, VictoriaMetrics) has that CPU limit, request unchanged."""
+    """Render with cpuLimit and memoryLimit set on every resources block (markers 777m and 777Mi): every container
+    the chart renders for them (core, agent, otelcol, canary, VictoriaMetrics) has these limits, requests unchanged."""
     problems: list[str] = []
     docs = load_docs(rendered)
     seen = 0
@@ -1184,12 +1184,14 @@ def check_cpu_limit(rendered: str) -> list[str]:
             continue
         seen += 1
         res = container.get("resources") or {}
-        if (res.get("limits") or {}).get("cpu") != "777m":
-            problems.append(f"{name}/{ctr}: cpu limit {(res.get('limits') or {}).get('cpu')!r}, expected 777m (cpuLimit ignored)")
-        if (res.get("requests") or {}).get("cpu") == "777m":
-            problems.append(f"{name}/{ctr}: cpuLimit leaked into the request")
+        for what, marker in (("cpu", "777m"), ("memory", "777Mi")):
+            limit = (res.get("limits") or {}).get(what)
+            if limit != marker:
+                problems.append(f"{name}/{ctr}: {what} limit {limit!r}, expected {marker} ({what}Limit ignored)")
+            if (res.get("requests") or {}).get(what) == marker:
+                problems.append(f"{name}/{ctr}: {what}Limit leaked into the request")
     if not problems:
-        print(f"chart_checks: cpu-limit: cpuLimit honoured in {seen} containers")
+        print(f"chart_checks: cpu-limit: cpuLimit and memoryLimit honoured in {seen} containers")
     return problems
 
 
@@ -1220,6 +1222,15 @@ def check_otelcol(rendered: str, mode: str) -> list[str]:
         problems.append(f"metrics pipeline receivers {pipeline.get('receivers')}")
     if (pipeline.get("processors") or [None])[0] != "memory_limiter":
         problems.append("memory_limiter must be the first processor")
+    # The collector's own data is bounded by what the container reserves, not by its (higher) limit.
+    otelcol = container(pod_spec(ds), "otelcol") or {}
+    reserved = str(((otelcol.get("resources") or {}).get("requests") or {}).get("memory"))
+    limiter = (cfg.get("processors") or {}).get("memory_limiter") or {}
+    if reserved.endswith("Mi"):
+        share = int(reserved.removesuffix("Mi")) * 80 // 100
+        gomemlimit = next((e.get("value") for e in otelcol.get("env") or [] if e.get("name") == "GOMEMLIMIT"), None)
+        if limiter.get("limit_mib") != share or gomemlimit != f"{share}MiB":
+            problems.append(f"memory_limiter ({limiter}) and GOMEMLIMIT ({gomemlimit}) must be 80% of the request, {share} MiB")
     if mode in ("bundled", "remote-write"):
         prw = exp.get("prometheus_remote_write") or {}
         endpoint = (prw.get("http") or {}).get("endpoint")

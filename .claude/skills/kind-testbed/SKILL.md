@@ -89,3 +89,4 @@ curl -s localhost:8080/readyz
 | `kind create` fails with the 1.23 image | Wrong kind binary; see `REQUIRED_KIND_VERSION` |
 | Docker Desktop | Allocate at least 6 GiB. Old images may be amd64-only on Apple silicon, in which case use Tier 2 |
 | KubePulse pods Pending on kind | Check the PriorityClass and resource requests in `ci/kind-values.yaml` |
+| `etcdserver: request timed out`, restarts everywhere, high load on an idle cluster | Something keeps the disk busy. Compare `read_bytes` in `/proc/<pid>/io` twice. A program whose memory limit is smaller than its own file plus its data reads that file again and again (`workingset_refault_file` in its cgroup's `memory.stat` grows). kindnet's 50Mi limit did this (100 MB/s per node); `testbed/up.sh` raises it to 200Mi for the kind CNI |

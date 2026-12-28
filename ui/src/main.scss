@@ -25,8 +25,8 @@
   )
 );
 
-// Carbon: reset, type, grid, layer and every component's styles.
-@use '@carbon/styles';
+// Carbon: reset, type, grid, layer and the styles of the components we use.
+@use 'theme/carbon';
 
 @use 'theme/fonts';
 @use 'theme/themes';

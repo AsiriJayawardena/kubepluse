@@ -350,6 +350,19 @@ def test_a_value_that_is_never_stored_cannot_be_undone() -> None:
     assert plan.plan_hash is None
 
 
+def test_a_change_that_takes_a_right_away_is_advice() -> None:
+    """Its undo would have to give the pods the host's network again, which the fixer may never do."""
+    old = deployment()
+    new = edited(old, lambda d: d["spec"]["template"]["spec"].update(hostNetwork=True))
+    change = record("update", old, new)
+    document = incident("crash_loop", key_of(new), cause=change, linked=[change])
+    plan = world(document, [change], new).plan()
+    (candidate,) = plan.candidates
+    assert str(candidate.refusal).startswith("the change could not be undone, because the fixer may not give")
+    assert "(hostNetwork)" in str(candidate.refusal)
+    assert (plan.for_fixer, plan.plan_hash) == ((), None)
+
+
 # ---------------------------------------------------------------- experiments
 
 

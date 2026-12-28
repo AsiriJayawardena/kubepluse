@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Final
 
-from kubepulse.fixer import revision
+from kubepulse.fixer import revision, rights
 from kubepulse.fixer.fields import (
     FIX,
     OLD,
@@ -65,6 +65,8 @@ def undo_of(
 ) -> dict[str, Any]:
     """The undo as `status.applied` stores it. `after` is the API server's answer to the dry run or to the
     write. A change that could not be undone is refused here, so it fails its check already."""
+    if (right := rights.gained(before, after)) is not None:  # by the undo, which goes from after to before
+        raise CannotChangeError(f"the change could not be undone, because the fixer may not {right}")
     if candidate.previous_revision is not None and candidate.replaces is not None:
         earlier = sets.get(candidate.previous_revision.replica_set)
         if earlier is None or not revision.runs(after, earlier):

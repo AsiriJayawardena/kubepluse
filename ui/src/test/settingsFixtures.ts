@@ -148,6 +148,13 @@ const DEFS: readonly Def[] = [
     description: 'Jobs queued or running per finding, and analyses per incident (409 above it).',
   },
   {
+    key: 'remediation.fix.paused',
+    applies: 'live',
+    value: false,
+    schema: { type: 'boolean' },
+    description: 'true stops new fixes and approvals and withdraws the waiting ones; a fix that is being watched finishes. It cannot turn on what the chart left off.',
+  },
+  {
     key: 'intelligence.runtime.thresholds.investigate',
     applies: 'restart',
     value: 0.6,

@@ -119,7 +119,7 @@ class FixerProcess:
             except Exception as exc:  # noqa: BLE001 - the next round may work, and an undo may wait for it
                 log.error("unexpected %s in a round", exc.__class__.__name__)
                 pause = IDLE_S
-            self.health.lists = fixer.reads
+            self.health.lists, self.health.unguarded = fixer.reads, fixer.unguarded
             with suppress(TimeoutError):
                 await asyncio.wait_for(term.over.wait(), timeout=pause)
 

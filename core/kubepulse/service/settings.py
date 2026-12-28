@@ -36,11 +36,12 @@ Quantity = str | int | float
 
 
 class Resources(_Model):
-    """Requests = limits, except the CPU limit when `cpuLimit` is set (config.md; the canary uses it)."""
+    """Requests = limits, except where `cpuLimit` or `memoryLimit` sets another limit (config.md)."""
 
     cpu: Quantity = "100m"
     memory: Quantity = "128Mi"
     cpu_limit: Quantity | None = None
+    memory_limit: Quantity | None = None
 
 
 # ---------------------------------------------------------------- global
@@ -136,10 +137,10 @@ class OtelcolConfig(_Model):
     image: str = ""
     queue_dir: str = "/var/lib/kubepulse/otel-queue"
     queue_size_mi_b: int = Field(default=256, ge=1, alias="queueSizeMiB")
-    # 256Mi: the otelcol-contrib binary's pages count against the limit
+    # A limit far above the request: the otelcol-contrib binary's pages count against it
     # (agent-protocol.md, "Lifecycle and budgets").
     resources: Resources = Field(
-        default_factory=lambda: Resources(cpu="100m", memory="256Mi", cpu_limit="500m")
+        default_factory=lambda: Resources(cpu="100m", memory="256Mi", cpu_limit="500m", memory_limit="512Mi")
     )
 
 

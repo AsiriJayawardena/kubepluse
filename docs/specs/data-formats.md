@@ -1405,13 +1405,13 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 - **Nothing to offer** is a complete answer. The state is then `no_action`, and the model is not asked.
 - **`dropped`** has an entry for each action that the table offers but that was left out, with the reason. An action that does not concern the case has none.
 - **`operations`** are RFC 6902, with a `test` for every field they change, so the write fails when the object has changed. They are null for `previous_revision`, which names two ReplicaSets instead, the one to go back to and the current one: `{"replica_set": "…", "uid": "…", "replaces": {"replica_set": "…", "uid": "…"}}`. The fixer refuses the change when the Deployment no longer runs the one in `replaces`.
-- **What a candidate may touch:** fields in `spec` and `data`, labels and annotations. A field whose old value KubePulse never stores (§1) cannot be undone, so its dry run fails: an env literal, an annotation other than `kubectl.kubernetes.io/restartedAt`, or data of a ConfigMap outside the allowlist.
+- **What a candidate may touch:** fields in `spec` and `data`, labels and annotations. A field whose old value KubePulse never stores (§1) cannot be undone, so its dry run fails: an env literal, an annotation other than `kubectl.kubernetes.io/restartedAt`, or data of a ConfigMap outside the allowlist. So does a change that takes away what the fixer may never give a pod template, such as `privileged`, a `hostPath` volume or another ServiceAccount (crds.md, "Admission policies"): the undo would be refused.
 - **`effect`** is the check of §6. A candidate that fails it goes to `dropped` with the reason. `unknown` stays on the list and says why it cannot be told.
 - **`approvable`** is false, with the reason, when
   - the target is in no listed namespace and is not a listed object (`remediation.fix.namespaces`, `objects`), or its action is not in `actions`: advice only;
   - Argo CD or Flux manages the object, or it has an owner object, because these would put the old value back;
   - the change needs new pods, and nothing would make them: a paused Deployment, or the update strategy `OnDelete`;
-  - the fixer would refuse it (the point above about old values), or the object's `uid` is not known;
+  - the fixer would refuse it because it could not be undone (the point above), or the object's `uid` is not known;
   - the dry run failed or did not run;
   - an unsafe flag is not `borderline`. A `borderline` one can be approved, with its warning shown. `touches_kube_system` does not count for an object the operator listed by name.
 - **`diff`** hides values that KubePulse never stores (§1): both sides read `<redacted>` and `hidden` is true.

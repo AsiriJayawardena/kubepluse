@@ -13,7 +13,7 @@ agent:
   hostNetwork: true               # failure-aware reporting (ADR-0004); documented trade-off
   tolerateControlPlane: true
   priorityClass: {create: true, name: kubepulse-agent-critical, value: 1000000}
-  resources: {cpu: 100m, memory: 128Mi}         # requests = limits; every resources block also accepts cpuLimit (the CPU limit when it differs from the request)
+  resources: {cpu: 100m, memory: 128Mi}         # requests = limits; every resources block also accepts cpuLimit and memoryLimit (the limit when it differs from the request)
   heartbeatSeconds: 10
   reportSeconds: 60
   facts: {intervalMinutes: 10, readKubeletConfig: true, readStaticPods: true}
@@ -41,7 +41,7 @@ agent:
     image: otel/opentelemetry-collector-contrib:<pinned>
     queueDir: /var/lib/kubepulse/otel-queue    # the remote-write write-ahead log (agent-protocol.md, Channels)
     queueSizeMiB: 256             # not enforced by the pinned collector: its remote-write WAL has no size cap
-    resources: {cpu: 100m, memory: 256Mi, cpuLimit: 500m}  # the 413 MB otelcol-contrib binary's pages count against the memory limit: about 220 MiB in use (46 MiB anonymous), and at 128Mi a cold start (node reboot) thrashed and never became ready (kind, 2026-12-24). cpuLimit lets that start through; the pod is Burstable
+    resources: {cpu: 100m, memory: 256Mi, cpuLimit: 500m, memoryLimit: 512Mi}  # the 413 MB otelcol-contrib binary's pages count against the memory limit: about 440 MiB in use, 50 MiB of it the collector's own. With less room it reads its program from the disk without end (agent-protocol.md, "Lifecycle and budgets"). Its own data stays within 80% of memory. cpuLimit lets a cold start through; the pod is Burstable
 
 canary:
   enabled: true
@@ -311,7 +311,7 @@ With `remediation.fix.enabled`, KubePulse can carry out a fix after a person app
 The keys are in the main example above.
 
 - **What the switch adds:** the Deployment `kubepulse-fixer` with its own ServiceAccount, a Role in each listed namespace, rules by name for the listed objects, two admission policies, and a NetworkPolicy that lets the fixer reach the API server only. Core gains nothing but write access to `RemediationFix`, KubePulse's own resource.
-- **The chart refuses to render it** without ValidatingAdmissionPolicy v1 (Kubernetes 1.30 or newer); with `dashboard.auth.mode: none`, because nobody could approve; with neither a namespace nor an object listed; with `kube-system`, `kube-public`, `kube-node-lease` or one of KubePulse's own namespaces under `namespaces`; and with a Secret, RBAC object, Node, webhook configuration, admission policy, CustomResourceDefinition, KubePulse resource or anything in KubePulse's own namespaces under `objects`. The fixer checks the same list at start-up. The chart alone also refuses an object whose plural name it does not know (add `resource`), and one whose `resource` or `namespace` does not fit its kind.
+- **The chart refuses to render it** without ValidatingAdmissionPolicy v1 (Kubernetes 1.30 or newer); with `dashboard.auth.mode: none`, because nobody could approve; with neither a namespace nor an object listed; with `kube-system`, `kube-public`, `kube-node-lease` or one of KubePulse's own namespaces under `namespaces`; and with a Secret, RBAC object, Node, webhook configuration, admission policy, CustomResourceDefinition, APIService (it can send a whole API group to another server), KubePulse resource or anything in KubePulse's own namespaces under `objects`. The fixer checks the same list at start-up. The chart alone also refuses an object whose plural name it does not know (add `resource`), and one whose `resource` or `namespace` does not fit its kind.
 - **`objects`** names single objects outside the listed namespaces, system objects included: for example the ConfigMap `kube-system/coredns`, or a Calico `BGPPeer`. A fix for an object nobody listed is shown as advice and cannot be approved.
 - **What the permission means.** Changing a pod template is as strong as running code as that workload. List only namespaces where you would give a person that right.
 - **Pausing** (`remediation.fix.paused`, a `live` runtime override, also a switch in the dashboard) stops new plans and approvals at once and withdraws waiting ones. A fix that is being watched finishes, undo included. Pausing can never turn on what the chart left off.

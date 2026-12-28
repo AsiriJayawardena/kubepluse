@@ -1,0 +1,41 @@
+// Carbon's styles for what the dashboard uses, not all of Carbon: the parts we never render were half of the
+// main style sheet. The order is the one in which Carbon itself writes them (a component loads others before
+// itself, so it differs from the order in Carbon's index). theme/carbon.test.ts keeps the list complete and
+// in order: it fails when a component is used whose styles are missing here.
+@use '@carbon/styles/scss/reset';
+@use '@carbon/styles/scss/type';
+@use '@carbon/styles/scss/grid';
+@use '@carbon/styles/scss/layer';
+@use '@carbon/styles/scss/layout';
+@use '@carbon/styles/scss/components/accordion';
+@use '@carbon/styles/scss/components/button';
+@use '@carbon/styles/scss/components/popover';
+@use '@carbon/styles/scss/components/tooltip';
+@use '@carbon/styles/scss/components/breadcrumb';
+@use '@carbon/styles/scss/components/link';
+@use '@carbon/styles/scss/components/form';
+@use '@carbon/styles/scss/components/checkbox';
+@use '@carbon/styles/scss/components/copy-button';
+@use '@carbon/styles/scss/components/code-snippet';
+@use '@carbon/styles/scss/components/text-input';
+@use '@carbon/styles/scss/components/tag';
+@use '@carbon/styles/scss/components/menu';
+@use '@carbon/styles/scss/components/content-switcher';
+@use '@carbon/styles/scss/components/radio-button';
+@use '@carbon/styles/scss/components/data-table';
+@use '@carbon/styles/scss/components/search';
+@use '@carbon/styles/scss/components/data-table/action';
+@use '@carbon/styles/scss/components/data-table/expandable';
+@use '@carbon/styles/scss/components/data-table/skeleton';
+@use '@carbon/styles/scss/components/data-table/sort';
+@use '@carbon/styles/scss/components/loading';
+@use '@carbon/styles/scss/components/number-input';
+@use '@carbon/styles/scss/components/select';
+@use '@carbon/styles/scss/components/text-area';
+@use '@carbon/styles/scss/components/inline-loading';
+@use '@carbon/styles/scss/components/modal';
+@use '@carbon/styles/scss/components/notification';
+@use '@carbon/styles/scss/components/progress-bar';
+@use '@carbon/styles/scss/components/skeleton-styles';
+@use '@carbon/styles/scss/components/tile';
+@use '@carbon/styles/scss/components/ui-shell';

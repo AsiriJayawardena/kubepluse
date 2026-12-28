@@ -206,6 +206,25 @@ def test_a_pod_that_loses_the_lease_sends_nothing_more() -> None:
     in_a_loop(scenario)
 
 
+def test_a_pod_is_not_ready_before_the_policies_are_there() -> None:
+    """Helm creates them after the Deployment."""
+
+    async def scenario() -> None:
+        cluster = Cluster().plan()
+        assert isinstance(cluster, Cluster)
+        there, cluster.server.guard = cluster.server.guard, None
+        process = cluster.start("pod-a")
+        await until(lambda: "kubepulse-fixer-guard" in process.health.not_ready())
+        assert process.health.not_alive() == "", "a restart would not help"
+        assert cluster.phase() != "Checked"
+        cluster.server.guard = there
+        await until(lambda: cluster.phase() == "Checked")
+        await until(lambda: process.health.not_ready() == "")
+        await cluster.stop()
+
+    in_a_loop(scenario)
+
+
 def test_the_loop_goes_on_after_a_failure_nobody_expected(monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario() -> None:
         cluster = Cluster().plan()
@@ -250,7 +269,12 @@ def test_the_probes() -> None:
         health.leads, health.lists = True, False
         assert get(port, "/readyz") == (503, "the RemediationFix objects cannot be listed")
         assert get(port, "/healthz") == (200, "ok"), "a restart would not help"
-        health.lists = True
+        health.lists, health.unguarded = True, "the policy did not refuse"
+        assert get(port, "/readyz") == (503, "no change is made: the policy did not refuse")
+        assert get(port, "/healthz") == (200, "ok")
+        health.leads = False
+        assert get(port, "/readyz") == (200, "ok"), "a standby pod has not asked"
+        health.leads, health.unguarded = True, ""
         now[0] = CONTACT_S + 1
         assert LOOP_S <= CONTACT_S
         assert get(port, "/healthz") == (503, "the event loop is stuck")

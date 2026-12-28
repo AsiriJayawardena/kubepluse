@@ -5,14 +5,18 @@ first step it takes, so every step starts from what the API server says now. Eve
 in the stored objects. `_Memory` holds only times on the fixer's own clock and numbers of tries, so a
 restart loses nothing.
 
-**The write** has four parts, in this order:
+**The write** has five parts, in this order:
 1. the dry run of exactly the request that will be sent. Its answer gives the undo;
-2. the intent and the undo are stored;
-3. the change is sent, once;
-4. the result is stored.
+2. the proof that the admission policy `kubepulse-fixer-guard` is at work;
+3. the intent and the undo are stored;
+4. the change is sent, once;
+5. the result is stored.
 
-After a stop between 2 and 4 the fix is found in `Applying`. Then only the object can tell whether the
+After a stop between 3 and 5 the fix is found in `Applying`. Then only the object can tell whether the
 change arrived, and the fixer asks it (`decide`, "Applying").
+
+**The proof** (`FixerApi.unguarded`) is also asked for at the start and before every undo. While it is
+missing, each round asks again, and no candidate is dry-run or written. An undo goes ahead without it.
 
 Logs name fixes, candidates, phases and HTTP codes, never a value or a message of the API server.
 """
@@ -30,7 +34,7 @@ from typing import Any, Final
 
 from kubepulse.fixer import change
 from kubepulse.fixer.allow import AllowList
-from kubepulse.fixer.api import FixerApi, LostLeaseError, may_pass_later, nothing_changed
+from kubepulse.fixer.api import GUARD, FixerApi, LostLeaseError, may_pass_later, nothing_changed
 from kubepulse.fixer.change import Sets
 from kubepulse.fixer.decide import (
     DELETING,
@@ -163,12 +167,26 @@ class Fixer:
         self._progress = progress
         self._memories: dict[str, _Memory] = {}
         self._answers_since: float | None = None  # the API server has answered every list since then
+        self._unguarded: str | None = None  # why the admission policy is not proven; None: not asked yet
         self._pause = ACTIVE_S
 
     @property
     def reads(self) -> bool:
         """Whether the last list of the RemediationFix objects succeeded."""
         return self._answers_since is not None
+
+    @property
+    def unguarded(self) -> str:
+        """Why no change is made: the admission policy is not proven to be at work."""
+        return self._unguarded or ""
+
+    def _prove_guard(self) -> bool:
+        before, self._unguarded = self._unguarded, self._api.unguarded()
+        if self._unguarded and not before:
+            log.warning("the admission policy %s is not proven to be at work; no change is made", GUARD)
+        elif before != self._unguarded == "":
+            log.info("the admission policy %s is at work", GUARD)
+        return not self._unguarded
 
     def round(self) -> float:
         """Take at most one step. Returns how many seconds to wait before the next round."""
@@ -186,6 +204,8 @@ class Fixer:
         fixes = list(self._parse(listed))
         self._memories = {fix.uid: self._memories.get(fix.uid) or _Memory() for fix in fixes}
         self._metrics.show(fixes)
+        if self._unguarded != "":
+            self._prove_guard()
         for fix in in_order(fixes):
             self._progress()
             if self._try_step(fix, fixes):
@@ -262,6 +282,7 @@ class Fixer:
             api_back_for=0.0 if self._answers_since is None else here - self._answers_since,
             undo_refused_for=0.0 if memory.refused_since is None else here - memory.refused_since,
             may_retry=here >= memory.next_undo,
+            guarded=not self._unguarded,
         )
 
     def _save(self, fix: Fix, changes: Mapping[str, Any]) -> Fix:
@@ -382,7 +403,11 @@ class Fixer:
             return True
         memory.dry_runs = 0
 
-        # 2. Without a stored undo there is no write.
+        # 2. Without the admission policy only the fixer's own code would hold it to the list.
+        if not self._prove_guard():
+            return False
+
+        # 3. Without a stored undo there is no write.
         started = self._monotonic()
         applied = {"candidateId": candidate.id, "intentAt": format_time(self._wall()), **undo}
         intent = {"phase": APPLYING, "message": "The change is being written.", "applied": applied}
@@ -400,7 +425,7 @@ class Fixer:
             self._refuse(fix, "it took too long to store the old values")
             return True
 
-        # 3. Once.
+        # 4. Once.
         sent_at, memory.written_at = self._wall(), self._monotonic()
         try:
             answer = self._api.change(candidate.target, found.obj, found.operations)
@@ -408,7 +433,7 @@ class Fixer:
             return self._not_written(fix, candidate, found, exc)
         self._count(candidate.target, APPLIED)
 
-        # 4. The API server's own words for the values, now from the real write.
+        # 5. The API server's own words for the values, now from the real write.
         with suppress(CannotChangeError):  # then the undo from the dry run stays
             applied |= change.undo_of(candidate, found.obj, answer, found.sets)
         self._save(fix, _watching(applied, candidate, sent_at))
@@ -468,6 +493,7 @@ class Fixer:
 
     def _send_undo(self, fix: Fix, candidate: Candidate, applied: Applied, found: _Found) -> str:
         """Why the old values are not back, or nothing."""
+        self._prove_guard()  # for the probe and the log: an undo is not lost over a missing proof
         try:
             operations = change.restoring(candidate, applied, found.obj, found.sets)
             answer = self._api.change(candidate.target, found.obj, operations)

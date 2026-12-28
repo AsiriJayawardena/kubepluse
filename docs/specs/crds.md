@@ -226,7 +226,7 @@ The decision table, state by state, is the docstring of `fixer/decide.py`; a tes
 1. It lists the RemediationFix objects every 5 s, and every 2 s while one is approved, watched or being undone. It makes one change at a time, the oldest approval first, and starts the next one when the last has ended. A change with the verdict `partly_works` waits for a person and does not hold up the others, and dry runs always go on. It holds the Lease `kubepulse-fixer`, so a second pod does nothing.
 2. **Dry run** (needs no approval): every candidate the fixer may apply is sent with `dryRun=All` and `fieldValidation=Strict`. These are a `fail`:
    - a webhook that refuses dry runs, and three dry runs in a row without an answer;
-   - a change that could not be undone: its old value is one KubePulse never stores (data-formats §1), or a webhook changes the pod template on the way;
+   - a change that could not be undone: its old value is one KubePulse never stores (data-formats §1), a webhook changes the pod template on the way, or the change takes away something that the fixer may never give a pod template ("Admission policies" below), so the undo would be refused. `kubepulse.fixer.rights` holds the same list as the policy, and a test compares the two;
    - a field outside `spec`, `data`, the labels and the annotations;
    - a target that is not on the fixer's own list. Nothing is sent then.
 3. **Before the write,** all of these must hold, or the phase becomes `Refused` with the reason and nothing is written:
@@ -236,6 +236,12 @@ The decision table, state by state, is the docstring of `fixer/decide.py`; a tes
    - the kind, the namespace or the object is on the fixer's own list, which comes from its start-up flags and not from the object;
    - fewer than `maxPerHour` changes were made in the last hour, counted from the `status.applied.at` of the stored objects, so a restart does not reset the count;
    - the same dry run passes once more.
+
+   One more thing must hold, but it does not end the plan: **the fixer proves that `kubepulse-fixer-guard` is at work** ("Admission policies" below). Helm creates the policies after the Deployment, and a cluster admin can delete them.
+   - The proof is a dry run that only this policy refuses: the creation of the Lease `kubepulse-fixer-guard-check` in its own namespace. The permissions allow it, because RBAC cannot limit a creation to one name; the policy allows no Lease but `kubepulse-fixer`.
+   - The fixer asks when it starts, and again right before every change and every undo. Only a refusal by this policy counts as proof.
+   - After any other answer no candidate is dry-run and nothing is changed. The phase stays, `/readyz` says why, and the fixer asks again in every round. An approval can run out meanwhile.
+   - An undo that is due is tried all the same. It only puts old values back, and it must not be lost over this.
 4. **Write:** it reads the target, computes the undo, writes `status.applied` with `intentAt`, and only then sends one JSON patch with `fieldManager=kubepulse-fixer`.
    - The patch replaces `metadata.resourceVersion` by the one it read. So the API server refuses it when anyone changed the object since, and the `test` operations are not sent: the fixer has checked them on exactly that version. After such a conflict the phase goes back to `Checked`, and the fixer looks again.
    - It never sends the change twice blindly. After an unclear answer, or after its own restart, it reads the object and compares. One of the fix's values is there: go on, counted from `intentAt`. Only the old values are there: `Refused`, nothing was changed, but not before 60 s after the intent, because the request may still arrive. Nobody can compare for 10 minutes: `UndoFailed`. Anything else: `Superseded`.
@@ -258,7 +264,7 @@ The decision table, state by state, is the docstring of `fixer/decide.py`; a tes
   - a privileged container, on Windows a `hostProcess` container;
   - privilege escalation: a container with `allowPrivilegeEscalation: false` keeps it, and a new container needs it when all others had it;
   - an entry in `capabilities.add`.
-- An undo is a write like any other. So the fixer cannot put back one of these that a fix took away: such an undo ends as `UndoFailed` (rule 7).
+- An undo is a write like any other, so the fixer could not put back one of these that a fix took away. That is why such a change fails its dry run (rule 2) and stays advice.
 - It does not judge an image, a command, the Secrets and ConfigMaps a pod uses, or a `capabilities.drop` that goes away. Going back to an earlier revision needs all of these. The chart README says what the permission means.
 
 `kubepulse-fix-approval` looks at every write of a `RemediationFix`, by anybody.

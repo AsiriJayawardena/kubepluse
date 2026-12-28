@@ -15,7 +15,7 @@ Pinned: `otel/opentelemetry-collector-contrib:0.166.0` by index digest. Template
 |---|---|---|
 | Receivers | `prometheus` scraping `127.0.0.1:9469` (the agent, which re-exports the local canary) every 15 s, and the collector's own metrics at `127.0.0.1:9470` | `$` in a scrape config must be written `$$` |
 | | `kubelet_stats` (renamed from `kubeletstats` in 0.152.0) every 30 s, `auth_type: serviceAccount`, `metric_groups: [node, pod]` | RBAC: `nodes/stats` get. TLS from `platform.kubeletTls`: cluster CA by default, or a CA file on the node (kind/kubeadm: `/var/lib/kubelet/pki/kubelet.crt` with `endpointHost: nodeName`). Never default to `insecure_skip_verify` |
-| Processors | `memory_limiter` (first; 80%/20% of the limit, plus `GOMEMLIMIT` at 80%), `resource` (`node=${env:NODE_NAME}`; `namespace`, `pod` from the kubelet resource attributes), `batch` | |
+| Processors | `memory_limiter` (first; 80%/20% of `resources.memory`, the request, plus `GOMEMLIMIT` at 80% of it; the limit above it is for the binary's own pages), `resource` (`node=${env:NODE_NAME}`; `namespace`, `pod` from the kubelet resource attributes), `batch` | |
 | Exporter | `prometheus_remote_write` (the old name `prometheusremotewrite` is a deprecated alias) with `retry_on_failure` and `wal.directory: <queueDir>` | **No `sending_queue`**: this exporter does not support it, so `file_storage` cannot back it. The WAL is the persistent queue, has no size cap (`queueSizeMiB` not enforced), and `truncate_frequency` (5 s) bounds the delivery delay |
 | Extension | `health_check` at `127.0.0.1:13133` | |
 | Telemetry | `service.telemetry.metrics.readers` pull exporter at `127.0.0.1:9470` | The default `localhost:8888` would collide with other host-network collectors |

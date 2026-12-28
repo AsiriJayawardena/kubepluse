@@ -186,6 +186,12 @@ export const GROUPS: readonly FieldGroup[] = [
   },
   { id: 'limits', title: 'Job limits', description: 'How many AI jobs may run at once.', prefixes: ['remediation.limits.'] },
   {
+    id: 'fixes',
+    title: 'Approved fixes',
+    description: 'Whether KubePulse may apply fixes that a person approved, and what it may change, is set by the chart. Here you can stop it at once.',
+    prefixes: ['remediation.fix.'],
+  },
+  {
     id: 'runtime',
     title: 'Runtime detection',
     description: 'Risk thresholds, hysteresis and the detector list. Applied when core restarts.',
@@ -226,6 +232,7 @@ const LABELS: Readonly<Record<string, string>> = {
   'remediation.redaction.mask': 'Redaction masks',
   'remediation.limits.concurrentJobs': 'Concurrent jobs',
   'remediation.limits.perFinding': 'Jobs per finding or incident',
+  'remediation.fix.paused': 'Pause approved fixes',
   'intelligence.runtime.thresholds.investigate': 'Investigate threshold',
   'intelligence.runtime.thresholds.pause': 'Pause threshold',
   'intelligence.runtime.hysteresis.raiseWindows': 'Windows before the action rises',

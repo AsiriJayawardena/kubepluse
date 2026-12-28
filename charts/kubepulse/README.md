@@ -235,12 +235,14 @@ collector, contrib 0.166.0, and runs as shown on kind:
 | Part | Configuration |
 |---|---|
 | Receivers | `prometheus` scraping the agent at `127.0.0.1:9469` every 15 s (plus the collector's own metrics at `127.0.0.1:9470`); `kubelet_stats` every 30 s, groups `node` and `pod`, with the agent's ServiceAccount (`nodes/stats` get) |
-| Processors | `memory_limiter` (80% of the container limit; `GOMEMLIMIT` is set to 80% too), `resource` (`node` = this node; `namespace` and `pod` from the kubelet stats), `batch` |
+| Processors | `memory_limiter` (80% of `resources.memory`, what the container reserves; `GOMEMLIMIT` is set to 80% too), `resource` (`node` = this node; `namespace` and `pod` from the kubelet stats), `batch` |
 | Exporter | `prometheus_remote_write` with `retry_on_failure` and its write-ahead log at `agent.otelcol.queueDir`; endpoint `${file:/run/kubepulse/otelcol/remote-write-url}` with the bundled store and `collection.storeAddress.mode: auto`, the literal URL otherwise |
 | Extensions | `health_check` at `127.0.0.1:13133` (the probes) |
-| Resources | `agent.otelcol.resources`: request 100m CPU, 256Mi memory; limits 500m CPU (`cpuLimit`), 256Mi memory |
+| Resources | `agent.otelcol.resources`: request 100m CPU, 256Mi memory; limits 500m CPU (`cpuLimit`), 512Mi memory (`memoryLimit`) |
 
-- **Resources and QoS.** The memory limit is 256Mi because the 413 MB `otelcol-contrib` binary's pages count against it: on kind the sidecar uses about 220 MiB, 46 MiB of it anonymous. At the earlier 128Mi, a cold start after a Docker restart (the same as a node reboot) refaulted the binary millions of times, used its CPU quota in kernel time, and never answered its startup probe (2026-12-24). The 500m CPU limit lets a cold start through.
+- **Resources and QoS.** The memory limit is 512Mi because the pages of the 413 MB `otelcol-contrib` binary count against it. On kind the sidecar uses about 440 MiB: 390 MiB are the binary's pages and 50 MiB its own data (2026-12-28). With less room it reads its program from the disk again and again. At 128Mi a cold start after a Docker restart (the same as a node reboot) never answered its startup probe (2026-12-24). At 256Mi it usually settled, but one of three sidecars kept reading 85 MB/s, enough to make etcd on the same disk time out (2026-12-28).
+  - The pages are cache: the node takes them back when it needs memory. So the chart reserves 256Mi and raises only the limit. The collector's own data stays within 80% of the 256Mi, whatever the limit is.
+  - The 500m CPU limit lets a cold start through.
   - The CPU request stays 100m, so the agent pod is **Burstable**, not Guaranteed. On a node short of memory, Burstable pods are evicted before Guaranteed ones; the agent's PriorityClass (`agent.priorityClass`) keeps it ahead of ordinary workloads.
   - To keep it Guaranteed, set `cpuLimit` equal to `cpu`, for example 200m for both, and expect slower cold starts.
   - A slim collector build would shrink the binary and this budget (agent-protocol.md, "Lifecycle and budgets").
@@ -642,8 +644,8 @@ remediation:
 | `objects` | One object by its name, in a system namespace too. Leave `namespace` out when the object has none. Add `resource`, the plural name that `kubectl api-resources` prints, for a kind the chart does not know: the render tells you when it is missing |
 
 Never possible, whatever you list: Secrets, RBAC objects, Nodes, webhook configurations and admission
-policies, CustomResourceDefinitions, KubePulse's own resources and namespaces, and whole system namespaces
-([Render guards](#render-guards)).
+policies, CustomResourceDefinitions, APIServices, KubePulse's own resources and namespaces, and whole system
+namespaces ([Render guards](#render-guards)).
 
 With the bundled metrics store, the fixer's metrics (`kubepulse_fixer_*`) are collected. For an existing
 Prometheus, add a scrape job for `kubepulse-fixer.kubepulse-system.svc:8081` and a NetworkPolicy that lets
@@ -664,7 +666,9 @@ Four things hold the fixer to your list, also when it has a bug or somebody stea
 - **The policy `kubepulse-fixer-guard`.** The API server refuses every write of the fixer outside the list, even
   if somebody gives its ServiceAccount more rights. It also refuses a pod template that gains another
   ServiceAccount, the host's network, PID, IPC or user namespace, a `hostPath` volume, a privileged container,
-  privilege escalation or an added capability. That closes the usual ways from a pod to its node.
+  privilege escalation or an added capability. That closes the usual ways from a pod to its node. Before every
+  change the fixer checks that this policy is at work: it asks for something only this policy refuses. When
+  nothing refuses it, the fixer changes nothing, and its `/readyz` says why.
 - **The NetworkPolicy.** The fixer can talk to the API server and to nobody else.
 
 The policy `kubepulse-fix-approval` guards the approvals: only core writes a `RemediationFix`, and only the
@@ -676,9 +680,8 @@ Know these limits:
 
 - The policies do not judge an image, a command, or a `capabilities.drop` that goes away. Going back to an
   earlier revision needs all three.
-- The fixer cannot give back what the guard refuses. A fix that takes such a right away, like the return to a
-  revision without `hostNetwork`, cannot be undone by the fixer. If it has to be, it ends as `undo_failed` with
-  the command to run by hand.
+- The fixer cannot give back what the guard refuses. So a fix that takes such a right away, like the return to a
+  revision without `hostNetwork`, could not be undone. It is shown as advice, and nobody can approve it.
 
 ### Pause and turn off
 
@@ -722,7 +725,7 @@ The chart refuses to render, with a message that starts with `kubepulse:`, when:
 | `remediation.fix.enabled` with `dashboard.auth.mode: none` | an approval needs a person who can be named |
 | `remediation.fix.enabled` with neither `namespaces` nor `objects` | the fixer may change what you list and nothing else |
 | `remediation.fix.namespaces` with `kube-system`, `kube-public`, `kube-node-lease`, `kubepulse-system` or `kubepulse-agent` | list the single objects you mean; KubePulse never changes itself |
-| `remediation.fix.objects` with a Secret, an RBAC object, a Node, a webhook configuration, an admission policy, a CustomResourceDefinition, a KubePulse resource, or anything in KubePulse's namespaces | these decide who may do what in the cluster |
+| `remediation.fix.objects` with a Secret, an RBAC object, a Node, a webhook configuration, an admission policy, a CustomResourceDefinition, an APIService, a KubePulse resource, or anything in KubePulse's namespaces | these decide who may do what in the cluster |
 | `remediation.fix.objects` with a kind the chart does not know and no `resource`, or with a `resource` or `namespace` that does not fit the kind | a permission needs the right plural name, and one without a namespace would be for that name in every namespace |
 
 `helm template` does not know the cluster's API kinds; add

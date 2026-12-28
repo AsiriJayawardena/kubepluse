@@ -98,7 +98,7 @@ spec:
               memory: {{ .Values.agent.resources.memory | quote }}
             limits:
               cpu: {{ .Values.agent.resources.cpuLimit | default .Values.agent.resources.cpu | quote }}
-              memory: {{ .Values.agent.resources.memory | quote }}
+              memory: {{ .Values.agent.resources.memoryLimit | default .Values.agent.resources.memory | quote }}
           # Non-root, unlike the agent: it reads no host file, only the ServiceAccount token and
           # this emptyDir. The token stays readable: the pod's containers run as different users
           # (65532 here, 0 in agent and otelcol) and set no fsGroup, so the kubelet keeps the token
@@ -257,7 +257,7 @@ spec:
               memory: {{ .Values.agent.resources.memory | quote }}
             limits:
               cpu: {{ .Values.agent.resources.cpuLimit | default .Values.agent.resources.cpu | quote }}
-              memory: {{ .Values.agent.resources.memory | quote }}
+              memory: {{ .Values.agent.resources.memoryLimit | default .Values.agent.resources.memory | quote }}
           securityContext:
             runAsUser: 0
             runAsNonRoot: false
@@ -400,7 +400,7 @@ spec:
               memory: {{ .Values.agent.otelcol.resources.memory | quote }}
             limits:
               cpu: {{ .Values.agent.otelcol.resources.cpuLimit | default .Values.agent.otelcol.resources.cpu | quote }}
-              memory: {{ .Values.agent.otelcol.resources.memory | quote }}
+              memory: {{ .Values.agent.otelcol.resources.memoryLimit | default .Values.agent.otelcol.resources.memory | quote }}
           securityContext:
             runAsUser: 0
             runAsNonRoot: false

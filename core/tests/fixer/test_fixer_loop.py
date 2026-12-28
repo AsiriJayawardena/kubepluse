@@ -391,6 +391,20 @@ def test_a_deployment_goes_back_to_an_earlier_revision_and_forward_again(
     assert "an older password" not in said
 
 
+def test_an_earlier_revision_without_a_right_of_the_current_one_fails_the_check() -> None:
+    """The fixer sees both templates. The undo would have to give the right back, which the policy refuses."""
+    current, newer = deployment(), replica_set("web-bbb", "web:2")
+    for obj in (current, newer):
+        obj["spec"]["template"]["spec"]["hostNetwork"] = True
+    bench = Bench([current, replica_set("web-aaa", "web:1"), newer]).plan(previous_revision()).run(6)
+    assert bench.phase() == "Refused"
+    assert bench.status()["checks"][0]["detail"] == (
+        "the change could not be undone, because the fixer may not give a pod template hostNetwork, hostPID, "
+        "hostIPC or the host's user namespace (hostNetwork)"
+    )
+    assert bench.writes() == []
+
+
 def test_no_template_value_gets_out_through_a_message(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     quoting = f'env[0]: Invalid value: "{PASSWORD}": bad, was "an older password", now {PASSWORD}'

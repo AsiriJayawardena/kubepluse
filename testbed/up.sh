@@ -95,7 +95,13 @@ install_calico() {
 }
 
 case "$CNI" in
-  default) log "CNI: kindnet (bundled with the node image)" ;;
+  default)
+    log "CNI: kindnet (bundled with the node image)"
+    # Its limit of 50Mi is smaller than its program plus its memory, so on every node it can read itself from the
+    # disk without end (100 MB/s per node on 2026-12-28), until etcd times out.
+    kc -n kube-system set resources daemonset/kindnet --limits=memory=200Mi >/dev/null
+    kc -n kube-system rollout status daemonset/kindnet --timeout="${TIMEOUT}s"
+    ;;
   calico) install_calico ;;
 esac
 
