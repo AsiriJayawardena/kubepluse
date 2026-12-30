@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: price-board
+  namespace: pricing
+  labels:
+    app: price-board
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: price-board
+  template:
+    metadata:
+      labels:
+        app: price-board
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: board
+          image: ghcr.io/stefanprodan/podinfo:6.7.1@sha256:862ca45e61b32392f7941a1bdfdbe5ff8b6899070135f1bdca1c287d0057fc94
+          command: ["./podinfo"]
+          args:
+            - --port=9898
+            - --level=info
+            - --ui-message=Prices every minute
+            - --ui-colour=#2b6cb0
+          ports:
+            - name: http
+              containerPort: 9898
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi

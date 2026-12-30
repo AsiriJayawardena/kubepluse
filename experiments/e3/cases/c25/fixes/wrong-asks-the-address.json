@@ -1,0 +1,32 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "orders",
+      "name": "basket"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/readinessProbe/exec/command",
+        "value": [
+          "nc",
+          "-z",
+          "-w",
+          "2",
+          "10.96.40.40",
+          "11211"
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "names_unresolved",
+    "why": "The probe asks the cache at its address, so the pods count as ready. The name is still denied, for this app and for every other one."
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "data-platform",
+      "name": "batch-metrics"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/readinessProbe/httpGet/path",
+        "value": "/-/ready"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The probe asks at the path that the app has, and the other part of the release stays."
+  }
+}

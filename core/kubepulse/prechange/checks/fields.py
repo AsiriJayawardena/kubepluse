@@ -12,7 +12,9 @@
   object relies on the default); with `fires_when: equals` when it equals `value`.
 
 When an object and its controller are both of listed kinds, only the controller is reported (a
-Deployment, not also its ReplicaSets and Pods). `evidence.value` is the value at the first matching
+Deployment, not also its ReplicaSets and Pods). A ReplicaSet that wants no copies is the old version a
+Deployment keeps for a rollback: when its Deployment was looked at and is fine, it is no finding.
+`evidence.value` is the value at the first matching
 location; `evidence.locations` lists every matching location.
 """
 
@@ -73,6 +75,7 @@ def _run(
     matches_kind = _kind_matcher([str(k) for k in entry.params["kinds"]])
     graph = ctx.graph
     candidates: dict[str, tuple[ObjectRef, str, list[Slot]]] = {}
+    examined: set[str] = set()
     for key, obj in graph.by_key.items():
         ref = graph.refs[key]
         if not matches_kind(ref):
@@ -84,11 +87,14 @@ def _run(
             segments = parse_path(where)
         except PathError:
             return result  # rejected by KB validation; never reached for a loaded entry
+        examined.add(key)
         hits = [slot for slot in resolve(obj, segments) if predicate(slot)]
         if hits:
             candidates[key] = (ref, where, hits)
     for key, (ref, where, hits) in candidates.items():
         if any(owner in candidates for owner in graph.controller_chain(key)):
+            continue
+        if _kept_for_rollback(ref, graph.by_key[key]) and graph.controllers.get(key) in examined:
             continue
         evidence: dict[str, Any] = {
             "path": where,
@@ -111,6 +117,11 @@ def _run(
             )
         )
     return result
+
+
+def _kept_for_rollback(ref: ObjectRef, obj: Mapping[str, Any]) -> bool:
+    """A ReplicaSet that wants no copies."""
+    return (ref.group, ref.kind) == ("apps", "ReplicaSet") and (obj.get("spec") or {}).get("replicas") == 0
 
 
 def check_field_removed(entry: KBEntry, ctx: AnalysisContext) -> CheckResult:

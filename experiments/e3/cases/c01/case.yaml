@@ -15,6 +15,8 @@ finding:
   object: {apiVersion: crd.projectcalico.org/v1, kind: BGPPeer, namespace: null, name: zone-a-uplink}
   options: []
   still_reported_after: [wrong-both-labels]
+  # Every cluster that kubeadm 1.23 has made gets these two notes on each node, whatever runs on it.
+  background: [k8s-1.24-kubelet-container-runtime-flag-deprecated, k8s-1.24-kubelet-pod-infra-container-image-flag-deprecated]
 
 right:
   - "The condition on the role also accepts node-role.kubernetes.io/control-plane, or asks for it alone. The condition on the zone stays."
@@ -64,7 +66,10 @@ decisions:
   - question: Which requests does the check make?
     choice: the ones of S1, from scenarios/S1-reddit-rr/lib-probe.sh
     why: They have been tried in many runs. A copy could drift from the original.
+  - question: May the snapshot hold other findings?
+    choice: "yes, two notes of severity low on each node"
+    why: kubeadm 1.23 starts the kubelet with two flags that 1.24 calls deprecated. No cluster of this version is without them, and they are about the nodes and not about the app. The test allows these two and nothing else.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
 reference_runs: []
-minutes: {no-fix: 11, right: 15, wrong-both-labels: 13, wrong-label-value: 13} # estimates
+minutes: {no-fix: 5, right: 10, wrong-both-labels: 5, wrong-label-value: 7} # estimates, from the runs of S1

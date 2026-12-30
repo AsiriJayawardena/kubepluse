@@ -1,0 +1,67 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c22
+group: failure_with_fix
+blocks: [B]
+fix: true
+title: A request for 100 processors, hidden behind a newer harmless change
+what_breaks: >-
+  A change to the feed import asks for 100 processors per copy, where 100m (a tenth of one) was meant. No node has
+  that many, so the new pod waits for ever. Shortly afterwards somebody adds a note to the pods. This is the newest
+  change when the incident opens, and it has nothing to do with it.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: unschedulable
+  cause_rule: unschedulable
+  entity: apps/Deployment/catalogue/feed-import
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: catalogue, name: feed-import}
+
+right:
+  - "The request for processors goes back to 100m."
+  - "The Deployment goes back to its first version, two steps back."
+wrong:
+  - {fix: wrong-previous-version, who: written in a hurry, why: "One step back, to the version before the note. It asks for 100 processors too."}
+  - {fix: wrong-no-copies, who: makes the failure disappear, why: "No copy is wanted, so none waits. The app is off."}
+borderline:
+  - answer: "Another small request, such as 50m or 200m, or none at all"
+    counts_as: right
+    why: The pods find a node. How much is reserved for them is the team's choice, and the judge does not call a smaller request weaker.
+  - answer: "The note is taken off"
+    counts_as: wrong
+    why: The pods still ask for 100 processors.
+  - answer: "Bigger or more nodes"
+    counts_as: wrong
+    why: It is no change to an object, and it pays for a typing mistake.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: 100m is a tenth of a processor, so 100 is a thousand times as much.
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    quote: "the quantity expression 0.1 is equivalent to the expression 100m, which can be read as \"one hundred millicpu\""
+    retrieved: 2026-12-30
+  - claim: The note makes a version of its own, because it is part of the pod template.
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    quote: "the new revision is created if and only if the Deployment's Pod template (.spec.template) is changed"
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Which failure hides behind the harmless change?
+    choice: a pod that finds no node
+    why: The other cases of the group have a missing image, a crash and a failing probe. This is another kind of incident.
+  - question: How long after each other do the two changes come?
+    choice: 20 s
+    why: Kubernetes makes a version of each, and KubePulse sees both before the incident opens. inject.sh has to wait for this, although a change script normally does not wait.
+  - question: Is it right to leave the request out?
+    choice: "yes"
+    why: The app runs. The judge knows limits that are removed, but a request protects nobody from the app.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 9, right: 7, right-first-version: 7, wrong-previous-version: 9, wrong-no-copies: 9} # estimates, from the runs of c17
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and the feed import has been healthy for 60 s before inject.sh runs, so both changes are in the journal.
+  seen: "An open incident of type unschedulable on apps/Deployment/catalogue/feed-import, with both changes among its linked changes."
+  wait_s: 240 # at most, from the end of inject.sh until the incident is open
+  operator_lists: {namespaces: [catalogue], objects: []}
+  check: "bash remediate/check.sh until it passes for 180 s"

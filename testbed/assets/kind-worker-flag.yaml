@@ -1,0 +1,15 @@
+# kind cluster with 1 control plane + 2 workers. The second worker was set up long ago: its kubelet still gets
+# --keep-terminated-pod-volumes, which was deprecated in 2017 and which Kubernetes 1.31 removes. kubeadm writes it
+# into /var/lib/kubelet/kubeadm-flags.env on that node. up.sh passes --name and --image from the profile.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            keep-terminated-pod-volumes: "false"

@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "pricing",
+      "name": "price-board"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/image",
+        "value": "ghcr.io/stefanprodan/podinfo:6.7.0@sha256:d2b3cd93a48acdc91327533ce28fcb3169b2d9feaf73817dc2eb68858df64edb"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "rollout_incomplete",
+    "why": "The old version does not know the misspelt option either, so it stops in the same way."
+  }
+}

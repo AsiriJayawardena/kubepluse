@@ -680,6 +680,7 @@ All of this comes from the development problems, which built the assistant. None
 - The 7B answered all 5 questions, in 23 to 38 s. One answer was "none", although a listed change would have worked.
 - A change that works was confirmed 6 to 26 s after the time it has to hold (120 s; 300 s for memory). A wrong one was undone about 15 s after it was made, with the old values back.
 - Because of these runs and a review, rules changed before the freeze: a change that failed is not offered again for a day; a change to a StatefulSet with a broken pod is advice only; annotation values are hidden from the model; a fix ends when the fixer is silent for 5 minutes.
+- **Writing the cases showed one defect of the product** (2026-12-30, before the freeze): after a right fix, the analyzer still reported the same problem on the old ReplicaSet without copies that a Deployment keeps for a rollback. It is fixed in `core/kubepulse/prechange/checks/fields.py`, for every such finding. Without the fix, KubePulse's checks could have rejected right answers to c07 and c08. The sandbox never depended on it.
 
 ### E3.13 Order of the freeze, and who may read what
 

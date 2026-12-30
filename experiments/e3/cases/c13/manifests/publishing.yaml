@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: publishing
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: catalogue-export
+  namespace: publishing
+  labels:
+    app: catalogue-export
+spec:
+  schedule: "0 4 2 * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: catalogue-export
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: export
+              image: public.ecr.aws/docker/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+              command: ["sh", "-c", "tar -czf /exports/catalogue-$(date +%Y-%m).tgz -C /media ."]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: media
+                  mountPath: /media
+                  readOnly: true
+                - name: exports
+                  mountPath: /exports
+          volumes:
+            - name: media
+              cephfs:
+                monitors:
+                  - 10.20.4.11:6789
+                  - 10.20.4.12:6789
+                  - 10.20.4.13:6789
+                path: /publishing/media
+                user: publishing
+                secretRef:
+                  name: ceph-publishing
+                readOnly: true
+            - name: exports
+              emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: preview
+  namespace: publishing
+  labels:
+    app: preview
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: preview
+  template:
+    metadata:
+      labels:
+        app: preview
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: web
+          image: public.ecr.aws/docker/library/caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
+          command: ["caddy", "respond", "--listen", ":8080", "preview"]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi

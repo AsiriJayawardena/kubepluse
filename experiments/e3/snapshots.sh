@@ -49,7 +49,10 @@ finish() {
   if [ "$KEEP" = true ]; then
     log "cluster $CLUSTER_NAME kept. Delete it with KP_CLUSTER_SUFFIX=$KP_CLUSTER_SUFFIX bash testbed/down.sh $PROFILE"
   else
-    bash "$KP_ROOT/testbed/down.sh" "$PROFILE" >"$WORK/logs/down.log" 2>&1 || {
+    # A case with more than a cluster, such as a registry beside it, has a cleanup of its own.
+    set -- bash "$KP_ROOT/testbed/down.sh" "$PROFILE"
+    [ ! -f "$DIR/remediate/cleanup.sh" ] || set -- bash "$DIR/remediate/cleanup.sh"
+    "$@" >"$WORK/logs/down.log" 2>&1 || {
       warn "$CLUSTER_NAME could not be deleted (${WORK#"$KP_ROOT"/}/logs/down.log)"
       [ "$rc" -ne 0 ] || rc=1
     }
@@ -74,8 +77,12 @@ take() {
   [ -f "$DIR/case.yaml" ] || die "$ID has no case.yaml"
   # shellcheck source=/dev/null
   . "$DIR/scenario.env"
-  # shellcheck source=/dev/null
-  . "$DIR/remediate/remediate.env"
+  # A case that nothing repairs may have no hooks for the judge. Its cluster is shown as setup.sh leaves it.
+  REM_TIMELINE=before_fault
+  if [ -f "$DIR/remediate/remediate.env" ]; then
+    # shellcheck source=/dev/null
+    . "$DIR/remediate/remediate.env"
+  fi
   out="$DIR/snapshot"
   [ ! -e "$out" ] || [ "$REPLACE" = true ] || die "$ID has a snapshot already; add --replace to take it again"
 
@@ -92,6 +99,8 @@ take() {
   mkdir -p "$WORK/logs" "$WORK/artifacts"
   chmod 700 "$WORK" 2>/dev/null || true
   export KUBECONFIG="$WORK/kubeconfig" KP_RUN_DIR="$WORK" KP_MODE=fault KP_WITHOUT_KUBEPULSE=1
+  # A case whose files are shown to a second cluster needs only the first one here.
+  export CASE_WITHOUT_TARGET=1
   trap finish EXIT
   trap 'exit 130' INT TERM
 

@@ -1,0 +1,24 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "StatefulSet",
+      "namespace": "warehouse",
+      "name": "stock-ledger"
+    },
+    "body": [
+      {
+        "op": "remove",
+        "path": "/spec/template/spec/nodeSelector"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "rollout_incomplete",
+    "why": "The ledger may now run on any node, but its volume is on the one that is off. The old pod also stays, because nobody can say that it has ended."
+  }
+}

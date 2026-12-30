@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Objects from `kubectl get -o json` on stdin as new objects for another cluster (stdlib only, Python 3.8+).
 
-Left out: what a controller has made, what every namespace has by itself, and the bookkeeping of the API server.
+Left out: what a controller has made, what every namespace has by itself, and the API server's bookkeeping.
 """
 
 import json

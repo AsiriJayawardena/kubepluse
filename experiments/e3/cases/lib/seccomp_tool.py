@@ -2,8 +2,8 @@
 """Which system calls may the containers of a workload make? (stdlib only, Python 3.8+)
 
 template               a Deployment or DaemonSet on stdin; prints a Pod made from its template
-check TYPE [PROFILE]   a Pod or a list of Pods on stdin: does every container have this seccomp profile, set on
-                       the container or on the pod? Prints why not. Exit 0 yes, 1 no, 2 there is no pod
+check TYPE [PROFILE]   a Pod or a list of Pods on stdin: does every container have this seccomp profile, set
+                       on the container or on the pod? Prints why not. Exit 0 yes, 1 no, 2 there is no pod
 """
 
 # ruff: noqa: UP031
@@ -24,7 +24,11 @@ def problems(pod, wanted):
     for container in pod["spec"]["containers"]:
         own = (container.get("securityContext") or {}).get("seccompProfile") or whole
         if own != wanted:
-            yield "container %s of %s runs with %s" % (container["name"], pod["metadata"]["name"], described(own).strip())
+            yield "container %s of %s runs with %s" % (
+                container["name"],
+                pod["metadata"]["name"],
+                described(own).strip(),
+            )
 
 
 def main(argv):

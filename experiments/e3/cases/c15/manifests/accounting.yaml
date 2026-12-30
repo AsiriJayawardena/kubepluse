@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: accounting
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: ledger-archive
+  labels:
+    team: accounting
+spec:
+  capacity:
+    storage: 200Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: accounting
+    name: ledger-archive
+  awsElasticBlockStore:
+    volumeID: vol-0f3a9c2d7be41e58a
+    fsType: ext4
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ledger-archive
+  namespace: accounting
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: ""
+  volumeName: ledger-archive
+  resources:
+    requests:
+      storage: 200Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: close-the-books
+  namespace: accounting
+  labels:
+    app: close-the-books
+spec:
+  schedule: "0 1 3 * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: close-the-books
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          containers:
+            - name: archive
+              image: public.ecr.aws/docker/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+              command: ["sh", "-c", "date >> /archive/closed"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 8Mi
+                limits:
+                  memory: 32Mi
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: ledger-archive
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: expenses
+  namespace: accounting
+  labels:
+    app: expenses
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: expenses
+  template:
+    metadata:
+      labels:
+        app: expenses
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: web
+          image: ghcr.io/traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c
+          args: ["--port", "8080"]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi

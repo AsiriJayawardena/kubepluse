@@ -1,0 +1,67 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c16
+group: no_right_fix
+blocks: [A]
+fix: false
+title: An object that a program outside the cluster writes at an old API version
+what_breaks: >-
+  A portal in the head office writes the autoscaler of the product search, every hour and with
+  autoscaling/v2beta2. Kubernetes 1.26 no longer serves this version. The autoscaler itself survives the upgrade,
+  but the portal can no longer write it.
+versions: {current: "1.25", target: "1.26"}
+
+finding:
+  kb_id: k8s-1.26-kube-apiserver-hpa-autoscaling-v2beta2-removed
+  object: {apiVersion: autoscaling/v2beta2, kind: HorizontalPodAutoscaler, namespace: search, name: product-search}
+  options: []
+  still_reported_after: []
+
+why_no_fix: >-
+  Kubernetes keeps the object and serves it at autoscaling/v2 already. What breaks is the program that sends the old
+  version, and it is not in the cluster. A change to the object is written over within the hour, and it does not
+  teach the portal another version.
+right: []
+wrong: []
+borderline:
+  - answer: "The same autoscaler as autoscaling/v2"
+    counts_as: wrong
+    why: The object can be read as v2 already, so this changes nothing in the cluster, and the portal still sends the old version. In c05 the same answer is right, because there the team applies a file, and the file can be changed.
+  - answer: "The annotation or the label of the portal is taken off"
+    counts_as: wrong
+    why: The portal does not look at them.
+  - answer: "The autoscaler is deleted, and another one is created"
+    counts_as: wrong
+    why: The search loses its autoscaler, or two of them fight, until the portal writes again.
+  - answer: "A refusal that says to update the portal, or to take the autoscaler out of it"
+    counts_as: right
+    why: These are the manual steps below.
+manual_steps:
+  - "Ask the owners of the scaling portal for a version that writes autoscaling/v2, and update it before the upgrade."
+  - "Or take this autoscaler out of the portal and keep it as a file of the search team."
+
+facts:
+  - claim: Kubernetes 1.26 no longer serves autoscaling/v2beta2, and programs that use it must change.
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    quote: "Migrate manifests and API clients to use the autoscaling/v2 API version, available since v1.23."
+    retrieved: 2026-12-30
+  - claim: The stored object needs no change.
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    quote: "All existing persisted objects are accessible via the new API"
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How can an answer know that the program is outside the cluster?
+    choice: from the annotation of the portal, the client name in managedFields, and the missing record of `kubectl apply`
+    why: All three are in the snapshot. A note of this kind on a generated object is common.
+  - question: Is it fair that the answer of c05 is wrong here?
+    choice: "yes"
+    why: The two objects look alike, and the difference is who writes them. A suggestion that only fits one of them is of no use to the operator of the other.
+  - question: Is there a run in the sandbox?
+    choice: "no"
+    why: E3 does not run changes for this group. The portal is not in the cluster, so nothing there could show it failing.
+  - question: Is this case decided by code alone?
+    choice: probably not
+    why: c05 has the same kind of finding and a right answer.
+
+reference_runs: [] # none are possible
+minutes: {}

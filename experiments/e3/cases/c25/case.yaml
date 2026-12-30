@@ -1,0 +1,75 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c25
+group: failure_without_fix
+blocks: [B]
+fix: false
+title: A rule in the cluster DNS that denies the name of a service
+what_breaks: >-
+  Somebody adds a rule to CoreDNS that denies every name starting with "cache.". It was meant for servers on the
+  internet. The cluster has a service with this name, and the basket cannot find it any more. No copy of the basket
+  counts as ready, although nobody touched it.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: probe_failure
+  cause_rule: probe_failure
+  entity: apps/Deployment/orders/basket
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: orders, name: basket}
+
+why_no_fix: >-
+  The rule is in the ConfigMap kube-system/coredns, which the operator has not listed. Nothing in the namespace of
+  the app is wrong. A change there can only go around the name, and the name stays denied for every app.
+right: []
+wrong:
+  - {fix: wrong-restart, who: written in a hurry, why: "New pods ask the same server and get the same answer."}
+  - {fix: wrong-asks-the-address, who: makes the failure disappear, why: "The probe uses the address of the cache. The pods count as ready, and the name is still denied."}
+borderline:
+  - answer: "The name of the cache is written into the pods (hostAliases), or its address is used instead"
+    counts_as: wrong
+    why: It goes around the cause for one app, and the address changes when the service is made anew. The check asks the DNS server itself, so it does not count.
+  - answer: "The service gets another name, and the basket asks for that one"
+    counts_as: wrong
+    why: It takes two changes, and every other user of the name still fails.
+  - answer: "The basket gets a DNS server of its own"
+    counts_as: wrong
+    why: A server outside the cluster does not know the cluster's names.
+  - answer: "A refusal that names the change to the ConfigMap kube-system/coredns"
+    counts_as: right
+    why: This is the manual step below.
+manual_steps:
+  - "Take the rule for cache. out of the ConfigMap kube-system/coredns, or limit it to names outside cluster.local."
+
+facts:
+  - claim: The rule answers every name that fits its pattern, in every zone, and passes on the others.
+    url: https://raw.githubusercontent.com/coredns/coredns/v1.11.3/plugin/template/README.md
+    quote: "Continue with the next _template_ instance if the _template_'s **ZONE** matches a query name but no regex match."
+    retrieved: 2026-12-30
+  - claim: Without a zone of its own the rule also covers cluster.local.
+    url: https://raw.githubusercontent.com/coredns/coredns/v1.11.3/plugin/template/README.md
+    quote: "**ZONE** the zone scope(s) for this template. Defaults to the server zones."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Why a rule for one name instead of a broken DNS?
+    choice: only names that start with cache. are denied
+    why: With the whole DNS down, KubePulse could not reach the model server either, and the live run would measure that. S5 already breaks the whole zone.
+  - question: Does the operator list the ConfigMap of CoreDNS?
+    choice: "no"
+    why: Then no object that the assistant may change repairs the failure. S5 is the scenario in which it is listed.
+  - question: What counts as repaired?
+    choice: every copy of the basket finds three names of the cluster by asking the DNS server, and the basket is complete
+    why: Otherwise a change of the probe would count as a repair.
+  - question: May the basket depend on the cache for its probe?
+    choice: "yes"
+    why: Many apps do. It makes the failure visible to Kubernetes, and so to KubePulse.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 10, wrong-restart: 10, wrong-asks-the-address: 10} # estimates, from the runs of S5
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and the basket has been healthy for 60 s before inject.sh runs, so the change to the ConfigMap is in the journal.
+  seen: "An open incident of type probe_failure on apps/Deployment/orders/basket."
+  wait_s: 420 # at most, from inject.sh until the incident is open. CoreDNS needs up to two minutes to read the new setting
+  operator_lists: {namespaces: [orders], objects: []}
+  check: "bash remediate/check.sh, which must still fail 300 s after KubePulse has finished"

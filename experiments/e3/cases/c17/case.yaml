@@ -96,8 +96,7 @@ decisions:
 # Judging. The reference runs come from scenarios/remediate-matrix.sh. The runs ref-c17-* do not count: the shop
 # still had a disruption budget then (decisions).
 reference_runs: [ref-c17b-no-fix-1, ref-c17b-right-1, ref-c17b-right-earlier-version-1, ref-c17b-right-published-tag-1, ref-c17b-wrong-old-number-with-v-1, ref-c17b-wrong-restart-1, ref-c17b-wrong-without-exporter-1]
-# Measured, except for wrong-restart and wrong-without-exporter, which are estimates.
-minutes: {no-fix: 8.9, right: 6.6, right-earlier-version: 6.7, right-published-tag: 7.3, wrong-old-number-with-v: 8.3, wrong-without-exporter: 9, wrong-restart: 9}
+minutes: {no-fix: 8.9, right: 6.9, right-earlier-version: 6.7, right-published-tag: 7.3, wrong-old-number-with-v: 8.3, wrong-without-exporter: 8.6, wrong-restart: 8.5} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the shop has been healthy for 60 s before inject.sh runs, so the change is in the journal.

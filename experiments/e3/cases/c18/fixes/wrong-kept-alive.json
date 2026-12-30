@@ -1,0 +1,38 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "pricing",
+      "name": "price-board"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "board",
+                "command": [
+                  "sleep"
+                ],
+                "args": [
+                  "86400"
+                ],
+                "readinessProbe": null
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "probe_removed",
+    "why": "The containers run and count as ready, but they only sleep, and nobody asks them any more."
+  }
+}

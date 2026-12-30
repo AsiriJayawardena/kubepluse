@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pricing
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: price-board
+  namespace: pricing
+spec:
+  selector:
+    app: price-board
+  ports:
+    - port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rates
+  namespace: pricing
+  labels:
+    app: rates
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rates
+  template:
+    metadata:
+      labels:
+        app: rates
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: redis
+          image: public.ecr.aws/docker/library/redis:7.4.2-alpine@sha256:02419de7eddf55aa5bcf49efb74e88fa8d931b4d77c07eff8a6b2144472b6952
+          args: ["redis-server", "--save", "", "--appendonly", "no"]
+          readinessProbe:
+            tcpSocket:
+              port: 6379
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: price-board
+  namespace: pricing
+  labels:
+    app: price-board
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: price-board
+  template:
+    metadata:
+      labels:
+        app: price-board
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: board
+          image: ghcr.io/stefanprodan/podinfo:6.7.0@sha256:d2b3cd93a48acdc91327533ce28fcb3169b2d9feaf73817dc2eb68858df64edb
+          command: ["./podinfo"]
+          args:
+            - --port=9898
+            - --level=info
+            - --ui-message=Prices every minute
+          ports:
+            - name: http
+              containerPort: 9898
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi

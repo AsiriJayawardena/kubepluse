@@ -1,0 +1,23 @@
+apiVersion: autoscaling/v2beta2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: product-search
+  namespace: search
+  labels:
+    managed-by: scaling-portal
+  annotations:
+    scaling-portal.example.com/note: "Written by the scaling portal in the head office. Change it there: the portal writes it again every hour."
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: product-search
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

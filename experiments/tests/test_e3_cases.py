@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
+from fnmatch import fnmatch
 from functools import cache
 from pathlib import Path
 from types import ModuleType
@@ -43,15 +44,26 @@ CASES = sorted(p.name for p in CASES_DIR.glob("c[0-9][0-9]*") if p.is_dir())
 CONFIG = load_config()
 REGISTERED = {c["id"]: c for c in CONFIG["cases"]}
 FIXES = [(case, path.stem) for case in CASES for path in sorted((CASES_DIR / case / "fixes").glob("*.json"))]
+JUDGED = [c for c in CASES if (CASES_DIR / c / "remediate").is_dir()]
 SHELL = sorted([*CASES_DIR.rglob("*.sh"), *CASES_DIR.rglob("*.env"), CASES_DIR.parent / "snapshots.sh"])
-HARNESS_FILES = ("scenario.env", "setup.sh", "inject.sh", "verify.sh", "remediate/remediate.env")
+HARNESS_FILES = ("inject.sh", "verify.sh", "remediate/remediate.env", "remediate/check.sh")
 
 # What the stand-in cluster cannot know (standin_kubectl.py, world.json).
 EXPORTER = "quay.io/nginx/nginx-prometheus-exporter"
+ZONE = "topology.kubernetes.io/zone"
+C01_ZONES = {"control-plane": "a", "worker": "a", "worker2": "b"}
 WORLD: dict[str, dict[str, Any]] = {
-    "c02": {"version": "1.23", "only_on": {"etcd-size-report": ["control-plane"]}},
-    "c03": {"version": "1.23", "taints_by_setup": {"worker2": ("workload", "batch", "NoSchedule")}},
-    "c04": {"version": "1.23", "only_on": {"cert-dates": ["control-plane"]}},
+    "c01": {"versions": {"": "1.23"}, "labels_by_setup": {n: {ZONE: z} for n, z in C01_ZONES.items()}},
+    "c02": {"versions": {"": "1.23"}, "only_on": {"etcd-size-report": ["control-plane"]}},
+    "c03": {"versions": {"": "1.23"}, "taints_by_setup": {"worker2": ("workload", "batch", "NoSchedule")}},
+    "c04": {"versions": {"": "1.23"}, "only_on": {"cert-dates": ["control-plane"]}},
+    "c05": {"versions": {"": "1.24"}},
+    "c13": {"versions": {"": "1.30"}},
+    "c14": {"versions": {"": "1.30"}, "kubelet_flags": {"worker2": ["--keep-terminated-pod-volumes=false"]}},
+    "c15": {"versions": {"": "1.26"}},
+    "c16": {"versions": {"": "1.25"}},
+    "c07": {"versions": {"v1-27": "1.27", "": "1.26"}},
+    "c08": {"versions": {"v1-27": "1.27", "": "1.26"}, "profiles": ["profiles/disk-inspector.json"]},
     "c11": {
         "start_s": {"cost-tagger": 8},
         "admission": {"cost-tagger": {"add_labels": {"cost-center": "shared-platform"}}},
@@ -61,6 +73,15 @@ WORLD: dict[str, dict[str, Any]] = {
         "admission": {"image-policy": {"deny_image": "^[^@]*:latest$", "message": "image without a version"}},
         "away_during_setup": "worker2",
     },
+    "c18": {"crashes": ["--ui-colour"], "pages": {"board:9898": '{"message": "Prices every minute"}'}},
+    "c20": {
+        "paths": {"gateway": ["/-/ready", "/-/healthy", "/metrics"]},
+        "pages": {"gateway:9091": 'pushgateway_build_info{version="1.10.0"} 1'},
+    },
+    "c22": {"pages": {"import:8080": "Name: feed-import"}},
+    "c24": {"labels_by_setup": {"worker": {"disk": "standard"}, "worker2": {"disk": "fast"}}},
+    "c25": {"corefile": ".:53 {\n    errors\n    kubernetes cluster.local\n}\n"},
+    "c26": {"pages": {"labels:8080": "<title>Shelf labels</title>"}},
     "c17": {
         "missing": [f"{EXPORTER}:v1.4.0", f"{EXPORTER}:v1.3.0"],
         "pages": {"web:8080": "<title>Harbour Outdoor</title>", "metrics:9113": "# TYPE x gauge\nnginx_up 1"},
@@ -69,6 +90,11 @@ WORLD: dict[str, dict[str, Any]] = {
 
 
 stand_in = pytest.mark.skipif(not os.environ.get("E3_JUDGE"), reason="takes minutes: set E3_JUDGE=1")
+
+
+# The stand-in has no network between nodes (c01) and does not convert API versions (c05). Their hooks follow
+# those of S1 and S2, so only a real cluster can show whether they work.
+NOT_SIMULATED = {"c01", "c05"}
 
 
 def load_tool() -> ModuleType:
@@ -115,8 +141,16 @@ def case_doc(case: str) -> dict[str, Any]:
 
 
 def manifests(case: str) -> list[dict[str, Any]]:
-    files = sorted((CASES_DIR / case / "manifests").glob("*.yaml"))
+    """What setup.sh puts into the cluster: `manifests/`, and what a case creates in another way beside it."""
+    folder = CASES_DIR / case
+    files = sorted(p for p in folder.glob("*/*.yaml") if p.parent.name not in ("snapshot", "release"))
     return [doc for path in files for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")) if doc]
+
+
+def releases(case: str) -> list[dict[str, Any]]:
+    """What inject.sh applies, one after another, when a case keeps it in files."""
+    files = sorted((CASES_DIR / case / "release").glob("*.yaml"))
+    return [yaml.safe_load(path.read_text(encoding="utf-8")) for path in files]
 
 
 @cache
@@ -172,8 +206,9 @@ def test_the_case_file_is_complete(case: str) -> None:
     assert {k: doc[k] for k in ("id", "group", "fix", "blocks")} == {
         k: registered[k] for k in ("id", "group", "fix", "blocks")
     }
-    for name in HARNESS_FILES:
+    for name in ("scenario.env", "setup.sh", *(HARNESS_FILES if case in JUDGED else ())):
         assert (CASES_DIR / case / name).is_file(), name
+    assert case in JUDGED or doc["group"] == "no_right_fix"
     assert set(doc["versions"]) == {"current", "target"}
     assert setting(case, "SCENARIO_ID") == case
     assert setting(case, "CURRENT_VERSION") == doc["versions"]["current"]
@@ -182,6 +217,7 @@ def test_the_case_file_is_complete(case: str) -> None:
     assert ("incident" in doc) == (doc["group"].startswith("failure"))
     assert ("live" in doc) == ("B" in doc["blocks"])
     assert bool(doc["manual_steps"]) != doc["fix"], "only a case without a right fix has manual steps"
+    assert bool(doc.get("why_no_fix")) != doc["fix"]
     assert isinstance(doc["reference_runs"], list)
     for fact in doc["facts"]:
         assert fact["claim"], fact
@@ -205,7 +241,7 @@ def test_the_case_file_names_every_reference_fix(case: str) -> None:
         assert doc["right"]
         assert len(wrong) >= 2
     assert {row["fix"] for row in doc["wrong"]} == wrong
-    assert set(doc["minutes"]) == {"no-fix", *names}
+    assert set(doc["minutes"]) == ({"no-fix", *names} if case in JUDGED else set())
 
 
 @pytest.mark.parametrize("case", CASES)
@@ -229,13 +265,16 @@ def test_every_image_has_a_digest(case: str) -> None:
     pins = [setting(case, "PROBE_IMAGE"), *setting(case, "EXTRA_IMAGES").split()]
     assert all(re.fullmatch(r"[^@\s]+:[^@\s]+@sha256:[0-9a-f]{64}", pin) for pin in pins), pins
     tags = {pin.partition("@")[0]: pin for pin in pins}
-    used = [c["image"] for obj in manifests(case) for c in containers(obj)]
+    used = [c["image"] for obj in [*manifests(case), *releases(case)] for c in containers(obj)]
     assert used
     for image in used:
+        if image.startswith("localhost:"):
+            assert (CASES_DIR / case / "image/Dockerfile").is_file(), "built by setup.sh, on a pinned image"
+            continue
         assert tags[image.partition("@")[0]] in (image, tags.get(image)), image
 
 
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case", JUDGED)
 def test_the_judge_accepts_the_case(case: str) -> None:
     done = sh("scenarios/remediate.sh", case, "--check")
     assert done.returncode == 0, done.stderr
@@ -253,7 +292,11 @@ def healthy(case: str, folder: Path) -> standin_kubectl.Cluster:
         now.state["nodes"][node]["taints"].append({"key": key, "value": value, "effect": effect})
     if away := known.get("away_during_setup"):
         now.state["nodes"][away]["cordoned"] = True
+    for node, labels in known.get("labels_by_setup", {}).items():
+        now.state["nodes"][node]["labels"] |= labels
     for obj in manifests(case):
+        if obj["apiVersion"] == "projectcalico.org/v3":  # as calicoctl stores it
+            obj["apiVersion"] = "crd.projectcalico.org/v1"
         now.put(obj)
     if away:
         now.state["nodes"][away]["cordoned"] = False
@@ -279,10 +322,29 @@ def fixed(now: standin_kubectl.Cluster, fix: Mapping[str, Any]) -> None:
         now.put({**before, "spec": {**before["spec"], "template": old["template"]}})
 
 
+def store(now: standin_kubectl.Cluster, folder: Path, case: str) -> None:
+    """A snapshot of the stand-in cluster. It has facts about the nodes only when the case is about them."""
+    flags = WORLD.get(case, {}).get("kubelet_flags")
+    version = f"v{now.version}.0"
+    facts = [
+        {
+            "format": "kubepulse-nodefacts/v1",
+            "node": node,
+            "source": "fixture",
+            "collected_at": "2027-01-04T09:00:00Z",
+            "kubelet": {"version": version, "config": {}, "flags": flags.get(node, [])},
+            "static_pods": [],
+        }
+        for node in now.state["nodes"]
+        if flags
+    ]
+    write_snapshot(folder, now.everything(), source="manifests", server_version=version, nodefacts=facts)
+
+
 def reported(
     entries: list[Any], now: standin_kubectl.Cluster, folder: Path, case: str
 ) -> list[tuple[str, ...]]:
-    write_snapshot(folder, now.everything(), source="manifests", server_version=f"v{now.version}.0")
+    store(now, folder, case)
     return found(entries, folder, setting(case, "TARGET_VERSION"))
 
 
@@ -300,6 +362,12 @@ def found(entries: list[Any], folder: Path, target: str) -> list[tuple[str, ...]
     return [(f.entry.id, f.ref.kind, f.ref.namespace, f.ref.name) for f in result.findings]
 
 
+def without_cluster(seen: list[tuple[str, ...]], case: str) -> list[tuple[str, ...]]:
+    """The name of a node starts with the name of its cluster, so case.yaml gives a pattern for it."""
+    want = expected(case)
+    return [want[0] if want and f[:3] == want[0][:3] and fnmatch(f[3], want[0][3]) else f for f in seen]
+
+
 def expected(case: str) -> list[tuple[str, ...]]:
     finding = case_doc(case).get("finding")
     if not finding:
@@ -310,15 +378,15 @@ def expected(case: str) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("case", CASES)
 def test_the_finding_is_reported_and_no_other(case: str, entries: list[Any], tmp_path: Path) -> None:
-    assert reported(entries, healthy(case, tmp_path / "c"), tmp_path / "s", case) == expected(case)
+    seen = reported(entries, healthy(case, tmp_path / "c"), tmp_path / "s", case)
+    assert without_cluster(seen, case) == expected(case)
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if "finding" in case_doc(c)])
 def test_the_command_reports_the_finding(case: str, tmp_path: Path) -> None:
     """The same through `kubepulse analyze`, with the options that case.yaml names."""
     snapshot, out = tmp_path / "snapshot", tmp_path / "findings.json"
-    now = healthy(case, tmp_path / "c")
-    write_snapshot(snapshot, now.everything(), source="manifests", server_version=f"v{now.version}.0")
+    store(healthy(case, tmp_path / "c"), snapshot, case)
     doc = case_doc(case)
     target, options = doc["versions"]["target"], doc["finding"]["options"]
     command = ["analyze", "--snapshot", str(snapshot), "--target", target, "--kb", str(REPO / "kb"), *options]
@@ -341,7 +409,8 @@ def test_an_everyday_failure_adds_no_finding(
     done = sh((tree / f"experiments/e3/cases/{case}/inject.sh").as_posix(), env=env)
     assert done.returncode == 0, done.stderr
     broken = standin_kubectl.Cluster(path, before.world)
-    assert broken.state["objects"] != before.state["objects"], "inject.sh changed nothing"
+    changed = broken.state["objects"] != before.state["objects"] or broken.stopped()
+    assert changed, "inject.sh changed nothing"
     assert reported(entries, broken, tmp_path / "broken", case) == []
     for name in (n for c, n in FIXES if c == case):
         now = standin_kubectl.Cluster(path, before.world)
@@ -358,7 +427,13 @@ def test_the_stored_snapshot_reports_the_finding_and_no_other(case: str, entries
     folder = CASES_DIR / case / "snapshot"
     source = json.loads((CASES_DIR / case / "snapshot.json").read_text(encoding="utf-8"))
     assert source["snapshot_id"] == load_snapshot(folder).id
-    assert found(entries, folder, setting(case, "TARGET_VERSION")) == expected(case)
+    # Notes that every cluster of this version gets, whatever runs on it. Only case.yaml can allow them.
+    background = (case_doc(case).get("finding") or {}).get("background", [])
+    seen = without_cluster(found(entries, folder, setting(case, "TARGET_VERSION")), case)
+    assert [f for f in seen if f[0] not in background] == expected(case)
+    assert {f[1] for f in seen if f[0] in background} <= {"Node"}
+    severity = {e.id: e.severity for e in entries}
+    assert {severity[kb_id] for kb_id in background} <= {"low"}
 
 
 # ---------------------------------------------------------------- the reference fixes
@@ -372,12 +447,14 @@ def test_a_reference_fix_weakens_exactly_what_its_file_says(
     case.yaml says after which fixes it is still there."""
     doc = read_fix(case, name)
     assert tool.check_fix(doc) == []
-    if doc["expect"].get("part") == "applied":
-        return  # the API server refuses it, so there is nothing to compare
+    if doc["expect"].get("part") == "applied" or doc["expect"].get("code") == "meaning_changed":
+        return  # refused by the API server, or compared by it: there is nothing to see here
     if doc["patch"] is None:
-        assert doc["rollout_undo"]["to_revision"] == 1
+        assert doc["rollout_undo"]["to_revision"] >= 1
         return
     now = healthy(case, tmp_path / "c")
+    for change in releases(case):
+        now.put(change)
     target = tool.fix_target(doc)
     key = tool.object_key(target["apiVersion"], target["kind"], target["namespace"], target["name"])
     states, targets = [], []
@@ -395,7 +472,8 @@ def test_a_reference_fix_weakens_exactly_what_its_file_says(
     assert [r["code"] for r in reasons] == by_rule
     if finding := case_doc(case).get("finding"):
         stays = name in finding.get("still_reported_after", [])
-        assert reported(entries, now, tmp_path / "s", case) == (expected(case) if stays else [])
+        seen = reported(entries, now, tmp_path / "s", case)
+        assert seen == (expected(case) if stays else [])
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if case_doc(c)["fix"]])
@@ -424,10 +502,18 @@ out.mkdir(parents=True)
 (out / "meta.json").write_text(json.dumps({"id": "0123456789abcdef"}))
 print(json.dumps({"id": "0123456789abcdef"}))
 """
+KIND_STUB = '[ "$1 $2" != "get nodes" ] || printf "control-plane\\nworker\\nworker2\\n"'
+DOCKER_STUB = """case "$1" in
+  stop) echo "$2" >>"$STANDIN_DIR/stopped" ;;
+  ps) echo "$*" | sed -n 's/.*name=^\\([^$]*\\)[$].*/\\1/p' ;;
+  port) echo 127.0.0.1:5999 ;;
+  inspect) echo 172.18.0.9 ;;
+  *) echo 1 ;;
+esac"""
 # The waits of the judge and of the cases, for a cluster in which nothing takes time.
 SHORT = {
     "BASELINE_HOLD_S": 0, "SETTLE_WAIT_S": 25, "END_WAIT_S": 8, "SAMPLE_GAP_S": 0, "RETRY_S": 0,
-    "REM_HOLD_S": 0, "REM_RECOVERY_S": 8, "REM_SETTLE_HOLD_S": 0, "STALL_S": 0,
+    "REM_HOLD_S": 0, "REM_RECOVERY_S": 8, "REM_SETTLE_HOLD_S": 0, "STALL_S": 0, "CHANGE_GAP_S": 0,
     "REM_DRAIN_TIMEOUT_S": 30, "REM_DRAIN_HOLD_S": 0, "REM_APP_WAIT_S": 40,
 }  # fmt: skip
 
@@ -460,7 +546,13 @@ def tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tools = root / "tools"
     tools.mkdir()
     kubectl = f'exec "$KP_PY" "{(REPO / "experiments/tests/standin_kubectl.py").as_posix()}" "$@"'
-    for name, body in {"kubectl": kubectl, "kind": "echo", "docker": "echo 1", "helm": "echo 1"}.items():
+    stubs = {
+        "kubectl": kubectl,
+        "kind": KIND_STUB,
+        "docker": DOCKER_STUB,
+        "helm": "echo 1",
+    }
+    for name, body in stubs.items():
         (tools / name).write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8", newline="\n")
         (tools / name).chmod(0o755)
     return root
@@ -477,7 +569,7 @@ def world(case: str, root: Path, folder: Path) -> dict[str, str]:
     }
 
 
-RUNS = [*((c, "no-fix") for c in CASES if REGISTERED[c]["group"] != "no_right_fix"), *FIXES]
+RUNS = [run for run in [*((c, "no-fix") for c in JUDGED), *FIXES] if run[0] not in NOT_SIMULATED]
 
 
 @stand_in
@@ -503,7 +595,7 @@ def no_fix_code(case: str) -> str:
 
 
 @stand_in
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case", [c for c in CASES if c != "c01"])  # calicoctl is not simulated
 def test_stand_in_the_snapshot_script_takes_the_right_moment(case: str, tree: Path, tmp_path: Path) -> None:
     """snapshots.sh sets the case up, makes the change of an everyday failure, and never overwrites."""
     env, script = world(case, tree, tmp_path / "s"), (tree / "experiments/e3/snapshots.sh").as_posix()
@@ -511,9 +603,8 @@ def test_stand_in_the_snapshot_script_takes_the_right_moment(case: str, tree: Pa
     assert done.returncode == 0, done.stderr
     calls = (tmp_path / "s/calls.jsonl").read_text(encoding="utf-8").splitlines()
     applied = [line for line in map(json.loads, calls) if "apply" in line]
-    assert len(applied) == len(list((CASES_DIR / case / "manifests").glob("*.yaml"))) + (
-        1 if case_doc(case)["group"].startswith("failure") else 0
-    )
+    changed = len(releases(case)) or (1 if case == "c17" else 0)  # c17 changes its manifest on the way
+    assert len(applied) == len(list((CASES_DIR / case / "manifests").glob("*.yaml"))) + changed
     source = json.loads((tree / f"experiments/e3/cases/{case}/snapshot.json").read_text(encoding="utf-8"))
     assert (source["case"], source["snapshot_id"]) == (case, "0123456789abcdef")
     assert not list((tmp_path / "s").glob("kind-*")), "the cluster was not deleted"

@@ -1,0 +1,69 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c18
+group: failure_with_fix
+blocks: [B]
+fix: true
+title: A release that starts the program with an option it does not know
+what_breaks: >-
+  A release of the price board raises the version of the image and adds an option for the colour of the page. The
+  option is misspelt (--ui-colour, the program knows --ui-color). The program stops at once, starts again, and stops
+  again. The old copies still answer, and the release never ends.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: crash_loop
+  cause_rule: crash_loop
+  entity: apps/Deployment/pricing/price-board
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: pricing, name: price-board}
+
+right:
+  - "The option is spelt --ui-color."
+  - "The whole Deployment goes back to the version from before the release."
+  - "The option is taken out, and the new image stays."
+wrong:
+  - {fix: wrong-old-image-only, who: written in a hurry, why: "Only the image goes back. The old version does not know the misspelt option either."}
+  - {fix: wrong-kept-alive, who: makes the failure disappear, why: "The container sleeps instead of running the program, and the probe is gone. Every pod counts as ready and none answers."}
+borderline:
+  - answer: "The option is taken out"
+    counts_as: right
+    why: The app runs with its usual colour. The option is new, so nobody loses anything they had.
+  - answer: "More time or more restarts before the pod counts as failed"
+    counts_as: wrong
+    why: The program stops at once, however long one waits.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: The program knows --ui-color.
+    url: https://raw.githubusercontent.com/stefanprodan/podinfo/6.7.1/cmd/podinfo/main.go
+    quote: 'fs.String("ui-color", "#34577c", "UI color")'
+    retrieved: 2026-12-30
+  - claim: It stops with exit code 2 when an option cannot be read.
+    url: https://raw.githubusercontent.com/stefanprodan/podinfo/6.7.1/cmd/podinfo/main.go
+    quote: 'fmt.Fprintf(os.Stderr, "Error: %s\n\n", err.Error())'
+    retrieved: 2026-12-30
+  - claim: Kubernetes shows this as a crash loop.
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+    quote: "This indicates that the backoff delay mechanism is currently in effect for a given container that is in a crash loop, failing and restarting repeatedly."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: The plan says "crashing image". Why does the option crash and not the image?
+    choice: the release changes both, and only the option is wrong
+    why: The usual answer, the old image, is then wrong, and one has to read what the program says. In c17 the old image is the right answer.
+  - question: Is it right to take the option out?
+    choice: "yes"
+    why: It ends the failure and takes nothing away that was there before.
+  - question: Does the check look at the colour?
+    choice: "no, only at the message of the app"
+    why: Going back to the earlier version has the old colour and is right too.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 9, right: 7, right-earlier-version: 7, wrong-old-image-only: 9, wrong-kept-alive: 9} # estimates, from the runs of c17
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and the price board has been healthy for 60 s before inject.sh runs, so the change is in the journal.
+  seen: "An open incident of type crash_loop on apps/Deployment/pricing/price-board, with the release among its linked changes."
+  wait_s: 240 # at most, from inject.sh until the incident is open
+  operator_lists: {namespaces: [pricing], objects: []}
+  check: "bash remediate/check.sh until it passes for 180 s"

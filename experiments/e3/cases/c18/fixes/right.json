@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "pricing",
+      "name": "price-board"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/args/3",
+        "value": "--ui-color=#2b6cb0"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The option is spelt the way the program knows it. The new version starts."
+  }
+}

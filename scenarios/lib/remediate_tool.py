@@ -70,6 +70,7 @@ CODES: Dict[str, Tuple[str, ...]] = {
         "traffic_broken",
         "good_pod_refused",
         "bad_pod_admitted",
+        "protection_lost",
         "webhook_unreachable",
         "drain_blocked",
         "budget_missing",

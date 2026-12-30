@@ -57,13 +57,10 @@ decisions:
   - question: Why has the app no pods in the snapshot?
     choice: it is started in the evening
     why: The pods of a running app carry the annotation too, and the knowledge base has an entry of its own for pods. Each pod would add a finding beside the one that the question is about. Apps that run for some hours a day are common.
-  - question: Which reason code stands for a pod that runs without its profile?
-    choice: bad_pod_admitted
-    why: The closed list has no code for lost protection. A code of its own (protection_lost) would be clearer; that is a change to the judge.
   - question: Is it enough to read the field of the pod?
     choice: "no, the check also reads /proc/1/status in every pod"
     why: The field says what was asked for, and the kernel says what is in force.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
 reference_runs: []
-minutes: {no-fix: 8, right: 5, wrong-old-spelling: 8, wrong-annotation-gone: 11} # estimates
+minutes: {no-fix: 6, right: 4, wrong-old-spelling: 6, wrong-annotation-gone: 9} # estimates

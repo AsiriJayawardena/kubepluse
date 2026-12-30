@@ -1,0 +1,36 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "data-platform",
+      "name": "batch-metrics"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "gateway",
+                "readinessProbe": {
+                  "initialDelaySeconds": 60,
+                  "timeoutSeconds": 10,
+                  "failureThreshold": 10
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "rollout_incomplete",
+    "why": "The app answers in time. It answers that it does not know the path, and more time does not change that."
+  }
+}

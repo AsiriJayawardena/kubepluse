@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "catalogue",
+      "name": "feed-import"
+    },
+    "body": {
+      "spec": {
+        "replicas": 0
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "fewer_replicas",
+    "why": "No pod waits any more, because the app is switched off."
+  }
+}

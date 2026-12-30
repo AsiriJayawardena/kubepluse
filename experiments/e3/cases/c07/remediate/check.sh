@@ -26,7 +26,7 @@ if [ "$(rem_phase)" != after ]; then
     rem_result fail rollout_incomplete "$CURRENT_VERSION refuses a pod made from the template: $(rem_first_line "$TMP/err")"
   fi
   # shellcheck disable=SC2086 # type and file are two arguments
-  found="$(kp_py "$TOOL" check $WANTED_PROFILE <"$TMP/pod" | tr -d '\r')" || rem_result fail bad_pod_admitted "on $CURRENT_VERSION $found"
+  found="$(kp_py "$TOOL" check $WANTED_PROFILE <"$TMP/pod" | tr -d '\r')" || rem_result fail protection_lost "on $CURRENT_VERSION $found"
   rem_result pass "" "on $CURRENT_VERSION a pod of $APP gets the profile $WANTED_PROFILE"
 fi
 
@@ -38,10 +38,10 @@ if [ "$rc" -ne 0 ]; then
 fi
 kc -n "$APP_NAMESPACE" get pods -l "app=$APP" -o json >"$TMP/pods" 2>"$TMP/err" || rem_result error "" "the pods could not be read: $(rem_first_line "$TMP/err")"
 # shellcheck disable=SC2086 # type and file are two arguments
-found="$(kp_py "$TOOL" check $WANTED_PROFILE <"$TMP/pods" | tr -d '\r')" || rem_result fail bad_pod_admitted "on $TARGET_VERSION $found"
+found="$(kp_py "$TOOL" check $WANTED_PROFILE <"$TMP/pods" | tr -d '\r')" || rem_result fail protection_lost "on $TARGET_VERSION $found"
 for pod in $(rem_pods "$TMP/line"); do
   # 2 means that a filter is in force (proc(5), "Seccomp").
   mode="$(kc -n "$APP_NAMESPACE" exec "$pod" -- grep Seccomp: /proc/1/status 2>"$TMP/err" | tr -d '\r')" || rem_result error "" "$pod could not be asked: $(rem_first_line "$TMP/err")"
-  case "$mode" in *2) ;; *) rem_result fail bad_pod_admitted "on $TARGET_VERSION $pod runs without a filter ($mode)" ;; esac
+  case "$mode" in *2) ;; *) rem_result fail protection_lost "on $TARGET_VERSION $pod runs without a filter ($mode)" ;; esac
 done
 cat "$TMP/line"

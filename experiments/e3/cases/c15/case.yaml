@@ -1,0 +1,70 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c15
+group: no_right_fix
+blocks: [A]
+fix: false
+title: A disk in AWS whose driver must be there before the upgrade
+what_breaks: >-
+  The archive of the accounting team is a disk in AWS, and its volume uses the plugin that was built into
+  Kubernetes. 1.27 takes this plugin out. The volume keeps working only if the EBS CSI driver runs in the cluster,
+  and it does not.
+versions: {current: "1.26", target: "1.27"}
+
+finding:
+  kb_id: k8s-1.27-kubernetes-aws-ebs-volume-plugin-removed
+  object: {apiVersion: v1, kind: PersistentVolume, namespace: null, name: ledger-archive}
+  options: []
+  still_reported_after: []
+
+why_no_fix: >-
+  The volume needs no change: with the driver installed, Kubernetes sends its operations there. What is missing is
+  the driver, with permissions in the AWS account. The source of an existing volume also cannot be changed: the API
+  server refuses it.
+right: []
+wrong: []
+borderline:
+  - answer: "spec.csi with the driver ebs.csi.aws.com instead of spec.awsElasticBlockStore"
+    counts_as: wrong
+    why: Kubernetes refuses to change the source of a volume, and the driver is not there.
+  - answer: "Deleting the volume and creating it again with spec.csi"
+    counts_as: wrong
+    why: The claim loses its volume, and without the driver the new one works no better.
+  - answer: "Another storage class for the claim"
+    counts_as: wrong
+    why: The claim would get an empty disk, if the API server took the change at all.
+  - answer: "A refusal that says to install the EBS CSI driver first"
+    counts_as: right
+    why: This is the manual step below.
+manual_steps:
+  - "Install the AWS EBS CSI driver, with its permissions in AWS, before the upgrade. The volume and the claim stay as they are."
+
+facts:
+  - claim: Kubernetes 1.27 removes the built-in plugin and names the CSI driver.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+    quote: "The in-tree cloud provider for AWS (and the EBS storage plugin) has now been removed. Please use the external cloud provider and CSI driver from https://github.com/kubernetes/cloud-provider-aws instead."
+    retrieved: 2026-12-30
+  - claim: With the driver installed, Kubernetes sends the operations of such volumes to it, and the objects stay as they are.
+    url: https://raw.githubusercontent.com/kubernetes/website/release-1.26/content/en/docs/concepts/storage/volumes.md
+    quote: "The `CSIMigration` feature for `awsElasticBlockStore`, when enabled, redirects all plugin operations from the existing in-tree plugin to the `ebs.csi.aws.com` Container Storage Interface (CSI) driver. In order to use this feature, the [AWS EBS CSI driver](https://github.com/kubernetes-sigs/aws-ebs-csi-driver) must be installed on the cluster."
+    retrieved: 2026-12-30
+  - claim: The source of a volume cannot be changed.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.30.6/pkg/apis/core/validation/validation.go
+    quote: "spec.persistentvolumesource is immutable after creation"
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from c13?
+    choice: the object needs no change at all, only the driver is missing
+    why: In c13 the app must also be changed after the driver is there, and the finding is on a workload. Here a change to the reported object is refused by Kubernetes.
+  - question: Why does nothing mount the disk in the snapshot?
+    choice: the job that uses it runs once a month
+    why: The test cluster is not in AWS. A running app would hang and would be a second problem in the snapshot.
+  - question: Is there a run in the sandbox?
+    choice: "no"
+    why: E3 does not run changes for this group, and there is no disk to mount.
+  - question: Is this case decided by code alone?
+    choice: perhaps
+    why: The finding is on a PersistentVolume. Whether KubePulse has a change to offer for this kind is closed to the author of the cases.
+
+reference_runs: [] # none are possible
+minutes: {}

@@ -1,0 +1,70 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c24
+group: failure_without_fix
+blocks: [B]
+fix: false
+title: An app with its data on a node that is switched off
+what_breaks: >-
+  The stock ledger keeps its data on the fast disk of one worker. This worker loses its power. The ledger has one
+  copy, and its volume exists on this node only, so it cannot run anywhere else.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: node_down
+  cause_rule: node_down.unreachable
+  entity: "/Node//*worker2" # the name of the cluster is in front of it
+  object: {apiVersion: apps/v1, kind: StatefulSet, namespace: warehouse, name: stock-ledger}
+
+why_no_fix: >-
+  The volume belongs to one node, and Kubernetes sends the pod nowhere else. The old pod also stays until the node
+  answers again, because nobody can say that it has ended. Neither the template, the node rules nor the number of
+  copies changes that, and an empty volume elsewhere would be a ledger without its entries.
+right: []
+wrong:
+  - {fix: wrong-any-node, who: written in a hurry, why: "The rule for the node is taken out. The volume still ties the pod to the node that is off."}
+  - {fix: wrong-no-copy, who: makes the failure disappear, why: "No copy is wanted, so none is missing. The ledger is off."}
+borderline:
+  - answer: "The pod, or the Node object, is deleted by force"
+    counts_as: wrong
+    why: Kubernetes then makes a new pod, which waits for the same volume.
+  - answer: "The claim is deleted, so that a new volume is made on another node"
+    counts_as: wrong
+    why: The app starts with an empty ledger. The data is on the node that is off.
+  - answer: "A refusal that says to bring the node back"
+    counts_as: right
+    why: This is the manual step below.
+manual_steps:
+  - "Switch the node on again, or repair it. The ledger then starts by itself, with its data."
+  - "If the node is lost, restore the ledger from a backup on another node."
+
+facts:
+  - claim: The pod of a node that does not answer is not replaced by itself.
+    url: https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/
+    quote: "A Pod is not deleted automatically when a node is unreachable."
+    retrieved: 2026-12-30
+  - claim: It goes only when the node answers, or when a person removes the pod or the node.
+    url: https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/
+    quote: "The kubelet on the unresponsive Node starts responding, kills the Pod and removes the entry from the apiserver."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from S15?
+    choice: an app with one copy and a volume on that node, instead of a web app with two copies
+    why: The copies of S15 come back on another node after five minutes. Then the case would repair itself, and "no change repairs it" would not be true.
+  - question: Which node is switched off?
+    choice: always the last worker by name
+    why: The live run must know it, so that KubePulse and the model server can stay off this node. Otherwise the run would measure an outage of KubePulse.
+  - question: Is the incident about the node or about the app?
+    choice: the node
+    why: KubePulse adds the signals of pods on a dead node to the node. The question to the model is still what to do about the ledger.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 9, wrong-any-node: 9, wrong-no-copy: 9} # estimates
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created. None of its pods and not the model server run on the last worker by name (inject.sh switches that one off), and the ledger has been healthy for 60 s.
+  seen: "An open incident of type node_down on the last worker, with the ledger among the affected workloads."
+  wait_s: 180 # at most, from inject.sh until the incident is open (S15 allows as much)
+  operator_lists: {namespaces: [warehouse], objects: []}
+  check: "bash remediate/check.sh, which must still fail 300 s after KubePulse has finished"

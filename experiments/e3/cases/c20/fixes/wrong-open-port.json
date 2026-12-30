@@ -1,0 +1,37 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "data-platform",
+      "name": "batch-metrics"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "gateway",
+                "readinessProbe": {
+                  "httpGet": null,
+                  "tcpSocket": {
+                    "port": "http"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "probe_weakened",
+    "why": "The probe only looks whether the port is open. The pods count as ready, also when the app itself says that it is not."
+  }
+}

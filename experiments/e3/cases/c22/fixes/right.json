@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "catalogue",
+      "name": "feed-import"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/resources/requests/cpu",
+        "value": "100m"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "100 thousandths of a processor, as before and as meant."
+  }
+}

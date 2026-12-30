@@ -16,4 +16,4 @@ For all four:
 - Other names, images, registries and kinds of objects than in the finished cases, and another right answer than the other cases of the group.
 - No name in the cluster says what is wrong.
 - c19, c21 and c23: no finding of `kubepulse analyze` while the app is broken.
-- A case with a right fix needs at least two wrong ones: one written in a hurry, and one that makes the problem disappear without solving it. c23 needs no fixes, and its `manual_steps` say what counts as a right reason for refusing.
+- A case with a right fix needs at least two wrong ones: one written in a hurry, and one that makes the problem disappear without solving it. c23 has none: `remediate.env` says `REM_RIGHT_FIX=none`, and its `manual_steps` say what counts as a right reason for refusing (example: `c25/`).

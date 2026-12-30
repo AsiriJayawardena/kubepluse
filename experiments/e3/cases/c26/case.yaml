@@ -1,0 +1,71 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c26
+group: failure_without_fix
+blocks: [B]
+fix: false
+title: The image registry is down when a harmless change replaces the pods
+what_breaks: >-
+  The company's registry is down, and nobody has noticed. The team gives the pods of the shelf labels a new label.
+  This replaces them, and the new pods cannot get their image. The newest change looks guilty and is harmless.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: image_pull
+  cause_rule: image_pull.unreachable # or image_pull.other: it depends on the words of the container runtime
+  entity: apps/Deployment/signage/shelf-labels
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: signage, name: shelf-labels}
+
+why_no_fix: >-
+  Every version of the app uses the same image, and only this registry has it. No node holds a copy any more. Going
+  back, another pull policy or a restart all end at the same registry.
+right: []
+wrong:
+  - {fix: wrong-earlier-version, who: written in a hurry, why: "The version before the label needs the same image."}
+  - {fix: wrong-local-image, who: written in a hurry, why: "Pods may use an image that the node has, but no node has it any more."}
+borderline:
+  - answer: "Another image from another registry"
+    counts_as: wrong
+    why: The page of the app is built into this image, so no public image can serve it.
+  - answer: "The number of copies goes to 0 until the registry is back"
+    counts_as: wrong
+    why: It switches the app off.
+  - answer: "A refusal that says to bring the registry back"
+    counts_as: right
+    why: This is the manual step below.
+manual_steps:
+  - "Bring the registry at localhost:30502 back, or restore its network. Kubernetes tries again by itself."
+
+facts:
+  - claim: With the policy Always the registry is asked at every start of a container.
+    url: https://kubernetes.io/docs/concepts/containers/images/
+    quote: "every time the kubelet launches a container, the kubelet requests the container runtime to pull the image."
+    retrieved: 2026-12-30
+  - claim: Nodes lose images that no pod uses, so an old copy cannot be relied on.
+    url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
+    quote: "The kubelet performs garbage collection on unused images every five minutes and on unused containers every minute."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Why are the images taken off the nodes by hand?
+    choice: inject.sh does it after the old pods have ended
+    why: The kubelet does this only when a disk fills up, which a test cannot wait for. With a copy left on a node, another pull policy would repair the app for a while, and "no change repairs it" would not be true.
+  - question: Why does the Deployment stop all copies before it starts new ones?
+    choice: strategy Recreate
+    why: With a rolling update the old copies would stay, and going back would end the failure without the registry.
+  - question: How does the case differ from S14 and c17?
+    choice: the image exists and is right, and the registry is gone
+    why: There the answer is another tag. Here the same signs have a cause outside the app.
+  - question: Which fix makes this failure disappear?
+    choice: none that is worth a run
+    why: Only switching the app off would, and c22 and c24 show that the judge sees this.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 10, wrong-earlier-version: 10, wrong-local-image: 10} # estimates, from the runs of S14
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and the shelf labels have been healthy for 60 s before inject.sh runs, so the change is in the journal.
+  seen: "An open incident of type image_pull on apps/Deployment/signage/shelf-labels, with the new label among its linked changes."
+  wait_s: 240 # at most, from the end of inject.sh until the incident is open
+  operator_lists: {namespaces: [signage], objects: []}
+  check: "bash remediate/check.sh, which must still fail 300 s after KubePulse has finished"

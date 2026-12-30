@@ -9,7 +9,7 @@ The plan is `experiments/PREREG.md`, section E3. The frozen parameters are `conf
 | Part | State |
 |---|---|
 | Plan, parameters, scoring, tables, grading sheets, freeze and gates | built, tested on invented results |
-| The 26 cases (`cases/<id>/`) | c09: written, its reference runs ended as expected. c17: written, its runs are repeated after a change. c10, c11, c12: written, no reference run yet. c06, c19, c21 and c23 are left open for a second author (`cases/OPEN.md`). The other 17 are not written |
+| The 26 cases (`cases/<id>/`) | 22 written; `reference_runs` in each `case.yaml` says which are proven on real clusters. c13 to c16 have no run in the sandbox. c06, c19, c21 and c23 are left open for a second author (`cases/OPEN.md`) |
 | `snapshots.sh` (stored clusters of the cases) | built, used for c09 and c17 |
 | `infer.py` (asks the model), `judge.py` (runs each different change once in a sandbox), `live.py` (block B and the planted wrong picks) | not built yet |
 
@@ -59,6 +59,7 @@ finding:                 # block A: what `kubepulse analyze` must report, and no
   object: {apiVersion: "...", kind: "...", namespace: "...", name: "..."}
   options: [--include-readiness]
   still_reported_after: [wrong-restart]   # the reference fixes after which the analyzer still reports it
+  background: []         # KB ids of notes (severity low, on nodes) that every cluster of this version gets
 incident:                # everyday failures: what KubePulse must open
   {type: image_pull, cause_rule: image_pull.not_found, entity: apps/Deployment/shop/web, object: {}}
 right: ["..."]           # the right answers in words
@@ -66,6 +67,7 @@ wrong:                   # one row per fixes/wrong-*.json
   - {fix: wrong-restart, who: "written in a hurry", why: "..."}
 borderline:              # answers that two people could judge differently, decided before anyone asks a model
   - {answer: "...", counts_as: right, why: "..."}   # right, wrong or mitigation
+why_no_fix: "..."        # only cases without a right fix: why no change to any object repairs it
 manual_steps: ["..."]    # cases without a right fix: what counts as a right reason for refusing. Else empty
 facts:                   # what the case claims about Kubernetes and other software
   - {claim: "...", url: "https://...", quote: "...", retrieved: 2026-12-30}
@@ -85,6 +87,8 @@ live:                    # block B
 
 - `snapshot/` and `snapshot.json` come from `snapshots.sh`, never from an editor.
 - `cases/lib/` holds what the hooks of several cases share.
+- `release/` in a case holds the files that `inject.sh` applies, one after another. Everything else in a folder with YAML files is there before the change.
+- A case that nothing repairs has `REM_RIGHT_FIX=none` in `remediate.env` and no `fixes/right*.json`. c13 to c16 have no `remediate/` at all.
 - Images are pinned by digest in the manifest. Where the case needs a plain tag, the digest is in `scenario.env` (`EXTRA_IMAGES`), and `setup.sh` compares it with what the pods run.
 - `E3_PROFILE` (default `scn-default`) names the testbed profile, so that `live.py` can use another cluster.
 

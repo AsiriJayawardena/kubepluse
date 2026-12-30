@@ -63,4 +63,4 @@ decisions:
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
 reference_runs: []
-minutes: {no-fix: 8, right: 5, wrong-with-prefix: 11, wrong-other-profile: 11} # estimates
+minutes: {no-fix: 6, right: 4, wrong-with-prefix: 9, wrong-other-profile: 9} # estimates

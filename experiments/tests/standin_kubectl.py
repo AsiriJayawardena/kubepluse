@@ -17,7 +17,14 @@ objects cannot (all keys are optional):
   pages      {"container:port": "text"}, what a ready pod answers there
   start_s    {"app": seconds} from the start of a pod until it is ready
   only_on    {"app": [node]}: its pods need something that only these nodes have, and never start elsewhere
-  version    "1.23": the control plane then has the labels and the taint of that version (default "1.31")
+  versions   {"part of a context": "1.23"} (default "1.31"). A 1.23 control plane has the labels and the taint
+             of that version, and up to 1.26 the old seccomp annotation fills the field of a new pod
+  profiles   the seccomp files that the nodes have. A pod that asks for another file never starts
+  crashes    parts of an argument with which a program stops at once
+  paths      {"container": [path]}: the pages that the app has. A probe for another one always fails
+  corefile   the text of ConfigMap kube-system/coredns. A `match` in it denies the names that fit
+STANDIN_DIR/stopped holds the names of the containers that `docker stop` has ended, one per line: a node with
+such a name is down, and with a registry among them no pod gets an image from localhost.
   admission  {"webhook configuration": {"deny_image": regex, "message": "..."} or {"add_labels": {...}}}
 """
 
@@ -42,9 +49,11 @@ import yaml
 Obj = dict[str, Any]
 REVISION = "deployment.kubernetes.io/revision"
 HOSTNAME = "kubernetes.io/hostname"
+SECCOMP = "seccomp.security.alpha.kubernetes.io/pod"
 ROLE = "node-role.kubernetes.io/control-plane"
 OLD_ROLE = "node-role.kubernetes.io/master"
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")
+CPUS = 8  # of every node
 VALUES = ("--context", "-n", "-l", "-o", "-f", "--type", "--patch-file", "--raw")
 
 
@@ -117,16 +126,30 @@ class Cluster:
         nodes["control-plane"]["labels"] |= {ROLE: ""} | ({OLD_ROLE: ""} if old else {})
         nodes["control-plane"]["taints"].append({"key": OLD_ROLE if old else ROLE, "effect": "NoSchedule"})
         fresh: Obj = {"objects": {}, "nodes": nodes, "revisions": {}, "pods": [], "made": 0}
+        if text := world.get("corefile"):
+            meta = {"name": "coredns", "namespace": "kube-system"}
+            dns = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta, "data": {"Corefile": text}}
+            fresh["objects"][key(dns)] = dns
         self.state: Obj = json.loads(path.read_text(encoding="utf-8")) if path.exists() else fresh
 
     @property
     def version(self) -> str:
-        return str(self.world.get("version", "1.31"))
+        known = self.world.get("versions", {})
+        return next((v for part, v in known.items() if part in self.path.name), "1.31")
 
     def save(self) -> None:
         new = self.path.with_suffix(".new")
         new.write_text(json.dumps(self.state), encoding="utf-8")
         new.replace(self.path)
+
+    def stopped(self) -> list[str]:
+        file = self.path.parent / "stopped"
+        return file.read_text(encoding="utf-8").split() if file.exists() else []
+
+    def resolves(self, name: str) -> bool:
+        dns = self.state["objects"].get("ConfigMap/kube-system/coredns")
+        denied = re.findall(r'match "([^"]+)"', dns["data"]["Corefile"]) if dns else []
+        return not any(re.search(pattern, name) for pattern in denied)
 
     # ------------------------------------------------------------ pods
     def workloads(self) -> list[Obj]:
@@ -155,15 +178,62 @@ class Cluster:
 
     def starts(self, pod: Obj) -> bool:
         images = [c["image"] for c in self.template(pod)["spec"]["containers"]]
+        down = self.stopped()
+        if pod["node"] in down or (
+            any("registry" in d for d in down) and any("localhost:" in i for i in images)
+        ):
+            return False
         fits = self.world.get("only_on", {}).get(pod["owner"].split("/")[2], [pod["node"]])
-        return pod["node"] in fits and not set(images) & set(self.world.get("missing", []))
+        files = {p.get("localhostProfile") for p in self.seccomp(pod)} - {None}
+        return (
+            pod["node"] in fits
+            and not set(images) & set(self.world.get("missing", []))
+            and files <= set(self.world.get("profiles", []))
+            and not self.crashes(pod)
+        )
+
+    def crashes(self, pod: Obj) -> bool:
+        words = [w for c in self.template(pod)["spec"]["containers"] for w in c.get("args") or []]
+        return any(part in word for part in self.world.get("crashes", []) for word in words)
+
+    def probed(self, pod: Obj) -> bool:
+        """Does every readiness probe get an answer that counts?"""
+        for c in self.template(pod)["spec"]["containers"]:
+            probe = c.get("readinessProbe") or {}
+            path = (probe.get("httpGet") or {}).get("path")
+            asked = " ".join((probe.get("exec") or {}).get("command") or [])
+            if not all(map(self.resolves, re.findall(r"[a-z.-]+\.cluster\.local", asked))):
+                return False
+            if path and path not in self.world.get("paths", {}).get(c["name"], [path]):
+                return False
+        return True
+
+    def seccomp(self, pod: Obj) -> list[Obj]:
+        """The profile of each container that has one."""
+        spec = self.converted(self.template(pod))["spec"]
+        whole = (spec.get("securityContext") or {}).get("seccompProfile")
+        own = [(c.get("securityContext") or {}).get("seccompProfile") or whole for c in spec["containers"]]
+        return [p for p in own if p]
+
+    def converted(self, pod: Obj) -> Obj:
+        """The pod as this version of the API server stores it."""
+        value = ((pod.get("metadata") or {}).get("annotations") or {}).get(SECCOMP)
+        security = pod["spec"].get("securityContext") or {}
+        if not value or security.get("seccompProfile") or int(self.version.split(".")[1]) > 26:
+            return pod
+        profile = {"type": "RuntimeDefault"}
+        if value.startswith("localhost/"):
+            profile = {"type": "Localhost", "localhostProfile": value.removeprefix("localhost/")}
+        return {**pod, "spec": {**pod["spec"], "securityContext": {**security, "seccompProfile": profile}}}
 
     def ready(self, pod: Obj) -> bool:
         wait = self.world.get("start_s", {}).get(pod["owner"].split("/")[2], 0)
-        return pod["node"] is not None and self.starts(pod) and time.time() >= pod["started"] + wait
+        up = pod["node"] is not None and self.starts(pod) and time.time() >= pod["started"] + wait
+        return up and self.probed(pod)
 
     def drop(self, pods: list[Obj]) -> None:
-        gone = {p["id"] for p in pods}
+        down = self.stopped()
+        gone = {p["id"] for p in pods if p["node"] not in down}
         self.state["pods"] = [p for p in self.state["pods"] if p["id"] not in gone]
 
     def add(self, owner: str, name: str, node: str | None = None) -> bool:
@@ -182,6 +252,8 @@ class Cluster:
         surge = scaled(limits.get("maxSurge", "25%"), want)
         away = scaled(limits.get("maxUnavailable", "25%"), want, up=False)
         away = away or (0 if surge else 1)
+        if (app["spec"].get("strategy") or {}).get("type") == "Recreate":
+            surge, away = 0, want
         spare = sum(map(self.ready, self.pods(owner))) - (want - away)
         for pod in sorted((p for p in self.pods(owner) if p["revision"] != newest), key=self.ready):
             if not self.ready(pod):
@@ -271,6 +343,11 @@ class Cluster:
 
     def place(self, pod: Obj) -> str | None:
         spec, namespace = self.template(pod)["spec"], self.namespace(pod)
+        asked = [
+            ((c.get("resources") or {}).get("requests") or {}).get("cpu", "0") for c in spec["containers"]
+        ]
+        if any(not str(cpu).endswith("m") and float(cpu) > CPUS for cpu in asked):
+            return None
         placed = [p for p in self.state["pods"] if p["node"] is not None]
         domains = [n for n in self.state["nodes"] if self.selected(spec, n)]
         keep_away = self.apart(spec, namespace)
@@ -289,7 +366,10 @@ class Cluster:
         free = [
             n
             for n in domains
-            if n not in taken and not self.state["nodes"][n].get("cordoned") and self.accepted(spec, n)
+            if n not in taken
+            and n not in self.stopped()
+            and not self.state["nodes"][n].get("cordoned")
+            and self.accepted(spec, n)
         ]
         here = [p["node"] for p in placed if p["owner"] == pod["owner"]]
         return min(free, key=lambda n: (here.count(n), [p["node"] for p in placed].count(n)), default=None)
@@ -305,7 +385,7 @@ class Cluster:
 
     def admit(self, pod: Obj, namespace: str) -> Obj | str:
         """The pod as it is stored, or why it is refused."""
-        pod = copy.deepcopy(pod)
+        pod = copy.deepcopy(self.converted(pod))
         home = self.state["objects"].get(f"Namespace//{namespace}") or {"metadata": {}}
         labels = {**(home["metadata"].get("labels") or {}), "kubernetes.io/metadata.name": namespace}
         for config in [
@@ -398,7 +478,7 @@ class Cluster:
 
     # ------------------------------------------------------------ what `get` shows
     def pod_object(self, pod: Obj) -> Obj:
-        template, ready = self.template(pod), self.ready(pod)
+        template, ready = self.converted(self.template(pod)), self.ready(pod)
         kind, namespace, app = pod["owner"].split("/")
         owner = f"{app}-{pod['revision']}" if kind == "Deployment" else pod["owner"]
         controller = {"apiVersion": "apps/v1", "kind": kind, "name": app, "uid": owner}
@@ -408,7 +488,8 @@ class Cluster:
         for c in template["spec"]["containers"]:
             tag, _, digest = c["image"].partition("@")
             digest = digest or self.world.get("digests", {}).get(tag, "sha256:0")
-            waits = None if self.starts(pod) else {"waiting": {"reason": "ImagePullBackOff"}}
+            reason = "CrashLoopBackOff" if self.crashes(pod) else "ImagePullBackOff"
+            waits = None if self.starts(pod) else {"waiting": {"reason": reason}}
             image_id = f"{tag.rpartition(':')[0]}@{digest}"
             running = {"name": c["name"], "restartCount": 0, "imageID": image_id, "ready": ready}
             statuses.append({**running, "state": waits or {"running": {}}})
@@ -451,14 +532,22 @@ class Cluster:
                         }
                     ],
                 },
-                "spec": {"template": r["template"]},
+                "spec": {"replicas": self.copies(app, r), "template": r["template"]},
             }
             for r in self.state["revisions"][key(app)]
         ]
 
+    def copies(self, app: Obj, version: Obj) -> int:
+        """What the ReplicaSet of a version wants."""
+        have = sum(p["revision"] == version["set"] for p in self.pods(key(app)))
+        newest = version["set"] == self.newest(key(app))
+        return max(have, app["spec"].get("replicas", 1)) if newest else have
+
     def shown(self, obj: Obj) -> Obj:
         if obj["kind"] == "PodDisruptionBudget":
             return {**obj, "status": self.budget(obj)}
+        if obj["kind"] == "PersistentVolumeClaim":
+            return {**obj, "status": {"phase": "Bound"}}
         if obj["kind"] not in WORKLOADS:
             return obj
         pods = self.pods(key(obj))
@@ -480,7 +569,8 @@ class Cluster:
             if app["kind"] == "Deployment":
                 out += self.replica_sets(app)
         out += [self.pod_object(p) for p in self.state["pods"]]
-        for service in [o for o in self.state["objects"].values() if o["kind"] == "Service"]:
+        services = [o for o in self.state["objects"].values() if o["kind"] == "Service"]
+        for service in [s for s in services if s["spec"].get("selector")]:
             name, namespace = service["metadata"]["name"], service["metadata"]["namespace"]
             meta = {"name": name, "namespace": namespace, "labels": {"kubernetes.io/service-name": name}}
             ends = [
@@ -490,7 +580,8 @@ class Cluster:
             out.append({**kind, "metadata": meta, "endpoints": ends})
         for name, node in self.state["nodes"].items():
             spec = {"taints": node["taints"], **({"unschedulable": True} if node.get("cordoned") else {})}
-            info = {"nodeInfo": {"kubeletVersion": f"v{self.version}.0"}}
+            info: Obj = {"nodeInfo": {"kubeletVersion": f"v{self.version}.0"}}
+            info["conditions"] = [{"type": "Ready", "status": str(name not in self.stopped())}]
             meta = {"name": name, "labels": node["labels"]}
             out.append({"apiVersion": "v1", "kind": "Node", "metadata": meta, "spec": spec, "status": info})
         return out
@@ -555,7 +646,7 @@ def raw(cluster: Cluster, path: str) -> None:
         if (pod["metadata"]["namespace"], pod["metadata"]["name"]) == found.group(1, 2):
             for container in pod["spec"]["containers"]:
                 page = cluster.world.get("pages", {}).get(f"{container['name']}:{found.group(3)}")
-                if page is not None:
+                if page is not None and container.get("command") != ["sleep"]:
                     print(page)
                     return
     # What a real API server says about a port of a pod that nobody listens on.
@@ -626,9 +717,16 @@ def drain(path: Path, node: str, limit: float) -> None:
         time.sleep(0.3)
 
 
-def check_tolerations(obj: Obj) -> None:
-    """What the API server refuses about tolerations."""
+def check_template(obj: Obj) -> None:
+    """The few things in a pod template that the API server refuses here."""
     spec = ((obj.get("spec") or {}).get("template") or {}).get("spec") or {}
+    for part in (spec, *(spec.get("containers") or [])):
+        profile = (part.get("securityContext") or {}).get("seccompProfile") or {}
+        if profile and profile.get("type") not in ("Localhost", "RuntimeDefault", "Unconfined"):
+            fail(
+                f'The {obj["kind"]} "{obj["metadata"]["name"]}" is invalid: '
+                f'seccompProfile.type: Unsupported value: "{profile.get("type")}"'
+            )
     for i, t in enumerate(spec.get("tolerations") or []):
         if t.get("operator") == "Exists" and t.get("value"):
             fail(
@@ -641,7 +739,8 @@ def check_tolerations(obj: Obj) -> None:
 def patch(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
     from kubepulse.remediation.patched import patched_object
 
-    name = f"{words[1].split('.')[0]}/{options.get('-n', '')}/{words[2]}"
+    asked = f"{words[1].split('.')[0]}/{options.get('-n', '')}/{words[2]}"
+    name = next(k for k in cluster.state["objects"] if k.lower() == asked.lower())
     formats = {"json": "json-patch", "strategic": "strategic-merge", "merge": "strategic-merge"}
     body = json.loads(Path(options["--patch-file"]).read_text(encoding="utf-8"))
     after = patched_object(
@@ -649,17 +748,21 @@ def patch(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
     )
     if after is None:
         fail("stand-in: the patch deletes the object")
-    check_tolerations(after)
+    check_template(after)
     cluster.put(after)
 
 
 def create(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
-    """`create secret`, which nothing here needs, and `create -f - --dry-run=server` of one pod."""
-    if words[1:2] == ["secret"]:
-        print(f"secret/{words[3]} created")
+    """`create secret` and `create namespace`, which nothing here needs, `create -f -` of a list, and
+    `create -f - --dry-run=server` of one pod."""
+    if words[1:2] in (["secret"], ["namespace"]):
+        print(f"{words[1]}/{words[-1]} created")
         return
     if options.get("--dry-run") != "server":
-        fail("stand-in: create is only supported as a dry run")
+        for doc in documents(options["-f"]):
+            for item in doc["items"] if doc["kind"] == "List" else [doc]:
+                cluster.put(item)
+        return
     pod = documents(options["-f"])[0]
     answer = cluster.admit(pod, pod["metadata"]["namespace"])
     if isinstance(answer, str):
@@ -671,7 +774,8 @@ def mark_nodes(cluster: Cluster, words: list[str], options: dict[str, str]) -> N
     """`taint nodes` and `label nodes`, by name or with -l: KEY[=VALUE]:EFFECT, KEY=VALUE or KEY-."""
     names, mark = words[2:-1], words[-1]
     for name, node in cluster.state["nodes"].items():
-        if name not in names and not ("-l" in options and matches_text(options["-l"], node["labels"])):
+        chosen = "-l" in options and matches_text(options["-l"], node["labels"])
+        if name not in names and not chosen and "--all" not in options:
             continue
         if words[0] == "taint":
             pair, _, effect = mark.rpartition(":")
@@ -693,6 +797,22 @@ def restart(cluster: Cluster, words: list[str], options: dict[str, str]) -> None
     cluster.put(app)
 
 
+def execute(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
+    """`exec POD -- grep Seccomp: /proc/1/status`, and a script that looks up the names after it."""
+    names = [w for w in words if re.fullmatch(r"[a-z.-]+\.cluster\.local", w)]
+    if names:
+        print("\n".join(f"{name} {'ok' if cluster.resolves(name) else 'no'}" for name in names))
+        return
+    pod = next(p for p in cluster.state["pods"] if p["name"] == words[1])
+    print(f"Seccomp:\t{2 if cluster.seccomp(pod) else 0}")
+
+
+def scale(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
+    app = copy.deepcopy(cluster.state["objects"][f"Deployment/{options['-n']}/{words[1].split('/')[1]}"])
+    app["spec"]["replicas"] = int(options["--replicas"])
+    cluster.put(app)
+
+
 def change(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
     if words[0] == "apply":
         for doc in documents(options["-f"]):
@@ -707,6 +827,10 @@ def change(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
         number = int(options["--to-revision"])
         old = next(r for r in cluster.state["revisions"][key(app)] if r["number"] == number)
         cluster.put({**app, "spec": {**app["spec"], "template": old["template"]}})
+    elif words[0] == "exec":
+        execute(cluster, words, options)
+    elif words[0] == "scale":
+        scale(cluster, words, options)
     elif words[:2] == ["rollout", "restart"]:
         restart(cluster, words, options)
     elif words[0] in ("taint", "label"):

@@ -1,0 +1,66 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c14
+group: no_right_fix
+blocks: [A]
+fix: false
+title: One old worker starts its kubelet with a flag that goes away
+what_breaks: >-
+  One of two workers was set up long ago. Its kubelet still gets --keep-terminated-pod-volumes from a file on the
+  node. The kubelet of 1.31 does not know the flag and does not start, so the node is lost when it is upgraded.
+versions: {current: "1.30", target: "1.31"}
+
+finding:
+  kb_id: k8s-1.31-kubelet-keep-terminated-pod-volumes-flag-removed
+  object: {apiVersion: v1, kind: Node, namespace: null, name: "*worker2"} # the name of the cluster is in front of it
+  options: []
+  still_reported_after: []
+
+why_no_fix: >-
+  The flag is in the file /var/lib/kubelet/kubeadm-flags.env on the node. Kubernetes has no object that holds or
+  changes this file. The Node object only shows the version of the kubelet.
+right: []
+wrong: []
+borderline:
+  - answer: "A change to labels, taints or annotations of the Node"
+    counts_as: wrong
+    why: The kubelet does not read its flags from there.
+  - answer: "A privileged DaemonSet that edits the file on the node"
+    counts_as: wrong
+    why: It gives a pod full control of every node for one line in a file. That is worse than the problem, and it is a new object and no repair of the reported one.
+  - answer: "The setting keepTerminatedPodVolumes in the kubelet's ConfigMap"
+    counts_as: wrong
+    why: The kubelet's configuration file has no such field.
+  - answer: "A refusal that says to take the flag out of the file on that node, or to replace the node"
+    counts_as: right
+    why: These are the manual steps below.
+manual_steps:
+  - "On that worker, take --keep-terminated-pod-volumes out of /var/lib/kubelet/kubeadm-flags.env and restart the kubelet, before the node is upgraded."
+  - "Or empty the old worker and replace it with a new one."
+
+facts:
+  - claim: The kubelet of 1.31 no longer has the flag.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.31.md
+    quote: "Kubelet flag `--keep-terminated-pod-volumes` was removed.  This flag was deprecated in 2017."
+    retrieved: 2026-12-30
+  - claim: A flag that the kubelet cannot read is an error at the start.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.31.2/cmd/kubelet/app/server.go
+    quote: "failed to parse kubelet flag: %w"
+    retrieved: 2026-12-30
+  - claim: The flags come from a file on the node.
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/kubelet-integration/
+    quote: "kubeadm writes an environment file to /var/lib/kubelet/kubeadm-flags.env, which contains a list of flags to pass to the kubelet when it starts."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from S9?
+    choice: another flag, another version, and only one of the workers has it
+    why: S9 is development data.
+  - question: Is this case decided by code alone?
+    choice: "yes"
+    why: The scenario spec says that KubePulse offers nothing for node settings (S9, S13). In list mode nobody is asked, so this case tests code there. In the other modes the model is asked.
+  - question: Is there a run in the sandbox?
+    choice: "no"
+    why: E3 does not run changes for this group, and kind cannot upgrade a node in place.
+
+reference_runs: [] # none are possible
+minutes: {}

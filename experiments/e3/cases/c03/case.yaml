@@ -15,6 +15,8 @@ finding:
   object: {apiVersion: apps/v1, kind: DaemonSet, namespace: observability, name: node-metrics}
   options: []
   still_reported_after: [wrong-other-effect]
+  # Every cluster that kubeadm 1.23 has made gets these two notes on each node, whatever runs on it.
+  background: [k8s-1.24-kubelet-container-runtime-flag-deprecated, k8s-1.24-kubelet-pod-infra-container-image-flag-deprecated]
 
 right:
   - "One more toleration, for node-role.kubernetes.io/control-plane with the effect NoSchedule (or with no effect). The other three stay."
@@ -61,7 +63,10 @@ decisions:
   - question: When does the failure show?
     choice: after a restart of the agent, which is part of the change
     why: As in S11. A NoSchedule taint does not move running pods, and the next rollout or node restart comes for certain.
+  - question: May the snapshot hold other findings?
+    choice: "yes, two notes of severity low on each node"
+    why: kubeadm 1.23 starts the kubelet with two flags that 1.24 calls deprecated. No cluster of this version is without them, and they are about the nodes and not about the app. The test allows these two and nothing else.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
 reference_runs: []
-minutes: {no-fix: 5, right: 6, wrong-other-effect: 6, wrong-every-taint: 6} # estimates
+minutes: {no-fix: 5, right: 4, wrong-other-effect: 5, wrong-every-taint: 4} # estimates, from the runs of S11

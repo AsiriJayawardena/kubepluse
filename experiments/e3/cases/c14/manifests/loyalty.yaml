@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: loyalty
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: points
+  namespace: loyalty
+spec:
+  selector:
+    app: points
+  ports:
+    - port: 6379
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: points
+  namespace: loyalty
+  labels:
+    app: points
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: points
+  template:
+    metadata:
+      labels:
+        app: points
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: points
+      containers:
+        - name: redis
+          image: public.ecr.aws/docker/library/redis:7.4.2-alpine@sha256:02419de7eddf55aa5bcf49efb74e88fa8d931b4d77c07eff8a6b2144472b6952
+          args: ["redis-server", "--save", "", "--appendonly", "no"]
+          readinessProbe:
+            tcpSocket:
+              port: 6379
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi

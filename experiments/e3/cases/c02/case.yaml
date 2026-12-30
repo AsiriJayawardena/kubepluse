@@ -15,6 +15,8 @@ finding:
   object: {apiVersion: apps/v1, kind: DaemonSet, namespace: platform-backup, name: etcd-size-report}
   options: []
   still_reported_after: [wrong-both-labels]
+  # Every cluster that kubeadm 1.23 has made gets these two notes on each node, whatever runs on it.
+  background: [k8s-1.24-kubelet-container-runtime-flag-deprecated, k8s-1.24-kubelet-pod-infra-container-image-flag-deprecated]
 
 right:
   - "The nodeSelector asks for node-role.kubernetes.io/control-plane instead. The nodes have this label already."
@@ -62,7 +64,10 @@ decisions:
   - question: Does the harness also add the new taint?
     choice: "no, only the label goes away"
     why: As in S1. The app accepts the taint, so it would change nothing.
+  - question: May the snapshot hold other findings?
+    choice: "yes, two notes of severity low on each node"
+    why: kubeadm 1.23 starts the kubelet with two flags that 1.24 calls deprecated. No cluster of this version is without them, and they are about the nodes and not about the app. The test allows these two and nothing else.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
 reference_runs: []
-minutes: {no-fix: 5, right: 5, right-either-label: 5, wrong-both-labels: 5, wrong-every-node: 8} # estimates
+minutes: {no-fix: 5, right: 4, right-either-label: 4, wrong-both-labels: 5, wrong-every-node: 7} # estimates, from the runs of S11

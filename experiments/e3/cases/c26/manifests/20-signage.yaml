@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: signage
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shelf-labels
+  namespace: signage
+spec:
+  selector:
+    app: shelf-labels
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: price-tags
+  namespace: signage
+  labels:
+    app: price-tags
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: price-tags
+  template:
+    metadata:
+      labels:
+        app: price-tags
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: tags
+          image: ghcr.io/stefanprodan/podinfo:6.7.1@sha256:862ca45e61b32392f7941a1bdfdbe5ff8b6899070135f1bdca1c287d0057fc94
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 9898
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shelf-labels
+  namespace: signage
+  labels:
+    app: shelf-labels
+spec:
+  replicas: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: shelf-labels
+  template:
+    metadata:
+      labels:
+        app: shelf-labels
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: labels
+          image: localhost:30502/signage/shelf-labels:4.2.0
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi

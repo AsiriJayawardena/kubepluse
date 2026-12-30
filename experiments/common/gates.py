@@ -278,6 +278,7 @@ E3_CODE = (
     "testbed",
     "scenarios/remediate.sh",
     "scenarios/lib",
+    "scenarios/S1-reddit-rr/lib-probe.sh",  # case c01 checks the traffic with it
 )
 
 # Files that decide what an experiment measures and how it is scored. After the PREREG freeze they may

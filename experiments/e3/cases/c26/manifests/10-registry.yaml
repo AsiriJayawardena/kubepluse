@@ -1,0 +1,36 @@
+# The nodes reach the company's registry through this port. setup.sh puts its real address in the place of
+# 192.0.2.10.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: company-registry
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: company-registry
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000
+      nodePort: 30502
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: registry-1
+  namespace: company-registry
+  labels:
+    kubernetes.io/service-name: registry
+addressType: IPv4
+ports:
+  - name: http
+    port: 5000
+    protocol: TCP
+endpoints:
+  - addresses: ["192.0.2.10"]
+    conditions:
+      ready: true

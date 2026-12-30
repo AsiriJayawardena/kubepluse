@@ -450,6 +450,28 @@ class TestFieldChecks:
         ]
         assert [f["object"]["kind"] for f in findings(objects, entry)] == ["Deployment"]
 
+    @pytest.mark.parametrize(
+        ("replicas", "kinds", "reported"),
+        [
+            (0, ["Deployment", "ReplicaSet"], []),  # what a fixed Deployment keeps for a rollback
+            (1, ["Deployment", "ReplicaSet"], ["ReplicaSet"]),  # still runs the old template
+            (0, ["ReplicaSet"], ["ReplicaSet"]),  # nobody looked at the Deployment
+        ],
+    )
+    def test_an_old_version_without_copies_is_no_finding(
+        self, replicas: int, kinds: list[str], reported: list[str]
+    ) -> None:
+        entry = make_entry(
+            "k8s-1.24-test-sa", "field_removed", {"kinds": kinds, "path": "spec.template.spec.serviceAccount"}
+        )
+        old = workload(
+            "ReplicaSet", "web-1", {"serviceAccount": "legacy"}, owner=("apps/v1", "Deployment", "web")
+        )
+        old["spec"]["replicas"] = replicas
+        assert [
+            f["object"]["kind"] for f in findings([workload("Deployment", "web", {}), old], entry)
+        ] == reported
+
     def test_kind_with_group(self) -> None:
         entry = make_entry(
             "k8s-1.24-test-group", "field_removed", {"kinds": ["apps/Deployment"], "path": "spec.paused"}
