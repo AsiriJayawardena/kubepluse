@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { useAuth } from '../api/auth';
 import { useNotificationStore } from '../components/feedback/notificationContext';
+import { createFixNews } from './fixNews';
 import { createInvalidationBatcher } from './invalidation';
 import { defaultStreamFactory, LiveContext, type LiveState, type LiveStreamFactory } from './live';
 import { createLateDetectionGrouper } from './lateDetections';
@@ -32,12 +33,13 @@ export function LiveStreamProvider({ children, factory = defaultStreamFactory }:
     const batcher = createInvalidationBatcher(queryClient);
     const late = createLateDetectionGrouper((n) => notifications?.notify(n));
     const findings = createNewFindingGrouper((n) => notifications?.notify(n));
+    const isNews = createFixNews();
     const stream = factory({
       onEvent: (event) => {
         batcher.push(event);
         late.push(event);
         if (findings.push(event)) return;
-        const notification = notificationFor(event);
+        const notification = isNews(event) ? notificationFor(event) : null;
         if (notification) notifications?.notify(notification);
       },
       onStatus: (status) => setState({ status, since: Date.now() }),

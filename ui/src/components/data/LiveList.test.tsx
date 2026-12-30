@@ -111,7 +111,7 @@ describe('new rows while the reader is busy', () => {
     expect(listed()).toEqual(['d', 'c', 'a', 'b=2']);
     expect(waiting()).toBeNull();
     // The button that had the focus is gone; the list has it now.
-    expect(document.activeElement).toHaveClass('kp-live');
+    expect(document.activeElement).toHaveClass('kp-live-list');
   });
 
   it('come in with the keyboard too: the way to the button is not a way out of the list', async () => {

@@ -20,7 +20,7 @@ import { StateLabel } from '../../components/status/StateLabel';
 import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { PageHeader } from '../../components/shell/PageHeader';
 import { formatTimestamp } from '../../lib/format';
-import { findingHref, incidentHref, nodeHref, rolloutHref } from '../../lib/links';
+import { findingHref, fixHref, incidentHref, nodeHref, rolloutHref } from '../../lib/links';
 import { nodeNameOf, objectKeyLabel } from '../../lib/objects';
 import { riskFromTitle } from '../../lib/risk';
 import { useNow } from '../../lib/useNow';
@@ -47,7 +47,7 @@ const TYPE_LABEL: Readonly<Record<(typeof LIVE_TIMELINE_TYPES)[number], string>>
   change: 'Changes',
   finding: 'Findings',
   incident: 'Incidents',
-  remediation: 'Suggestions',
+  remediation: 'Suggestions and fixes',
   detection: 'Detections',
   step: 'Rollout steps',
   event: 'Events',
@@ -206,7 +206,7 @@ function IncidentRow({ item, now }: { item: TimelineItem; now: number }) {
   );
 }
 
-/** An approved fix, at the time of the change (`ref` starts with `fx_`). It has no page of its own yet. */
+/** An approved fix, at the time of the change (`ref` starts with `fx_`). */
 function FixRow({ item, now }: { item: TimelineItem; now: number }) {
   return (
     <>
@@ -215,7 +215,9 @@ function FixRow({ item, now }: { item: TimelineItem; now: number }) {
           <Tools size={16} aria-hidden="true" className="kp-timeline__icon" />
           Fix
         </span>
-        <span className="kp-timeline__title">{item.title}</span>
+        <Link as={RouterLink} to={fixHref(item.ref)} className="kp-timeline__title">
+          {item.title}
+        </Link>
       </div>
       <p className="kp-timeline__meta">
         <Timestamp iso={item.ts} relativeTo={now} />

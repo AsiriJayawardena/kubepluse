@@ -24,6 +24,7 @@ import { nodeNameOf, objectRefKey, objectRefLabel } from '../../lib/objects';
 import { Evidence } from './Evidence';
 import { KbEntryPanel, SourceLink } from './KbEntryPanel';
 import { SuggestionsSection } from './SuggestionsSection';
+import { FindAFix } from '../fixes/FindAFix';
 
 const HISTORY_EVENT: Readonly<Record<FindingHistoryItem['event'], string>> = {
   created: 'Opened',
@@ -126,6 +127,8 @@ function FindingBody({ finding }: { finding: FindingDetail }) {
           </>
         )}
       </Section>
+
+      <FindAFix type="finding" id={finding.id} open={finding.status === 'open'} />
 
       <SuggestionsSection finding={finding} />
 

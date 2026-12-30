@@ -10,12 +10,13 @@ import {
   Report,
   Settings,
   Time,
+  Tools,
   Upgrade,
   type CarbonIconType,
 } from '@carbon/icons-react';
 
 /** A count shown beside a side-nav entry, read from the overview query. */
-export type NavBadge = 'open-findings' | 'detections-investigate' | 'open-incidents';
+export type NavBadge = 'open-findings' | 'detections-investigate' | 'open-incidents' | 'fixes-waiting';
 
 export interface NavItem {
   label: string;
@@ -59,6 +60,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: 'Investigate',
     items: [
       { label: 'Incidents', to: '/incidents', icon: EventIncident, built: true, badge: 'open-incidents' },
+      { label: 'Fixes', to: '/fixes', icon: Tools, built: true, badge: 'fixes-waiting' },
       { label: 'Workloads', to: '/workloads', icon: Application, built: true },
     ],
   },

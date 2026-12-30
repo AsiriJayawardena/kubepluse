@@ -1,0 +1,118 @@
+// Fixes (docs/specs/ui-design.md, "Fixes"). Carbon tokens and --kp-* only. The approval panel has no
+// motion at all, and nothing above it changes its height.
+@use '@carbon/styles/scss/breakpoint' as *;
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type';
+
+.kp-fix-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03 $spacing-06;
+  margin-block-end: $spacing-05;
+}
+
+.kp-fix-stages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $spacing-03;
+  padding: $spacing-05;
+  background-color: $layer-01;
+
+  @include breakpoint(md) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: $spacing-05;
+  }
+}
+
+.kp-fix-stages__item {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  min-inline-size: 0;
+}
+
+.kp-fix-stages__name {
+  @include type.type-style('label-01');
+
+  color: $text-secondary;
+}
+
+.kp-fix-panel,
+.kp-fix-decide,
+.kp-fix-why,
+.kp-fix-command {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: $spacing-05;
+}
+
+.kp-fix-why {
+  gap: $spacing-03;
+}
+
+.kp-fix-panel > *,
+.kp-fix-command > * {
+  max-inline-size: 100%;
+}
+
+.kp-fix-decide {
+  inline-size: 100%;
+  max-inline-size: 48rem;
+  padding: $spacing-05;
+  background-color: $layer-01;
+}
+
+.kp-fix-decide__name {
+  max-inline-size: 24rem;
+}
+
+.kp-fix-decide__buttons,
+.kp-fix-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+  inline-size: 100%;
+  margin-block-start: $spacing-05;
+
+  // Below md both are full width, Decline first.
+  .cds--btn {
+    inline-size: 100%;
+    max-inline-size: none;
+  }
+
+  @include breakpoint(md) {
+    flex-flow: row wrap;
+
+    .cds--btn {
+      inline-size: auto;
+    }
+  }
+}
+
+.kp-fix-others .cds--radio-button__label {
+  align-items: flex-start;
+}
+
+.kp-fix-left-out > li,
+.kp-fix-history > li,
+.kp-fix-why__sources > li {
+  @include type.type-style('body-01');
+
+  max-inline-size: 60rem;
+  margin-block-end: $spacing-03;
+  overflow-wrap: anywhere;
+}
+
+.kp-fix-history time {
+  @include type.type-style('code-01');
+
+  margin-inline-end: $spacing-03;
+  color: $text-secondary;
+}
+
+.kp-fix-advice > li + li {
+  margin-block-start: $spacing-07;
+}

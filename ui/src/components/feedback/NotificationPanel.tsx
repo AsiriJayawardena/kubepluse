@@ -28,6 +28,7 @@ const TOPICS: readonly { value: NotificationTopic | 'all'; label: string }[] = [
   { value: 'finding', label: 'Findings' },
   { value: 'detection', label: 'Detections' },
   { value: 'suggestion', label: 'AI suggestions' },
+  { value: 'fix', label: 'Fixes' },
   { value: 'rollout', label: 'Rollouts' },
   { value: 'other', label: 'Other' },
 ];

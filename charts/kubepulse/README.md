@@ -692,7 +692,8 @@ Know these limits:
   nothing undoes a change any more.
 
 `hack/smoke-fixer.sh` tests all of this on a kind cluster: both policies, the permissions, and one fix from the
-plan to the undo.
+plan to the undo. `hack/smoke-approve.sh` tests the whole way, with core: it breaks its own apps, approves the fix
+over the API, and checks that a good one stays and that a bad one is undone, also without core.
 
 ## Dashboard token auth on kind
 
@@ -934,6 +935,7 @@ bash hack/check-chart.sh                       # make test-chart: lint, kubeconf
 python hack/gen-crd-schemas.py                 # after editing crds/: regenerate schemas/
 python hack/gen-crd-schemas.py --crd-meta-schema   # also regenerate the CustomResourceDefinition schema
 bash hack/smoke-fixer.sh kind-kubepulse-default    # after editing fixer.yaml or fixer-policies.yaml; uninstalls at the end
+bash hack/smoke-approve.sh kind-kubepulse-default  # approved fixes from end to end, about 40 minutes; uninstalls at the end
 ```
 
 - `schemas/` holds JSON schemas generated from `crds/` for kubeconform

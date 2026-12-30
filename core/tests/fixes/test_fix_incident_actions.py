@@ -4,6 +4,7 @@ is not, and one where another candidate competes with it."""
 from __future__ import annotations
 
 import copy
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from fixfixtures import (
     COREFILE,
     RESTARTED,
+    REVISION,
     World,
     container_of,
     edited,
@@ -28,10 +30,13 @@ from fixfixtures import (
     s15,
     world,
 )
-from incidentfixtures import configmap, deployment, record, ts
+from incidentfixtures import T0, configmap, deployment, mf, record, ts
+from kubepulse.fixer.owners import FIELD_MANAGER
 from kubepulse.fixes.model import Candidate, Plan
+from kubepulse.incidents.links import link, views
 
 CONTAINER = "/spec/template/spec/containers/0"
+HISTORY = "deployment.kubernetes.io/revision-history"
 
 
 def ranked(plan: Plan) -> list[Candidate]:
@@ -402,3 +407,85 @@ def test_a_replica_set_of_another_deployment_does_not_count() -> None:
     stranger = replica_set(other, 9, ready=1, made=ts(20))
     made.objects.append(copy.deepcopy(stranger))
     assert only(made.plan()).title.startswith("Go back to revision 1 of Deployment s8/s8-web")
+
+
+# ---------------------------------------------------------------- after a fix was tried and undone
+
+
+def undone_fix(ready_now: int = 0) -> World:
+    """A limit of 64Mi was raised to 128Mi by a fix, the pod was killed again, and the fix was undone.
+    Going back makes the first ReplicaSet the current one again: it keeps its creation time, gets the
+    newest revision number, and lists the old one in `revision-history`."""
+    app = oom_app("64Mi")
+    fixed = edited(app, lambda d: container_of(d)["resources"]["limits"].update(memory="128Mi"))
+    now, first, second = rollout(app, fixed, ready=[0, ready_now])
+    now["spec"]["template"] = copy.deepcopy(app["spec"]["template"])
+    now["metadata"]["annotations"] = {REVISION: "3"}
+    now["status"]["conditions"][0].update(status="False", lastTransitionTime=ts(200))
+    first["metadata"].update(creationTimestamp=ts(0), annotations={REVISION: "3", HISTORY: "1"})
+    second["metadata"].update(creationTimestamp=ts(128), annotations={REVISION: "2"})
+    killed = killed_pod(app), killed_pod(fixed)
+    killed[1]["metadata"]["name"] += "-fixed"
+    return world(incident("oom", key_of(app)), [], now, first, second, *killed, memory_node())
+
+
+def test_the_title_names_the_limit_that_is_there_now() -> None:
+    plan = undone_fix().plan()
+    assert limits(plan) == ["256Mi", "512Mi", "1024Mi"]
+    first = next(c for c in ranked(plan) if c.action == "raise_memory_limit")
+    assert first.title == (
+        "Raise the memory limit of the container web in Deployment s7/s7-mem from 64Mi to 256Mi"
+        " (a pod was killed at 128Mi)"
+    )
+    assert first.operations is not None
+    assert first.operations[0]["value"] == "64Mi"
+
+
+def test_a_reused_replica_set_does_not_tell_when_it_came() -> None:
+    """Its creation time is that of its first use, so an undone fix would look like a version that
+    worked before this one came."""
+    plan = undone_fix().plan()
+    assert "previous_revision" not in actions(plan)
+    assert why(plan, "previous_revision") == "no earlier version is known to have had a ready pod"
+    # A pod that is ready now needs no such time.
+    assert "previous_revision" in actions(undone_fix(ready_now=1).plan())
+
+
+def by_the_fixer(old: dict[str, Any], limit: str, seconds: float) -> dict[str, Any]:
+    new = edited(old, lambda d: container_of(d)["resources"]["limits"].update(memory=limit))
+    new["metadata"]["managedFields"] = [mf(FIELD_MANAGER, ts(seconds))]
+    return new
+
+
+@pytest.mark.parametrize("undone", [False, True], ids=["a fix", "its undo"])
+def test_a_change_by_kubepulse_is_not_undone(undone: bool) -> None:
+    """The record does not say whether it was a fix or its undo, and undoing the undo would bring back
+    what did not work."""
+    app = oom_app("64Mi")
+    fixed = by_the_fixer(app, "128Mi", 10)
+    old, new = (fixed, by_the_fixer(fixed, "64Mi", 20)) if undone else (app, fixed)
+    change = record("update", old, new)
+    linked = link(
+        views([change]),
+        entity_kind="workload",
+        entity_key=key_of(new),
+        incident_type="oom",
+        open_times=[T0 + timedelta(seconds=60)],
+        lookback=timedelta(minutes=30),
+    )
+    assert [c.id for c in linked] == [change.id]
+    assert (change.manager, change.actor) == (FIELD_MANAGER, "user")
+    document = incident("oom", key_of(new), cause=change, linked=[change])
+    plan = world(document, [change], new, killed_pod(new), memory_node()).plan()
+    assert "rollback_change" not in actions(plan)
+    assert why(plan, "rollback_change").startswith("KubePulse made this change")
+
+
+def test_the_creation_of_the_app_is_no_change_that_raised_its_need() -> None:
+    app = oom_app("64Mi")
+    made = record("create", None, app)
+    document = incident("oom", key_of(app), cause=made, linked=[made])
+    plan = world(document, [made], app, killed_pod(app), memory_node()).plan()
+    raised = [c for c in ranked(plan) if c.action == "raise_memory_limit"]
+    assert len(raised) == 3
+    assert all("symptom" not in c.title for c in raised)

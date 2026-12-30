@@ -83,7 +83,7 @@ describe('TimelineView', () => {
 
     await user.click(screen.getByRole('checkbox', { name: 'Findings' }));
     await user.click(screen.getByRole('checkbox', { name: 'Incidents' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Suggestions and fixes' }));
     await user.click(screen.getByRole('checkbox', { name: 'Detections' }));
     await user.click(screen.getByRole('checkbox', { name: 'Rollout steps' }));
     await user.click(screen.getByRole('checkbox', { name: 'Events' }));
@@ -147,7 +147,7 @@ describe('TimelineView: remediation items', () => {
     });
     const link = await screen.findByRole('link', { name: 'Suggestion for k8s-1.24-kubeadm-master-label-removed completed' });
     expect(link).toHaveAttribute('href', '/remediations/s_done');
-    expect(screen.getByRole('checkbox', { name: 'Suggestions' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Suggestions and fixes' })).toBeChecked();
     await user.click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/findings/${criticalFinding.id}`));
     expect(router.state.location.hash).toBe('#suggestion-s_done');
@@ -155,7 +155,7 @@ describe('TimelineView: remediation items', () => {
 });
 
 describe('TimelineView: approved fixes', () => {
-  it('shows a fix without a link, because it is no suggestion', async () => {
+  it('shows a fix that opens its own page, not a suggestion', async () => {
     renderRoute('/timeline', {
       api: {
         'GET /api/v1/timeline': {
@@ -176,9 +176,8 @@ describe('TimelineView: approved fixes', () => {
         },
       },
     });
-    expect(await screen.findByText('fix on Deployment shop/web: undone')).toBeInTheDocument();
-    expect(screen.getByText('Fix')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /fix on Deployment/ })).not.toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: 'fix on Deployment shop/web: undone' });
+    expect(link).toHaveAttribute('href', '/fixes/fx_3f1c9a0b7d2e4f11');
   });
 });
 

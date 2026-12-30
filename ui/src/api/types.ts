@@ -150,3 +150,11 @@ export type IncidentPackItemRef = Schemas['IncidentPackItemRef'];
 
 export type KubeEvent = Schemas['KubeEvent'];
 export type KubeEventList = Schemas['KubeEventList'];
+
+export type Fix = Schemas['Fix'];
+export type FixSummary = Schemas['FixSummary'];
+export type FixState = Fix['state'];
+export type FixCandidate = Schemas['FixCandidate'];
+export type FixSignal = Schemas['FixSignal'];
+export type FixPolicy = Schemas['FixPolicy'];
+export type FixTrigger = Schemas['FixTrigger'];

@@ -9,6 +9,10 @@ export function nodeHref(name: string, hash?: string): string {
   return `/nodes/${encodeURIComponent(name)}${hash ? `#${hash}` : ''}`;
 }
 
+export function fixHref(id: string): string {
+  return `/fixes/${encodeURIComponent(id)}`;
+}
+
 export function rolloutHref(id: string, hash?: string): string {
   return `/rollouts/${encodeURIComponent(id)}${hash ? `#${hash}` : ''}`;
 }

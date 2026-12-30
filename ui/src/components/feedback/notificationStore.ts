@@ -11,7 +11,7 @@
 import type { FeedbackKind } from './kinds';
 
 /** What notifications are about: the panel filters by it. */
-export type NotificationTopic = 'incident' | 'finding' | 'detection' | 'suggestion' | 'rollout' | 'other';
+export type NotificationTopic = 'incident' | 'finding' | 'detection' | 'suggestion' | 'fix' | 'rollout' | 'other';
 
 export interface NotifyInput {
   kind: FeedbackKind;

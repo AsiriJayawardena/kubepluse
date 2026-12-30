@@ -43,11 +43,15 @@ from kubepulse.snapshot.formats import REDACTED
 from kubepulse.snapshot.model import Snapshot
 
 ROLLED_KINDS: Final = frozenset({("apps", "Deployment"), ("apps", "StatefulSet"), ("apps", "DaemonSet")})
+# The fixer's field manager (`fixer.owners`, which this package may not import).
+FIXER_MANAGER: Final = "kubepulse-fixer"
 MEMORY_FACTORS: Final = (2, 4, 8)
 MAX_SUMMARY: Final = 160
 # In these incidents the app itself fails, so anything in its pod template can be the reason.
 APP_TYPES: Final = frozenset({"crash_loop", "oom", "config_error", "probe_failure", "unknown"})
 REVISION: Final = "deployment.kubernetes.io/revision"  # set by the Deployment controller
+# The controller's list of the earlier numbers of a ReplicaSet that it took into use again.
+REVISION_HISTORY: Final = f"{REVISION}-history"
 
 
 @dataclass(frozen=True)
@@ -190,6 +194,12 @@ def rollback_change(case: IncidentCase) -> Iterator[Draft]:
 
 
 def _not_undoable(case: IncidentCase, change: ChangeView) -> str | None:
+    if change.manager == FIXER_MANAGER:
+        # Undoing an undo would bring back a change that was found not to work.
+        return (
+            "KubePulse made this change itself, as an approved fix or as the undo of one, "
+            "and the record does not say which"
+        )
     if change.actor == "controller":
         return f"{change.manager or 'a controller'} made this change by itself and would make it again"
     maintenance = case.incident.maintenance
@@ -264,9 +274,12 @@ def _never_ready(deployment: Obj, newest: Obj) -> bool:
 
 def _had_ready_pod(deployment: Obj, newest: Obj, earlier: Obj, sets: Sequence[Obj]) -> bool:
     """It has one now. Or it is the version before the newest one, and the Deployment was available until
-    that one came: with the strategy `Recreate` the old pods stop first."""
+    that one came: with the strategy `Recreate` the old pods stop first. When the newest ReplicaSet was in
+    use before, its creation time does not say when this version came, so that cannot be told."""
     if _ready(earlier):
         return True
+    if (newest["metadata"].get("annotations") or {}).get(REVISION_HISTORY):
+        return False
     available = _condition(deployment, "Available")
     lost = parse_time(available.get("lastTransitionTime"))
     came = parse_time(newest["metadata"].get("creationTimestamp"))
@@ -343,7 +356,8 @@ def raise_memory_limit(case: IncidentCase) -> Iterator[Draft]:
         return
     hits = limits_hit(case.incident.entity_key, workload, case.snapshot.by_key)
     cause = case.cause
-    symptom = cause is not None and not any("resources" in f for f in cause.fields)
+    # A change to something that ran before can raise the need for memory; its creation cannot.
+    symptom = cause is not None and cause.op != "create" and not any("resources" in f for f in cause.fields)
     for factor in MEMORY_FACTORS:
         for name, pointer, container in containers(workload):
             if name not in hits:
@@ -352,9 +366,7 @@ def raise_memory_limit(case: IncidentCase) -> Iterator[Draft]:
             limit = ((container.get("resources") or {}).get("limits") or {}).get("memory")
             if limit is not None and _amount(wanted) <= _amount(limit):
                 continue  # the limit has been raised that far already
-            title = (
-                f"Raise the memory limit of the container {name} in {label(workload)} from {hit} to {wanted}"
-            )
+            title = _memory_title(f"the container {name} in {label(workload)}", hit, limit, wanted)
             yield Draft(
                 RAISE_MEMORY_LIMIT,
                 title + (" (this treats the symptom, not the change that caused it)" if symptom else ""),
@@ -363,6 +375,15 @@ def raise_memory_limit(case: IncidentCase) -> Iterator[Draft]:
                 undo=f"Sets the memory limit back to {limit}" if limit else "Removes the memory limit",
                 reason=_too_big(case, wanted),
             )
+
+
+def _memory_title(where: str, hit: Any, limit: Any, wanted: str) -> str:
+    """Names the limit that is there now. A pod can have been killed at another one."""
+    killed = f" (a pod was killed at {hit})"
+    if limit is None:
+        return f"Set a memory limit of {wanted} for {where}{killed}"
+    title = f"Raise the memory limit of {where} from {limit} to {wanted}"
+    return title if _amount(limit) == _amount(hit) else title + killed
 
 
 def _times(value: Any, factor: int) -> str:

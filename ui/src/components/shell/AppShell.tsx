@@ -8,6 +8,7 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { AppHeader, MENU_BUTTON_ID } from './AppHeader';
 import { AppSideNav } from './AppSideNav';
 import { BehindBanner } from './BehindBanner';
+import { FixBanner } from './FixBanner';
 import { isOverlayMode, navMode, readRailPreferred, storeRailPreferred } from './nav';
 import { MAIN_CONTENT_ID, TitleFocusContext } from './pageArrival';
 import { SignInModal } from './SignInModal';
@@ -144,6 +145,7 @@ export function AppShell() {
         {...backgroundInert}
       >
         <BehindBanner />
+        <FixBanner />
         <TitleFocusContext.Provider value={titleWaits}>
           {/* Another address is another page: nothing on it changed, it is new. */}
           <Outlet key={pathname} />

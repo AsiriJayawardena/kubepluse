@@ -20,6 +20,7 @@ import { SeverityLabel } from '../../components/status/SeverityLabel';
 import { findingHref, nodeHref, rolloutHref, workloadHref } from '../../lib/links';
 import { objectKeyLabel } from '../../lib/objects';
 import { useNow } from '../../lib/useNow';
+import { FindAFix } from '../fixes/FindAFix';
 import { ExplainWithAI } from './ExplainWithAI';
 import { IncidentTimeline } from './IncidentTimeline';
 import { DuringRolloutTag, IncidentStateLabel, PlannedMaintenanceTag } from './IncidentLabels';
@@ -299,6 +300,8 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
       <Section id="cause" title="Likely cause" description="Named by fixed rules from the incident's signals and the changes made just before.">
         <LikelyCause incident={incident} />
       </Section>
+
+      <FindAFix type="incident" id={incident.id} open={incident.state === 'open'} />
 
       <Section
         id={EXPLAIN_ANCHOR}

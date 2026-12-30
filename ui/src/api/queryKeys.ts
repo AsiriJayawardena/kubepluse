@@ -93,6 +93,13 @@ export const queryKeys = {
     all: ['analyses'] as const,
     detail: (id: string) => ['analyses', 'detail', id] as const,
   },
+  /** Approved fixes and what may be changed; SSE `fix.updated` invalidates them all. */
+  fixes: {
+    all: ['fixes'] as const,
+    policy: () => ['fixes', 'policy'] as const,
+    list: (filters: object) => ['fixes', 'list', filters] as const,
+    detail: (id: string) => ['fixes', 'detail', id] as const,
+  },
   /** Stored Kubernetes Events; no SSE type exists, so these poll. */
   events: {
     all: ['events'] as const,

@@ -4,7 +4,7 @@
  * last 24 hours. Both can report the same thing; it is listed once, in the session's words.
  */
 import type { Severity, TimelineItem, TimelineType } from '../../api/types';
-import { findingHref, incidentHref, nodeHref } from '../../lib/links';
+import { findingHref, fixHref, incidentHref, nodeHref } from '../../lib/links';
 import { nodeNameOf } from '../../lib/objects';
 import { INVESTIGATE_RISK, riskFromTitle } from '../../lib/risk';
 import type { FeedbackKind } from './kinds';
@@ -44,6 +44,11 @@ function isPanelType(type: TimelineType): type is (typeof PANEL_TYPES)[number] {
   return (PANEL_TYPES as readonly TimelineType[]).includes(type);
 }
 
+/** The timeline's type `remediation` holds suggestions and approved fixes. */
+function isFix(item: TimelineItem): boolean {
+  return item.type === 'remediation' && item.ref.startsWith('fx_');
+}
+
 function fromTimeline(item: TimelineItem): PanelEntry | null {
   if (!isPanelType(item.type)) return null;
   const over = item.title.startsWith('resolved');
@@ -66,14 +71,14 @@ function fromTimeline(item: TimelineItem): PanelEntry | null {
       break;
     }
     case 'remediation':
-      to = `/remediations/${encodeURIComponent(item.ref)}`;
+      to = isFix(item) ? fixHref(item.ref) : `/remediations/${encodeURIComponent(item.ref)}`;
       break;
   }
   return {
     id: `${item.type}-${item.ref}-${item.ts}`,
     at: Date.parse(item.ts),
     kind,
-    topic: TOPIC[item.type],
+    topic: isFix(item) ? 'fix' : TOPIC[item.type],
     title: item.title.charAt(0).toUpperCase() + item.title.slice(1),
     to,
     isNew: false,

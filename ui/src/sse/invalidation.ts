@@ -90,8 +90,10 @@ export function invalidationsFor(event: StreamEvent): QueryKey[] {
     }
     case 'remediation.updated':
       return [queryKeys.remediations.all, queryKeys.findings.all];
+    case 'fix.updated':
+      return [queryKeys.overview, queryKeys.fixes.all, queryKeys.timeline.all];
     case 'settings.changed':
-      return [queryKeys.settings, queryKeys.about];
+      return [queryKeys.settings, queryKeys.about, queryKeys.fixes.policy()];
     default:
       return [];
   }

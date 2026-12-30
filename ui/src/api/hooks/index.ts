@@ -46,10 +46,11 @@ export function useNode(name: string) {
 
 // ------------------------------------------------------------------ findings and KB
 
-export function useFinding(id: string) {
+export function useFinding(id: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.findings.detail(id),
     queryFn: ({ signal }) => apiGet('/api/v1/findings/{finding_id}', { params: { finding_id: id }, signal }),
+    enabled,
     staleTime: 60_000,
   });
 }

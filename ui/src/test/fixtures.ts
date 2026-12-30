@@ -28,6 +28,7 @@ import type {
 import type { Detection } from '../api/detections';
 // ./routes, not ./api: the dev mock server (src/mock/) loads these fixtures outside Vitest.
 import { eventRoutes } from './eventFixtures';
+import { FIX_POLICY_OFF, fixRoutes, fixWorld } from './fixFixtures';
 import { buildIncidents, incidentRoutes } from './incidentFixtures';
 import { pullRequestDefaultRoutes } from './pullRequestFixtures';
 import { FAILURE_REASONS, failureRateFeature, PROBES } from '../components/charts/featureGroups';
@@ -943,11 +944,15 @@ function seriesValues(feature: string): number[] {
   }
 }
 
+/** The default: approved fixes are off, and there never was one. */
+const NO_FIXES = fixWorld(FIX_POLICY_OFF);
+
 /** Every endpoint the dashboard calls, answered from the fixtures. POST answers 403 as auth mode `none` does. */
 export function defaultRoutes(): Routes {
   return {
     ...incidentRoutes(() => INCIDENTS),
     ...eventRoutes(() => INCIDENTS.events),
+    ...fixRoutes(() => NO_FIXES),
     ...settingsRoutes(),
     ...workloadRoutes(),
     'GET /api/v1/overview': { body: overviewFixture },

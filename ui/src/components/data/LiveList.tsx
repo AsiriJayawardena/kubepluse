@@ -39,9 +39,9 @@ export function LiveList<T>({ rows, idOf, live, order = '', children }: LiveList
   }
 
   return (
-    <div ref={list} className="kp-live" tabIndex={live ? -1 : undefined}>
+    <div ref={list} className="kp-live-list" tabIndex={live ? -1 : undefined}>
       {live ? (
-        <div aria-live="polite" aria-atomic="true" className="kp-live__news">
+        <div aria-live="polite" aria-atomic="true" className="kp-live-list__news">
           {waiting > 0 ? (
             <Button size="sm" className="kp-appears" onClick={show}>
               {count(waiting, `new ${live.noun}`)}

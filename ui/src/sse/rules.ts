@@ -42,6 +42,16 @@
  * | `remediation.updated` | `completed`, valid                 | info    | toast with "View suggestion" (none on that finding's page) + panel |
  * | `remediation.updated` | `completed`, not valid; `failed`   | warning | the same                                         |
  *
+ * The `fix.updated` rows, once for each new state (fixNews.ts):
+ *
+ * | state                   | kind    | surface                                                     |
+ * |-------------------------|---------|-------------------------------------------------------------|
+ * | `awaiting_approval`     | info    | toast with "Review fix" (none on that fix's page) + panel   |
+ * | `fixed`, `superseded`   | info    | toast with "View fix" (none on that fix's page) + panel     |
+ * | `undone`, `partly_works` | warning | the same                                                   |
+ * | `undo_failed`           | error   | panel; a banner on every page follows the stored state      |
+ * | any other               | none    | the fix's page updates in place                             |
+ *
  * The rows that go to the panel alone:
  *
  * | event                              | condition                   | kind    |
@@ -57,7 +67,7 @@
 import type { NotifyInput } from '../components/feedback';
 import { SEVERITIES } from '../components/status/severity';
 import { formatRisk, INVESTIGATE_RISK, RISK_BAND_LABEL, riskBand } from '../lib/risk';
-import { assessmentHref, findingHref, incidentHref, nodeHref, rolloutHref } from '../lib/links';
+import { assessmentHref, findingHref, fixHref, incidentHref, nodeHref, rolloutHref } from '../lib/links';
 import { objectKeyLabel } from '../lib/objects';
 import { formatDuration, formatTimestamp } from '../lib/format';
 import { isOwnSettingsWrite } from './ownWrites';
@@ -311,6 +321,30 @@ function remediationUpdated(data: unknown): NotifyInput | null {
       };
 }
 
+const FIX_TEXT = {
+  awaiting_approval: { kind: 'info', title: 'A fix waits for your approval', body: 'Nothing has changed yet.' },
+  fixed: { kind: 'info', title: 'A fix worked', body: 'The change stays.' },
+  superseded: { kind: 'info', title: 'Someone else changed what a fix had changed', body: 'Their change stays.' },
+  undone: { kind: 'warning', title: 'A fix was undone', body: 'The old values are back, and the problem is still open.' },
+  partly_works: { kind: 'warning', title: 'A fix works only partly', body: 'Keep the change, or undo it.' },
+  undo_failed: { kind: 'error', title: 'The undo of a fix failed', body: 'The change may still be there. The page of the fix says what to do.' },
+} as const;
+
+/** A fix came into a state that a person should know about. */
+function fixUpdated(data: unknown): NotifyInput | null {
+  const d = record(data);
+  const id = text(d.id);
+  if (!id || typeof d.state !== 'string' || !Object.hasOwn(FIX_TEXT, d.state)) return null;
+  const words = FIX_TEXT[d.state as keyof typeof FIX_TEXT];
+  return {
+    ...words,
+    surface: d.state === 'undo_failed' ? 'panel' : 'toast',
+    link: { to: fixHref(id), label: d.state === 'awaiting_approval' ? 'Review fix' : 'View fix' },
+    quietOn: fixHref(id),
+    about: { topic: 'fix', id },
+  };
+}
+
 /** Someone else changed runtime settings: a toast that links to Settings, quiet there (the page refreshes in place). */
 function settingsChanged(data: unknown): NotifyInput | null {
   // The event also follows this tab's own PUT; that one has its own success toast.
@@ -406,6 +440,8 @@ export function notificationFor(event: StreamEvent): NotifyInput | null {
       return assessmentUpdated(event.data);
     case 'remediation.updated':
       return remediationUpdated(event.data);
+    case 'fix.updated':
+      return fixUpdated(event.data);
     case 'settings.changed':
       return settingsChanged(event.data);
     case 'finding.created':

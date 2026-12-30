@@ -399,7 +399,7 @@
 
 // A list that changes while it is read (LiveList.tsx). The button for new rows that wait floats over
 // the list and takes no room, so nothing moves when it comes.
-.kp-live {
+.kp-live-list {
   scroll-margin-block-start: calc(3rem + #{$spacing-06});
 
   &:focus-visible {
@@ -407,7 +407,7 @@
   }
 }
 
-.kp-live__news {
+.kp-live-list__news {
   position: sticky;
   z-index: 1;
   display: flex;
@@ -417,7 +417,7 @@
   inset-block-start: calc(3rem + #{$spacing-03});
 }
 
-.kp-live__news > button {
+.kp-live-list__news > button {
   @include box-shadow;
 }
 

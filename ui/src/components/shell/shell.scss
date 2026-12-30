@@ -340,6 +340,23 @@
 }
 
 // Header live-update indicator: a status item beside the global actions, as tall as the header.
+// The fixing indicator: the number of plans that wait sits on the icon's corner, like the bell's.
+.kp-fixing {
+  position: relative;
+}
+
+.kp-fixing__count {
+  @include type.type-style('label-01');
+
+  position: absolute;
+  inset-block-start: $spacing-02;
+  inset-inline-end: $spacing-02;
+  min-inline-size: 1rem;
+  background-color: var(--kp-accent);
+  color: $text-on-color;
+  text-align: center;
+}
+
 .kp-live {
   @include type.type-style('label-01');
 
