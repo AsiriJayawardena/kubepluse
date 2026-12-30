@@ -276,9 +276,10 @@ A job builds the grounding pack from core's current cluster cache and the KB, re
 - **States:** `queued`, then `running`, then `completed` or `failed`.
   - `completed`: the provider answered and validation ran, whatever the outcome. `validation.valid` may be false, and an answer that fails the schema has `suggestion: null`.
   - `failed`: no usable answer. The provider was unreachable, refused or timed out, the pack could not be built, or the job was interrupted. `error` says which, without credentials or response bodies.
+  - **Second try:** when a check stops the patch that the model wrote, the job asks once more before it completes (`remediation.suggest.secondTry`, config.md; data-formats §6 "Second try"). `suggestion` and `validation` are those of the answer that counts, and `tries` says how often the model was asked. Both answers are in the audit log.
   - A job still `queued` or `running` past its deadline (the provider timeout times the attempts, plus a minute) is marked `failed` with `error: "interrupted"`. Core sweeps for such jobs before every new job, in the leader's daily retention job, and at start-up. At start-up with the SQLite store (one replica owns it) every `queued` or `running` job is swept, because the process that ran it is gone. A swept job never changes state again: a late result from its old process is dropped. Failed jobs stay listed and counted.
   - `failed` with an `error` starting `validation: internal error` means the provider answered but validation crashed; the answer stays in the audit log.
-- **Shape** (`Remediation`): `suggestion` and `validation` are null until `completed`; `pack` is set as soon as the pack is built, before the provider is called, and stays set when the job fails later; `provider_calls` counts the job's audit records (`GET /audit?type=provider_call` lists them), written as each request finishes.
+- **Shape** (`Remediation`): `suggestion` and `validation` are null until `completed`; `pack` is set as soon as the pack is built, before the provider is called, and stays set when the job fails later; `tries` is 1 or 2, and null until the first answer was checked and for jobs from before 2026-12-31; `provider_calls` counts the job's audit records (`GET /audit?type=provider_call` lists them), written as each request finishes.
 - **Limits under concurrency:** the count and the insert of a new job run in one transaction that holds the start lock (core's write lock; on Postgres also a transaction-scoped advisory lock), so two replicas cannot both start a job past a limit.
 
 ```json
@@ -288,7 +289,7 @@ A job builds the grounding pack from core's current cluster cache and the KB, re
  "suggestion": {"…": "Suggestion, data-formats §6"},
  "validation": {"…": "ValidationReport, data-formats §6"},
  "pack": {"items": [{"id": "F1", "kind": "finding", "source": "finding f_…"}], "metadata": {"…": "data-formats §6"}},
- "provider_calls": 1, "pull_request": null}
+ "tries": 1, "provider_calls": 1, "pull_request": null}
 ```
 
 `pull_request` is the remediation's PullRequest (data-formats §6, see "Pull requests"), or null when none was asked for. It is the stored record: reading the remediation never calls the Git host.

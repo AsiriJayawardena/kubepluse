@@ -17,6 +17,12 @@ JOB_RESULTS: Final = Counter(
     "Finished remediation jobs: valid, invalid (validation failed), insufficient_context, failed.",
     ["result"],
 )
+SECOND_TRIES: Final = Counter(
+    "kubepulse_core_remediation_second_tries_total",
+    "Second tries of remediation jobs, after a check stopped the first patch: valid, invalid, "
+    "insufficient_context, no_answer (the first answer stays), no_time (not asked).",
+    ["result"],
+)
 PROVIDER_REQUESTS: Final = Counter(
     "kubepulse_core_provider_requests_total",
     "HTTP requests to the LLM provider by outcome (ok, http_<status>, timeout, ...).",

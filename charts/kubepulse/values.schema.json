@@ -527,6 +527,13 @@
             "maxContextTokens": {"type": "integer", "minimum": 1}
           }
         },
+        "suggest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "secondTry": {"enum": ["reason", "off"], "description": "When a check stops the model's patch: ask once more and say why, or not at all."}
+          }
+        },
         "validation": {
           "type": "object",
           "additionalProperties": false,

@@ -74,6 +74,15 @@ def test_approved_fixes_are_off_by_default() -> None:
     assert fix.approval_ttl_minutes == 60
 
 
+def test_the_second_try_is_on_and_plain_is_not_a_setting() -> None:
+    """`plain` only compares, on the command line (config.md, "The second try")."""
+    assert parse_settings({}).remediation.suggest.second_try == "reason"
+    off = parse_settings({"remediation": {"suggest": {"secondTry": "off"}}})
+    assert off.remediation.suggest.second_try == "off"
+    with pytest.raises(ConfigError):
+        parse_settings({"remediation": {"suggest": {"secondTry": "plain"}}})
+
+
 def test_the_listed_objects_read_like_the_flags_of_the_fixer() -> None:
     fix = fix_settings(
         enabled=True,

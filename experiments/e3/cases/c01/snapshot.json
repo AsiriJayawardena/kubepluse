@@ -1,0 +1,38 @@
+{
+  "case": "c01",
+  "cluster": "kubepulse-calico-rr-v1-23-fix1",
+  "cni": "calico",
+  "cni_version": "calico v3.25.2",
+  "context": "kind-kubepulse-calico-rr-v1-23-fix1",
+  "format": "kubepulse-run-manifest/v1",
+  "git_dirty": true,
+  "git_sha": "1a14fddf9992724d97278c6cf28b88dafaf391e8",
+  "images": {
+    "extra": "",
+    "node": "kindest/node:v1.23.17@sha256:59c989ff8a517a93127d4a536e7014d28e235fb3529d9fba91b3951d461edfdb",
+    "probe": "public.ecr.aws/docker/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+  },
+  "kb_tag": null,
+  "kind_version": "v0.20.0",
+  "mode": "e3-snapshot",
+  "models": {},
+  "moment": "healthy, before the change",
+  "node_image": "kindest/node:v1.23.17@sha256:59c989ff8a517a93127d4a536e7014d28e235fb3529d9fba91b3951d461edfdb",
+  "profile": "calico-rr-v1-23",
+  "required_kind_version": "v0.20.0",
+  "scenario": null,
+  "seed": null,
+  "snapshot_id": "93cb45257d45117e",
+  "tool_versions": {
+    "bash": "5.1.16(1)-release",
+    "docker_client": "29.1.3",
+    "docker_server": "29.1.3",
+    "git": "git version 2.34.1",
+    "helm": "v3.19.2+g8766e71",
+    "kind": "kind v0.20.0 go1.20.4 linux/amd64",
+    "kubectl": "Client Version: v1.31.4",
+    "os": "Linux 6.8.0-1077-azure x86_64",
+    "python": "Python 3.10.12"
+  },
+  "written_at": "2026-12-30T18:57:24.498Z"
+}

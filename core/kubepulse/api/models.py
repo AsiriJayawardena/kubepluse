@@ -419,6 +419,12 @@ class Remediation(_Out):
         default=None, description="null until completed, and when the answer failed the schema step."
     )
     validation: ValidationReport | None = Field(default=None, description="null until completed.")
+    tries: int | None = Field(
+        default=None,
+        description="How often the model was asked: 2 when a check stopped its first patch and it got a "
+        "second try (remediation.suggest.secondTry). suggestion and validation are those of the answer that "
+        "counts. null until the first answer was checked, and for jobs from before this field.",
+    )
     pack: PackSummary | None = Field(default=None, description="Item ids and sources sent; never texts.")
     provider_calls: int = Field(description="Audit records of this job (one per provider request).")
     pull_request: PullRequest | None = Field(

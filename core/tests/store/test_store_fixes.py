@@ -577,6 +577,7 @@ def test_revision_0014_upgrades_a_populated_store_and_downgrades_cleanly(tmp_pat
     store = Store(engine)
     [old] = store.list_provider_calls(suggestion_id="s_1")
     assert (old["fix_id"], old["latency_ms"]) == (None, 5)
+    upgrade(engine)  # today's models read the columns later revisions add (0015: remediations.tries)
     request(store)
     store.add_provider_calls([call(1)])
     downgrade(engine, PREVIOUS)

@@ -502,8 +502,10 @@ A model of your own (`custom`) needs `url` with the commit in it, `sha256`, `ali
 
 **Context size and timeout.** Core sends up to `remediation.grounding.maxContextTokens` (6000) tokens
 of evidence plus instructions and asks for `remediation.provider.maxTokens` (1500) in the answer, so
-the default `contextSize` is 12288 (4096 was too small). `NOTES.txt` warns when `contextSize` is below
-that sum. A 175 s answer is longer than core's default provider timeout (120 s), so the chart renders
+the default `contextSize` is 12288 (4096 was too small). When a check stops the model's patch, core asks once
+more and sends the first answer along (`remediation.suggest.secondTry: reason`, the default; `off` for one
+request), so `NOTES.txt` counts the answer twice and warns when `contextSize` is below that sum. A suggestion
+with a second try takes about twice as long. A 175 s answer is longer than core's default provider timeout (120 s), so the chart renders
 `remediation.localModel.timeoutSeconds` (default 300) as core's `remediation.provider.timeoutSeconds`.
 Setting `remediation.provider.timeoutSeconds` to anything but 120 while the local model is on is a
 render error: set `remediation.localModel.timeoutSeconds` instead.

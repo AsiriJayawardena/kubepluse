@@ -30,7 +30,7 @@ from kubepulse.snapshot.formats import canonical_json
 from upgradefixtures import Case, s2_cronjob, s6
 
 from conftest import REPO_ROOT, snapshot_of
-from remediationfixtures import s1_answer
+from remediationfixtures import s1_answer, s1_patch
 
 
 def harness() -> Any:
@@ -213,6 +213,79 @@ def test_a_rejected_patch_still_goes_to_the_sandbox() -> None:
     assert failed == ["evidence"]
     assert document["suggestion"]["grounded"] is False
     assert document["fix"]["patch"]["body"]
+
+
+SAME = s1_answer(  # a check stops it: the selector already reads like this
+    patch=s1_patch(
+        [{"op": "replace", "path": "/spec/peerSelector", "value": "has(node-role.kubernetes.io/master)"}]
+    )
+)
+
+
+@pytest.mark.parametrize("how", ["reason", "plain"])
+def test_a_second_try_is_recorded_next_to_the_first(how: str, tmp_path: Path) -> None:
+    audit = tmp_path / "audit.jsonl"
+    document = run(s1(), Answers(SAME, s1_answer()), mode="text", second_try=how, audit=audit)
+    assert document["settings"]["second_try"] == how
+    # The second answer counts.
+    assert document["result"] == "fix"
+    first, second = document["tries"]
+    assert (first["counts"], second["counts"]) == (False, True)
+    assert document["suggestion"] == second["suggestion"]
+    assert document["validation"] == second["validation"]
+    assert document["fix"]["patch"] == second["suggestion"]["patch"] == s1_answer()["patch"]
+    assert first["suggestion"]["patch"] == SAME["patch"]
+    assert [s["name"] for s in first["validation"]["steps"] if s["status"] == "fail"] == ["effect"]
+    assert document["suggestion"]["tries"] == 2
+    objection = document["suggestion"]["first_objection"]
+    assert objection["step"] == "effect"
+    assert objection["detail"].startswith("the patch changes nothing")
+    # Both requests, in the output and in the audit file.
+    assert [c["prompt_version"] for c in document["calls"]] == ["remediate.v1", "again.v1"]
+    assert [c["prompt_sha256"] for c in document["calls"]] == [t["prompt_sha256"] for t in (first, second)]
+    records = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
+    assert [r["params"]["try"] for r in records] == [1, 2]
+    assert {r["suggestion_id"] for r in records} == {document["suggestion"]["id"]}
+    assert ("changes nothing" in records[1]["prompt_redacted"]) == (how == "reason")
+    assert document["code_ms"] >= 0
+
+
+def test_the_second_answer_is_the_result_even_when_it_is_worse() -> None:
+    unsure = s1_answer(status="insufficient_context", patch=None, citations=[])
+    refused = run(s1(), Answers(SAME, unsure), mode="text", second_try="reason")
+    assert (refused["result"], refused["fix"]) == ("none", None)
+    broken = run(s1(), Answers(SAME, "{}"), mode="text", second_try="reason")
+    assert (broken["result"], broken["fix"], broken["suggestion"]) == ("rejected", None, None)
+    assert broken["tries"][0]["suggestion"]["patch"] == SAME["patch"]
+
+
+@pytest.mark.parametrize("second", ["not JSON", ProviderError("timeout", "too slow")])
+def test_without_a_second_answer_the_first_one_stays(second: Any) -> None:
+    document = run(s1(), Answers(SAME, second), mode="text", second_try="reason")
+    assert document["result"] == "rejected"
+    assert document["fix"]["patch"] == SAME["patch"]
+    assert [t["counts"] for t in document["tries"]] == [True, False]
+    assert document["suggestion"]["tries"] == 2
+    assert len(document["calls"]) == 2
+    assert document["error"] is None
+
+
+def test_a_plain_call_is_one_request() -> None:
+    provider = Answers(SAME, s1_answer())
+    document = run(s1(), provider, mode="text")
+    assert len(provider.asked) == len(document["tries"]) == 1
+    assert document["settings"]["second_try"] == "off"
+    assert document["suggestion"]["tries"] == 1
+    assert document["suggestion"]["first_objection"] is None
+    listed = run(s14(), by="rules")
+    assert (listed["tries"], listed["settings"]["second_try"]) == (None, None)
+
+
+def test_a_second_try_is_for_written_patches_of_findings_only() -> None:
+    with pytest.raises(InputError, match="a patch that a model writes for a finding"):
+        run(s14(), Answers(), second_try="reason")
+    with pytest.raises(InputError, match="a patch that a model writes for a finding"):
+        analysis(*incident_file(), Answers(), second_try="reason")
 
 
 def test_no_patch_and_no_answer_are_different() -> None:

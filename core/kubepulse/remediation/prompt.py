@@ -4,6 +4,8 @@
 pack, data-formats §9) render the same way: a system section with the rules and the JSON Schema of
 `<name>.v<N>.schema.json`, and a user section with the items. `choose.v1` (the pick of a fix, data-formats
 §11) has sections of its own and a schema per request: `kubepulse.fixes.choose` puts it together.
+`again.v1` holds the second question of a suggestion, which follows the first one and its answer
+(`kubepulse.remediation.again`).
 
 Pack items go into delimited data blocks only:
 
@@ -34,6 +36,7 @@ PROMPTS_DIR: Final = Path(__file__).resolve().parent / "prompts"
 REMEDIATE: Final = "remediate.v1"
 INCIDENT: Final = "incident.v1"
 CHOOSE: Final = "choose.v1"
+AGAIN: Final = "again.v1"
 
 
 class SentItems(Protocol):

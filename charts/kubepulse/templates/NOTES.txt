@@ -66,11 +66,13 @@ In-cluster model).
 WARNING: remediation.localModel.timeoutSeconds is {{ .Values.remediation.localModel.timeoutSeconds }}. An answer of the preset large took up to 299 s on
 4 CPUs, and one with a full evidence pack takes longer. Set it to 900.
 {{- end }}
-{{- if lt (int .Values.remediation.localModel.contextSize) (add (int .Values.remediation.grounding.maxContextTokens) (int .Values.remediation.provider.maxTokens)) }}
+{{- $answers := ternary 1 2 (eq .Values.remediation.suggest.secondTry "off") }}
+{{- $needed := add (int .Values.remediation.grounding.maxContextTokens) (mul $answers (int .Values.remediation.provider.maxTokens)) }}
+{{- if lt (int .Values.remediation.localModel.contextSize) (int $needed) }}
 
 WARNING: remediation.localModel.contextSize ({{ .Values.remediation.localModel.contextSize }}) is below
-remediation.grounding.maxContextTokens + remediation.provider.maxTokens ({{ add (int .Values.remediation.grounding.maxContextTokens) (int .Values.remediation.provider.maxTokens) }}). A
-long grounding pack plus the answer may not fit the model's context and the server will refuse it.
+remediation.grounding.maxContextTokens + {{ $answers }} x remediation.provider.maxTokens ({{ $needed }}). A long
+grounding pack plus the answer{{ if eq $answers 2 }} (two with remediation.suggest.secondTry){{ end }} may not fit the model's context and the server will refuse it.
 Lower remediation.grounding.maxContextTokens or raise remediation.localModel.contextSize (more memory).
 {{- end }}
 {{- end }}

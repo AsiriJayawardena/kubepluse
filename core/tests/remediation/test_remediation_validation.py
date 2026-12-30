@@ -930,9 +930,9 @@ def test_suggest_with_replay_end_to_end_offline() -> None:
     assert outcome.error is None
     assert outcome.chain is not None
     assert outcome.chain.valid
-    assert outcome.prompt_sha256 == S1_PROMPT_SHA256
-    assert "cp-1" not in outcome.prompt_redacted
-    assert "HOST_1" in outcome.prompt_redacted
+    assert outcome.tries[0].prompt_sha256 == S1_PROMPT_SHA256
+    assert "cp-1" not in outcome.tries[0].prompt_redacted
+    assert "HOST_1" in outcome.tries[0].prompt_redacted
     assert [a.outcome for a in outcome.attempts] == ["ok"]
     assert outcome.model == "recorded"
 

@@ -18,12 +18,21 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from fixfixtures import Answers
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
 from kubepulse.kb.loader import load_kb
 from kubepulse.remediation.jobs import JobRefused, RemediationJobs
+from kubepulse.remediation.metrics import SECOND_TRIES
 from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider
-from kubepulse.remediation.provider import AttemptSink, JsonSchema, LLMProvider, Message, ProviderResult
+from kubepulse.remediation.provider import (
+    AttemptSink,
+    JsonSchema,
+    LLMProvider,
+    Message,
+    ProviderError,
+    ProviderResult,
+)
 from kubepulse.remediation.replay import Recording, ReplayProvider
 from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.settings import Settings, parse_settings
@@ -44,6 +53,7 @@ from remediationfixtures import (
     s1_answer,
     s1_finding,
     s1_objects,
+    s1_patch,
 )
 
 TOKEN = "s3cr3t-remediation-token"  # noqa: S105 - test token
@@ -163,7 +173,7 @@ def test_s1_end_to_end(replay_env: Env, caplog: pytest.LogCaptureFixture) -> Non
         job = env.finished(client, job_id)
         assert job["state"] == "completed", job
         assert job["error"] is None
-        assert job["provider_calls"] == 1
+        assert (job["provider_calls"], job["tries"]) == (1, 1)
         assert (job["provider"], job["model"], job["grounded"]) == ("replay", "recorded-model", True)
         assert job["prompt_version"] == "remediate.v1"
         assert job["requested_by"] == "token"
@@ -236,6 +246,7 @@ def test_s1_end_to_end(replay_env: Env, caplog: pytest.LogCaptureFixture) -> Non
             "structured_output": True,
             "prompt_version": "remediate.v1",
             "attempt": 1,
+            "try": 1,
         }
         assert record["response"] == as_content(s1_answer())
         assert "HOST_1" in record["prompt_redacted"]
@@ -292,6 +303,89 @@ def test_ungrounded_baseline_uses_f1_and_the_object_only(tmp_path: Path) -> None
     assert evidence["status"] == "fail"
     assert "node-role.kubernetes.io/control-plane" in evidence["detail"]
     assert job["validation"]["valid"] is False
+    env.store.close()
+
+
+SAME = s1_answer(  # a check stops it: the selector already reads like this
+    patch=s1_patch(
+        [{"op": "replace", "path": "/spec/peerSelector", "value": "has(node-role.kubernetes.io/master)"}]
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("second", "valid", "result"),
+    [(s1_answer(), True, "valid"), (ProviderError("timeout", "too slow"), False, "no_answer")],
+)
+def test_a_second_try_is_stored_and_audited(tmp_path: Path, second: Any, valid: bool, result: str) -> None:
+    count = SECOND_TRIES.labels(result=result)
+    before = count._value.get()
+    provider = Answers(SAME, second)
+    env = Env(tmp_path, provider)
+    with TestClient(env.app) as client:
+        ready(client)
+        job = env.finished(client, env.post(client).json()["id"])
+        audit = client.get("/api/v1/audit", params={"type": "provider_call"}, headers=AUTH).json()["items"]
+    assert (job["state"], job["error"]) == ("completed", None)
+    assert (job["tries"], job["provider_calls"], job["validation"]["valid"]) == (2, 2, valid)
+    assert job["prompt_version"] == "remediate.v1"
+    # The API has the number of tries and nothing more about them; the store has both answers.
+    assert not {"tries", "first_objection"} & set(job["suggestion"])
+    first, last = env.store.remediation_tries(job["id"])
+    assert (first["counts"], last["counts"]) == (not valid, valid)
+    assert first["suggestion"]["patch"] == SAME["patch"]
+    assert [s["name"] for s in first["validation"]["steps"] if s["status"] == "fail"] == ["effect"]
+    assert job["suggestion"]["patch"] == (last if valid else first)["suggestion"]["patch"]
+    assert (last["error"] or "").startswith("" if valid else "timeout")
+    calls = {a["provider_call"]["params"]["try"]: a["provider_call"] for a in audit}
+    assert calls[2]["params"]["prompt_version"] == "again.v1"
+    assert calls[1]["response"] in calls[2]["prompt_redacted"]
+    assert {c["suggestion_id"] for c in calls.values()} == {job["id"]}
+    assert count._value.get() == before + 1
+    env.store.close()
+
+
+def test_the_second_try_can_be_switched_off(tmp_path: Path) -> None:
+    provider = Answers(SAME, s1_answer())
+    env = Env(tmp_path, provider, config={"remediation": {"suggest": {"secondTry": "off"}}})
+    with TestClient(env.app) as client:
+        ready(client)
+        job = env.finished(client, env.post(client).json()["id"])
+    assert (job["tries"], len(provider.asked), job["validation"]["valid"]) == (1, 1, False)
+    env.store.close()
+
+
+def test_the_time_limit_of_the_job_covers_both_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job may take 60 s, and one answer up to 120 s (`provider.timeoutSeconds`)."""
+    monkeypatch.setattr(RemediationJobs, "deadline_seconds", lambda _: 60.0)
+    provider = Answers(SAME, s1_answer())
+    env = Env(tmp_path, provider)
+    with TestClient(env.app) as client:
+        ready(client)
+        job = env.finished(client, env.post(client).json()["id"])
+    assert (job["state"], job["tries"], len(provider.asked)) == ("completed", 1, 1)
+    env.store.close()
+
+
+def test_the_first_answer_is_stored_before_the_second_question_is_sent(tmp_path: Path) -> None:
+    class Stuck(Answers):
+        async def complete(self, *args: Any, **kwargs: Any) -> ProviderResult:
+            if self.asked:
+                await asyncio.Event().wait()
+            return await super().complete(*args, **kwargs)
+
+    env = Env(tmp_path, Stuck(SAME))
+    with TestClient(env.app) as client:
+        ready(client)
+        job_id = env.post(client).json()["id"]
+        poll(lambda: len(env.store.remediation_tries(job_id)) == 1)
+    job = env.store.get_remediation(job_id)
+    assert job is not None
+    assert (job["state"], job["error"]) == ("failed", "interrupted: core stopped")
+    [first] = env.store.remediation_tries(job_id)
+    assert first["suggestion"]["patch"] == SAME["patch"]
     env.store.close()
 
 

@@ -14,6 +14,10 @@ path that applies anything to a cluster: this module holds no cluster client.
 - **States:** queued, running, then completed (validation ran, valid or not) or failed (no usable
   answer). Each change is stored and announced as SSE `remediation.updated` (ids and state only).
   The pack (ids, kinds, sources, metadata) is stored as soon as it is built.
+- **Second try:** when a check stops the patch, the engine asks once more (`remediation.suggest.secondTry`,
+  data-formats §6). The first answer and its report are stored before the second question is sent. The
+  time limit of the job (`deadline_seconds`) covers both: the second question is sent only when one more
+  answer fits, and is cut off at the limit.
 - **Audit:** one ProviderCall record per HTTP request sent, retries and fallbacks included, written
   as each request finishes, before the next one is sent (AGENTS.md rule 16). A cancelled job or a
   validation crash therefore loses no record. Prompts in the audit are the redacted ones.
@@ -25,18 +29,32 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from kubepulse.kb.loader import KnowledgeBase
 from kubepulse.remediation.credentials import ApiKeyFile
-from kubepulse.remediation.engine import EngineConfig, Outcome, suggest, suggestion_document
-from kubepulse.remediation.metrics import JOB_RESULTS, JOBS, PROVIDER_REQUESTS, PROVIDER_SECONDS
+from kubepulse.remediation.engine import (
+    EngineConfig,
+    Outcome,
+    Try,
+    provider_call,
+    suggest,
+    tries_document,
+)
+from kubepulse.remediation.metrics import (
+    JOB_RESULTS,
+    JOBS,
+    PROVIDER_REQUESTS,
+    PROVIDER_SECONDS,
+    SECOND_TRIES,
+)
 from kubepulse.remediation.openai_compatible import OpenAICompatibleProvider, RouteSource
 from kubepulse.remediation.pack import GroundingPack
-from kubepulse.remediation.provider import Attempt, LLMProvider, call_record
-from kubepulse.remediation.validate import ChainConfig
+from kubepulse.remediation.provider import Attempt, LLMProvider
+from kubepulse.remediation.validate import ChainConfig, ChainResult
 from kubepulse.service.settings import Settings
 from kubepulse.snapshot.formats import utc_now
 from kubepulse.snapshot.model import Snapshot
@@ -86,7 +104,16 @@ def engine_config(settings: Settings) -> EngineConfig:
             dry_run=cfg.validation.dry_run,
             policy_engine=cfg.validation.policy.engine,
         ),
+        second_try=cfg.suggest.second_try,
+        answer_seconds=float(cfg.provider.timeout_seconds),
     )
+
+
+def _result(chain: ChainResult) -> str:
+    """How the self-metrics call a checked answer."""
+    if chain.answer is not None and chain.answer.get("status") == "insufficient_context":
+        return "insufficient_context"
+    return "valid" if chain.valid else "invalid"
 
 
 def default_providers(
@@ -183,7 +210,8 @@ class RemediationJobs:
         return self.settings.remediation.mode != "none"
 
     def deadline_seconds(self) -> float:
-        """How long a job may stay queued or running before it counts as interrupted."""
+        """How long a job may stay queued or running before it counts as interrupted. A second try has to
+        fit into it too."""
         timeout = float(self.settings.remediation.provider.timeout_seconds)
         return timeout * (MAX_RETRIES + 2) + MAX_BACKOFF_SECONDS * MAX_RETRIES + 60.0
 
@@ -299,37 +327,40 @@ class RemediationJobs:
 
     # ------------------------------------------------------------ the job
 
-    def _provider_call(
-        self, job_id: str, provider: LLMProvider, outcome: Outcome, attempt: Attempt, number: int
-    ) -> dict[str, Any]:
-        return call_record(
-            attempt,
-            provider,
-            kind="remediation",
-            params=self.config.params(structured_output=attempt.structured_output, attempt=number),
-            prompt_sha256=outcome.prompt_sha256,
-            prompt_redacted=outcome.prompt_redacted,
-            suggestion_id=job_id,
-        )
-
     async def _run(self, job_id: str, finding: dict[str, Any], provider_name: str, grounded: bool) -> None:
         provider = self.providers[provider_name]
 
         async def store_pack(pack: GroundingPack) -> None:
             await self._update(job_id, announce=False, pack=pack.stored())  # not a state change
 
-        async def audit(outcome: Outcome, attempt: Attempt, number: int) -> None:
+        async def audit(asked: Try, attempt: Attempt, number: int) -> None:
             # Written before the provider sends anything else: a cancel or a crash later loses
             # nothing. A failure here raises and stops the job, so no unaudited request follows.
             PROVIDER_REQUESTS.labels(provider=provider.name, outcome=attempt.outcome).inc()
             PROVIDER_SECONDS.labels(provider=provider.name).observe(attempt.latency_ms / 1000.0)
-            record = self._provider_call(job_id, provider, outcome, attempt, number)
+            record = provider_call(
+                asked, attempt, number, provider=provider, config=self.config, suggestion_id=job_id
+            )
             await asyncio.to_thread(self.store.add_provider_calls, [record])
+
+        def tries(outcome: Outcome) -> list[dict[str, Any]]:
+            return tries_document(
+                outcome,
+                suggestion_id=job_id,
+                finding_id=str(finding["id"]),
+                provider=provider,
+                grounded=grounded,
+                created_at=utc_now(),
+            )
+
+        async def keep_first(outcome: Outcome) -> None:
+            await self._update(job_id, announce=False, tries=tries(outcome))
 
         try:
             if await self._update(job_id, state="running", started_at=utc_now()) is None:
                 log.warning("remediation %s: no longer queued (interrupted); not started", job_id)
                 return
+            deadline = time.monotonic() + self.deadline_seconds()
             entry = self._kb().by_id().get(str(finding.get("kb_id")))
             snapshot = await asyncio.to_thread(self._snapshot)
             outcome = await suggest(
@@ -341,8 +372,11 @@ class RemediationJobs:
                 config=self.config,
                 on_pack=store_pack,
                 on_attempt=audit,
+                on_second_try=keep_first,
+                deadline=deadline,
             )
-            chain = outcome.chain
+            self._count_second_try(job_id, outcome)
+            chain, asked = outcome.chain, tries(outcome)
             if chain is None:
                 JOB_RESULTS.labels(result="failed").inc()
                 log.warning("remediation %s failed: no usable provider answer or validation result", job_id)
@@ -351,41 +385,25 @@ class RemediationJobs:
                     state="failed",
                     error=outcome.error or "no answer",
                     pack=outcome.pack.stored(),
+                    tries=asked,
                     completed_at=utc_now(),
                 )
                 return
-            model = outcome.model or provider.model
-            suggestion = (
-                suggestion_document(
-                    suggestion_id=job_id,
-                    finding_id=str(finding["id"]),
-                    provider=provider.name,
-                    model=model,
-                    grounded=grounded,
-                    prompt_version=self.config.prompt_version,
-                    answer=chain.answer,
-                    created_at=utc_now(),
-                )
-                if chain.answer is not None
-                else None
-            )
-            report = chain.report(job_id)
-            if chain.answer is not None and chain.answer.get("status") == "insufficient_context":
-                result = "insufficient_context"
-            else:
-                result = "valid" if chain.valid else "invalid"
+            [counted] = [one for one in asked if one["counts"]]
+            result = _result(chain)
             JOB_RESULTS.labels(result=result).inc()
             if await self._finish(
                 job_id,
                 state="completed",
-                model=model,
-                suggestion=suggestion,
-                validation=report,
+                model=outcome.model or provider.model,
+                suggestion=counted["suggestion"],
+                validation=counted["validation"],
                 valid=chain.valid,
                 pack=outcome.pack.stored(),
+                tries=asked,
                 completed_at=utc_now(),
             ):
-                log.info("remediation %s completed (%s)", job_id, result)
+                log.info("remediation %s completed (%s, tries: %d)", job_id, result, len(asked))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a job failure is stored and shown, never lost
@@ -402,6 +420,15 @@ class RemediationJobs:
                 log.error(
                     "remediation %s: cannot store the failure (%s)", job_id, store_exc.__class__.__name__
                 )
+
+    def _count_second_try(self, job_id: str, outcome: Outcome) -> None:
+        if outcome.note is not None:
+            log.info("remediation %s: %s", job_id, outcome.note)
+            SECOND_TRIES.labels(result="no_time").inc()
+        elif len(outcome.tries) > 1:
+            chain = outcome.tries[1].chain
+            answered = chain is not None and outcome.tries[1].answered
+            SECOND_TRIES.labels(result=_result(chain) if chain and answered else "no_answer").inc()
 
     async def _finish(self, job_id: str, **values: Any) -> bool:
         """Store a job's final state; False (logged) when a sweep already failed it as interrupted."""

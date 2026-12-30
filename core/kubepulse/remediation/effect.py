@@ -49,7 +49,9 @@ from kubepulse.prechange.checks.webhook_blocks_on_failure import (
 )
 from kubepulse.prechange.findings import Finding
 from kubepulse.remediation.gitops.jsonpatch import PatchError, json_equal
+from kubepulse.remediation.hidden import dropped
 from kubepulse.remediation.kinds import type_problem
+from kubepulse.remediation.pack import named_annotations
 from kubepulse.remediation.patched import (
     SCALED_KINDS,
     CannotSimulateError,
@@ -153,7 +155,8 @@ def check_incident(
     """
     texts = tuple(evidence)
     try:
-        change = _change(patch, objects, whole_cluster=whole_cluster)
+        # A rollback KubePulse computed undoes a recorded change, so it drops nothing by accident.
+        change = _change(patch, objects, whole_cluster=whole_cluster, keep=None if computed else frozenset())
         if isinstance(change, Effect):
             guess = None if computed or change.result == "fail" else _guess_in_new_object(patch, texts)
             return guess or change
@@ -259,9 +262,33 @@ def _namespace_of(obj: Mapping[str, Any]) -> str:
     return str((obj.get("metadata") or {}).get("namespace") or "")
 
 
+def _drops_hidden(
+    before: Mapping[str, Any],
+    patch: Mapping[str, Any],
+    after: Mapping[str, Any] | None,
+    keep: frozenset[str],
+) -> Effect | None:
+    """Rule 3: the patch replaces or removes a whole map or list, and with it entries whose values the
+    model could not see. The names are said, never the values."""
+    lost = dropped(before, patch, after, keep) if after is not None else {}
+    if not lost:
+        return None
+    (where, names), *more = lost.items()
+    others = f" (and more in {_count(len(more), 'other place')})" if more else ""
+    return _fail(
+        f"the patch would drop {_names(names)} from {where}{others}, and KubePulse hides the values: "
+        "it must change single entries instead"
+    )
+
+
 def _change(
-    patch: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]], *, whole_cluster: bool
+    patch: Mapping[str, Any],
+    objects: Mapping[str, Mapping[str, Any]],
+    *,
+    whole_cluster: bool,
+    keep: frozenset[str] | None,
 ) -> _Change | Effect:
+    """`keep`: the annotations whose values the question showed; None for a patch no model wrote."""
     target = patch.get("target") or {}
     group, kind = api_group(str(target.get("apiVersion") or "")), str(target.get("kind") or "")
     if is_excluded_kind(group, kind):
@@ -283,6 +310,9 @@ def _change(
     if after is not None:
         if json_equal(comparable(before), comparable(after)):
             return _fail(f"the patch changes nothing: the {kind} already is like this")
+        drops = _drops_hidden(before, patch, after, keep) if keep is not None else None
+        if drops is not None:
+            return drops
         refused = _refused(before, after)
         if refused is not None:
             return _fail(refused)
@@ -428,7 +458,8 @@ def _finding_effect(
     removed = entry is not None and entry.check_kind == "api_removed"
     if removed and about is not None and all(subject.get(k) == target.get(k) for k in ("kind", "name")):
         return _removed_version(finding, snapshot.by_key, about, patch)
-    change = _change(patch, snapshot.by_key, whole_cluster=True)
+    keep = named_annotations(finding.get("field"))
+    change = _change(patch, snapshot.by_key, whole_cluster=True, keep=keep)
     if isinstance(change, Effect):
         return change
     if entry is None:
@@ -976,6 +1007,9 @@ def _removed_version(
     after = patched_object(before, patch)
     if after is None:
         return _unknown(f"the patch deletes the {_key_label(about)}, and nothing says what still needs it")
+    drops = _drops_hidden(before, patch, after, named_annotations(finding.get("field")))
+    if drops is not None:
+        return drops
     wrong = type_problem(str(after.get("apiVersion") or ""), kind, after)
     if wrong is not None and wrong != type_problem(str(before.get("apiVersion") or ""), kind, before):
         return _fail(f"the patch does not apply: {wrong}")

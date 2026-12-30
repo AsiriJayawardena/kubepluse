@@ -41,7 +41,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
 
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
@@ -87,6 +87,13 @@ class ChainResult:
     answer: dict[str, Any] | None
     steps: list[dict[str, str]]
     unsafe: list[dict[str, Any]] = field(default_factory=list)
+    readable: bool = True  # False: the answer holds no JSON object
+    wrote_patch: bool = False  # the model proposed a change, whatever the checks said about it
+
+    @property
+    def failed(self) -> dict[str, str] | None:
+        """The step that stopped the answer."""
+        return next((s for s in self.steps if s["status"] == "fail"), None)
 
     @property
     def valid(self) -> bool:
@@ -212,21 +219,41 @@ def fail(name: str, detail: str) -> dict[str, str]:
     return {"name": name, "status": "fail", "detail": _short(detail)}
 
 
-def schema_check(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
-    """The answer parsed and checked against a prompt's JSON Schema: (the object, a passing `schema`
-    step), or (None, the failing step). Rules a schema cannot say are the caller's."""
+def _closest(error: ValidationError) -> ValidationError:
+    """Inside an `anyOf`, the error of the branch that takes this type of value: "patch/format is
+    missing" says more than "the patch fits none of the given schemas"."""
+    while error.validator == "anyOf":
+        inner = [e for e in error.context or () if e.validator != "type" or e.relative_path]
+        if not inner:
+            break
+        error = min(inner, key=lambda e: [str(p) for p in e.absolute_path])
+    return error
+
+
+def _read(content: str) -> tuple[Any, dict[str, str] | None]:
+    """The JSON value in an answer, or the failing `schema` step when there is none."""
     try:
-        answer = parse_answer(content)
+        return parse_answer(content), None
     except AnswerTooDeepError as exc:
         return None, fail("schema", str(exc))
     except ValueError as exc:
         return None, fail("schema", f"not JSON: {exc}")
+
+
+def schema_check(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    """The answer parsed and checked against a prompt's JSON Schema: (the object, a passing `schema`
+    step), or (None, the failing step). Rules a schema cannot say are the caller's."""
+    answer, unreadable = _read(content)
+    return (None, unreadable) if unreadable is not None else _matches(answer, schema)
+
+
+def _matches(answer: Any, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
     errors = sorted(
         _validator(json.dumps(schema, sort_keys=True)).iter_errors(answer),
         key=lambda e: list(e.absolute_path),
     )
     if errors:
-        first = errors[0]
+        first = _closest(errors[0])
         where = "/".join(str(p) for p in first.absolute_path) or "<root>"
         more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
         return None, fail("schema", f"{where}: {first.message}{more}")
@@ -235,8 +262,9 @@ def schema_check(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any
     return answer, {"name": "schema", "status": "pass", "detail": "the answer matches the schema"}
 
 
-def _schema_step(content: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
-    answer, step = schema_check(content, schema)
+def _schema_step(written: Any, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
+    """`written` is the answer as parsed; the rules a schema cannot say are checked here too."""
+    answer, step = _matches(written, schema)
     if answer is None:
         return None, step
     if answer["status"] == "ok":
@@ -391,9 +419,14 @@ def run_chain(
     flags. `entry` and `snapshot` are what the pack was built from. The finding's object is the only
     one a patch may delete whole."""
     finding_object = dict(finding.get("object") or {})
-    answer, schema_step = _schema_step(content, schema)
+    written, unreadable = _read(content)
+    if not isinstance(written, Mapping):
+        step = unreadable or _matches(written, schema)[1]
+        return ChainResult(None, [step, *_not_run(STEPS[1:])], readable=False)
+    wrote_patch = bool(written.get("patch")) and written.get("status") != "insufficient_context"
+    answer, schema_step = _schema_step(written, schema)
     if answer is None:
-        return ChainResult(None, [schema_step, *_not_run(STEPS[1:])])
+        return ChainResult(None, [schema_step, *_not_run(STEPS[1:])], wrote_patch=wrote_patch)
 
     hydrated: dict[str, Any] = redactor.rehydrate(answer)
     patch = hydrated.get("patch")
@@ -410,7 +443,7 @@ def run_chain(
                 "a patch may delete only the finding's own object; this one deletes the whole "
                 f"{target.get('kind') or 'object'} {target.get('name') or ''}".rstrip(),
             )
-            return ChainResult(None, [refused, *_not_run(STEPS[1:])], unsafe)
+            return ChainResult(None, [refused, *_not_run(STEPS[1:])], unsafe, wrote_patch=wrote_patch)
     if hydrated["status"] != "ok":
         steps = [
             schema_step,
@@ -421,7 +454,7 @@ def run_chain(
             },
             *_not_run(STEPS[2:], "no patch to check"),
         ]
-        return ChainResult(hydrated, steps, unsafe)
+        return ChainResult(hydrated, steps, unsafe, wrote_patch=wrote_patch)
     assert isinstance(patch, Mapping)  # noqa: S101 - the schema step requires a patch with status ok
     steps = [
         schema_step,
@@ -434,4 +467,4 @@ def run_chain(
             effect=lambda: check_finding(finding, entry, snapshot, patch),
         ),
     ]
-    return ChainResult(hydrated, steps, unsafe)
+    return ChainResult(hydrated, steps, unsafe, wrote_patch=wrote_patch)

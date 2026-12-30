@@ -442,7 +442,8 @@ def _override_document(row: SettingsOverride) -> dict[str, Any]:
 
 
 def remediation_document(row: Remediation) -> dict[str, Any]:
-    """The `Remediation` shape of `GET /api/v1/remediations/{id}` (api.md, "Remediation jobs")."""
+    """The `Remediation` shape of `GET /api/v1/remediations/{id}` (api.md, "Remediation jobs"). It has the
+    number of tries; `Store.remediation_tries` has what came of each."""
     return {
         "id": row.id,
         "finding_id": row.finding_id,
@@ -458,6 +459,7 @@ def remediation_document(row: Remediation) -> dict[str, Any]:
         "error": row.error,
         "suggestion": row.suggestion,
         "validation": row.validation,
+        "tries": len(row.tries) if row.tries else None,
         "pack": row.pack,
         "provider_calls": row.provider_calls,
         "pull_request": row.pull_request,
@@ -1719,6 +1721,12 @@ class Store:
         with self._read("remediation_get") as session:
             row = session.get(Remediation, remediation_id)
             return remediation_document(row) if row is not None else None
+
+    def remediation_tries(self, remediation_id: str) -> list[dict[str, Any]]:
+        """Every answer of a job with its checks (data-formats §6 "Second try"); [] when it has none."""
+        with self._read("remediation_tries") as session:
+            row = session.get(Remediation, remediation_id)
+            return list(row.tries or []) if row is not None else []
 
     def list_remediations(self, finding_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         """A finding's newest jobs first."""

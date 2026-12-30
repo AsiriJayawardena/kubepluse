@@ -267,6 +267,10 @@ def _remediate_misuse(args: argparse.Namespace) -> str | None:
         return "--finding and --current belong to --target"
     if args.mode == "text" and (args.by or args.none or args.keep_dropped):
         return "--by, --none and --keep-dropped need --mode list"
+    if args.second_try and (args.mode != "text" or args.incident):
+        return (
+            "--second-try needs --mode text and --target: it is for a patch that a model writes for a finding"
+        )
     if not asks and (given or args.none or args.audit or args.evidence):
         return f"--by {args.by} asks no model: leave out the options for one"
     if asks and not given:
@@ -359,6 +363,7 @@ def _cmd_remediate(args: argparse.Namespace) -> int:
         none=args.none or "listed",
         seed=args.seed,
         keep_dropped=args.keep_dropped,
+        second_try=args.second_try or "off",
         policy=policy,
         temperature=args.temperature,
         max_tokens=args.max_tokens,
@@ -381,6 +386,7 @@ def _cmd_remediate(args: argparse.Namespace) -> int:
 
 def _add_remediate_parser(commands: Any) -> None:
     from kubepulse.fixes.choose import NONE_WAYS
+    from kubepulse.remediation.again import SECOND_TRIES
     from kubepulse.remediation.pack import EVIDENCE_LEVELS
 
     p = commands.add_parser(
@@ -423,6 +429,12 @@ def _add_remediate_parser(commands: Any) -> None:
         "--keep-dropped",
         action="store_true",
         help="Experiments: leave changes that would be dropped on the list",
+    )
+    p.add_argument(
+        "--second-try",
+        choices=SECOND_TRIES,
+        help="--mode text: when a check stops the patch, ask once more and say why (reason), or only that "
+        "it was not accepted (plain), or keep it at one request (off, the default)",
     )
     p.add_argument(
         "--seed",

@@ -30,8 +30,8 @@ from kubepulse.fixes.choose import (
     by_rules,
     prepare_finding,
     prepare_incident,
-    provider_call,
 )
+from kubepulse.fixes.choose import provider_call as pick_call
 from kubepulse.fixes.evidence import estimate_tokens
 from kubepulse.fixes.for_incidents import IncidentCase, incident_case, revision_number
 from kubepulse.fixes.model import ADVICE_ONLY, Candidate, Plan, Policy
@@ -45,7 +45,8 @@ from kubepulse.incidents.signals import (
     workload_from_object,
 )
 from kubepulse.kb.model import KBEntry
-from kubepulse.remediation.engine import EngineConfig, Outcome, suggest, suggestion_document
+from kubepulse.remediation.again import SecondTry
+from kubepulse.remediation.engine import EngineConfig, Try, provider_call, suggest, tries_document
 from kubepulse.remediation.incident import (
     AnalysisConfig,
     IncidentPackInputs,
@@ -80,6 +81,7 @@ class Options:
     none: NoneWay = "listed"
     seed: int = 0  # for the order of the list, the random pick and the model
     keep_dropped: bool = False
+    second_try: SecondTry = "off"  # a written patch that a check stopped: `off` keeps it at one request
     policy: Policy = ADVICE_ONLY
     temperature: float = 0.2
     max_tokens: int | None = None  # None: LIST_TOKENS or TEXT_TOKENS
@@ -143,7 +145,8 @@ class Written:
     pack: Mapping[str, Any]
     patch: Mapping[str, Any] | None = None
     error: str | None = None
-    parts: Mapping[str, Any] = field(default_factory=dict)  # suggestion and validation, or analysis
+    # The suggestion and its validation with every try, or the analysis.
+    parts: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -172,26 +175,22 @@ class StoredFinding:
         return prepare_finding(plan, self.finding, self.entry, self.snapshot, config)
 
     async def written_by(self, provider: LLMProvider, options: Options, calls: Calls) -> Written:
-        """The free-text suggestion of §6, checked like the product's."""
+        """The free-text suggestion of §6, checked like the product's. With `second_try`, a patch that a
+        check stopped gets one more answer."""
         suggestion_id = f"s_{secrets.token_hex(8)}"
         config = EngineConfig(
             temperature=options.temperature,
             max_tokens=options.answer_tokens,
             seed=options.seed,
             level=options.level,
+            second_try=options.second_try,
         )
 
-        async def audit(outcome: Outcome, attempt: Attempt, number: int) -> None:
-            record = call_record(
-                attempt,
-                provider,
-                kind="remediation",
-                params=config.params(structured_output=attempt.structured_output, attempt=number),
-                prompt_sha256=outcome.prompt_sha256,
-                prompt_redacted=outcome.prompt_redacted,
-                suggestion_id=suggestion_id,
+        async def audit(asked: Try, attempt: Attempt, number: int) -> None:
+            record = provider_call(
+                asked, attempt, number, provider=provider, config=config, suggestion_id=suggestion_id
             )
-            calls.add(record, outcome.messages)
+            calls.add(record, asked.messages)
 
         grounded = options.level != "object"
         outcome = await suggest(
@@ -204,21 +203,22 @@ class StoredFinding:
             on_attempt=audit,
         )
         pack = outcome.pack.stored()
-        if (chain := outcome.chain) is None:
-            return Written("no_answer", pack, error=outcome.error)
-        parts: dict[str, Any] = {"validation": chain.report(suggestion_id)}
-        if (answer := chain.answer) is None:
-            return Written("rejected", pack, error="the answer does not match the schema", parts=parts)
-        parts["suggestion"] = suggestion_document(
+        tries = tries_document(
+            outcome,
             suggestion_id=suggestion_id,
             finding_id=str(self.finding["id"]),
-            provider=provider.name,
-            model=outcome.model or provider.model,
+            provider=provider,
             grounded=grounded,
-            prompt_version=config.prompt_version,
-            answer=answer,
             created_at=utc_now(),
         )
+        parts: dict[str, Any] = {"tries": tries}
+        if (chain := outcome.chain) is None:
+            return Written("no_answer", pack, error=outcome.error, parts=parts)
+        parts.update(
+            {key: one[key] for one in tries if one["counts"] for key in ("suggestion", "validation")}
+        )
+        if (answer := chain.answer) is None:
+            return Written("rejected", pack, error="the answer does not match the schema", parts=parts)
         patch = answer.get("patch")
         if answer.get("status") != "ok" or patch is None:
             return Written("none", pack, parts=parts)
@@ -397,7 +397,9 @@ async def remediate(
     """The §12 document. `provider` may be None when no model is asked."""
     if options.asks_a_model and provider is None:
         raise InputError("a model has to answer, and none is given")
-    empty = ("result", "plan", "pack", "choice", "suggestion", "analysis", "validation", "fix")
+    if options.second_try != "off" and not (options.mode == "text" and isinstance(case, StoredFinding)):
+        raise InputError("a second try is for a patch that a model writes for a finding")
+    empty = ("result", "plan", "pack", "choice", "suggestion", "analysis", "validation", "tries", "fix")
     document: dict[str, Any] = {
         "format": FORMAT,
         "kubepulse_version": __version__,
@@ -433,7 +435,7 @@ async def _pick(case: Case, options: Options, provider: LLMProvider | None, call
         listed["pack"] = prepared.evidence.stored()
 
         async def audit(question: Question, attempt: Attempt, number: int) -> None:
-            record = provider_call(question, attempt, number, provider=provider, config=options.choose)
+            record = pick_call(question, attempt, number, provider=provider, config=options.choose)
             calls.add(record, question.messages)
 
         choice = await ask(prepared, provider, on_attempt=audit)
@@ -486,6 +488,7 @@ def _settings(options: Options, provider: LLMProvider | None) -> dict[str, Any]:
         "none": options.none if lists and options.asks_a_model else None,
         "seed": options.seed,
         "keep_dropped": options.keep_dropped,
+        "second_try": None if lists else options.second_try,
         "provider": provider.name if provider else None,
         "model": provider.model if provider else None,
         "temperature": options.temperature if provider else None,

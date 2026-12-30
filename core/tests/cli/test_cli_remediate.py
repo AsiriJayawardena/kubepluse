@@ -14,6 +14,7 @@ from kubepulse.snapshot.writer import write_snapshot
 
 from conftest import S1_POSITIVE, SCHEMA_PATH, TEST_KB
 from openaistub import StubProvider, completion, error
+from remediationfixtures import as_content, s1_answer, s1_patch
 
 KB = ["--kb", str(TEST_KB), "--schema", str(SCHEMA_PATH)]
 S1 = ["remediate", "--snapshot", str(S1_POSITIVE), "--target", "1.24", *KB]
@@ -75,6 +76,38 @@ def test_a_model_over_http_then_the_same_run_from_its_audit_file(
     assert repeated["plan"] == document["plan"]
     for part in ("candidate_id", "explanation", "model"):
         assert repeated["choice"][part] == document["choice"][part]
+
+
+@pytest.mark.parametrize("how", ["reason", "plain", None])
+def test_a_second_try_over_http_and_from_its_audit_file(how: str | None, tmp_path: Path) -> None:
+    same = [{"op": "replace", "path": "/spec/peerSelector", "value": "has(node-role.kubernetes.io/master)"}]
+    answers = [completion(as_content(s1_answer(patch=s1_patch(same)))), completion(as_content(s1_answer()))]
+    audit, out, fix = tmp_path / "audit.jsonl", tmp_path / "result.json", tmp_path / "fix.json"
+    command = [*S1, "--mode", "text", *(["--second-try", how] if how else [])]
+    with StubProvider(answers) as stub:
+        model = ["--base-url", stub.base_url, "--model", "stub", "--audit", str(audit)]
+        assert main([*command, *model, "--out", str(out), "--fix", str(fix)]) == 0
+    document = read(out)
+    assert document["settings"]["second_try"] == (how or "off")
+    assert document["result"] == ("fix" if how else "rejected")
+    assert len(stub.requests) == len(document["tries"]) == (2 if how else 1)
+    assert len(audit.read_text(encoding="utf-8").splitlines()) == len(stub.requests)
+    assert read(fix) == document["fix"]
+    if how:
+        assert [m["role"] for m in stub.requests[1].body["messages"]] == [
+            "system",
+            "user",
+            "assistant",
+            "user",
+        ]
+
+    again = tmp_path / "again.json"
+    assert main([*command, "--replay", str(audit), "--out", str(again)]) == 0
+    repeated = read(again)
+    assert [t["validation"]["steps"] for t in repeated["tries"]] == [
+        t["validation"]["steps"] for t in document["tries"]
+    ]
+    assert repeated["fix"]["patch"] == document["fix"]["patch"]
 
 
 def test_a_failed_request_is_exit_1_with_the_result_and_every_request_on_record(tmp_path: Path) -> None:
@@ -167,6 +200,8 @@ def test_what_could_be_approved(tmp_path: Path, capsys: pytest.CaptureFixture[st
         (["--by", "rules", "--base-url", "http://x"], "asks no model"),
         (["--mode", "text", "--by", "rules"], "need --mode list"),
         (["--mode", "text", "--keep-dropped"], "need --mode list"),
+        (["--replay", str(SCHEMA_PATH), "--second-try", "reason"], "needs --mode text"),
+        (["--by", "rules", "--second-try", "off"], "needs --mode text"),
         (["--base-url", "http://x", "--model", "m"], "--audit"),
         (["--base-url", "http://x", "--audit", "a"], "needs --model"),
         (["--base-url", "x:8080", "--model", "m", "--audit", "a"], "http://"),
@@ -189,6 +224,8 @@ def test_options_that_make_no_sense_are_refused(
 
 def test_an_incident_has_no_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     command = incident(tmp_path, s14())
+    assert main([*command, "--mode", "text", "--replay", "x", "--second-try", "reason"]) == 2
+    assert "--target" in capsys.readouterr().err
     assert main([*command, "--by", "rules", "--finding", "f_1"]) == 2
     assert "belong to --target" in capsys.readouterr().err
     with pytest.raises(SystemExit) as stopped:

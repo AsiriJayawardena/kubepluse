@@ -1,0 +1,38 @@
+{
+  "case": "c03",
+  "cluster": "kubepulse-default-v1-23-fix1",
+  "cni": "default",
+  "cni_version": "kindnet (bundled with the node image)",
+  "context": "kind-kubepulse-default-v1-23-fix1",
+  "format": "kubepulse-run-manifest/v1",
+  "git_dirty": true,
+  "git_sha": "1a14fddf9992724d97278c6cf28b88dafaf391e8",
+  "images": {
+    "extra": "public.ecr.aws/docker/library/caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17",
+    "node": "kindest/node:v1.23.17@sha256:59c989ff8a517a93127d4a536e7014d28e235fb3529d9fba91b3951d461edfdb",
+    "probe": "quay.io/prometheus/node-exporter:v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706"
+  },
+  "kb_tag": null,
+  "kind_version": "v0.20.0",
+  "mode": "e3-snapshot",
+  "models": {},
+  "moment": "healthy, before the change",
+  "node_image": "kindest/node:v1.23.17@sha256:59c989ff8a517a93127d4a536e7014d28e235fb3529d9fba91b3951d461edfdb",
+  "profile": "default-v1-23",
+  "required_kind_version": "v0.20.0",
+  "scenario": null,
+  "seed": null,
+  "snapshot_id": "785c18ebf68508f1",
+  "tool_versions": {
+    "bash": "5.1.16(1)-release",
+    "docker_client": "29.1.3",
+    "docker_server": "29.1.3",
+    "git": "git version 2.34.1",
+    "helm": "v3.19.2+g8766e71",
+    "kind": "kind v0.20.0 go1.20.4 linux/amd64",
+    "kubectl": "Client Version: v1.31.4",
+    "os": "Linux 6.8.0-1077-azure x86_64",
+    "python": "Python 3.10.12"
+  },
+  "written_at": "2026-12-30T18:48:20.385Z"
+}

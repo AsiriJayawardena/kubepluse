@@ -154,6 +154,8 @@ remediation:
   grounding:
     releaseNotes: {enabled: true, source: bundled}   # R items: top 3 passages of the bundled Kubernetes CHANGELOG index (1.24 onwards) for the releases in (current, target]; grounded packs only, never the E3 baseline; `bundled` is the only source (data-formats §6)
     maxContextTokens: 6000        # budget for the pack's item texts, at 4 characters per token
+  suggest:
+    secondTry: reason             # reason | off. When a check stops a patch that the model wrote: ask it once more and say why ("The second try" below; data-formats §6)
   validation:
     kubeconform: true             # in-cluster: reported as skipped until core bundles offline schemas
     dryRun: false                 # opt-in in-cluster server-side dry-run; adds create/patch RBAC on enumerated kinds plus a dry-run-only admission guard (security-privacy skill). Reported as skipped until the chart ships that RBAC and guard
@@ -219,7 +221,7 @@ remediation:
     preset: default               # tiny | default | better | large (table below). There is no 3B preset (licence, below)
     custom: {url: "", sha256: "", alias: ""}   # url set = use this file instead of the preset: https only, sha256 (64 hex) required, alias defaults to custom-model
     timeoutSeconds: 300           # rendered as core's remediation.provider.timeoutSeconds while enabled (measured: one answer took 175 s on a laptop CPU). A user-set remediation.provider.timeoutSeconds other than 120 is a render error: set this instead
-    contextSize: 12288            # llama-server --ctx-size (tokens, one slot). The prompt (up to grounding.maxContextTokens of evidence plus instructions) and the answer (provider.maxTokens) must fit: NOTES.txt warns when contextSize is below their sum, so lower grounding.maxContextTokens or raise this (memory grows with it)
+    contextSize: 12288            # llama-server --ctx-size (tokens, one slot). The prompt (up to grounding.maxContextTokens of evidence plus instructions) and the answer (provider.maxTokens) must fit: NOTES.txt warns when contextSize is below their sum, so lower grounding.maxContextTokens or raise this (memory grows with it). With suggest.secondTry the first answer is part of the second prompt, so NOTES.txt counts provider.maxTokens twice
     threads: 0                    # llama-server --threads; 0 = the server decides
     resources: {cpu: "1", memory: "", memoryLimit: ""}       # request 1 CPU; optional cpuLimit (none by default: a CPU quota throttles inference). memory "" = what the preset needs ("Memory" below)
     storage: {size: "", storageClass: ""}                  # PVC for the model file. size "" = what the preset needs: 5Gi, and 10Gi for large ("Volume" below)
@@ -293,6 +295,16 @@ Core reaches a model server inside the cluster the way it reaches the metrics st
 - **For each request**, a retry included, core asks for the addresses again and tries them in order until one accepts the connection. An address that does not answer costs at most 5 s while another one is left to try. Together they are one audited attempt, and `timeoutSeconds` bounds all of it, the name lookup included.
 - **What it cannot do.** Core sends the provider no pings, so the last good DNS answer is as old as the last request to it: it helps a hosted endpoint only when core used that endpoint within `maxStaleMinutes`. A Service with a ClusterIP does not depend on it. With the routes between nodes gone, an address is not enough either: the model server's pod must run on core's node (`remediation.localModel`, "Near core").
 - **Reported** as `kubepulse_core_provider_address{mode}` (api.md, "Series catalogue"). No address is logged, audited or served, and no error names one.
+
+## The second try (`remediation.suggest.secondTry`)
+
+"Suggest a fix" lets the model write a patch, and code checks it. When a check stops the patch, core asks the same model once more, with its first answer and what the check found (data-formats §6, "Second try"). The second answer counts, whether it is better or worse. `off` keeps it at one request. The setting is for suggestions only: the pick of a fix (`remediation.fix`) and "Explain with AI" ask once.
+
+- **What is sent.** The second request holds the first one again, plus the answer and a few sentences, and goes through the same redaction and audit. For a hosted provider it costs about as much again.
+- **Time.** One job covers both answers, and its limit does not change: `provider.timeoutSeconds` times 4, plus 120 s (600 s with the default 120 s; 1,320 s with the in-cluster model's 300 s; 3,720 s with 900 s, as advised for the preset `large`). The second question is sent only while at least `timeoutSeconds` of that is left, so that a full answer still fits, and it is cut off at the limit. Only a provider that first made core wait and retry (429, 5xx) uses that much. When the time does not allow a second try, or it brings no answer, the first answer stays.
+- **On CPUs** one answer takes about 1 to 3 minutes, and up to 5 with the preset `large`. A suggestion with a second try therefore takes about twice as long. For that time the job counts toward `limits.concurrentJobs`, and the in-cluster server, which answers one question at a time, keeps other questions waiting. Choose `off` when that matters more than a better patch.
+- **Context.** The second prompt holds the first answer, so the model's context has to hold `grounding.maxContextTokens`, the instructions and `provider.maxTokens` twice. A server that refuses a prompt as too long costs the second try, not the suggestion.
+- **Self-metric:** `kubepulse_core_remediation_second_tries_total{result}` (`valid`, `invalid`, `insufficient_context`, `no_answer`, `no_time`).
 
 ## Pull-request mode (`remediation.gitops`)
 

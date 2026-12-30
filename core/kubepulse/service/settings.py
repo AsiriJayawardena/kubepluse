@@ -449,6 +449,13 @@ class GroundingConfig(_Model):
     max_context_tokens: int = Field(default=6000, ge=1)
 
 
+class SuggestConfig(_Model):
+    """What happens when a check stops the patch that a model wrote (data-formats section 6, "Second try").
+    `plain` exists for `kubepulse remediate` only."""
+
+    second_try: Literal["reason", "off"] = "reason"
+
+
 class PolicyConfig(_Model):
     engine: Literal["none", "kyverno", "conftest"] = "none"
     policies: list[str] = Field(default_factory=list)
@@ -537,6 +544,7 @@ class RemediationConfig(_Model):
     mode: Literal["none", "advise", "pull-request"] = "advise"
     provider: ProviderConfig = Field(default_factory=ProviderConfig)
     grounding: GroundingConfig = Field(default_factory=GroundingConfig)
+    suggest: SuggestConfig = Field(default_factory=SuggestConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     gitops: GitopsConfig = Field(default_factory=GitopsConfig)
     fix: FixConfig = Field(default_factory=FixConfig)

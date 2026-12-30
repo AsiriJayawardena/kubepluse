@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from kubepulse.store.db import current_revision, downgrade, sqlite_engine, upgrade
 from kubepulse.store.repo import (
@@ -112,6 +112,43 @@ def test_v0003_upgrades_a_populated_v0002_store_and_downgrades_cleanly(tmp_path:
     upgrade(engine)
     assert store.get_remediation("s_1") is None  # recreated empty
     upgrade(engine)  # idempotent
+
+
+def test_v0015_keeps_earlier_jobs_and_downgrades_cleanly(tmp_path: Path) -> None:
+    engine = sqlite_engine(tmp_path / "m.db")
+    upgrade(engine, "0014")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO remediations (id, finding_id, state, grounded, provider, model, prompt_version, "
+                "requested_by, provider_calls, created_at, updated_at) VALUES ('s_1', 'f_a', 'completed', 1, "
+                "'replay', 'm', 'remediate.v1', 'token', 1, :ts, :ts)"
+            ),
+            {"ts": "2026-12-30T10:00:00Z"},
+        )
+    upgrade(engine, "0015")
+    store = Store(engine)
+    earlier = store.get_remediation("s_1")
+    assert earlier is not None
+    assert (earlier["state"], earlier["tries"]) == ("completed", None)
+    assert store.remediation_tries("s_1") == []
+    downgrade(engine, "0014")
+    assert "tries" not in {c["name"] for c in inspect(engine).get_columns("remediations")}
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM remediations")).scalar() == 1
+
+
+def test_every_try_is_kept_and_the_job_says_how_many(store: Store) -> None:
+    start(store, "s_1")
+    tries = [{"try": 1, "counts": False, "suggestion": {"id": "s_1"}}, {"try": 2, "counts": True}]
+    doc = store.update_remediation("s_1", tries=tries[:1])
+    assert doc is not None
+    assert doc["tries"] == 1
+    doc = store.update_remediation("s_1", state="completed", tries=tries)
+    assert doc is not None
+    assert doc["tries"] == 2
+    assert store.remediation_tries("s_1") == tries
+    assert store.remediation_tries("s_unknown") == []
 
 
 # ---------------------------------------------------------------- jobs and limits

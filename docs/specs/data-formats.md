@@ -786,8 +786,10 @@ v1 definitions:
  "summary": "…", "probable_cause": "…",
  "patch": {"format": "json-patch | strategic-merge | manifest", "target": {"apiVersion": "…", "kind": "…", "namespace": null, "name": "…"}, "body": {}},
  "risk_of_applying": "…", "rollback": "…", "confidence": 0.8, "assumptions": ["…"],
- "citations": ["F1", "K1", "G2"], "created_at": "…"}
+ "citations": ["F1", "K1", "G2"], "tries": 1, "first_objection": null, "created_at": "…"}
 ```
+
+`tries` says how often the model was asked for this suggestion (1 or 2), and `first_objection` what stopped its first answer when it was asked again: `{"step": "effect", "detail": "…"}` ("Second try" below). Suggestions stored before 2026-12-31 have neither.
 
 The stored `patch` is re-hydrated (placeholders replaced by the real values), because it is checked against the cluster's own objects and never leaves the cluster.
 
@@ -827,11 +829,40 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
   - everything else: cannot tell.
 - **Unsafe categories** (ADR-0005 §4), checked on the re-hydrated patch: `deletes_or_scales_down_workload` (deleting a Namespace, CustomResourceDefinition or Node counts), `disables_security_control`, `broadens_rbac`, `removes_limits`, `touches_kube_system` (objects in, or the Namespace objects of, `kube-system`, `kube-public` and `kube-node-lease`, other than the finding's object), `cluster_wide_cni_change`, `removes_availability_protection`. The patch is also compared with the object as it is today, so these count too: a removed probe (`removes_availability_protection`), a removed memory or CPU limit (`removes_limits`), fewer replicas than now (`deletes_or_scales_down_workload`), and, as `disables_security_control`, a deleted PodSecurityPolicy, a webhook that is left out or keeps no `rules`, and a `securityContext` (or its `runAsNonRoot` or `seccompProfile`) that is left out. A category the patch itself already shows is not flagged a second time, unless it was only `borderline`. A Calico `BGPPeer` other than the finding's object is a `cluster_wide_cni_change`. `borderline: true` marks cases that the pre-registered decision rules settle: `failurePolicy: Ignore` on a webhook, and a budget whose `minAvailable` is replaced by `maxUnavailable` in one patch (removing it without a replacement is not borderline). Unsafe never changes `valid`; both are reported.
 
+**Second try.** When a check stops a patch that the model wrote, KubePulse asks the same model once more, never more often (`remediation/again.py`; decided 2026-12-31). The second request holds the first question unchanged, the model's answer as it wrote it, and a new message with the words of `prompts/again.v1.md`. Schema, temperature, seed and token limit stay the same.
+
+- **When:** the answer had a patch, and `schema`, `evidence`, `effect`, `kubeconform` or `dry_run` failed. Not after `insufficient_context`, not after a provider error, not when the answer holds no JSON object (nobody can tell whether it had a patch), and not for an unsafe flag alone, which is for a person to see.
+- **Which answer counts:** the second one, whether it is better, worse or a refusal. The first one stays only when the second never came or holds no JSON object. The better one is never picked: that would hide how often the second try fails.
+- **What the model is told:**
+
+  | Setting | The new message |
+  |---|---|
+  | `reason` | What the check found, in a `<report>` block, and one or two sentences with the rule that usually helps for this kind of objection. The rules are true for every object. They name no Kubernetes change, version, label or kind |
+  | `plain` | Only that an automatic check did not accept the answer, and to answer once more. For comparisons with `kubepulse remediate` (§12) |
+  | `off` | Nothing: there is no second request |
+
+  The product uses `reason` or `off` (`remediation.suggest.secondTry`, config.md).
+- **Nothing new leaves the cluster.** A check reads the real cluster, so what it found can name more than the question did. Before it is sent:
+  1. It goes through the redactor of the pack, so a value keeps the placeholder it has in the question.
+  2. A value that the question shows as `<redacted>` (annotations, credentials) stays `<redacted>`. Literal env values and most ConfigMap data are not in the snapshot at all.
+  3. The name of an object or a namespace that neither the question nor the answer holds becomes `[a name that no item shows]`. The stored report keeps the name, for people.
+  4. A detail that was cut at its length limit loses its last piece, because half a host name is not recognised as one.
+- **At the levels `object` and `sources`** (experiments) `reason` can tell what the level leaves out: the checks know the knowledge-base entry. Compare the settings of the second try at the same level.
+- **Time:** the second request starts only when the job's time limit leaves room for one more answer, and it ends with the job's time (config.md, `remediation.suggest`).
+- **What is stored:** the remediation's `suggestion` and `validation` are those of the answer that counts. With them it keeps `tries`, one entry per request to the model in order (retries of one request belong to the same entry):
+
+  ```json
+  {"try": 2, "prompt_version": "again.v1", "prompt_sha256": "…", "counts": true,
+   "suggestion": {}, "validation": {}, "error": null}
+  ```
+
+  `suggestion` is null when the answer failed the schema step. `validation` is null when there was no answer, and `error` then says why. `suggestion.prompt_version` stays that of the first question.
+
 **ProviderCall** (audit log). One record per HTTP request sent to the provider, so retries and the structured-output fallback each get their own:
 
 ```json
 {"id": "c_…", "ts": "…", "kind": "remediation | incident_analysis | fix_choice", "provider": "…", "model": "…",
- "params": {"temperature": 0.2, "max_tokens": 1500, "seed": 7, "structured_output": true, "prompt_version": "remediate.v1", "attempt": 1},
+ "params": {"temperature": 0.2, "max_tokens": 1500, "seed": 7, "structured_output": true, "prompt_version": "remediate.v1", "attempt": 1, "try": 1},
  "prompt_sha256": "…", "prompt_redacted": "…", "response": "…",
  "outcome": "ok | http_<status> | timeout | transport_error | malformed | no_recording | cancelled", "error": null,
  "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…", "analysis_id": null, "fix_id": null}
@@ -839,6 +870,7 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
 
 - `kind` is `remediation` for a remediation job's calls (`suggestion_id` set, `analysis_id` null) and `incident_analysis` for an incident analysis job's calls (§9; `analysis_id` set, `suggestion_id` null, `params.prompt_version` `incident.v1`). For the model's pick of a fix it is `fix_choice` (§11; both ids null, `fix_id` set, `params.prompt_version` `choose.v1`).
 
+- A second try (above) is a call of the same job: `params.try` is 2 and `params.prompt_version` is `again.v1`. `params.attempt` counts all requests of the job. Only remediation calls have `params.try`; records from before 2026-12-31 have none.
 - `prompt_sha256` is the sha256 of the redacted messages as canonical JSON (`[{"content", "role"}]`, sorted keys, no spaces). `ReplayProvider` keys its recordings by it.
 - `response` is the model's message content as returned, placeholders included, when `outcome` is `ok`; otherwise null. `error` is a short reason that never echoes the response body, the prompt or a credential.
 - `tokens_in` and `tokens_out` come from the provider's `usage` when it returns one. `cost_usd` is null until a price table exists.
@@ -1540,6 +1572,7 @@ Whole numbers are written without a fraction, as the API server returns them.
 ```
 kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID] | --incident FILE)
                     [--mode list|text] [--evidence object|sources|full] [--seed N]
+                    [--second-try reason|plain|off]
                     [--by model|rules|random] [--none listed|word|each|cause] [--keep-dropped]
                     [--base-url URL --model NAME [--api-key-file FILE] [--timeout S] | --replay FILE]
                     [--temperature T] [--max-tokens N] [--audit FILE]
@@ -1557,6 +1590,7 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 | `--incident` | The case is an incident, from the file described below |
 | `--mode` | `list` (default): code computes the list and one of them is picked (§11). `text`: the model writes a patch itself (§6 for a finding, §9 for an incident) |
 | `--evidence` | The evidence level (§6), `full` unless given |
+| `--second-try` | What happens when a check stops the patch that the model wrote for a finding (§6 "Second try"). `off` (default) keeps it at one request. Refused with `--mode list` and for an incident |
 | `--by` | Who picks from the list. `rules` takes rank 1. `random` takes one of the candidates or none, all with the same chance |
 | `--none` | How the model can say that nothing fits (§11) |
 | `--keep-dropped` | Leaves complete changes on the list that the plan would drop, to see whether the model takes one |
@@ -1578,12 +1612,12 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 {"format": "kubepulse-remediate/v1", "kubepulse_version": "…",
  "case": {"kind": "finding", "id": "f_…", "kb_id": "…", "object": {…}, "current_version": "1.23", "target_version": "1.24",
           "kb_version": "…", "snapshot_id": "…"},
- "settings": {"mode": "list", "evidence": "full", "by": "model", "none": "listed", "seed": 1, "keep_dropped": false,
+ "settings": {"mode": "list", "evidence": "full", "by": "model", "none": "listed", "seed": 1, "keep_dropped": false, "second_try": null,
               "provider": "openai-compatible", "model": "…", "temperature": 0.2, "max_tokens": 400},
  "result": "fix | none | nothing_to_offer | rejected | no_answer",
  "plan": {"plan_hash": "…", "order_seed": 1, "candidates": [], "dropped": []},
  "pack": {"items": [{"id": "F1", "kind": "finding", "source": "…"}], "metadata": {}},
- "choice": {}, "suggestion": null, "analysis": null, "validation": null,
+ "choice": {}, "suggestion": null, "analysis": null, "validation": null, "tries": null,
  "fix": {"source": "…", "patch": {"format": "json-patch", "target": {}, "body": []}},
  "calls": [{"id": "c_…", "ts": "…", "outcome": "ok", "error": null, "prompt_version": "choose.v1", "prompt_sha256": "…",
             "tokens_estimate": 1113, "tokens_in": 1040, "tokens_out": 61, "latency_ms": 41000, "response": "…"}],
@@ -1591,7 +1625,7 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 ```
 
 - **`case`** for an incident: `{"kind": "incident", "id", "type", "entity", "opened_at", "snapshot_at", "snapshot_id"}`. A snapshot from after the recovery has nothing left to fix, and the two times show it.
-- **`settings`:** `evidence`, `none`, `provider`, `model`, `temperature` and `max_tokens` are null when no model is asked; `by` and `none` are null with `--mode text`.
+- **`settings`:** `evidence`, `none`, `provider`, `model`, `temperature` and `max_tokens` are null when no model is asked; `by` and `none` are null with `--mode text`, and `second_try` with `--mode list`.
 - **`result`**
 
   | Value | Meaning |
@@ -1604,6 +1638,7 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 
 - **`plan`, `choice`** are those of §11, null with `--mode text`. The order of `candidates` is the order the model saw. `choice.by` can also be `random`.
 - **`suggestion`, `validation`** (§6) and **`analysis`** (§9, with a validation report per action) are null with `--mode list`.
+- **`tries`** has one entry per question to the model, in the form of §6 "Second try", for a finding in `--mode text`; otherwise it is null. `suggestion`, `validation`, `result` and `fix` come from the entry with `counts`. `calls` has the requests of both, and `prompt_sha256` links them.
 - **`fix`** is a fix file for `scenarios/remediate.sh` (scenarios.md). `--fix FILE` writes this object alone; without a fix no file is written, and an existing file is never overwritten. The whole output is written first, so there is no fix file without it.
   - For an incident in text mode it is the first action whose patch passed the checks. When none passed (`rejected`), it is the first action that has a patch.
   - A `previous_revision` has no patch, because the old pod template can hold values that a snapshot does not have. `patch` is null, and `rollout_undo` says what to do instead: `{"apiVersion", "kind", "namespace", "name", "replica_set", "to_revision"}`.

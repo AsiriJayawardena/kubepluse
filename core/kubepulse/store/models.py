@@ -13,8 +13,9 @@ and `changes` (revision 0002, the change journal). Phase 3 track A1 adds `remedi
 `settings_overrides` (revision 0010), pull-request mode's `remediations.pull_request` (revision
 0011), planned maintenance's `incidents.during_maintenance` and `incidents.maintenance`
 (revision 0012), late windows' `detections.evaluated_at` and `detections.late` (revision
-0013), and approved fixes' `fixes` plus `provider_calls.fix_id` (revision 0014). Later tracks add
-their own tables in new Alembic revisions; nothing here assumes they are absent.
+0013), approved fixes' `fixes` plus `provider_calls.fix_id` (revision 0014), and the second try's
+`remediations.tries` (revision 0015). Later tracks add their own tables in new Alembic revisions;
+nothing here assumes they are absent.
 """
 
 from __future__ import annotations
@@ -186,6 +187,8 @@ class Remediation(Base):
     completed_at: Mapped[str | None] = mapped_column(TS)
     # The PullRequest of pull-request mode (data-formats §6; revision 0011); null until asked for.
     pull_request: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # Every answer with its checks (data-formats §6 "Second try"; revision 0015).
+    tries: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
     __table_args__ = (
         Index("ix_remediations_finding", "finding_id", "created_at"),

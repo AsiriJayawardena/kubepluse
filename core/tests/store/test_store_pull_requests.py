@@ -52,6 +52,7 @@ def test_revision_0011_upgrades_a_populated_store_and_downgrades_cleanly(tmp_pat
     upgrade(engine, "0011")
     assert current_revision(engine) == "0011"
     assert "pull_request" in columns(engine)
+    upgrade(engine)  # today's models read the columns later revisions add (0015: remediations.tries)
     store = Store(engine)
     job = store.get_remediation(RID)
     assert job is not None
