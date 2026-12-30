@@ -17,6 +17,12 @@ CORE_DIR = TESTS_DIR.parent
 PACKAGE_DIR = CORE_DIR / "kubepulse"
 REPO_ROOT = CORE_DIR.parent
 
+# For a core that runs its retention job at the start: the test data has fixed dates and gets older every day.
+KEEP_ALL: dict[str, Any] = {
+    "audit": {"retentionDays": 36500},
+    "core": {"changes": {"retentionDays": 36500}},
+}
+
 # Canary values. None of them, nor their base64 forms, may appear in any written snapshot file.
 CANARIES = (
     "CANARY-secret-data-7f3a",

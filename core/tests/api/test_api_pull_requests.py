@@ -25,7 +25,7 @@ from kubepulse.service.settings import parse_settings
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import Store
 
-from conftest import SCHEMA_PATH, TEST_KB
+from conftest import KEEP_ALL, SCHEMA_PATH, TEST_KB
 from githoststub import GITHUB_REPO, TOKEN, FakeGitHost
 from kubefake import KUBEPULSE_CRDS, FakeKubeClient
 from remediationfixtures import s1_answer, s1_finding, s1_objects
@@ -69,6 +69,7 @@ class Env:
         git_token.write_text(TOKEN, encoding="utf-8")
         settings = parse_settings(
             {
+                **KEEP_ALL,
                 "agent": {"enabled": False},
                 "remediation": {
                     "mode": mode,

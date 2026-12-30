@@ -32,7 +32,7 @@ from kubepulse.service.settings import parse_settings
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import Store
 
-from conftest import SCHEMA_PATH, TEST_KB
+from conftest import KEEP_ALL, SCHEMA_PATH, TEST_KB
 from kubefake import FakeKubeClient
 
 TOKEN = "s3cr3t-analysis-token"  # noqa: S105 - test token
@@ -112,7 +112,7 @@ class Env:
         )
         kb = load_kb(TEST_KB, schema_path=SCHEMA_PATH, check_fixtures=False)
         settings = parse_settings(
-            {"agent": {"enabled": False}, "incidents": {"enabled": False}, **(config or {})}
+            {**KEEP_ALL, "agent": {"enabled": False}, "incidents": {"enabled": False}, **(config or {})}
         )
         self.core = CoreService(settings, options, self.fake, self.store, kb)
         self.core.analyses.providers = {provider.name: provider}

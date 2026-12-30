@@ -37,7 +37,7 @@ from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.fixes import STATES
 from kubepulse.store.repo import Store
 
-from conftest import SCHEMA_PATH, TEST_KB
+from conftest import KEEP_ALL, SCHEMA_PATH, TEST_KB
 from kubefake import FakeKubeClient
 
 TOKEN = "s3cr3t-fix-token"  # noqa: S105 - test token
@@ -349,6 +349,7 @@ class Live:
         switch = {"enabled": True, "namespaces": ["s14"], "model": False, **fix}
         self.settings = parse_settings(
             {
+                **KEEP_ALL,
                 "agent": {"enabled": False},
                 "incidents": {"enabled": False},
                 "intelligence": {"runtime": {"enabled": False}},
@@ -487,7 +488,7 @@ def test_ended_fixes_go_with_the_audit_log(live: Live) -> None:
     )["id"]
     with live.store.engine.begin() as connection:
         connection.exec_driver_sql(
-            "UPDATE fixes SET state = 'rejected', completed_at = '2020-01-01T00:00:00Z'"
+            "UPDATE fixes SET state = 'rejected', completed_at = '1900-01-01T00:00:00Z'"
         )
     with live as client:  # the retention job runs at the start
         poll(lambda: client.get(f"/api/v1/fixes/{fix_id}").status_code == 404)
