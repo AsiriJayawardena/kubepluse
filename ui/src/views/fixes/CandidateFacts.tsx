@@ -5,7 +5,7 @@ import { KeyValueList } from '../../components/data/KeyValueList';
 import { Mono } from '../../components/data/text';
 import { StateLabel } from '../../components/status/StateLabel';
 import { formatDuration } from '../../lib/format';
-import { patchText, show } from './fixModel';
+import { patchText, sentence, show } from './fixModel';
 
 /** One changed field: the old value with −, the new one with +. */
 function DiffEntry({ entry }: { entry: FixCandidate['diff'][number] }) {
@@ -68,7 +68,7 @@ export function CandidateFacts({ candidate, cluster }: { candidate: FixCandidate
           label: 'Effect',
           value: (
             <span className="kp-cell-stack">
-              <span>{candidate.effect.detail}</span>
+              <span>{sentence(candidate.effect.detail)}</span>
               {candidate.restarts_pods ? <span>Restarts the pods of this workload.</span> : null}
             </span>
           ),
@@ -91,7 +91,7 @@ export function CandidateFacts({ candidate, cluster }: { candidate: FixCandidate
             ]
           : []),
         { label: 'Works when', value: `${candidate.works_when}. ${held} decided within ${formatDuration(candidate.wait_s)}.` },
-        { label: 'If it does not', value: `KubePulse puts the old values back by itself. ${candidate.undo_summary}.` },
+        { label: 'If it does not', value: `KubePulse puts the old values back by itself (${candidate.undo_summary.charAt(0).toLowerCase()}${candidate.undo_summary.slice(1)}).` },
       ]}
     />
   );

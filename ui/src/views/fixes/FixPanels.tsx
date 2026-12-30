@@ -6,6 +6,7 @@ import { useWriteAccess } from '../../api/access';
 import { useAskForFix, useFixDecision, type FixDecision } from '../../api/hooks/fixes';
 import type { Fix, FixPolicy, FixSignal } from '../../api/types';
 import { KpTable } from '../../components/data/KpTable';
+import { Section } from '../../components/data/Section';
 import { Mono } from '../../components/data/text';
 import { Timestamp } from '../../components/data/Timestamp';
 import { Notice } from '../../components/feedback';
@@ -50,19 +51,20 @@ function Signals({ signals, watching }: { signals: readonly FixSignal[]; watchin
 }
 
 /** A decision, at most one at a time, with core's refusal in words. */
-function useDecide(id: string) {
+function useDecide(fix: Fix) {
   const { writes } = useWriteAccess();
-  const decide = useFixDecision(id);
+  const decide = useFixDecision(fix.id);
   const [refusal, setRefusal] = useState<FixRefusal | null>(null);
-  const sending = useRef(false);
+  /** What the last decision was about, so a double click is one decision (ApprovalPanel.tsx). */
+  const decided = useRef<Fix | null>(null);
   function send(decision: FixDecision) {
-    if (sending.current) return;
-    sending.current = true;
+    if (decided.current === fix) return;
+    decided.current = fix;
     setRefusal(null);
     decide.mutate(decision, {
-      onError: (error) => setRefusal(describeFixRefusal(error)),
-      onSettled: () => {
-        sending.current = false;
+      onError: (error) => {
+        decided.current = null;
+        setRefusal(describeFixRefusal(error));
       },
     });
   }
@@ -70,7 +72,7 @@ function useDecide(id: string) {
 }
 
 function UndoButton({ fix, label = 'Undo now' }: { fix: Fix; label?: string }) {
-  const { send, off, notice } = useDecide(fix.id);
+  const { send, off, notice } = useDecide(fix);
   const asked = fix.state !== 'undo_failed' && Boolean(fix.undo?.requested_by);
   return (
     <>
@@ -103,7 +105,7 @@ function AskAgain({ fix, label }: { fix: Fix; label: string }) {
 }
 
 function Planning({ fix, policy, now }: { fix: Fix; policy: FixPolicy | undefined; now: number }) {
-  const { send, off, notice } = useDecide(fix.id);
+  const { send, off, notice } = useDecide(fix);
   const elapsed = formatDuration((now - Date.parse(fix.created_at)) / 1_000);
   const usual = usualTime(policy?.typical_choice_seconds);
   return (
@@ -130,7 +132,7 @@ function Approved({ fix }: { fix: Fix }) {
 }
 
 function PartlyWorks({ fix }: { fix: Fix }) {
-  const { send, off, notice } = useDecide(fix.id);
+  const { send, off, notice } = useDecide(fix);
   const asked = Boolean(fix.undo?.requested_by);
   return (
     <>
@@ -149,7 +151,7 @@ function PartlyWorks({ fix }: { fix: Fix }) {
 
 /** Which values are live now, why the undo failed, the command, and the confirmation that lets new fixes start. */
 function UndoFailed({ fix }: { fix: Fix }) {
-  const { send, off, notice } = useDecide(fix.id);
+  const { send, off, notice } = useDecide(fix);
   const [name, setName] = useState('');
   const seen = fix.undo?.acknowledged;
   return (
@@ -244,7 +246,7 @@ interface Panel {
 }
 
 /** What the page says and offers in each state (docs/specs/ui-design.md, "What each state shows"). */
-export function panelOf(fix: Fix, policy: FixPolicy | undefined, now: number): Panel {
+function panelOf(fix: Fix, policy: FixPolicy | undefined, now: number): Panel {
   const target = mainCandidate(fix)?.target;
   const what = target ? objectRefLabel(target) : 'the object';
   const at = <Timestamp iso={since(fix)} />;
@@ -344,4 +346,14 @@ export function panelOf(fix: Fix, policy: FixPolicy | undefined, now: number): P
     case 'expired':
       return { title: 'Expired', body: <><p className="kp-prose">Nobody decided by <Timestamp iso={fix.expires_at} />. Nothing was changed.</p><AskAgain fix={fix} label="Ask again" /></> };
   }
+}
+
+/** The panel for the state the fix is in. */
+export function FixPanel({ fix, policy, now }: { fix: Fix; policy: FixPolicy | undefined; now: number }) {
+  const { title, body } = panelOf(fix, policy, now);
+  return (
+    <Section id="now" title={title}>
+      <div className="kp-fix-panel">{body}</div>
+    </Section>
+  );
 }

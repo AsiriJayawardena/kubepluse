@@ -59,7 +59,7 @@ from kubepulse.fixes.fits import replica_set, why_not
 from kubepulse.fixes.follow import Gone, Look, Paused, failed, next_change, next_patch, switched_off
 from kubepulse.fixes.for_incidents import incident_case, revision_number
 from kubepulse.fixes.model import Plan
-from kubepulse.fixes.plan import plan_finding, plan_incident
+from kubepulse.fixes.plan import plan_finding, plan_incident, tried_changes
 from kubepulse.fixes.policy import (
     Known,
     asks_model,
@@ -115,6 +115,7 @@ from kubepulse.store.fixes import (
     Change,
     Changed,
     Facts,
+    FixFilter,
     Step,
     StoredFix,
     Trigger,
@@ -132,6 +133,8 @@ SEEN_S: Final = 5.0  # the fixer's Lease is read at most this often
 PERSISTENT_FAILURES: Final = 5
 FIXER_LEASE: Final = "kubepulse-fixer"
 WATCHED: Final = ("verifying", "partly_works")
+TRIED_FIXES: Final = 50  # undone fixes of one trigger that a new plan looks at...
+TRIED_S: Final = 86400.0  # ... when they are not older than a day: by then the cluster may have changed
 
 Decide = Callable[[Facts], Change | None]
 
@@ -674,12 +677,17 @@ class FixController:
         kind, ref = trigger["type"], trigger["id"]
         policy = self._policy or operator_policy(self.settings.remediation, self._namespace)
         solved = f"The {kind} is resolved, so there is nothing to fix."
+        # What did not work before for this trigger is not offered again.
+        same = FixFilter(states=("undone",), **{kind: ref})
+        since = seconds_after(self._now(), -TRIED_S)
+        undone = self._store.list_fixes(same, limit=TRIED_FIXES).items
+        tried = tried_changes(fix for fix in undone if fix["created_at"] >= since)
         if kind == "finding":
             finding = self._store.get_finding(ref)
             if finding is None or finding["status"] == "resolved":
                 return _Case(Plan((), (), seed), solved=solved)
             entry, snapshot = self._kb().by_id().get(str(finding["kb_id"])), self._snapshot()
-            plan = plan_finding(finding, entry, snapshot, policy, seed=seed)
+            plan = plan_finding(finding, entry, snapshot, policy, seed=seed, tried=tried)
             return _Case(plan, lambda config: prepare_finding(plan, finding, entry, snapshot, config))
         incident = self._store.get_incident(ref)
         if incident is None or incident["state"] == "resolved":
@@ -687,7 +695,7 @@ class FixController:
         linked = [*incident["linked_changes"], incident["cause"].get("change_id")]
         changes = list(self._store.get_changes([c for c in linked if c]).values())
         snapshot, now = self._snapshot(), self._clock()  # taken while the incident is open
-        plan = plan_incident(incident, changes, snapshot, policy, now=now, seed=seed)
+        plan = plan_incident(incident, changes, snapshot, policy, now=now, seed=seed, tried=tried)
         case = incident_case(incident, changes, snapshot, now)
         return _Case(plan, lambda config: prepare_incident(plan, case, config))
 

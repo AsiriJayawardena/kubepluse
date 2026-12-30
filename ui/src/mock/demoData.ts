@@ -35,6 +35,7 @@ import { defaultRoutes, FAILURE_RATE_UNITS, filterChanges, readyzFixture, ROLLOU
 import { eventRoutes } from '../test/eventFixtures';
 import { buildIncidents, incidentRoutes, type IncidentSet } from '../test/incidentFixtures';
 import { problem, type Routes } from '../test/routes';
+import { fixesOfDemo, fixDemoRoutes } from './fixDemo';
 import { workloadDetail, workloadRoutes } from '../test/workloadFixtures';
 import { behindOfMap, findingOfMap, mapRoutes, nodeOfMap, workloadOfMap } from './mapDemo';
 
@@ -984,7 +985,7 @@ export function demoRoutes(): Routes {
   const demo = () => buildDemo(Date.now());
   return {
     ...defaultRoutes(),
-    'GET /api/v1/overview': () => ({ body: { ...demo().overview, behind: behindOfMap() } }),
+    'GET /api/v1/overview': () => ({ body: { ...demo().overview, behind: behindOfMap(), fixes: fixesOfDemo() } }),
     'GET /readyz': () => ({ body: demoReadiness(Date.now()) }),
     'GET /api/v1/nodes': () => ({ body: { items: demo().nodes, next_cursor: null } }),
     'GET /api/v1/nodes/:name': ({ params }) => {
@@ -1070,6 +1071,7 @@ export function demoRoutes(): Routes {
     ...mapRoutes(DEMO_ROLLOUT_ID),
     ...incidentRoutes(() => demo().incidents),
     ...eventRoutes(() => demo().incidents.events),
+    ...fixDemoRoutes(),
     'GET /api/v1/changes': ({ query }) => ({ body: { items: query.get('name') === null ? demo().changes : filterChanges(demo().changes, query), next_cursor: null } }),
     'GET /api/v1/changes/:id': ({ params }) => {
       const found = demo().changes.find((c) => c.id === params.id);

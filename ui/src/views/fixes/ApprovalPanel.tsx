@@ -42,7 +42,7 @@ function Why({ fix, inCluster }: { fix: Fix; inCluster: boolean }) {
   const items = new Map(fix.pack?.items.map((item) => [item.id, item]));
   return (
     <div className="kp-fix-why">
-      <p className="kp-fix-why__lead">
+      <div className="kp-fix-why__lead">
         <Tag type="gray" size="sm" className="kp-incident-tag">
           AI
         </Tag>{' '}
@@ -51,7 +51,7 @@ function Why({ fix, inCluster }: { fix: Fix; inCluster: boolean }) {
           {choice.model}
           {inCluster ? ', runs in your cluster' : ''}
         </span>
-      </p>
+      </div>
       {choice.explanation ? <p className="kp-prose">{choice.explanation}</p> : null}
       {choice.citations.length > 0 ? (
         <ul className="kp-fix-why__sources" aria-label="What it refers to">
@@ -113,7 +113,8 @@ export function ApprovalPanel({ fix, policy }: { fix: Fix; policy: FixPolicy | u
   const [name, setName] = useState('');
   const [reason, setReason] = useState('');
   const [refusal, setRefusal] = useState<FixRefusal | null>(null);
-  const sending = useRef(false);
+  /** What the last decision was about. A double click is one decision, also when core answers at once. */
+  const decided = useRef<Fix | null>(null);
 
   const id = picked?.plan === plan ? picked.id : (fix.choice?.candidate_id ?? null);
   const chosen = fix.candidates.find((c) => c.id === id) ?? null;
@@ -127,13 +128,13 @@ export function ApprovalPanel({ fix, policy }: { fix: Fix; policy: FixPolicy | u
   const nameGiven = name.trim() !== '' && name.trim().length <= NAME_MAX;
 
   function send(decision: Parameters<typeof decide.mutate>[0]) {
-    if (sending.current) return; // a double click is one decision
-    sending.current = true;
+    if (decided.current === fix) return;
+    decided.current = fix;
     setRefusal(null);
     decide.mutate(decision, {
-      onError: (error) => setRefusal(describeFixRefusal(error)),
-      onSettled: () => {
-        sending.current = false;
+      onError: (error) => {
+        decided.current = null;
+        setRefusal(describeFixRefusal(error));
       },
     });
   }

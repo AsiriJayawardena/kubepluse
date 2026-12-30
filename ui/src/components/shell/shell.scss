@@ -217,6 +217,11 @@
   padding-inline-end: $spacing-03;
 }
 
+// Five actions, the menu button and the name fit into 360 px.
+.kp-header--compact .cds--header__global .cds--header__action {
+  inline-size: 2.5rem;
+}
+
 // ------------------------------------------------------------------ page
 
 // The title of a followed link, or of a linked section, takes the focus from script
@@ -353,7 +358,7 @@
   inset-inline-end: $spacing-02;
   min-inline-size: 1rem;
   background-color: var(--kp-accent);
-  color: $text-on-color;
+  color: $text-inverse;
   text-align: center;
 }
 

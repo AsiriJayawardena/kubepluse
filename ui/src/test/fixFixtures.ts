@@ -255,7 +255,7 @@ export function fixRoutes(world: () => FixWorld): Routes {
       const items = world()
         .fixes.filter((f) => (states.length === 0 || states.includes(f.state)) && (!about || f.trigger.id === about))
         .slice(0, Number(query.get('limit') ?? 50))
-        .map(({ pack: _pack, timeline: _timeline, ...rest }) => rest);
+        .map((fix) => Object.fromEntries(Object.entries(fix).filter(([key]) => key !== 'pack' && key !== 'timeline')));
       return { body: { items, next_cursor: null } };
     },
     'GET /api/v1/fixes/:id': ({ params }) => {

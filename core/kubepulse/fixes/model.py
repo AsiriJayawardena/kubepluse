@@ -175,6 +175,19 @@ class Candidate:
 
 
 @dataclass(frozen=True)
+class Tried:
+    """A change that was made for the same finding or incident, and undone because it did not work."""
+
+    action: str
+    target: Target
+    operations: tuple[Mapping[str, Any], ...] | None
+    revision: str | None  # previous_revision: the uid of the ReplicaSet it went back to
+    at: str  # when the change was made
+    detail: str  # why it was judged not to work
+    no_room: bool = False  # no node had room for a new pod, so a memory limit was never reached
+
+
+@dataclass(frozen=True)
 class Dropped:
     """A change that was considered and left out, with the reason a person gets to read."""
 

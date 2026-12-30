@@ -70,7 +70,8 @@ const RULES: readonly [string, unknown, readonly (readonly unknown[])[]][] = [
   ],
   ['detection.created', {}, [queryKeys.detections.all, queryKeys.overview, queryKeys.timeline.all, queryKeys.nodes.all]],
   ['remediation.updated', {}, [queryKeys.remediations.all, queryKeys.findings.all]],
-  ['settings.changed', { keys: ['remediation.mode'], pending_restart: [] }, [queryKeys.settings, queryKeys.about]],
+  ['settings.changed', { keys: ['remediation.mode'], pending_restart: [] }, [queryKeys.settings, queryKeys.about, queryKeys.fixes.policy()]],
+  ['fix.updated', { id: 'fx_1', state: 'verifying' }, [queryKeys.overview, queryKeys.fixes.all, queryKeys.timeline.all]],
   ['something.else', {}, []],
 ];
 

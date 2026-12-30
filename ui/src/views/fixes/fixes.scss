@@ -45,8 +45,11 @@
 .kp-fix-command {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: $spacing-05;
+
+  > .cds--btn {
+    align-self: flex-start;
+  }
 }
 
 .kp-fix-why {
@@ -55,6 +58,7 @@
 
 .kp-fix-panel > *,
 .kp-fix-command > * {
+  min-inline-size: 0;
   max-inline-size: 100%;
 }
 

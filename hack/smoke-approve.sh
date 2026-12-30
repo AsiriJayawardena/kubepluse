@@ -6,6 +6,7 @@
 #   bash hack/smoke-approve.sh kind-kubepulse-default                      # every case, about 40 minutes
 #   bash hack/smoke-approve.sh kind-kubepulse-default works paused         # some of them
 #   KP_MODEL=large bash hack/smoke-approve.sh kind-kubepulse-default works # the in-cluster model picks the fix
+#   bash hack/smoke-approve.sh kind-kubepulse-default by_hand              # breaks an app; you fix it in the dashboard
 #   KP_KEEP=1 ...                                                          # do not uninstall at the end
 #
 # Needs: the KubePulse images loaded (`make images CONTEXT=<ctx>`). The test workloads run core's image, so
@@ -15,6 +16,7 @@
 # The cases are in hack/smoke_approve.py: a fix that works while core restarts, one that does not help, a person who
 # undoes, somebody else who changes the same field, the pause, a finding before an upgrade, core that is gone, and
 # the feature switched off in the middle. `switched_off` must be the last one: it leaves the feature off.
+# `by_hand` runs only when it is named; set KUBEPULSE_DASHBOARD_TOKEN yourself for it, to sign in with.
 # KP_OUT=FILE keeps the results (times, picks, verdicts) as JSON.
 #
 # hack/smoke-fixer.sh tests the other half: the permissions, both admission policies and the fixer alone.

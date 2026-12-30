@@ -20,7 +20,7 @@ import { useNow } from '../../lib/useNow';
 import { incidentTitle } from '../incidents/incidentModel';
 import { CandidateFacts, PatchCode } from './CandidateFacts';
 import { fixTitle, mainCandidate, stages, stateView } from './fixModel';
-import { panelOf } from './FixPanels';
+import { FixPanel } from './FixPanels';
 import './fixes.scss';
 
 const CRUMBS = [{ label: 'Fixes', to: '/fixes' }] as const;
@@ -47,7 +47,6 @@ function FixBody({ fix }: { fix: Fix }) {
   const { data: policy } = useFixPolicy();
   const now = useNow(isWorking(fix.state) ? 1_000 : 30_000);
   const view = stateView(fix);
-  const panel = panelOf(fix, policy, now);
   const main = mainCandidate(fix);
   const waiting = fix.state === 'awaiting_approval';
   const others = waiting || fix.state === 'no_action' ? [] : fix.candidates.filter((c) => c !== main);
@@ -77,9 +76,7 @@ function FixBody({ fix }: { fix: Fix }) {
         ))}
       </ol>
 
-      <Section id="now" title={panel.title}>
-        {panel.body}
-      </Section>
+      <FixPanel fix={fix} policy={policy} now={now} />
 
       {!waiting && fix.approval && main ? (
         <Section id="change" title="The change">

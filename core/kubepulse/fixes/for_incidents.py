@@ -21,8 +21,18 @@ from kubepulse.fixer.fields import read
 from kubepulse.fixer.model import PREVIOUS_REVISION
 from kubepulse.fixer.privacy import RESTARTED_AT, cut
 from kubepulse.fixer.revision import runs, template_of
-from kubepulse.fixes.drafts import Draft, Obj, Operations, group_kind, key_label, label, setting
-from kubepulse.fixes.model import RAISE_MEMORY_LIMIT, RESTART_WORKLOAD, ROLLBACK_CHANGE
+from kubepulse.fixes.drafts import (
+    Draft,
+    Obj,
+    Operations,
+    group_kind,
+    key_label,
+    label,
+    memory_limits,
+    setting,
+    target_of,
+)
+from kubepulse.fixes.model import RAISE_MEMORY_LIMIT, RESTART_WORKLOAD, ROLLBACK_CHANGE, Tried
 from kubepulse.graph.graph import ContextGraph
 from kubepulse.incidents.links import (
     ChangeView,
@@ -63,6 +73,7 @@ class IncidentCase:
     changes: tuple[ChangeView, ...]
     snapshot: Snapshot
     now: datetime
+    tried: tuple[Tried, ...] = ()  # changes that were made for it and did not work
 
     @cached_property
     def workload(self) -> Obj | None:
@@ -155,6 +166,7 @@ def incident_case(
     changes: Iterable[Any],
     snapshot: Snapshot,
     now: datetime | None = None,
+    tried: Sequence[Tried] = (),
 ) -> IncidentCase:
     """The incident (§9) with those of the change records (§8) that are linked to it. Without `now`, the
     time the snapshot was taken counts."""
@@ -165,6 +177,7 @@ def incident_case(
         tuple(c for c in views(changes) if c.id in linked),
         snapshot,
         now or parse_time(snapshot.meta.collected_at) or datetime.fromtimestamp(0, UTC),
+        tuple(tried),
     )
 
 
@@ -355,18 +368,50 @@ def raise_memory_limit(case: IncidentCase) -> Iterator[Draft]:
     if group_kind(workload) not in ROLLED_KINDS | {("batch", "CronJob")}:
         return
     hits = limits_hit(case.incident.entity_key, workload, case.snapshot.by_key)
+    listed = {name: (pointer, container) for name, pointer, container in containers(workload)}
+    floors = _tried_limits(case, workload)
+    named_by_trigger: set[str] = set()
+    named: set[str] = set()
+    if not hits:
+        # The killed pods can be gone while the incident is open, for example just after an undo.
+        named_by_trigger = named = _killed_containers(case.incident) & set(listed)
+        if not named and not floors:
+            if len(listed) != 1:
+                names = ", ".join(listed)
+                yield _no_start(workload, f"which of the containers {names} was killed cannot be told")
+                return
+            named = set(listed)
     cause = case.cause
     # A change to something that ran before can raise the need for memory; its creation cannot.
     symptom = cause is not None and cause.op != "create" and not any("resources" in f for f in cause.fields)
-    for factor in MEMORY_FACTORS:
-        for name, pointer, container in containers(workload):
-            if name not in hits:
-                continue
-            hit, wanted = hits[name], _times(hits[name], factor)
+    starts: dict[str, tuple[Any, str]] = {}  # the limit to multiply, and what the title says of it
+    for name, (_, container) in listed.items():
+        if name not in hits and name not in named and name not in floors:
+            continue
+        limit = ((container.get("resources") or {}).get("limits") or {}).get("memory")
+        start, note = hits.get(name), "a pod was killed at {}"
+        if start is None and name in named:
+            start = limit  # no pod is left to say at which limit it was killed
+        if (floor := floors.get(name)) is not None and (start is None or _amount(floor) > _amount(start)):
+            start, note = floor, "{} was tried and did not help"
+        if start is None:
+            if name in named_by_trigger:
+                why = f"the container {name} has no memory limit, so there is nothing to start from"
+                yield _no_start(workload, why)
+            continue
+        differs = limit is None or _amount(start) != _amount(limit)
+        starts[name] = start, f" ({note.format(start)})" if differs else ""
+    for factor in (1, *MEMORY_FACTORS):
+        for name, (pointer, container) in listed.items():
+            if name not in starts or (factor == 1 and name not in floors):
+                continue  # the tried limit itself is drafted so that `dropped` says why it is missing
+            start, note = starts[name]
+            wanted = floors[name] if factor == 1 else _times(start, factor)
             limit = ((container.get("resources") or {}).get("limits") or {}).get("memory")
             if limit is not None and _amount(wanted) <= _amount(limit):
                 continue  # the limit has been raised that far already
-            title = _memory_title(f"the container {name} in {label(workload)}", hit, limit, wanted)
+            where = f"the container {name} in {label(workload)}"
+            title = _memory_title(where, limit, wanted, "" if factor == 1 else note)
             yield Draft(
                 RAISE_MEMORY_LIMIT,
                 title + (" (this treats the symptom, not the change that caused it)" if symptom else ""),
@@ -377,13 +422,41 @@ def raise_memory_limit(case: IncidentCase) -> Iterator[Draft]:
             )
 
 
-def _memory_title(where: str, hit: Any, limit: Any, wanted: str) -> str:
-    """Names the limit that is there now. A pod can have been killed at another one."""
-    killed = f" (a pod was killed at {hit})"
+def _memory_title(where: str, limit: Any, wanted: str, note: str) -> str:
+    """Names the limit that is there now. `note` says where the new one comes from, if not from that."""
     if limit is None:
-        return f"Set a memory limit of {wanted} for {where}{killed}"
-    title = f"Raise the memory limit of {where} from {limit} to {wanted}"
-    return title if _amount(limit) == _amount(hit) else title + killed
+        return f"Set a memory limit of {wanted} for {where}{note}"
+    return f"Raise the memory limit of {where} from {limit} to {wanted}{note}"
+
+
+def _killed_containers(incident: Incident) -> set[str]:
+    """The containers that the incident's triggers (§9, `<pod>#<container>:<Reason>`) name as killed."""
+    found = set()
+    for trigger in incident.triggers:
+        container, _, reason = trigger.ref.rpartition("#")[2].rpartition(":")
+        if reason == "OOMKilled":
+            found.add(container)
+    return found
+
+
+def _tried_limits(case: IncidentCase, workload: Obj) -> dict[str, str]:
+    """By container, the highest memory limit that was tried and did not help: it counts as one that was
+    hit. A limit for which no node had room was never reached, so it does not."""
+    names = {pointer: name for name, pointer, _ in containers(workload)}
+    out: dict[str, str] = {}
+    for tried in case.tried:
+        if tried.action != RAISE_MEMORY_LIMIT or tried.no_room or tried.target != target_of(workload):
+            continue
+        for pointer, limit in memory_limits(tried.operations or ()).items():
+            name = names.get(pointer)
+            if name is not None and _amount(limit) > _amount(out.get(name)):
+                out[name] = limit
+    return out
+
+
+def _no_start(workload: Obj, why: str) -> Draft:
+    title = f"Raise the memory limit in {label(workload)}"
+    return Draft(RAISE_MEMORY_LIMIT, title, workload, reason=f"no killed pod is left, and {why}")
 
 
 def _times(value: Any, factor: int) -> str:

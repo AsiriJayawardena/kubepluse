@@ -220,6 +220,29 @@ def test_a_change_that_nobody_can_see_is_undone(tmp_path: Path) -> None:
     assert (fix["verification"]["verdict"], fix["undo"]["reason"]) == ("cannot_tell", "cannot_tell")
 
 
+def test_a_change_that_did_not_work_is_not_offered_again(tmp_path: Path) -> None:
+    """A person asks again right after the undo: the killed pods are gone, no new one has been killed."""
+    b = bench(tmp_path, s7(), "s7", actions=["raise_memory_limit"])
+    b.plan()
+    b.approve()
+    b.run_until("verifying", at_most=30)
+    killed = {"ready": False, "last": ("OOMKilled", 137, b.clock.text())}
+    again = pod("s7-mem-2", namespace="s7", owner="s7-mem", uid="uid-2", **killed)
+    b.deploy("s7-mem", new=1, ready=0, pods=[again])
+    first = b.run_until("undone")
+    assert first["undo"]["reason"] == "does_not_work"
+    b.deploy("s7-mem", new=1, ready=0, pods=[])
+    second = b.plan()
+    path = "/spec/template/spec/containers/0/resources/limits/memory"
+    offered = sorted(e["after"] for c in second["candidates"] for e in c["diff"] if e["path"] == path)
+    assert offered == ["1024Mi", "256Mi", "512Mi"]
+    (tried,) = [d for d in second["dropped"] if "undid it" in d["reason"]]
+    assert "to 128Mi" in tried["title"]
+    b.do("reject", reason="")
+    b.clock.seconds += 86400  # a day later the cluster may have changed
+    assert any("to 128Mi" in c["title"] for c in b.plan()["candidates"])
+
+
 # ---------------------------------------------------------------- other changes
 
 

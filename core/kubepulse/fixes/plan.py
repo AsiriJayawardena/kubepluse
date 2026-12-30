@@ -24,7 +24,7 @@ from kubepulse.fixer.model import PREVIOUS_REVISION, Revision, Target
 from kubepulse.fixer.privacy import RESTARTED_AT
 from kubepulse.fixer.revision import TEMPLATE, template_of
 from kubepulse.fixes import for_findings, for_incidents
-from kubepulse.fixes.drafts import Draft, Obj, Operations, group_kind, label
+from kubepulse.fixes.drafts import Draft, Obj, Operations, group_kind, label, memory_limits, target_of
 from kubepulse.fixes.model import (
     ACCEPT_NEW_LABEL,
     ADD_TOLERATION,
@@ -40,6 +40,7 @@ from kubepulse.fixes.model import (
     Dropped,
     Plan,
     Policy,
+    Tried,
 )
 from kubepulse.incidents.model import Incident
 from kubepulse.kb.model import KBEntry
@@ -106,6 +107,7 @@ def plan_finding(
     *,
     seed: int = 0,
     keep_dropped: bool = False,
+    tried: Sequence[Tried] = (),
 ) -> Plan:
     """What could be done about a finding (§4). `entry` is its knowledge base entry, `snapshot` the
     cluster as it is now, and `seed` decides the order of the list.
@@ -128,7 +130,7 @@ def plan_finding(
     def effect(_: Draft, patch: Mapping[str, Any]) -> Effect:
         return check_finding(finding, entry, snapshot, patch)
 
-    return _Planner(snapshot, policy, subject, effect).plan(drafts, seed, keep_dropped)
+    return _Planner(snapshot, policy, subject, effect, tried).plan(drafts, seed, keep_dropped)
 
 
 def plan_incident(
@@ -140,10 +142,12 @@ def plan_incident(
     now: datetime | None = None,
     seed: int = 0,
     keep_dropped: bool = False,
+    tried: Sequence[Tried] = (),
 ) -> Plan:
     """What could be done about an incident (§9). `changes` are change records (§8); the linked ones
-    count. `now` is the time a restart writes; without it, the time the snapshot was taken."""
-    case = for_incidents.incident_case(incident, changes, snapshot, now)
+    count. `now` is the time a restart writes; without it, the time the snapshot was taken. `tried` are
+    the changes made for it that did not work (`tried_changes`)."""
+    case = for_incidents.incident_case(incident, changes, snapshot, now, tried)
     rollbacks = list(for_incidents.rollback_change(case))
     own = [d for d in rollbacks if d.reason is None and object_key(d.obj) == case.incident.entity_key]
     drafts = [
@@ -158,7 +162,38 @@ def plan_incident(
         return check_incident(patch, objects=snapshot.by_key, computed=computed, whole_cluster=True)
 
     subject = subject_object(case.incident, snapshot.by_key)
-    return _Planner(snapshot, policy, subject, effect).plan(drafts, seed, keep_dropped)
+    return _Planner(snapshot, policy, subject, effect, tried).plan(drafts, seed, keep_dropped)
+
+
+def tried_changes(fixes: Iterable[Mapping[str, Any]]) -> tuple[Tried, ...]:
+    """Of these fix documents (§11), the changes that were undone because they did not work. An undo for
+    another reason (no verdict, or a person asked) proves nothing about the change."""
+    out = []
+    for fix in fixes:
+        if fix.get("state") != "undone" or (fix.get("undo") or {}).get("reason") != "does_not_work":
+            continue
+        chosen = (fix.get("approval") or {}).get("candidate_id")
+        watched = fix.get("verification") or {}
+        no_room = any(
+            s.get("name") == "new_pods_scheduled" and s.get("result") == "not_met"
+            for s in watched.get("signals") or ()
+        )
+        for found in fix.get("candidates") or ():
+            if found.get("id") != chosen:
+                continue
+            operations = found.get("operations")
+            out.append(
+                Tried(
+                    str(found["action"]),
+                    _target(found["target"]),
+                    None if operations is None else tuple(operations),
+                    (found.get("previous_revision") or {}).get("uid"),
+                    str(watched.get("started_at") or ""),
+                    str(watched.get("detail") or ""),
+                    no_room,
+                )
+            )
+    return tuple(out)
 
 
 def patch_of(target: Target, operations: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -176,15 +211,35 @@ def patch_of(target: Target, operations: Sequence[Mapping[str, Any]]) -> dict[st
 # ---------------------------------------------------------------- one draft
 
 
-def _target(obj: Obj) -> Target:
-    metadata = obj.get("metadata") or {}
+def _target(named: Mapping[str, Any]) -> Target:
+    """The `target` of a §11 candidate."""
     return Target(
-        api_version=str(obj.get("apiVersion") or ""),
-        kind=str(obj.get("kind") or ""),
-        namespace=str(metadata.get("namespace") or ""),
-        name=str(metadata.get("name") or ""),
-        uid=str(metadata.get("uid") or ""),
+        api_version=str(named.get("apiVersion") or ""),
+        kind=str(named.get("kind") or ""),
+        namespace=str(named.get("namespace") or ""),
+        name=str(named.get("name") or ""),
+        uid=str(named.get("uid") or ""),
     )
+
+
+def _same_change(draft: Draft, tried: Tried) -> bool:
+    """Whether the draft would make the change that was tried. A restart writes another time each time,
+    and a raised memory limit counts by the limit it sets, whatever else it writes down."""
+    if draft.action != tried.action or target_of(draft.obj) != tried.target:
+        return False
+    if draft.action == RESTART_WORKLOAD:
+        return True
+    if draft.sets is not None:
+        return _revision(draft.sets[0]).uid == tried.revision
+    made, before = draft.operations or (), tried.operations or ()
+    if draft.action == RAISE_MEMORY_LIMIT:
+        return memory_limits(made) == memory_limits(before)
+    return _written(made) == _written(before)
+
+
+def _written(operations: Sequence[Mapping[str, Any]]) -> str:
+    """What the operations write, without the tests for what was there."""
+    return canonical_json([dict(op) for op in operations if op["op"] != "test"])
 
 
 def _with_template(obj: Obj, replica_set: Obj) -> dict[str, Any]:
@@ -197,7 +252,7 @@ def _after(draft: Draft) -> dict[str, Any]:
     """The target after the change, as far as the reduced object shows it."""
     if draft.sets is not None:
         return _with_template(draft.obj, draft.sets[0])
-    return patched_object(draft.obj, patch_of(_target(draft.obj), draft.operations or ())) or {}
+    return patched_object(draft.obj, patch_of(target_of(draft.obj), draft.operations or ())) or {}
 
 
 def _state_after(draft: Draft) -> dict[str, Any] | None:
@@ -278,11 +333,13 @@ class _Planner:
         policy: Policy,
         subject: Mapping[str, Any],
         effect: Callable[[Draft, Mapping[str, Any]], Effect],
+        tried: Sequence[Tried] = (),
     ) -> None:
         self.snapshot = snapshot
         self.policy = policy
         self.subject = subject  # "the finding's object" of the unsafe taxonomy
         self.effect = effect
+        self.tried = tried
 
     def plan(self, drafts: Iterable[Draft], seed: int, keep_dropped: bool) -> Plan:
         offered: list[tuple[Draft, Effect]] = []
@@ -315,15 +372,18 @@ class _Planner:
     def _effect(self, draft: Draft) -> Effect:
         if draft.reason is not None or not draft.complete:
             return Effect("fail", draft.reason or "there is nothing to change")
+        if before := next((t for t in self.tried if _same_change(draft, t)), None):
+            text = f"KubePulse made this change at {before.at} and undid it because it did not work"
+            return Effect("fail", f"{text}: {before.detail}" if before.detail else text)
         if draft.operations is None:
             return Effect("unknown", draft.unknown or "")
-        found = self.effect(draft, patch_of(_target(draft.obj), draft.operations))
+        found = self.effect(draft, patch_of(target_of(draft.obj), draft.operations))
         if found.result == "unknown" and draft.unknown is not None:
             return Effect("unknown", draft.unknown)
         return found
 
     def _candidate(self, draft: Draft, effect: Effect, rank: int) -> Candidate:
-        target, after = _target(draft.obj), _after(draft)
+        target, after = target_of(draft.obj), _after(draft)
         if draft.sets is not None:
             diff = _revision_diff(*draft.sets)
             # The two templates as single changes: what both of them have is no reason for a flag.

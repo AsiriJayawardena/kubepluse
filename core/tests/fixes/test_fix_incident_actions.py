@@ -33,6 +33,7 @@ from fixfixtures import (
 from incidentfixtures import T0, configmap, deployment, mf, record, ts
 from kubepulse.fixer.owners import FIELD_MANAGER
 from kubepulse.fixes.model import Candidate, Plan
+from kubepulse.fixes.plan import tried_changes
 from kubepulse.incidents.links import link, views
 
 CONTAINER = "/spec/template/spec/containers/0"
@@ -489,3 +490,123 @@ def test_the_creation_of_the_app_is_no_change_that_raised_its_need() -> None:
     raised = [c for c in ranked(plan) if c.action == "raise_memory_limit"]
     assert len(raised) == 3
     assert all("symptom" not in c.title for c in raised)
+
+
+# ---------------------------------------------------------------- between the undo and the next kill
+
+
+def gap(*refs: str, app: dict[str, Any] | None = None) -> World:
+    """S7 while the killed pod is gone and the new one has not been killed. `refs` are the incident's
+    triggers."""
+    made = s7(app=app)
+    made.objects[:] = [o for o in made.objects if o["kind"] != "Pod"]
+    made.incident["triggers"] = [{"kind": "reason", "ref": ref, "ts": ts(30)} for ref in refs]
+    return made
+
+
+def two_containers() -> dict[str, Any]:
+    app = oom_app("64Mi")
+    second = copy.deepcopy(container_of(app))
+    second["name"] = "side"
+    app["spec"]["template"]["spec"]["containers"].append(second)
+    return app
+
+
+def test_an_open_incident_says_enough_while_no_killed_pod_is_left() -> None:
+    plan = gap("/Pod/s7/s7-mem-1#web:OOMKilled").plan()
+    assert limits(plan) == ["128Mi", "256Mi", "512Mi"]
+    assert "was killed" not in ranked(plan)[0].title  # nobody knows at which limit
+    assert limits(gap().plan()) == ["128Mi", "256Mi", "512Mi"]  # one container: it can only be that one
+
+
+def test_the_trigger_names_the_container() -> None:
+    plan = gap("/Pod/s7/s7-mem-1#side:OOMKilled", app=two_containers()).plan()
+    assert [c.title.split(" container ")[1].split()[0] for c in ranked(plan)] == ["side"] * 3
+
+
+def test_a_container_that_cannot_be_told_is_not_guessed() -> None:
+    plan = gap("/Pod/s7/s7-mem-1#web:CrashLoopBackOff", app=two_containers()).plan()
+    assert "raise_memory_limit" not in actions(plan)
+    assert why(plan, "raise_memory_limit") == (
+        "no killed pod is left, and which of the containers web, side was killed cannot be told"
+    )
+
+
+def test_without_a_limit_and_a_pod_there_is_nothing_to_start_from() -> None:
+    plan = gap("/Pod/s7/s7-mem-1#web:OOMKilled", app=oom_app(None)).plan()
+    assert why(plan, "raise_memory_limit") == (
+        "no killed pod is left, and the container web has no memory limit, so there is nothing to start from"
+    )
+
+
+# ---------------------------------------------------------------- what was tried and undone
+
+
+def undone(plan: Plan, action: str, index: int = 0, **changes: Any) -> dict[str, Any]:
+    """The record of a fix that made this change of the plan and undid it."""
+    candidate = [c for c in ranked(plan) if c.action == action][index]
+    record = {
+        "state": "undone",
+        "candidates": [candidate.to_dict()],
+        "approval": {"candidate_id": candidate.id},
+        "verification": {"started_at": ts(100), "detail": "A new pod fails.", "signals": []},
+        "undo": {"reason": "does_not_work"},
+    }
+    return {**record, **changes}
+
+
+BECAUSE = f"KubePulse made this change at {ts(100)} and undid it because it did not work: A new pod fails."
+
+
+def test_a_limit_that_did_not_help_counts_as_hit() -> None:
+    made = gap()
+    tried = tried_changes([undone(made.plan(), "raise_memory_limit")])
+    plan = made.plan(tried=tried)
+    assert limits(plan) == ["256Mi", "512Mi", "1024Mi"]
+    assert why(plan, "raise_memory_limit") == BECAUSE
+    assert ranked(plan)[0].title.startswith(
+        "Raise the memory limit of the container web in Deployment s7/s7-mem from 64Mi to 256Mi"
+        " (128Mi was tried and did not help)"
+    )
+    # With the second step tried, the first makes no sense either.
+    plan = made.plan(tried=tried_changes([undone(made.plan(), "raise_memory_limit", 1)]))
+    assert limits(plan) == ["512Mi", "1024Mi", "2048Mi"]
+
+
+def test_a_limit_for_which_there_was_no_room_is_only_not_offered_again() -> None:
+    made = gap()
+    signals = [{"name": "new_pods_scheduled", "result": "not_met"}]
+    verification = {"started_at": ts(100), "detail": "A new pod fails.", "signals": signals}
+    tried = tried_changes([undone(made.plan(), "raise_memory_limit", 1, verification=verification)])
+    assert limits(made.plan(tried=tried)) == ["128Mi", "512Mi"]
+
+
+@pytest.mark.parametrize("reason", ["cannot_tell", "no_verdict", "requested"])
+def test_only_a_fix_that_did_not_work_rules_a_change_out(reason: str) -> None:
+    made = gap()
+    record = undone(made.plan(), "raise_memory_limit", undo={"reason": reason})
+    assert tried_changes([record]) == ()
+    assert tried_changes([undone(made.plan(), "raise_memory_limit", state="fixed")]) == ()
+
+
+@pytest.mark.parametrize(
+    ("world_of", "action"),
+    [(s14, "rollback_change"), (s8, "previous_revision"), (lambda: restarted(), "restart_workload")],
+)
+def test_a_change_that_did_not_work_is_not_offered_again(world_of: Any, action: str) -> None:
+    made = world_of()
+    plan = made.plan(tried=tried_changes([undone(made.plan(), action)]))
+    assert action not in actions(plan)
+    assert why(plan, action) == BECAUSE
+
+
+def restarted() -> World:
+    app = deployment("web", "shop")
+    return world(incident("probe_failure", key_of(app)), [], app)
+
+
+def test_the_same_change_of_another_object_is_offered() -> None:
+    made = s14()
+    record = undone(made.plan(), "rollback_change")
+    record["candidates"][0]["target"]["uid"] = "uid-of-an-earlier-object"
+    assert actions(made.plan(tried=tried_changes([record]))) == ["rollback_change"]

@@ -21,10 +21,10 @@ import { PageHeader, type Crumb } from '../../components/shell/PageHeader';
 import { formatPercent } from '../../lib/format';
 import { assessmentHref, nodeHref } from '../../lib/links';
 import { nodeNameOf, objectRefKey, objectRefLabel } from '../../lib/objects';
+import { FindAFix } from '../fixes/FindAFix';
 import { Evidence } from './Evidence';
 import { KbEntryPanel, SourceLink } from './KbEntryPanel';
 import { SuggestionsSection } from './SuggestionsSection';
-import { FindAFix } from '../fixes/FindAFix';
 
 const HISTORY_EVENT: Readonly<Record<FindingHistoryItem['event'], string>> = {
   created: 'Opened',

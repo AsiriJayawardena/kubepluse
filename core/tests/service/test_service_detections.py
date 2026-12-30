@@ -19,6 +19,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Collection
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -426,7 +427,9 @@ def make_core(
         PromqlClient(url),
     )
     if fakes:
-        core.detections.engine = FakeEngine([detection(1)])  # type: ignore[assignment]
+        # Dated now: the retention job of a core that leads deletes what is older than 14 days.
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        core.detections.engine = FakeEngine([detection(1, now)])  # type: ignore[assignment]
         core.detections.extractor = FakeExtractor()  # type: ignore[assignment]
     return core
 

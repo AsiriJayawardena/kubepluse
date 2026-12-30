@@ -24,10 +24,12 @@ export function FindAFix({ type, id, open }: { type: 'finding' | 'incident'; id:
   const { writes } = useWriteAccess();
   const navigate = useNavigate();
   const { data: policy } = useFixPolicy();
-  const latest = useFixes({ [type]: id }, { pageSize: 1 }).data?.pages[0]?.items[0];
+  const list = useFixes({ [type]: id }, { pageSize: 1 });
+  const latest = list.data?.pages[0]?.items[0];
   const ask = useAskForFix(type, id);
   const now = useNow(10_000);
-  if (!policy || (!policy.enabled && !latest)) return null;
+  // Both answers first: a plan that waits already must not be asked for again.
+  if (!policy || list.isPending || (!policy.enabled && !latest)) return null;
 
   const free = !latest || OVER.has(latest.state) || Boolean(latest.undo?.acknowledged);
   const possible = policy.enabled && !policy.paused && policy.unacknowledged_fix_id === null;

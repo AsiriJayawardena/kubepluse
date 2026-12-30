@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from kubepulse.fixer.fields import read
+from kubepulse.fixer.model import Target
 from kubepulse.graph.selectors import LabelSelector
 from kubepulse.incidents.signals import resolve_workload
 from kubepulse.prechange.checks.pods import is_terminal, pod_labels
@@ -37,6 +38,34 @@ class Draft:
     def complete(self) -> bool:
         """Whether it holds a change that could be made."""
         return self.operations is not None or self.sets is not None
+
+
+def target_of(obj: Obj) -> Target:
+    metadata = obj.get("metadata") or {}
+    return Target(
+        api_version=str(obj.get("apiVersion") or ""),
+        kind=str(obj.get("kind") or ""),
+        namespace=str(metadata.get("namespace") or ""),
+        name=str(metadata.get("name") or ""),
+        uid=str(metadata.get("uid") or ""),
+    )
+
+
+def memory_limits(operations: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """The memory limits these operations set, by the pointer of their container."""
+    out: dict[str, str] = {}
+
+    def walk(tokens: list[str], value: Any) -> None:
+        if isinstance(value, Mapping):
+            for key, inner in value.items():
+                walk([*tokens, str(key)], inner)
+        elif tokens[-3:] == ["resources", "limits", "memory"]:
+            out[format_pointer(tokens[:-3])] = str(value)
+
+    for op in operations:
+        if op["op"] != "test" and "value" in op:
+            walk(parse_pointer(str(op["path"])), op["value"])
+    return out
 
 
 def group_kind(obj: Obj) -> tuple[str, str]:

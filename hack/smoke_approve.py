@@ -384,6 +384,24 @@ def switched_off() -> Any:
     return fix.result(fix.now())
 
 
+def by_hand() -> Any:
+    """A broken app for you: ask for its fix in the dashboard and approve it (30 minutes)."""
+    healthy("by-hand")
+    break_image("by-hand")
+    ident = incident("by-hand", "image_pull")
+    say(f"  open {os.environ['KP_URL']}/incidents/{ident}, choose Find a fix, and approve it")
+
+    def fixed() -> dict[str, Any] | None:
+        items = get(f"/fixes?incident={ident}&state=fixed")["items"]
+        return items[0] if items else None
+
+    done = wait("a person has fixed it", fixed, 1800)
+    must(container("by-hand")["image"] == CORE_IMAGE, "the good image is not back")
+    say("  fixed. The dashboard stays for another minute")
+    time.sleep(60)
+    return {"id": done["id"], "approval": done["approval"], "choice": done["choice"], "verification": done["verification"]}
+
+
 CASES: dict[str, Callable[[], Any]] = {
     case.__name__: case
     for case in (
@@ -392,9 +410,13 @@ CASES: dict[str, Callable[[], Any]] = {
 }  # fmt: skip
 
 
+ON_REQUEST = {"by_hand": by_hand}
+
+
 def main(argv: list[str]) -> int:
     global CONTEXT, CORE_IMAGE
     CONTEXT, wanted = argv[0], argv[1:] or list(CASES)
+    CASES.update(ON_REQUEST)
     # Safety: this program changes a cluster, so it asks the same check as every script (lib.sh).
     check = 'set -eu; . "$1/testbed/lib.sh"; require_sandbox_context "$2"'
     subprocess.run(["bash", "-c", check, "_", ROOT.as_posix(), CONTEXT], check=True)  # noqa: S603, S607

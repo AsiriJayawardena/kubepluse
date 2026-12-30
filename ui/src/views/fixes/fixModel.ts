@@ -168,6 +168,11 @@ export function usualTime(seconds: number | null | undefined): string | null {
   return seconds < 60 ? 'usually under a minute' : `usually about ${Math.round(seconds / 60)} min`;
 }
 
+/** Core's short details begin with a small letter, because they also stand inside sentences. */
+export function sentence(text: string): string {
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}` : '';
+}
+
 export function show(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }

@@ -289,7 +289,7 @@ Guards against an accidental approval:
 | `rejected`, `expired` | "Declined" or "Expired": nothing was changed, with "Ask again" |
 
 - **"No fix to offer" is the program's answer, "Declined" a person's.** The two never share a word.
-- **A failed undo** raises an error `Banner` on every page until a person confirms it. It says which values are live now (`remaining`), why the undo failed, and the command to run. The banner follows the stored state, not the event, so a tab opened later shows it too.
+- **A failed undo** raises an error `Banner` on every page until a person confirms it. It leads to the fix, whose page says which values are live now (`remaining`), why the undo failed, and the command to run. The banner follows the stored state, not the event, so a tab opened later shows it too.
 - **When fixing is not possible,** the page stays readable and only the approval panel is replaced by the reason: off in the chart (which value to set), paused (who, when, Resume), a failed undo that waits for confirmation, a read-only dashboard, not signed in, or not approvable (core's reason). "Copy patch" stays, and "Open a pull request" where that mode is on.
 - **The fixing indicator** in the header: "Fixing on" with the number waiting (icon only below `md`), or "Fixing paused". Its menu says since when and by whom, and has "Pause fixing": one click, no dialog. Resuming goes through a dialog that says what it allows and focuses Cancel. A pause stops new approvals at once; a change that is being watched is still judged and, if needed, undone.
 - Below `md` the approval panel stacks label above value; the buttons are full width, Decline first.
