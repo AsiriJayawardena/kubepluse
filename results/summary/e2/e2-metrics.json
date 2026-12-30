@@ -1,0 +1,3934 @@
+{
+  "excluded": [],
+  "false_alarms": [
+    {
+      "episodes": 0,
+      "exposure_h": 124.91033416642082,
+      "pair": "rules/baseline",
+      "per_hour": 0.0,
+      "runs": 30,
+      "runs_with_alarm": 0,
+      "windows": 0
+    },
+    {
+      "episodes": 0,
+      "exposure_h": 39.49202194432418,
+      "pair": "holt-winters/baseline",
+      "per_hour": 0.0,
+      "runs": 30,
+      "runs_with_alarm": 0,
+      "windows": 0
+    },
+    {
+      "episodes": 0,
+      "exposure_h": 27.58313916656706,
+      "pair": "isolation-forest/baseline",
+      "per_hour": 0.0,
+      "runs": 24,
+      "runs_with_alarm": 0,
+      "windows": 0
+    },
+    {
+      "episodes": 0,
+      "exposure_h": 2.453271388875114,
+      "pair": "isolation-forest/cohort",
+      "per_hour": 0.0,
+      "runs": 6,
+      "runs_with_alarm": 0,
+      "windows": 0
+    },
+    {
+      "episodes": 0,
+      "exposure_h": 3.456264444390933,
+      "pair": "did/cohort",
+      "per_hour": 0.0,
+      "runs": 12,
+      "runs_with_alarm": 0,
+      "windows": 0
+    },
+    {
+      "episodes": 0,
+      "exposure_h": 3.456264444390933,
+      "pair": "mean-shift/step",
+      "per_hour": 0.0,
+      "runs": 12,
+      "runs_with_alarm": 0,
+      "windows": 0
+    }
+  ],
+  "git_shas": [
+    "68fb381be3675f96325292a9ec312e03ed0ceb9e"
+  ],
+  "hypotheses": {
+    "H2a": {
+      "holds": false,
+      "met": [],
+      "not_met": [
+        "e2-s4-fault-3",
+        "e2-s4-fault-2",
+        "e2-s4-fault-1"
+      ]
+    },
+    "H2b": {
+      "holds": true,
+      "met": [
+        "e2-s1-fault-1",
+        "e2-s4-fault-3",
+        "e2-s4-fault-2",
+        "e2-s1-fault-3",
+        "e2-s4-fault-1",
+        "e2-s1-fault-2"
+      ],
+      "not_met": []
+    },
+    "H2c": {
+      "holds": true,
+      "met": [
+        "e2-s1-fault-1",
+        "e2-s4-fault-3",
+        "e2-s4-control-1",
+        "e2-s1-control-2",
+        "e2-s4-fault-2",
+        "e2-s1-fault-3",
+        "e2-s1-control-1",
+        "e2-s4-control-3",
+        "e2-s4-fault-1",
+        "e2-s1-fault-2",
+        "e2-s4-control-2",
+        "e2-s1-control-3"
+      ],
+      "not_met": []
+    },
+    "H2d": {
+      "holds": true,
+      "met": [
+        "e2-s7-control-2",
+        "e2-s8-fault-2",
+        "e2-s5-control-3",
+        "e2-s5-fault-1",
+        "e2-s7-fault-3",
+        "e2-s7-control-1",
+        "e2-s8-control-3",
+        "e2-s8-fault-1",
+        "e2-s5-control-2",
+        "e2-s7-fault-2",
+        "e2-s8-control-2",
+        "e2-s5-fault-3",
+        "e2-s5-control-1",
+        "e2-s7-control-3",
+        "e2-s7-fault-1",
+        "e2-s8-fault-3",
+        "e2-s8-control-1",
+        "e2-s5-fault-2"
+      ],
+      "not_met": []
+    }
+  },
+  "paired_ttd": [
+    {
+      "minus_rules_s": 60.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s1-fault-1"
+    },
+    {
+      "minus_rules_s": 60.0,
+      "pair": "mean-shift/step",
+      "run": "e2-s1-fault-1"
+    },
+    {
+      "minus_rules_s": 0.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s1-fault-3"
+    },
+    {
+      "minus_rules_s": 0.0,
+      "pair": "mean-shift/step",
+      "run": "e2-s1-fault-3"
+    },
+    {
+      "minus_rules_s": 60.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s1-fault-2"
+    },
+    {
+      "minus_rules_s": 0.0,
+      "pair": "mean-shift/step",
+      "run": "e2-s1-fault-2"
+    },
+    {
+      "minus_rules_s": 60.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s4-fault-3"
+    },
+    {
+      "minus_rules_s": 120.0,
+      "pair": "did/cohort",
+      "run": "e2-s4-fault-3"
+    },
+    {
+      "minus_rules_s": 0.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s4-fault-2"
+    },
+    {
+      "minus_rules_s": 60.0,
+      "pair": "did/cohort",
+      "run": "e2-s4-fault-2"
+    },
+    {
+      "minus_rules_s": 0.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s4-fault-1"
+    },
+    {
+      "minus_rules_s": 60.0,
+      "pair": "did/cohort",
+      "run": "e2-s4-fault-1"
+    },
+    {
+      "minus_rules_s": 60.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s5-fault-1"
+    },
+    {
+      "minus_rules_s": 0.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s5-fault-3"
+    },
+    {
+      "minus_rules_s": 60.0,
+      "pair": "holt-winters/baseline",
+      "run": "e2-s5-fault-2"
+    }
+  ],
+  "recall": [
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -83.20700001716614,
+        "median": -127.25099992752075,
+        "min": -142.06900000572205,
+        "n": 3,
+        "q1": -134.6599999666214,
+        "q3": -105.22899997234344
+      },
+      "pair": "rules/baseline",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S1",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 148.60700011253357,
+        "median": 133.79299998283386,
+        "min": 89.75600004196167,
+        "n": 3,
+        "q1": 111.77450001239777,
+        "q3": 141.20000004768372
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -142.06900000572205,
+        "median": -143.20700001716614,
+        "min": -187.25099992752075,
+        "n": 3,
+        "q1": -165.22899997234344,
+        "q3": -142.6380000114441
+      },
+      "pair": "holt-winters/baseline",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S1",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 193.79299998283386,
+        "median": 149.75600004196167,
+        "min": 148.60700011253357,
+        "n": 3,
+        "q1": 149.18150007724762,
+        "q3": 171.77450001239777
+      }
+    },
+    {
+      "could_score": 0,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "isolation-forest/baseline",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S1",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 0,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "isolation-forest/cohort",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S1",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "did/cohort",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S1",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -127.25099992752075,
+        "median": -142.06900000572205,
+        "min": -143.20700001716614,
+        "n": 3,
+        "q1": -142.6380000114441,
+        "q3": -134.6599999666214
+      },
+      "pair": "mean-shift/step",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S1",
+      "step_correct": 3,
+      "ttd_s": {
+        "max": 149.75600004196167,
+        "median": 148.60700011253357,
+        "min": 133.79299998283386,
+        "n": 3,
+        "q1": 141.20000004768372,
+        "q3": 149.18150007724762
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -86.55100011825562,
+        "median": -87.69799995422363,
+        "min": -143.4909999370575,
+        "n": 3,
+        "q1": -115.59449994564056,
+        "q3": -87.12450003623962
+      },
+      "pair": "rules/baseline",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S4",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 156.08899998664856,
+        "median": 100.33299994468689,
+        "min": 99.11500000953674,
+        "n": 3,
+        "q1": 99.72399997711182,
+        "q3": 128.21099996566772
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -86.55100011825562,
+        "median": -143.4909999370575,
+        "min": -147.69799995422363,
+        "n": 3,
+        "q1": -145.59449994564056,
+        "q3": -115.02100002765656
+      },
+      "pair": "holt-winters/baseline",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S4",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 160.3329999446869,
+        "median": 156.08899998664856,
+        "min": 99.11500000953674,
+        "n": 3,
+        "q1": 127.60199999809265,
+        "q3": 158.21099996566772
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "isolation-forest/baseline",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S4",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "isolation-forest/cohort",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S4",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -146.55100011825562,
+        "median": -203.4909999370575,
+        "min": -207.69799995422363,
+        "n": 3,
+        "q1": -205.59449994564056,
+        "q3": -175.02100002765656
+      },
+      "pair": "did/cohort",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S4",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 220.3329999446869,
+        "median": 216.08899998664856,
+        "min": 159.11500000953674,
+        "n": 3,
+        "q1": 187.60199999809265,
+        "q3": 218.21099996566772
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "mean-shift/step",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S4",
+      "step_correct": 0,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -82.91400003433228,
+        "median": -83.66499996185303,
+        "min": -113.5090000629425,
+        "n": 3,
+        "q1": -98.58700001239777,
+        "q3": -83.28949999809265
+      },
+      "pair": "rules/baseline",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S5",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 124.48000001907349,
+        "median": 94.62599992752075,
+        "min": 93.74200010299683,
+        "n": 3,
+        "q1": 94.18400001525879,
+        "q3": 109.55299997329712
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -113.5090000629425,
+        "median": -142.91400003433228,
+        "min": -143.66499996185303,
+        "n": 3,
+        "q1": -143.28949999809265,
+        "q3": -128.2115000486374
+      },
+      "pair": "holt-winters/baseline",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S5",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 154.62599992752075,
+        "median": 153.74200010299683,
+        "min": 124.48000001907349,
+        "n": 3,
+        "q1": 139.11100006103516,
+        "q3": 154.1840000152588
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "isolation-forest/baseline",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S5",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 3,
+      "lead_s": {
+        "max": -62.99399995803833,
+        "median": -76.88100004196167,
+        "min": -83.97099995613098,
+        "n": 3,
+        "q1": -80.42599999904633,
+        "q3": -69.9375
+      },
+      "pair": "rules/baseline",
+      "recall": 1.0,
+      "recall_ci": [
+        0.4385029682449546,
+        1.0
+      ],
+      "runs": 3,
+      "scenario": "S7",
+      "step_correct": null,
+      "ttd_s": {
+        "max": 175.86700010299683,
+        "median": 158.54500007629395,
+        "min": 134.69199991226196,
+        "n": 3,
+        "q1": 146.61849999427795,
+        "q3": 167.20600008964539
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "holt-winters/baseline",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S7",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    },
+    {
+      "could_score": 3,
+      "detected": 0,
+      "lead_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      },
+      "pair": "isolation-forest/baseline",
+      "recall": 0.0,
+      "recall_ci": [
+        5.551115123125783e-17,
+        0.5614970317550454
+      ],
+      "runs": 3,
+      "scenario": "S7",
+      "step_correct": null,
+      "ttd_s": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0,
+        "q1": null,
+        "q3": null
+      }
+    }
+  ],
+  "runs": [
+    {
+      "cost": {
+        "eval_s_mean": 0.14829742932307594,
+        "evals": 260.0,
+        "fit_s_mean": 0.9270872995995887,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 260.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9974058518002706,
+        "probe_success:dns": 0.9974058518002706,
+        "probe_success:large_payload": 0.9974058518002706
+      },
+      "expected_node": [],
+      "expected_steps": [
+        "s_721a3b611c"
+      ],
+      "first_raise_s": 129.75600004196167,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.043823611074024,
+        "incidents": []
+      },
+      "id": "e2-s1-fault-1",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.04340111109945509
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.040680555568801
+          },
+          "lead_s": -143.20700001716614,
+          "ttd_s": 149.75600004196167,
+          "ttd_window_s": 129.75600004196167
+        },
+        "isolation-forest/baseline": {
+          "could_score": false,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.04340111109945509
+          },
+          "lead_s": -143.20700001716614,
+          "step_correct": true,
+          "ttd_s": 149.75600004196167,
+          "ttd_window_s": 129.75600004196167
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.043823611074024
+          },
+          "lead_s": -83.20700001716614,
+          "ttd_s": 89.75600004196167,
+          "ttd_window_s": 69.75600004196167
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [
+          "cluster",
+          "kubepulse-calico-rr-control-plane"
+        ],
+        "first_raised_at": 1798407540.0,
+        "max_action": "pause",
+        "pairs_behind": [
+          "mean-shift/step",
+          "rules/baseline"
+        ],
+        "pause_windows": 12,
+        "raised_windows": 13,
+        "steps_behind": [
+          "s_721a3b611c"
+        ],
+        "windows": 15
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 2
+      },
+      "rollouts": 1,
+      "scenario": "S1",
+      "slot": 1,
+      "t_impact_s": 6.549000024795532,
+      "tied_detections": 28
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.10922974152581229,
+        "evals": 251.0,
+        "fit_s_mean": 0.9326287690004392,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 251.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9991046911820248,
+        "probe_success:dns": 0.9991046911820248,
+        "probe_success:large_payload": 0.9991046911820248
+      },
+      "expected_node": [
+        "kubepulse-default-worker"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.170251111123297,
+        "incidents": []
+      },
+      "id": "e2-s7-control-2",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 2.168255555563503
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1672508333788978
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.170251111123297
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S7",
+      "slot": 1,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09926495916096408,
+        "evals": 274.0,
+        "fit_s_mean": 0.8949881787986669,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 274.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9990004812323102,
+        "probe_success:dns": 0.9990004812323102,
+        "probe_success:large_payload": 0.9990004812323102
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": 256.3329999446869,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.287618888881472,
+        "incidents": []
+      },
+      "id": "e2-s4-fault-3",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.284629722237587
+          },
+          "lead_s": -207.69799995422363,
+          "ttd_s": 220.3329999446869,
+          "ttd_window_s": 196.3329999446869
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.2847022222148048
+          },
+          "lead_s": -147.69799995422363,
+          "ttd_s": 160.3329999446869,
+          "ttd_window_s": 136.3329999446869
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.2847022222148048
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.284629722237587
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.284629722237587
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.287618888881472
+          },
+          "lead_s": -87.69799995422363,
+          "ttd_s": 100.33299994468689,
+          "ttd_window_s": 76.33299994468689
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [
+          "kubepulse-default-worker2"
+        ],
+        "first_raised_at": 1798439400.0,
+        "max_action": "pause",
+        "pairs_behind": [
+          "did/cohort"
+        ],
+        "pause_windows": 11,
+        "raised_windows": 11,
+        "steps_behind": [],
+        "windows": 15
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 17
+      },
+      "rollouts": 1,
+      "scenario": "S4",
+      "slot": 1,
+      "t_impact_s": 12.634999990463257,
+      "tied_detections": 13
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09463393348716495,
+        "evals": 273.0,
+        "fit_s_mean": 0.7773405951999053,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 273.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9993942063858099,
+        "probe_success:dns": 0.9993942063858099,
+        "probe_success:large_payload": 0.9993942063858099
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.535929722189903,
+        "incidents": []
+      },
+      "id": "e2-s4-control-1",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5330841666460038
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.5333405555619133
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.5333405555619133
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5330841666460038
+          }
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5330841666460038
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.535929722189903
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 32
+      },
+      "rollouts": 1,
+      "scenario": "S4",
+      "slot": 2,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.06691681369877012,
+        "evals": 249.0,
+        "fit_s_mean": 0.7754318856001191,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 249.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9992682442032558,
+        "probe_success:dns": 0.9992682442032558,
+        "probe_success:large_payload": 0.9992682442032558
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.002929166621632,
+        "incidents": []
+      },
+      "id": "e2-s8-fault-2",
+      "incident": {
+        "during_rollout": null,
+        "linked_change": true,
+        "opened_after_s": 129.84800004959106,
+        "type": "probe_failure",
+        "type_correct": true
+      },
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.000275000002649
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.000275000002649
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.002929166621632
+          }
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S8",
+      "slot": 2,
+      "t_impact_s": 121.79999995231628,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.08450772180969493,
+        "evals": 252.0,
+        "fit_s_mean": 0.7922636995994253,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 252.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9990678142345502,
+        "probe_success:dns": 0.9990678142345502,
+        "probe_success:large_payload": 0.9990678142345502
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.170398888852861,
+        "incidents": []
+      },
+      "id": "e2-s5-control-3",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 2.168633888893657
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1677702777253256
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.170398888852861
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S5",
+      "slot": 2,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.06834191190873996,
+        "evals": 252.0,
+        "fit_s_mean": 0.7843171494004764,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 252.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "fail",
+      "healthy_incidents": {
+        "exposure_h": 4.004000277784136,
+        "incidents": []
+      },
+      "id": "e2-s5-fault-1",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0012966666618983
+          },
+          "lead_s": -143.66499996185303,
+          "ttd_s": 154.62599992752075,
+          "ttd_window_s": 115.62599992752075
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0012966666618983
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.004000277784136
+          },
+          "lead_s": -83.66499996185303,
+          "ttd_s": 94.62599992752075,
+          "ttd_window_s": 55.62599992752075
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S5",
+      "slot": 3,
+      "t_impact_s": 10.960999965667725,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.08851880021611017,
+        "evals": 259.0,
+        "fit_s_mean": 0.7621901528007584,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 259.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [],
+      "expected_steps": [
+        "s_afe6c062fe"
+      ],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.284898055526945,
+        "incidents": [
+          {
+            "entity": "apps/Deployment/kubepulse-system/kubepulse-kube-state-metrics",
+            "opened": 1798421691.0,
+            "severity": "medium",
+            "type": "crash_loop"
+          },
+          {
+            "entity": "apps/Deployment/tigera-operator/tigera-operator",
+            "opened": 1798422601.0,
+            "severity": "medium",
+            "type": "config_error"
+          },
+          {
+            "entity": "operator.tigera.io/Installation/calico-system/default",
+            "opened": 1798422601.0,
+            "severity": "medium",
+            "type": "probe_failure"
+          }
+        ]
+      },
+      "id": "e2-s1-control-2",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.2844336111015744
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.2820411111248864
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.2844336111015744
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.284898055526945
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 18
+      },
+      "rollouts": 1,
+      "scenario": "S1",
+      "slot": 3,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.06577793968776842,
+        "evals": 253.0,
+        "fit_s_mean": 0.8002735314010352,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 253.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9991342224476819,
+        "probe_success:dns": 0.9991342224476819,
+        "probe_success:large_payload": 0.9991342224476819
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.003466111090448,
+        "incidents": []
+      },
+      "id": "e2-s7-fault-3",
+      "incident": {
+        "during_rollout": null,
+        "linked_change": true,
+        "opened_after_s": 159.54500007629395,
+        "type": "oom",
+        "type_correct": true
+      },
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.9993466666671965
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.9993466666671965
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.003466111090448
+          },
+          "lead_s": -76.88100004196167,
+          "ttd_s": 158.54500007629395,
+          "ttd_window_s": 103.54500007629395
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S7",
+      "slot": 3,
+      "t_impact_s": 81.66400003433228,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.10381847272226595,
+        "evals": 252.0,
+        "fit_s_mean": 0.9820833952002544,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 252.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9989820788791272,
+        "probe_success:dns": 0.9989820788791272,
+        "probe_success:large_payload": 0.9989820788791272
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.17074250002702,
+        "incidents": []
+      },
+      "id": "e2-s7-control-1",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1675147222148048
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1675147222148048
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.17074250002702
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S7",
+      "slot": 4,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09195469595998096,
+        "evals": 274.0,
+        "fit_s_mean": 0.9925745826003549,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 274.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": 226.08899998664856,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.288075833320618,
+        "incidents": []
+      },
+      "id": "e2-s4-fault-2",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.28469750000370875
+          },
+          "lead_s": -203.4909999370575,
+          "ttd_s": 216.08899998664856,
+          "ttd_window_s": 166.08899998664856
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.284888888862398
+          },
+          "lead_s": -143.4909999370575,
+          "ttd_s": 156.08899998664856,
+          "ttd_window_s": 106.08899998664856
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.284888888862398
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.28469750000370875
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.28469750000370875
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.288075833320618
+          },
+          "lead_s": -143.4909999370575,
+          "ttd_s": 156.08899998664856,
+          "ttd_window_s": 106.08899998664856
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [
+          "kubepulse-default-worker2"
+        ],
+        "first_raised_at": 1798423860.0,
+        "max_action": "pause",
+        "pairs_behind": [
+          "did/cohort"
+        ],
+        "pause_windows": 12,
+        "raised_windows": 12,
+        "steps_behind": [],
+        "windows": 15
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 18
+      },
+      "rollouts": 1,
+      "scenario": "S4",
+      "slot": 4,
+      "t_impact_s": 12.598000049591064,
+      "tied_detections": 13
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.18426435161425792,
+        "evals": 249.0,
+        "fit_s_mean": 1.0592339861999789,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 249.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9991096822597286,
+        "probe_success:dns": 0.9991096822597286,
+        "probe_success:large_payload": 0.9991096822597286
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.12023111111588,
+        "incidents": []
+      },
+      "id": "e2-s8-control-3",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.116848611103164
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.116848611103164
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.12023111111588
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S8",
+      "slot": 4,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09645552498796178,
+        "evals": 249.0,
+        "fit_s_mean": 0.8285118096001043,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 249.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.999229899064627,
+        "probe_success:dns": 0.999229899064627,
+        "probe_success:large_payload": 0.999229899064627
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.003082777791553,
+        "incidents": []
+      },
+      "id": "e2-s8-fault-1",
+      "incident": {
+        "during_rollout": null,
+        "linked_change": true,
+        "opened_after_s": 129.6119999885559,
+        "type": "probe_failure",
+        "type_correct": true
+      },
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0002888888782926
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0002888888782926
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.003082777791553
+          }
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S8",
+      "slot": 5,
+      "t_impact_s": 121.94099998474121,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.0869560094064386,
+        "evals": 251.0,
+        "fit_s_mean": 0.8695167886005948,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 251.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9990222070244023,
+        "probe_success:dns": 0.9990222070244023,
+        "probe_success:large_payload": 0.9990222070244023
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.17058166662852,
+        "incidents": []
+      },
+      "id": "e2-s5-control-2",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1677799999713898
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1677799999713898
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.17058166662852
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S5",
+      "slot": 5,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.08531689738198693,
+        "evals": 259.0,
+        "fit_s_mean": 0.7784017424011835,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 259.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [],
+      "expected_steps": [
+        "s_057ab28df1"
+      ],
+      "first_raise_s": 153.60700011253357,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.040852777759234,
+        "incidents": []
+      },
+      "id": "e2-s1-fault-3",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.04038694441318512
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0379855555295945
+          },
+          "lead_s": -142.06900000572205,
+          "ttd_s": 148.60700011253357,
+          "ttd_window_s": 93.60700011253357
+        },
+        "isolation-forest/baseline": {
+          "could_score": false,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.04038694441318512
+          },
+          "lead_s": -142.06900000572205,
+          "step_correct": true,
+          "ttd_s": 148.60700011253357,
+          "ttd_window_s": 93.60700011253357
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.040852777759234
+          },
+          "lead_s": -142.06900000572205,
+          "ttd_s": 148.60700011253357,
+          "ttd_window_s": 93.60700011253357
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [
+          "cluster",
+          "kubepulse-calico-rr-control-plane"
+        ],
+        "first_raised_at": 1798480320.0,
+        "max_action": "pause",
+        "pairs_behind": [
+          "mean-shift/step",
+          "rules/baseline"
+        ],
+        "pause_windows": 13,
+        "raised_windows": 13,
+        "steps_behind": [
+          "s_057ab28df1"
+        ],
+        "windows": 15
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 3
+      },
+      "rollouts": 1,
+      "scenario": "S1",
+      "slot": 5,
+      "t_impact_s": 6.538000106811523,
+      "tied_detections": 28
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.13305656453285575,
+        "evals": 259.0,
+        "fit_s_mean": 0.7569076368000196,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 259.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [],
+      "expected_steps": [
+        "s_c16a8308fe"
+      ],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.294275833368301,
+        "incidents": [
+          {
+            "entity": "operator.tigera.io/Installation/calico-system/default",
+            "opened": 1798407680.0,
+            "severity": "medium",
+            "type": "probe_failure"
+          },
+          {
+            "entity": "apps/Deployment/tigera-operator/tigera-operator",
+            "opened": 1798407695.0,
+            "severity": "medium",
+            "type": "config_error"
+          },
+          {
+            "entity": "apps/Deployment/kubepulse-system/kubepulse-kube-state-metrics",
+            "opened": 1798407710.0,
+            "severity": "medium",
+            "type": "crash_loop"
+          }
+        ]
+      },
+      "id": "e2-s1-control-1",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.2938530555698607
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.2080541667011049
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.2938530555698607
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.294275833368301
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 18
+      },
+      "rollouts": 1,
+      "scenario": "S1",
+      "slot": 6,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09547993479908634,
+        "evals": 254.0,
+        "fit_s_mean": 0.8380192642009205,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 254.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.999104136628259,
+        "probe_success:dns": 0.999104136628259,
+        "probe_success:large_payload": 0.999104136628259
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.003586666650242,
+        "incidents": [
+          {
+            "entity": "apps/Deployment/kubepulse-system/kubepulse-kube-state-metrics",
+            "opened": 1798419815.0,
+            "severity": "low",
+            "type": "probe_failure"
+          }
+        ]
+      },
+      "id": "e2-s7-fault-2",
+      "incident": {
+        "during_rollout": null,
+        "linked_change": true,
+        "opened_after_s": 175.86700010299683,
+        "type": "oom",
+        "type_correct": true
+      },
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0008733332819408
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0008733332819408
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.003586666650242
+          },
+          "lead_s": -83.97099995613098,
+          "ttd_s": 175.86700010299683,
+          "ttd_window_s": 140.86700010299683
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S7",
+      "slot": 6,
+      "t_impact_s": 91.89600014686584,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.07247602014972239,
+        "evals": 274.0,
+        "fit_s_mean": 0.8363159834007092,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 274.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9995842168821815,
+        "probe_success:dns": 0.9995842168821815,
+        "probe_success:large_payload": 0.9995842168821815
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.551788611080911,
+        "incidents": []
+      },
+      "id": "e2-s4-control-3",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5289230555295944
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.5489469444089465
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.5489469444089465
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5289230555295944
+          }
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5289230555295944
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.551788611080911
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 32
+      },
+      "rollouts": 1,
+      "scenario": "S4",
+      "slot": 6,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09747510446347246,
+        "evals": 274.0,
+        "fit_s_mean": 0.7536005799997838,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 274.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9993609145240522,
+        "probe_success:dns": 0.9993609145240522,
+        "probe_success:large_payload": 0.9993609145240522
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": 218.11500000953674,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.286072500016954,
+        "incidents": []
+      },
+      "id": "e2-s4-fault-1",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.283023611108462
+          },
+          "lead_s": -146.55100011825562,
+          "ttd_s": 159.11500000953674,
+          "ttd_window_s": 158.11500000953674
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 2.284245555533303
+          },
+          "lead_s": -86.55100011825562,
+          "ttd_s": 99.11500000953674,
+          "ttd_window_s": 98.11500000953674
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.283339722222752
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.283023611108462
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.283023611108462
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.286072500016954
+          },
+          "lead_s": -86.55100011825562,
+          "ttd_s": 99.11500000953674,
+          "ttd_window_s": 98.11500000953674
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [
+          "kubepulse-default-worker2"
+        ],
+        "first_raised_at": 1798455360.0,
+        "max_action": "pause",
+        "pairs_behind": [
+          "did/cohort"
+        ],
+        "pause_windows": 12,
+        "raised_windows": 12,
+        "steps_behind": [],
+        "windows": 15
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 17
+      },
+      "rollouts": 1,
+      "scenario": "S4",
+      "slot": 7,
+      "t_impact_s": 12.563999891281128,
+      "tied_detections": 14
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.073576358903137,
+        "evals": 248.0,
+        "fit_s_mean": 0.8304702266003006,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 248.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9992436974314036,
+        "probe_success:dns": 0.9992436974314036,
+        "probe_success:large_payload": 0.9992436974314036
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.119694166647063,
+        "incidents": []
+      },
+      "id": "e2-s8-control-2",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1169858333137301
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1169858333137301
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.119694166647063
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S8",
+      "slot": 7,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.08481311428550682,
+        "evals": 252.0,
+        "fit_s_mean": 0.8718106255997554,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 252.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9989951773530286,
+        "probe_success:dns": 0.9989951773530286,
+        "probe_success:large_payload": 0.9989951773530286
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "fail",
+      "healthy_incidents": {
+        "exposure_h": 4.0040233333243265,
+        "incidents": [
+          {
+            "entity": "apps/Deployment/kubepulse-system/kubepulse-kube-state-metrics",
+            "opened": 1798480879.0,
+            "severity": "low",
+            "type": "probe_failure"
+          }
+        ]
+      },
+      "id": "e2-s5-fault-3",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.9179352777534061
+          },
+          "lead_s": -113.5090000629425,
+          "ttd_s": 124.48000001907349,
+          "ttd_window_s": 104.48000001907349
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.9179352777534061
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.0040233333243265
+          },
+          "lead_s": -113.5090000629425,
+          "ttd_s": 124.48000001907349,
+          "ttd_window_s": 104.48000001907349
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S5",
+      "slot": 7,
+      "t_impact_s": 10.970999956130981,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.13756178641667843,
+        "evals": 252.0,
+        "fit_s_mean": 1.0780830394001442,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 252.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9991051071060167,
+        "probe_success:dns": 0.9991051071060167,
+        "probe_success:large_payload": 0.9991051071060167
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.170249444444974,
+        "incidents": []
+      },
+      "id": "e2-s5-control-1",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1668938889106115
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1668938889106115
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.170249444444974
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S5",
+      "slot": 8,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.1412448359148644,
+        "evals": 259.0,
+        "fit_s_mean": 0.9174304230000416,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 259.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [],
+      "expected_steps": [
+        "s_bda0a5e0f1"
+      ],
+      "first_raise_s": 149.79299998283386,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.045794999996821,
+        "incidents": []
+      },
+      "id": "e2-s1-fault-2",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.045335277782546146
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0422819444206026
+          },
+          "lead_s": -187.25099992752075,
+          "ttd_s": 193.79299998283386,
+          "ttd_window_s": 149.79299998283386
+        },
+        "isolation-forest/baseline": {
+          "could_score": false,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.045335277782546146
+          },
+          "lead_s": -127.25099992752075,
+          "step_correct": true,
+          "ttd_s": 133.79299998283386,
+          "ttd_window_s": 89.79299998283386
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.045794999996821
+          },
+          "lead_s": -127.25099992752075,
+          "ttd_s": 133.79299998283386,
+          "ttd_window_s": 89.79299998283386
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [
+          "cluster",
+          "kubepulse-calico-rr-control-plane"
+        ],
+        "first_raised_at": 1798470720.0,
+        "max_action": "pause",
+        "pairs_behind": [
+          "mean-shift/step",
+          "rules/baseline"
+        ],
+        "pause_windows": 12,
+        "raised_windows": 13,
+        "steps_behind": [
+          "s_bda0a5e0f1"
+        ],
+        "windows": 15
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 3
+      },
+      "rollouts": 1,
+      "scenario": "S1",
+      "slot": 8,
+      "t_impact_s": 6.54200005531311,
+      "tied_detections": 28
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09772983614726197,
+        "evals": 251.0,
+        "fit_s_mean": 0.8586269453990099,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 251.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [
+        "kubepulse-default-worker"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.170215833319558,
+        "incidents": []
+      },
+      "id": "e2-s7-control-3",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1672980555560855
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1672980555560855
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.170215833319558
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S7",
+      "slot": 8,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.09083570959447901,
+        "evals": 254.0,
+        "fit_s_mean": 0.907915737799874,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 254.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9989249763654321,
+        "probe_success:dns": 0.9989249763654321,
+        "probe_success:large_payload": 0.9989249763654321
+      },
+      "expected_node": [
+        "kubepulse-default-worker"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.0043047222163946,
+        "incidents": []
+      },
+      "id": "e2-s7-fault-1",
+      "incident": {
+        "during_rollout": null,
+        "linked_change": true,
+        "opened_after_s": 149.69199991226196,
+        "type": "oom",
+        "type_correct": true
+      },
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.9189111111561457
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.9178711111678017
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.0043047222163946
+          },
+          "lead_s": -62.99399995803833,
+          "ttd_s": 134.69199991226196,
+          "ttd_window_s": 95.69199991226196
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S7",
+      "slot": 9,
+      "t_impact_s": 71.69799995422363,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.12054175230441878,
+        "evals": 276.0,
+        "fit_s_mean": 0.7621840497999074,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 276.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9981567113759026,
+        "probe_success:dns": 0.9981567113759026,
+        "probe_success:large_payload": 0.9981567113759026
+      },
+      "expected_node": [
+        "kubepulse-default-worker2"
+      ],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.541243333352937,
+        "incidents": [
+          {
+            "entity": "apps/Deployment/kubepulse-system/kubepulse-kube-state-metrics",
+            "opened": 1798466585.0,
+            "severity": "low",
+            "type": "probe_failure"
+          }
+        ]
+      },
+      "id": "e2-s4-control-2",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5389133333497578
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 2.455278611116939
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.4541222222646077
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5389133333497578
+          }
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.5389133333497578
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.541243333352937
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 32
+      },
+      "rollouts": 1,
+      "scenario": "S4",
+      "slot": 9,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.05661501814940141,
+        "evals": 248.0,
+        "fit_s_mean": 0.8427451387986367,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 248.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9992592297062869,
+        "probe_success:dns": 0.9992592297062869,
+        "probe_success:large_payload": 0.9992592297062869
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.002965277764532,
+        "incidents": []
+      },
+      "id": "e2-s8-fault-3",
+      "incident": {
+        "during_rollout": null,
+        "linked_change": true,
+        "opened_after_s": 132.65400004386902,
+        "type": "probe_failure",
+        "type_correct": true
+      },
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.9996125000052982
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.9996125000052982
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.002965277764532
+          }
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S8",
+      "slot": 9,
+      "t_impact_s": 122.81599998474121,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.07426410792341669,
+        "evals": 248.0,
+        "fit_s_mean": 0.7989025396000556,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 248.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.1195755555894635,
+        "incidents": []
+      },
+      "id": "e2-s8-control-1",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1167922222614288
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.1167922222614288
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.1195755555894635
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S8",
+      "slot": 10,
+      "t_impact_s": null,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.08903284175789489,
+        "evals": 252.0,
+        "fit_s_mean": 0.8599475946004531,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 252.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 0.9990156920414943,
+        "probe_success:dns": 0.9990156920414943,
+        "probe_success:large_payload": 0.9990156920414943
+      },
+      "expected_node": [],
+      "expected_steps": [],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "fail",
+      "healthy_incidents": {
+        "exposure_h": 4.003941111101044,
+        "incidents": []
+      },
+      "id": "e2-s5-fault-2",
+      "incident": null,
+      "mode": "fault",
+      "pairs": {
+        "did/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0011647221777173
+          },
+          "lead_s": -142.91400003433228,
+          "ttd_s": 153.74200010299683,
+          "ttd_window_s": 127.74200010299683
+        },
+        "isolation-forest/baseline": {
+          "could_score": true,
+          "detected": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.0011647221777173
+          },
+          "lead_s": null,
+          "ttd_s": null,
+          "ttd_window_s": null
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "detected": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.003941111101044
+          },
+          "lead_s": -82.91400003433228,
+          "ttd_s": 93.74200010299683,
+          "ttd_window_s": 67.74200010299683
+        }
+      },
+      "recommendation_after": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": null,
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 0
+      },
+      "rollouts": 0,
+      "scenario": "S5",
+      "slot": 10,
+      "t_impact_s": 10.82800006866455,
+      "tied_detections": 0
+    },
+    {
+      "cost": {
+        "eval_s_mean": 0.11585800837310671,
+        "evals": 260.0,
+        "fit_s_mean": 0.8311828547979531,
+        "fits": 5.0,
+        "windows_error": null,
+        "windows_late": null,
+        "windows_ok": 260.0,
+        "windows_skipped_metrics_store": null
+      },
+      "coverage": {
+        "probe_success:cross_node_pod": 1.0,
+        "probe_success:dns": 1.0,
+        "probe_success:large_payload": 1.0
+      },
+      "expected_node": [],
+      "expected_steps": [
+        "s_69e9323bf2"
+      ],
+      "first_raise_s": null,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "ground_truth_status": "pass",
+      "healthy_incidents": {
+        "exposure_h": 4.295720277759764,
+        "incidents": [
+          {
+            "entity": "apps/Deployment/tigera-operator/tigera-operator",
+            "opened": 1798486444.0,
+            "severity": "medium",
+            "type": "config_error"
+          },
+          {
+            "entity": "apps/Deployment/kubepulse-system/kubepulse-kube-state-metrics",
+            "opened": 1798486459.0,
+            "severity": "medium",
+            "type": "crash_loop"
+          }
+        ]
+      },
+      "id": "e2-s1-control-3",
+      "incident": null,
+      "mode": "control",
+      "pairs": {
+        "did/cohort": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.2955830555491977
+          }
+        },
+        "holt-winters/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 1.2928688889079625
+          }
+        },
+        "isolation-forest/baseline": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "isolation-forest/cohort": {
+          "could_score": false,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.0
+          }
+        },
+        "mean-shift/step": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 0.2955830555491977
+          }
+        },
+        "rules/baseline": {
+          "could_score": true,
+          "false_alarms": {
+            "episodes": [],
+            "exposure_h": 4.295720277759764
+          }
+        }
+      },
+      "recommendation_after": null,
+      "recommendation_healthy": {
+        "entities_behind": [],
+        "first_raised_at": null,
+        "max_action": "continue",
+        "pairs_behind": [],
+        "pause_windows": 0,
+        "raised_windows": 0,
+        "steps_behind": [],
+        "windows": 18
+      },
+      "rollouts": 1,
+      "scenario": "S1",
+      "slot": 10,
+      "t_impact_s": null,
+      "tied_detections": 0
+    }
+  ]
+}

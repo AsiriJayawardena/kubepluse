@@ -1,0 +1,179 @@
+{
+  "config_sha256": "67c7e0d0176e36ed72409d53c631144d2fab9dff16d46db4e2d1761c0ae01eec",
+  "detectors_sha256": [
+    "500b4eea73d7dd589f35a83cdc61d7b9d7bd341c976118fbfb72152c6014e722"
+  ],
+  "excluded": [],
+  "experiment": "E2",
+  "generated_by": "uv run --project core python -m experiments.summarize e2",
+  "git_shas": [
+    "68fb381be3675f96325292a9ec312e03ed0ceb9e"
+  ],
+  "kb_tag": null,
+  "models": {},
+  "notes": [
+    "Time to detect counts from the injected fault to the moment core had scored the window.",
+    "A negative lead time means KubePulse was later than the scenario's own probe."
+  ],
+  "prereg_sha256": "5dfe7848a6a8ba066135694ae5d40984ceb805dfc4db0580be4050e15df84c9d",
+  "prompt_version": null,
+  "run_ids": [
+    "e2-s1-fault-1",
+    "e2-s7-control-2",
+    "e2-s4-fault-3",
+    "e2-s4-control-1",
+    "e2-s8-fault-2",
+    "e2-s5-control-3",
+    "e2-s5-fault-1",
+    "e2-s1-control-2",
+    "e2-s7-fault-3",
+    "e2-s7-control-1",
+    "e2-s4-fault-2",
+    "e2-s8-control-3",
+    "e2-s8-fault-1",
+    "e2-s5-control-2",
+    "e2-s1-fault-3",
+    "e2-s1-control-1",
+    "e2-s7-fault-2",
+    "e2-s4-control-3",
+    "e2-s4-fault-1",
+    "e2-s8-control-2",
+    "e2-s5-fault-3",
+    "e2-s5-control-1",
+    "e2-s1-fault-2",
+    "e2-s7-control-3",
+    "e2-s7-fault-1",
+    "e2-s4-control-2",
+    "e2-s8-fault-3",
+    "e2-s8-control-1",
+    "e2-s5-fault-2",
+    "e2-s1-control-3"
+  ],
+  "slots": [
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, eastus",
+      "slot": 1
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, centralindia",
+      "slot": 2
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, southindia",
+      "slot": 3
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, eastus",
+      "slot": 4
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, centralindia",
+      "slot": 5
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, southindia",
+      "slot": 6
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, southindia",
+      "slot": 7
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, eastus",
+      "slot": 8
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, eastus",
+      "slot": 9
+    },
+    {
+      "git_dirty": false,
+      "git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+      "machine": "Standard_D4as_v6, southindia",
+      "slot": 10
+    }
+  ],
+  "summary_git_sha": "68fb381be3675f96325292a9ec312e03ed0ceb9e",
+  "table": "e2-recall",
+  "title": "E2: detection per scenario, detector and mode (fault runs)",
+  "tool_versions": [
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    },
+    {
+      "docker": "29.1.3",
+      "helm": "v3.19.2+g8766e71",
+      "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+      "kubectl": "Client Version: v1.31.4"
+    }
+  ]
+}
