@@ -6,7 +6,7 @@
   "context": "kind-kubepulse-scn-default-fix1",
   "format": "kubepulse-run-manifest/v1",
   "git_dirty": true,
-  "git_sha": "148a976548aefe7edc7280e6471f37aff1acdde1",
+  "git_sha": "aa686dca7b888c03110daecc3571101f83ddf95d",
   "images": {
     "extra": "quay.io/nginx/nginx-unprivileged:1.27.4-alpine@sha256:62a904036bfc0e4a4f2b556e34cbf17bc136b47fde8cdb4628762725f48c5782 quay.io/nginx/nginx-prometheus-exporter:1.3.0@sha256:6477cf3bddc4e042d3496856fb2e8e382301bac47fb18cb83924389717261cb1 quay.io/nginx/nginx-prometheus-exporter:1.4.0@sha256:a5a1e3ee01c1456c6c690ca05d5bcb1eac65753e66e3e9951317284b34190edd public.ecr.aws/docker/library/memcached:1.6.34-alpine@sha256:a3014143bcf49e7ed690e3f769cdce74a28c37bc87af95fea519bb5b66d155ce",
     "node": "kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e",
@@ -22,7 +22,7 @@
   "required_kind_version": "v0.25.0",
   "scenario": null,
   "seed": null,
-  "snapshot_id": "b4173581c71e54da",
+  "snapshot_id": "dcc79520b31aee03",
   "tool_versions": {
     "bash": "5.1.16(1)-release",
     "docker_client": "29.1.3",
@@ -34,5 +34,5 @@
     "os": "Linux 6.8.0-1077-azure x86_64",
     "python": "Python 3.10.12"
   },
-  "written_at": "2026-12-30T17:15:49.423Z"
+  "written_at": "2026-12-30T19:59:47.748Z"
 }

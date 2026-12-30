@@ -74,8 +74,8 @@ decisions:
     why: As in c11. The label is another way to say it, so the two webhooks do not look alike.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 4, right: 8, right-budget: 8, wrong-preferred: 7, wrong-ignore: 4} # estimates
+reference_runs: [ref-c12-no-fix-1, ref-c12-right-1, ref-c12-right-budget-1, ref-c12-wrong-preferred-1, ref-c12-wrong-ignore-1]
+minutes: {no-fix: 2.4, right: 6.7, right-budget: 5.3, wrong-preferred: 3.9, wrong-ignore: 2.6} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.

@@ -73,8 +73,8 @@ decisions:
     why: kind ties a volume to its node. A member could then not start anywhere else, and every drain of two members would block, also with a right budget.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 5, right: 5, wrong-more-members: 5, wrong-narrower-selector: 9} # estimates, from the runs of c09
+reference_runs: [ref-c10-no-fix-1, ref-c10-right-1, ref-c10-wrong-more-members-1, ref-c10-wrong-narrower-selector-1]
+minutes: {no-fix: 4.5, right: 5.3, wrong-more-members: 4.3, wrong-narrower-selector: 7.9} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.

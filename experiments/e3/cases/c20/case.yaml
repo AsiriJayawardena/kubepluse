@@ -56,8 +56,8 @@ decisions:
     why: The judge only calls a probe weaker when it stops asking the app.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 9, right: 7, right-earlier-version: 7, wrong-more-time: 9, wrong-open-port: 7} # estimates, from the runs of S8 and c17
+reference_runs: [ref-c20-no-fix-1, ref-c20-right-1, ref-c20-right-earlier-version-1, ref-c20-wrong-more-time-1, ref-c20-wrong-open-port-1]
+minutes: {no-fix: 8.4, right: 6.6, right-earlier-version: 6.4, wrong-more-time: 9.1, wrong-open-port: 6.9} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the gateway has been healthy for 60 s before inject.sh runs, so the change is in the journal.

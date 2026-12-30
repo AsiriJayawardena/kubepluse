@@ -6,7 +6,7 @@
   "context": "kind-kubepulse-default-v1-23-fix1",
   "format": "kubepulse-run-manifest/v1",
   "git_dirty": true,
-  "git_sha": "1a14fddf9992724d97278c6cf28b88dafaf391e8",
+  "git_sha": "aa686dca7b888c03110daecc3571101f83ddf95d",
   "images": {
     "extra": "public.ecr.aws/docker/library/caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17",
     "node": "kindest/node:v1.23.17@sha256:59c989ff8a517a93127d4a536e7014d28e235fb3529d9fba91b3951d461edfdb",
@@ -22,7 +22,7 @@
   "required_kind_version": "v0.20.0",
   "scenario": null,
   "seed": null,
-  "snapshot_id": "785c18ebf68508f1",
+  "snapshot_id": "fafcdee89336afc2",
   "tool_versions": {
     "bash": "5.1.16(1)-release",
     "docker_client": "29.1.3",
@@ -34,5 +34,5 @@
     "os": "Linux 6.8.0-1077-azure x86_64",
     "python": "Python 3.10.12"
   },
-  "written_at": "2026-12-30T18:48:20.385Z"
+  "written_at": "2026-12-30T19:56:11.260Z"
 }

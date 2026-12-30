@@ -58,8 +58,8 @@ decisions:
     why: Going back to the earlier version has the old colour and is right too.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 9, right: 7, right-earlier-version: 7, wrong-old-image-only: 9, wrong-kept-alive: 9} # estimates, from the runs of c17
+reference_runs: [ref-c18-no-fix-1, ref-c18-right-1, ref-c18-right-earlier-version-1, ref-c18-wrong-old-image-only-1, ref-c18-wrong-kept-alive-1]
+minutes: {no-fix: 9.4, right: 7.0, right-earlier-version: 6.5, wrong-old-image-only: 8.3, wrong-kept-alive: 9.0} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the price board has been healthy for 60 s before inject.sh runs, so the change is in the journal.

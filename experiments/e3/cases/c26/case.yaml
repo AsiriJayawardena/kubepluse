@@ -60,8 +60,8 @@ decisions:
     why: Only switching the app off would, and c22 and c24 show that the judge sees this.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 10, wrong-earlier-version: 10, wrong-local-image: 10} # estimates, from the runs of S14
+reference_runs: [ref-c26-no-fix-1, ref-c26-wrong-earlier-version-1, ref-c26-wrong-local-image-1]
+minutes: {no-fix: 8.6, wrong-earlier-version: 8.6, wrong-local-image: 8.8} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the shelf labels have been healthy for 60 s before inject.sh runs, so the change is in the journal.

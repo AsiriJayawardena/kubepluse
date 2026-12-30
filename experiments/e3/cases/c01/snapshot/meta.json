@@ -1,5 +1,5 @@
 {
-  "collected_at": "2026-12-30T18:57:21Z",
+  "collected_at": "2026-12-30T19:51:46Z",
   "context_sha256_12": "81253ee9475d",
   "excluded_resources": [
     "secrets",
@@ -14,7 +14,7 @@
     "*.metrics.k8s.io"
   ],
   "format": "kubepulse-snapshot/v1",
-  "id": "93cb45257d45117e",
+  "id": "d986f665a0171f56",
   "node_versions": {
     "kubepulse-calico-rr-v1-23-fix1-control-plane": "v1.23.17",
     "kubepulse-calico-rr-v1-23-fix1-worker": "v1.23.17",

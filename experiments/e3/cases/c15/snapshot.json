@@ -6,7 +6,7 @@
   "context": "kind-kubepulse-single-v1-26-fix1",
   "format": "kubepulse-run-manifest/v1",
   "git_dirty": true,
-  "git_sha": "1a14fddf9992724d97278c6cf28b88dafaf391e8",
+  "git_sha": "aa686dca7b888c03110daecc3571101f83ddf95d",
   "images": {
     "extra": "ghcr.io/traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c",
     "node": "kindest/node:v1.26.6@sha256:6e2d8b28a5b601defe327b98bd1c2d1930b49e5d8c512e1895099e4504007adb",
@@ -22,7 +22,7 @@
   "required_kind_version": "v0.20.0",
   "scenario": null,
   "seed": null,
-  "snapshot_id": "0b7274b2e1bf7e7b",
+  "snapshot_id": "cfac8f34692f79b6",
   "tool_versions": {
     "bash": "5.1.16(1)-release",
     "docker_client": "29.1.3",
@@ -34,5 +34,5 @@
     "os": "Linux 6.8.0-1077-azure x86_64",
     "python": "Python 3.10.12"
   },
-  "written_at": "2026-12-30T19:05:51.588Z"
+  "written_at": "2026-12-30T19:57:12.160Z"
 }

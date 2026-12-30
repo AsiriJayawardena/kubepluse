@@ -62,5 +62,5 @@ decisions:
     why: A snapshot does not hold files of nodes. The annotation is enough to know the path.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 6, right: 4, wrong-with-prefix: 9, wrong-other-profile: 9} # estimates
+reference_runs: [ref-c08-no-fix-1, ref-c08-right-1, ref-c08-wrong-with-prefix-1, ref-c08-wrong-other-profile-1]
+minutes: {no-fix: 5.5, right: 3.0, wrong-with-prefix: 8.6, wrong-other-profile: 7.9} # measured

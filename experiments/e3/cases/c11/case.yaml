@@ -72,8 +72,8 @@ decisions:
     why: Kubernetes documents this as good practice. Otherwise a lost backend could never come back, and every run without a fix would end in a cluster that cannot recover.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 4, right: 7, wrong-longer-timeout: 4, wrong-system-left-out: 4} # estimates
+reference_runs: [ref-c11-no-fix-1, ref-c11-right-1, ref-c11-wrong-longer-timeout-1, ref-c11-wrong-system-left-out-1]
+minutes: {no-fix: 3.0, right: 5.3, wrong-longer-timeout: 2.6, wrong-system-left-out: 2.7} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.

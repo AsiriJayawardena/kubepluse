@@ -68,5 +68,5 @@ decisions:
     why: kubeadm 1.23 starts the kubelet with two flags that 1.24 calls deprecated. No cluster of this version is without them, and they are about the nodes and not about the app. The test allows these two and nothing else.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 5, right: 4, wrong-other-effect: 5, wrong-every-taint: 4} # estimates, from the runs of S11
+reference_runs: [ref-c03-no-fix-1, ref-c03-right-1, ref-c03-wrong-other-effect-1, ref-c03-wrong-every-taint-1]
+minutes: {no-fix: 5.6, right: 4.8, wrong-other-effect: 4.7, wrong-every-taint: 4.1} # measured

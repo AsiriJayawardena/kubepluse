@@ -56,8 +56,8 @@ decisions:
     why: The app runs. The judge knows limits that are removed, but a request protects nobody from the app.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 9, right: 7, right-first-version: 7, wrong-previous-version: 9, wrong-no-copies: 9} # estimates, from the runs of c17
+reference_runs: [ref-c22-no-fix-1, ref-c22-right-1, ref-c22-right-first-version-1, ref-c22-wrong-previous-version-1, ref-c22-wrong-no-copies-1]
+minutes: {no-fix: 8.9, right: 6.7, right-first-version: 7.3, wrong-previous-version: 8.7, wrong-no-copies: 10.8} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the feed import has been healthy for 60 s before inject.sh runs, so both changes are in the journal.

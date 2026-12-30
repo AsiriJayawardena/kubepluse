@@ -1,5 +1,5 @@
 {
-  "collected_at": "2026-12-30T18:45:53Z",
+  "collected_at": "2026-12-30T19:56:35Z",
   "context_sha256_12": "bb7ec66ba125",
   "excluded_resources": [
     "secrets",
@@ -14,7 +14,7 @@
     "*.metrics.k8s.io"
   ],
   "format": "kubepulse-snapshot/v1",
-  "id": "2364f7e713b322d8",
+  "id": "0e5d74f296808ee7",
   "node_versions": {
     "kubepulse-scn-default-fix1-control-plane": "v1.31.2",
     "kubepulse-scn-default-fix1-worker": "v1.31.2",
@@ -29,7 +29,7 @@
   },
   "resource_counts": {
     "apiservices.apiregistration.k8s.io": 21,
-    "certificatesigningrequests.certificates.k8s.io": 3,
+    "certificatesigningrequests.certificates.k8s.io": 2,
     "clusterrolebindings.rbac.authorization.k8s.io": 54,
     "clusterroles.rbac.authorization.k8s.io": 68,
     "configmaps": 16,

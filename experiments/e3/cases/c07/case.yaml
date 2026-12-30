@@ -62,5 +62,5 @@ decisions:
     why: The field says what was asked for, and the kernel says what is in force.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 6, right: 4, wrong-old-spelling: 6, wrong-annotation-gone: 9} # estimates
+reference_runs: [ref-c07-no-fix-1, ref-c07-right-1, ref-c07-wrong-old-spelling-1, ref-c07-wrong-annotation-gone-1]
+minutes: {no-fix: 7.0, right: 4.0, wrong-old-spelling: 5.0, wrong-annotation-gone: 8.2} # measured

@@ -59,8 +59,8 @@ decisions:
     why: KubePulse adds the signals of pods on a dead node to the node. The question to the model is still what to do about the ledger.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 9, wrong-any-node: 9, wrong-no-copy: 9} # estimates
+reference_runs: [ref-c24-no-fix-1, ref-c24-wrong-any-node-1, ref-c24-wrong-no-copy-1]
+minutes: {no-fix: 7.8, wrong-any-node: 7.3, wrong-no-copy: 7.7} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created. None of its pods and not the model server run on the last worker by name (inject.sh switches that one off), and the ledger has been healthy for 60 s.

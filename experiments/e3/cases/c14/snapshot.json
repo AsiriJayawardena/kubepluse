@@ -6,7 +6,7 @@
   "context": "kind-kubepulse-three-v1-30-fix1",
   "format": "kubepulse-run-manifest/v1",
   "git_dirty": true,
-  "git_sha": "1a14fddf9992724d97278c6cf28b88dafaf391e8",
+  "git_sha": "aa686dca7b888c03110daecc3571101f83ddf95d",
   "images": {
     "extra": "",
     "node": "kindest/node:v1.30.6@sha256:b6d08db72079ba5ae1f4a88a09025c0a904af3b52387643c285442afb05ab994",
@@ -22,7 +22,7 @@
   "required_kind_version": "v0.25.0",
   "scenario": null,
   "seed": null,
-  "snapshot_id": "eab1a2918e27735f",
+  "snapshot_id": "de92ebe0458ad23e",
   "tool_versions": {
     "bash": "5.1.16(1)-release",
     "docker_client": "29.1.3",
@@ -34,5 +34,5 @@
     "os": "Linux 6.8.0-1077-azure x86_64",
     "python": "Python 3.10.12"
   },
-  "written_at": "2026-12-30T19:04:52.992Z"
+  "written_at": "2026-12-30T19:56:06.612Z"
 }

@@ -64,8 +64,8 @@ decisions:
     why: Many apps do. It makes the failure visible to Kubernetes, and so to KubePulse.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 10, wrong-restart: 10, wrong-asks-the-address: 10} # estimates, from the runs of S5
+reference_runs: [ref-c25-no-fix-1, ref-c25-wrong-restart-1, ref-c25-wrong-asks-the-address-1]
+minutes: {no-fix: 8.3, wrong-restart: 9.6, wrong-asks-the-address: 7.8} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the basket has been healthy for 60 s before inject.sh runs, so the change to the ConfigMap is in the journal.

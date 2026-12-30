@@ -1,5 +1,5 @@
 {
-  "collected_at": "2026-12-30T19:04:51Z",
+  "collected_at": "2026-12-30T19:56:03Z",
   "context_sha256_12": "d19323b835de",
   "excluded_resources": [
     "secrets",
@@ -14,7 +14,7 @@
     "*.metrics.k8s.io"
   ],
   "format": "kubepulse-snapshot/v1",
-  "id": "eab1a2918e27735f",
+  "id": "de92ebe0458ad23e",
   "node_versions": {
     "kubepulse-three-v1-30-fix1-control-plane": "v1.30.6",
     "kubepulse-three-v1-30-fix1-worker": "v1.30.6",
