@@ -25,6 +25,7 @@ from kubepulse.fixes.command import (
     remediate,
     stored_incident,
 )
+from kubepulse.remediation.again import SECOND_TRIES
 from kubepulse.remediation.provider import ProviderError
 from kubepulse.snapshot.formats import canonical_json
 from upgradefixtures import Case, s2_cronjob, s6
@@ -278,6 +279,12 @@ def test_a_plain_call_is_one_request() -> None:
     assert document["suggestion"]["first_objection"] is None
     listed = run(s14(), by="rules")
     assert (listed["tries"], listed["settings"]["second_try"]) == (None, None)
+
+
+def test_the_spec_has_every_setting_of_the_second_try() -> None:
+    spec = (REPO_ROOT / "docs" / "specs" / "data-formats.md").read_text(encoding="utf-8")
+    assert "**Second try.**" in spec
+    assert all(f"| `{how}` |" in spec for how in SECOND_TRIES)
 
 
 def test_a_second_try_is_for_written_patches_of_findings_only() -> None:

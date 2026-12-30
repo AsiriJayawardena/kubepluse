@@ -90,7 +90,8 @@ class FakeCluster:
             return tool.CommandResult(self.discovery_rc, "\n".join(self.api_resources) + "\n", stderr)
         if verb == "get":
             resource = argv[4]
-            assert argv[5:10] == ["-A", "-o", "json", "--chunk-size=500", "--request-timeout=60s"], argv
+            flags = ["--chunk-size=500", "--show-managed-fields", "--request-timeout=60s"]
+            assert argv[5:] == ["-A", "-o", "json", *flags], argv
             if resource in KUBECTL["forbidden"]:
                 return tool.CommandResult(
                     1,
@@ -220,6 +221,8 @@ def test_every_kubectl_call_pins_the_context_and_is_read_only(tmp_path: Path) ->
     for call in fake.kubectl_calls():
         assert call[1:3] == ["--context", CONTEXT]
         assert call[3] in {"version", "api-resources", "get"}
+        # kubectl leaves managedFields out unless it is asked, and `api_removed` reads them.
+        assert ("--show-managed-fields" in call) is (call[3] == "get")
     for call in fake.docker_calls():
         assert call[1] in {"ps", "exec"}
         if call[1] == "exec":

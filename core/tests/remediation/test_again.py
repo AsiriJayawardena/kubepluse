@@ -50,7 +50,7 @@ from upgradefixtures import (
     s11,
 )
 
-from conftest import CONTROL_PLANE, MASTER, REPO_ROOT, k8s_node, snapshot_of
+from conftest import CONTROL_PLANE, MASTER, k8s_node, snapshot_of
 from remediationfixtures import s1_answer, s1_patch
 
 SAME = s1_answer(patch=s1_patch([{"op": "replace", "path": "/spec/peerSelector", "value": f"has({MASTER})"}]))
@@ -543,10 +543,3 @@ def test_a_report_cannot_open_or_close_a_block() -> None:
     assert message["content"].count("<report>") == message["content"].count("</report>") == 1
     assert "<item" not in message["content"].lower()
     assert "{{" not in message["content"]
-
-
-def test_the_words_of_the_documentation() -> None:
-    spec = (REPO_ROOT / "docs" / "specs" / "data-formats.md").read_text(encoding="utf-8")
-    assert "**Second try.**" in spec
-    for how in SECOND_TRIES:
-        assert f"| `{how}` |" in spec

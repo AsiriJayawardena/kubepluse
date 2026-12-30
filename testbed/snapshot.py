@@ -225,6 +225,7 @@ def fetch(tools: Tools, resource: str) -> tuple[list[dict[str, Any]] | None, lis
         "-o",
         "json",
         "--chunk-size=500",
+        "--show-managed-fields",  # who wrote with which API version (`api_removed`); off by default
         f"--request-timeout={tools.options.request_timeout_s}s",
     )
     if result.returncode != 0:
