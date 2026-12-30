@@ -23,6 +23,7 @@ from typing import Final
 
 from kubepulse.api.app import create_app
 from kubepulse.api.auth import Authenticator
+from kubepulse.fixer.allow import NotAllowedError
 from kubepulse.kb.loader import KBError, load_kb
 from kubepulse.remediation.gitops.repo import GitopsConfigError, check_branch, parse_repo
 from kubepulse.runtime.registry import DetectorConfigError
@@ -193,11 +194,14 @@ def build(args: ServeArgs) -> tuple[CoreService, Authenticator, bool]:
         llm_api_key_file=args.llm_api_key_file,
         gitops_token_file=args.gitops_token_file,
         metrics_auth_dir=args.metrics_auth_dir,
+        pod_name=os.environ.get("POD_NAME") or None,
     )
     try:
         core = CoreService(overrides.settings, options, kube, store, kb, overrides=overrides)
     except DetectorConfigError as exc:
         raise ServeError(f"intelligence.runtime.detectors: {exc}") from None
+    except NotAllowedError as exc:  # it speaks of the fixer's flags, which the chart writes from these values
+        raise ServeError(f"remediation.fix.namespaces and objects: {exc}") from None
     return core, Authenticator(auth_mode, token_file), pod
 
 

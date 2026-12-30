@@ -226,6 +226,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/findings/{finding_id}/fixes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fix Finding */
+        post: operations["fix_finding_api_v1_findings__finding_id__fixes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/findings/{finding_id}/remediations": {
         parameters: {
             query?: never;
@@ -237,6 +254,148 @@ export interface paths {
         put?: never;
         /** Create Remediation */
         post: operations["create_remediation_api_v1_findings__finding_id__remediations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fix-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fix Policy */
+        get: operations["fix_policy_api_v1_fix_policy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Fixes */
+        get: operations["list_fixes_api_v1_fixes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixes/{fix_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Fix */
+        get: operations["get_fix_api_v1_fixes__fix_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixes/{fix_id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge Fix
+         * @description A person has seen that an undo failed. It works while the feature is switched off, too.
+         */
+        post: operations["acknowledge_fix_api_v1_fixes__fix_id__acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixes/{fix_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Fix
+         * @description A person approves one candidate of the plan that `plan_hash` names. Nothing else can.
+         */
+        post: operations["approve_fix_api_v1_fixes__fix_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixes/{fix_id}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep Fix */
+        post: operations["keep_fix_api_v1_fixes__fix_id__keep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixes/{fix_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Fix */
+        post: operations["reject_fix_api_v1_fixes__fix_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fixes/{fix_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Fix */
+        post: operations["undo_fix_api_v1_fixes__fix_id__undo_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -288,6 +447,23 @@ export interface paths {
         put?: never;
         /** Create Analysis */
         post: operations["create_analysis_api_v1_incidents__incident_id__analysis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/{incident_id}/fixes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fix Incident */
+        post: operations["fix_incident_api_v1_incidents__incident_id__fixes_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1884,6 +2060,622 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /**
+         * Fix
+         * @description data-formats §11: one attempt to repair the cause of a finding or an incident.
+         */
+        Fix: {
+            approval: components["schemas"]["FixApproval"] | null;
+            /** Candidates */
+            candidates: components["schemas"]["FixCandidate"][];
+            choice: components["schemas"]["FixChoice"] | null;
+            /** Created At */
+            created_at: string;
+            /** Dropped */
+            dropped: components["schemas"]["FixDropped"][];
+            /** Error */
+            error: string | null;
+            /**
+             * Expires At
+             * @description When a plan can no longer be approved.
+             */
+            expires_at: string | null;
+            /**
+             * Format
+             * @constant
+             */
+            format: "kubepulse-fix/v1";
+            /** Id */
+            id: string;
+            /** @description null when no model was asked. */
+            pack: components["schemas"]["FixPack"] | null;
+            /**
+             * Plan Hash
+             * @description What an approval names; null when nothing can be approved.
+             */
+            plan_hash: string | null;
+            /** Requested By */
+            requested_by: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "planning" | "choosing" | "checking" | "awaiting_approval" | "applying" | "verifying" | "undoing" | "partly_works" | "undo_failed" | "fixed" | "undone" | "superseded" | "no_action" | "refused" | "rejected" | "expired" | "failed";
+            /**
+             * Timeline
+             * @description One entry per change of state, the oldest first.
+             */
+            timeline: components["schemas"]["FixTimelineEntry"][];
+            trigger: components["schemas"]["FixTrigger"];
+            undo: components["schemas"]["FixUndo"] | null;
+            verification: components["schemas"]["FixVerification"] | null;
+        };
+        /** FixAcknowledge */
+        FixAcknowledge: {
+            /**
+             * Stated Name
+             * @description 1 to 80 characters. Shown as not verified.
+             */
+            stated_name: string;
+        };
+        /** FixAcknowledgement */
+        FixAcknowledgement: {
+            /** At */
+            at: string;
+            /** By */
+            by: string;
+            /** Stated Name */
+            stated_name: string;
+        };
+        /** FixAllowedObject */
+        FixAllowedObject: {
+            /** Apiversion */
+            apiVersion: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string | null;
+        };
+        /** FixApproval */
+        FixApproval: {
+            /** At */
+            at: string;
+            /**
+             * By
+             * @description The identity the API authenticated.
+             */
+            by: string;
+            /** Candidate Id */
+            candidate_id: string;
+            /**
+             * Name Verified
+             * @constant
+             */
+            name_verified: false;
+            /**
+             * Stated Name
+             * @description What the person typed. It is not verified.
+             */
+            stated_name: string;
+        };
+        /**
+         * FixApprove
+         * @description `stated_name` has at most 80 characters. Like every other refusal this one comes in its order, so the
+         *     limit here only bounds the body.
+         */
+        FixApprove: {
+            /** Candidate Id */
+            candidate_id: string;
+            /**
+             * Plan Hash
+             * @description The plan_hash of the fix as the person saw it.
+             */
+            plan_hash: string;
+            /**
+             * Stated Name
+             * @description 1 to 80 characters. Shown as not verified.
+             */
+            stated_name: string;
+        };
+        /**
+         * FixCandidate
+         * @description One possible change, computed by code. No value in it comes from a model.
+         */
+        FixCandidate: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "rollback_change" | "previous_revision" | "restart_workload" | "raise_memory_limit" | "accept_new_label" | "add_toleration" | "scale_out" | "relax_pdb";
+            /** Approvable */
+            approvable: boolean;
+            /** Diff */
+            diff: components["schemas"]["FixDiffEntry"][];
+            dry_run: components["schemas"]["FixDryRun"];
+            /** @description Whether the change would remove the cause. */
+            effect: components["schemas"]["FixEffect"];
+            /**
+             * Hold S
+             * @description How long everything must hold before it counts as working.
+             */
+            hold_s: number;
+            /**
+             * Id
+             * @description A1 to A6, in the order in which the list is shown.
+             */
+            id: string;
+            /**
+             * Not Approvable Reason
+             * @description null when a person can approve it.
+             */
+            not_approvable_reason: string | null;
+            /**
+             * Operations
+             * @description RFC 6902, with a test for every field it changes. null for previous_revision.
+             */
+            operations: {
+                [key: string]: unknown;
+            }[] | null;
+            previous_revision: components["schemas"]["FixPreviousRevision"] | null;
+            /** Restarts Pods */
+            restarts_pods: boolean;
+            /**
+             * Rule Rank
+             * @description The place in the fixed order, 1 first.
+             */
+            rule_rank: number;
+            target: components["schemas"]["FixTarget"];
+            /** Title */
+            title: string;
+            /** Undo Summary */
+            undo_summary: string;
+            /**
+             * Unsafe
+             * @description A borderline flag is a warning; any other forbids it.
+             */
+            unsafe: components["schemas"]["UnsafeFlag"][];
+            /**
+             * Wait S
+             * @description Without a verdict after this time the change is undone.
+             */
+            wait_s: number;
+            /** Works When */
+            works_when: string;
+        };
+        /** FixChangedBy */
+        FixChangedBy: {
+            /** At */
+            at: string | null;
+            /** Manager */
+            manager: string | null;
+        };
+        /** FixChoice */
+        FixChoice: {
+            /** Agrees With Rules */
+            agrees_with_rules: boolean | null;
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "model" | "rules";
+            /**
+             * Candidate Id
+             * @description null when the model said that none of them helps.
+             */
+            candidate_id: string | null;
+            /** Citations */
+            citations: string[];
+            /**
+             * Error
+             * @description Why there is no answer of the model (by rules).
+             */
+            error: string | null;
+            /**
+             * Explanation
+             * @description The model's own words: untrusted, plain text.
+             */
+            explanation: string | null;
+            /** Latency Ms */
+            latency_ms: number | null;
+            /** Model */
+            model: string | null;
+            /** Order Seed */
+            order_seed: number;
+            /** Prompt Version */
+            prompt_version: string | null;
+        };
+        /**
+         * FixCounts
+         * @description The approved fixes that need attention (api.md, "Fixes").
+         */
+        FixCounts: {
+            /**
+             * Undo Failed
+             * @description Failed undos that nobody has confirmed to have seen.
+             */
+            undo_failed: number;
+            /**
+             * Waiting
+             * @description Plans that wait for a person's approval.
+             */
+            waiting: number;
+            /**
+             * Watching
+             * @description Changes being made, watched or undone.
+             */
+            watching: number;
+        };
+        /** FixCreate */
+        FixCreate: {
+            /**
+             * Model
+             * @description false: do not ask the model, use the fixed order.
+             * @default true
+             */
+            model: boolean;
+        };
+        /** FixCreated */
+        FixCreated: {
+            /**
+             * Id
+             * @description The fix id; GET /api/v1/fixes/{id}.
+             */
+            id: string;
+        };
+        /** FixDiffEntry */
+        FixDiffEntry: {
+            /**
+             * After
+             * @description null when the value goes away.
+             */
+            after: unknown;
+            /**
+             * Before
+             * @description null when there is no value.
+             */
+            before: unknown;
+            /**
+             * Hidden
+             * @description KubePulse never stores this value: both sides read <redacted>.
+             */
+            hidden: boolean;
+            /**
+             * Path
+             * @description JSON pointer into the object.
+             */
+            path: string;
+        };
+        /** FixDropped */
+        FixDropped: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "rollback_change" | "previous_revision" | "restart_workload" | "raise_memory_limit" | "accept_new_label" | "add_toleration" | "scale_out" | "relax_pdb";
+            /** Reason */
+            reason: string;
+            /** Title */
+            title: string;
+        };
+        /** FixDryRun */
+        FixDryRun: {
+            /** Detail */
+            detail: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "pass" | "fail" | "not_run";
+        };
+        /** FixEffect */
+        FixEffect: {
+            /** Detail */
+            detail: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "pass" | "unknown";
+        };
+        /** FixList */
+        FixList: {
+            /** Items */
+            items: components["schemas"]["FixSummary"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** FixModel */
+        FixModel: {
+            /** Name */
+            name: string;
+            /**
+             * Reachable
+             * @description The last request to it, by any feature; null before one.
+             */
+            reachable: boolean | null;
+            /**
+             * Same Node
+             * @description Whether it runs on core's own node; null for a model outside the cluster, and when core cannot tell.
+             */
+            same_node: boolean | null;
+        };
+        /**
+         * FixPack
+         * @description What the model got to see: ids, kinds and sources, never texts.
+         */
+        FixPack: {
+            /** Items */
+            items: components["schemas"]["FixPackItem"][];
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+        };
+        /** FixPackItem */
+        FixPackItem: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * FixPolicy
+         * @description Whether fixing is possible now, and what may be changed. A fix can be asked for and approved when
+         *     `enabled` is true, `paused` is false and `unacknowledged_fix_id` is null.
+         */
+        FixPolicy: {
+            /** Actions */
+            actions: ("rollback_change" | "previous_revision" | "restart_workload" | "raise_memory_limit" | "accept_new_label" | "add_toleration" | "scale_out" | "relax_pdb")[];
+            /** Approval Ttl Minutes */
+            approval_ttl_minutes: number;
+            /** Changed At */
+            changed_at: string | null;
+            /**
+             * Changed By
+             * @description Who last set the pause; null when nobody has.
+             */
+            changed_by: string | null;
+            /** Enabled */
+            enabled: boolean;
+            fixer: components["schemas"]["FixerStatus"];
+            /** Max Per Hour */
+            max_per_hour: number;
+            /** @description null when no model is asked. */
+            model: components["schemas"]["FixModel"] | null;
+            /** Namespaces */
+            namespaces: string[];
+            /** Objects */
+            objects: components["schemas"]["FixAllowedObject"][];
+            /** Pause Reason */
+            pause_reason: string | null;
+            /**
+             * Paused
+             * @description The switch alone, not a failed undo.
+             */
+            paused: boolean;
+            /**
+             * Typical Choice Seconds
+             * @description The median of a model's last 20 picks.
+             */
+            typical_choice_seconds: number | null;
+            /**
+             * Unacknowledged Fix Id
+             * @description A fix whose undo failed and that nobody has confirmed to have seen.
+             */
+            unacknowledged_fix_id: string | null;
+        };
+        /** FixPreviousRevision */
+        FixPreviousRevision: {
+            /** @description The ReplicaSet the Deployment runs now. */
+            replaces: components["schemas"]["FixRevision"];
+            /** Replica Set */
+            replica_set: string;
+            /** Uid */
+            uid: string;
+        };
+        /** FixReject */
+        FixReject: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** FixRemaining */
+        FixRemaining: {
+            /** Before */
+            before: unknown;
+            /** Now */
+            now: unknown;
+            /** Path */
+            path: string;
+        };
+        /** FixRevision */
+        FixRevision: {
+            /** Replica Set */
+            replica_set: string;
+            /** Uid */
+            uid: string;
+        };
+        /** FixSignal */
+        FixSignal: {
+            /**
+             * Before
+             * @description The value just before the change; null when nobody could tell.
+             */
+            before: string | null;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "met" | "not_met" | "missing";
+            /**
+             * Since
+             * @description Since when the result is what it is.
+             */
+            since: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Value */
+            value: string | null;
+        };
+        /**
+         * FixSummary
+         * @description data-formats §11, without `pack` and `timeline`.
+         */
+        FixSummary: {
+            approval: components["schemas"]["FixApproval"] | null;
+            /** Candidates */
+            candidates: components["schemas"]["FixCandidate"][];
+            choice: components["schemas"]["FixChoice"] | null;
+            /** Created At */
+            created_at: string;
+            /** Dropped */
+            dropped: components["schemas"]["FixDropped"][];
+            /** Error */
+            error: string | null;
+            /**
+             * Expires At
+             * @description When a plan can no longer be approved.
+             */
+            expires_at: string | null;
+            /**
+             * Format
+             * @constant
+             */
+            format: "kubepulse-fix/v1";
+            /** Id */
+            id: string;
+            /**
+             * Plan Hash
+             * @description What an approval names; null when nothing can be approved.
+             */
+            plan_hash: string | null;
+            /** Requested By */
+            requested_by: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "planning" | "choosing" | "checking" | "awaiting_approval" | "applying" | "verifying" | "undoing" | "partly_works" | "undo_failed" | "fixed" | "undone" | "superseded" | "no_action" | "refused" | "rejected" | "expired" | "failed";
+            trigger: components["schemas"]["FixTrigger"];
+            undo: components["schemas"]["FixUndo"] | null;
+            verification: components["schemas"]["FixVerification"] | null;
+        };
+        /** FixTarget */
+        FixTarget: {
+            /** Apiversion */
+            apiVersion: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /**
+             * Namespace
+             * @description null for a cluster-scoped object.
+             */
+            namespace: string | null;
+            /**
+             * Uid
+             * @description null when core does not know it; such a change is advice only.
+             */
+            uid: string | null;
+        };
+        /** FixTimelineEntry */
+        FixTimelineEntry: {
+            /** At */
+            at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "planning" | "choosing" | "checking" | "awaiting_approval" | "applying" | "verifying" | "undoing" | "partly_works" | "undo_failed" | "fixed" | "undone" | "superseded" | "no_action" | "refused" | "rejected" | "expired" | "failed";
+            /**
+             * Text
+             * @description One sentence for people.
+             */
+            text: string;
+        };
+        /** FixTrigger */
+        FixTrigger: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "finding" | "incident";
+        };
+        /** FixUndo */
+        FixUndo: {
+            acknowledged: components["schemas"]["FixAcknowledgement"] | null;
+            /** @description Who changed the same fields after the fix. */
+            changed_by: components["schemas"]["FixChangedBy"] | null;
+            /**
+             * Command
+             * @description What a person can run when the undo failed.
+             */
+            command: string | null;
+            /** Completed At */
+            completed_at: string | null;
+            /** Error */
+            error: string | null;
+            /** Reason */
+            reason: ("does_not_work" | "cannot_tell" | "no_verdict" | "requested") | null;
+            /**
+             * Remaining
+             * @description Fields that do not hold their old value.
+             */
+            remaining: components["schemas"]["FixRemaining"][];
+            /** Requested By */
+            requested_by: string | null;
+            /**
+             * Result
+             * @description null until it ended.
+             */
+            result: ("restored" | "superseded" | "failed") | null;
+            /** Started At */
+            started_at: string | null;
+        };
+        /** FixVerification */
+        FixVerification: {
+            /** Detail */
+            detail: string;
+            /** Signals */
+            signals: components["schemas"]["FixSignal"][];
+            /**
+             * Started At
+             * @description When the change was made.
+             */
+            started_at: string;
+            /**
+             * Undo At
+             * @description Without a verdict by then the fixer undoes the change on its own.
+             */
+            undo_at: string;
+            /** Verdict */
+            verdict: ("works" | "does_not_work" | "cannot_tell" | "partly_works") | null;
+        };
+        /** FixerStatus */
+        FixerStatus: {
+            /** Last Seen */
+            last_seen: string | null;
+            /**
+             * Ready
+             * @description It renewed its Lease within the last 30 s.
+             */
+            ready: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3251,6 +4043,7 @@ export interface components {
             cluster: components["schemas"]["ClusterOverview"];
             detections: components["schemas"]["DetectionCounts"];
             findings: components["schemas"]["SeverityCounts"];
+            fixes: components["schemas"]["FixCounts"];
             incidents: components["schemas"]["IncidentCounts"];
             last_assessment?: components["schemas"]["LastAssessment"] | null;
             rollouts: components["schemas"]["RolloutCounts"];
@@ -3323,11 +4116,16 @@ export interface components {
             cost_usd?: number | null;
             /** Error */
             error?: string | null;
+            /**
+             * Fix Id
+             * @description The fix (kind fix_choice).
+             */
+            fix_id?: string | null;
             /** Id */
             id: string;
             /**
              * Kind
-             * @description remediation or incident_analysis.
+             * @description remediation, incident_analysis or fix_choice.
              */
             kind: string;
             /** Latency Ms */
@@ -5371,6 +6169,112 @@ export interface operations {
             };
         };
     };
+    fix_finding_api_v1_findings__finding_id__fixes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FixCreate"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixCreated"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled, or fix-disabled (remediation.fix.enabled is false) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: fix-paused, or fix-in-progress: this finding or incident has a fix that has not ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Too Many Requests: too-many-jobs: remediation.limits.concurrentJobs reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable: cache-not-synced */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
     create_remediation_api_v1_findings__finding_id__remediations_post: {
         parameters: {
             query?: never;
@@ -5477,6 +6381,637 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    fix_policy_api_v1_fix_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixPolicy"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    list_fixes_api_v1_fixes_get: {
+        parameters: {
+            query?: {
+                /** @description planning, choosing, checking, awaiting_approval, applying, verifying, undoing, partly_works, undo_failed, fixed, undone, superseded, no_action, refused, rejected, expired, failed; comma-separated. Default all. */
+                state?: string | null;
+                /** @description The fixes of this finding. */
+                finding?: string | null;
+                /** @description The fixes of this incident. */
+                incident?: string | null;
+                /** @description Page size (default 50, max 500). */
+                limit?: number;
+                /** @description Opaque cursor from next_cursor. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    get_fix_api_v1_fixes__fix_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The fix id (fx_ plus 16 hex digits). */
+                fix_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    acknowledge_fix_api_v1_fixes__fix_id__acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The fix id (fx_ plus 16 hex digits). */
+                fix_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixAcknowledge"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: wrong-state, with state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    approve_fix_api_v1_fixes__fix_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The fix id (fx_ plus 16 hex digits). */
+                fix_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixApprove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled, or fix-disabled (remediation.fix.enabled is false) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: fix-paused, wrong-state, plan-changed, fix-in-progress or not-approvable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Gone: expired: nobody decided in time */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Too Many Requests: too-many-fixes: remediation.fix.maxPerHour reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable: cache-not-synced */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    keep_fix_api_v1_fixes__fix_id__keep_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The fix id (fx_ plus 16 hex digits). */
+                fix_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled, or fix-disabled (remediation.fix.enabled is false) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: wrong-state, with state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    reject_fix_api_v1_fixes__fix_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The fix id (fx_ plus 16 hex digits). */
+                fix_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FixReject"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled, or fix-disabled (remediation.fix.enabled is false) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: wrong-state, with state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    undo_fix_api_v1_fixes__fix_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The fix id (fx_ plus 16 hex digits). */
+                fix_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled, or fix-disabled (remediation.fix.enabled is false) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: wrong-state, with state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5735,6 +7270,113 @@ export interface operations {
             };
             /** @description Internal Server Error: pack-failed: the evidence pack could not be built */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Service Unavailable: cache-not-synced */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+        };
+    };
+    fix_incident_api_v1_incidents__incident_id__fixes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The incident id (i_ plus 16 hex digits). */
+                incident_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FixCreate"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixCreated"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Forbidden: writes-disabled, or fix-disabled (remediation.fix.enabled is false) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Conflict: fix-paused, or fix-in-progress: this finding or incident has a fix that has not ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": unknown;
+                };
+            };
+            /** @description Too Many Requests: too-many-jobs: remediation.limits.concurrentJobs reached */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

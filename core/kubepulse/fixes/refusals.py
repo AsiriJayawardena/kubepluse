@@ -12,13 +12,23 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from kubepulse.fixes.follow import Paused
-from kubepulse.fixes.record import Record, about, candidate, seconds_after, seconds_between
+from kubepulse.fixes.record import (
+    Record,
+    about,
+    candidate,
+    seconds_after,
+    seconds_between,
+    undo_with,
+    verdict,
+)
+from kubepulse.fixes.verdict import MAX_DETAIL
 from kubepulse.remediation.jobs import RETRY_AFTER_SECONDS, JobRefused
 from kubepulse.store.fixes import PLANNED, Audit, Change, Facts, Pause, Step, Trigger
 
 MAX_NAME: Final = 80
 HOUR_S: Final = 3600
 CAN_BE_REJECTED: Final = (*PLANNED, "awaiting_approval")
+CAN_BE_UNDONE: Final = ("verifying", "partly_works", "undo_failed")
 
 
 @dataclass(frozen=True)
@@ -61,9 +71,7 @@ def _may_change_anything(facts: Facts, here: Here) -> None:
         raise JobRefused(409, "fix-paused", paused.text, extra={"reason": paused.text})
     if (failed := facts.unacknowledged) is not None:
         reason = "The undo of an earlier fix failed. A person has to look at it first."
-        raise JobRefused(
-            409, "fix-paused", reason, extra={"reason": reason, "unacknowledged_fix_id": failed}
-        )
+        raise JobRefused(409, "fix-paused", reason, extra={"reason": reason, "unacknowledged_fix_id": failed})
 
 
 def _needs_cache(here: Here) -> None:
@@ -141,9 +149,7 @@ def approving(
         raise JobRefused(409, "not-approvable", f"{chosen['id']} cannot be approved: {reason}")
     if facts.now >= record["expires_at"]:
         raise _expired()
-    name = wanted.stated_name.strip()
-    if not 1 <= len(name) <= MAX_NAME:
-        raise JobRefused(422, "validation", f"stated_name must have 1 to {MAX_NAME} characters")
+    name = _name(wanted.stated_name)
     _enforce_limit(facts, here.max_per_hour)
     approval: dict[str, Any] = {
         "candidate_id": chosen["id"],
@@ -163,6 +169,13 @@ def approving(
         values={"approval": approval},
         audit=(Audit(wanted.by, "fix.approve", detail, wanted.request_id),),
     )
+
+
+def _name(stated: str) -> str:
+    name = stated.strip()
+    if not 1 <= len(name) <= MAX_NAME:
+        raise JobRefused(422, "validation", f"stated_name must have 1 to {MAX_NAME} characters")
+    return name
 
 
 def _expired() -> JobRefused:
@@ -193,3 +206,62 @@ def rejecting(facts: Facts, *, by: str, reason: str, request_id: str | None) -> 
     if reason:
         text, detail = f"{did} by {by}: {reason}", {**detail, "reason": reason}
     return Change((Step("rejected", text),), audit=(Audit(by, "fix.reject", detail, request_id),))
+
+
+# ---------------------------------------------------------------- after the change
+
+
+def undoing(facts: Facts, *, by: str, request_id: str | None, gone: bool) -> Change:
+    """A person wants the old values back. `gone`: the RemediationFix no longer exists, so the fixer has
+    nothing to undo from. The leader sends the request, and the fixer answers it in the resource."""
+    record = _the_fix(facts)
+    state, found = record["state"], verdict(record)
+    if state not in CAN_BE_UNDONE:
+        raise _wrong_state(record, "so there is nothing to undo")
+    if gone:
+        raise _wrong_state(record, "and its RemediationFix is gone: undo the change by hand")
+    assert facts.fix is not None  # noqa: S101 - `_the_fix` has read it
+    if state != "undo_failed":
+        if found == "works":
+            raise _wrong_state(record, "and it is kept already")
+        if facts.fix.undo_requests or found in ("does_not_work", "cannot_tell"):
+            raise _wrong_state(record, "and its undo is on the way")
+    return Change(
+        values={
+            "undo_requests": facts.fix.undo_requests + 1,
+            "undo": undo_with(record, requested_by=by, acknowledged=None),
+            "acknowledged_at": None,  # whoever asks again wants to see the new result
+        },
+        audit=(Audit(by, "fix.undo", {**about(record), "reason": "requested"}, request_id),),
+    )
+
+
+def keeping(facts: Facts, *, by: str, request_id: str | None) -> Change:
+    """A person keeps a change that partly works. The fix ends when the fixer has the verdict."""
+    record = _the_fix(facts)
+    if record["state"] != "partly_works":
+        raise _wrong_state(record, "so there is nothing to decide about")
+    assert facts.fix is not None  # noqa: S101 - `_the_fix` has read it
+    if verdict(record) != "partly_works":
+        raise _wrong_state(record, "and it is kept already")
+    if facts.fix.undo_requests:
+        raise _wrong_state(record, "and its undo is on the way")
+    watched = record["verification"]
+    kept = {**watched, "verdict": "works", "detail": f"Kept by {by}. {watched['detail']}"[:MAX_DETAIL]}
+    return Change(values={"verification": kept}, audit=(Audit(by, "fix.keep", about(record), request_id),))
+
+
+def acknowledging(facts: Facts, *, by: str, stated_name: str, request_id: str | None) -> Change:
+    """A person has seen that an undo failed, so new fixes are possible again."""
+    record = _the_fix(facts)
+    if record["state"] != "undo_failed":
+        raise _wrong_state(record, "so there is no failed undo to confirm")
+    if (record["undo"] or {}).get("acknowledged") is not None:
+        raise _wrong_state(record, "and a person has confirmed that already")
+    name = _name(stated_name)
+    seen = {"by": by, "stated_name": name, "at": facts.now}
+    detail = {**about(record), "stated_name": name}
+    return Change(
+        values={"undo": undo_with(record, acknowledged=seen), "acknowledged_at": facts.now},
+        audit=(Audit(by, "fix.acknowledge", detail, request_id),),
+    )

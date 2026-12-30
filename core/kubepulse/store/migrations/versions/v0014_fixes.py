@@ -40,6 +40,8 @@ def upgrade() -> None:
         sa.Column("approval", sa.JSON(), nullable=True),
         sa.Column("verification", sa.JSON(), nullable=True),
         sa.Column("undo", sa.JSON(), nullable=True),
+        sa.Column("baseline", sa.JSON(), nullable=True),
+        sa.Column("undo_requests", sa.Integer(), nullable=False),
         sa.Column("pack", sa.JSON(), nullable=True),
         sa.Column("timeline", sa.JSON(), nullable=False),
         sa.Column("error", sa.Text(), nullable=True),

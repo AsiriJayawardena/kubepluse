@@ -42,25 +42,29 @@ const CLUSTERS: Readonly<Record<string, (now: number, rolloutId: string) => Clus
     return clusterMap({ ...mid(since, rolloutId), behind: { since: new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z'), all: true, resources: [] } }, since);
   },
   full: (now) => clusterMap(manyNodes(60, 26), now),
-  nodes: (now) => reduced(clusterMap(manyNodes(240), now), 'nodes'),
-  groups: (now) => reduced(clusterMap(manyNodes(1_200, 20), now), 'groups'),
+  nodes: (now) => clusterMap(manyNodes(240), now),
+  groups: (now) => clusterMap(manyNodes(1_200, 20), now),
 };
+/** The clusters that are too big for one answer. */
+const LEVELS: Readonly<Record<string, 'nodes' | 'groups'>> = { nodes: 'nodes', groups: 'groups' };
 
 /** One start time, so pods keep their age and an unchanged cluster its revision. */
 const started = Date.now();
 const built = new Map<string, ClusterMap>();
 let shown = 'upgrade';
 
-/** The cluster that is shown; `full` has every part, for the pods and nodes of a large one. */
-function current(rolloutId: string, full = false): ClusterMap {
-  const name = shown === 'nodes' || shown === 'groups' ? (full ? `whole ${shown}` : shown) : shown;
-  const known = built.get(name);
-  if (known) return known;
-  const map = name.startsWith('whole ')
-    ? clusterMap(shown === 'nodes' ? manyNodes(240) : manyNodes(1_200, 20), started)
-    : (CLUSTERS[name] ?? CLUSTERS.upgrade!)(started, rolloutId);
+function once(name: string, build: () => ClusterMap): ClusterMap {
+  const map = built.get(name) ?? build();
   built.set(name, map);
   return map;
+}
+
+/** The cluster that is shown; `full` has every part, for the pods and nodes of a large one. */
+function current(rolloutId: string, full = false): ClusterMap {
+  const name = shown;
+  const whole = () => once(name, () => (CLUSTERS[name] ?? CLUSTERS.upgrade!)(started, rolloutId));
+  const level = LEVELS[name];
+  return level === undefined || full ? whole() : once(`${name}, reduced`, () => reduced(whole(), level));
 }
 
 /** What the overview says of the cluster that is shown. */

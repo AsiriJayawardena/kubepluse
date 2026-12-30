@@ -872,6 +872,7 @@ function buildDemo(now: number): Demo {
     agents: { reporting: 3, silent: 0, missing: 0 },
     detections: { last_24h: 5, investigate: 4, pause: 2 },
     last_assessment: { id: 'to-1-34', target_version: '1.34', phase: 'Completed', completed_at: assessedAt, summary: counts },
+    fixes: { waiting: 0, watching: 0, undo_failed: 0 },
     behind: null,
   };
 

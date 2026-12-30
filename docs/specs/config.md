@@ -315,7 +315,7 @@ The keys are in the main example above.
 - **`objects`** names single objects outside the listed namespaces, system objects included: for example the ConfigMap `kube-system/coredns`, or a Calico `BGPPeer`. A fix for an object nobody listed is shown as advice and cannot be approved.
 - **What the permission means.** Changing a pod template is as strong as running code as that workload. List only namespaces where you would give a person that right.
 - **Pausing** (`remediation.fix.paused`, a `live` runtime override, also a switch in the dashboard) stops new plans and approvals at once and withdraws waiting ones. A fix that is being watched finishes, undo included. Pausing can never turn on what the chart left off.
-- **Turning it off safely:** pause first, wait until no fix is `verifying` or `undoing`, then set `enabled: false`. Without the fixer nothing can undo a change; core then shows `undo_failed` with the command to run by hand.
+- **Turning it off safely:** pause first, wait until no fix is `verifying` or `undoing`, then set `enabled: false`. Without the fixer nothing can undo a change; core then shows `undo_failed` with the command to run by hand. Fixes can still be read and acknowledged while the switch is off.
 - There is no key that approves automatically. An unknown key under `remediation.fix` stops the chart and core.
 
 **Flags of `kubepulse fixer`.** The chart writes them from the values above. They are the only source of what the fixer may change: no resource, setting or answer from the cluster adds to them. It runs in a pod only, with its ServiceAccount, and exits with code 2 and the reason when it refuses to start.

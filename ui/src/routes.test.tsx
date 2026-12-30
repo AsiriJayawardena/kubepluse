@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { criticalFinding, kbEntry, ROLLOUT_ID } from './test/fixtures';
@@ -29,7 +29,8 @@ describe('routes', () => {
     const main = await screen.findByRole('main');
 
     expect(await within(main).findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
-    expect(document.title).toBe(`${title} · KubePulse`);
+    // An effect sets it, which runs just after the heading is there.
+    await waitFor(() => expect(document.title).toBe(`${title} · KubePulse`));
   });
 
   // /__design is a lazy route. On a cold cache, transforming its chunk under a parallel test run

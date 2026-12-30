@@ -389,7 +389,7 @@ def _with(
     return dataclasses.replace(snapshot, objects=objects)
 
 
-def _relevant(snapshot: Snapshot, namespaces: set[str]) -> Snapshot:
+def relevant_part(snapshot: Snapshot, namespaces: set[str]) -> Snapshot:
     """The snapshot without the pods of other namespaces. They cannot change the answer for one
     finding, and in a big cluster they are most of the objects."""
     kept = tuple(o for o in snapshot.objects if o.get("kind") != "Pod" or _namespace_of(o) in namespaces)
@@ -453,7 +453,7 @@ class _Recheck:
         self.own = change.key == about  # the patch changes the finding's object itself
         service = str((finding.get("evidence") or {}).get("service") or "")
         namespaces = {about.split("/")[2], change.key.split("/")[2], service.partition("/")[0]}
-        relevant = _relevant(snapshot, namespaces)
+        relevant = relevant_part(snapshot, namespaces)
         if entry.check_kind == "pdb_blocks_drain":
             # `status` was computed for the old spec; without it the check does the arithmetic itself.
             budget = relevant.by_key[about]
@@ -582,7 +582,7 @@ class _Recheck:
 
     def _selectors(self, reported: Finding) -> Effect:
         old, new = ContextGraph(self.old), ContextGraph(self.new)
-        before, after = _selections(old, self.about), _selections(new, self.about)
+        before, after = node_selections(old, self.about), node_selections(new, self.about)
         label = _key_label(self.about)
         main = PLACEMENT if PLACEMENT in before else str(self.finding.get("field") or "")
         upgraded = self._upgraded(new.nodes, reported)
@@ -830,7 +830,7 @@ def _seen(finding: Finding) -> str:
     return f"no disruption is allowed with {basis} ({detail})" if basis else detail
 
 
-def _selections(graph: ContextGraph, key: str) -> dict[str, NodeSelection]:
+def node_selections(graph: ContextGraph, key: str) -> dict[str, NodeSelection]:
     """The node selections of one object by field. A workload has one: nodeSelector and required
     affinity together, so moving a label from one to the other changes nothing."""
     workload = _workload(graph, key)

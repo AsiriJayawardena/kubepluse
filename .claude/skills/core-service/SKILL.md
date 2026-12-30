@@ -244,6 +244,19 @@ A separate process (`kubepulse fixer`), and the only one that writes to workload
   - Core's metrics live in the default registry. The fixer has its own, or its pod would report `kubepulse_core_leader`.
 - **Tests:** `tests/fixerfake.py` has the fake API server, the clock and `Bench`, which plays core and the person. `test_trouble_at_any_single_request` stops the process or breaks the connection at every request of a whole fix, one after the other.
 
+## The fix controller (`core/kubepulse/fixes/`; ADR-0011, data-formats §11, api.md "Fixes")
+
+Core's side of a fix: the plan, a person's approval, the verdict and the request for the undo. It never writes to a workload, only its own RemediationFix objects.
+
+- **`follow.py` is the design.** Its docstring holds the table of what comes next in each state. Change that table and "The record and the resource" (data-formats §11) first.
+- **Pure:** `refusals` (who may ask for what, in the order of api.md), `follow` (the next state, and what the resource has to hear), `resource` (the RemediationFix), `verify` (one row per signal), `verdict` (hold times, the early undo, the last word), `record`, `policy`.
+- **Not pure:** `controller` (rounds every 2 s on the leader, decisions on any replica), `watcher` (reads the signals every 10 s), `scene` (what they are read from).
+- **One transaction per decision:** `Store.change_fix(fix_id, decide)` gives `decide` the stored facts and takes a `Change`, or it raises `JobRefused`. Never read, decide and write in separate steps: another replica can approve in between.
+- **Stored first, sent afterwards:** approvals, verdicts and undo requests. After a crash the next round sends what the resource does not have yet.
+- **The approve route is the only caller of `approve`.** `test_only_the_approve_route_may_approve` and `test_the_fix_controller_touches_only_its_own_resources` read the code for that.
+- **The task `fixes` always runs on the leader.** While the feature is off it only ends what is open, without a request to the API server.
+- **Tests:** `tests/fixcore.py` has the bench: core's controller, a real store, the real fixer and a fake API server that refuses what the CRD's rules and core's RBAC refuse, on a clock that jumps. `tests/api/test_api_fixes.py` runs the whole service with the fixer on the real clock.
+
 ## Store (SQLAlchemy 2, Alembic)
 
 | Table | Holds |

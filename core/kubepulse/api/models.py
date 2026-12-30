@@ -560,6 +560,14 @@ class Behind(_Out):
     resources: list[str] = Field(description="Otherwise: the resources core cannot follow now.")
 
 
+class FixCounts(_Out):
+    """The approved fixes that need attention (api.md, "Fixes")."""
+
+    waiting: int = Field(description="Plans that wait for a person's approval.")
+    watching: int = Field(description="Changes being made, watched or undone.")
+    undo_failed: int = Field(description="Failed undos that nobody has confirmed to have seen.")
+
+
 class Overview(_Out):
     cluster: ClusterOverview
     findings: SeverityCounts
@@ -568,6 +576,7 @@ class Overview(_Out):
     agents: AgentCounts
     detections: DetectionCounts
     last_assessment: LastAssessment | None = None
+    fixes: FixCounts
     behind: Behind | None = Field(description="null while core follows the cluster.")
 
 
@@ -1215,7 +1224,7 @@ class ProviderCallRecord(_Out):
 
     id: str
     ts: str
-    kind: str = Field(description="remediation or incident_analysis.")
+    kind: str = Field(description="remediation, incident_analysis or fix_choice.")
     provider: str
     model: str
     params: dict[str, Any]
@@ -1234,6 +1243,7 @@ class ProviderCallRecord(_Out):
     analysis_id: str | None = Field(
         default=None, description="The incident analysis (kind incident_analysis)."
     )
+    fix_id: str | None = Field(default=None, description="The fix (kind fix_choice).")
 
 
 class AuditAction(_Out):

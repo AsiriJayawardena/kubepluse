@@ -266,7 +266,7 @@ def test_a_slow_and_an_unreachable_server_leave_it_to_the_rules() -> None:
         late = asyncio.run(ask(prepared, provider))
         port = stub.base_url
     gone = asyncio.run(
-        ask(prepared, OpenAICompatibleProvider(base_url=port, model="m", timeout_seconds=2, max_retries=0))
+        ask(prepared, OpenAICompatibleProvider(base_url=port, model="m", timeout_seconds=30, max_retries=0))
     )
     for choice, kind in ((late, "timeout"), (gone, "unreachable")):
         assert (choice.by, choice.candidate_id) == ("rules", "A1")

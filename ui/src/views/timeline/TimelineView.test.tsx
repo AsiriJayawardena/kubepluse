@@ -154,6 +154,34 @@ describe('TimelineView: remediation items', () => {
   });
 });
 
+describe('TimelineView: approved fixes', () => {
+  it('shows a fix without a link, because it is no suggestion', async () => {
+    renderRoute('/timeline', {
+      api: {
+        'GET /api/v1/timeline': {
+          body: {
+            items: [
+              {
+                ts: '2026-12-15T11:00:20Z',
+                type: 'remediation',
+                title: 'fix on Deployment shop/web: undone',
+                ref: 'fx_3f1c9a0b7d2e4f11',
+                object: 'apps/Deployment/shop/web',
+                actor: null,
+                severity: null,
+              },
+            ],
+            next_cursor: null,
+          },
+        },
+      },
+    });
+    expect(await screen.findByText('fix on Deployment shop/web: undone')).toBeInTheDocument();
+    expect(screen.getByText('Fix')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /fix on Deployment/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('TimelineView: detection items', () => {
   it('shows a risk label and links to the node detections', async () => {
     renderRoute('/timeline', {

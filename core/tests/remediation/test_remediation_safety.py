@@ -5,7 +5,8 @@
   writes go to the LLM provider and, in pull-request mode, the configured Git host, which is never
   asked to merge, delete or force anything.
 - Planning a fix and applying it stay apart (ADR-0011): `kubepulse.fixes` uses only the pure parts of
-  `kubepulse.fixer`, and the fixer never imports the code that plans or asks a model.
+  `kubepulse.fixer`, and the fixer never imports the code that plans or asks a model. One file of
+  `kubepulse.fixes`, the controller, talks to the API server, and only about its own RemediationFixes.
 - The provider key is a runtime option read from a mounted file; a configured key that is not
   mounted refuses start-up, and the key never appears in the settings model.
 """
@@ -31,12 +32,14 @@ from kubepulse.service.settings import ConfigError, Settings, is_cluster_local, 
 
 from conftest import PACKAGE_DIR
 
+FIX_CONTROLLER = PACKAGE_DIR / "fixes" / "controller.py"
 ADVISE_ONLY = [
     *sorted((PACKAGE_DIR / "remediation").rglob("*.py")),
-    *sorted((PACKAGE_DIR / "fixes").rglob("*.py")),
+    *sorted(p for p in (PACKAGE_DIR / "fixes").rglob("*.py") if p != FIX_CONTROLLER),
     *sorted((PACKAGE_DIR / "redaction").rglob("*.py")),
     PACKAGE_DIR / "api" / "routes" / "remediations.py",
     PACKAGE_DIR / "api" / "routes" / "analyses.py",
+    PACKAGE_DIR / "api" / "routes" / "fixes.py",
     PACKAGE_DIR / "api" / "routes" / "audit.py",
 ]
 CLUSTER_MODULES = (
@@ -77,16 +80,63 @@ def test_advise_only_code_has_no_cluster_client(path: Path) -> None:
         assert '"PUT"' not in text
 
 
+def test_the_fix_controller_touches_only_its_own_resources() -> None:
+    """Core never changes what a fix is about. The controller may create, read, change and delete
+    RemediationFixes in KubePulse's namespace and read the fixer's Lease. Everything else that it does with
+    its client would fail here, and in a cluster at the chart's RBAC."""
+    tree = ast.parse(FIX_CONTROLLER.read_text(encoding="utf-8"))
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    sent, others = [], []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Attribute) and ast.unparse(node) == "self._kube"):
+            continue
+        call = parents[parents[node]]
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == "self._kube.request":
+            verb, path = call.args
+            sent.append((ast.literal_eval(verb), ast.unparse(path)))
+        else:
+            others.append(ast.unparse(parents[node]))
+    assert sorted(sent) == [
+        ("DELETE", "self._path(name)"),
+        ("GET", "self._path(name)"),
+        ("PATCH", "self._path(name)"),
+        ("POST", "self._path()"),
+    ]
+    assert sorted(others) == [
+        "LeaseClient(self._kube, self._namespace, FIXER_LEASE)",
+        "self._kube = kube",
+    ]
+    [path] = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_path"]
+    assert [ast.unparse(line) for line in path.body] == [
+        "return REMEDIATION_FIXES.path(namespace=self._namespace, name=name)"
+    ]
+    leases = [
+        ast.unparse(parents[n])
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == "LeaseClient"
+    ]
+    assert leases == ["LeaseClient(self._kube, self._namespace, FIXER_LEASE).get"]
+
+
 # The parts of the fixer that are pure functions: what a change is, whether it fits, what may be stored.
 PURE_FIXER = {
-    f"kubepulse.fixer.{name}" for name in ("allow", "change", "fields", "model", "privacy", "revision")
+    f"kubepulse.fixer.{name}"
+    for name in ("allow", "change", "decide", "fields", "model", "privacy", "revision")
 }
 
 
 def test_the_plan_uses_only_the_pure_parts_of_the_fixer() -> None:
-    for path in sorted((PACKAGE_DIR / "fixes").rglob("*.py")):
+    pure = [PACKAGE_DIR / "fixer" / f"{name.rsplit('.', 1)[1]}.py" for name in PURE_FIXER]
+    for path in [*sorted((PACKAGE_DIR / "fixes").rglob("*.py")), *sorted(pure)]:
         used = {m for m in imports(path) if m == "kubepulse.fixer" or m.startswith("kubepulse.fixer.")}
         assert used - {"kubepulse.fixer"} <= PURE_FIXER, path.name
+    for path in pure:
+        taken = [
+            ast.unparse(node)
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(CLUSTER_MODULES)
+        ]
+        assert set(taken) <= {"from kubepulse.service.kube import KubeApiError"}, path.name  # only its type
 
 
 def test_the_fixer_imports_nothing_that_plans_or_asks_a_model() -> None:

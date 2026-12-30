@@ -828,7 +828,7 @@ def test_pods_of_other_namespaces_are_left_out_of_the_second_analysis() -> None:
     """A big cluster has far more pods than anything else, and none of them can change the answer."""
     noise = [ready_pod(f"p{i}", "other", "worker", {}, ("StatefulSet", "x")) for i in range(5)]
     on = case([*s6_objects(), *noise], pdb_entry(), current="1.31", target="1.32", name="s6-critical")
-    narrowed = effect_module._relevant(on.snapshot, {"s6"})
+    narrowed = effect_module.relevant_part(on.snapshot, {"s6"})
     assert sum(o["kind"] == "Pod" for o in narrowed.objects) == 1
     body = {"spec": {"minAvailable": None, "maxUnavailable": 1}}
     assert ask(on, S6_TARGET, body).result == "pass"

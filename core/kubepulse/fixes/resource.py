@@ -10,16 +10,36 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from datetime import timedelta
 from typing import Any, Final
 
 from kubepulse.fixer import model as fixer
-from kubepulse.fixer.api import GUARD
-from kubepulse.fixer.model import UNDO_FAILED, Applied, Fix, Target, format_time, parse_candidates
+from kubepulse.fixer.model import (
+    CHECKED,
+    ENDED,
+    GUARD,
+    PENDING,
+    UNDO_FAILED,
+    Applied,
+    BadFix,
+    Fix,
+    Target,
+    format_time,
+    parse_candidates,
+    parse_fix,
+    parse_time,
+)
 from kubepulse.fixes.model import DryRun, Plan
 from kubepulse.service.crds import API_VERSION, REMEDIATION_FIXES
 
 WITHDRAW: Final[Mapping[str, Any]] = {"spec": {"withdrawn": True}}
+BEFORE_WRITE: Final = (PENDING, CHECKED)
+
+# How long an ended resource stays in the cluster (crds.md, "Retention").
+KEEP_FOR: Final = timedelta(days=7)
+KEEP: Final = 50
+KEEP_AT_LEAST: Final = timedelta(hours=1)  # the fixer counts the changes of the last hour from them
 
 # A refusal by the policy that guards the fixer. Its message says in plain words what is not allowed.
 _GUARDED: Final = re.compile(
@@ -89,6 +109,15 @@ def approval_patch(approval: Mapping[str, Any], plan_hash: str) -> dict[str, Any
     }
 
 
+def verdict(result: str, detail: str, at: str) -> dict[str, Any]:
+    return {"verdict": {"result": result, "detail": detail, "at": at}}
+
+
+def undo_request(by: str, count: int, at: str) -> dict[str, Any]:
+    """`count` tells a new request from one that the fixer has answered."""
+    return {"undoRequest": {"at": at, "by": by, "count": count}}
+
+
 def as_the_fixer_reads(candidate: Mapping[str, Any]) -> fixer.Candidate:
     """A candidate of the record (§11) in the form that the fixer and `plan_hash` use."""
     previous = candidate["previous_revision"]
@@ -139,9 +168,14 @@ def verification(seen: Fix, before: Mapping[str, Any] | None) -> dict[str, Any] 
     applied = seen.applied
     if applied is None or applied.at is None or applied.undo_at is None:
         return None
-    judged = {"verdict": None, "detail": "", "signals": []} if before is None else dict(before)
-    times = {"started_at": format_time(applied.at), "undo_at": format_time(applied.undo_at)}
-    return {**judged, **times}
+    judged = before or {"verdict": None, "detail": "", "signals": []}
+    return {
+        "started_at": format_time(applied.at),
+        "undo_at": format_time(applied.undo_at),
+        "verdict": judged["verdict"],
+        "detail": judged["detail"],
+        "signals": judged["signals"],
+    }
 
 
 def undo(seen: Fix, before: Mapping[str, Any] | None, command: str | None) -> dict[str, Any] | None:
@@ -180,3 +214,26 @@ def undo_command(applied: Applied, target: Target, revision: int | None) -> str:
         return shlex.join(["kubectl", "rollout", "undo", *place, *number])
     patch = json.dumps([dict(op) for op in applied.undo_operations], ensure_ascii=False)
     return shlex.join(["kubectl", "patch", *place, "--type=json", "-p", patch])
+
+
+# ---------------------------------------------------------------- what can go
+
+
+def outdated(objects: Iterable[Mapping[str, Any]], now: str) -> list[str]:
+    """The names of the ended resources that are too old, or beyond the newest 50. One that cannot be read
+    stays: it may be about a change that was made."""
+    at, ended = parse_time(now), []
+    for obj in objects:
+        try:
+            fix = parse_fix(obj)
+            last = parse_time(fix.created) if fix.applied is None else fix.applied.intent_at
+        except BadFix:
+            continue
+        if fix.phase in ENDED or (fix.phase in BEFORE_WRITE and (fix.withdrawn or at >= fix.expires_at)):
+            ended.append((last, fix.name))
+    newest_first = sorted(ended, reverse=True)
+    return [
+        name
+        for place, (last, name) in enumerate(newest_first)
+        if at - last > KEEP_FOR or (place >= KEEP and at - last > KEEP_AT_LEAST)
+    ]

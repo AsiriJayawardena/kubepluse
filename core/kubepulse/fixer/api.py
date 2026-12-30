@@ -27,7 +27,7 @@ from typing import Any, Final
 
 from kubepulse.fixer.change import Sets, replica_sets
 from kubepulse.fixer.fields import CannotChangeError
-from kubepulse.fixer.model import Candidate, Target
+from kubepulse.fixer.model import GUARD, Candidate, Target
 from kubepulse.fixer.owners import FIELD_MANAGER
 from kubepulse.fixer.privacy import readable
 from kubepulse.service.crds import GROUP, VERSION
@@ -41,7 +41,6 @@ WRITE_S: Final = 40.0
 PAGE: Final = "100"
 # The admission policy that holds the fixer to its list, and the Lease that only this policy refuses. RBAC
 # lets the fixer create Leases of any name, because it cannot limit a creation to one.
-GUARD: Final = "kubepulse-fixer-guard"
 GUARD_CHECK: Final = "kubepulse-fixer-guard-check"
 
 # The resource name of the usual kinds. Discovery names the rest.

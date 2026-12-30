@@ -12,12 +12,20 @@ person is stored in the record first and sent afterwards, so after a crash the n
     awaiting_approval     paused                                     rejected
                           nobody decided in time                     expired
                           the resource is gone                       refused
-    applying              the resource does not have the approval    send it, for 2 minutes
+    applying              how things are before the change           store it
+                          the resource does not have the approval    send it, for 2 minutes
                           paused, or the approval was not used       withdraw it, then refused
                           the resource is gone before the write      refused
+    verifying             the signals allow a verdict                store it, then send it
+                          a person asked for the undo                send that, and give no verdict
+    partly_works          a person keeps it, or wants the undo       send the verdict works, or the undo
+    undo_failed           a person asked for the undo again          send that
     applying and later    the fixer went on                          the same states, one by one
-                          the resource is gone after the write       undo_failed
+                          the resource is gone after the write       undo_failed, or fixed when it worked
     every end             the resource still waits                   withdraw it
+
+While approved fixes are switched off there is no fixer, and core may not read the resource.
+`switched_off` then ends what is open, so nothing waits for an answer that cannot come.
 """
 
 from __future__ import annotations
@@ -30,16 +38,19 @@ from kubepulse.fixer.decide import APPROVAL_S
 from kubepulse.fixer.model import (
     CHECKED,
     DONE,
-    PENDING,
     REFUSED,
     SUPERSEDED,
     UNDO_FAILED,
+    VERIFYING,
     Fix,
     format_time,
 )
 from kubepulse.fixes import resource
 from kubepulse.fixes.model import Plan
-from kubepulse.fixes.record import Record, about, entered, seconds_between
+from kubepulse.fixes.record import Record, about, approved, entered, seconds_between, undo_with, verdict
+from kubepulse.fixes.resource import BEFORE_WRITE
+from kubepulse.fixes.verdict import judge
+from kubepulse.fixes.verify import Reading
 from kubepulse.store.fixes import ENDED, NEXT, PLANNED, Audit, Change, Step, StoredFix
 
 CHECK_S: Final = 300  # the fixer checks a plan within seconds; after this time it is not running
@@ -50,10 +61,11 @@ GIVE_UP_S: Final = 2 * APPROVAL_S
 FIXER: Final = "kubepulse-fixer"  # who the audit log names for what nobody asked for
 CORE: Final = "kubepulse-core"
 INTERRUPTED: Final = "interrupted"
+SWITCHED_OFF: Final = "Approved fixes were switched off (remediation.fix.enabled)"
 
-_BEFORE_WRITE: Final = (PENDING, CHECKED)
 _ENDS: Final = {SUPERSEDED: "superseded", UNDO_FAILED: "undo_failed", REFUSED: "refused"}
 _MADE: Final = "The change is made. KubePulse watches whether it works."
+_WORKED: Final = "The change works, and nobody undid it."
 _UNDONE_BECAUSE: Final = {
     "no_verdict": "No verdict arrived in time, so the old values come back.",
     "does_not_work": "The change does not work, so the old values come back.",
@@ -85,6 +97,10 @@ class Look:
     working: bool = False  # this process plans the fix
     plan: Plan | None = None  # of a fix this process plans
     command: str | None = None  # what undoes the change by hand
+    baseline: Mapping[str, Any] | None = None  # how things are now, before the change (`verify.baseline`)
+    readings: Sequence[Reading] | None = None  # the signals now; None: nobody looked in this round
+    watched_since: str = ""  # since when this process has looked at them regularly
+    helped: bool = False  # more pods work than before the change, but not all (`verify.helped`)
 
 
 # ---------------------------------------------------------------- how the record goes on
@@ -107,7 +123,7 @@ def next_change(fix: StoredFix, look: Look, now: str) -> Change | None:
     if isinstance(seen, Gone):
         told = None if seen.last is None else _follow(fix, seen.last, look)
         return told or _lost(fix, seen.last, look, now)
-    return None if seen is None else _follow(fix, seen, look)
+    return None if seen is None else _follow(fix, seen, look) or _judge(fix, seen, look, now)
 
 
 def failed(error: str, text: str) -> Change:
@@ -141,7 +157,7 @@ def _waiting(record: Record, seen: Fix | Gone | None, now: str) -> Change | None
         return Change((Step("expired", "Nobody decided in time."),))
     if isinstance(seen, Gone):
         return _refused("The RemediationFix is gone, so this plan can no longer be approved.")
-    if seen is not None and (seen.withdrawn or seen.phase not in _BEFORE_WRITE):
+    if seen is not None and (seen.withdrawn or seen.phase not in BEFORE_WRITE):
         return _refused("The fixer no longer accepts an approval for this plan.")
     return None
 
@@ -149,9 +165,12 @@ def _waiting(record: Record, seen: Fix | Gone | None, now: str) -> Change | None
 def _follow(fix: StoredFix, seen: Fix, look: Look) -> Change | None:
     """After the approval the resource says what happened."""
     record = fix.document
-    if seen.phase in _BEFORE_WRITE:
-        if record["state"] != "applying" or not seen.withdrawn:
+    if seen.phase in BEFORE_WRITE:
+        if record["state"] != "applying":
             return None
+        if not seen.withdrawn:
+            first = fix.baseline is None and look.baseline is not None
+            return Change(values={"baseline": look.baseline}) if first else None
         why = "The fixer did not use the approval in time." if look.paused is None else look.paused.text
         return _refused(f"{why} Nothing was changed.")
     steps = _steps(record["state"], _path(seen))
@@ -178,13 +197,41 @@ def _follow(fix: StoredFix, seen: Fix, look: Look) -> Change | None:
     return Change(steps, values, tuple(audit)) if steps or values else None
 
 
+def _judge(fix: StoredFix, seen: Fix, look: Look, now: str) -> Change | None:
+    """What the signals say about a change that is watched. A verdict is given once. Only a change that
+    partly works is looked at further, because a person still decides about it."""
+    record, chosen = fix.document, approved(fix.document)
+    watched = record["verification"]
+    if look.readings is None or chosen is None or watched is None or seen.phase != VERIFYING:
+        return None
+    if watched["verdict"] not in (None, "partly_works") or fix.undo_requests > seen.undo_answers:
+        return None
+    found = judge(
+        look.readings,
+        watched["signals"],
+        hold_s=chosen["hold_s"],
+        undo_at=watched["undo_at"],
+        now=now,
+        watched_since=look.watched_since,
+        partly=look.helped,
+    )
+    changed = {**watched, "signals": list(found.signals)}
+    if watched["verdict"] is not None or found.verdict is None:
+        return Change(values={"verification": changed}) if changed != watched else None
+    changed |= {"verdict": found.verdict, "detail": found.detail}
+    steps = (Step("partly_works", found.detail),) if found.verdict == "partly_works" else ()
+    detail = {**about(record), "verdict": found.verdict, "detail": found.detail}
+    return Change(steps, {"verification": changed}, (Audit(CORE, "fix.verdict", detail),))
+
+
 def _message(seen: Fix) -> str:
     return str(seen.status.get("message") or "The fixer gave no reason.")
 
 
 def _path(seen: Fix) -> list[Step]:
     """The states a resource has gone through since the write, the oldest first."""
-    applied, undo = seen.applied, seen.status.get("undo") or {}
+    applied = seen.applied
+    undo: Mapping[str, Any] = seen.status.get("undo") or {}
     path = []
     if applied is not None and applied.at is not None:
         path.append(Step("verifying", _MADE, format_time(applied.at)))
@@ -216,43 +263,75 @@ def _lost(fix: StoredFix, last: Fix | None, look: Look, now: str) -> Change | No
     record = fix.document
     if record["state"] == "undo_failed":
         return None
+    if verdict(record) == "works":
+        return Change((Step("fixed", _WORKED),))
     error = "The RemediationFix is gone, so the fixer cannot undo the change any more."
     if record["state"] == "applying":
         if last is not None and last.applied is None:
             return _refused("The RemediationFix was deleted before the write. Nothing was changed.")
         error = "The RemediationFix is gone, and nobody can tell whether the change was made."
-    before = record["undo"] or {}
-    undo = {
-        "reason": before.get("reason"),
-        "requested_by": before.get("requested_by"),
-        "result": "failed",
-        "started_at": before.get("started_at"),
-        "completed_at": now,
-        "remaining": [],
-        "changed_by": None,
-        "error": error,
-        "command": fix.undo_command or look.command,
-        "acknowledged": None,
-    }
+    return _cannot_undo(fix, error, fix.undo_command or look.command, now)
+
+
+def _cannot_undo(fix: StoredFix, error: str, command: str | None, now: str) -> Change:
+    undo = undo_with(
+        fix.document,
+        result="failed",
+        completed_at=now,
+        remaining=[],
+        changed_by=None,
+        error=error,
+        command=command,
+        acknowledged=None,
+    )
     return Change((Step("undo_failed", error),), {"undo": undo})
+
+
+def switched_off(fix: StoredFix, now: str) -> Change | None:
+    """How an open fix ends when the operator has switched the feature off."""
+    record = fix.document
+    state = record["state"]
+    if state in PLANNED or state == "awaiting_approval":
+        audit = Audit(CORE, "fix.reject", {**about(record), "reason": "switched off"})
+        return Change((Step("rejected", f"{SWITCHED_OFF}."),), audit=(audit,))
+    if state == "undo_failed":
+        return None
+    if verdict(record) == "works":
+        return Change((Step("fixed", _WORKED),))
+    known = "KubePulse can neither watch the change nor undo it."
+    if state == "applying":
+        known = "nobody can tell whether the change was made."
+    return _cannot_undo(fix, f"{SWITCHED_OFF}, and {known}", fix.undo_command, now)
 
 
 # ---------------------------------------------------------------- what the resource has to hear
 
 
-def next_patch(
-    record: Record | None, seen: Fix, now: str, paused: Paused | None
-) -> Mapping[str, Any] | None:
-    """A merge patch, or None. `record` is None when there is none, or when the fix has ended."""
-    if seen.withdrawn or seen.phase not in _BEFORE_WRITE:
+def next_patch(fix: StoredFix | None, seen: Fix, now: str, paused: Paused | None) -> Mapping[str, Any] | None:
+    """A merge patch, or None. `fix` is None when there is no record, or when it has ended."""
+    if seen.phase not in BEFORE_WRITE:
+        return None if fix is None else _after_the_write(fix, seen, now)
+    if seen.withdrawn:
         return None
-    if record is None or record["state"] in ENDED:
+    if fix is None or fix.document["state"] in ENDED:
         return resource.WITHDRAW
+    record = fix.document
     if record["state"] != "applying":
         return None
     age = seconds_between(record["approval"]["at"], now)
     if paused is not None or age >= (APPROVAL_S if seen.approval is None else GIVE_UP_S):
         return resource.WITHDRAW
-    if seen.approval is None:
+    if seen.approval is None and fix.baseline is not None:
         return resource.approval_patch(record["approval"], record["plan_hash"])
     return None
+
+
+def _after_the_write(fix: StoredFix, seen: Fix, now: str) -> Mapping[str, Any] | None:
+    """The verdict, and the undo that a person asked for."""
+    record, found = fix.document, verdict(fix.document)
+    spec: dict[str, Any] = {}
+    if seen.phase == VERIFYING and found not in (None, seen.verdict):
+        spec |= resource.verdict(found or "", record["verification"]["detail"], now)
+    if seen.phase in (VERIFYING, UNDO_FAILED) and fix.undo_requests > seen.undo_requests:
+        spec |= resource.undo_request(record["undo"]["requested_by"], fix.undo_requests, now)
+    return {"spec": spec} if spec else None

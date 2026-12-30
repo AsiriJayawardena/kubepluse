@@ -4,18 +4,29 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import timedelta
-from typing import Any
+from typing import Any, Final
 
 from kubepulse.fixer.model import format_time, parse_time
 from kubepulse.store.repo import object_key_of
 
 Record = Mapping[str, Any]
 
+_NO_UNDO: Final[Mapping[str, Any]] = {
+    "reason": None,
+    "requested_by": None,
+    "result": None,
+    "started_at": None,
+    "completed_at": None,
+    "remaining": [],
+    "changed_by": None,
+    "error": None,
+    "command": None,
+    "acknowledged": None,
+}
+
 
 def candidate(record: Record, candidate_id: str | None) -> Mapping[str, Any] | None:
-    found: Mapping[str, Any] | None = next(
-        (c for c in record["candidates"] if c["id"] == candidate_id), None
-    )
+    found: Mapping[str, Any] | None = next((c for c in record["candidates"] if c["id"] == candidate_id), None)
     return found
 
 
@@ -31,6 +42,16 @@ def about(record: Record) -> dict[str, Any]:
     objects = {object_key_of(c["target"]) for c in concerned}
     known = {"object": objects.pop()} if len(objects) == 1 else {}
     return {trigger["type"]: trigger["id"], **known}
+
+
+def verdict(record: Record) -> str | None:
+    found: str | None = (record["verification"] or {}).get("verdict")
+    return found
+
+
+def undo_with(record: Record, **values: Any) -> dict[str, Any]:
+    """The §11 `undo` of the record with these values. Every key is there, also before an undo began."""
+    return {**_NO_UNDO, **(record["undo"] or {}), **values}
 
 
 def entered(record: Record) -> str:

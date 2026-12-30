@@ -287,6 +287,8 @@ class FixRecord(Base):
     - `choice_ms` is how long the model took, when a model picked. `applied_at` is the time of the write,
       once the fixer has said so, and `undo_command` what undoes it by hand: it is needed when the
       resource is gone. `acknowledged_at` is when a person confirmed a failed undo.
+    - `baseline` is how things were just before the change (`fixes/verify.py`), and `undo_requests` how
+      often a person asked for the undo. Neither is part of the document.
     """
 
     __tablename__ = "fixes"
@@ -307,6 +309,8 @@ class FixRecord(Base):
     approval: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     verification: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     undo: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    baseline: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    undo_requests: Mapped[int] = mapped_column(Integer, default=0)
     pack: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     timeline: Mapped[list[Any]] = mapped_column(default=list)
     error: Mapped[str | None] = mapped_column(Text)

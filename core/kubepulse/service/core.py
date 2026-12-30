@@ -7,6 +7,7 @@ Every replica:
 - runs the remediation jobs it accepts (`remediation.jobs`: advise only, limits counted in the
   store, interrupted jobs failed on stop, jobs a crashed process left behind swept at start-up),
   and the incident analysis jobs it accepts (`remediation.analysis_jobs`, the same rules);
+- takes requests and decisions about fixes (`fixes.controller`); what follows from them is the leader's;
 - pings the metrics store in the background; `/readyz` only reads the last result. Every PromQL
   request reaches the store by its Service's ClusterIP from the cache when the URL names one, else
   by DNS with the last good answer kept (`service/storeaddress.py`), so a DNS outage does not cut
@@ -31,11 +32,14 @@ The leader (Lease `kubepulse-core-leader` in `POD_NAMESPACE`) also runs:
   worker thread, incidents stored and published as `incident.opened`, `incident.updated` and
   `incident.resolved`, agent problems stored as findings; with `incidents.explain: auto`, an
   incident that opens (or rises) at high or critical starts one analysis job;
+- the rounds of the fix controller (`fixes/controller.py`, ADR-0011): it plans, sends an approval to the
+  fixer, judges whether the change worked and asks for the undo. With `remediation.fix.enabled` off it
+  only ends what an earlier run left open, without a request to the API server;
 - the Events store (`service/eventstore.py`, always on): a watch on `events.k8s.io/v1` Events,
   scrubbed and merged into the store in batches; it feeds incident signals and pack E items;
 - scheduled snapshots (`core.snapshots.intervalMinutes`, the newest `core.snapshots.keep` kept);
 - the daily retention job: remediation and analysis jobs past their deadline (failed as
-  interrupted), audit, provider calls and finished remediation and analysis jobs
+  interrupted), audit, provider calls, finished remediation and analysis jobs and ended fixes
   (`audit.retentionDays`), changes
   (`core.changes.retentionDays`), detections and finished rollouts
   (`intelligence.runtime.detectionRetentionDays`), resolved incidents (`incidents.retentionDays`),
@@ -66,6 +70,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from kubepulse.fixes.controller import FixController
+from kubepulse.fixes.policy import same_node
 from kubepulse.kb.loader import KnowledgeBase
 from kubepulse.remediation.analysis_jobs import AnalysisJobs, auto_worthy
 from kubepulse.remediation.credentials import ApiKeyFile, git_token_file
@@ -159,6 +165,8 @@ class RuntimeOptions:
     gitops_token_file: Path | None = None
     # The metrics-store credentials directory (`--metrics-auth-dir`); None: no Authorization header.
     metrics_auth_dir: Path | None = None
+    # Core's own pod (`POD_NAME`), to tell whether the model runs on the same node; None: not known.
+    pod_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -199,7 +207,8 @@ class CoreService:
     ) -> None:
         """`settings` is the configuration in effect at start-up: the file plus the runtime
         overrides `overrides` applied (serve.py resolves them before building core, so `restart` keys
-        reach the detectors and the incident engine). Without `overrides`, `settings` is the file."""
+        reach the detectors and the incident engine). Without `overrides`, `settings` is the file.
+        Raises NotAllowedError when `remediation.fix` allows what no fixer may change."""
         self.settings = settings
         self.overrides = overrides or OverrideState(settings)
         self.started_at = utc_now()
@@ -375,6 +384,25 @@ class CoreService:
             providers=self.remediations.providers,
             default_provider=self.remediations.default_provider,
         )
+        # Approved fixes (ADR-0011): core plans, passes on a person's approval, judges and asks for the undo.
+        # It writes only its own RemediationFix objects. The fixer, another program, changes the workload.
+        self.fixes = FixController(
+            settings=settings,
+            store=store,
+            kube=kube,
+            namespace=options.namespace,
+            watch=self.fix_watch,
+            cluster=self.cache,
+            snapshot=self._remediation_snapshot,
+            kb=lambda: self.kb,
+            provider=lambda: self.remediations.providers[self.remediations.default_provider],
+            publish=self.publish,
+            ready=lambda: self.discovered.is_set() and self.cache.synced(),
+            behind=lambda: self.behind() is not None,
+            same_node=self._model_on_own_node,
+            identity=options.identity,
+            paused_in_chart=self.overrides.config.remediation.fix.paused,
+        )
         self._auto_analyses: set[concurrent.futures.Future[str | None]] = set()
         self.elector: LeaderElector | None = None
         self.map = MapService(self._map_inputs, large=lambda: self.large_cluster.active)
@@ -424,6 +452,11 @@ class CoreService:
         return analysis_inputs(
             self.store, self.cache, self.heartbeats, self.kb, incident_id, events=self.events_store.rows_about
         )
+
+    def _model_on_own_node(self) -> bool | None:
+        own = self.options
+        pod = (own.namespace, own.pod_name) if own.namespace and own.pod_name else None
+        return same_node(self.settings.remediation.provider.base_url, self.cache, pod)
 
     # ------------------------------------------------------------ lifecycle
 
@@ -575,6 +608,7 @@ class CoreService:
             self._spawn(self.detections.run(), "runtime-detections", leader=True)
         if self.incidents.enabled:
             self._spawn(self.incidents.run(), "incident-controller", leader=True)
+        self._spawn(self.fixes.run(), "fixes", leader=True)
         self._spawn(self.events_store.run(), "events-store", leader=True)
         self._spawn(self._snapshot_loop(), "snapshot-scheduler", leader=True)
         self._spawn(self._retention_loop(), "retention", leader=True)
@@ -735,6 +769,7 @@ class CoreService:
         self.remediations.reconfigure(settings)
         self.analyses.reconfigure(settings)
         self.pull_requests.reconfigure(settings)
+        self.fixes.reconfigure(settings)
 
     async def reload_settings(self) -> bool:
         """Re-read the stored overrides and apply `live` changes; True when the settings changed."""
@@ -900,6 +935,12 @@ class CoreService:
                 log.info("analysis retention removed %d finished analyses", removed)
         except Exception:
             log.exception("analysis retention failed")
+        try:
+            removed = await asyncio.to_thread(self.store.prune_fixes, self.settings.audit.retention_days)
+            if removed:
+                log.info("fix retention removed %d ended fixes", removed)
+        except Exception:
+            log.exception("fix retention failed")
 
     # ------------------------------------------------------------ queries used by the API
 
@@ -978,6 +1019,8 @@ class CoreService:
             failing.append("detections")
         if self.incidents.failing:
             failing.append("incidents")
+        if self.fixes.failing:
+            failing.append("fixes")
         return {"ok": not stopped, "stopped": sorted(stopped)[:20], "failing": sorted(failing)[:20]}
 
     def _matching_assessment(self, key: tuple[str, str, tuple[str, ...], bool]) -> str | None:

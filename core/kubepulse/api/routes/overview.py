@@ -31,6 +31,7 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
     )
     rollouts = await store_call(lambda: core.store.count_rollouts("Watching"))
     incidents = await store_call(core.store.incident_counts)
+    fixes = await store_call(core.fixes.counts)
     behind = core.behind()
     return {
         "cluster": {
@@ -54,5 +55,6 @@ async def overview(core: Core, _: Reader) -> dict[str, Any]:
             if last
             else None
         ),
+        "fixes": fixes,
         "behind": behind.row() if behind is not None else None,
     }

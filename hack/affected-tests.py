@@ -63,18 +63,18 @@ FANOUT: dict[str, tuple[str, ...]] = {
     "api": ("cli", "remediation", "service"),
     "changes": ("api", "cli", "fixer", "fixes", "incidents", "remediation", "service", "store"),
     "cli": ("api", "fixer", "prechange", "remediation", "runtime", "service"),
-    "fixer": ("cli", "fixes", "remediation", "service"),
-    "fixes": ("cli", "remediation", "service"),
+    "fixer": ("api", "cli", "fixes", "remediation", "service"),
+    "fixes": ("api", "cli", "remediation", "service"),
     "graph": ("fixes", "incidents", "kb", "prechange", "remediation", "runtime", "service"),
     "incidents": ("api", "cli", "fixes", "remediation", "service", "store"),
     "kb": ("api", "cli", "fixes", "graph", "incidents", "prechange", "redaction", "remediation", "service", "store"),
-    "prechange": ("cli", "fixes", "graph", "kb", "remediation", "service"),
+    "prechange": ("api", "cli", "fixes", "graph", "kb", "remediation", "service"),
     "redaction": ("fixer", "fixes", "incidents", "remediation", "service", "snapshot"),
     "remediation": ("api", "cli", "fixer", "fixes", "incidents", "redaction", "service", "snapshot"),
     "runtime": ("api", "cli", "incidents", "service"),
-    "service": ("api", "changes", "cli", "fixer", "kb", "remediation", "runtime", "snapshot", "store"),
+    "service": ("api", "changes", "cli", "fixer", "fixes", "kb", "remediation", "runtime", "snapshot", "store"),
     "snapshot": ("api", "changes", "cli", "fixer", "fixes", "graph", "incidents", "kb", "prechange", "redaction", "remediation", "service", "store", "testbed"),
-    "store": ("api", "remediation", "service"),
+    "store": ("api", "fixes", "remediation", "service"),
 }
 
 # Paths outside core/kubepulse and core/tests that core tests read. test_affected_tests.py checks
@@ -87,10 +87,11 @@ REPO_FILES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("agent/internal/facts/testdata/", ("testbed",), "the Go agent's NodeFacts golden and redaction cases"),
     ("charts/kubepulse/values.yaml", ("service",), "chart values loaded as core config"),
     ("charts/kubepulse/schemas/remediationfix_v1alpha1.json", ("fixer",), "the CRD's schema (fixerfake.py)"),
+    ("charts/kubepulse/templates/fixer-policies.yaml", ("fixer",), "the policy that the fixer's own list must match (test_fixer_rights)"),
     ("charts/kubepulse/tests/crs/valid/", ("fixer",), "the RemediationFix examples (test_fixer_model)"),
     ("docs/specs/api.md", ("api",), "the REST API contract"),
     ("docs/specs/config.md", ("service",), "the runtime-overrides table (test_service_overrides)"),
-    ("docs/specs/data-formats.md", ("fixes", "kb"), "the KB schema of §3.3 (test_kb), the candidate of §11 (test_fix_plan)"),
+    ("docs/specs/data-formats.md", ("fixes", "kb", "store"), "the KB schema of §3.3 (test_kb), the candidate and the states of §11 (test_fix_plan, test_store_fixes)"),
     ("core/dev/", ("service",), "the dev config (test_service_settings)"),
 )
 

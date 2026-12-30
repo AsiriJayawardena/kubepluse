@@ -125,7 +125,7 @@ def test_unknown_core_paths_run_everything(path: str) -> None:
         ("agent/internal/facts/testdata/golden/nodefacts-cp-v2.json", {"testbed"}),
         ("charts/kubepulse/values.yaml", {"service"}),
         ("docs/specs/api.md", {"api"}),
-        ("docs/specs/data-formats.md", {"fixes", "kb"}),
+        ("docs/specs/data-formats.md", {"fixes", "kb", "store"}),
         ("core/dev/config.yaml", {"service"}),
         ("core/Dockerfile", set()),
         ("docs/specs/config.md", {"service"}),
@@ -143,7 +143,7 @@ def test_a_change_to_this_selector_runs_the_suite_checks_only() -> None:
 
 def test_explain_gives_the_reason_for_each_folder() -> None:
     text = at.explain(at.select([STORE_REPO, KB_ENTRY, "docs/roadmap.md"]))
-    assert "importers of kubepulse.store: api, remediation, service" in text
+    assert "importers of kubepulse.store: api, fixes, remediation, service" in text
     assert "KB entries and fixtures" in text
     assert "Ignored, no core test reads them (1): docs/roadmap.md" in text
     folders = ("api", "fixes", "kb", "prechange", "remediation", "service", "store")
@@ -158,7 +158,7 @@ def test_run_hands_the_folders_and_extra_arguments_to_pytest(monkeypatch: pytest
     monkeypatch.setattr(at, "run_pytest", lambda args, extra: calls.append((list(args), list(extra))) or 0)
     argv = ["--files", str(REPO_ROOT / STORE_REPO), "--run", "--", "-m", "not slow"]
     assert at.main(argv) == 0
-    folders = [f"tests/{f}" for f in ("api", "remediation", "service", "store")]
+    folders = [f"tests/{f}" for f in ("api", "fixes", "remediation", "service", "store")]
     assert calls == [([*folders, *at.suite_files()], ["-m", "not slow"])]
 
 

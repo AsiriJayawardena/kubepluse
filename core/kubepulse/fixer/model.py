@@ -15,6 +15,8 @@ from typing import Any, Final
 from kubepulse.snapshot.formats import api_group, canonical_json
 
 # status.phase
+GUARD: Final = "kubepulse-fixer-guard"  # the admission policy that limits the fixer (the chart installs it)
+
 PENDING: Final = "Pending"
 CHECKED: Final = "Checked"
 APPLYING: Final = "Applying"

@@ -55,6 +55,7 @@ NEXT: Final[Mapping[str, frozenset[str]]] = {
     "expired": frozenset(),
     "failed": frozenset(),
 }
+STATES: Final = tuple(NEXT)
 ENDED: Final = frozenset(state for state, after in NEXT.items() if not after)
 PLANNED: Final = ("planning", "choosing", "checking")  # they do not survive a restart of core
 WORKING: Final = ("planning", "choosing")  # they use core or the model: `remediation.limits` counts them
@@ -73,6 +74,8 @@ VALUES: Final = frozenset(
         "approval",
         "verification",
         "undo",
+        "baseline",
+        "undo_requests",
         "pack",
         "error",
         "expires_at",
@@ -114,12 +117,6 @@ class Change:
 
 
 @dataclass(frozen=True)
-class Changed:
-    document: dict[str, Any]
-    states: tuple[str, ...]  # the new states, in their order
-
-
-@dataclass(frozen=True)
 class Pause:
     """The runtime override of `remediation.fix.paused`."""
 
@@ -136,6 +133,18 @@ class StoredFix:
     owner: str | None  # the process that plans it; None until a leader picked it up
     ask_model: bool
     undo_command: str | None  # what undoes the change by hand, once it is made
+    baseline: Mapping[str, Any] | None = None  # how things were just before the change
+    undo_requests: int = 0  # how often a person asked for the undo
+
+
+@dataclass(frozen=True)
+class Changed:
+    fix: StoredFix
+    states: tuple[str, ...]  # the new states, in their order
+
+    @property
+    def document(self) -> dict[str, Any]:
+        return self.fix.document
 
 
 @dataclass(frozen=True)
@@ -172,7 +181,14 @@ def fix_document(row: FixRecord) -> dict[str, Any]:
 
 
 def stored_fix(row: FixRecord) -> StoredFix:
-    return StoredFix(fix_document(row), row.owner, row.ask_model, row.undo_command)
+    return StoredFix(
+        fix_document(row),
+        row.owner,
+        row.ask_model,
+        row.undo_command,
+        row.baseline,
+        row.undo_requests,
+    )
 
 
 def fix_summary(row: FixRecord) -> dict[str, Any]:
@@ -344,7 +360,7 @@ def change(
     for entry in decided.audit:
         _add_audit(session, fix_id, entry, now)
     session.flush()
-    return Changed(fix_document(row), tuple(step.state for step in decided.steps))
+    return Changed(stored_fix(row), tuple(step.state for step in decided.steps))
 
 
 def _add_audit(session: Session, fix_id: str, entry: Audit, now: str) -> None:

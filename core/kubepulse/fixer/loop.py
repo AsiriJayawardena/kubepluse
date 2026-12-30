@@ -34,7 +34,7 @@ from typing import Any, Final
 
 from kubepulse.fixer import change
 from kubepulse.fixer.allow import AllowList
-from kubepulse.fixer.api import GUARD, FixerApi, LostLeaseError, may_pass_later, nothing_changed
+from kubepulse.fixer.api import FixerApi, LostLeaseError, may_pass_later, nothing_changed
 from kubepulse.fixer.change import Sets
 from kubepulse.fixer.decide import (
     DELETING,
@@ -66,6 +66,7 @@ from kubepulse.fixer.model import (
     APPLYING,
     CHECKED,
     ENDED,
+    GUARD,
     UNDO_FAILED,
     UNDOING,
     VERIFYING,

@@ -6,12 +6,12 @@ can resume after it on its own (`store.repo.keyset_after`) and the merge stays e
 
 Sources by type: `change` (the change journal, data-formats §8), `finding` (a finding opening at
 `first_seen` and resolving at `resolved_at`) and, from Phase 3, `remediation` (a remediation job
-finishing at `completed_at`) and `detection` (one item per detection episode start: consecutive
-windows for the same detector, entity and top feature, a new episode after a gap of more than 2
-windows) and, from Phase 2 slice 3b, `step` (one item per rollout step start, with its rollout id),
-and from track I2 `incident` (an incident opening, re-opening and resolving, with its severity),
-and from track E1 `event` (one item per stored Warning Event row at its `first_seen`, data-formats
-§10; Normal Events stay in `GET /events`).
+finishing at `completed_at`, and an approved fix at the time of its write) and `detection` (one item
+per detection episode start: consecutive windows for the same detector, entity and top feature, a new
+episode after a gap of more than 2 windows) and, from Phase 2 slice 3b, `step` (one item per rollout
+step start, with its rollout id), and from track I2 `incident` (an incident opening, re-opening and
+resolving, with its severity), and from track E1 `event` (one item per stored Warning Event row at its
+`first_seen`, data-formats §10; Normal Events stay in `GET /events`).
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from kubepulse.fixes.record import approved
 from kubepulse.store.repo import Page, Store, encode_cursor, object_key_of
 
 TYPES: Final = ("event", "change", "finding", "detection", "step", "remediation", "incident")
@@ -106,6 +107,22 @@ def remediation_item(doc: Mapping[str, Any], object_key: str | None) -> dict[str
         "title": f"{kind}{target}: {outcome}",
         "ref": doc["id"],
         "object": object_key,
+        "actor": None,
+        "severity": None,
+    }
+
+
+def fix_item(ts: str, doc: Mapping[str, Any]) -> dict[str, Any]:
+    """An approved fix, at the time the fixer wrote (`store.timeline_fixes`; api.md "Fixes")."""
+    chosen = approved(doc)
+    key = None if chosen is None else object_key_of(chosen["target"])
+    about = "fix" if key is None else f"fix on {object_label(key)}"
+    return {
+        "ts": ts,
+        "type": "remediation",
+        "title": f"{about}: {doc['state'].replace('_', ' ')}",
+        "ref": doc["id"],
+        "object": key,
         "actor": None,
         "severity": None,
     }
@@ -207,6 +224,8 @@ def timeline(store: Store, query: TimelineQuery) -> Page:
             from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch
         )
         items.extend(remediation_item(doc, key) for doc, key in jobs)
+        fixes = store.timeline_fixes(from_ts=query.from_ts, to_ts=query.to_ts, after=query.after, limit=fetch)
+        items.extend(fix_item(ts, doc) for ts, doc in fixes)
     if "detection" in query.types:
         starts = store.timeline_detections(
             from_ts=query.from_ts,

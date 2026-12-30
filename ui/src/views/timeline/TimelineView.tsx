@@ -1,5 +1,5 @@
 import { Button, Checkbox, CheckboxGroup, Column, Grid, InlineLoading, Link, Select, SelectItem } from '@carbon/react';
-import { Activity, ChevronDown, ChevronRight, Deploy, Edit, EventIncident, MagicWand, Notification, Report } from '@carbon/icons-react';
+import { Activity, ChevronDown, ChevronRight, Deploy, Edit, EventIncident, MagicWand, Notification, Report, Tools } from '@carbon/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 
@@ -201,6 +201,24 @@ function IncidentRow({ item, now }: { item: TimelineItem; now: number }) {
             · <Mono>{item.object === 'cluster' ? 'the cluster' : objectKeyLabel(item.object)}</Mono>
           </>
         ) : null}
+      </p>
+    </>
+  );
+}
+
+/** An approved fix, at the time of the change (`ref` starts with `fx_`). It has no page of its own yet. */
+function FixRow({ item, now }: { item: TimelineItem; now: number }) {
+  return (
+    <>
+      <div className="kp-timeline__head">
+        <span className="kp-timeline__type">
+          <Tools size={16} aria-hidden="true" className="kp-timeline__icon" />
+          Fix
+        </span>
+        <span className="kp-timeline__title">{item.title}</span>
+      </div>
+      <p className="kp-timeline__meta">
+        <Timestamp iso={item.ts} relativeTo={now} />
       </p>
     </>
   );
@@ -409,6 +427,8 @@ export function TimelineView() {
                                     <IncidentRow item={item} now={now} />
                                   ) : item.type === 'detection' ? (
                                     <DetectionRow item={item} now={now} />
+                                  ) : item.type === 'remediation' && item.ref.startsWith('fx_') ? (
+                                    <FixRow item={item} now={now} />
                                   ) : item.type === 'remediation' ? (
                                     <RemediationRow item={item} now={now} />
                                   ) : item.type === 'step' ? (

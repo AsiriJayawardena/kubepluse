@@ -1332,7 +1332,7 @@ IP addresses, host names, object names and image references stay: the store is i
 
 ## 11. Fixes (`kubepulse-fix/v1`)
 
-A **fix** is one attempt to repair the cause of one finding or incident: the possible changes, the model's pick, a person's approval, the change itself, the check that it worked, and the undo (ADR-0011). Core plans and judges it. The fixer is the only program that writes to the target object (crds.md, "RemediationFix"). Fixes exist only when `remediation.fix.enabled` is true.
+A **fix** is one attempt to repair the cause of one finding or incident: the possible changes, the model's pick, a person's approval, the change itself, the check that it worked, and the undo (ADR-0011). Core plans and judges it. The fixer is the only program that writes to the target object (crds.md, "RemediationFix"). Fixes are planned and made only while `remediation.fix.enabled` is true. What is stored stays readable after that.
 
 ```json
 {"format": "kubepulse-fix/v1", "id": "fx_3f1c9a0b7d2e4f11", "state": "awaiting_approval",
@@ -1361,7 +1361,7 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 | `verifying` | Core watches the signals | `fixed`, `undoing`, `partly_works`, `superseded`, `undo_failed` | `Verifying` |
 | `undoing` | The fixer puts the old values back | `undone`, `undo_failed`, `superseded` | `Undoing` |
 | `partly_works` | More pods work than before the fix, but not all. A person keeps the change or undoes it | `fixed`, `undoing`, `superseded`, `undo_failed` | `Verifying`, verdict `partly_works` |
-| `undo_failed` | The change may still be there: the undo did not succeed within 10 minutes, nobody could tell whether the write arrived, or the RemediationFix is gone. No new fix starts until a person acknowledges it | `undoing`, when a person asks again | `UndoFailed` |
+| `undo_failed` | The change may still be there: the undo did not succeed within 10 minutes, nobody could tell whether the write arrived, the RemediationFix is gone, or approved fixes were switched off meanwhile. No new fix starts until a person acknowledges it | `undoing`, when a person asks again | `UndoFailed` |
 | `fixed` | It worked, or a person kept it | end | `Done`, verdict `works` |
 | `undone` | The old values are back | end | `Done`, undo `restored` |
 | `superseded` | After the write, someone else changed the same fields. Their change stays | end | `Superseded` |
@@ -1381,7 +1381,8 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 | The dry runs | The resource | The record gets them once, when the fixer has checked the plan. After a crash before that, or without an answer of the fixer for 5 minutes, the fix is `failed`, and core withdraws the resource |
 | A decision: approved, declined, expired, paused | The record | It is stored first, together with its audit entry. Core then sends it to the resource, and again until it is there. An approval is not sent any more when it is 2 minutes old; the fix is then `refused` |
 | What happened after the approval: `phase`, `applied`, `undo` | The resource | Only the fixer knows. The record follows, through every state in between |
-| The resource is gone, or cannot be read | The record | Before the write the fix is `refused`. After the write it is `undo_failed`, with the command to run by hand, because nothing can undo the change any more. When core cannot tell which it was, it counts as after the write |
+| The resource is gone, or cannot be read | The record | Before the write the fix is `refused`. After the write it is `undo_failed`, with the command to run by hand, because nothing can undo the change any more; with the verdict `works` it is `fixed`. When core cannot tell which it was, it counts as after the write |
+| Approved fixes are switched off | The record | There is no fixer any more, and core may not read the resource. A plan that waits is `rejected`. A fix that was approved and has not ended is `undo_failed`, with the command to run by hand, or `fixed` with the verdict `works` |
 | There is no record | The resource | Nobody can approve it, so core withdraws a plan that still waits. Everything else stays until the retention rule deletes it (crds.md) |
 
 **Candidate** (at most 6, with the ids `A1` to `A6` in the order in which the list is shown):
@@ -1486,7 +1487,7 @@ Whole numbers are written without a fraction, as the API server returns them.
 ```json
 {"started_at": "…", "undo_at": "…", "verdict": "works | does_not_work | cannot_tell | partly_works | null", "detail": "…",
  "signals": [{"name": "rollout_complete", "label": "Pods on the new version and ready", "source": "object status",
-              "result": "met | not_met | missing", "before": "0 of 3", "target": "3 of 3", "value": "3 of 3", "since": "…"}]}
+              "result": "met | not_met | missing", "before": "0 of 3", "target": "all", "value": "3 of 3", "since": "…"}]}
 ```
 
 | `action` | Works when all of these hold for `hold_s` | `hold_s` | `wait_s` | Undone early when |
@@ -1494,16 +1495,22 @@ Whole numbers are written without a fraction, as the API server returns them.
 | `rollback_change`, `previous_revision`, `restart_workload` | The rollout of the changed version is complete, and the workload has no active incident signal | 120 | 600 | A new pod fails (image pull, crash loop, out of memory, bad configuration), or for 60 s fewer pods are available than before the fix minus the rollout's `maxUnavailable` |
 | `raise_memory_limit` | The same, and no new pod ran out of memory | 300 | 900 | The same, or a new pod cannot be scheduled for 120 s |
 | `rollback_change` on the ConfigMap `kube-system/coredns` | `dnsSuccess` is at least 0.9 in every node's fresh NodeReport | 120 | 360 | A Ready CoreDNS pod stops being Ready |
-| `accept_new_label` | The finding is gone, the same nodes are selected as before, and `crossNodeSuccess` is at least 0.9 on every node | 180 | 360 | `crossNodeSuccess` falls by more than 0.2 on any node |
+| `accept_new_label` | The finding is gone, the same nodes are selected as before, and `crossNodeSuccess` is at least 0.9 on every node. For a workload, its rollout is complete too | 180 | 360 | For 45 s `crossNodeSuccess` of a node is more than 0.2 lower than before. For a workload also as in the first row |
 | `add_toleration` | The finding is gone and the rollout is complete | 60 | 600 | As in the first row |
-| `scale_out` | The finding is gone: two Ready backends on two nodes | 60 | 300 | Never |
+| `scale_out` | The finding is gone, and both copies are available | 60 | 300 | Never |
 | `relax_pdb` | The finding is gone and `disruptionsAllowed` is at least 1 for the new generation | 0 | 120 | Never |
 
 - The times are starting values. They are fitted on development runs and frozen before E3.
+- **What else is asked for an incident.** One about a node needs that node to be Ready. One about a node or the whole cluster needs `crossNodeSuccess` and `dnsSuccess` of at least 0.9 on every node. The cross-node signals are left out with fewer than two Ready nodes. A workload without a number of copies (a Job, a CronJob, a single pod) is judged by a pod that ran to its end or is Ready; after a change of the workload only a new pod counts.
+- **How things were before** (the numbers of ready pods, the selected nodes, the probe ratios of each node) is read and stored before the approval is sent to the fixer. While core cannot read it, it sends no approval.
+- **Core reads the signals** every 10 s, or more seldom when that takes long (an analysis of a big cluster). `since` is the time since which a result has not changed. After a restart of core or a change of leader every signal has to hold anew, because nobody looked in between.
+- **While core does not see the current state of the cluster** (api.md, `behind`), every signal is `missing`.
+- **The last word:** the verdict is given 20 s before `undo_at` at the latest. A signal that is not met means `does_not_work`, or `partly_works` as below. Signals that are missing, or that have been good for too short a time, mean `cannot_tell`.
+- The verdict is stored first and then sent to the fixer, which acts on it.
 - No signal comes from the metrics store, which may be part of the outage. They come from object status, NodeReports and the analyzer.
 - A NodeReport that is missing or older than 80 s is `missing`, and never counts as met.
 - For a fix made before an upgrade, `works` means that the risk is gone and nothing got worse. Only repeating the fault, in the test harness, shows that the upgrade survives.
-- `partly_works` is given at `undo_at` when more pods are ready than before the fix, but not all, and none of them fails.
+- `partly_works` is given at the end of the time when more pods are ready than before the fix, but not all, and none of them fails.
 - `cannot_tell` is undone like `does_not_work`.
 - When no verdict has arrived by `undo_at`, the fixer undoes the change by itself. So a stopped core never leaves an unconfirmed change behind.
 
