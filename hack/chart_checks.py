@@ -202,7 +202,7 @@ def group_of(api_version: str) -> str:
 
 # With the switch on, core also writes RemediationFix (never its status), and only the fixer writes workloads.
 WRITES_OF_CORE_FOR_FIXES = {
-    ("kubepulse-core", SYSTEM_NAMESPACE, f"{OWN}/remediationfixes", "create delete patch update"),
+    ("kubepulse-core", SYSTEM_NAMESPACE, f"{OWN}/remediationfixes", "create delete patch"),
 }
 GRANTS_OF_THE_FIXER = {
     ("kubepulse-fixer", SYSTEM_NAMESPACE, f"{OWN}/remediationfixes", "list"),

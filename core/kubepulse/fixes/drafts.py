@@ -7,14 +7,17 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from kubepulse.changes.diff import hide_object
+from kubepulse.changes.hidden import Hidden
 from kubepulse.fixer.fields import read
 from kubepulse.fixer.model import Target
+from kubepulse.fixer.privacy import RESTARTED_AT
 from kubepulse.graph.selectors import LabelSelector
 from kubepulse.incidents.signals import resolve_workload
 from kubepulse.prechange.checks.pods import is_terminal, pod_labels
 from kubepulse.remediation.gitops.jsonpatch import format_pointer, parse_pointer
 from kubepulse.remediation.patched import pod_spec_pointer
-from kubepulse.snapshot.formats import api_group, object_key
+from kubepulse.snapshot.formats import REDACTED, api_group, object_key
 from kubepulse.snapshot.model import Snapshot
 
 Obj = Mapping[str, Any]
@@ -33,11 +36,43 @@ class Draft:
     undo: str = ""
     unknown: str | None = None  # what to say when code cannot tell whether it works
     reason: str | None = None
+    # What a change that is not offered would have written, to tell it from one that was tried.
+    would_write: Operations | None = None
 
     @property
     def complete(self) -> bool:
         """Whether it holds a change that could be made."""
         return self.operations is not None or self.sets is not None
+
+
+def unstored(value: Any) -> Any:
+    """A copy of an object or pod template in which every value KubePulse never stores (§1, §8) is a
+    stand-in: annotation values, except the restart time, and credential flags. Two stand-ins are equal
+    only when the values were, so a change still shows; `stood_in` gives what may be shown."""
+    out = hide_object(value)
+    _keep_restart_time(value, out)
+    return out
+
+
+def _keep_restart_time(source: Any, out: Any) -> None:
+    if isinstance(out, dict):
+        for key, child in out.items():
+            if key == RESTARTED_AT and isinstance(child, Hidden):
+                out[key] = source[key]
+            else:
+                _keep_restart_time(source[key], child)
+    elif isinstance(out, list):
+        for before, child in zip(source, out, strict=True):
+            _keep_restart_time(before, child)
+
+
+def stood_in(value: Any) -> Any:
+    """The same with "<redacted>" in the place of each stand-in."""
+    if isinstance(value, Hidden):
+        return REDACTED
+    if isinstance(value, Mapping):
+        return {k: stood_in(v) for k, v in value.items()}
+    return [stood_in(v) for v in value] if isinstance(value, list) else value
 
 
 def target_of(obj: Obj) -> Target:

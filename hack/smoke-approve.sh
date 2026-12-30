@@ -3,7 +3,7 @@
 # Kubernetes 1.30 or newer: core plans, a person approves over the API, the fixer changes the workload, core
 # judges, and what does not work is undone. NOT part of CI and NOT run by `make test`.
 #
-#   bash hack/smoke-approve.sh kind-kubepulse-default                      # every case, about 40 minutes
+#   bash hack/smoke-approve.sh kind-kubepulse-default                      # every case, about 75 minutes
 #   bash hack/smoke-approve.sh kind-kubepulse-default works paused         # some of them
 #   KP_MODEL=large bash hack/smoke-approve.sh kind-kubepulse-default works # the in-cluster model picks the fix
 #   bash hack/smoke-approve.sh kind-kubepulse-default by_hand              # breaks an app; you fix it in the dashboard
@@ -14,8 +14,8 @@
 # model are. It installs or upgrades KubePulse and UNINSTALLS it at the end, data included, unless KP_KEEP=1.
 #
 # The cases are in hack/smoke_approve.py: a fix that works while core restarts, one that does not help, a person who
-# undoes, somebody else who changes the same field, the pause, a finding before an upgrade, core that is gone, and
-# the feature switched off in the middle. `switched_off` must be the last one: it leaves the feature off.
+# undoes, somebody else who changes the same field, the pause, a finding before an upgrade, core that is gone, the
+# fixer that is gone, and the feature switched off in the middle, for good or for a while. `switched_off` must be the last one: it leaves the feature off.
 # `by_hand` runs only when it is named; set KUBEPULSE_DASHBOARD_TOKEN yourself for it, to sign in with.
 # KP_OUT=FILE keeps the results (times, picks, verdicts) as JSON.
 #
@@ -64,12 +64,14 @@ MSYS_NO_PATHCONV=1 k get --raw /apis/admissionregistration.k8s.io/v1 2>/dev/null
 
 TMP="$(mktemp -d)"
 FORWARD=""
+OURS=""  # set when this run begins to install: only then may it uninstall
 # shellcheck disable=SC2329  # called by the trap
 cleanup() {
   [ -z "$FORWARD" ] || kill "$FORWARD" 2>/dev/null || true
+  rm -rf "$TMP"
+  [ -n "$OURS" ] || return 0
   k delete namespace "$WORKLOADS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   [ -n "${KP_KEEP:-}" ] || bash "$ROOT/hack/install.sh" uninstall "$CTX" >&2 || log "uninstalling did not work"
-  rm -rf "$TMP"
 }
 trap cleanup EXIT
 
@@ -97,6 +99,7 @@ EOF
     [ "$PRESET" != large ] || printf '    timeoutSeconds: 900\n'
   fi
 } >"$TMP/on.yaml"
+OURS=1
 # The chart puts a Role into every listed namespace, so it has to be there first.
 k get namespace "$WORKLOADS" >/dev/null 2>&1 || k create namespace "$WORKLOADS" >/dev/null
 log "installing with approved fixes for the namespace $WORKLOADS${PRESET:+ and the in-cluster model ($PRESET)} (context $CTX)"
@@ -122,7 +125,8 @@ wait_until 120 2 answers || die "core does not answer on port $PORT"
 
 export KP_URL="http://127.0.0.1:$PORT"
 KP_SWITCH_OFF="bash $(printf %q "$ROOT/hack/install.sh") install $(printf %q "$CTX") --dashboard-token"
-export KP_SWITCH_OFF
+KP_SWITCH_ON="KUBEPULSE_EXTRA_VALUES=$(printf %q "$TMP/on.yaml") $KP_SWITCH_OFF"
+export KP_SWITCH_OFF KP_SWITCH_ON
 rc=0
 KP_MODEL="${PRESET:+1}" kp_py -I "$ROOT/hack/smoke_approve.py" "$CTX" "$@" || rc=$?
 if [ "$rc" -ne 0 ]; then

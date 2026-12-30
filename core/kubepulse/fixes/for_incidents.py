@@ -193,7 +193,7 @@ def rollback_change(case: IncidentCase) -> Iterator[Draft]:
         obj = case.snapshot.get(change.object)
         what = cut("; ".join(change.summary), MAX_SUMMARY)
         title = f"Undo the change to {key_label(change.object)}" + (f" ({what})" if what else "")
-        reason, operations = _not_undoable(case, change), None
+        reason, operations, would_write = _not_undoable(case, change), None, None
         if reason is None and obj is None:
             reason = "the object is no longer in the cluster"
         if reason is None:
@@ -201,8 +201,16 @@ def rollback_change(case: IncidentCase) -> Iterator[Draft]:
             reason = rollback.reason
             if rollback.patch is not None:
                 operations = _with_absence_tests(rollback.patch["body"])
+            elif (unbound := compute_rollback(change.document).patch) is not None:
+                would_write = tuple(unbound["body"])
         yield Draft(
-            ROLLBACK_CHANGE, title, obj or {}, operations, undo="Makes the undone change again", reason=reason
+            ROLLBACK_CHANGE,
+            title,
+            obj or {},
+            operations,
+            undo="Makes the undone change again",
+            reason=reason,
+            would_write=would_write,
         )
 
 
@@ -249,14 +257,14 @@ def previous_revision(case: IncidentCase, offered: Sequence[Obj] = ()) -> Iterat
             else "it has no earlier version",
         )
         return
-    if any(_same_template(state, earlier) for state in offered):
+    if any(same_template(state, earlier) for state in offered):
         return
     reason = None
     if (deployment.get("spec") or {}).get("revisionHistoryLimit") == 0:
         reason = "the Deployment keeps no old versions, so the change could not be undone"
     elif not runs(deployment, newest):
         reason = "the Deployment has changed again, and its new version has not started yet"
-    elif _restarted(newest, earlier) and _same_template(newest, earlier) and not _hidden_change(case):
+    elif _restarted(newest, earlier) and same_template(newest, earlier) and not _hidden_change(case):
         reason = "the earlier version differs only in the time of its restart"
     yield Draft(
         PREVIOUS_REVISION,
@@ -308,7 +316,7 @@ def _was_ready(replica_set: Obj) -> str:
     return "its pods were ready before the new version came"
 
 
-def _same_template(a: Obj, b: Obj) -> bool:
+def same_template(a: Obj, b: Obj) -> bool:
     """Whether two versions have the same pod template, as far as KubePulse can see, restarts aside."""
 
     def template(obj: Obj) -> Any:

@@ -254,6 +254,7 @@ Core's side of a fix: the plan, a person's approval, the verdict and the request
 - **One transaction per decision:** `Store.change_fix(fix_id, decide)` gives `decide` the stored facts and takes a `Change`, or it raises `JobRefused`. Never read, decide and write in separate steps: another replica can approve in between.
 - **Stored first, sent afterwards:** approvals, verdicts and undo requests. After a crash the next round sends what the resource does not have yet.
 - **The approve route is the only caller of `approve`.** `test_only_the_approve_route_may_approve` and `test_the_fix_controller_touches_only_its_own_resources` read the code for that.
+- **Nothing waits for ever.** When it is the fixer's turn (`follow.owes`) and it does not answer, the fix becomes `undo_failed` after 5 minutes without a fresh Lease, or after 25 with one. The time counts only while core sees the cluster. A fixer that comes back finishes what was decided, also for a record that has ended (`_look_after_the_rest`): an undelivered verdict is sent, and a change whose failure a person has acknowledged stays.
 - **The task `fixes` always runs on the leader.** While the feature is off it only ends what is open, without a request to the API server.
 - **Tests:** `tests/fixcore.py` has the bench: core's controller, a real store, the real fixer and a fake API server that refuses what the CRD's rules and core's RBAC refuse, on a clock that jumps. `tests/api/test_api_fixes.py` runs the whole service with the fixer on the real clock.
 

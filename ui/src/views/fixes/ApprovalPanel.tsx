@@ -118,12 +118,14 @@ export function ApprovalPanel({ fix, policy }: { fix: Fix; policy: FixPolicy | u
 
   const id = picked?.plan === plan ? picked.id : (fix.choice?.candidate_id ?? null);
   const chosen = fix.candidates.find((c) => c.id === id) ?? null;
+  const blocked = whyNot(policy, writes === 'disabled', chosen);
   // The tick and the wait belong to exactly what is on the screen.
-  const shown = `${plan} ${id ?? ''}`;
+  const shown = `${plan} ${id ?? ''}${blocked ? ' blocked' : ''}`;
   const [readFor, setReadFor] = useState<string | null>(null);
+  // What was ticked before something came in the way has to be read again.
+  if (blocked && readFor !== null) setReadFor(null);
   const read = readFor === shown;
   const armed = useArmed(shown);
-  const blocked = whyNot(policy, writes === 'disabled', chosen);
   const what = chosen ? `${chosen.target.kind} ${chosen.target.name}` : '';
   const nameGiven = name.trim() !== '' && name.trim().length <= NAME_MAX;
 
@@ -173,54 +175,61 @@ export function ApprovalPanel({ fix, policy }: { fix: Fix; policy: FixPolicy | u
         </RadioButtonGroup>
       ) : null}
 
-      {blocked ?? (
+      {blocked}
+      {writes === 'disabled' ? null : (
         <div className="kp-fix-decide">
-          <TextInput
-            id={`kp-fix-name-${fix.id}`}
-            className="kp-fix-decide__name"
-            labelText="Your name"
-            helperText="Stored as you type it, not verified."
-            maxLength={NAME_MAX}
-            autoComplete="off"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Checkbox
-            id={`kp-fix-read-${fix.id}`}
-            labelText={
-              chosen
-                ? `I have read this change to ${what}${chosen.target.namespace ? ` in ${chosen.target.namespace}` : ''}`
-                : 'Pick a change first'
-            }
-            disabled={!chosen}
-            checked={read}
-            onChange={(_, { checked }) => setReadFor(checked ? shown : null)}
-          />
-          <Disclosure label="Add a reason for declining">
+          {blocked ? null : (
             <TextInput
-              id={`kp-fix-reason-${fix.id}`}
-              labelText="Reason (optional)"
-              maxLength={500}
+              id={`kp-fix-name-${fix.id}`}
+              className="kp-fix-decide__name"
+              labelText="Your name"
+              helperText="Stored as you type it, not verified."
+              maxLength={NAME_MAX}
               autoComplete="off"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
             />
-          </Disclosure>
+          )}
+          {blocked ? null : (
+            <Checkbox
+              id={`kp-fix-read-${fix.id}`}
+              labelText={
+                chosen
+                  ? `I have read this change to ${what}${chosen.target.namespace ? ` in ${chosen.target.namespace}` : ''}`
+                  : 'Pick a change first'
+              }
+              disabled={!chosen}
+              checked={read}
+              onChange={(_, { checked }) => setReadFor(checked ? shown : null)}
+            />
+          )}
+            <Disclosure label="Add a reason for declining">
+              <TextInput
+                id={`kp-fix-reason-${fix.id}`}
+                labelText="Reason (optional)"
+                maxLength={500}
+                autoComplete="off"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </Disclosure>
           <div className="kp-fix-decide__buttons">
             <Button kind="secondary" size="md" disabled={decide.isPending} onClick={() => send({ what: 'reject', reason: reason.trim() })}>
               Decline
             </Button>
-            <Button
-              kind="primary"
-              size="md"
-              type="button"
-              disabled={!chosen || !read || !nameGiven || !armed || decide.isPending}
-              onClick={() => {
-                if (chosen) send({ what: 'approve', plan_hash: plan, candidate_id: chosen.id, stated_name: name.trim() });
-              }}
-            >
-              {chosen ? `Approve and change ${what}` : 'Approve'}
-            </Button>
+            {blocked ? null : (
+              <Button
+                kind="primary"
+                size="md"
+                type="button"
+                disabled={!chosen || !read || !nameGiven || !armed || decide.isPending}
+                onClick={() => {
+                  if (chosen) send({ what: 'approve', plan_hash: plan, candidate_id: chosen.id, stated_name: name.trim() });
+                }}
+              >
+                {chosen ? `Approve and change ${what}` : 'Approve'}
+              </Button>
+            )}
           </div>
         </div>
       )}

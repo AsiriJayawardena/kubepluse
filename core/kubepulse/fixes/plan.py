@@ -24,7 +24,17 @@ from kubepulse.fixer.model import PREVIOUS_REVISION, Revision, Target
 from kubepulse.fixer.privacy import RESTARTED_AT
 from kubepulse.fixer.revision import TEMPLATE, template_of
 from kubepulse.fixes import for_findings, for_incidents
-from kubepulse.fixes.drafts import Draft, Obj, Operations, group_kind, label, memory_limits, target_of
+from kubepulse.fixes.drafts import (
+    Draft,
+    Obj,
+    Operations,
+    group_kind,
+    label,
+    memory_limits,
+    stood_in,
+    target_of,
+    unstored,
+)
 from kubepulse.fixes.model import (
     ACCEPT_NEW_LABEL,
     ADD_TOLERATION,
@@ -222,19 +232,36 @@ def _target(named: Mapping[str, Any]) -> Target:
     )
 
 
-def _same_change(draft: Draft, tried: Tried) -> bool:
-    """Whether the draft would make the change that was tried. A restart writes another time each time,
-    and a raised memory limit counts by the limit it sets, whatever else it writes down."""
-    if draft.action != tried.action or target_of(draft.obj) != tried.target:
+def _same_write(draft: Draft, tried: Tried) -> bool:
+    """Whether the draft would write what was tried. A restart writes another time each time, and a
+    raised memory limit counts by the limit it sets, whatever else it writes down."""
+    if draft.action != tried.action:
         return False
     if draft.action == RESTART_WORKLOAD:
         return True
-    if draft.sets is not None:
-        return _revision(draft.sets[0]).uid == tried.revision
-    made, before = draft.operations or (), tried.operations or ()
+    if tried.revision is not None:
+        return draft.sets is not None and _revision(draft.sets[0]).uid == tried.revision
+    made, before = draft.operations or draft.would_write, tried.operations
+    if not made or not before:
+        return False
     if draft.action == RAISE_MEMORY_LIMIT:
         return memory_limits(made) == memory_limits(before)
     return _written(made) == _written(before)
+
+
+def _written_to(obj: Obj, operations: Sequence[Mapping[str, Any]] | None) -> dict[str, Any] | None:
+    """The object with these values written, whatever it holds now. None when they do not fit it."""
+    writes = [op for op in operations or () if op["op"] != "test"]
+    if not writes:
+        return None
+    try:
+        return patched_object(obj, patch_of(target_of(obj), writes))
+    except (PatchError, CannotSimulateError):
+        return None
+
+
+def _has_template(obj: Obj | None) -> bool:
+    return obj is not None and isinstance(read(obj, ["spec", "template"]), Mapping)
 
 
 def _written(operations: Sequence[Mapping[str, Any]]) -> str:
@@ -272,17 +299,21 @@ def _revision(replica_set: Obj) -> Revision:
 
 
 def _shown(path: str, before: Any, after: Any) -> DiffEntry:
-    if REDACTED in canonical_json([before, after]):
+    """A value that holds hidden ones keeps what is around them. When nothing else differs, there is
+    nothing to show."""
+    old, new = stood_in(before), stood_in(after)
+    if canonical_json(old) == canonical_json(new) or (old in (None, REDACTED) and new in (None, REDACTED)):
         return DiffEntry(path, REDACTED, REDACTED, hidden=True)
-    return DiffEntry(path, before, after)
+    return DiffEntry(path, old, new)
 
 
 def diff_between(before: Any, after: Any, prefix: str = "") -> tuple[DiffEntry, ...]:
-    """The changed fields. The value of a credential flag in `command` or `args` is hidden."""
-    seen = {e.path: e for e in _entries(scrub_credentials(before), scrub_credentials(after), prefix)}
+    """The changed fields, without any value KubePulse never stores."""
+    scrubbed = (unstored(scrub_credentials(before)), unstored(scrub_credentials(after)))
+    seen = {e.path: e for e in _entries(*scrubbed, prefix)}
     return tuple(
         seen.get(e.path) or DiffEntry(e.path, REDACTED, REDACTED, hidden=True)
-        for e in _entries(before, after, prefix)
+        for e in _entries(unstored(before), unstored(after), prefix)
     )
 
 
@@ -305,7 +336,7 @@ def _entries(before: Any, after: Any, prefix: str) -> list[DiffEntry]:
 
 def _revision_diff(earlier: Obj, newest: Obj) -> tuple[DiffEntry, ...]:
     """What the earlier template changes. Env literals are never kept, so nobody can tell whether they
-    differ: each container that has some gets one hidden entry."""
+    differ: each container that has some in both versions gets a hidden entry."""
     before, after = template_of(newest), template_of(earlier)
     marks = f"{TEMPLATE}/metadata/annotations"
     seen = [
@@ -315,12 +346,17 @@ def _revision_diff(earlier: Obj, newest: Obj) -> tuple[DiffEntry, ...]:
         and not (entry.path == marks and set((entry.before or {}) | (entry.after or {})) == {RESTARTED_AT})
     ]
     listed = {entry.path for entry in seen}
-    for _, pointer, container in containers(_with_template(newest, newest)):
+    kept = {name: _literals(c) for name, _, c in containers(_with_template(newest, earlier))}
+    for name, pointer, container in containers(_with_template(newest, newest)):
         path = f"{pointer}/env"
-        literal = any(e.get("value") == REDACTED for e in container.get("env") or ())
-        if literal and not any(p.startswith(path) for p in listed):
+        if _literals(container) & kept.get(name, set()) and path not in listed:
             seen.append(DiffEntry(path, REDACTED, REDACTED, hidden=True))
     return tuple(seen)
+
+
+def _literals(container: Mapping[str, Any]) -> set[str]:
+    """The names of the env entries whose value is never kept."""
+    return {str(e.get("name")) for e in container.get("env") or () if e.get("value") == REDACTED}
 
 
 # ---------------------------------------------------------------- the plan
@@ -340,6 +376,31 @@ class _Planner:
         self.subject = subject  # "the finding's object" of the unsafe taxonomy
         self.effect = effect
         self.tried = tried
+
+    def _tried_before(self, draft: Draft) -> Tried | None:
+        """The change that was tried and that this one would make again, under this or another name."""
+        for tried in self.tried:
+            if target_of(draft.obj) == tried.target and (
+                _same_write(draft, tried) or self._same_template_after(draft, tried)
+            ):
+                return tried
+        return None
+
+    def _same_template_after(self, draft: Draft, tried: Tried) -> bool:
+        """Whether both lead to the same pod template, as far as KubePulse can see. A restart does not
+        count: it leads to the template that is there."""
+        if RESTART_WORKLOAD in (draft.action, tried.action) or not _has_template(draft.obj):
+            return False
+        if tried.revision is None:
+            led = _written_to(draft.obj, tried.operations)
+        else:
+            sets = self.snapshot.objects_of("ReplicaSet", "apps")
+            led = next((rs for rs in sets if rs["metadata"].get("uid") == tried.revision), None)
+        if led is None or not _has_template(led) or for_incidents.same_template(draft.obj, led):
+            return False  # it did not change the template, so the template says nothing
+        written = draft.operations or draft.would_write
+        after = draft.sets[0] if draft.sets is not None else _written_to(draft.obj, written)
+        return after is not None and for_incidents.same_template(after, led)
 
     def plan(self, drafts: Iterable[Draft], seed: int, keep_dropped: bool) -> Plan:
         offered: list[tuple[Draft, Effect]] = []
@@ -370,11 +431,12 @@ class _Planner:
         )
 
     def _effect(self, draft: Draft) -> Effect:
-        if draft.reason is not None or not draft.complete:
-            return Effect("fail", draft.reason or "there is nothing to change")
-        if before := next((t for t in self.tried if _same_change(draft, t)), None):
+        # First: that it was tried says more than any other reason to leave it out.
+        if before := self._tried_before(draft):
             text = f"KubePulse made this change at {before.at} and undid it because it did not work"
             return Effect("fail", f"{text}: {before.detail}" if before.detail else text)
+        if draft.reason is not None or not draft.complete:
+            return Effect("fail", draft.reason or "there is nothing to change")
         if draft.operations is None:
             return Effect("unknown", draft.unknown or "")
         found = self.effect(draft, patch_of(target_of(draft.obj), draft.operations))
@@ -439,9 +501,35 @@ class _Planner:
             return f"it is not safe: {serious[0].detail}"
         if not target.uid:
             return "the uid of the object is not known"
-        if candidate.restarts_pods and (reason := _keeps_old_pods(obj)):
+        if candidate.restarts_pods and (reason := _keeps_old_pods(obj) or self._stuck(obj)):
             return reason
         return _not_undoable(candidate.for_fixer(), obj)
+
+    def _stuck(self, obj: Obj) -> str | None:
+        """Why a StatefulSet would not roll the change out: it waits for a pod that is not ready, and
+        somebody has to delete that pod (kubernetes/kubernetes#67250)."""
+        spec = obj.get("spec") or {}
+        if group_kind(obj) != ("apps", "StatefulSet") or spec.get("podManagementPolicy") == "Parallel":
+            return None
+        uid = (obj.get("metadata") or {}).get("uid")
+        namespace = (obj.get("metadata") or {}).get("namespace")
+        waiting = sorted(
+            str(pod["metadata"].get("name"))
+            for pod in self.snapshot.objects_of("Pod")
+            if pod["metadata"].get("namespace") == namespace
+            and any(
+                o.get("uid") == uid and o.get("controller")
+                for o in pod["metadata"].get("ownerReferences") or ()
+            )
+            and not _is_ready(pod)
+        )
+        if not waiting:
+            return None
+        pods = ("pod " if len(waiting) == 1 else "pods ") + ", ".join(waiting)
+        return (
+            "a StatefulSet replaces its pods one after the other and waits for each to be ready, so this "
+            f"change would not reach them: make it yourself and then delete the {pods}"
+        )
 
     def _counts(self, flag: UnsafeFlag, target: Target) -> bool:
         """An object the operator listed by name may be in a system namespace."""
@@ -453,6 +541,11 @@ def _owner(obj: Obj) -> str | None:
     owners = (obj.get("metadata") or {}).get("ownerReferences") or ()
     owner = next((o for o in owners if o.get("controller")), None)
     return None if owner is None else f"the {owner.get('kind')} {owner.get('name')}"
+
+
+def _is_ready(pod: Obj) -> bool:
+    conditions = (pod.get("status") or {}).get("conditions") or ()
+    return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
 
 def _keeps_old_pods(obj: Obj) -> str | None:

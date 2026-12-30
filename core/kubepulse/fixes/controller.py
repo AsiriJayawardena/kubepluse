@@ -10,7 +10,8 @@ does the rest (`run`). Every 2 seconds, or as soon as this replica stored someth
 
 1. looks after every open fix: ends what is paused, expired or interrupted, takes over what the fixer
    says, and sends the resource what it has to hear;
-2. withdraws every resource that still waits although its fix has ended or was never stored;
+2. withdraws every resource that still waits although its fix has ended or was never stored, and tells a
+   fixer that comes back late what was decided meanwhile;
 3. deletes old resources, every 10 minutes;
 4. starts a planning job for each new request, and cancels the jobs of fixes that have ended.
 
@@ -42,7 +43,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from kubepulse.fixer.model import VERIFYING, BadFix, Fix, format_time, parse_fix, parse_time
+from kubepulse.fixer.model import ENDED as ENDED_PHASES
+from kubepulse.fixer.model import IN_HAND, VERIFYING, BadFix, Fix, format_time, parse_fix, parse_time
 from kubepulse.fixer.privacy import readable
 from kubepulse.fixes.choose import (
     Choice,
@@ -56,7 +58,17 @@ from kubepulse.fixes.choose import (
     provider_call,
 )
 from kubepulse.fixes.fits import replica_set, why_not
-from kubepulse.fixes.follow import Gone, Look, Paused, failed, next_change, next_patch, switched_off
+from kubepulse.fixes.follow import (
+    SILENT_S,
+    Gone,
+    Look,
+    Paused,
+    failed,
+    next_change,
+    next_patch,
+    owes,
+    switched_off,
+)
 from kubepulse.fixes.for_incidents import incident_case, revision_number
 from kubepulse.fixes.model import Plan
 from kubepulse.fixes.plan import plan_finding, plan_incident, tried_changes
@@ -195,6 +207,7 @@ class FixController:
         self._provider = provider
         self._publish = publish
         self._ready = ready
+        self._behind = behind
         self._same_node = same_node
         self._identity = identity
         self._paused_in_chart = paused_in_chart
@@ -206,7 +219,7 @@ class FixController:
             cluster=cluster,
             snapshot=snapshot,
             kb=kb,
-            readable=lambda: ready() and not behind(),
+            readable=self._sees,
             clock=clock,
             monotonic=monotonic,
         )
@@ -214,10 +227,16 @@ class FixController:
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._plans: dict[str, Plan] = {}  # of the fixes this process plans, until they are checked
         self._wake = asyncio.Event()
+        self._owed: dict[str, float] = {}  # since when the fixer has something to do, as this process saw it
+        self._settled: dict[str, str] = {}  # ended resources without an open fix, and the version compared
         self._clean_at = 0.0
         self._fixer_seen: datetime | None = None
         self._fixer_asked: float | None = None
         self.failures = 0
+
+    def _sees(self) -> bool:
+        """Whether the cluster cache shows the cluster as it is now."""
+        return self._ready() and not self._behind()
 
     @property
     def enabled(self) -> bool:
@@ -406,6 +425,7 @@ class FixController:
     async def run(self) -> None:
         """The leader's loop, until it is cancelled."""
         self._plans.clear()
+        self._owed.clear()
         self._watcher.forget_all_but(())
         try:
             while True:
@@ -479,8 +499,15 @@ class FixController:
                 trouble = True
                 log.warning("fix %s: not looked after (%s)", fix_id, exc.__class__.__name__)
         for name in names:
-            if id_of(name) not in states and isinstance(seen := self._parse(self._watch.get(name)), Fix):
-                self._send(name, next_patch(None, seen, self._now(), None))
+            if id_of(name) in states or not isinstance(seen := self._parse(self._watch.get(name)), Fix):
+                continue
+            try:
+                self._look_after_the_rest(seen, states)
+            except Exception as exc:  # noqa: BLE001 - as above
+                trouble = True
+                log.warning("%s: not looked after (%s)", name, exc.__class__.__name__)
+        self._owed = {fix_id: at for fix_id, at in self._owed.items() if fix_id in states}
+        self._settled = {name: version for name, version in self._settled.items() if name in names}
         self._clean_up(names, states)
         self._watcher.forget_all_but(i for i, state in states.items() if state in WATCHED)
         unplanned = [
@@ -519,6 +546,35 @@ class FixController:
             self._send(look.resource.name, next_patch(fix, look.resource, self._now(), paused))
         return str(fix.document["state"])
 
+    def _look_after_the_rest(self, seen: Fix, states: dict[str, str]) -> None:
+        """A resource without an open fix. A plan that still waits is withdrawn. After the write the fixer
+        can come back late: it hears what was decided, and the record of a failure that a person has seen
+        follows. What has ended is compared once."""
+        if self._settled.get(seen.name) == seen.resource_version:
+            return
+        fix_id = id_of(seen.name)
+        fix = None if seen.phase in BEFORE_WRITE else self._store.stored_fix(fix_id)
+        if fix is not None and fix.document["state"] == "undo_failed":
+            state = self._look_after(fix, None, False)
+            if state != "undo_failed" or seen.phase in IN_HAND:
+                states[fix_id] = state
+        else:
+            self._send(seen.name, next_patch(fix, seen, self._now(), None))
+        if seen.phase in ENDED_PHASES:
+            self._settled[seen.name] = seen.resource_version
+
+    def _owed_s(self, fix_id: str, seen: Fix) -> float:
+        """How long the fixer has owed an answer. It counts only while core sees what happens."""
+        if not (self._sees() and owes(seen, self._now())):
+            self._owed.pop(fix_id, None)
+            return 0.0
+        now = self._monotonic()
+        return now - self._owed.setdefault(fix_id, now)
+
+    def _fixer_runs(self) -> bool:
+        seen = self._last_seen()
+        return seen is not None and (self._clock() - seen).total_seconds() < SILENT_S
+
     def _look(self, fix: StoredFix, paused: Paused | None, working: bool) -> Look:
         fix_id, state = str(fix.document["id"]), fix.document["state"]
         if state in WORKING:
@@ -532,6 +588,8 @@ class FixController:
             return look
         if state == "applying" and seen.phase in BEFORE_WRITE and fix.baseline is None and paused is None:
             return replace(look, baseline=self._watcher.baseline(fix))
+        owed_s = self._owed_s(fix_id, seen)
+        look = replace(look, owed_s=owed_s, fixer_runs=owed_s < SILENT_S or self._fixer_runs())
         if state in WATCHED and seen.phase == VERIFYING:
             found = self._watcher.look(fix)
             if found is not None:

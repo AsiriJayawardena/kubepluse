@@ -689,7 +689,11 @@ Know these limits:
   waiting ones are withdrawn. A fix that is being watched still finishes, undo included.
 - **Turn off** in this order: pause; wait until `kubectl -n kubepulse-system get remediationfixes` shows no fix
   in the phase `Applying`, `Verifying` or `Undoing`; then set `enabled: false`, or uninstall. Without the fixer,
-  nothing undoes a change any more.
+  nothing undoes a change any more. When it is turned on again, a change that nobody confirmed is undone, and one
+  whose failed undo a person has acknowledged stays.
+- **When the fixer does not come back** after a change (its node is lost, its image cannot be pulled), core says
+  so after 5 minutes: the fix is `undo_failed`, with the command to undo it by hand. A fixer that comes back later
+  finishes what was decided.
 
 `hack/smoke-fixer.sh` tests all of this on a kind cluster: both policies, the permissions, and one fix from the
 plan to the undo. `hack/smoke-approve.sh` tests the whole way, with core: it breaks its own apps, approves the fix
@@ -750,7 +754,7 @@ permission to write with a fixed list, one for approved fixes off and one for on
 | `kubepulse-agent` (Role, `kubepulse-agent`) | `get`, `create`, `update`, `patch` Leases (heartbeat `kubepulse-agent-<node>`); `get`, `list`, `watch` pods (canary discovery, only when `canary.enabled`) |
 | `kubepulse-agent` (Role, `kubepulse-system`) | `get` on the one Service `kubepulse-vm` (`resourceNames`), for the remote-write address; only with the bundled store, `collection.storeAddress.mode: auto` and `agent.otelcol.enabled` ([Remote-write address](#remote-write-address-collectionstoreaddress)) |
 | `kubepulse-kube-state-metrics` (ClusterRole; bundled) | `list`, `watch` only, on exactly the collectors in its `--resources` flag (both come from one list in `_helpers.tpl`): nodes, pods, and the daemon sets, stateful sets and deployments that own them. Only what the series catalogue and the detector features use (`kube_pod_info`, `kube_pod_container_status_restarts_total`, and `kube_pod_container_status_last_terminated_reason` for `oom_kills_rate`; all from the pods collector); add a resource only together with the series that needs it. **Not** `secrets` (kube-state-metrics enables that collector by default; the chart sets `--resources` explicitly and adds `--metric-denylist=kube_secret_.*`) and not `configmaps`. `chart_checks.py ksm` enforces all of this |
-| `kubepulse-core` (Role `kubepulse-core-fixes`, `kubepulse-system`; approved fixes only) | `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` `remediationfixes`, KubePulse's own resource, but not their status; `get` the Lease `kubepulse-fixer` |
+| `kubepulse-core` (Role `kubepulse-core-fixes`, `kubepulse-system`; approved fixes only) | `get`, `list`, `watch`, `create`, `patch`, `delete` `remediationfixes`, KubePulse's own resource, but not their status; `get` the Lease `kubepulse-fixer` |
 | `kubepulse-fixer` (Role, `kubepulse-system`; approved fixes only) | `list` `remediationfixes`; `patch` `remediationfixes/status`; `create` Leases; `get`, `update` the Lease `kubepulse-fixer` |
 | `kubepulse-fixer` (Role `kubepulse-fixer-workloads` in each of `remediation.fix.namespaces`) | `get`, `patch` `deployments`, `statefulsets`, `daemonsets`, `poddisruptionbudgets`; `get` `replicasets` ([what this means](#what-the-permission-means)) |
 | `kubepulse-fixer` (Role `kubepulse-fixer-objects` in the namespace of each of `remediation.fix.objects`; a ClusterRole for objects without a namespace) | `get`, `patch` that one object (`resourceNames`); `get` `replicasets` where a Deployment is listed |
@@ -935,7 +939,7 @@ bash hack/check-chart.sh                       # make test-chart: lint, kubeconf
 python hack/gen-crd-schemas.py                 # after editing crds/: regenerate schemas/
 python hack/gen-crd-schemas.py --crd-meta-schema   # also regenerate the CustomResourceDefinition schema
 bash hack/smoke-fixer.sh kind-kubepulse-default    # after editing fixer.yaml or fixer-policies.yaml; uninstalls at the end
-bash hack/smoke-approve.sh kind-kubepulse-default  # approved fixes from end to end, about 40 minutes; uninstalls at the end
+bash hack/smoke-approve.sh kind-kubepulse-default  # approved fixes from end to end, about 75 minutes; uninstalls at the end
 ```
 
 - `schemas/` holds JSON schemas generated from `crds/` for kubeconform

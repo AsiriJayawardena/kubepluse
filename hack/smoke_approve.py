@@ -6,7 +6,8 @@ approves one change and looks at what the cluster has then. It never talks to a 
     python3 -I hack/smoke_approve.py CONTEXT CASE...     (smoke-approve.sh calls it)
 
 Environment: KP_URL (core's address), KUBEPULSE_DASHBOARD_TOKEN, KP_OUT (a file for the results, JSON),
-KP_MODEL=1 to let the model pick, KP_SWITCH_OFF (a command that installs KubePulse without approved fixes).
+KP_MODEL=1 to let the model pick, KP_SWITCH_OFF and KP_SWITCH_ON (commands that install KubePulse without and
+with approved fixes).
 The token is sent in a header and never printed. Every kubectl call names the context, which must be a
 sandbox (testbed/lib.sh). Only the standard library is used.
 """
@@ -358,6 +359,35 @@ def core_is_gone() -> Any:
     return fix.result(done)
 
 
+def fixer_is_gone() -> Any:
+    """The fixer stops after a change that does not work. Core says so after 5 minutes. The fixer comes back
+    and undoes the change."""
+    apply(deployment("alone", HUNGRY, replicas=1, limit="64Mi"))
+    fix = Fix("incident", incident("alone", "oom"))
+    fix.plan()
+
+    def small(c: dict[str, Any]) -> bool:
+        return any(op["op"] != "test" and op.get("value") == "128Mi" for op in c["operations"] or ())
+
+    fix.approve("raise_memory_limit", small)
+    kubectl("-n", SYSTEM, "scale", "deployment/kubepulse-fixer", "--replicas=0")
+    try:
+        told = wait(
+            "core says that the fixer does not answer",
+            lambda: (found := fix.now())["state"] == "undo_failed" and found,
+            900,
+            5,
+        )
+        must("fixer does not answer" in told["undo"]["error"], str(told["undo"]))
+        must(told["undo"]["command"].startswith("kubectl patch"), str(told["undo"]))
+        must(container("alone")["resources"]["limits"]["memory"] == "128Mi", "nobody could have undone it")
+    finally:
+        kubectl("-n", SYSTEM, "scale", "deployment/kubepulse-fixer", "--replicas=1")
+    done = wait("the undo", lambda: (found := fix.now())["state"] == "undone" and found, 900, 5)
+    must(container("alone")["resources"]["limits"]["memory"] == "64Mi", "the old limit is not back")
+    return fix.result(done)
+
+
 def switched_off() -> Any:
     """The feature is switched off after the change. The command that core shows then undoes it by hand."""
     fix = broken_image("switched-off")
@@ -384,6 +414,24 @@ def switched_off() -> Any:
     return fix.result(fix.now())
 
 
+def off_and_on() -> Any:
+    """Switched off after a change, taken over by a person, switched on again: the change stays."""
+    fix = broken_image("taken-over")
+    fix.approve("rollback_change")
+    say("  installing without approved fixes, then with them again")
+    subprocess.run(["bash", "-c", os.environ["KP_SWITCH_OFF"]], check=True, stdout=sys.stderr)  # noqa: S603, S607
+    wait("the fix says that its undo failed", lambda: fix.now()["state"] == "undo_failed", 180)
+    status, found = fix.post("acknowledge", {"stated_name": "Smoke test"})
+    must(status == 200, f"acknowledging: {status} {found}")
+    subprocess.run(["bash", "-c", os.environ["KP_SWITCH_ON"]], check=True, stdout=sys.stderr)  # noqa: S603, S607
+    wait("the fixer runs again", lambda: get("/fix-policy")["fixer"]["ready"], 300)
+    say("  waiting 11 minutes: the time of the change is over then")
+    time.sleep(660)
+    must(container("taken-over")["image"] == CORE_IMAGE, "the change that a person looks after was undone")
+    must(fix.now()["undo"]["acknowledged"] is not None, "the confirmation is gone")
+    return fix.result(fix.now())
+
+
 def by_hand() -> Any:
     """A broken app for you: ask for its fix in the dashboard and approve it (30 minutes)."""
     healthy("by-hand")
@@ -399,13 +447,14 @@ def by_hand() -> Any:
     must(container("by-hand")["image"] == CORE_IMAGE, "the good image is not back")
     say("  fixed. The dashboard stays for another minute")
     time.sleep(60)
-    return {"id": done["id"], "approval": done["approval"], "choice": done["choice"], "verification": done["verification"]}
+    return {key: done[key] for key in ("id", "approval", "choice", "verification")}
 
 
 CASES: dict[str, Callable[[], Any]] = {
     case.__name__: case
     for case in (
-        works, does_not_help, person_undoes, somebody_else, paused, before_an_upgrade, core_is_gone, switched_off,
+        works, does_not_help, person_undoes, somebody_else, paused, before_an_upgrade,
+        core_is_gone, fixer_is_gone, off_and_on, switched_off,
     )
 }  # fmt: skip
 

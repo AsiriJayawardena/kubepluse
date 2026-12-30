@@ -243,7 +243,8 @@ may no "$fixer" get pods -n "$LISTED"
 may no "$fixer" create pods --subresource=exec -n "$LISTED"
 may no "$fixer" create serviceaccounts --subresource=token -n "$LISTED"
 may no "$fixer" delete validatingadmissionpolicies.admissionregistration.k8s.io
-for verb in get list watch create update patch delete; do may yes kubepulse-core "$verb" "$FIXES" -n "$NS"; done
+for verb in get list watch create patch delete; do may yes kubepulse-core "$verb" "$FIXES" -n "$NS"; done
+may no kubepulse-core update "$FIXES" -n "$NS"
 may yes kubepulse-core get leases.coordination.k8s.io/kubepulse-fixer -n "$NS"
 may no kubepulse-core patch "$FIXES" --subresource=status -n "$NS"
 may no kubepulse-core create "$FIXES" -n "$LISTED"

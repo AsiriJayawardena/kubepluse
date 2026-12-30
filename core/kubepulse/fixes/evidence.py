@@ -17,7 +17,7 @@ import yaml
 
 from kubepulse.changes.diff import render_field
 from kubepulse.fixer.privacy import cut
-from kubepulse.fixes.drafts import Obj, key_label, label
+from kubepulse.fixes.drafts import Obj, key_label, label, stood_in, unstored
 from kubepulse.fixes.for_incidents import IncidentCase
 from kubepulse.fixes.model import Plan
 from kubepulse.graph.paths import get_path
@@ -207,7 +207,8 @@ class _Items:
 def _add_object(items: _Items, obj: Obj, named: Collection[str]) -> None:
     """G1: the fields of the object that the finding, a change or a candidate names, then those of its
     containers, then the others."""
-    shown = {k: v for k, v in clean_object(obj).items() if k not in ("apiVersion", "kind", "metadata")}
+    cleaned = stood_in(unstored(clean_object(obj)))  # annotation values of a pod template are not shown
+    shown = {k: v for k, v in cleaned.items() if k not in ("apiVersion", "kind", "metadata")}
 
     def rank(line: tuple[str, str]) -> int:
         path = line[0]

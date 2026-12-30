@@ -13,11 +13,11 @@ import pytest
 
 from fixcore import APPLIED, V1, V2, Bench, NotPossible, image, made, new_pods, refused, web
 from fixfixtures import s4, s14
-from kubepulse.fixer.model import format_time
 from kubepulse.fixes.refusals import Approval
 from kubepulse.remediation.jobs import JobRefused
 from kubepulse.remediation.provider import ProviderError
 from kubepulse.service.crds import REMEDIATION_FIXES
+from kubepulse.service.kube import KubeApiError
 from kubepulse.store.fixes import IN_HAND, Change, Step
 
 PAUSED = "remediation.fix.paused"
@@ -611,13 +611,7 @@ def test_what_the_dashboard_hears(tmp_path: Path) -> None:
     b = web(tmp_path)
     policy = b.leader.controller.policy_document()
     assert (policy["enabled"], policy["paused"], policy["fixer"]["ready"]) == (True, False, False)
-    lease = {
-        "apiVersion": "coordination.k8s.io/v1",
-        "kind": "Lease",
-        "metadata": {"name": "kubepulse-fixer", "namespace": "kubepulse-system"},
-        "spec": {"renewTime": format_time(b.clock.wall())},
-    }
-    b.server.add(lease)
+    b.heartbeat()
     b.clock.seconds += 6
     assert b.leader.controller.policy_document()["fixer"]["ready"] is True
     b.clock.seconds += 40
@@ -658,3 +652,163 @@ def test_the_loop_goes_on_after_a_round_that_broke(tmp_path: Path) -> None:
 
     asyncio.run(asyncio.wait_for(go(), 20))
     assert controller.failures == 0
+
+
+# ---------------------------------------------------------------- the fixer does not come back
+
+
+def without_fixer(b: Bench, seconds: float) -> dict[str, Any]:
+    b.fixer_works = False
+    b.run(seconds, every=10)
+    return b.fix()
+
+
+def test_a_bad_change_is_reported_when_the_fixer_does_not_come_back(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    b.deploy("s14-web", new=3, ready=0, pods=new_pods(ready=False, waiting=("CrashLoopBackOff", "back-off")))
+    assert without_fixer(b, 60)["verification"]["verdict"] == "does_not_work"
+    assert refused(lambda: b.do("undo")).problem_type == "wrong-state"
+    fix = without_fixer(b, 300)
+    assert (fix["state"], image(b)) == ("undo_failed", V1)
+    assert "fixer does not answer" in fix["undo"]["error"]
+    assert fix["undo"]["command"].startswith("kubectl patch deployment.apps/s14-web")
+    assert b.leader.controller.policy_document()["unacknowledged_fix_id"] == b.fix_id
+    b.fixer = b.another_fixer()  # it comes back, and finishes what was decided
+    b.fixer_works = True
+    fix = b.run_until("undone", at_most=300)
+    assert (image(b), fix["undo"]["reason"]) == (V2, "does_not_work")
+
+
+def test_a_change_without_a_verdict_is_reported_when_its_time_is_over(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    b.leader.ready = False  # nobody can say anything about it...
+    without_fixer(b, 640)
+    b.leader.ready = True
+    assert without_fixer(b, 290)["state"] == "verifying"
+    assert without_fixer(b, 60)["state"] == "undo_failed"
+
+
+def test_a_good_change_stays_when_the_fixer_does_not_come_back(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    b.deploy("s14-web", pods=new_pods())
+    fix = without_fixer(b, 480)
+    assert (fix["state"], fix["verification"]["verdict"], image(b)) == ("fixed", "works", V1)
+    b.fixer = b.another_fixer()  # hours later, the fixer hears the verdict and does not undo anything
+    b.fixer_works = True
+    b.clock.seconds += 7200
+    b.run(900, every=10)
+    assert (image(b), b.phase()) == (V1, "Done")
+
+
+@pytest.mark.parametrize("phase", ["Applying", "Undoing"])
+def test_a_fixer_that_stops_in_the_middle(tmp_path: Path, phase: str) -> None:
+    b = made(tmp_path) if phase == "Undoing" else waiting(tmp_path)
+    if phase == "Undoing":
+        b.do("undo")
+    else:
+        b.approve()
+    ours = lambda call: call.write  # noqa: E731
+    b.server.lose(ours, "before", times=1000)
+    b.run(10)
+    assert b.phase() == phase
+    fix = without_fixer(b, 330)
+    assert fix["state"] == "undo_failed"
+    assert fix["undo"]["error"]
+
+
+def test_a_fixer_that_is_alive_gets_more_time(tmp_path: Path) -> None:
+    """After an outage it waits for fresh signals, and it tries a refused undo again: 10 minutes each."""
+    b = made(tmp_path)
+    b.do("undo")
+    b.fixer_works = False
+
+    for _ in range(140):
+        b.heartbeat()
+        b.run(10, every=10)
+    assert b.fix()["state"] == "verifying"
+    for _ in range(20):
+        b.heartbeat()
+        b.run(10, every=10)
+    assert b.fix()["state"] == "undo_failed"
+
+
+def test_an_outage_of_the_api_server_is_not_the_silence_of_the_fixer(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    b.do("undo")
+    b.fixer_works = False
+    b.leader.behind = True
+    b.run(3600, every=30)
+    b.leader.behind = False
+    b.run(60, every=10)
+    assert b.fix()["state"] == "verifying"
+    b.fixer_works = True
+    b.run_until("undone", at_most=60)
+
+
+# ---------------------------------------------------------------- off, and on again
+
+
+def off_and_on(b: Bench, seconds: float = 3600) -> None:
+    """The operator switches the feature off and on again. The fixer is a new process then."""
+    b.fixer_works = False
+    b.restart_core(enabled=False)
+    b.run(10)
+    b.clock.seconds += seconds
+
+
+def on_again(b: Bench) -> None:
+    b.restart_core()
+    b.fixer = b.another_fixer()
+    b.fixer_works = True
+
+
+def test_what_a_person_has_taken_over_is_not_undone_after_the_feature_is_back(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    b.deploy("s14-web", pods=new_pods())
+    off_and_on(b)
+    b.do("acknowledge", stated_name="Ada")
+    on_again(b)
+    b.run(900, every=5)
+    assert (image(b), b.phase()) == (V1, "Done")
+    assert (b.fix()["state"], b.fix()["undo"]["acknowledged"]["stated_name"]) == ("undo_failed", "Ada")
+    assert b.leader.controller.policy_document()["unacknowledged_fix_id"] is None
+
+
+def test_what_nobody_has_seen_is_undone_after_the_feature_is_back(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    off_and_on(b)
+    assert b.fix()["state"] == "undo_failed"
+    on_again(b)
+    fix = b.run_until("undone", at_most=900, every=5)
+    assert (image(b), fix["undo"]["reason"]) == (V2, "no_verdict")
+    assert ("kubepulse-fixer", "fix.undo") in b.audit()
+
+
+def test_a_good_verdict_that_was_not_delivered_reaches_the_new_fixer(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    b.deploy("s14-web", pods=new_pods())
+    b.fixer_works = False
+
+    def cut(call: Any, when: str) -> None:
+        if when == "before" and call.method == "PATCH":
+            raise KubeApiError(0, "unreachable (ProtocolError)")
+
+    b.leader.api.hooks.append(cut)
+    while b.fix()["verification"]["verdict"] is None:
+        b.run(2)
+    off_and_on(b)
+    assert b.fix()["state"] == "fixed"
+    on_again(b)
+    b.run(900, every=5)
+    assert (image(b), b.phase()) == (V1, "Done")
+
+
+def test_an_old_change_without_a_record_is_left_alone(tmp_path: Path) -> None:
+    b = made(tmp_path)
+    b.fixer_works = False
+    with b.store.engine.begin() as connection:
+        connection.exec_driver_sql("DELETE FROM fixes")
+    b.clock.seconds += 2 * 86400
+    on_again(b)
+    b.run(900, every=5)
+    assert (image(b), b.phase()) == (V1, "Done")

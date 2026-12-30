@@ -1380,10 +1380,11 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 | The plan, the choice, `expires_at` | The record | The resource gets its copy once, when it is created |
 | The dry runs | The resource | The record gets them once, when the fixer has checked the plan. After a crash before that, or without an answer of the fixer for 5 minutes, the fix is `failed`, and core withdraws the resource |
 | A decision: approved, declined, expired, paused | The record | It is stored first, together with its audit entry. Core then sends it to the resource, and again until it is there. An approval is not sent any more when it is 2 minutes old; the fix is then `refused` |
-| What happened after the approval: `phase`, `applied`, `undo` | The resource | Only the fixer knows. The record follows, through every state in between |
+| What happened after the approval: `phase`, `applied`, `undo` | The resource | Only the fixer knows. The record follows, through every state in between. When the fixer owes an answer for 5 minutes and has not renewed its Lease, or for 25 minutes although it has, the fix is `undo_failed` with the command to run by hand, or `fixed` with the verdict `works`. A fixer that comes back finishes what was decided, and the record follows again |
 | The resource is gone, or cannot be read | The record | Before the write the fix is `refused`. After the write it is `undo_failed`, with the command to run by hand, because nothing can undo the change any more; with the verdict `works` it is `fixed`. When core cannot tell which it was, it counts as after the write |
 | Approved fixes are switched off | The record | There is no fixer any more, and core may not read the resource. A plan that waits is `rejected`. A fix that was approved and has not ended is `undo_failed`, with the command to run by hand, or `fixed` with the verdict `works` |
-| There is no record | The resource | Nobody can approve it, so core withdraws a plan that still waits. Everything else stays until the retention rule deletes it (crds.md) |
+| Approved fixes are switched on again | The record | The fixer still has the change in hand. Core tells it a verdict that it had not heard. A change whose failed undo a person has acknowledged is theirs now: core sends `works`, so it stays. One that nobody has seen is undone, and the record says so |
+| There is no record | The resource | Nobody can approve it, so core withdraws a plan that still waits. A change whose time was over more than a day ago stays: core sends `works`. Everything else stays until the retention rule deletes it (crds.md) |
 
 **Candidate** (at most 6, with the ids `A1` to `A6` in the order in which the list is shown):
 
@@ -1416,7 +1417,7 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 - **Computed by code** (`kubepulse.fixes`) from the snapshot, the change records and the knowledge base. No value in a candidate comes from a model.
 - **Nothing to offer** is a complete answer. The state is then `no_action`, and the model is not asked.
 - **`dropped`** has an entry for each action that the table offers but that was left out, with the reason. An action that does not concern the case has none.
-- **What did not work** is not offered again for the same finding or incident for a day; after that the cluster may have changed. A change of an earlier fix that was undone with the reason `does_not_work` goes to `dropped`, with the time it was made and why it was judged so: the same action on the same object (same uid) with the same values written, the same ReplicaSet for `previous_revision`, any restart for `restart_workload`, and the same memory limit for `raise_memory_limit`. A tried memory limit also counts as a limit that was hit, so the steps start above it, unless no node had room for the new pod. The reasons `cannot_tell`, `no_verdict` and `requested` prove nothing about a change.
+- **What did not work** is not offered again for the same finding or incident for a day; after that the cluster may have changed. A change of an earlier fix that was undone with the reason `does_not_work` goes to `dropped`, with the time it was made and why it was judged so: the same action on the same object (same uid) with the same values written, the same ReplicaSet for `previous_revision`, any restart for `restart_workload`, and the same memory limit for `raise_memory_limit`. A change under another action counts as well when it leads to the same pod template, as far as KubePulse can see it (a restart does not count). That it was tried is the reason given, before any other. A tried memory limit also counts as a limit that was hit, so the steps start above it, unless no node had room for the new pod. The reasons `cannot_tell`, `no_verdict` and `requested` prove nothing about a change.
 - **`operations`** are RFC 6902, with a `test` for every field they change, so the write fails when the object has changed. They are null for `previous_revision`, which names two ReplicaSets instead, the one to go back to and the current one: `{"replica_set": "…", "uid": "…", "replaces": {"replica_set": "…", "uid": "…"}}`. The fixer refuses the change when the Deployment no longer runs the one in `replaces`.
 - **What a candidate may touch:** fields in `spec` and `data`, labels and annotations. A field whose old value KubePulse never stores (§1) cannot be undone, so its dry run fails: an env literal, an annotation other than `kubectl.kubernetes.io/restartedAt`, or data of a ConfigMap outside the allowlist. So does a change that takes away what the fixer may never give a pod template, such as `privileged`, a `hostPath` volume or another ServiceAccount (crds.md, "Admission policies"): the undo would be refused.
 - **`effect`** is the check of §6. A candidate that fails it goes to `dropped` with the reason. `unknown` stays on the list and says why it cannot be told.
@@ -1424,10 +1425,11 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
   - the target is in no listed namespace and is not a listed object (`remediation.fix.namespaces`, `objects`), or its action is not in `actions`: advice only;
   - Argo CD or Flux manages the object, or it has an owner object, because these would put the old value back;
   - the change needs new pods, and nothing would make them: a paused Deployment, or the update strategy `OnDelete`;
+  - the change needs new pods of a StatefulSet whose `podManagementPolicy` is `OrderedReady` or unset, and one of its pods is not ready: the controller waits for that pod, so a person has to make the change and then delete it (kubernetes/kubernetes#67250). The reason names the pods;
   - the fixer would refuse it because it could not be undone (the point above), or the object's `uid` is not known;
   - the dry run failed or did not run;
   - an unsafe flag is not `borderline`. A `borderline` one can be approved, with its warning shown. `touches_kube_system` does not count for an object the operator listed by name.
-- **`diff`** hides values that KubePulse never stores (§1): both sides read `<redacted>` and `hidden` is true.
+- **`diff`** hides values that KubePulse never stores (§1, §8), annotation values among them (except `kubectl.kubernetes.io/restartedAt`). When there is nothing else to show, both sides read `<redacted>` and `hidden` is true. A larger value, such as a list of containers of which one comes or goes, keeps what is around the hidden values: those read `<redacted>` inside it and `hidden` is false. A `previous_revision` also has a hidden entry for the `env` of each container that has literals in both versions, because they may differ.
 - **`rule_rank`** is the order without a model: the order of the table; among linked changes, first the one the incident names as its likely cause (`cause.change_id`, §9), then the newest. Rank 1 is preselected when there is no answer from the model.
 - **Order and ids:** the list is shuffled with a recorded seed, and the ids are given afterwards. So neither the place nor the id of a candidate tells the model how the rules rank it, and a preference for the first one shows up in the experiments.
 
@@ -1471,7 +1473,7 @@ Three other ways to ask for "none" exist for comparison on the development cases
 - `id`, `action`, `hold_s`, `wait_s`;
 - `target`: `apiVersion`, `kind`, `namespace` (null for a cluster-scoped object), `name`, `uid`;
 - `operations`: the list, or null for `previous_revision`. A null `value` is left out, because null and absent mean the same;
-- `previous_revision`: `replica_set`, `uid` and `replaces`, or null for the other actions.
+- `previous_revision`: `replica_set`, `uid` and `replaces`, or null for the other actions. The hash covers the two ReplicaSets, not their pod templates. Whoever may write ReplicaSets in that namespace could change one after the approval, but can also run any pod there without KubePulse.
 
 Whole numbers are written without a fraction, as the API server returns them.
 
@@ -1493,7 +1495,7 @@ Whole numbers are written without a fraction, as the API server returns them.
 
 | `action` | Works when all of these hold for `hold_s` | `hold_s` | `wait_s` | Undone early when |
 |---|---|---|---|---|
-| `rollback_change`, `previous_revision`, `restart_workload` | The rollout of the changed version is complete, and the workload has no active incident signal | 120 | 600 | A new pod fails (image pull, crash loop, out of memory, bad configuration), or for 60 s fewer pods are available than before the fix minus the rollout's `maxUnavailable` |
+| `rollback_change`, `previous_revision`, `restart_workload` | The rollout of the changed version is complete, and the workload has no active incident signal | 120 | 600 | A new pod fails (image pull, crash loop, out of memory, bad configuration), or for 60 s fewer pods are available than before the fix, or than are wanted now when that is less, minus the rollout's `maxUnavailable` |
 | `raise_memory_limit` | The same, and no new pod ran out of memory | 300 | 900 | The same, or a new pod cannot be scheduled for 120 s |
 | `rollback_change` on the ConfigMap `kube-system/coredns` | `dnsSuccess` is at least 0.9 in every node's fresh NodeReport | 120 | 360 | A Ready CoreDNS pod stops being Ready |
 | `accept_new_label` | The finding is gone, the same nodes are selected as before, and `crossNodeSuccess` is at least 0.9 on every node. For a workload, its rollout is complete too | 180 | 360 | For 45 s `crossNodeSuccess` of a node is more than 0.2 lower than before. For a workload also as in the first row |
@@ -1502,14 +1504,14 @@ Whole numbers are written without a fraction, as the API server returns them.
 | `relax_pdb` | The finding is gone and `disruptionsAllowed` is at least 1 for the new generation | 0 | 120 | Never |
 
 - The times are starting values. They are fitted on development runs and frozen before E3.
-- **What else is asked for an incident.** One about a node needs that node to be Ready. One about a node or the whole cluster needs `crossNodeSuccess` and `dnsSuccess` of at least 0.9 on every node. The cross-node signals are left out with fewer than two Ready nodes. A workload without a number of copies (a Job, a CronJob, a single pod) is judged by a pod that ran to its end or is Ready; after a change of the workload only a new pod counts.
+- **What else is asked for an incident.** One about a node needs that node to be Ready. One about a node or the whole cluster needs `crossNodeSuccess` and `dnsSuccess` of at least 0.9 on every node. The cross-node signals are left out with fewer than two Ready nodes. A workload without a number of copies (a Job, a CronJob, a single pod) is judged by a pod that ran to its end or is Ready; after a change of the workload only a new pod counts, and without one the signal is `missing`. So is the rollout of a workload that somebody has scaled to 0 meanwhile.
 - **How things were before** (the numbers of ready pods, the selected nodes, the probe ratios of each node) is read and stored before the approval is sent to the fixer. While core cannot read it, it sends no approval.
 - **Core reads the signals** every 10 s, or more seldom when that takes long (an analysis of a big cluster). `since` is the time since which a result has not changed. After a restart of core or a change of leader every signal has to hold anew, because nobody looked in between.
 - **While core does not see the current state of the cluster** (api.md, `behind`), every signal is `missing`.
 - **The last word:** the verdict is given 20 s before `undo_at` at the latest. A signal that is not met means `does_not_work`, or `partly_works` as below. Signals that are missing, or that have been good for too short a time, mean `cannot_tell`.
 - The verdict is stored first and then sent to the fixer, which acts on it.
 - No signal comes from the metrics store, which may be part of the outage. They come from object status, NodeReports and the analyzer.
-- A NodeReport that is missing or older than 80 s is `missing`, and never counts as met.
+- A NodeReport that is missing, older than 80 s or more than 60 s in the future is `missing`, and never counts as met.
 - For a fix made before an upgrade, `works` means that the risk is gone and nothing got worse. Only repeating the fault, in the test harness, shows that the upgrade survives.
 - `partly_works` is given at the end of the time when more pods are ready than before the fix, but not all, and none of them fails.
 - `cannot_tell` is undone like `does_not_work`.

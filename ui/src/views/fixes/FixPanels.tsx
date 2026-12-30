@@ -267,7 +267,8 @@ function panelOf(fix: Fix, policy: FixPolicy | undefined, now: number): Panel {
           <>
             <Approved fix={fix} />
             <p className="kp-prose">
-              The change was made at <Timestamp iso={fix.verification?.started_at} />. It is decided by{' '}
+              The change was made at <Timestamp iso={fix.verification?.started_at} />.{' '}
+              {Date.parse(fix.verification?.undo_at ?? '') > now ? 'It is decided by' : 'It should have been decided by'}{' '}
               <Timestamp iso={fix.verification?.undo_at} />, or the old values come back.
             </p>
             <Signals signals={signals} watching />
@@ -348,12 +349,24 @@ function panelOf(fix: Fix, policy: FixPolicy | undefined, now: number): Panel {
   }
 }
 
+/** States in which the fixer has something to do, or soon will. */
+const NEEDS_FIXER: ReadonlySet<Fix['state']> = new Set(['checking', 'awaiting_approval', 'applying', 'verifying', 'partly_works', 'undoing', 'undo_failed']);
+
 /** The panel for the state the fix is in. */
 export function FixPanel({ fix, policy, now }: { fix: Fix; policy: FixPolicy | undefined; now: number }) {
   const { title, body } = panelOf(fix, policy, now);
   return (
     <Section id="now" title={title}>
-      <div className="kp-fix-panel">{body}</div>
+      <div className="kp-fix-panel">
+        {policy?.enabled && !policy.fixer.ready && NEEDS_FIXER.has(fix.state) ? (
+          <Notice
+            kind="warning"
+            title="The fixer does not answer"
+            body="Until it runs again, no plan is checked, no change is made and nothing is undone. Look at the pod of kubepulse-fixer."
+          />
+        ) : null}
+        {body}
+      </div>
     </Section>
   );
 }

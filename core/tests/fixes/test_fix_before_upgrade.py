@@ -95,6 +95,16 @@ def test_without_node_reports_nobody_can_tell(tmp_path: Path) -> None:
     )
 
 
+def test_a_report_from_the_future_does_not_count(tmp_path: Path) -> None:
+    """The clock of a node is five minutes ahead, and its agent has stopped."""
+    b = bench(tmp_path, s1(), objects=[PEER])
+    b.clock.seconds += 300
+    reports(b)
+    b.clock.seconds -= 300
+    approved(b, "accept_new_label")
+    assert b.signals()["cross_node"] == "missing"
+
+
 # ---------------------------------------------------------------- S11: a new taint
 
 

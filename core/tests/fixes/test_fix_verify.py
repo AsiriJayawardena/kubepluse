@@ -273,6 +273,23 @@ def test_fewer_pods_do_not_count_when_there_were_none() -> None:
     assert read(change(), before, scene(web(generation=3, ready=0)))["enough_pods"].result == "met"
 
 
+def test_fewer_pods_are_fine_when_fewer_are_wanted() -> None:
+    """An autoscaler, or a person, scales down while the change is watched."""
+    before = scene(web(generation=2, new=1, ready=8, total=10, replicas=10), [*OLD, *STUCK])
+    scaled = web(generation=4, new=3, ready=3, total=3, replicas=3)
+    assert set(results(read(change(), before, scene(scaled, NEW))).values()) == {"met"}
+    halved = web(generation=4, new=5, ready=2, total=5, replicas=5)
+    assert read(change(), before, scene(halved, NEW))["enough_pods"].result == "not_met"
+
+
+def test_nothing_is_proven_without_pods() -> None:
+    before = scene(web(generation=2, new=1, ready=0, total=3), STUCK)
+    empty = web(generation=4, new=0, ready=0, total=0, replicas=0)
+    done = read(change(), before, scene(empty))["rollout_complete"]
+    assert (done.result, done.value) == ("missing", "0 of 0")
+    assert "scaled to 0" in done.why
+
+
 def test_a_change_of_another_object_needs_no_rollout() -> None:
     """The incident of a workload, and the change was made to its ConfigMap."""
     chosen = change(apiVersion="v1", kind="ConfigMap", name="settings")
@@ -315,7 +332,10 @@ def test_a_cronjob_is_judged_by_its_next_pod() -> None:
     before = scene(
         job, pods("run-1", last=("OOMKilled", 137, ts(-600)), phase="Failed", ready=False), subject=subject
     )
-    assert read(chosen, before, scene(job, before.pods))["pod_ran"].result == "not_met"
+    # The next run can be hours away. That says nothing about the change.
+    assert read(chosen, before, scene(job, before.pods))["pod_ran"].result == "missing"
+    failed = [*before.pods, *pods("run-2", last=("OOMKilled", 137, ts(0)), phase="Failed", ready=False)]
+    assert read(chosen, before, scene(job, failed))["pod_ran"].result == "not_met"
     ended = [*before.pods, *pods("run-2", phase="Succeeded", ready=False, running=False)]
     found = read(chosen, before, scene(job, ended))
     assert (found["pod_ran"].result, found["pod_ran"].value) == ("met", "run-2")

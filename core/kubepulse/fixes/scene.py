@@ -40,6 +40,10 @@ DNS_LABEL: Final = ("k8s-app", "kube-dns")
 FOR_FINDINGS: Final = frozenset(ACTIONS) - FOR_INCIDENTS
 
 
+# A node's clock may be a little ahead. A report from further in the future would count as fresh for too long.
+AHEAD_S: Final = 60.0
+
+
 class Cluster(Protocol):
     """The part of the cluster cache that is read here."""
 
@@ -141,7 +145,7 @@ def _reports(cluster: Cluster, now: datetime, age_s: float) -> dict[str, Report]
     found = {}
     for obj in cluster.list_objects(NODE_REPORTS.name):
         parsed = parse_report(obj)
-        if parsed is not None and now.timestamp() - parsed[0] <= age_s:
+        if parsed is not None and -AHEAD_S <= now.timestamp() - parsed[0] <= age_s:
             cross_node, dns, _ = parsed[1]
             found[str((obj.get("metadata") or {}).get("name"))] = Report(cross_node, dns)
     return found

@@ -275,6 +275,7 @@ class Bench:
             if core:
                 self.turn()
             if fixer and self.fixer_works:
+                self.heartbeat()
                 try:
                     while self.fixer.round() == 0:
                         pass
@@ -282,6 +283,12 @@ class Bench:
                     self.fixer = self.another_fixer()
             self.clock.seconds += every
         return self
+
+    def heartbeat(self) -> None:
+        """The fixer renews its Lease all the time while it runs."""
+        lease = {"apiVersion": "coordination.k8s.io/v1", "kind": "Lease"}
+        lease |= {"metadata": {"name": "kubepulse-fixer", "namespace": NAMESPACE}}
+        self.server.add({**lease, "spec": {"renewTime": format_time(self.clock.wall())}})
 
     def run_until(self, state: str, *, at_most: float = 1200, **options: Any) -> dict[str, Any]:
         end = self.clock.seconds + at_most

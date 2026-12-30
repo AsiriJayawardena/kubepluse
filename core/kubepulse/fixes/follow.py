@@ -18,11 +18,17 @@ person is stored in the record first and sent afterwards, so after a crash the n
                           the resource is gone before the write      refused
     verifying             the signals allow a verdict                store it, then send it
                           a person asked for the undo                send that, and give no verdict
+    applying, verifying,  the fixer owes an answer for 5 minutes and  undo_failed, or fixed when the change
+    undoing, partly_works does not run, or for 25 minutes            works
     partly_works          a person keeps it, or wants the undo       send the verdict works, or the undo
     undo_failed           a person asked for the undo again          send that
+                          a person has seen it, and the fixer is     tell it to leave the change alone, or
+                          back                                       what was decided before
     applying and later    the fixer went on                          the same states, one by one
                           the resource is gone after the write       undo_failed, or fixed when it worked
     every end             the resource still waits                   withdraw it
+                          the fixer has not heard the verdict yet    send it
+    no record             the change is older than a day             tell the fixer to leave it alone
 
 While approved fixes are switched off there is no fixer, and core may not read the resource.
 `switched_off` then ends what is open, so nothing waits for an answer that cannot come.
@@ -34,13 +40,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from kubepulse.fixer.decide import APPROVAL_S
+from kubepulse.fixer.decide import APPROVAL_S, MAX_EXTRA_S, UNDO_FOR_S
 from kubepulse.fixer.model import (
+    APPLYING,
     CHECKED,
     DONE,
     REFUSED,
     SUPERSEDED,
     UNDO_FAILED,
+    UNDOING,
     VERIFYING,
     Fix,
     format_time,
@@ -57,10 +65,17 @@ CHECK_S: Final = 300  # the fixer checks a plan within seconds; after this time 
 # The fixer refuses an approval that is 2 minutes old. Its clock may be up to 2 minutes behind core's, so
 # only after 4 minutes can core be sure that it will not use the approval any more.
 GIVE_UP_S: Final = 2 * APPROVAL_S
+# How long the fixer may owe an answer. Without a fresh Lease it does not run. One that runs may wait after an
+# outage and try a refused undo again, 10 minutes each.
+SILENT_S: Final = 300.0
+SLOW_S: Final = SILENT_S + MAX_EXTRA_S + UNDO_FOR_S
+FORGOTTEN_S: Final = 86400.0  # a change without a record is left alone when its time was over a day ago
 
 FIXER: Final = "kubepulse-fixer"  # who the audit log names for what nobody asked for
 CORE: Final = "kubepulse-core"
 INTERRUPTED: Final = "interrupted"
+WORKS: Final = "works"
+PARTLY_WORKS: Final = "partly_works"
 SWITCHED_OFF: Final = "Approved fixes were switched off (remediation.fix.enabled)"
 
 _ENDS: Final = {SUPERSEDED: "superseded", UNDO_FAILED: "undo_failed", REFUSED: "refused"}
@@ -101,6 +116,8 @@ class Look:
     readings: Sequence[Reading] | None = None  # the signals now; None: nobody looked in this round
     watched_since: str = ""  # since when this process has looked at them regularly
     helped: bool = False  # more pods work than before the change, but not all (`verify.helped`)
+    owed_s: float = 0.0  # so long core has seen, without a break, that the fixer has something to do
+    fixer_runs: bool = True  # it renewed its Lease lately
 
 
 # ---------------------------------------------------------------- how the record goes on
@@ -123,7 +140,9 @@ def next_change(fix: StoredFix, look: Look, now: str) -> Change | None:
     if isinstance(seen, Gone):
         told = None if seen.last is None else _follow(fix, seen.last, look)
         return told or _lost(fix, seen.last, look, now)
-    return None if seen is None else _follow(fix, seen, look) or _judge(fix, seen, look, now)
+    if seen is None:
+        return None
+    return _follow(fix, seen, look) or _judge(fix, seen, look, now) or _silent(fix, seen, look, now)
 
 
 def failed(error: str, text: str) -> Change:
@@ -258,6 +277,32 @@ def _steps(state: str, path: Sequence[Step]) -> tuple[Step, ...]:
     return tuple(steps)
 
 
+def owes(seen: Fix, now: str) -> bool:
+    """Whether it is the fixer's turn after the write. It waits for core or a person otherwise."""
+    if seen.phase in (APPLYING, UNDOING):
+        return True
+    if seen.phase != VERIFYING:
+        return False
+    if seen.undo_requests > seen.undo_answers or seen.verdict not in (None, PARTLY_WORKS):
+        return True
+    undo_at = None if seen.applied is None else seen.applied.undo_at
+    return seen.verdict is None and undo_at is not None and now > format_time(undo_at)
+
+
+def _silent(fix: StoredFix, seen: Fix, look: Look, now: str) -> Change | None:
+    """The fixer does not answer. Nothing else would ever end this fix, and it holds up all others. When the
+    fixer comes back, it finishes what was decided, and the record follows."""
+    record = fix.document
+    if record["state"] == "undo_failed" or look.owed_s < (SLOW_S if look.fixer_runs else SILENT_S):
+        return None
+    if verdict(record) == "works":
+        return Change((Step("fixed", _WORKED),))
+    error = "The fixer does not answer, so the change may still be there."
+    if seen.phase == APPLYING:
+        error = "The fixer does not answer, and nobody can tell whether the change was made."
+    return _cannot_undo(fix, error, fix.undo_command or look.command, now)
+
+
 def _lost(fix: StoredFix, last: Fix | None, look: Look, now: str) -> Change | None:
     """Nobody can undo the change any more, and nobody can say what the fixer did last."""
     record = fix.document
@@ -308,9 +353,9 @@ def switched_off(fix: StoredFix, now: str) -> Change | None:
 
 
 def next_patch(fix: StoredFix | None, seen: Fix, now: str, paused: Paused | None) -> Mapping[str, Any] | None:
-    """A merge patch, or None. `fix` is None when there is no record, or when it has ended."""
+    """A merge patch, or None. `fix` is None when there is no record."""
     if seen.phase not in BEFORE_WRITE:
-        return None if fix is None else _after_the_write(fix, seen, now)
+        return _forgotten(seen, now) if fix is None else _after_the_write(fix, seen, now)
     if seen.withdrawn:
         return None
     if fix is None or fix.document["state"] in ENDED:
@@ -326,12 +371,34 @@ def next_patch(fix: StoredFix | None, seen: Fix, now: str, paused: Paused | None
     return None
 
 
+def _forgotten(seen: Fix, now: str) -> Mapping[str, Any] | None:
+    """Nobody expects any more that a change is undone whose time was over long ago."""
+    undo_at = None if seen.applied is None else seen.applied.undo_at
+    if seen.phase != VERIFYING or seen.verdict is not None or undo_at is None:
+        return None
+    if seconds_between(format_time(undo_at), now) < FORGOTTEN_S:
+        return None
+    return {"spec": resource.verdict(WORKS, "KubePulse has no record of this change, so it stays.", now)}
+
+
+def _decided(fix: StoredFix, seen: Fix) -> tuple[str, str] | None:
+    """The verdict that the fixer has not heard yet, and why."""
+    record = fix.document
+    found = verdict(record)
+    taken_over = record["state"] == "undo_failed" and (record["undo"] or {}).get("acknowledged")
+    if taken_over and found in (None, PARTLY_WORKS) and fix.undo_requests <= seen.undo_answers:
+        # A person looks after the change now. An undo long afterwards would surprise everybody.
+        return WORKS, "A person has seen that KubePulse could not undo this change, and looks after it."
+    return None if found is None else (found, record["verification"]["detail"])
+
+
 def _after_the_write(fix: StoredFix, seen: Fix, now: str) -> Mapping[str, Any] | None:
     """The verdict, and the undo that a person asked for."""
-    record, found = fix.document, verdict(fix.document)
+    record, decided = fix.document, _decided(fix, seen)
     spec: dict[str, Any] = {}
-    if seen.phase == VERIFYING and found not in (None, seen.verdict):
-        spec |= resource.verdict(found or "", record["verification"]["detail"], now)
+    open_to_it = seen.phase == VERIFYING and seen.verdict in (None, PARTLY_WORKS)
+    if open_to_it and decided is not None and decided[0] != seen.verdict:
+        spec |= resource.verdict(*decided, now)
     if seen.phase in (VERIFYING, UNDO_FAILED) and fix.undo_requests > seen.undo_requests:
         spec |= resource.undo_request(record["undo"]["requested_by"], fix.undo_requests, now)
     return {"spec": spec} if spec else None

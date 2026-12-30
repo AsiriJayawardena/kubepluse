@@ -163,8 +163,32 @@ describe('the approval panel', () => {
     await waiting(world);
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeEnabled();
     expect(screen.getByLabelText('The change')).toBeInTheDocument();
     expect(screen.getByLabelText('Patch of A1')).toBeInTheDocument();
+  });
+
+  it('starts anew when what was in the way is gone', async () => {
+    const { world, user, stream } = await waiting();
+    await wait();
+    await user.type(nameField(), 'Ada');
+    await user.click(readBox());
+    expect(approveButton()).toBeEnabled();
+    const again = (policy: FixWorld['policy']) => {
+      world.policy = policy;
+      act(() => void stream.emit('settings.changed', { keys: ['remediation.fix.paused'], pending_restart: [] }));
+    };
+    again(FIX_POLICY_PAUSED);
+    expect(await screen.findByText('Fixing is paused', undefined, { timeout: 3_000 })).toBeInTheDocument();
+    again(FIX_POLICY_ON);
+    await waitFor(() => expect(approveButton()).toBeInTheDocument(), { timeout: 3_000 });
+    expect(readBox()).not.toBeChecked();
+    expect(approveButton()).toBeDisabled();
+  });
+
+  it('says when the fixer does not answer', async () => {
+    await waiting(fixWorld({ ...FIX_POLICY_ON, fixer: { ready: false, last_seen: null } }, ['awaiting_approval']));
+    expect(await screen.findByText('The fixer does not answer')).toBeInTheDocument();
   });
 
   it('is not there on a read-only dashboard', async () => {

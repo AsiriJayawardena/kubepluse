@@ -304,11 +304,20 @@ def _changes_spec(chosen: Mapping[str, Any]) -> bool:
 # --------------------------------------------- pods
 
 
+def _emptied(base: Mapping[str, Any], rollout: _Rollout) -> _Seen | None:
+    """Somebody has scaled the workload to 0 meanwhile. Without pods nothing shows that the change works."""
+    if rollout.wanted or not base["wanted"]:
+        return None
+    return _Seen("missing", "0 of 0", "The workload was scaled to 0, so nobody can tell.")
+
+
 def _complete(base: Mapping[str, Any]) -> _Row:
     def read(scene: Scene) -> _Seen:
         rollout = None if scene.workload is None else _rollout(scene.workload)
         if scene.workload is None or rollout is None:
             return _Seen("missing", why="The workload cannot be read.")
+        if (emptied := _emptied(base, rollout)) is not None:
+            return emptied
         made, seen = _generations(scene.workload)
         if made <= base["generation"] or seen < made:
             return _Seen("not_met", f"0 of {rollout.wanted}", "The rollout has not started.")
@@ -333,6 +342,8 @@ def _all_ready(base: Mapping[str, Any]) -> _Row:
         rollout = None if scene.workload is None else _rollout(scene.workload)
         if rollout is None:
             return _Seen("missing", why="The workload cannot be read.")
+        if (emptied := _emptied(base, rollout)) is not None:
+            return emptied
         value = f"{rollout.available} of {rollout.wanted}"
         if rollout.available >= rollout.wanted:
             return _Seen("met", value)
@@ -352,6 +363,8 @@ def _ran(base: Mapping[str, Any], *, only_new: bool) -> _Row:
         if good:
             return _Seen("met", _several(good))
         kind = "new pod" if only_new else "pod"
+        if not pods:  # a CronJob whose next run is hours away says nothing about the change
+            return _Seen("missing", "none", f"There has been no {kind} yet, so nobody can tell.")
         return _Seen("not_met", "none", f"No {kind} has run without failing yet.")
 
     label = "A new pod runs or has ended well" if only_new else "A pod runs or has ended well"
@@ -413,7 +426,9 @@ def _enough(base: Mapping[str, Any]) -> _Row:
         if scene.workload is None or rollout is None:
             return _Seen("missing", why="The workload cannot be read.")
         value = str(rollout.available)
-        if rollout.available >= base["available"] - _may_be_missing(scene.workload):
+        # Fewer pods than before are fine when somebody, or an autoscaler, wants fewer now.
+        needed = min(base["available"], rollout.wanted) - _may_be_missing(scene.workload)
+        if rollout.available >= needed:
             return _Seen("met", value)
         return _Seen("not_met", value, f"Only {value} pods are available, {base['available']} were before.")
 

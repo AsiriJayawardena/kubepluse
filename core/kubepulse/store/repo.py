@@ -2900,6 +2900,12 @@ class Store:
             row = session.get(FixRecord, fix_id)
             return fix_ops.fix_document(row) if row is not None else None
 
+    def stored_fix(self, fix_id: str) -> fix_ops.StoredFix | None:
+        """The fix with what only core needs, also after its end."""
+        with self._read("fix_stored") as session:
+            row = session.get(FixRecord, fix_id)
+            return fix_ops.stored_fix(row) if row is not None else None
+
     def list_fixes(self, flt: fix_ops.FixFilter, *, limit: int, cursor: str | None = None) -> Page:
         """Newest first, by (created_at desc, id desc), without `pack` and `timeline`."""
         after = decode_cursor(cursor, 2) if cursor else None
