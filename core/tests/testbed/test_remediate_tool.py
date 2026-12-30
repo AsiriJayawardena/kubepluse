@@ -628,7 +628,7 @@ def test_a_broken_check_never_makes_a_fix_look_wrong(
     ("message", "unreachable"),
     [
         (
-            "The connection to the server 127.0.0.1:6443 was refused - did you specify the right host?",
+            "The connection to the server x:6443 was refused - did you specify the right host or port?",
             True,
         ),
         ("Unable to connect to the server: net/http: TLS handshake timeout", True),

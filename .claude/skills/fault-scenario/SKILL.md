@@ -59,6 +59,10 @@ Decides whether a fix really works: it applies one fix in a throwaway cluster, m
 | `coverage.sh` | no | More things that must not get smaller, as JSON sets: `{"bgp_sessions": ["…"]}` |
 | `cleanup.sh` | no | Default: `testbed/down.sh $PROFILE` |
 
+**A fix that goes back to an earlier version** (S8, S14) has `"patch": null` and `rollout_undo` with a `replica_set` or a `to_revision` (scenarios.md). A hand-written one uses the revision, because the name of a ReplicaSet is only known after a run.
+
+**Tests without a cluster:** `core/tests/testbed/test_remediate_tool.py` (every part of the verdict, and that each reference fix fits its manifest and weakens only what its file says) and `testbed/tests/remediate.sh` (the whole script against a stand-in cluster).
+
 **Reference fixes** test the harness. Each names what should decide it: `"expect": {"right": false, "part": "survived", "code": "drain_blocked", "why": "…"}`. `scenarios/remediate-matrix.sh [--id ID] [S1 S6 …]` runs no fix and then every reference fix, continues after a failed run, resumes with the same `--id`, and prints one table.
 
 **Adding a scenario or an RQ3 case**

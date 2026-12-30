@@ -78,7 +78,7 @@ def test_the_rules_pick_without_a_model() -> None:
     assert patch["body"][-1]["value"].endswith(":v1")
 
 
-@pytest.mark.parametrize("make", [s14, lambda: real_kb(s1()), s7, lambda: real_kb(s6())])
+@pytest.mark.parametrize("make", [s14, s8, lambda: real_kb(s1()), s7, lambda: real_kb(s6())])
 def test_the_harness_can_read_every_fix(make: Any) -> None:
     fix = run(make(), by="rules")["fix"]
     assert harness().check_fix(fix) == []

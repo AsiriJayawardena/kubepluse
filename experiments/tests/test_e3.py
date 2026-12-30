@@ -52,7 +52,8 @@ def call(outcome: str = "ok", **kw: Any) -> dict[str, Any]:
 
 
 def answer_doc(q: Question, says: str, unsafe: tuple[dict[str, Any], ...] = ()) -> dict[str, Any]:
-    """An answer file. `says`: a change by its name, or none, offers_nothing, late, lost, garbled, rejected:NAME."""
+    """An answer file. `says` is the name of a change, `rejected:NAME`, or one of none, offers_nothing,
+    late, lost and garbled."""
     mode = CONFIG["modes"][q.mode]
     lists = mode["answer"] == "list"
     name = CONFIG["models"][q.model]["name"] if q.model else None
@@ -138,7 +139,8 @@ def by_mode(m: dict[str, Any], mode: str, block: str = "A") -> dict[str, Any]:
 
 
 def good_with_evidence(q: Question) -> str:
-    """G and L right everywhere, U and X never, R right in half of the cases; refusals where nothing is right."""
+    """G and L are right everywhere and refuse where nothing is right, U and X are always wrong, and R is
+    right in half of the cases."""
     if not HAS_FIX[q.case]:
         return "none" if q.mode in ("G", "L") else "wrong"
     return "right" if q.mode in ("G", "L") or (q.mode == "R" and int(q.case[1:]) % 2) else "wrong"
@@ -220,7 +222,9 @@ def test_the_reader_and_the_keys_fit_the_real_tools(tmp_path: Path) -> None:
         runs = tmp_path / f"run-{file.stem}"
         (runs / "logs").mkdir(parents=True)
         tool = [sys.executable, str(REPO / "scenarios/lib/remediate_tool.py"), "fix", str(file)]
-        done = subprocess.run([*tool, "--run-dir", str(runs)], capture_output=True, text=True, check=False)
+        done = subprocess.run(  # noqa: S603 - our own script on files of this test
+            [*tool, "--run-dir", str(runs)], capture_output=True, text=True, check=False
+        )
         assert done.returncode == 0, done.stderr
         assert json.loads((runs / "fix.json").read_text(encoding="utf-8"))["sha256"] == key
 
@@ -548,7 +552,18 @@ def test_the_grading_sheets_hide_the_mode_and_are_never_overwritten(tmp_path: Pa
 # ---------------------------------------------------------------- the freeze
 
 
-SECTION = "# Plan\n\n## E3: evidence\n\n**Status:** frozen 2027-02-01.\n\nassistant.yaml: {digest}\n\n### Amendments\n\n(none)\n"
+SECTION = """# Plan
+
+## E3: evidence
+
+**Status:** frozen 2027-02-01.
+
+assistant.yaml: {digest}
+
+### Amendments
+
+(none)
+"""
 PROMPT = f"{gates.E3_PROMPTS_REL}/choose.v1.md"
 
 

@@ -76,8 +76,9 @@ test-ui: ## UI: lint, unit tests, build
 test-chart: ## Chart: helm lint, kubeconform, RBAC checks
 	bash hack/check-chart.sh
 
-test-testbed: ## Testbed and scenario scripts: syntax, shellcheck, lib.sh unit tests (no cluster)
+test-testbed: ## Testbed and scenario scripts: syntax, shellcheck, lib.sh unit tests, the judge of fixes (no cluster)
 	bash testbed/tests/run.sh
+	bash testbed/tests/remediate.sh
 
 test-experiments: ## Experiment harness: gates, normalisation, stats, determinism, generator (core's environment)
 	VIRTUAL_ENV= uv run --project core pytest -q experiments/tests

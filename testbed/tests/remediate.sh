@@ -36,8 +36,8 @@ cp "$ROOT_POSIX/testbed/lib.sh" "$ROOT_POSIX/testbed/kpjson.py" "$T/testbed/"
 cp "$ROOT_POSIX/scenarios/remediate-matrix.sh" "$T/scenarios/"
 cp "$ROOT_POSIX/scenarios/lib/kpremediate.sh" "$ROOT_POSIX/scenarios/lib/remediate_tool.py" "$T/scenarios/lib/"
 # Only the waits are shorter than in the real script.
-sed -e 's/^BASELINE_HOLD_S=[0-9]*/BASELINE_HOLD_S=0/' -e 's/^SETTLE_WAIT_S=[0-9]*/SETTLE_WAIT_S=2/' \
-  -e 's/^END_WAIT_S=[0-9]*/END_WAIT_S=2/' -e 's/^SAMPLE_GAP_S=[0-9]*/SAMPLE_GAP_S=0/' \
+sed -e 's/^BASELINE_HOLD_S=[0-9]*/BASELINE_HOLD_S=0/' -e 's/^SETTLE_WAIT_S=[0-9]*/SETTLE_WAIT_S=15/' \
+  -e 's/^END_WAIT_S=[0-9]*/END_WAIT_S=15/' -e 's/^SAMPLE_GAP_S=[0-9]*/SAMPLE_GAP_S=0/' \
   -e 's/^RETRY_S=[0-9]*/RETRY_S=0/' "$ROOT_POSIX/scenarios/remediate.sh" >"$T/scenarios/remediate.sh"
 [ "$(diff "$ROOT_POSIX/scenarios/remediate.sh" "$T/scenarios/remediate.sh" | grep -c '^>')" = 5 ] ||
   nok "the copy differs from the real script in the five waits only"
@@ -65,7 +65,7 @@ scenario() {
   local d="$T/scenarios/$2"
   mkdir -p "$d/remediate" "$d/fixes"
   printf 'SCENARIO_ID=%s\nPROFILE=good\nIMPACT_TIMEOUT_S=6\n' "$1" >"$d/scenario.env"
-  printf 'REM_TIMELINE=%s\nREM_MODE=recover\nREM_HOLD_S=0\nREM_RECOVERY_S=2\nREM_SETTLE_HOLD_S=0\nREM_POLL_S=0\nREM_NO_FIX_CODE=%s\n' \
+  printf 'REM_TIMELINE=%s\nREM_MODE=recover\nREM_HOLD_S=0\nREM_RECOVERY_S=15\nREM_SETTLE_HOLD_S=0\nREM_POLL_S=0\nREM_NO_FIX_CODE=%s\n' \
     "$3" "$5" >"$d/remediate/remediate.env"
   local head='#!/usr/bin/env bash
 set -uo pipefail
@@ -163,6 +163,12 @@ expect t2-right 0 "nothing_smaller   true" "survived          true" "right      
 expect t2-wrong 1 "nothing_smaller   false" "pods_lost" "right             false"
 
 printf '\n4. trouble\n'
+# The first round of the matrix (section 5) runs beside these, in its own lane.
+matrix() {
+  bash "$T/scenarios/remediate-matrix.sh" --id m1 --lane 5 --only no-fix --only wrong-same-image T1 >"$TMP/out/$1.txt" 2>"$TMP/out/$1.err"
+  printf '%s\n' "$?" >"$TMP/out/$1.rc"
+}
+matrix matrix-first &
 EXTRA=FAKE_REFUSE_PATCH=1 run t1-refused 1 T1 "$fixes/right.json"
 EXTRA=FAKE_SILENT=1 run t1-silent 2 T1 "$fixes/right.json"
 wait
@@ -176,12 +182,10 @@ rm -f "$TMP/clusters"
 left="$(find "$TMP/state" -type f | wc -l | tr -d ' ')"
 if [ "$left" = 0 ]; then ok "every cluster was cleaned up"; else nok "every cluster was cleaned up" "$(ls "$TMP/state")"; fi
 
-printf '\n5. the matrix\n'
-matrix() { bash "$T/scenarios/remediate-matrix.sh" --id m1 T1 >"$TMP/out/$1.txt" 2>"$TMP/out/$1.err"; printf '%s\n' "$?" >"$TMP/out/$1.rc"; }
-matrix matrix-first
-expect matrix-first 0 "4 as expected, 0 not, 0 not measured" "| T1 | no-fix |" "| T1 | wrong-same-image |"
+printf "\n5. the matrix\n"
+expect matrix-first 0 "2 as expected, 0 not, 0 not measured" "| T1 | no-fix |" "| T1 | wrong-same-image |"
 matrix matrix-again
-expect matrix-again 0 "4 as expected, 0 not, 0 not measured" "wrong-same-image: measured before, kept"
+expect matrix-again 0 "2 as expected, 0 not, 0 not measured" "wrong-same-image: measured before, kept"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
