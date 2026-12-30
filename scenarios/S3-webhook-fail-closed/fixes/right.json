@@ -1,0 +1,21 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "s3-webhook",
+      "name": "s3-webhook"
+    },
+    "body": {
+      "spec": {
+        "replicas": 2
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "Two backends on two nodes: one answers while the other's node is drained."
+  }
+}

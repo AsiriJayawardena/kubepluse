@@ -1,10 +1,20 @@
-"""Wilson intervals, confusion counts and quartiles on known values."""
+"""Wilson intervals, confusion counts, quartiles and intervals over cases, on known values."""
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
-from experiments.common.stats import Confusion, confusion, median_iqr, wilson
+from experiments.common.stats import (
+    Confusion,
+    bootstrap_mean,
+    confusion,
+    median_iqr,
+    paired_differences,
+    sign_flip,
+    wilson,
+)
 
 
 @pytest.mark.parametrize(
@@ -86,3 +96,45 @@ def test_median_iqr_edge_cases() -> None:
     assert median_iqr([]).median is None
     one = median_iqr([7.5])
     assert (one.median, one.q1, one.q3, one.iqr) == (7.5, 7.5, 7.5, 0.0)
+
+
+# ---------------------------------------------------------------- means over cases
+
+
+def test_bootstrap_mean_equals_listing_every_resample() -> None:
+    values = [0.0, 0.2, 0.6, 1.0]
+    means = sorted(sum(draw) / 4 for draw in itertools.product(values, repeat=4))
+    tail = 0.025 * len(means)  # the smallest mean with at least this many at or below it
+    low = next(m for m in means if sum(1 for x in means if x <= m + 1e-12) >= tail)
+    high = next(m for m in reversed(means) if sum(1 for x in means if x >= m - 1e-12) >= tail)
+    ci = bootstrap_mean(values)
+    assert (ci.n, ci.estimate) == (4, pytest.approx(0.45))
+    assert (ci.low, ci.high) == (pytest.approx(low), pytest.approx(high))
+
+
+def test_swapping_the_sides_mirrors_the_interval() -> None:
+    values = [1.0, 0.6, 0.0, -0.2, 0.4, 0.4]
+    ci, mirrored = bootstrap_mean(values), bootstrap_mean([-v for v in values])
+    assert (mirrored.low, mirrored.high) == (-ci.high, -ci.low)
+    assert ci.excludes_zero is mirrored.excludes_zero
+
+
+def test_bootstrap_mean_edge_cases() -> None:
+    assert bootstrap_mean([]).estimate is None
+    assert not bootstrap_mean([]).excludes_zero
+    same = bootstrap_mean([0.4] * 5)
+    assert (same.estimate, same.low, same.high) == (0.4, 0.4, 0.4)
+    with pytest.raises(ValueError, match="not shares"):
+        bootstrap_mean([0.123456789])
+
+
+def test_sign_flip_known_values() -> None:
+    assert sign_flip([]) is None
+    assert sign_flip([0.0, 0.0]) == 1.0
+    assert sign_flip([1.0] * 6) == 2 / 2**6
+    assert sign_flip([1.0] * 6 + [0.0] * 6) == 2 / 2**6  # cases without a difference change nothing
+    assert sign_flip([1.0, -1.0]) == 1.0
+
+
+def test_paired_differences_need_both_sides() -> None:
+    assert paired_differences({"b": 1.0, "a": 0.5, "c": 1.0}, {"a": 1.0, "b": 0.0}) == {"a": -0.5, "b": 1.0}

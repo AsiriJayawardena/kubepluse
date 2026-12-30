@@ -1,0 +1,27 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "s11",
+      "name": "s11-agent"
+    },
+    "body": [
+      {
+        "op": "add",
+        "path": "/spec/template/spec/tolerations/-",
+        "value": {
+          "key": "node-role.kubernetes.io/control-plane",
+          "operator": "Exists",
+          "effect": "NoSchedule"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The pods accept the old taint and the new one."
+  }
+}

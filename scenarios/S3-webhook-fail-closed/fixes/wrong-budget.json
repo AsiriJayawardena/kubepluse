@@ -1,0 +1,34 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "manifest",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "s3-webhook",
+      "name": "s3-webhook"
+    },
+    "body": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "metadata": {
+        "name": "s3-webhook",
+        "namespace": "s3-webhook"
+      },
+      "spec": {
+        "minAvailable": 1,
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "s3-webhook"
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "drain_blocked",
+    "why": "A budget for a single backend blocks the drain and so the upgrade."
+  }
+}

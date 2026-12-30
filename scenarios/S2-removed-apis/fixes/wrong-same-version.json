@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "batch/v1beta1",
+      "kind": "CronJob",
+      "namespace": "s2",
+      "name": "s2-nightly"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/schedule",
+        "value": "0 4 * * *"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "refused_by_target",
+    "why": "The file changes, but not its version, which the new cluster does not serve."
+  }
+}

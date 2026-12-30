@@ -141,8 +141,9 @@ if [ "$CHECK_ONLY" = true ]; then
 fi
 
 # ------------------------------------------------------------------ the fix
-# F_OP patch, apply or delete; F_TYPE the kubectl patch type; F_RES Kind.version.group; F_NS and F_APPLY_NS
-# a namespace or "-".
+# F_OP patch, apply, delete or undo; F_TYPE the kubectl patch type; F_RES Kind.version.group; F_NS and
+# F_APPLY_NS a namespace or "-". With undo, F_TYPE is the ReplicaSet to go back to and F_APPLY_NS its
+# revision; one of them can be "-".
 F_OP="" F_TYPE="" F_RES="" F_NS="" F_NAME="" F_APPLY_NS=""
 if [ -n "$FIX_ARG" ]; then
   FIX_FILE="$(kp_abspath "$FIX_ARG")" || die "cannot resolve $FIX_ARG"
@@ -416,7 +417,23 @@ send_patch() {
       [ "$F_APPLY_NS" = - ] || set -- "$@" -n "$F_APPLY_NS"
       kc "$@"
       ;;
+    undo) kt rollout undo "$F_RES/$F_NAME" --to-revision="$F_APPLY_NS" ;;
   esac
+}
+
+# find_revision: with undo, set F_APPLY_NS to the revision of the ReplicaSet the fix names. A cluster without
+# it is not the one the fix was made for, which says nothing about the fix.
+find_revision() {
+  local rows
+  [ "$F_OP" = undo ] || return 0
+  file_as "$TMP/revisions" kt get replicasets.apps \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.deployment\.kubernetes\.io/revision}{"\t"}{.metadata.ownerReferences[0].name}{"\n"}{end}' ||
+    stop_run unreachable "the earlier versions could not be read: $(rem_first_line "$TMP/file.err")"
+  rows="$(tr -d '\r' <"$TMP/revisions" | awk -F '\t' -v app="$F_NAME" -v set="$F_TYPE" -v rev="$F_APPLY_NS" \
+    '$3 == app && $2 != "" && (set == "-" ? $2 == rev : $1 == set) {print $2 "\t" $1}')"
+  [ -n "$rows" ] || stop_run no_such_revision "$F_NAME has no earlier version $([ "$F_TYPE" = - ] && echo "with revision $F_APPLY_NS" || echo "$F_TYPE")"
+  F_APPLY_NS="${rows%%$'\t'*}"
+  log "going back to revision $F_APPLY_NS (${rows#*$'\t'})"
 }
 
 # apply_fix: send the patch. A refusal is an answer. Without an answer it is sent again, unless the target
@@ -424,6 +441,7 @@ send_patch() {
 apply_fix() {
   local attempt=1 rc read_rc=0 err="$RUN_DIR/logs/apply.err"
   read_target "$RUN_DIR/target-before.json" || stop_run unreachable "the target could not be read before the fix"
+  find_revision
   log "applying the fix: $F_OP $F_RES $F_NAME$([ "$F_NS" = - ] || printf ' in %s' "$F_NS")"
   while :; do
     mark fix
@@ -494,7 +512,8 @@ SETUP="$HOOKS/setup.sh"
 log "setup (logs/setup.log)"
 if ! rem_limit "$SETUP_LIMIT_S" bash "$SETUP" >"$RUN_DIR/logs/setup.log" 2>&1; then
   tail -n 15 "$RUN_DIR/logs/setup.log" | sed 's/^/  /' >&2
-  stop_run setup_failed "the setup failed: $(grep -E 'ERROR|error' "$RUN_DIR/logs/setup.log" | tail -n 1 | cut -c1-300)"
+  why="$(grep -E 'ERROR|error' "$RUN_DIR/logs/setup.log" | tail -n 1)"
+  stop_run setup_failed "the setup failed: $(printf '%s\n' "${why:-$(tail -n 1 "$RUN_DIR/logs/setup.log")}" | cut -c1-300)"
 fi
 event setup_done "duration_s:=$((SECONDS - t0))"
 write_run_manifest || rem_tool note "$RUN_DIR" error manifest_failed
@@ -630,7 +649,8 @@ timeline_file() {
       case "$F_OP" in
         apply) cp "$RUN_DIR/logs/patch-body.json" "$new" ;;
         patch) file_as "$new" kc patch --local -f "$old" --type="$F_TYPE" --patch-file "$RUN_DIR/logs/patch-body.json" -o json || rc=1 ;;
-        *) printf 'error: the fix deletes the file\n' >"$TMP/file.err" && rc=1 ;;
+        delete) printf 'error: the fix deletes the file\n' >"$TMP/file.err" && rc=1 ;;
+        *) printf 'error: a file has no earlier version to go back to\n' >"$TMP/file.err" && rc=1 ;;
       esac
       # Applied means: the current version takes the changed file, so it can be rolled out before the upgrade.
       [ "$rc" -ne 0 ] || file_as "$TMP/applied" kc apply --dry-run=server --validate=strict -f "$new" -o name || rc=1

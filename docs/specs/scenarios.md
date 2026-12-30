@@ -292,6 +292,10 @@ What the fixing agent may offer in each scenario, and when the test of that fix 
 
 **A fix file** is `{"patch": {"format", "target", "body"}, "source": …}` (formats in data-formats §6). `source` is optional and only recorded. Reference fixes also carry `expect`; only `scenarios/remediate-matrix.sh` and the tests read it, and the harness never copies it into a run. Fixes to Secrets are refused, because the harness never reads Secrets.
 
+A fix can also be to go back to an earlier version of a Deployment (the candidate `previous_revision`). Its file has `"patch": null` and `"rollout_undo": {"apiVersion", "kind", "namespace", "name", "replica_set", "to_revision"}` (data-formats §12). The harness finds the ReplicaSet by name, or by revision when `replica_set` is null, and runs `kubectl rollout undo` to it. The name ends with a hash of the pod template, so the same name means the same template. When the cluster has no such ReplicaSet, the case was not rebuilt as it was recorded: the run is not measured, never a wrong fix. In the file timeline there is nothing to go back to, so it is refused.
+
+**A scenario directory** can lie anywhere in the repository: `scenarios/<S>` and the RQ3 cases in `experiments/e3/cases/<id>` have the same files. Either can also be given by its id.
+
 **Three timelines.** Every run starts on a fresh cluster.
 
 1. **Before the fault** (upgrade findings: S1, S3, S6, S11). Set up; record what works; apply the fix; wait until the cluster has settled and check that nothing got smaller; make the upgrade's change; check.

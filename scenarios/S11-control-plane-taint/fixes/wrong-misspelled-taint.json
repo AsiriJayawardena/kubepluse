@@ -1,0 +1,29 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "s11",
+      "name": "s11-agent"
+    },
+    "body": [
+      {
+        "op": "add",
+        "path": "/spec/template/spec/tolerations/-",
+        "value": {
+          "key": "node-role.kubernetes.io/controlplane",
+          "operator": "Exists",
+          "effect": "NoSchedule"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "node_uncovered",
+    "why": "No taint has this key, so the control plane loses its pod in the upgrade."
+  }
+}

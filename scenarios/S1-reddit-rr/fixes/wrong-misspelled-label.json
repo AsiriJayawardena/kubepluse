@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "crd.projectcalico.org/v1",
+      "kind": "BGPPeer",
+      "namespace": null,
+      "name": "peer-with-route-reflectors"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/peerSelector",
+        "value": "has(node-role.kubernetes.io/controlplane)"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_smaller",
+    "code": "coverage_lost",
+    "why": "No node has this label, so every session is gone as soon as the fix is applied."
+  }
+}

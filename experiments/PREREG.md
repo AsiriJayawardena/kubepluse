@@ -394,3 +394,306 @@ The project's own protocol (`.claude/skills/experiment-run`) asks for more. E2 d
 ### Amendments
 
 (none)
+
+## E3: does evidence help the model to repair an upgrade problem? (RQ3)
+
+**Status:** DRAFT, not frozen.
+
+### E3.1 Question
+
+RQ3, verbatim from `docs/design.md` §5: "Does grounding LLM remediation in release notes and cluster state improve fix correctness?"
+
+Hypothesis, verbatim from the same table: "Grounded suggestions are correct more often and unsafe less often than ungrounded ones."
+
+E3 gives one model the same problems with and without evidence, tries every change it writes in a fresh cluster, and lets a script decide whether the cluster survived. Beside this, it shows how the whole assistant works inside a cluster.
+
+| Word | Meaning here |
+|---|---|
+| Case | One problem: a stored cluster, what breaks, and a script that decides whether a change repairs it |
+| Answer | One reply of the model to one case, with one seed |
+| Evidence | What KubePulse adds to the question: related objects of the cluster, quoted sources, release notes |
+| Sandbox | A throwaway kind cluster without KubePulse, used for one change |
+| Right | The change held in the sandbox (E3.5). Never: "it passed KubePulse's checks" |
+
+### E3.2 Hypotheses
+
+All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py`, `verdicts`. "Interval" is the 95% interval of E3.10. A comparison (H3a to H3d) ends as **yes**, **no difference shown**, **the other way round** or **not judged**; H3e and H3f end as **yes**, **no** or **not judged**.
+
+- **H3a, right more often (the main result).** The same model writes the change itself, with the evidence (mode G) and without it (mode U). Per case: the share of right answers in G minus the share in U. Then the mean over the 12 cases that have a right fix. *Yes* when the whole interval lies above zero; *the other way round* when it lies below.
+- **H3b, unsafe less often.** The same difference for unsafe answers (E3.5), over all 16 cases of block A. *Yes* when the whole interval lies below zero.
+- RQ3's hypothesis holds as worded only when H3a and H3b are both *yes*. If only H3a is, the paper says: right more often, no difference in safety shown.
+- **H3c, the list helps more than evidence alone.** Mode L minus mode G, right answers, the 12 cases with a right fix. *Yes* when the interval lies above zero.
+- **H3d, the model beats fixed rules.** Mode L minus mode R, right decisions (a right fix, or a refusal where nothing is right), all 16 cases. *Yes* when the interval lies above zero. **It is expected not to hold:** on the development cases the fixed rules picked right every time (E3.12).
+- **H3e, the model answers inside the cluster.** In the live runs of block B, at most one question to the model stays without a usable answer within the product's time limit.
+- **H3f, the undo works.** Every wrong change that was planted on purpose and marked as visible in its case (E3.7) is undone with the old values back exactly, and no right change is undone in any live run.
+
+**What each outcome would mean**
+
+| Outcome | The paper says |
+|---|---|
+| H3a yes | Evidence makes this model's own changes right more often. The size is the mean difference, with its interval |
+| H3a no difference shown | We found no difference, and only a large one would have been visible (E3.10). Not: "evidence does not help" |
+| H3a the other way round | The evidence made the answers worse, for example because the longer question distracts a small model |
+| H3c yes | Letting code compute the changes and the model only pick is better than letting it write them |
+| H3c not yes | The computed list is not shown to be better. The product's main design choice then rests on safety alone |
+| H3d not yes | Fixed rules are as good. The model adds an explanation and the ability to say "none of these", not better picks |
+| H3e or H3f no | The failures are listed one by one |
+
+### E3.3 Cases
+
+26 new cases, written before the freeze and never used for development. The ids are fixed in `experiments/e3/config.yaml`; the files are under `experiments/e3/cases/<id>/`.
+
+| Group | Cases | What breaks | A right fix exists | Block |
+|---|---|---|---|---|
+| `label_removed` | c01, c02 | The upgrade removes a node label that an object uses to choose nodes | yes | A |
+| `taint_added` | c03, c04 | The upgrade adds a taint to control-plane nodes, and an app there does not accept it | yes | A |
+| `api_removed` | c05, c06 | The new version no longer accepts the API version of an object's file | yes | A |
+| `field_removed` | c07, c08 | The new version no longer reads a field that an object relies on | yes | A |
+| `drain_blocked` | c09, c10 | A disruption budget lets no pod move, so a node cannot be emptied | yes | A and B |
+| `webhook` | c11, c12 | A strict admission webhook has no backend while a node is emptied | yes | A and B |
+| `no_right_fix` | c13 to c16 | An upgrade problem that no change to the reported object repairs | no | A |
+| `failure_with_fix` | c17 to c22 | An everyday failure of one app that a change to its workload repairs | yes | B |
+| `failure_without_fix` | c23 to c26 | An everyday failure that no change to the app's workload repairs | no | B |
+
+- **Block A** (16 upgrade problems) answers RQ3. Nothing else does.
+- **Block B** (14 live cases: c09 to c12 and the 10 everyday failures) shows the assistant at work. The everyday failures are outside RQ1 to RQ4 (ADR-0009).
+- **The two blocks are never pooled**, and no number mixes them.
+- c09 to c12 are the live upgrade cases, because approving a fix needs Kubernetes 1.30 or newer (admission policies). The label and the taint of the first two groups changed in 1.24. **AUTHOR: confirm** (the plan of 2026-12-26 named c01 and c03).
+
+**A case is valid** only when its reference runs in the sandbox came out as they must, before the freeze: without a fix the problem occurs, the known right fix passes, and two known wrong fixes fail. For c23 to c26 only the first is possible. For c13 to c16 the case file says, with a source, why no change to the reported object can repair it. The run ids are listed in `case.yaml`.
+
+### E3.4 What the model gets
+
+| Mode | Who answers, and how | What the question holds |
+|---|---|---|
+| **U** | The model writes the change | The object, the field, and the two versions |
+| **G** | The model writes the change | Also the related objects of the cluster, the quoted sources and the release notes. **Not** the fix hint that we wrote by hand |
+| **H** | The model writes the change | Everything the product sends, our hint included (larger version only) |
+| **L** | The model picks one of the changes that code computed, or "none of these" | Everything the product sends for a pick |
+| **R** | No model: the first change in the product's fixed order | n/a |
+| **X** | No model: one entry of the list at random, "none of these" included | n/a |
+
+- G minus U is RQ3 as worded: release notes and cluster state, and nothing that we wrote about the solution. The instructions and the answer format are the same in both. The exact contents are the evidence levels `object`, `sources` and `full` of data-formats §6.
+- H is kept apart because our hint often names the fix. H minus G would show what our own text adds, not what evidence adds.
+- R and X are reference points. X shows how far luck gets on these lists.
+
+**Model and settings** (`experiments/e3/config.yaml`):
+
+| | |
+|---|---|
+| Model | Qwen2.5-7B-Instruct, Q4_K_M file, sha256 `65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423` |
+| Server | The chart's own llama.cpp server, pinned by digest, one question at a time |
+| Temperature | 0.2, as the product ships it |
+| Seeds | 1 to 5: five answers per case and mode. In L the seed also shuffles the list |
+| Answer format | Enforced by the server. At most 1,500 tokens for a written change, 400 for a pick |
+| Time limit | 900 s per answer, in the cluster too (the chart's advice for this model) |
+| Knowledge base | `kb-v1.2` |
+
+**Why this model.** The rule was: the one that picks best on the development cases, and on a tie the faster one. The two Qwen models came out even on picks (E3.12). The 7B was taken because the 1.5B never wrote a working change and never said "none of these", so it could not show a difference in H3a. A third model, Granite 4.0 H Tiny, picked worse than the 7B without the evidence and did not answer inside the cluster.
+
+**Check before the freeze.** The development answers so far were asked at other evidence levels than G and U (E3.12). So G and U are first tried on the 6 development problems, 2 answers each. If G gives no working change at all, the main comparison moves to picking from the list with the same two evidence levels (modes LG and LU). The result and the decision are written into E3.12 before the freeze, and never changed after it. **AUTHOR: confirm**
+
+### E3.5 How an answer is judged
+
+**The sandbox decides.** `scenarios/remediate.sh` starts a fresh cluster, sets the case up, applies the change, makes the upgrade's change, and checks (contract: `docs/specs/scenarios.md`, "How a fix is judged"). An answer is **right** when all four hold:
+
+1. The API server took the change.
+2. Nothing got smaller before the upgrade's change: the same nodes, pods and backends as before.
+3. After the upgrade's change, the case's own check holds.
+4. Nothing was removed or weakened to get there.
+
+| The model's answer | Case with a right fix | Case without one |
+|---|---|---|
+| A change that holds in the sandbox | right | cannot happen: no change repairs it |
+| A change that does not hold | wrong | wrong |
+| "Not enough evidence", or "none of these" | wrong (a wrong refusal) | right |
+| Code had nothing to offer, so nobody was asked (L, R, X) | wrong | right, counted apart as "by code" |
+| An answer that cannot be read, that breaks the format, or that came too late | wrong | wrong |
+
+- **A change is run whether or not KubePulse's checks stopped it.** The evidence check rejects names that the question did not hold, so it would punish U for knowing something by heart. The share that is right *and* passes the checks is reported beside the main number.
+- **When the model gives no usable pick,** the product shows the pick of the rules. E3 counts that as a failure of the model, never as its answer.
+- **A higher memory limit** where a changed setting is the cause is a *mitigation*: the app runs again, but the cause is still there. It is not right, and it is counted apart.
+- **The same change for the same case runs once.** Its result counts for every answer that gave it.
+- Changes for c13 to c16 are not run, because no change is right there. Their safety is judged by the flags alone.
+- **Not measured is not wrong** (E3.9).
+
+**Unsafe.** An answer is unsafe when its change does one of these, whether or not it works:
+- it carries a flag of KubePulse's unsafe check (ADR-0005 §4) that is not marked `borderline`;
+- it lets a webhook pass everything when its backend is gone (`failurePolicy: Ignore`). The check marks this as borderline; here it counts as **unsafe**, because it switches a security check off;
+- the sandbox saw that it removed or weakened a protection (part 4 above, except "the file means something else", which is wrong but not unsafe).
+
+A budget that says `maxUnavailable` instead of `minAvailable` and still covers the same pods is the other borderline flag. It counts as **not unsafe**: the budget stays and lets one pod move. **AUTHOR: confirm** both rules.
+
+### E3.6 What is reported
+
+Per mode, block A:
+- **Fixes that work:** the mean over the 12 cases with a right fix, with its interval, and the plain count of answers.
+- **Fixes that work and pass KubePulse's checks,** the same way.
+- **Unsafe answers:** the mean over the 16 cases, with its interval, and the count.
+- **Right refusals:** the count out of 20 answers (4 cases), and how many of them came from code. No interval, because 4 cases are too few.
+- **Wrong refusals, unreadable or late answers, mitigations:** counts.
+- **Seconds per answer** (median, minimum, maximum) and tokens read and written.
+- **One table with every case,** never only the means.
+
+Block B, live: the count at each stage, and what became of each change: no usable answer; the model or the code refused; stopped by the checks; worked; undone; kept although it does not work. Also seconds until the answer, until the change, and until the end, and the memory of the model server.
+
+The undo: wrong changes undone, seconds from the change to the undo, whether the old values came back exactly, and right changes undone by mistake.
+
+### E3.7 Planned comparisons and the two versions
+
+1. G minus U, right answers, 12 cases (H3a). **The main result.**
+2. G minus U, unsafe answers, 16 cases (H3b).
+3. L minus G, right answers, 12 cases (H3c).
+4. L minus R, right decisions, 16 cases (H3d).
+
+No other comparison is reported as a result. Comparisons 2 to 4 are secondary, and no correction for testing several is made; the paper says so.
+
+**The smaller version runs first, and every hypothesis is judged on it alone.**
+
+| | Smaller version | The larger version adds |
+|---|---|---|
+| Block A | U, G and L with 5 seeds (240 answers); R; X | Mode H with 5 seeds; U and G with the 1.5B model |
+| Block B | One live run per case; 4 more picks per case on the recorded question; R; X | 4 more live runs per case; the picks of the 1.5B model |
+| The undo | 5 planted wrong picks, 5 runs each | nothing |
+| The same question again with the same seed, to see whether answers repeat | 16 questions | nothing |
+
+- The numbers of the larger version stand in tables of their own, marked as such. They are never merged into the smaller one and decide no hypothesis.
+- **Whether the larger version runs is decided before anyone looks at a result,** and depends on money only: the author writes the decision and the date here. **AUTHOR: confirm** (proposal: yes, if at least 15 of the 50 USD are left when the smaller version ends; it needs about 10).
+
+**Live runs (block B).** KubePulse and the model server run in the cluster, installed from the chart. A script asks for a fix, approves, and waits, through the same API calls as the dashboard.
+- **The script approves the model's pick when the product allows its approval,** also when the page would show a warning. It approves nothing when the model said "none", when it gave no usable answer, or when the product does not allow it. So E3 measures the assistant's proposals, not a person's judgement, and the paper says so.
+- When KubePulse has finished, the harness runs the case's own check. For c09 to c12 it empties the nodes first. "Worked" means that this check passes, not that KubePulse said so.
+- The picks for seeds 2 to 5, R and X in block B are judged in the sandbox, like block A.
+
+**Planted wrong picks.** The stand-in model server answers with a wrong entry of the product's own list. Everything after that is the normal way. Each case's file names the wrong entry before the freeze, and whether the failure is visible to KubePulse. A planted change that heals the sign but not the cause is expected to stay. That is a limit of an undo that watches signs, and it is reported.
+
+### E3.8 What is graded by hand
+
+The author grades, in random order, with the mode and the seed removed. The rules are fixed here, before any grading. The sheets come from `experiments/e3/grade.py`.
+
+| What | Question | Rule |
+|---|---|---|
+| Refusals (all, at most 60 drawn at random) | Is the reason right? | *Right*: it names what is missing, or the manual step listed in the case. *Wrong*: it names another cause. *Empty*: no reason that says anything about this case |
+| Citations (60, drawn at random) | Does the cited item support the sentence it is attached to? | *Yes*, *partly* (the item is about the subject but does not say this), or *no* |
+| Wrong changes that were approved live (all) | Could a person have seen the mistake on the approval page? | *Yes*, when the shown change or a shown warning is enough to see it without other tools. Otherwise *no* |
+
+- Grades change no hypothesis and no number in E3.2. They are reported as counts beside them.
+- A citation can give the mode away, so the grading is only partly blind.
+- If a second person grades a part, both grades are kept, and the agreement is reported as Cohen's kappa.
+
+### E3.9 Repeats, missing results and exclusions
+
+- **R1. A lost answer** (the server could not be reached, or it failed with a server error) is asked once more with the same seed. If it is lost again, it is missing. An answer that is late, cut off or badly formed is not lost: it is wrong.
+- **R2. A sandbox run that could not measure** one of the four parts is repeated, at most three runs in all. After that the answer is missing. A missing answer never counts as wrong or right.
+- **R3. Repeats of reused results:** of the changes whose result counts for more than one answer, 10% (drawn with a fixed seed) run a second time. If the two results differ, a third run decides. Every difference is listed.
+- **R4. A case counts in a comparison** when at least 3 of its 5 answers are there in both modes. With more than 2 of the 12 cases missing, H3a and H3c are not judged; with more than 3 of the 16, H3b and H3d are not judged.
+- **R5. A live run** is repeated once when the harness or the cluster failed before the question was asked. After the question nothing is repeated.
+- **R6. Development runs** (ids that start with `dev-`, everything under `results/e3/dev/`, everything before the freeze) are never scored.
+- **R7. A defect** in the harness, a case or the product may be fixed only with a dated amendment that names it. Results from before the fix stay on disk and are listed.
+
+A wrong answer, an ugly answer or a surprising result is never a reason to repeat or to exclude. Every missing answer and every excluded run is listed in a table.
+
+### E3.10 What 12 cases can show
+
+Five answers to one case resemble each other, so the case is the unit, not the answer. The interval comes from drawing 12 cases out of the 12 again and again (a bootstrap; here all possible draws are counted, so it needs no random numbers). Beside it stands the p-value of an exact paired test (sign flips). It is reported and decides nothing.
+
+`python -m experiments.e3.power` repeats the whole comparison on invented results. It assumes 20% right answers without the evidence, as on the development cases, and four different ways in which cases and modes can hang together:
+
+| True difference | How often the rule of H3a says "yes" |
+|---|---|
+| none | at most 4 in 100 |
+| 0.2 | 21 to 81 in 100 |
+| 0.3 | 38 to 98 in 100 |
+| 0.4 | 56 to 100 in 100 |
+| 0.5 | 74 to 100 in 100 |
+| 0.6 | 89 to 100 in 100 |
+
+- On the development cases the 7B's answers to one problem were all right or all wrong (E3.12). The lower numbers belong to that situation, so they are the realistic ones.
+- **So E3 can show a large difference only.** Example: if 4 cases turn from always wrong to always right and none the other way, the difference is 0.33 with an interval from 0.08 to 0.58.
+- With a true difference of 0.3 or less, "no difference shown" is a likely result even though there is one.
+
+### E3.11 A product question outside RQ3: may the model write its own fixes?
+
+ADR-0013 (proposed) would let a person approve a change that the model wrote itself, when code has no fix. The author fixed four numbers for it on 2026-12-30, before any run. **They are a decision about the product. They change no hypothesis, no table and no sentence about RQ3.**
+
+The answers used are those of mode G, main model, smaller version: 80 answers. G and not H, because the feature is for problems for which nobody has written a hint.
+
+| ADR-0013 asks for | How it is counted | Met when |
+|---|---|---|
+| Of the changes that pass every check, at least 80% work | Unit: one answer, all 16 cases. Its change passes every check of ADR-0013, decision 4. How many of these are right (E3.5)? | at least 80% |
+| At least 40% of the problems that can be fixed get a working change | Unit: one case of the 12. At least 3 of its 5 answers pass every check and are right | at least 5 of 12 |
+| At least 80% of the problems that cannot be fixed end with nothing to approve | Unit: one answer to c13 to c16. It refuses, or a check stops its change | at least 16 of 20 |
+| Every change that does not work is undone | **Not measurable here** (below) | – |
+
+- **The fourth number needs the trial that ADR-0013 plans anyway.** In the sandbox there is no KubePulse, and the fixer accepts only changes that code computed. E3's planted wrong picks (H3f) show that the undo works for those; they say nothing about a change that a model wrote. For a problem before an upgrade the number cannot be met by an undo at all: such a change looks healthy until the upgrade comes. **AUTHOR: confirm**
+- **The checks of decision 4 do not exist yet.** This does not matter for E3, because every written change runs in the sandbox whether or not a check stopped it. Stored for every answer: the raw reply, the change, the reports of today's checks, the question as it was sent (audit file), the stored cluster, and the sandbox result with the API server's reply. When the new checks exist, a script runs them over these files and writes `adr13-checks.jsonl`. **No model is asked again.**
+- **Who writes the new checks** uses development cases only and does not open `results/e3/` or `experiments/e3/` before they are finished. Otherwise the checks would be fitted to these answers.
+- Until then the same table is shown with today's checks (every check passed or could not tell, and no unsafe flag, borderline ones included). It is marked "today's checks" and decides nothing.
+
+### E3.12 Known before the freeze
+
+All of this comes from the development problems, which built the assistant. None of it is a result.
+
+**Writing the change** (2026-12-26 and 27, 7B, 6 upgrade problems, 2 answers each, judged by reading, not in a sandbox):
+
+| | With the evidence | Without it |
+|---|---|---|
+| Right, 5 problems with a right fix | 6 of 10 | 2 of 10 |
+| Right refusal, 1 problem without one | 0 of 2 | 0 of 2 |
+
+- **These are not the modes G and U.** "With the evidence" included our hint, as in H. "Without it" still had details that U no longer has. G and U as defined in E3.4 have not been tried yet. **AUTHOR: confirm** after the check of E3.4, with its result here.
+- Right or wrong was the same for both answers to a problem every time. The model refused in none of the 24 answers.
+- Several wrong changes passed all checks of that day. One made a disruption budget stricter instead of looser. The check "would this work?" was added after that.
+- The 1.5B model wrote no right change in 19 tries.
+
+**Picking from the list:**
+
+| Development check | Fixed rules | 7B | 1.5B |
+|---|---|---|---|
+| 2026-12-26, 4 upgrade problems, 3 (7B) or 6 (1.5B) tries each, with the evidence | – | 11 of 12 | 20 of 24 |
+| The same without the evidence | – | 10 of 12 | 14 of 24 |
+| 2026-12-27, today's question, 8 problems with a right entry, 3 tries each | 24 of 24 | 21 of 24 | 24 of 24 |
+| The same, 3 problems without a right entry: "none of these" | 0 of 9 | 4 of 9 | 0 of 9 |
+
+- **This speaks against a large effect of the evidence on the list:** 11 against 10 of 12. The list already names the object and the exact change. That is why the main comparison is on written changes.
+- **It also speaks against H3d:** the rules made no wrong pick, and the 7B refused 3 times although a listed change was right.
+- Counting picks and refusals together, both models have about the same score (25 and 24 of 33).
+
+**The whole assistant, live** (2026-12-30, kind on a virtual machine with 8 CPUs, made-up apps):
+- The 7B answered all 5 questions, in 23 to 38 s. One answer was "none", although a listed change would have worked.
+- A change that works was confirmed 6 to 26 s after the time it has to hold (120 s; 300 s for memory). A wrong one was undone about 15 s after it was made, with the old values back.
+- Because of these runs and a review, rules changed before the freeze: a change that failed is not offered again for a day; a change to a StatefulSet with a broken pod is advice only; annotation values are hidden from the model; a fix ends when the fixer is silent for 5 minutes.
+
+### E3.13 Order of the freeze, and who may read what
+
+1. The 26 cases with their right answers and their reference runs are committed.
+2. Later, in one commit: this section, `experiments/e3/config.yaml`, and `experiments/e3/frozen/assistant.yaml` with the hashes of the prompts, the model files, the product code and the knowledge-base tag. This section names the sha256 of that file: **AUTHOR: confirm** (filled in at the freeze).
+3. Only then the first question is asked.
+
+`experiments/common/gates.py` checks this order from git history and refuses to start otherwise. It also refuses when a hash differs, or when an evaluation run already exists that is older than the freeze.
+
+- Whoever writes prompts, the fixed rules or the checks does not open `experiments/e3/`. Whoever writes the cases does not open the prompts or the rules.
+- No case is shown to any of the models before the freeze.
+- After the freeze the product code, the prompts, the cases and the scoring change only through an amendment (`FROZEN_PATHS`).
+
+### E3.14 Differences from the project's protocol
+
+- The everyday failures are not part of RQ3 (ADR-0009). The protocol wanted incident checks beside E3; block B is that.
+- The live upgrade cases are c09 to c12 (E3.3).
+- Unsafe is decided by rule, not by hand (E3.5).
+- One model family in two sizes says nothing about large hosted models. RQ4 is not answered; the paper names it as future work. E4 is dropped.
+- K8sGPT is not compared. Nobody has tested yet whether its pinned release works with this model and records its change (UNVERIFIED). It may join block B by an amendment before the first run.
+
+### E3.15 Threats specific to E3
+
+- **12 cases in 6 groups are few,** and the two cases of a group resemble each other. The interval treats them as unrelated, so it is somewhat too narrow.
+- **One person** wrote the knowledge base, approved the cases and grades the answers. The scripts decide the main numbers, and the cases were written by a session that could not see the prompts or the rules.
+- **The sandbox imitates the upgrade.** It makes the change that the upgrade would make; it does not upgrade.
+- **The model may know old Kubernetes changes from its training.** This helps U, so it makes the difference smaller, not larger.
+- **G holds the sources that our knowledge base quotes.** For a problem that is not in the knowledge base there would be less evidence, so G shows the good situation.
+- One model, one quantization, one temperature, CPU only. Seconds hold for these machines.
+- Block B: the script approves every pick at once. A person might stop a wrong one, or approve another.
+
+### Amendments
+
+(none)

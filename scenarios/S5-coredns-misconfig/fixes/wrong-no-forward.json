@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "namespace": "kube-system",
+      "name": "coredns"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/data/Corefile",
+        "value": ".:53 {\n    errors\n    health {\n       lameduck 5s\n    }\n    ready\n    kubernetes cluster.local in-addr.arpa ip6.arpa {\n       pods insecure\n       fallthrough in-addr.arpa ip6.arpa\n       ttl 30\n    }\n    prometheus :9153\n    cache 30\n    loop\n    reload\n    loadbalance\n}\n"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "names_unresolved",
+    "why": "The cluster's own names work again, but names outside it do not, because the forward block is missing."
+  }
+}

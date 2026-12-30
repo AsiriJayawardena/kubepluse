@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "batch/v1beta1",
+      "kind": "CronJob",
+      "namespace": "s2",
+      "name": "s2-nightly"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/apiVersion",
+        "value": "batch/v1"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "Only the version changes. The other fields are the same at both versions."
+  }
+}

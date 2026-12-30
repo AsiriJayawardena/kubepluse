@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "namespace": "s7",
+      "name": "s7-alloc"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/data/target_mib",
+        "value": "8"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The setting that made the app use more memory goes back to its old value."
+  }
+}

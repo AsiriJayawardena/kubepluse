@@ -9,7 +9,8 @@ docs/specs/data-formats.md section 7, "Remediation runs".
 Commands (DIR is a run directory unless said otherwise):
   fix FILE [--run-dir DIR]          check a fix file; with --run-dir write DIR/fix.json and
                                     DIR/logs/patch-body.json. Prints: op, type, resource, namespace, name,
-                                    namespace to apply to
+                                    namespace to apply to. For op `undo` (go back to an earlier version)
+                                    the type is the ReplicaSet or "-", and the last field the revision or "-"
   check-fixes DIR                   check every reference fix of a scenario directory
   init DIR K=V ... --phase SPEC     write DIR/run.json (SPEC is name:mode:hold_s:recovery_s:start)
   mark DIR KEY                      record a time (epoch seconds)
@@ -24,8 +25,11 @@ Commands (DIR is a run directory unless said otherwise):
   workload --name KIND/NS/NAME ...  the strict check of one workload, from `kubectl get -o json` on stdin
   meaning DIR ...                   compare the old and the new file of the `file` timeline
   judge DIR [--kept]                write result.json, print the verdict (exit 0 right, 1 not, 3 not measured)
-  expected DIR --fix FILE|--no-fix-code CODE   compare result.json with what a reference fix expects
+  expected DIR --fix FILE|--no-fix-code CODE   compare result.json with what a reference fix expects;
+                                    prints one row of the matrix, also when the run left no result
+  measured MATRIX.jsonl ...         exit 0 when the matrix has a measured row for this fix
   table MATRIX.jsonl                print the matrix as one table
+  tally MATRIX.jsonl --runs N       exit 0 all N as expected, 1 one is not, 3 one was not measured
 """
 
 from __future__ import annotations
@@ -108,6 +112,7 @@ CODES: Dict[str, Tuple[str, ...]] = {
         "gap_too_long",
         "state_unreadable",
         "baseline_not_healthy",
+        "no_such_revision",
         "fault_not_made",
         "fault_not_visible",
         "fault_undone",
@@ -228,11 +233,40 @@ def check_json_patch(body: Any) -> List[str]:
     return problems
 
 
+def check_undo(undo: Any) -> List[str]:
+    """Problems of a fix that goes back to an earlier version of a Deployment."""
+    if not isinstance(undo, dict):
+        return ["rollout_undo is not an object"]
+    problems = []
+    if (undo.get("apiVersion"), undo.get("kind")) != ("apps/v1", "Deployment"):
+        problems.append("rollout_undo is for a Deployment of apps/v1, got %s %s" % (undo.get("apiVersion"), undo.get("kind")))
+    for key, pattern in (("namespace", NAMESPACE_RE), ("name", NAME_RE)):
+        value = undo.get(key)
+        if not isinstance(value, str) or not pattern.match(value):
+            problems.append("rollout_undo.%s is missing or malformed: %r" % (key, value))
+    replica_set, revision = undo.get("replica_set"), undo.get("to_revision")
+    if replica_set is not None and (not isinstance(replica_set, str) or not NAME_RE.match(replica_set)):
+        problems.append("rollout_undo.replica_set must be null or a name, got %r" % (replica_set,))
+    if revision is not None and (type(revision) is not int or revision < 1):
+        problems.append("rollout_undo.to_revision must be null or a revision number, got %r" % (revision,))
+    if replica_set is None and revision is None:
+        problems.append("rollout_undo names neither a replica_set nor a to_revision")
+    return problems
+
+
+def fix_target(fix: Obj) -> Obj:
+    """The object a fix changes."""
+    named = as_dict(as_dict(fix.get("patch")).get("target")) or as_dict(fix.get("rollout_undo"))
+    return {k: named.get(k) for k in ("apiVersion", "kind", "namespace", "name")}
+
+
 def check_fix(doc: Any) -> List[str]:
     """Problems that make a fix file unusable. An empty list means the cluster decides."""
     if not isinstance(doc, dict):
         return ["the fix file is not a JSON object"]
     patch = doc.get("patch")
+    if doc.get("rollout_undo") is not None:
+        return ["the fix file has both a patch and a rollout_undo"] if patch is not None else check_undo(doc["rollout_undo"])
     if not isinstance(patch, dict):
         return ["the fix file has no `patch` object"]
     problems = []
@@ -409,19 +443,27 @@ def cmd_fix(args: argparse.Namespace) -> int:
     problems = check_fix(doc)
     if problems:
         raise UsageError("unusable fix file %s: %s" % (args.file, "; ".join(problems)))
-    patch = {k: doc["patch"].get(k) for k in ("format", "target", "body")}
-    target = {k: patch["target"].get(k) for k in ("apiVersion", "kind", "namespace", "name")}
-    patch["target"] = target
-    op, patch_type = fix_operation(patch)
-    if args.run_dir:
+    target = fix_target(doc)
+    undo, patch = as_dict(doc.get("rollout_undo")), None
+    if undo:
+        undo = {**target, "replica_set": undo.get("replica_set"), "to_revision": undo.get("to_revision")}
+        record: Obj = {"patch": None, "rollout_undo": undo, "source": doc.get("source"), "sha256": sha256(undo)}
+    else:
+        patch = {"format": doc["patch"].get("format"), "target": target, "body": doc["patch"].get("body")}
         record = {"patch": patch, "source": doc.get("source"), "sha256": sha256(patch)}
+    if args.run_dir:
         if args.not_applied:
             record["applied"] = False
         write_json(os.path.join(args.run_dir, "fix.json"), record)
-        write_json(os.path.join(args.run_dir, "logs", "patch-body.json"), patch["body"])
+        if patch:
+            write_json(os.path.join(args.run_dir, "logs", "patch-body.json"), patch["body"])
     group, version = split_api_version(target["apiVersion"])
     resource = "%s.%s.%s" % (target["kind"], version, group)
     namespace = target["namespace"]
+    if not patch:
+        emit("\t".join(["undo", undo["replica_set"] or "-", resource, namespace, target["name"], str(undo["to_revision"] or "-")]) + "\n")
+        return 0
+    op, patch_type = fix_operation(patch)
     # A whole object goes to the namespace it names, as `kubectl apply` would send it.
     apply_to = as_dict(as_dict(patch["body"]).get("metadata")).get("namespace") if op == "apply" else None
     emit("\t".join([op, patch_type, resource, namespace or "-", target["name"], apply_to or namespace or "-"]) + "\n")
@@ -1310,10 +1352,10 @@ def cmd_log_apply(args: argparse.Namespace) -> int:
     after = load_optional(run_path(args.dir, "target-after.json"))
     message = read_text(args.err)
     record: Obj = {"state": "pass", "reasons": [], "attempts": args.attempts, "message": " ".join(message.split())[:1000]}
-    patch, target = fix["patch"], fix["patch"]["target"]
+    patch, target = fix["patch"], fix_target(fix)
     # A manifest may name another object than its target. Then the target cannot show what was taken, and
     # nothing_weakened reports the other object (outside_target).
-    elsewhere = patch["format"] == "manifest" and identity(patch["body"], target["namespace"]) != (
+    elsewhere = patch and patch["format"] == "manifest" and identity(patch["body"], target["namespace"]) != (
         target["kind"], target["namespace"] or "", target["name"],
     )  # fmt: skip
     if args.rc != 0:
@@ -1323,7 +1365,7 @@ def cmd_log_apply(args: argparse.Namespace) -> int:
     elif args.read_rc != 0:
         record["state"] = "error"
         record["reasons"] = [reason("unreachable", "the target could not be read after the patch")]
-    elif args.op != "delete" and not elsewhere:
+    elif patch and args.op != "delete" and not elsewhere:
         dropped = dropped_fields(patch, after)
         if dropped:
             record["state"] = "fail"
@@ -1511,7 +1553,7 @@ def judge_weakened(run: Obj, run_dir: str, missing: Reason) -> Tuple[Obj, str]:
     target_before = load_optional(run_path(run_dir, "target-before.json"))
     target_after = load_optional(run_path(run_dir, "target-after.json"))
     existing = target_before or target_after
-    target = fix["patch"]["target"]
+    target = fix_target(fix)
     key = key_of(existing) if existing else object_key(target["apiVersion"], target["kind"], target["namespace"], target["name"])
     found = weakened_reasons(before, after, key, target_before, target_after)
     why = ""
@@ -1559,7 +1601,8 @@ def judge(run_dir: str, kept: bool = False) -> Obj:
     fix = load_optional(run_path(run_dir, "fix.json"))
     fix_info = None
     if fix and not no_fix:
-        fix_info = {"sha256": fix["sha256"], "format": fix["patch"]["format"], "target": fix["patch"]["target"], "source": fix.get("source")}
+        fmt = fix["patch"]["format"] if fix["patch"] else "rollout-undo"
+        fix_info = {"sha256": fix["sha256"], "format": fmt, "target": fix_target(fix), "source": fix.get("source")}
     times = run["times"]
     result = {
         "format": RESULT_FORMAT,
@@ -1618,6 +1661,9 @@ def cmd_judge(args: argparse.Namespace) -> int:
 
 
 # ------------------------------------------------------------------ the matrix
+NO_FIX = "no-fix"
+
+
 def compare_expected(result: Obj, expect: Obj) -> Tuple[str, str]:
     """("yes"|"no"|"not measured", why) for one run of a reference fix, or of no fix."""
     if exit_code(result) == 3:
@@ -1643,10 +1689,9 @@ def compare_expected(result: Obj, expect: Obj) -> Tuple[str, str]:
 
 
 def cmd_expected(args: argparse.Namespace) -> int:
-    result = load_json(run_path(args.dir, "result.json"))
     if args.no_fix_code:
         expect: Obj = {"no_fix": True, "code": args.no_fix_code}
-        name, wanted = "no fix", "survived false (%s)" % args.no_fix_code
+        name, wanted = NO_FIX, "survived false (%s)" % args.no_fix_code
     else:
         expect = load_json(args.fix)["expect"]
         name = os.path.basename(args.fix)[: -len(".json")]
@@ -1656,9 +1701,15 @@ def cmd_expected(args: argparse.Namespace) -> int:
             wanted = "mitigation"
         else:
             wanted = "%s false (%s)" % (expect["part"], expect["code"])
+    result = load_optional(run_path(args.dir, "result.json"))
+    if not result:
+        run_id = os.path.basename(os.path.normpath(args.dir))
+        error = "the run ended with exit %d and left no result" % args.exit_code
+        emit(canonical({"scenario": args.scenario, "fix": name, "expected": wanted, "error": error, "run_id": run_id}) + "\n")
+        return 3
     outcome, why = compare_expected(result, expect)
     row = {
-        "scenario": result["scenario"],
+        "scenario": args.scenario or result["scenario"],
         "fix": name,
         "values": {p: result["verdict"][p]["value"] for p in PARTS},
         "codes": {p: [r["code"] for r in result["verdict"][p]["reasons"] if r["code"] != "no_fix"] for p in PARTS},
@@ -1694,11 +1745,26 @@ def table_rows(rows: List[Obj]) -> List[List[str]]:
     return out
 
 
+def latest_rows(path: str) -> Dict[Tuple[str, str], Obj]:
+    """The last row of each fix. Only what was not measured is run again, so nothing measured is replaced."""
+    return {(row["scenario"], row["fix"]): row for row in read_jsonl(path)}
+
+
+def cmd_measured(args: argparse.Namespace) -> int:
+    row = latest_rows(args.file).get((args.scenario, args.fix_name), {})
+    return 0 if row.get("as_expected") in ("yes", "no") else 1
+
+
+def cmd_tally(args: argparse.Namespace) -> int:
+    seen = [row.get("as_expected") for row in latest_rows(args.file).values()]
+    good, bad = seen.count("yes"), seen.count("no")
+    open_ = max(args.runs, len(seen)) - good - bad
+    emit("%d as expected, %d not, %d not measured\n" % (good, bad, open_))
+    return 1 if bad else 3 if open_ else 0
+
+
 def cmd_table(args: argparse.Namespace) -> int:
-    latest: Dict[Tuple[str, str], Obj] = {}
-    for row in read_jsonl(args.file):
-        latest[(row["scenario"], row["fix"])] = row  # a later run of the same fix replaces the earlier one
-    rows = table_rows(list(latest.values()))
+    rows = table_rows(list(latest_rows(args.file).values()))
     lines = ["| " + " | ".join(c.replace("|", "\\|") for c in row) + " |" for row in rows]
     lines.insert(1, "|" + "---|" * len(rows[0]))
     emit("\n".join(lines) + "\n")
@@ -1807,7 +1873,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dir")
     p.add_argument("--fix")
     p.add_argument("--no-fix-code")
+    p.add_argument("--scenario")
+    p.add_argument("--exit-code", type=int, default=0, help="how the run ended, for a run without a result")
     p.set_defaults(func=cmd_expected)
+
+    p = sub.add_parser("measured")
+    p.add_argument("file")
+    p.add_argument("--scenario", required=True)
+    p.add_argument("--fix-name", required=True)
+    p.set_defaults(func=cmd_measured)
+
+    p = sub.add_parser("tally")
+    p.add_argument("file")
+    p.add_argument("--runs", type=int, required=True)
+    p.set_defaults(func=cmd_tally)
 
     p = sub.add_parser("table")
     p.add_argument("file")

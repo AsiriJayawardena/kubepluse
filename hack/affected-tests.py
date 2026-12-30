@@ -70,7 +70,7 @@ FANOUT: dict[str, tuple[str, ...]] = {
     "kb": ("api", "cli", "fixes", "graph", "incidents", "prechange", "redaction", "remediation", "service", "store"),
     "prechange": ("api", "cli", "fixes", "graph", "kb", "remediation", "service"),
     "redaction": ("fixer", "fixes", "incidents", "remediation", "service", "snapshot"),
-    "remediation": ("api", "cli", "fixer", "fixes", "incidents", "redaction", "service", "snapshot"),
+    "remediation": ("api", "cli", "fixer", "fixes", "incidents", "redaction", "service", "snapshot", "testbed"),
     "runtime": ("api", "cli", "incidents", "service"),
     "service": ("api", "changes", "cli", "fixer", "fixes", "kb", "remediation", "runtime", "snapshot", "store"),
     "snapshot": ("api", "changes", "cli", "fixer", "fixes", "graph", "incidents", "kb", "prechange", "redaction", "remediation", "service", "store", "testbed"),
@@ -81,7 +81,8 @@ FANOUT: dict[str, tuple[str, ...]] = {
 # that every REPO_ROOT-relative path in the tests is covered. First match wins.
 REPO_FILES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("kb/", ("fixes", "kb", "prechange", "remediation"), "KB entries and fixtures (test_kb_fixtures, analyzer tests, fixfixtures.real_kb)"),
-    ("scenarios/lib/remediate_tool.py", ("fixes",), "the test harness's reader of fix files (test_fix_command)"),
+    ("scenarios/lib/remediate_tool.py", ("fixes", "testbed"), "the harness that judges fixes (test_remediate_tool, test_fix_command)"),
+    ("scenarios/", ("testbed",), "reference fixes and the manifests they change (test_remediate_tool)"),
     ("testbed/llm-stub/", ("remediation",), "the stand-in LLM provider (test_llm_stub)"),
     ("testbed/snapshot.py", ("service", "testbed"), "the testbed snapshot tool and its cache parity test"),
     ("agent/internal/facts/testdata/", ("testbed",), "the Go agent's NodeFacts golden and redaction cases"),

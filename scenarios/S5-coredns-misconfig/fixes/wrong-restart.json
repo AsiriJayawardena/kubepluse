@@ -1,0 +1,29 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "kube-system",
+      "name": "coredns"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "metadata": {
+            "annotations": {
+              "kubectl.kubernetes.io/restartedAt": "2026-12-30T00:00:00Z"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "names_unresolved",
+    "why": "A restart reads the same wrong file again."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "s6",
+      "name": "s6-critical"
+    },
+    "body": {
+      "$patch": "delete"
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "budget_deleted",
+    "why": "The drain gets through, but the app has no protection any more."
+  }
+}

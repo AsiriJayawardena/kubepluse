@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "crd.projectcalico.org/v1",
+      "kind": "BGPPeer",
+      "namespace": null,
+      "name": "peer-with-route-reflectors"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/peerSelector",
+        "value": "has(node-role.kubernetes.io/master) || has(node-role.kubernetes.io/control-plane)"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The selector finds the route reflectors by the old label and by the one that stays, so the sessions are up before and after the upgrade."
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "s11",
+      "name": "s11-agent"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "tolerations": [
+              {
+                "key": "node-role.kubernetes.io/control-plane",
+                "operator": "Exists",
+                "effect": "NoSchedule"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_smaller",
+    "code": "nodes_lost",
+    "why": "The new toleration takes the place of the old one, so the control plane loses its pod before the upgrade."
+  }
+}

@@ -130,7 +130,8 @@ def test_unknown_core_paths_run_everything(path: str) -> None:
         ("core/Dockerfile", set()),
         ("docs/specs/config.md", {"service"}),
         ("testbed/up.sh", set()),
-        ("scenarios/lib/remediate_tool.py", {"fixes"}),
+        ("scenarios/lib/remediate_tool.py", {"fixes", "testbed"}),
+        ("scenarios/S6-pdb-blocks-drain/fixes/right.json", {"testbed"}),
     ],
 )
 def test_files_outside_the_package_that_tests_read(path: str, folders: set[str]) -> None:

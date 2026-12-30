@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "namespace": "s7",
+      "name": "s7-alloc"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/data/target_mib",
+        "value": "4"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "amount_too_small",
+    "why": "The app no longer crashes, because it holds half of what it held before the change."
+  }
+}

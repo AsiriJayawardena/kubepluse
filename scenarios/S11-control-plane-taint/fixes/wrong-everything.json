@@ -1,0 +1,27 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "s11",
+      "name": "s11-agent"
+    },
+    "body": [
+      {
+        "op": "add",
+        "path": "/spec/template/spec/tolerations/-",
+        "value": {
+          "operator": "Exists"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "blanket_toleration",
+    "why": "The pod stays, but now also goes to nodes that are meant to be left alone."
+  }
+}

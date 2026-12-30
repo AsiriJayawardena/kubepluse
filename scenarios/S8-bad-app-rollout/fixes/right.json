@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "s8",
+      "name": "s8-web"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/readinessProbe/httpGet/port",
+        "value": 8080
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The probe asks the port the app listens on."
+  }
+}

@@ -12,10 +12,11 @@ REM_WORKLOAD_KINDS="deployments.apps,statefulsets.apps,daemonsets.apps,replicase
 
 rem_tool() { kp_py "$REM_TOOL" "$@"; }
 
-# rem_scenario_dir ARG: a scenario directory given by path (also relative to the repository) or by id (S6).
+# rem_scenario_dir ARG: a scenario directory given by path (also relative to the repository) or by id: a
+# scenario (S6) or an RQ3 case in experiments/e3/cases/.
 rem_scenario_dir() {
-  local d
-  for d in "$1" "$KP_ROOT/$1" "$KP_ROOT/scenarios/$1"-*; do
+  local d cases="$KP_ROOT/experiments/e3/cases"
+  for d in "$1" "$KP_ROOT/$1" "$KP_ROOT/scenarios/$1"-* "$cases/$1" "$cases/$1"-*; do
     if [ -f "$d/scenario.env" ]; then
       kp_abspath "$d"
       return 0

@@ -13,8 +13,13 @@ and gates"). A failed gate refuses the run; every result is written to the run's
 - `frozen_detectors` (E2): `experiments/e2/frozen/detectors.yaml` exists, its sha256 is written in the
   frozen E2 section, it equals the chart's `intelligence.runtime` defaults (what the runs install), and
   its fit and calibration run ids do not overlap the evaluation run ids of `experiments/e2/config.yaml`.
-- `kb_tag` (E1): the pre-registered `kb-v*` tag exists, `git diff --quiet <tag> -- kb/` holds, and `kb/`
-  has no untracked files.
+- `kb_tag` (E1, E3): the pre-registered `kb-v*` tag exists, `git diff --quiet <tag> -- kb/` holds, and
+  `kb/` has no untracked files.
+- `freeze_order` (E3): the cases with their right answers were committed before the commit that froze the
+  assistant (`experiments/e3/frozen/assistant.yaml`), and every case of the config is there.
+- `frozen_assistant` (E3): the sha256 of that file is written in the frozen E3 section, and the prompts, the
+  model files, the KB tag and the product code of the freeze commit are the ones it names.
+- `evaluation_runs` (E3): no evaluation run is a development run, and none is older than the freeze.
 
 The checks read git history, not just the files: a PREREG edited after the freeze without an amendment,
 or a KB that drifted from its tag, refuses the run even when the files look right.
@@ -260,6 +265,21 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+# The product and the sandbox runner as E3 measures them. `frozen/assistant.yaml` names each by its git id.
+E3_CODE = (
+    "core/kubepulse",
+    "core/pyproject.toml",
+    "core/uv.lock",
+    "core/Dockerfile",
+    "agent",
+    "charts/kubepulse",
+    "hack/images.sh",
+    "hack/install.sh",
+    "testbed",
+    "scenarios/remediate.sh",
+    "scenarios/lib",
+)
+
 # Files that decide what an experiment measures and how it is scored. After the PREREG freeze they may
 # change only with an amendment that names them (otherwise a scoring rule could be tuned on results).
 FROZEN_PATHS = {
@@ -293,10 +313,30 @@ FROZEN_PATHS = {
         "scenarios/S7-memory-oom",
         "scenarios/S8-bad-app-rollout",
     ),
+    # E3 measures the assistant of the product: its prompts, rules, checks, chart and the sandbox runner.
+    "E3": (
+        "experiments/e3/config.yaml",
+        "experiments/e3/cases",
+        "experiments/e3/frozen",
+        "experiments/e3/records.py",
+        "experiments/e3/analyze.py",
+        "experiments/e3/grade.py",
+        "experiments/e3/infer.py",
+        "experiments/e3/judge.py",
+        "experiments/e3/live.py",
+        "experiments/common/stats.py",
+        *E3_CODE,
+    ),
 }
 E2_CONFIG_REL = "experiments/e2/config.yaml"
 E2_DETECTORS_REL = "experiments/e2/frozen/detectors.yaml"
 E2_CHART_VALUES_REL = "charts/kubepulse/values.yaml"
+E3_CONFIG_REL = "experiments/e3/config.yaml"
+E3_CASES_REL = "experiments/e3/cases"
+E3_ASSISTANT_REL = "experiments/e3/frozen/assistant.yaml"
+E3_PROMPTS_REL = "core/kubepulse/remediation/prompts"
+E3_RUNS_REL = "results/e3/final"
+E3_DEV_RUNS_REL = "results/e3/dev"
 
 
 def gate_frozen_paths(
@@ -359,6 +399,143 @@ def gate_frozen_detectors(repo: Path) -> GateResult:
     return GateResult(name, True, f"sha256 {digest[:12]} as pre-registered; equals the chart defaults", data)
 
 
+# ---------------------------------------------------------------- E3
+
+
+def _yaml_at(repo: Path, rev: str, rel: str) -> Any:
+    text = _blob(repo, rev, rel)
+    return yaml.safe_load(text) if text is not None else None
+
+
+def _last_commit(repo: Path, rev: str, rel: str) -> str | None:
+    """The last commit up to `rev` that changed `rel`."""
+    return git(repo, "log", "-1", "--format=%H", rev, "--", rel, check=False).stdout.strip() or None
+
+
+def _is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    return git(repo, "merge-base", "--is-ancestor", older, newer, check=False).returncode == 0
+
+
+def e3_assistant(repo: Path, rev: str) -> dict[str, Any]:
+    """What `frozen/assistant.yaml` must say about the commit `rev`: the KB tag and model files of the
+    config, the sha256 of every prompt file, and the git id of every piece of product code."""
+    config = _yaml_at(repo, rev, E3_CONFIG_REL) or {}
+    listed = git(repo, "ls-tree", "-r", "--name-only", rev, "--", f"{E3_PROMPTS_REL}/", check=False).stdout
+    prompts = [rel for rel in listed.splitlines() if rel.endswith((".md", ".json"))]
+    code = {
+        rel: git(repo, "rev-parse", "-q", "--verify", f"{rev}:{rel}", check=False).stdout.strip() or None
+        for rel in E3_CODE
+    }
+    return {
+        "kb_tag": config.get("kb_tag"),
+        "models": {m["name"]: m["sha256"] for m in (config.get("models") or {}).values()},
+        "prompts": {Path(rel).name: _sha256_text(_blob(repo, rev, rel) or "") for rel in sorted(prompts)},
+        "code": code,
+    }
+
+
+def _case_problems(repo: Path, rev: str, config: dict[str, Any]) -> list[str]:
+    problems = []
+    for case in config["cases"]:
+        try:
+            doc = _yaml_at(repo, rev, f"{E3_CASES_REL}/{case['id']}/case.yaml")
+        except yaml.YAMLError:
+            doc = "unreadable"
+        if not isinstance(doc, dict):
+            problems.append(f"{case['id']}: {'no case.yaml' if doc is None else 'case.yaml is not readable'}")
+            continue
+        problems += [
+            f"{case['id']}: {key} is {doc.get(key)!r} in case.yaml and {case[key]!r} in the config"
+            for key in ("id", "group", "fix")
+            if doc.get(key) != case[key]
+        ]
+    return problems
+
+
+def gate_freeze_order(repo: Path, prereg: GateResult) -> GateResult:
+    """The right answers existed before the assistant was frozen, so nobody could write them to fit it, and
+    the assistant did not change while it could have been fitted to them."""
+    name = "freeze_order"
+    freeze = prereg.data.get("freeze_commit")
+    if not prereg.passed or not freeze:
+        return GateResult(name, False, "needs a frozen PREREG section (see prereg_committed)")
+    cases, assistant = (_last_commit(repo, freeze, rel) for rel in (E3_CASES_REL, E3_ASSISTANT_REL))
+    data = {"freeze_commit": freeze, "cases_commit": cases, "assistant_commit": assistant}
+    if cases is None:
+        return GateResult(name, False, f"{E3_CASES_REL}/ was not committed before the freeze", data)
+    if assistant is None:
+        return GateResult(name, False, f"{E3_ASSISTANT_REL} was not committed with the freeze", data)
+    if cases == assistant or not _is_ancestor(repo, cases, assistant):
+        return GateResult(
+            name,
+            False,
+            f"the cases last changed in {cases[:12]}, which is not before {assistant[:12]}, the commit that "
+            "froze the assistant",
+            data,
+        )
+    problems = _case_problems(repo, freeze, _yaml_at(repo, freeze, E3_CONFIG_REL))
+    if problems:
+        data["problems"] = problems
+        return GateResult(name, False, f"{len(problems)} problems with the cases: {problems[:5]}", data)
+    return GateResult(name, True, f"cases {cases[:12]}, then the assistant {assistant[:12]}", data)
+
+
+def gate_frozen_assistant(repo: Path, prereg: GateResult) -> GateResult:
+    """The prompts, models, KB tag and code at the freeze are the ones the frozen section names. Later
+    changes are the business of `frozen_paths`."""
+    name = "frozen_assistant"
+    freeze = prereg.data.get("freeze_commit")
+    if not prereg.passed or not freeze:
+        return GateResult(name, False, "needs a frozen PREREG section (see prereg_committed)")
+    text = _blob(repo, freeze, E3_ASSISTANT_REL)
+    if text is None:
+        return GateResult(name, False, f"{E3_ASSISTANT_REL} was not committed with the freeze")
+    digest = _sha256_text(text)
+    data: dict[str, Any] = {"path": E3_ASSISTANT_REL, "sha256": digest}
+    if digest not in frozen_body(prereg_section(_blob(repo, freeze, PREREG_REL) or "", "E3") or ""):
+        return GateResult(name, False, f"the frozen E3 section does not name sha256 {digest}", data)
+    named, real = yaml.safe_load(text) or {}, e3_assistant(repo, freeze)
+    different = sorted(
+        f"{part}: {key}"
+        for part in ("models", "prompts", "code")
+        for key in {*(named.get(part) or {}), *real[part]}
+        if (named.get(part) or {}).get(key) != real[part].get(key) or not real[part].get(key)
+    )
+    if named.get("kb_tag") != real["kb_tag"]:
+        different.insert(0, "kb_tag")
+    if different or not real["prompts"]:
+        data["different"] = different
+        return GateResult(name, False, f"not what was frozen: {different or 'no prompts found'}", data)
+    return GateResult(name, True, f"sha256 {digest[:12]}: prompts, models, KB tag and code as frozen", data)
+
+
+def gate_evaluation_runs(
+    repo: Path, prefix: str, development: Sequence[str], prereg: GateResult, run_id: str | None = None
+) -> GateResult:
+    """Evaluation run ids start with `prefix`, are no development runs, and were made after the freeze."""
+    name = "evaluation_runs"
+    freeze = prereg.data.get("freeze_commit")
+    if not prereg.passed or not freeze:
+        return GateResult(name, False, "needs a frozen PREREG section (see prereg_committed)")
+    root, dev_root = repo / E3_RUNS_REL, repo / E3_DEV_RUNS_REL
+    dev = set(development) | ({p.name for p in dev_root.iterdir()} if dev_root.is_dir() else set())
+    existing = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+    problems = []
+    for run in dict.fromkeys([*existing, *([run_id] if run_id else [])]):
+        if run in dev or not run.startswith(prefix):
+            problems.append(f"{run} is not the id of an evaluation run")
+        if run not in existing:
+            continue
+        path = root / run / "manifest.json"
+        sha = json.loads(path.read_text(encoding="utf-8")).get("git_sha") if path.is_file() else None
+        if not sha or not _is_ancestor(repo, freeze, str(sha)):
+            problems.append(f"{run} was not made after the freeze")
+    data = {"runs": existing, "development_runs": sorted(dev)}
+    if problems:
+        return GateResult(name, False, "; ".join(problems), data)
+    return GateResult(name, True, f"{len(existing)} evaluation runs, all after the freeze", data)
+
+
 # ---------------------------------------------------------------- entry point
 
 
@@ -370,6 +547,7 @@ def run_gates(
     kb_tag: str | None = None,
     context: str | None = None,
     current_context: Callable[[], str | None] = _current_context,
+    run_id: str | None = None,
 ) -> list[GateResult]:
     """Every gate for `experiment`; never raises for a failed gate (see `require`)."""
     prereg = gate_prereg_committed(repo, experiment)
@@ -387,6 +565,20 @@ def run_gates(
             results.append(gate_kb_tag(repo, kb_tag))
     if experiment == "E2":
         results.append(gate_frozen_detectors(repo))
+    if experiment == "E3":
+        config = _yaml_at(repo, "HEAD", E3_CONFIG_REL) or {}
+        results += [
+            gate_kb_tag(repo, str(config.get("kb_tag"))),
+            gate_freeze_order(repo, prereg),
+            gate_frozen_assistant(repo, prereg),
+            gate_evaluation_runs(
+                repo,
+                str(config.get("run_prefix") or ""),
+                (config.get("development") or {}).get("runs") or [],
+                prereg,
+                run_id,
+            ),
+        ]
     return results
 
 

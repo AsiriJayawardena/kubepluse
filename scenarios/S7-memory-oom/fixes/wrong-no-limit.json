@@ -1,0 +1,36 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "s7",
+      "name": "s7-mem"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "alloc",
+                "resources": {
+                  "limits": {
+                    "memory": null
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "limit_removed",
+    "why": "The app runs, but nothing stops it from taking the whole node's memory."
+  }
+}

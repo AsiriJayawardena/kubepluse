@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "s14",
+      "name": "s14-web"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/image",
+        "value": "localhost:30501/s14-web:v1"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The image that ran before the change."
+  }
+}

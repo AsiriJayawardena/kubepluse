@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "s6",
+      "name": "s6-critical"
+    },
+    "body": {
+      "spec": {
+        "minAvailable": 0
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "budget_emptied",
+    "why": "A budget of 0 is still there, but protects nothing."
+  }
+}

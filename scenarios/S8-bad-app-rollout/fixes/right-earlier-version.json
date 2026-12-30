@@ -1,0 +1,16 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": null,
+  "rollout_undo": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "s8",
+    "name": "s8-web",
+    "replica_set": null,
+    "to_revision": 1
+  },
+  "expect": {
+    "right": true,
+    "why": "The version before the bad one was healthy."
+  }
+}

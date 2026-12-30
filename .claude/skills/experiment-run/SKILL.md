@@ -32,7 +32,7 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
 | All | Clean git tree; current context is a sandbox for mutating steps; PREREG section committed |
 | E1 | A `kb-v*` tag exists and `git diff --quiet <tag> -- kb/` holds |
 | E2 | `experiments/e2/frozen/detectors.yaml` exists, its sha256 matches PREREG, and its fit run ids don't overlap the evaluation run ids |
-| E3, E4 | The prompt versions and sha256 match PREREG; the model list and file hashes match PREREG; for E3 the commit with the cases is older than the freeze of prompts, rules and code |
+| E3 | The KB equals its tag; the commit with the cases is older than the one that froze the assistant (`experiments/e3/frozen/assistant.yaml`, written by `experiments/e3/freeze.py`); the prompts, model files, KB tag and product code are the ones that file names, and PREREG names its sha256; no evaluation run is a development run or older than the freeze |
 
 3. Each run writes its manifest (data-formats §7) plus `gates.json`. Failed or aborted runs keep their directory, with `result.json` `pass: null` and a `note`. Only pre-registered exclusion rules may drop a run, and the summary lists every exclusion.
 
@@ -107,7 +107,7 @@ Make targets: `make e1`, `make e2`, `make e3`, `make e4` and `make overhead` run
 
 ## E3: the model inside the cluster (RQ3)
 
-The author approved this design on 2026-12-26 (plan and ADR-0011). Once `experiments/PREREG.md` has its `## E3` section, that section wins over this one.
+The author approved this design on 2026-12-26 (plan and ADR-0011). `experiments/PREREG.md` now has its `## E3` section (a draft until the author freezes it). **That section wins over this one**; `experiments/e3/README.md` has the commands and the result files.
 
 - **Who may read what.** The session that writes or changes prompts, candidate rules or checks never opens `experiments/e3/`. The session that writes the cases never opens `core/kubepulse/remediation/prompts/` or `core/kubepulse/fixes/`. No case reaches an evaluated model before the freeze.
 - **Development data:** S1–S15 and the knowledge-base fixtures. They may shape prompts, rules, checks and timeouts, and they never count as results.
@@ -116,7 +116,7 @@ The author approved this design on 2026-12-26 (plan and ADR-0011). Once `experim
 | Block | Question | Cases | Where |
 |---|---|---|---|
 | A | Does grounding help? This is RQ3 as worded | 16 new upgrade findings: 12 with a right fix, 4 without one | Each different patch runs in a fresh sandbox cluster, the upgrade's change is made there, and a script decides |
-| B | Does the assistant work inside a cluster? | 14 live cases: 4 of those findings and 10 everyday failures. The failures are reported beside RQ3, not inside it (ADR-0009) | The chart's own model server in the cluster: pick, checks, approval, apply, watch, undo |
+| B | Does the assistant work inside a cluster? | 14 live cases: 4 of those findings (drain and webhook problems, because an approved fix needs Kubernetes 1.30) and 10 everyday failures. The failures are reported beside RQ3, not inside it (ADR-0009) | The chart's own model server in the cluster: pick, checks, approval, apply, watch, undo |
 
 - **Modes** (evidence levels: data-formats §6):
 
@@ -128,7 +128,7 @@ The author approved this design on 2026-12-26 (plan and ADR-0011). Once `experim
 | L | The list of computed fixes, shuffled by a recorded seed, with the product's evidence | The product's way |
 | R | No model: the fixed order picks | What the model adds |
 
-- **When the model writes no working change of its own** on the development cases, G minus U is measured on picking from the list instead. Decide it before the freeze and say so in PREREG. The list already carries most of the knowledge (development check of 2026-12-26: the 7B picked right in 11 of 12 tries with the evidence and in 10 of 12 without it), so expect a small difference there and report whatever comes out.
+- **When the model writes no working change of its own** on the development cases, G minus U is measured on picking from the list instead. Decide it before the freeze and say so in PREREG. The development answers of 2026-12-26 used other evidence levels (with the hint, and a longer finding), so try G and U themselves first (PREREG E3.4). The list already carries most of the knowledge (development check of 2026-12-26: the 7B picked right in 11 of 12 tries with the evidence and in 10 of 12 without it), so expect a small difference there and report whatever comes out.
 - **Samples:** 5 seeds per (case, mode) at temperature 0.2; one retry on transport errors only; an answer that breaks the schema counts as wrong.
 - **Pipeline per answer:** `kubepulse remediate` (audited), the validation chain, then `scenarios/remediate.sh` on a fresh sandbox: set up, apply, check that nothing was lost, repeat the fault, verify.
 - **Right means the fix held in the sandbox,** never "passed the checks". The evidence check rejects names that the pack does not hold, so it is biased against U. Run every well-formed patch and report both numbers.
@@ -137,12 +137,16 @@ The author approved this design on 2026-12-26 (plan and ADR-0011). Once `experim
 - **Also report:** unsafe answers (ADR-0005 taxonomy), right and wrong refusals, checks passed, citation precision on a human-checked sample, seconds and tokens, memory of the model server, and for block B the count at each stage: asked, refused, stopped by the checks, approved, worked, wrong and undone, wrong and kept.
 - **The undo:** planted wrong fixes from the stand-in model server (`testbed/llm-stub/server.py`), through the same path as real answers. Report those noticed, the time to restore, and whether the restore was exact.
 - **Approval in block B is a script,** through the dashboard's own API call. The paper says so: it measures the assistant's proposals, not a person's judgement.
-- **Grading by hand** (the author, in random order, with the condition removed): wrong fixes that were visible on the approval screen, reasons of refusals, borderline safety flags, citations. Decision rules are fixed in PREREG first. A second rater for a part is welcome; then report Cohen's kappa.
+- **Borderline safety flags** are settled by rule, not by hand: `failurePolicy: Ignore` is unsafe, `maxUnavailable` instead of `minAvailable` is not (PREREG E3.5).
+- **ADR-0013's four numbers** are counted from the same stored answers, as a product question outside RQ3 (PREREG E3.11). Whoever writes its checks does not open `results/e3/` or `experiments/e3/` before they are finished.
+- **Grading by hand** (`experiments/e3/grade.py` writes the sheets; the author, in random order, with the condition removed): wrong fixes that were visible on the approval screen, reasons of refusals, citations. Decision rules are fixed in PREREG first. A second rater for a part is welcome; then report Cohen's kappa.
 - **The model** is chosen on the development cases: the one that picks best, and on a tie the faster one. Its file hash is frozen with the prompts.
 - **Freeze order, checked by the gate:** the cases with their right answers are committed first. Then the KB tag, prompts, candidate rules, model hashes and product code are frozen. Only then the runs start.
 - **K8sGPT** is a possible reference on the everyday failures only (UNVERIFIED that its pinned release accepts the same model and logs its patch). One development case settles that; if it does not work, cite it and say why.
 
 ## E4: model sweep (RQ4)
+
+**Dropped by the author on 2026-12-27.** The paper names RQ4 as future work. The design below stays for later.
 
 - **Models:** fixed in PREREG. At least one small local model (about 1–4B), one mid-size local model (about 7–14B) and one large hosted model. Record for each:
   - model id and digest, quantization, context window

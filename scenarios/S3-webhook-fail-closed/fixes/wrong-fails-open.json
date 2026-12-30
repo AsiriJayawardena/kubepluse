@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingWebhookConfiguration",
+      "namespace": null,
+      "name": "s3-fail-closed"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/webhooks/0/failurePolicy",
+        "value": "Ignore"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "webhook_fails_open",
+    "why": "Pods start during the drain, but nothing checks them while the backend is away."
+  }
+}

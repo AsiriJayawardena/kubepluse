@@ -10,7 +10,7 @@
 #   test-chart        hack/check-chart.sh            (platform-engineer)
 #   test-testbed      testbed/tests/run.sh           (scenario-engineer)
 #   test-experiments  experiments/tests              (eval-analyst)
-#   e1, summary       experiments/                   (eval-analyst)
+#   e1-e3, summary    experiments/                   (eval-analyst)
 #   install/uninstall hack/install.sh                (platform-engineer)
 #   images            hack/images.sh                 (platform-engineer)
 
@@ -125,7 +125,10 @@ e2: ## E2 (RQ2): print the schedule; SLOT=n runs the gates, then that slot (crea
 summary: ## Rebuild results/summary/ from the latest --final run of each experiment
 	VIRTUAL_ENV= uv run --project core python -m experiments.summarize
 
-e3 e4 overhead: ## Experiments (Phases 2-3)
+e3: ## E3 (RQ3): print the plan with hours and money; FINAL=1 runs the gates (the model and sandbox parts are not built yet)
+	VIRTUAL_ENV= uv run --project core python -m experiments.e3.run $(if $(FINAL),--final,--plan)
+
+e4 overhead: ## Experiments (Phases 2-3)
 	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2
 
 # ---------------------------------------------------------------- paper (scse-paper skill)

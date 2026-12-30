@@ -3,6 +3,7 @@
     VIRTUAL_ENV= uv run --project core python -m experiments.summarize          # latest --final runs
     VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 RUN_DIR  # one run
     VIRTUAL_ENV= uv run --project core python -m experiments.summarize e2          # results/e2/final/slot-*
+    VIRTUAL_ENV= uv run --project core python -m experiments.summarize e3 RUN_DIR  # results/e3/final/<run-id>
     VIRTUAL_ENV= uv run --project core python -m experiments.summarize e1 RUN_DIR --allow-dev
                                                           # a dev run, into RUN_DIR/summary-dev/
 
@@ -27,6 +28,7 @@ from experiments.common.manifest import read_jsonl, sha256_file
 from experiments.common.normalize import BASELINES, SCORED_CATEGORIES, TOOLS
 from experiments.common.tables import Table, fmt_ci
 from experiments.e2.tables import final_slots, summarize_e2
+from experiments.e3.tables import summarize_e3
 
 REPO = Path(__file__).resolve().parents[1]
 RESULTS = REPO / "results"
@@ -567,7 +569,7 @@ def summarize_e1(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
     return paths
 
 
-SUMMARIZERS = {"e1": summarize_e1, "e2": summarize_e2}
+SUMMARIZERS = {"e1": summarize_e1, "e2": summarize_e2, "e3": summarize_e3}
 
 
 def run_mode(exp: str, run_dir: Path) -> str | None:

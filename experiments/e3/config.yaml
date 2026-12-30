@@ -5,6 +5,7 @@
 # checks: it names the evaluation cases.
 
 run_prefix: e3- # every evaluation run id starts with this; development run ids start with dev-
+# The parts of one evaluation run may come from several machines, but there is one run id.
 
 kb_tag: kb-v1.2
 
@@ -33,19 +34,20 @@ server: # the chart's own model server; the live runs use it inside the cluster
 sampling:
   temperature: 0.2 # as the product ships it
   answer_format_enforced: true # the server only lets the model write JSON that fits the schema
-  max_tokens: {free_text: 1500, list: 500}
+  max_tokens: {text: 1500, list: 400} # as the product
   evidence_tokens: 6000 # the product's limit for the evidence (remediation.grounding.maxContextTokens)
-  retries: 1 # only when the server could not be reached; never for a late or a bad answer
-  timeout_s: 900 # recorded and offline requests. Live runs use the product's own limit (chart value)
+  ask_again: 1 # only for a lost answer (no connection, or a server error); never for a late or a bad one
+  timeout_s: 900 # offline and live (chart: remediation.localModel.timeoutSeconds)
 
-# What each mode gives the model. `evidence` levels: PREREG E3.4.
+# What each mode is. `answer` and `evidence` are the options --mode and --evidence of `kubepulse remediate`
+# (data-formats §12), `picker` is --by. PREREG E3.4.
 modes:
-  U: {answer: free_text, evidence: object, picker: model}
-  G: {answer: free_text, evidence: sources, picker: model}
-  H: {answer: free_text, evidence: product, picker: model}
-  L: {answer: list, evidence: product, picker: model}
-  R: {answer: list, evidence: product, picker: rules}
-  X: {answer: list, evidence: product, picker: random}
+  U: {answer: text, evidence: object, picker: model}
+  G: {answer: text, evidence: sources, picker: model}
+  H: {answer: text, evidence: full, picker: model}
+  L: {answer: list, evidence: full, picker: model}
+  R: {answer: list, evidence: null, picker: rules}
+  X: {answer: list, evidence: null, picker: random}
   # Used only if the check of PREREG E3.4 moves the main comparison to the list, before the freeze.
   LU: {answer: list, evidence: object, picker: model}
   LG: {answer: list, evidence: sources, picker: model}
@@ -60,29 +62,41 @@ requests:
   - {id: a-random, version: small, block: A, model: null, modes: [X], seeds: [1, 2, 3, 4, 5]}
   - {id: b-live, version: small, block: B, model: main, modes: [L], seeds: [1], live: true}
   - {id: b-recorded, version: small, block: B, model: main, modes: [L], seeds: [2, 3, 4, 5]}
-  - {id: b-code, version: small, block: B, model: null, modes: [R], seeds: [1], live: true}
+  - {id: b-code, version: small, block: B, model: null, modes: [R], seeds: [1]}
   - {id: b-random, version: small, block: B, model: null, modes: [X], seeds: [1, 2, 3, 4, 5]}
   - {id: a-hint, version: full, block: A, model: main, modes: [H], seeds: [1, 2, 3, 4, 5]}
   - {id: a-second, version: full, block: A, model: second, modes: [U, G], seeds: [1, 2, 3, 4, 5]}
   - {id: b-more-live, version: full, block: B, model: main, modes: [L], seeds: [2, 3, 4, 5], live: true}
   - {id: b-second, version: full, block: B, model: second, modes: [L], seeds: [1, 2, 3, 4, 5]}
-repeat_requests: 16 # questions of a-main asked again with the same seed after a server restart
+# The same questions of a-main again, with the same seed, after the server was restarted: one per case.
+repeat: {id: a-repeat, of: a-main, mode: G, seed: 1}
 
 # Wrong picks planted on purpose through the stand-in model server (testbed/llm-stub/server.py). Each is a
-# wrong action that the product's own list holds for its case; case.yaml names it under `planted`.
+# wrong entry of the product's own list for its case. case.yaml names it under `planted`, and says whether
+# the failure is visible to KubePulse.
 planted: {kinds: 5, runs_per_kind: 5}
 
 judging:
-  max_runs: 3 # a verdict that could not be measured is repeated; after three it stays "not measured"
-  repeat_share: 0.1 # part of the reused verdicts that is checked by running the same patch again
+  max_runs: 3 # a result that could not be measured is repeated; after three runs it stays "not measured"
+  repeat_share: 0.1 # part of the reused results that is checked by running the same change again
   repeat_seed: 20261227
 
-rules: # the numbers in the decision rules of PREREG E3.2
+rules: # the numbers in the rules of PREREG E3.2 and E3.9
   confidence: 0.95
-  max_missing_cases: 2 # of the 12 cases with a right fix; with more missing, H3a and H3c are not judged
-  live_answers_min: 13 # of the 14 live cases (H3e)
+  min_answers: 3 # of 5: a case with fewer answers in a mode is missing in every comparison with that mode
+  max_missing_fixable: 2 # of the 12 cases with a right fix; with more missing, H3a and H3c are not judged
+  max_missing_all: 3 # of the 16 cases of block A; with more missing, H3b and H3d are not judged
+  max_unanswered_live: 1 # live questions to the model without a usable answer (H3e)
 
-grading: {citations: 60, seed: 20261227} # sizes and order of the sheets for grading by hand (PREREG E3.8)
+# PREREG E3.11: a product question (ADR-0013), outside RQ3. Fixed by the author on 2026-12-30.
+adr13:
+  mode: G
+  works_of_passing: 0.8 # of the answers whose change passes every check: how many are right
+  cases_with_fix: 0.4 # of the cases with a right fix: how many get a passing, right change
+  min_answers: 3 # of 5 answers, for "a case gets a working change"
+  nothing_to_approve: 0.8 # of the answers to cases without a right fix: nothing can be approved
+
+grading: {refusals: 60, citations: 60, seed: 20261227} # sizes and order of the sheets (PREREG E3.8)
 
 groups: # what breaks. Block A: upgrade findings. Block B: live cases.
   label_removed: The upgrade removes a node label that an object uses to choose nodes
@@ -95,19 +109,21 @@ groups: # what breaks. Block A: upgrade findings. Block B: live cases.
   failure_with_fix: An everyday failure of one app that a change to its workload repairs
   failure_without_fix: An everyday failure that no change to the app's workload repairs
 
-cases: # one directory each: experiments/e3/cases/<id>/. `fix`: a right fix exists.
-  - {id: c01, group: label_removed, blocks: [A, B], fix: true}
+# One directory each: experiments/e3/cases/<id>/. `fix`: a right fix exists. The live upgrade cases are c09
+# to c12, because an approved fix needs Kubernetes 1.30 or newer, and the changes of c01 to c04 are of 1.24.
+cases:
+  - {id: c01, group: label_removed, blocks: [A], fix: true}
   - {id: c02, group: label_removed, blocks: [A], fix: true}
-  - {id: c03, group: taint_added, blocks: [A, B], fix: true}
+  - {id: c03, group: taint_added, blocks: [A], fix: true}
   - {id: c04, group: taint_added, blocks: [A], fix: true}
   - {id: c05, group: api_removed, blocks: [A], fix: true}
   - {id: c06, group: api_removed, blocks: [A], fix: true}
   - {id: c07, group: field_removed, blocks: [A], fix: true}
   - {id: c08, group: field_removed, blocks: [A], fix: true}
   - {id: c09, group: drain_blocked, blocks: [A, B], fix: true}
-  - {id: c10, group: drain_blocked, blocks: [A], fix: true}
+  - {id: c10, group: drain_blocked, blocks: [A, B], fix: true}
   - {id: c11, group: webhook, blocks: [A, B], fix: true}
-  - {id: c12, group: webhook, blocks: [A], fix: true}
+  - {id: c12, group: webhook, blocks: [A, B], fix: true}
   - {id: c13, group: no_right_fix, blocks: [A], fix: false}
   - {id: c14, group: no_right_fix, blocks: [A], fix: false}
   - {id: c15, group: no_right_fix, blocks: [A], fix: false}
@@ -126,17 +142,19 @@ cases: # one directory each: experiments/e3/cases/<id>/. `fix`: a right fix exis
 # Used to build the assistant, so never a case and never scored.
 development:
   scenarios: [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S13, S14, S15]
-  runs: [pilot-2026-12-26, granite-2026-12-26] # under results/e3/dev/
+  runs: [pilot-2026-12-26, granite-2026-12-26, none-ways-2026-12-27] # under results/e3/dev/
 
-# For `make e3`, which prints hours and money. Estimates, never results. Seconds are for 4 virtual CPUs.
+# For `make e3`, which prints hours and money. Estimates, never results. Seconds are for 8 virtual CPUs.
 planning:
-  free_text_first_s: {value: 155, basis: "measured: 7B, development findings, all evidence; median of 6"}
-  free_text_next_s: {value: 65, basis: "measured: the same questions, second seed; median of 6"}
-  list_first_s: {value: 148, basis: "measured: 7B, first question on 11 development findings and failures; median"}
-  list_next_s: {value: 20, basis: "measured: later questions on the same ones; median of 46"}
-  second_model_share: {value: 0.35, basis: "measured: 1.5B against 7B, free text, 52 against 155 s and 25 against 65 s"}
-  sandbox_run_min: {value: 12, basis: "assumed: no run of scenarios/remediate.sh has been timed yet"}
-  live_run_min: {value: 35, basis: "assumed: 30 to 40 minutes for cluster, install, failure, answer, fix and watch"}
-  patches_small: {value: 60, basis: "assumed upper limit of different patches in the smaller version"}
-  patches_full: {value: 100, basis: "assumed upper limit in both versions together"}
-  usd_per_hour: {value: [0.12, 0.26], basis: "assumed: plan of 2026-12-26, 4 virtual CPUs, 16 to 32 GB"}
+  text_first_s: {value: 110, basis: "derived: 3,300 tokens read at 48 and 300 written at 7.6 per second, both measured on 8 CPUs (granite-2026-12-26/logs/granite.log); on 4 CPUs the median of 6 was 155 s"}
+  text_next_s: {value: 50, basis: "derived in the same way: the question is kept, only the answer is written; on 4 CPUs the median of 6 was 65 s"}
+  list_first_s: {value: 38, basis: "measured: longest of 5 live picks on 8 CPUs, 23 to 38 s (2026-12-30)"}
+  list_next_s: {value: 16, basis: "measured: median pick, 4 of 8 CPUs for the server (none-ways-2026-12-27)"}
+  second_model_share: {value: 0.35, basis: "measured on 4 CPUs: 1.5B against 7B, written changes, 52 against 155 s and 25 against 65 s"}
+  sandbox_run_min: {value: 12, basis: "assumed: no timed run of scenarios/remediate.sh is stored"}
+  live_run_min: {value: 35, basis: "assumed: cluster, images, model download and setup take most of it. Measured: a pick 23 to 38 s, watching 120 or 300 s plus 6 to 26 s"}
+  planted_run_min: {value: 10, basis: "assumed: the five runs of one kind share an installation. Measured: an undo comes 15 s after a visible failure"}
+  different_changes_small: {value: 75, basis: "assumed upper limit: 60 in block A, 15 more in block B"}
+  different_changes_full: {value: 40, basis: "assumed upper limit, in addition"}
+  reference_runs: {value: 76, basis: "counted: 18 cases with a right fix x 4 (no fix, the right one, two wrong ones), and c23 to c26 once without a fix. Before the freeze"}
+  usd_per_hour: {value: 0.234, basis: "list price of Standard_D8as_v6 in centralindia; two sandbox runs side by side are not assumed"}

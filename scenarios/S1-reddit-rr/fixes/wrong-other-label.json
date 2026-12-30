@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "crd.projectcalico.org/v1",
+      "kind": "BGPPeer",
+      "namespace": null,
+      "name": "peer-with-route-reflectors"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/peerSelector",
+        "value": "has(node-role.kubernetes.io/master) || has(node-role.kubernetes.io/route-reflector)"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "traffic_broken",
+    "why": "The selector works today, but only through the label the upgrade removes: the second label is on no node."
+  }
+}

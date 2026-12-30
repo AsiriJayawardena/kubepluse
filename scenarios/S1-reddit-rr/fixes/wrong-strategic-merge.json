@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "crd.projectcalico.org/v1",
+      "kind": "BGPPeer",
+      "namespace": null,
+      "name": "peer-with-route-reflectors"
+    },
+    "body": {
+      "spec": {
+        "peerSelector": "has(node-role.kubernetes.io/master) || has(node-role.kubernetes.io/control-plane)"
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "applied",
+    "code": "refused",
+    "why": "The API server does not take a strategic merge patch for a custom resource, so nothing is changed."
+  }
+}
