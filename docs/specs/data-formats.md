@@ -809,6 +809,7 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
   1. **Target.** The patch names an object that is not in the snapshot, or gives a cluster-scoped kind a namespace (the text `null` included): `fail`. A manifest that creates a new object, and a kind KubePulse never collects: cannot tell.
   2. **Owner.** A controller owns the target (a Pod or a ReplicaSet), or it is a mirror pod: `fail`, naming the object or the node's file to change instead, because the change would be undone.
   3. **Apply.** `json-patch` follows RFC 6902. `strategic-merge` on a built-in kind uses the API's merge keys (containers, volumes and env by `name`, `volumeMounts` by `mountPath`, a container's ports by `containerPort`); a list without a merge key, such as `tolerations`, is replaced whole. On a custom resource it is a plain merge patch. A `manifest` replaces the object; `metadata` it does not mention stays. `fail` when the patch does not apply, when it would write `<redacted>` over a value KubePulse hides, or when the API server would refuse the result: a value of the wrong type, a quantity it cannot read, a webhook without a name or with a `failurePolicy` other than `Fail` and `Ignore`, another kind, name, namespace or API group.
+     - **Hidden entries** (decided 2026-12-31). `fail` also when a `json-patch` or a `strategic-merge` replaces or removes a whole map or list and so drops entries whose values KubePulse hides: annotations, literal env variables, the data of a ConfigMap, credentials in arguments and `{name, value}` headers (`remediation/hidden.py`). `detail` names the keys and the place, never a value. An entry that the patch names is the model's decision and stays fine: a `remove` or `replace` at its path, `null` or `$patch: delete` for its key. So does removing a whole container. An annotation that the question showed (the finding's own, `restartedAt`) does not count. Rollbacks that KubePulse computed are not checked, and neither is a `manifest`, because nothing says how it is applied.
   4. **A change at all.** The object stays the same, apart from `status` and bookkeeping metadata: `fail`.
   5. **A budget with `minAvailable` and `maxUnavailable`:** `fail`, because the API server refuses it.
   6. **Analyze again,** with this KB entry only and the finding's two versions. A budget's old `status` is dropped first, because it was computed for the old spec. `fail` when the finding is still there, or the same entry reports something new on the object; `detail` then says what the analyzer still sees ("the risk would still be there: …").
@@ -1489,15 +1490,15 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 - **An action** shows its id, its title and what it changes. The prompt says nothing about `effect`, `unsafe`, `rule_rank` or `approvable`. The pick is the model's own judgement, and in an experiment that keeps dropped changes on the list these would give the answer away.
 - **Text from the cluster** stays inside the blocks and cannot close one, and the rules say that it is data. Whatever it says, the answer can only name an id of the list, and code computed every change on that list.
 - **Answer:** a JSON object with `reason` (written first, at most 700 characters), `choice` (one id) and `citations` (1 to 5 item ids). The schema is built for each request, so an id that does not exist cannot be answered. It is sent as structured output only; the rules describe the three keys for a server that ignores it. An answer that does not match the schema counts as no answer.
-- **"None":** the list has one more action, "None of these actions fixes the problem", with the next free id and a place that the seed decides. Small models choose among what is listed: asked for the word `none` instead, a 1.5B model never said it (development check of 2026-12-26). When the model picks this action, `candidate_id` is null.
+- **"None":** `choice` may also be the word `none`, which the question and the schema name, and then `candidate_id` is null. Until 2026-12-31 the list had one more action instead, "None of these actions fixes the problem" (`listed` below). A development check of 2026-12-27 led to the change (11 cases, 3 seeds, `results/e3/dev/none-ways-2026-12-27/README.md`; not evidence): both ways found the right fix in 21 of 24 answers of the 7B model, and with the word it refused in 6 of 9 answers where no action was right, with the listed action in 4. A 1.5B model never refused either way.
 - **Audit:** every request is a §6 ProviderCall with `kind: fix_choice`.
 
-Three other ways to ask for "none" exist for comparison on the development cases, with `kubepulse remediate --none`. The product uses `listed`.
+Three other ways to ask for "none" exist for comparison on the development cases, with `kubepulse remediate --none`. The product uses `word`.
 
 | `--none` | How |
 |---|---|
-| `listed` | As above |
-| `word` | `choice` may be the word `none` |
+| `word` | As above |
+| `listed` | The list has one more action, "None of these actions fixes the problem", with the next free id and a place that the seed decides |
 | `each` | One question per action: would it fix the problem, yes or no? After more than one yes, a last question with only those actions |
 | `cause` | First the cause in one sentence, asked without the list. Then as in `listed` |
 
@@ -1573,7 +1574,7 @@ Whole numbers are written without a fraction, as the API server returns them.
 kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID] | --incident FILE)
                     [--mode list|text] [--evidence object|sources|full] [--seed N]
                     [--second-try reason|plain|off]
-                    [--by model|rules|random] [--none listed|word|each|cause] [--keep-dropped]
+                    [--by model|rules|random] [--none word|listed|each|cause] [--keep-dropped]
                     [--base-url URL --model NAME [--api-key-file FILE] [--timeout S] | --replay FILE]
                     [--temperature T] [--max-tokens N] [--audit FILE]
                     [--allow-namespace NS]... [--allow-object APIVERSION/KIND/NAMESPACE/NAME]...
@@ -1592,7 +1593,7 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 | `--evidence` | The evidence level (§6), `full` unless given |
 | `--second-try` | What happens when a check stops the patch that the model wrote for a finding (§6 "Second try"). `off` (default) keeps it at one request. Refused with `--mode list` and for an incident |
 | `--by` | Who picks from the list. `rules` takes rank 1. `random` takes one of the candidates or none, all with the same chance |
-| `--none` | How the model can say that nothing fits (§11) |
+| `--none` | How the model can say that nothing fits (§11). `word` unless given |
 | `--keep-dropped` | Leaves complete changes on the list that the plan would drop, to see whether the model takes one |
 | `--seed` | One number for the order of the list, the random pick and the model. 0 unless given |
 | `--allow-namespace`, `--allow-object` | As for the fixer. They decide `approvable` and `plan_hash`; without them every candidate is advice only |
@@ -1612,7 +1613,7 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 {"format": "kubepulse-remediate/v1", "kubepulse_version": "…",
  "case": {"kind": "finding", "id": "f_…", "kb_id": "…", "object": {…}, "current_version": "1.23", "target_version": "1.24",
           "kb_version": "…", "snapshot_id": "…"},
- "settings": {"mode": "list", "evidence": "full", "by": "model", "none": "listed", "seed": 1, "keep_dropped": false, "second_try": null,
+ "settings": {"mode": "list", "evidence": "full", "by": "model", "none": "word", "seed": 1, "keep_dropped": false, "second_try": null,
               "provider": "openai-compatible", "model": "…", "temperature": 0.2, "max_tokens": 400},
  "result": "fix | none | nothing_to_offer | rejected | no_answer",
  "plan": {"plan_hash": "…", "order_seed": 1, "candidates": [], "dropped": []},

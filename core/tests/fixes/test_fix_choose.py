@@ -50,8 +50,17 @@ from conftest import REPO_ROOT
 from openaistub import StubProvider, completion
 
 # Change these hashes only together with a new prompt version, or on purpose before the freeze.
-S1_PROMPT_SHA256 = "17208c9b1922a806ae2ae5b6090941c604b46b644de0facb749f7f1bef972aea"
-S14_PROMPT_SHA256 = "2b28fa577da9e8bd56bd5b3fa3ba1e13b80714d4b6d4ee781fccb6d04ded9408"
+PROMPT_SHA256: dict[NoneWay, tuple[str, str]] = {  # of S1 and of S14
+    "word": (  # the product since 2026-12-31
+        "3491e80b93e23fddf23f2aa3cd8668839cd7be1b130f9ff42b7a07fb1bf897c2",
+        "8a6ce926da8fab95db8ff30b177c7848078b7a1b54d8c15cf9b84674e00323b7",
+    ),
+    "listed": (
+        "17208c9b1922a806ae2ae5b6090941c604b46b644de0facb749f7f1bef972aea",
+        "2b28fa577da9e8bd56bd5b3fa3ba1e13b80714d4b6d4ee781fccb6d04ded9408",
+    ),
+}
+LISTED = ChooseConfig(none="listed")
 
 CASES: dict[str, Callable[[ChooseConfig], Prepared]] = {
     "S1": lambda config: prepare_case(real_kb(s1()), config),
@@ -106,10 +115,12 @@ def test_every_development_case_fits_the_prompt(name: str, level: EvidenceLevel,
     assert tokens <= PROMPT_TOKENS
 
 
-def test_the_prompts_of_two_cases_are_the_recorded_ones() -> None:
-    config = ChooseConfig()
-    assert prepare_case(s1(), config).pick().prompt_sha256 == S1_PROMPT_SHA256
-    assert s14().prepare(config).pick().prompt_sha256 == S14_PROMPT_SHA256
+@pytest.mark.parametrize("none", PROMPT_SHA256)
+def test_the_prompts_of_two_cases_are_the_recorded_ones(none: NoneWay) -> None:
+    config = ChooseConfig(none=none)
+    questions = (prepare_case(s1(), config).pick(), s14().prepare(config).pick())
+    assert tuple(q.prompt_sha256 for q in questions) == PROMPT_SHA256[none]
+    assert ChooseConfig().none == "word"
 
 
 def test_the_rules_come_first_and_are_always_the_same() -> None:
@@ -124,22 +135,22 @@ def test_the_answer_can_only_name_what_is_there() -> None:
     prepared = s14().prepare()
     schema = prepared.pick().schema
     assert list(schema["properties"]) == ["reason", "choice", "citations"]  # the reason is written first
-    assert schema["properties"]["choice"]["enum"] == list(prepared.actions)
+    assert schema["properties"]["choice"]["enum"] == [*prepared.actions, "none"]
     assert schema["properties"]["citations"]["items"]["enum"] == prepared.evidence.ids
     assert schema["additionalProperties"] is False
 
 
-def test_none_is_an_action_with_the_next_id_and_a_place_the_seed_decides() -> None:
+def test_as_an_action_none_has_the_next_id_and_a_place_the_seed_decides() -> None:
     places = Counter()
     for seed in range(40):
-        prepared = s7().prepare(seed=seed)
+        prepared = s7().prepare(LISTED, seed=seed)
         assert prepared.none_id == "A4"
         assert [k for k in prepared.actions if k != "A4"] == ["A1", "A2", "A3"]  # the list keeps its order
         assert prepared.actions["A4"] == "None of these actions fixes the problem"
         places[list(prepared.actions).index("A4")] += 1
     assert set(places) == {0, 1, 2, 3}
-    assert s7().prepare(seed=3).pick().prompt_sha256 == s7().prepare(seed=3).pick().prompt_sha256
-    assert s7().prepare(seed=3).pick().prompt_sha256 != s7().prepare(seed=4).pick().prompt_sha256
+    hashes = [s7().prepare(LISTED, seed=seed).pick().prompt_sha256 for seed in (3, 3, 4)]
+    assert hashes[0] == hashes[1] != hashes[2]
 
 
 def test_an_action_shows_what_changes_but_not_what_the_checks_found() -> None:
@@ -218,9 +229,10 @@ def test_a_wrong_pick_is_kept_as_it_is() -> None:
     assert (choice.by, choice.candidate_id, choice.agrees_with_rules) == ("model", other, False)
 
 
-def test_none_of_them() -> None:
-    prepared = s7().prepare()
-    choice, _ = choose(prepared, pick("A4", reason="The setting in the ConfigMap has to be put back."))
+@pytest.mark.parametrize(("way", "said"), [("word", "none"), ("listed", "A4")])
+def test_none_of_them(way: NoneWay, said: str) -> None:
+    prepared = s7().prepare(ChooseConfig(none=way))
+    choice, _ = choose(prepared, pick(said, reason="The setting in the ConfigMap has to be put back."))
     assert (choice.by, choice.candidate_id, choice.error) == ("model", None, None)
     assert choice.explanation == "The setting in the ConfigMap has to be put back."
     assert not choice.agrees_with_rules
@@ -230,7 +242,7 @@ def test_none_of_them() -> None:
     ("answer", "says"),
     [
         (pick("A7"), "choice: 'A7' is not one of"),
-        (pick("none"), "choice: 'none' is not one of"),
+        (pick("None"), "choice: 'None' is not one of"),
         (pick("A1", cites=("K9",)), "citations/0"),
         (pick("A1", cites=()), "citations"),
         ({"choice": "A1", "citations": ["I1"]}, "'reason' is a required property"),
@@ -281,9 +293,7 @@ def test_a_server_that_ignores_the_schema_is_checked_here() -> None:
         choice = asyncio.run(ask(prepared, provider))
         sent = stub.requests[0].body
     assert choice.by == "rules"
-    assert sent["response_format"]["json_schema"]["schema"]["properties"]["choice"]["enum"] == list(
-        prepared.actions
-    )
+    assert sent["response_format"]["json_schema"]["schema"]["properties"]["choice"]["enum"] == ["A1", "none"]
     assert sent["max_tokens"] == 400
 
 
@@ -334,7 +344,7 @@ def test_names_and_addresses_never_leave_the_cluster() -> None:
     for private in ("10.1.2.3", "s7-prod"):
         assert private not in sent
     assert "NS_1/s7-mem" in sent
-    choice, _ = choose(prepared, pick("A4", reason="NS_1 needs more memory at IP_1."))
+    choice, _ = choose(prepared, pick("none", reason="NS_1 needs more memory at IP_1."))
     assert choice.explanation == "s7-prod needs more memory at 10.1.2.3."
 
 
@@ -345,8 +355,9 @@ def judged(answer: str, reason: str = "Because.") -> dict[str, Any]:
     return {"reason": reason, "answer": answer, "citations": ["I1"]}
 
 
-def test_the_word_none() -> None:
-    prepared = s14().prepare(ChooseConfig(none="word"))
+def test_the_word_none_is_what_the_product_asks_for() -> None:
+    prepared = s14().prepare()
+    assert prepared.none_id is None
     assert list(prepared.actions) == ["A1"]
     assert prepared.pick().schema["properties"]["choice"]["enum"] == ["A1", "none"]
     choice, _ = choose(prepared, pick("none"))

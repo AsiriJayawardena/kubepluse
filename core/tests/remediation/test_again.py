@@ -185,6 +185,17 @@ def test_a_crash_of_the_checks_is_not_an_objection(monkeypatch: pytest.MonkeyPat
     assert outcome.error == "validation: internal error (RuntimeError)"
 
 
+def test_a_question_that_cannot_be_built_costs_the_second_try_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*_: Any, **__: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("kubepulse.remediation.engine.safe_detail", crash)
+    provider = Answers(SAME, s1_answer())
+    outcome, _ = run(provider)
+    assert (len(provider.asked), result(outcome)) == (1, "stopped")
+    assert outcome.note == "no second try: internal error (RuntimeError)"
+
+
 # ---------------------------------------------------------------- time
 
 

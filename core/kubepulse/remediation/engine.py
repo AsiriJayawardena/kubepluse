@@ -275,9 +275,22 @@ async def suggest(
     if deadline is not None and deadline - time.monotonic() < config.answer_seconds:
         outcome.note = NO_TIME
         return outcome
-    again = await asyncio.to_thread(
-        _second_messages, first, first.chain, first.result.content, config, pack, redactor, snapshot, finding
-    )
+    try:
+        again = await asyncio.to_thread(
+            _second_messages,
+            first,
+            first.chain,
+            first.result.content,
+            config,
+            pack,
+            redactor,
+            snapshot,
+            finding,
+        )
+    except Exception as exc:  # noqa: BLE001 - it costs the second try, not the answer that is there
+        log.warning("the second question failed with %s", exc.__class__.__name__)
+        outcome.note = f"no second try: internal error ({exc.__class__.__name__})"
+        return outcome
     if on_second_try is not None:
         await on_second_try(outcome)
     second = Try(2, AGAIN, again)

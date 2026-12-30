@@ -511,6 +511,9 @@ expect_render_failure "pull-request mode without tokenSecret" \
 expect_render_failure "pull-request mode without repo" \
   "kubepulse: remediation.mode=pull-request requires" \
   --set remediation.mode=pull-request --set remediation.gitops.tokenSecret=kubepulse-git
+expect_render_failure "remediation.suggest.secondTry=plain (only for kubepulse remediate)" \
+  "secondTry" \
+  --set remediation.suggest.secondTry=plain
 expect_render_failure "existing-prometheus without prometheusUrl" \
   "kubepulse: collection.mode=existing-prometheus requires collection.prometheusUrl" \
   --set collection.mode=existing-prometheus

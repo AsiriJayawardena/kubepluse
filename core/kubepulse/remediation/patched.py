@@ -237,6 +237,10 @@ def patched_object(obj: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str
     else:
         out = _merge_plain(base, body, ())
     if out is not None:
+        if fmt != "manifest":
+            # `data` holds the hidden keys now. The list of their names would bring back a key that the
+            # patch took away.
+            out.pop(REDACTED_KEYS_FIELD, None)
         _keep_identity(obj, out)
     return out
 

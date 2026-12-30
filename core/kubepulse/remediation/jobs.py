@@ -37,6 +37,7 @@ from typing import Any, Final
 from kubepulse.kb.loader import KnowledgeBase
 from kubepulse.remediation.credentials import ApiKeyFile
 from kubepulse.remediation.engine import (
+    NO_TIME,
     EngineConfig,
     Outcome,
     Try,
@@ -424,7 +425,7 @@ class RemediationJobs:
     def _count_second_try(self, job_id: str, outcome: Outcome) -> None:
         if outcome.note is not None:
             log.info("remediation %s: %s", job_id, outcome.note)
-            SECOND_TRIES.labels(result="no_time").inc()
+            SECOND_TRIES.labels(result="no_time" if outcome.note == NO_TIME else "no_answer").inc()
         elif len(outcome.tries) > 1:
             chain = outcome.tries[1].chain
             answered = chain is not None and outcome.tries[1].answered

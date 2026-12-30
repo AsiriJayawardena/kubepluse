@@ -4359,6 +4359,11 @@ export interface components {
             state: "queued" | "running" | "completed" | "failed";
             /** @description null until completed, and when the answer failed the schema step. */
             suggestion?: components["schemas"]["Suggestion"] | null;
+            /**
+             * Tries
+             * @description How often the model was asked: 2 when a check stopped its first patch and it got a second try (remediation.suggest.secondTry). suggestion and validation are those of the answer that counts. null until the first answer was checked, and for jobs from before this field.
+             */
+            tries?: number | null;
             /** @description null until completed. */
             validation?: components["schemas"]["ValidationReport"] | null;
         };

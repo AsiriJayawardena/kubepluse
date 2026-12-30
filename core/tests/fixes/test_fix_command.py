@@ -113,10 +113,9 @@ def test_a_model_picks_and_the_record_is_complete(tmp_path: Path) -> None:
 
 
 def test_none_of_them_is_a_result() -> None:
-    plan = run(s7(), by="rules")["plan"]
-    none_id = f"A{len(plan['candidates']) + 1}"
-    document = run(s7(), Answers(answer(none_id)))
+    document = run(s7(), Answers(answer("none")))
     assert document["result"] == "none"
+    assert document["settings"]["none"] == "word"
     assert document["choice"]["candidate_id"] is None
     assert document["fix"] is None
 

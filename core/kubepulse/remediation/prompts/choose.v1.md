@@ -3,7 +3,8 @@
      choose.v2.md, never here. Sections are split on the "section:" comments below. {{items}} and {{actions}}
      are filled in by kubepulse/fixes/choose.py; nothing else in this file is a placeholder.
      "system" is the same text in every request, so a model server can reuse it. "evidence" comes next. The
-     product then asks with "actions" and "pick"; the other sections are the ways to ask it is compared with. -->
+     product then asks with "actions" and "pick_or_none"; the other sections are the ways to ask it is compared
+     with. -->
 <!-- section: system -->
 You help a person repair a Kubernetes cluster. KubePulse, a monitoring tool, found a problem, collected evidence and computed a few possible actions. You judge them. A person approves an action before anything changes.
 

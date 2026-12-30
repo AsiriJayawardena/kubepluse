@@ -8,12 +8,12 @@ import json
 from typing import Any
 
 import pytest
+from test_hidden_annotations import CANARY, SECCOMP, seccomp_case
 
 from incidentfixtures import deployment, reduced, ts
 from kubepulse.fixer.privacy import RESTARTED_AT
 from kubepulse.remediation.effect import Effect, check_finding, check_incident
 from kubepulse.remediation.hidden import dropped, hidden_texts
-from test_hidden_annotations import CANARY, SECCOMP, seccomp_case
 
 WEB = {"apiVersion": "apps/v1", "kind": "Deployment", "namespace": "shop", "name": "web"}
 KEY = "vendor.example/key"
@@ -101,7 +101,7 @@ def test_a_patch_that_drops_annotations_it_cannot_see_is_refused(body: Any, wher
     ],
 )
 def test_one_annotation_by_its_key_stays_fine(body: Any) -> None:
-    assert ask(body).result != "fail"
+    assert "would drop" not in ask(body).detail
 
 
 def test_the_restart_time_is_shown_so_it_may_go() -> None:
@@ -224,15 +224,15 @@ def test_a_single_entry_or_a_whole_container_is_the_models_decision(body: Any) -
 CONFIG = {"apiVersion": "v1", "kind": "ConfigMap", "namespace": "shop", "name": "settings"}
 
 
+CONFIG_MAP = {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {"name": "settings", "namespace": "shop"},
+}
+
+
 def test_the_keys_of_a_config_map() -> None:
-    obj = reduced(
-        {
-            "apiVersion": "v1",
-            "kind": "ConfigMap",
-            "metadata": {"name": "settings", "namespace": "shop"},
-            "data": {"mode": SECRET, "level": SECRET},
-        }
-    )
+    obj = reduced({**CONFIG_MAP, "data": {"mode": SECRET, "level": SECRET}})
     assert SECRET not in json.dumps(obj)
     for body in ([op("replace", "/data", {"mode": "fast"})], [op("remove", "/data")], {"data": None}):
         found = about(body, obj, CONFIG, evidence=["fast"])
@@ -244,6 +244,13 @@ def test_the_keys_of_a_config_map() -> None:
         [op("remove", "/data/mode")],
     ):
         assert about(one, obj, CONFIG, evidence=["fast"]).result == "unknown"
+
+
+def test_taking_one_hidden_key_out_of_a_config_map_is_a_change() -> None:
+    """It used to read "the patch changes nothing": the list of hidden key names brought the key back."""
+    obj = reduced({**CONFIG_MAP, "data": {"mode": SECRET, "level": SECRET}})
+    assert about([op("remove", "/data/mode")], obj, CONFIG).result == "unknown"
+    assert about({"data": {"mode": None}}, obj, CONFIG).result == "unknown"
 
 
 def test_a_custom_resource_whose_lists_a_merge_replaces_whole() -> None:

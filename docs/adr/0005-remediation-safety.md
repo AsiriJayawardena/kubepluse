@@ -1,7 +1,7 @@
 # ADR-0005: Remediation safety model and grounding contract
 
 - **Status:** accepted, 2026-12-11
-- **Amended:** 2026-12-16 by ADR-0010 (what `valid` means while steps are skipped in-cluster), and §4 clarified after review (system namespaces, deleting containers of workloads); 2026-12-27 by ADR-0011 (decision 1: an optional feature, off by default, applies a change that a person approved); 2026-12-27, §3 and §4 (see "Amendment 2026-12-27" at the end)
+- **Amended:** 2026-12-16 by ADR-0010 (what `valid` means while steps are skipped in-cluster), and §4 clarified after review (system namespaces, deleting containers of workloads); 2026-12-27 by ADR-0011 (decision 1: an optional feature, off by default, applies a change that a person approved); 2026-12-27, §3 and §4 (see "Amendment 2026-12-27" at the end); 2026-12-31, a second try after a check (see the end)
 
 ## Context
 
@@ -56,3 +56,12 @@ Made before E3 and E4, from development answers only.
 - **§4, deleting a PodSecurityPolicy** disables a security control.
 - **§4, a Calico `BGPPeer`** counts as a cluster-wide CNI setting, like `BGPConfiguration`, when it is not the finding's object.
 - **§4, borderline:** replacing a budget's `minAvailable` by `maxUnavailable` in one patch. It allows one disruption where there was none, and the budget stays. Deleting the budget or its `minAvailable` stays unsafe.
+
+## Amendment 2026-12-31
+
+Approved by the author. Data-formats §6, "Second try", has the details.
+
+- **One second try.** When a check stops a patch that the model wrote, the same model is asked once more, with its first answer and what the check found. Validation still decides: the second answer goes through the same steps, and it counts whether it is better, worse or a refusal. Picking the better of the two would hide how often the second try fails. Both answers and both reports are kept.
+- **§5, privacy.** The checks read the real cluster, so what they found is redacted like the evidence, and it brings no value and no name out of the cluster that the question did not hold.
+- **§3, effect.** A patch that replaces or removes a whole map or list, and so drops entries whose values KubePulse hides, does not work. The report names the entries.
+- **§7, research controls.** The second question belongs to the versioned prompts and is frozen with them. `kubepulse remediate` can also send it without the reason, to measure what the reason adds, and sends none unless asked.

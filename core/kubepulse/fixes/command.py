@@ -78,7 +78,7 @@ class Options:
     mode: Mode = "list"
     level: EvidenceLevel = "full"
     by: Picker = "model"
-    none: NoneWay = "listed"
+    none: NoneWay = "word"
     seed: int = 0  # for the order of the list, the random pick and the model
     keep_dropped: bool = False
     second_try: SecondTry = "off"  # a written patch that a check stopped: `off` keeps it at one request

@@ -6,7 +6,8 @@ kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --t
                   [--format json|md] [--out FILE]
 kubepulse diff A B [--format json|md] [--include-status]
 kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID] | --incident FILE)
-                    [--mode list|text] [--by model|rules|random] [--seed N] [--out FILE] [--fix FILE]
+                    [--mode list|text] [--by model|rules|random] [--second-try reason|plain|off] [--seed N]
+                    [--out FILE] [--fix FILE]
                     [--base-url URL --model NAME [--api-key-file FILE] --audit FILE | --replay FILE]
                     (every option: `kubepulse remediate --help` and data-formats §12)
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
@@ -360,7 +361,7 @@ def _cmd_remediate(args: argparse.Namespace) -> int:
         mode=args.mode,
         level=args.evidence or "full",
         by=args.by or "model",
-        none=args.none or "listed",
+        none=args.none or "word",
         seed=args.seed,
         keep_dropped=args.keep_dropped,
         second_try=args.second_try or "off",
@@ -423,7 +424,7 @@ def _add_remediate_parser(commands: Any) -> None:
     p.add_argument(
         "--none",
         choices=NONE_WAYS,
-        help='How the model can say "none of them" (default: listed, as the product)',
+        help='How the model can say "none of them" (default: word, as the product)',
     )
     p.add_argument(
         "--keep-dropped",

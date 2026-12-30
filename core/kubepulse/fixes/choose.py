@@ -74,7 +74,7 @@ class ChooseConfig:
     mask: tuple[str, ...] = ("ips", "hostnames", "tokens")
     release_notes: bool = True
     level: EvidenceLevel = "full"
-    none: NoneWay = "listed"
+    none: NoneWay = "word"
     prompt_version: str = CHOOSE
 
     def params(self, *, structured_output: bool, attempt: int) -> dict[str, Any]:
