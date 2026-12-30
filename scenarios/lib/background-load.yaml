@@ -1,0 +1,245 @@
+# A small, changing workload for runs that measure the runtime detectors (KP_BACKGROUND_LOAD=1,
+# scenarios/lib/kpcore.sh, kp_background_load; experiments/PREREG.md, E2.3). It is healthy: nothing here
+# is meant to fail or restart. Without it a test cluster is idle, its features never move, and "no false
+# alarm" says little.
+#   web     two copies of a small web server behind a Service
+#   client  calls that Service by name; its rate changes every 4 minutes (2 to 12 requests a second)
+#   batch   every 10 minutes, busy for 45 to 240 seconds with about 130 MiB, at most 0.7 CPU
+# Both patterns are fixed tables indexed by the clock, so every run gets the same kinds of change.
+# No volumes but the ConfigMap, no privileges, no ServiceAccount token. Same pinned image as the probes.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: background-load
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scripts
+  namespace: background-load
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+data:
+  index.html: "ok\n"
+  client.sh: |
+    #!/bin/sh
+    trap 'exit 0' TERM
+    while :; do
+      set -- 2 5 9 4 12 6 3 8
+      shift $(($(date +%s) / 240 % 8))
+      n=$1
+      while [ "$n" -gt 0 ]; do
+        wget -q -T 2 -O /dev/null http://web.background-load/index.html 2>/dev/null
+        n=$((n - 1))
+      done
+      sleep 1
+    done
+  batch.sh: |
+    #!/bin/sh
+    set -- 45 150 90 240 60 180 120
+    shift $(($(date +%s) / 600 % 7))
+    exec awk -v seconds="$1" 'BEGIN {
+      s = "x"
+      while (length(s) < 128 * 1048576) s = s s
+      end = systime() + seconds
+      while (systime() < end) for (i = 0; i < 50000; i++) x += i % 7
+      print "busy for " seconds " s"
+    }'
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: background-load
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  selector:
+    app.kubernetes.io/name: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: background-load
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/part-of: kubepulse-scenarios
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /index.html
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /www
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+            items:
+              - key: index.html
+                path: index.html
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: background-load
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: client
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: client
+        app.kubernetes.io/part-of: kubepulse-scenarios
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: client
+          image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          command: ["sh", "/scripts/client.sh"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 300m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: batch
+  namespace: background-load
+  labels:
+    app.kubernetes.io/part-of: kubepulse-scenarios
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 480
+      ttlSecondsAfterFinished: 60
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: batch
+            app.kubernetes.io/part-of: kubepulse-scenarios
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          terminationGracePeriodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: batch
+              image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+              command: ["sh", "/scripts/batch.sh"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 160Mi
+                limits:
+                  cpu: 700m
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: scripts
+              configMap:
+                name: scripts

@@ -7,6 +7,10 @@ profile: default
 # refit every 60 minutes and need 120 minutes of history, so their first models appear at a refit 120
 # to 180 minutes after the install; the rest of the 240 minutes is healthy time they score.
 warmup_s: 14400
+# A small workload whose load changes runs on every cluster from before the warm-up to the end
+# (scenarios/lib/background-load.yaml). An idle cluster gives the detectors nothing to learn from and
+# flatters the false-alarm rate.
+background_load: true
 
 thresholds: {investigate: 0.6, pause: 0.8} # equal to frozen/detectors.yaml
 episode_gap_s: 300 # detections of one pair and entity at most this far apart are one alarm episode
@@ -31,6 +35,9 @@ scenarios:
     env: {S1_LIVE: "1"}
     rollout: true
     step: cp_upgrade
+    # The upgrade restarts the only API server, and core records the step when it reads that server
+    # again: its watches retry at most every 45 s. The action follows the upgrade within a second.
+    step_recorded_within_s: 60
     detect_within_s: 900
     features: [probe_cross_node_success]
     entity: any_node_or_cluster # the fault is cluster-wide; step mode scores the cluster

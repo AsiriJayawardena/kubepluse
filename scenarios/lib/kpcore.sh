@@ -118,10 +118,28 @@ EOF
   [ "$ready" = true ] || die "KubePulse core is not ready (/readyz ready=$ready)"
   [ "$enabled" = true ] && [ "$running" = true ] || die "KubePulse incidents are not enabled and running (/readyz checks.incidents enabled=$enabled running=$running)"
   log "KubePulse core ready; incident loop enabled and running"
-  if [ "$created" = true ]; then kp_warmup "${KP_WARMUP_S:-0}"; fi
+  if [ "$created" = true ]; then
+    kp_background_load
+    kp_warmup "${KP_WARMUP_S:-0}"
+  fi
 }
 
-# kp_warmup SECONDS: hold a freshly installed KubePulse on the quiet cluster before the scenario
+# kp_background_load: with KP_BACKGROUND_LOAD=1, a small workload whose load changes (background-load.yaml
+# beside this file) runs from before the warm-up to the end of the run, so that the detectors learn and are
+# scored on a cluster that is not idle. Only on a cluster this run created. 0 = none, the default.
+kp_background_load() {
+  case "${KP_BACKGROUND_LOAD:-0}" in
+    0) return 0 ;;
+    1) ;;
+    *) die "KP_BACKGROUND_LOAD must be 0 or 1" ;;
+  esac
+  log "starting the background load (KP_BACKGROUND_LOAD=1): namespace background-load"
+  kc apply -f "$KP_ROOT/scenarios/lib/background-load.yaml"
+  kc -n background-load rollout status deployment/web --timeout=300s
+  kc -n background-load rollout status deployment/client --timeout=300s
+}
+
+# kp_warmup SECONDS: hold a freshly installed KubePulse on the healthy cluster before the scenario
 # starts (experiments/e2: holt-winters and isolation-forest score nothing until a refit has seen
 # min_history_minutes of history, 120 at the defaults). 0 = no warm-up, the default. Every 5 minutes
 # it records which models exist (kp_detector_models). The healthy time counts as false-positive
@@ -133,7 +151,7 @@ kp_warmup() {
   dir="$(kp_run_dir)/artifacts/warmup"
   mkdir -p "$dir"
   if [ -n "${KP_EVENTS:-}" ]; then emit_event "$KP_EVENTS" warmup_start "duration_s:=$total"; fi
-  log "warming up for ${total}s on the quiet cluster (KP_WARMUP_S), so every detector can fit its models"
+  log "warming up for ${total}s on the healthy cluster (KP_WARMUP_S), so every detector can fit its models"
   t0="$(date -u +%s)"
   while :; do
     left=$((t0 + total - $(date -u +%s)))

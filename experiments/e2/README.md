@@ -19,6 +19,8 @@ From the repository root (Git Bash on Windows). `VIRTUAL_ENV=` keeps uv on core'
 
 A warm-up below 14,400 s leaves `holt-winters` and `isolation-forest` without a model, so such a run says nothing about them.
 
+Every run, development runs included, also gets the background load of `config.yaml` (`background_load: true`): a small workload whose load changes, from before the warm-up to the end (`scenarios/lib/background-load.yaml`).
+
 ## Files
 
 | Path | Content |

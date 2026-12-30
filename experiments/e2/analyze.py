@@ -156,13 +156,20 @@ def recommendation(run: dict[str, Any], start: float | None, end: float | None) 
 
 
 def expected_steps(run: dict[str, Any], rule: dict[str, Any]) -> list[str]:
-    """The ids of the rollout steps that this fault belongs to (S1: the control-plane upgrade)."""
+    """The ids of the rollout steps that this fault belongs to (S1: the control-plane upgrade).
+
+    The step is the upgrade's own when core recorded it at most `step_recorded_within_s` after the
+    action: core can write it down only when it reads the restarted API server again."""
     t0 = event_ts(run, "inject")
+    latest = None if t0 is None else t0 + float(rule.get("step_recorded_within_s") or 0)
     steps = [s for r in run["rollouts"] for s in (r.get("context") or {}).get("steps") or []]
     return sorted(
         str(s.get("id"))
         for s in steps
-        if s.get("kind") == rule.get("step") and t0 is not None and (ts(s.get("ts_start")) or t0 + 1) <= t0
+        if s.get("kind") == rule.get("step")
+        and latest is not None
+        and (start := ts(s.get("ts_start"))) is not None
+        and start <= latest
     )
 
 
@@ -299,6 +306,27 @@ def score_incident(run: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any] 
     return {"opened_after_s": None}
 
 
+def healthy_incidents(run: dict[str, Any], mode: str) -> dict[str, Any]:
+    """Every incident opened in healthy time, as the false alarms are counted, and that time in hours."""
+    start, end = event_ts(run, "warmup_start") or event_ts(run, "setup_done"), healthy_end(run, mode)
+    if start is None or end is None or end <= start:
+        return {"exposure_h": 0.0, "incidents": []}
+    found = [
+        {
+            "opened": opened,
+            "entity": (inc.get("entity") or {}).get("key"),
+            "type": inc.get("type"),
+            "severity": inc.get("severity"),
+        }
+        for inc in run["incidents"]
+        if (opened := ts(inc.get("opened_at"))) is not None and start <= opened <= end
+    ]
+    return {
+        "exposure_h": (end - start) / 3600,
+        "incidents": sorted(found, key=lambda i: (i["opened"], str(i["entity"]))),
+    }
+
+
 def score_run(run: dict[str, Any], planned: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     rule, mode = config["scenarios"][planned["scenario"]], planned["mode"]
     investigate = float(config["thresholds"]["investigate"])
@@ -341,6 +369,7 @@ def score_run(run: dict[str, Any], planned: dict[str, Any], config: dict[str, An
         "tied_detections": len(tied),
         "rollouts": len(run["rollouts"]),
         "incident": score_incident(run, rule) if mode == "fault" else None,
+        "healthy_incidents": healthy_incidents(run, mode),
         "coverage": coverage(run, float(config["expected_step_s"])),
         "cost": cost(run),
         "git_sha": run["manifest"].get("git_sha"),

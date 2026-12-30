@@ -233,7 +233,7 @@ No other comparison is reported as a result.
 
 ## E2: runtime detection during an upgrade (RQ2)
 
-**Status:** DRAFT, not frozen. No evaluation run has been started.
+**Status:** frozen 2026-12-27 by the author.
 
 ### E2.1 Question
 
@@ -272,6 +272,8 @@ Each scenario has 3 fault and 3 control runs: **30 runs**. The ids, the order an
 
 **Warm-up.** Every run waits 240 minutes on the healthy cluster before the scenario starts. `holt-winters` and `isolation-forest` need 120 minutes of history and refit every 60 minutes, so they get their first model 120 to 180 minutes in. The rest is healthy time in which they can raise false alarms.
 
+**Background load.** Every run has the same small workload in its own namespace, from before the warm-up to the end (`scenarios/lib/background-load.yaml`): two copies of a web server, a client whose request rate changes every 4 minutes, and a batch job every 10 minutes that is busy for 45 to 240 seconds with at most 0.7 CPU. Its patterns are fixed tables, the same in every run. It is healthy, so an alarm about it is a false alarm. Reason: E2.10.
+
 **Machines.** Azure virtual machines with 4 vCPUs and 16 GB RAM (`Standard_D4as_v6`; another 4-vCPU, 16 GB size where a region does not offer it), Ubuntu 22.04 LTS, used for nothing else. Size and region are recorded per slot. The slots may run at the same time or in waves.
 
 ### E2.4 Detectors and frozen settings
@@ -302,7 +304,7 @@ Per (scenario, pair), from fault runs:
 
 Per run: the recommendation over time (highest action, first raise, detections behind it), feature coverage before the action, and core's mean evaluation and fit time per window for all detectors together.
 
-S7 and S8 also report the application-level incident: whether it opened in time (420 s and 360 s), its type, and whether it links the change that caused it. S8 has no matching detector by design, so its incident is its only detection. Incident results are a product check and stay out of the recall table.
+S7 and S8 also report the application-level incident: whether it opened in time (420 s and 360 s), its type, and whether it links the change that caused it. S8 has no matching detector by design, so its incident is its only detection. Incident results are a product check and stay out of the recall table. Every incident that opened in healthy time (E2.7) is listed with its run, type and entity, beside the hours watched, and is not counted as a false alarm of a detector.
 
 ### E2.6 Matching
 
@@ -313,6 +315,8 @@ A detection matches the fault when all of these hold:
 4. it names the right entity: S1 any node or the cluster; S4 the upgraded node; S5 any node; S7 the pod's node.
 
 These are the ground truths in each `scenario.yaml`.
+
+**The control-plane upgrade step (S1)** is the `cp_upgrade` step that core recorded at most 60 s after the action. The upgrade restarts the only API server, so core can write the step down only when it reads that server again (its watches retry at most every 45 s), while the action follows the upgrade within a second. Reason: E2.10.
 
 ### E2.7 Healthy time and false alarms
 
@@ -359,7 +363,16 @@ A missed detection, a wrong recommendation or a failed ground-truth check is a r
   - `dev-s1-fault-1` missed the fault. Core and the bundled metrics store were on different nodes, and the fault stops traffic between nodes. The chart now prefers to place them together (ADR-0004), and `dev-s1-fault-2` ran with that.
   - In both S1 runs `rules` reported every agent as silent, four alarms in healthy time, while the upgrade restarted the only API server. The time without an API server no longer counts towards an agent's silence (crds.md, "Heartbeat").
   - A separate check of the incident rules blamed an application's creation for a failure that a change one minute later had caused. A signal that ended before an incident opened no longer counts as its start (data-formats §9, "Ended signals").
-- No control run and no run with the full warm-up had been made when these lines were written.
+- **One control run with the full warm-up** (`dev-s1-control-1`, 2026-12-26, no background load, 4 h 23 min): no detection at all and `continue` in all 17 windows of the rollout.
+  - `holt-winters` got its first model 180 minutes into the warm-up (the third refit), so it scored 1.3 of the 4.3 healthy hours.
+  - `isolation-forest` never had a model. On an idle cluster no feature leaves its dead zone (CPU and memory would have to move by more than 5 percentage points), and a forest cannot split constant history. **The background load was added for this reason**, before the freeze: without it a third of the pairs could never score, and "no false alarm" would say little.
+  - Three incidents opened in healthy time, all resolved by themselves after about 10 minutes: a failed liveness probe of kube-state-metrics during the warm-up, and, one minute after the control-plane upgrade had stopped the only API server, a crash loop of kube-state-metrics and a container of the Calico operator that could not read its ConfigMap.
+- Even with the load, `isolation-forest` cannot see a fault in a feature that never moved while healthy, such as probe success. This is a documented limit of that detector. A miss for this reason is reported as a miss.
+- **Five control runs with the background load** (2026-12-27, one per scenario, on one machine of the same kind): **no detection in any of them**, and `continue` in every scored window of the two rollouts.
+  - The S4 run had the full warm-up. Both model-based detectors got their first models 180 minutes in, `isolation-forest` on all three nodes. Healthy time scored: 4.5 h by `rules`, 1.5 h by `holt-winters`, 1.5 h by `isolation-forest` in baseline mode and 0.5 h by each pair that needs a rollout. So with the load every pair can score, which was the reason for adding it.
+  - The S1, S5, S7 and S8 runs had no warm-up. They only show that the load does not disturb the scenarios.
+  - S1 again opened two incidents, one minute after the control-plane upgrade had stopped the only API server, and both resolved by themselves: the crash loop of kube-state-metrics and the Calico operator's container, as in `dev-s1-control-1`.
+- **A second change made because of these runs, before the freeze.** In the S1 run, core recorded the upgrade's step 3.1 s after the action. In the three earlier S1 runs it was 3.2 s, 25.7 s and 31.5 s before the action. The scenario's check and `analyze.py` accepted only a step that began before the action, so a detection that named the right step would have been counted as naming a wrong one. The rule is now the one in E2.6. It changes no detector and no threshold, and it gives the same answer as before for the three earlier runs.
 
 ### E2.11 Differences from the project's protocol
 
@@ -374,7 +387,7 @@ The project's own protocol (`.claude/skills/experiment-run`) asks for more. E2 d
 - Very small n. With 3 of 3 detected, the 95% interval is 0.44 to 1.00; with 0 of 3 it is 0.00 to 0.56. No claim goes beyond them.
 - kind clusters with 3 or 4 nodes on one machine: the nodes share its CPU, disk and kernel, so one busy moment reaches all of them. A cohort test between one upgraded and two other nodes has little power.
 - S1 and S4 are fault-equivalent: the upgrade steps are real, but the fault is added by the harness at the point where the real one would act. In S1 the real 1.24 upgrade removes the label itself.
-- The clusters are almost idle, which flatters the false-alarm rate compared with a production cluster.
+- The background load is one small, regular pattern on 2 or 3 workers. A production cluster changes more and less regularly, so the false-alarm rate here is likely lower than there.
 - The author wrote the detectors, the scenarios and this plan.
 - Virtual machines share physical hosts with other tenants, which can add noise to times.
 

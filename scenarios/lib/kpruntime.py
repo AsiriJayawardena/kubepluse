@@ -62,6 +62,9 @@ import kpcore as K  # noqa: E402  (the sibling module; -I leaves the script dire
 WATCH_DIR = ("artifacts", "runtime-watch")
 ACTION_RANK = {"continue": 0, "investigate": 1, "pause": 2}
 GT_FORMAT = "kubepulse-scenario-ground-truth/v1"
+# S1: the upgrade restarts the only API server, and core records the step when it reads that server
+# again. Its watches retry at most every 45 s, and the action follows the upgrade within a second.
+STEP_RECORDED_WITHIN_S = 60
 # docs/specs/config.md defaults (intelligence.runtime), used when core's config cannot be read.
 RUNTIME_DEFAULTS: Dict[str, Any] = {
     "windowSeconds": 60,
@@ -837,7 +840,7 @@ def check_s1(cx: Ctx) -> None:
     )
     if not cx.has_tok:
         for cid, exp in (
-            ("rollout_context", "the rollout has a cp_upgrade step on %s that began before the action" % node),
+            ("rollout_context", "the rollout has a cp_upgrade step on %s, recorded at most %d s after the action" % (node, STEP_RECORDED_WITHIN_S)),
             ("step_detection" if a.mode == "fault" else "no_step_detection", "step-mode detection with %s" % feat),
             ("recommendation", "the rollout's recommendation"),
         ):
@@ -852,11 +855,12 @@ def check_s1(cx: Ctx) -> None:
         cx.save("rollout.json", detail_doc)
     ctx = detail_doc.get("context") or {}
     steps = cp_steps(ctx, node)
-    began = [s for s in steps if cx.t_inject is not None and in_window(s.get("ts_start"), None, cx.t_inject)]
+    latest = cx.t_inject + datetime.timedelta(seconds=STEP_RECORDED_WITHIN_S) if cx.t_inject else None
+    began = [s for s in steps if latest is not None and in_window(s.get("ts_start"), None, latest)]
     cx.add(
         check(
             "rollout_context",
-            "the rollout of RolloutMonitor %s has a cp_upgrade step on %s that began before the action" % (a.rollout_name, node),
+            "the rollout of RolloutMonitor %s has a cp_upgrade step on %s, recorded at most %d s after the action" % (a.rollout_name, node, STEP_RECORDED_WITHIN_S),
             "pass" if began else "fail",
             "rollout %s (HTTP %s), kind %s, %s -> %s; steps %s"
             % (rid, st, ctx.get("kind"), ctx.get("from_version"), ctx.get("to_version"), [(s.get("kind"), s.get("node"), s.get("ts_start"), s.get("ts_end")) for s in ctx.get("steps") or []]),
@@ -1650,8 +1654,8 @@ def cmd_runtime_config(a: argparse.Namespace) -> int:
 class _FakeCore:
     """The three rollout reads of check_s1, from memory."""
 
-    def __init__(self, history: List[Dict[str, Any]]) -> None:
-        steps = [{"id": "s_cp", "kind": "cp_upgrade", "node": "cp", "ts_start": "2026-12-21T09:58:00Z", "ts_end": "2026-12-21T09:59:00Z"}]
+    def __init__(self, history: List[Dict[str, Any]], cp_start: str) -> None:
+        steps = [{"id": "s_cp", "kind": "cp_upgrade", "node": "cp", "ts_start": cp_start, "ts_end": cp_start}]
         self.rollout = {"id": "r_1", "name": "s1-x", "phase": "Watching", "context": {"kind": "kubeadm", "steps": steps}, "history": history}
 
     def api(self, _method: str, path: str) -> Tuple[int, Any]:
@@ -1666,7 +1670,7 @@ def selftest_s1(run_dir: str) -> None:
     raised = [{"ts": "2026-12-21T10:03:00Z", "action": "pause", "reasons": ["d_1"]}]
     calm = [{"ts": t, "action": "continue", "reasons": []} for t in ("2026-12-21T09:59:00Z", "2026-12-21T10:03:00Z")]
 
-    def verdict(mode: str, dets: List[Dict[str, Any]], history: List[Dict[str, Any]], post: int) -> Dict[str, str]:
+    def verdict(mode: str, dets: List[Dict[str, Any]], history: List[Dict[str, Any]], post: int, cp_start: str = "2026-12-21T09:58:00Z") -> Dict[str, str]:
         for phase, n in dict(routes, post=post).items():
             d = os.path.join(run_dir, "artifacts", phase)
             os.makedirs(d, exist_ok=True)
@@ -1675,7 +1679,7 @@ def selftest_s1(run_dir: str) -> None:
         cx.a = argparse.Namespace(node="cp", feature="probe_cross_node_success", rollout_name="s1-x", run_dir=run_dir, mode=mode, window_s=900)
         cx.t_inject = cx.start = K.parse_ts("2026-12-21T10:00:00Z")
         cx.end, cx.t_impact = K.parse_ts("2026-12-21T10:15:00Z"), K.parse_ts("2026-12-21T10:00:20Z")
-        cx.core, cx.has_tok, cx.dets = _FakeCore(history), True, dets  # type: ignore[assignment]
+        cx.core, cx.has_tok, cx.dets = _FakeCore(history, cp_start), True, dets  # type: ignore[assignment]
         cx.doc = {"checks": [], "evidence": {}}
         check_s1(cx)
         return {c["id"]: c["status"] for c in cx.doc["checks"]}
@@ -1684,6 +1688,11 @@ def selftest_s1(run_dir: str) -> None:
     assert set(good.values()) == {"pass"} and "step_attributed" in good, good
     other = verdict("fault", [dict(hit, step_id="s_9")], raised, 1)
     assert other["step_detection"] == "pass" and other["step_attributed"] == "fail", other
+    # Core reads the restarted API server again only seconds after the action: still this upgrade.
+    late = verdict("fault", [hit], raised, 1, cp_start="2026-12-21T10:00:45Z")
+    assert set(late.values()) == {"pass"}, late
+    later = verdict("fault", [hit], raised, 1, cp_start="2026-12-21T10:01:30Z")
+    assert later["rollout_context"] == later["step_attributed"] == "fail", later
     silent = verdict("fault", [], calm, 4)
     assert [silent[k] for k in ("fault_state", "step_detection", "step_attributed", "recommendation_raised")] == ["fail"] * 4, silent
     control = verdict("control", [], calm, 4)

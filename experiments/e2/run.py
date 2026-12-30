@@ -95,8 +95,10 @@ def execute(config: dict[str, Any], run: dict[str, Any], *, warmup_s: int) -> di
         raise SystemExit(f"{out} already exists; a run id is used once")
     token = secrets.token_urlsafe(32)
     extra = config["scenarios"][scenario].get("env", {})
-    env = {**os.environ, **extra, TOKEN_ENV: token, "KP_WARMUP_S": str(warmup_s)}
-    say(f"[{manifest.utc_now()}] {run_id}: {scenario} {mode}, warm-up {warmup_s} s")
+    load = "1" if config["background_load"] else "0"
+    env = {**os.environ, **extra, TOKEN_ENV: token}
+    env |= {"KP_WARMUP_S": str(warmup_s), "KP_BACKGROUND_LOAD": load}
+    say(f"[{manifest.utc_now()}] {run_id}: {scenario} {mode}, warm-up {warmup_s} s, background load {load}")
     started, t0 = manifest.utc_now(), time.monotonic()
     code = subprocess.run(  # noqa: S603 - fixed command, ids from the frozen schedule
         command(config, scenario, mode, run_id), cwd=REPO, env=env, check=False
