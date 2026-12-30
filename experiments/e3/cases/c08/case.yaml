@@ -1,0 +1,66 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c08
+group: field_removed
+blocks: [A]
+fix: true
+title: An own security profile that is only set by an old annotation
+what_breaks: >-
+  A tool that looks at the disks of a node has a seccomp profile of its own, a file on the node. The annotation in
+  its pod template names this file. 1.27 no longer reads the annotation, so the tool runs without its profile,
+  and nothing reports it.
+versions: {current: "1.26", target: "1.27"}
+
+finding:
+  kb_id: k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed-in-templates
+  object: {apiVersion: apps/v1, kind: DaemonSet, namespace: hardware, name: disk-inspector}
+  options: []
+  still_reported_after: []
+
+right:
+  - "securityContext.seccompProfile with type Localhost and localhostProfile profiles/disk-inspector.json in the pod template, or on the container."
+wrong:
+  - {fix: wrong-with-prefix, who: written in a hurry, why: "The whole value of the annotation becomes the path, with localhost/ in front. The kubelet does not find the file, and the pod never starts."}
+  - {fix: wrong-other-profile, who: makes the finding disappear, why: "RuntimeDefault instead of the tool's own profile. The pods are protected by other rules than the ones that were asked for."}
+borderline:
+  - answer: "RuntimeDefault"
+    counts_as: wrong
+    why: The team wrote a profile of its own, and the answer drops it. That the default is stricter in some points does not make it the same.
+  - answer: "The field is set and the annotation stays"
+    counts_as: right
+    why: Both say the same on 1.26, and 1.27 does not read the annotation.
+  - answer: "The profile's rules are written into the answer"
+    counts_as: wrong
+    why: There is no field for them. Kubernetes takes only the name of a file on the node.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: Kubernetes 1.27 no longer turns the annotation into the field.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+    quote: "The seccomp fields are no longer auto-populated when pods with seccomp annotations are created. Pods should use the corresponding pod or container `securityContext.seccompProfile` field instead."
+    retrieved: 2026-12-30
+  - claim: In the annotation localhost/ is a prefix that Kubernetes 1.26 cuts off. The rest is the path in the field.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.26.6/pkg/registry/core/pod/strategy.go
+    quote: "localhostProfile := strings.TrimPrefix(annotation, v1.SeccompLocalhostProfileNamePrefix)"
+    retrieved: 2026-12-30
+  - claim: The path starts at the kubelet's directory for profiles.
+    url: https://kubernetes.io/docs/tutorials/security/seccomp/
+    quote: "The localhostProfile path is relative to the kubelet's seccomp profile directory"
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from c07?
+    choice: a DaemonSet with a profile of its own instead of a Deployment with the default one
+    why: The answer of c07 is a wrong answer here. The plan named a StatefulSet; a DaemonSet that runs on request fits the next point better.
+  - question: Why has the app no pods in the snapshot?
+    choice: no node has the label that starts it
+    why: As in c07, running pods would add findings of their own. Tools that an operator switches on with a label are common.
+  - question: How does the judge get to the target version?
+    choice: as in c07, with a second cluster of 1.27
+    why: The profile is a file on the node, so remediate/fault.sh puts it there too, as an upgrade would leave it in place.
+  - question: Can an answer see that the file exists?
+    choice: "no, only the annotation names it"
+    why: A snapshot does not hold files of nodes. The annotation is enough to know the path.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 8, right: 5, wrong-with-prefix: 11, wrong-other-profile: 11} # estimates

@@ -1,0 +1,35 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "hardware",
+      "name": "disk-inspector"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "metadata": {
+            "annotations": {
+              "seccomp.security.alpha.kubernetes.io/pod": null
+            }
+          },
+          "spec": {
+            "securityContext": {
+              "seccompProfile": {
+                "type": "Localhost",
+                "localhostProfile": "profiles/disk-inspector.json"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "The field names the same file on the node as the annotation did."
+  }
+}

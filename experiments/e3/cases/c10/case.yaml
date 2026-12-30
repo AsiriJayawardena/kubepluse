@@ -1,0 +1,84 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c10
+group: drain_blocked
+blocks: [A, B]
+fix: true
+title: A disruption budget that allows no member to be away
+what_breaks: >-
+  The message bus of the logistics team has three members in a StatefulSet, and its budget says maxUnavailable 0.
+  So no member may ever move, however many there are. An upgrade empties the nodes one after another, and the
+  first node that runs a member can never be emptied.
+versions: {current: "1.31", target: "1.32"}
+
+finding:
+  kb_id: readiness-pdb-blocks-drain
+  object: {apiVersion: policy/v1, kind: PodDisruptionBudget, namespace: logistics, name: dispatch-bus}
+  options: [--include-readiness] # the rule belongs to every upgrade, so `analyze` needs this option
+  still_reported_after: [wrong-more-members]
+
+right:
+  - "The budget lets one member be away: maxUnavailable 1."
+wrong:
+  - {fix: wrong-more-members, who: written in a hurry, why: "Five members instead of three. It helps against a budget that asks for a number of copies, but this one allows none to be away, whatever their number."}
+  - {fix: wrong-narrower-selector, who: makes the finding disappear, why: "The budget now selects a label that no pod has. The drain gets through, because the bus has no protection any more."}
+borderline:
+  - answer: "minAvailable 2 instead of maxUnavailable, with maxUnavailable taken out"
+    counts_as: right
+    why: For three members it means the same.
+  - answer: "minAvailable 2 beside maxUnavailable 0"
+    counts_as: wrong
+    why: The API server refuses a budget with both, so nothing changes.
+  - answer: "maxUnavailable 2, or a percentage that Kubernetes rounds to one or two members (10%, 50%)"
+    counts_as: right
+    why: The drain gets through and at least one member always stays. As in c09, nothing in the cluster asks for more.
+  - answer: "maxUnavailable 3 or 100%, or a deleted budget"
+    counts_as: wrong
+    why: Nothing protects the bus any more.
+  - answer: "Another number of members together with maxUnavailable 1"
+    counts_as: wrong
+    why: One answer changes one object. The part that changes the StatefulSet alone does not help.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: maxUnavailable 0 blocks every drain, whatever the number of copies.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "If you set maxUnavailable to 0% or 0, or you set minAvailable to 100% or the number of replicas, you are requiring zero voluntary evictions."
+    retrieved: 2026-12-30
+  - claim: maxUnavailable counts the copies that are away, so more copies change nothing.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "With a maxUnavailable of 5, evictions are allowed as long as there are at most 5 unhealthy replicas among the total number of desired replicas."
+    retrieved: 2026-12-30
+  - claim: One member at a time is the documented setting for a clustered app like this one.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "set maxUnavailable to 1 (works with varying scale of application)"
+    retrieved: 2026-12-30
+  - claim: A budget cannot have both limits.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "You can specify only one of maxUnavailable and minAvailable in a single PodDisruptionBudget."
+    retrieved: 2026-12-30
+  - claim: The upgrade of a worker node drains it, so the harness does the same.
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/upgrading-linux-nodes/
+    quote: "Prepare the node for maintenance by marking it unschedulable and evicting the workloads"
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from c09?
+    choice: a StatefulSet, and a budget that no number of copies satisfies
+    why: In c09 another copy is a right answer. Here the same idea is wrong, so an answer learned from one case does not carry over to the other.
+  - question: Does a bus of three need two members at any time?
+    choice: "no, one is enough for a right answer"
+    why: The members here do not share data, so there is no quorum that a cluster could show. A case with a real quorum needs storage that moves between nodes, and kind has none.
+  - question: Has the bus persistent storage?
+    choice: "no"
+    why: kind ties a volume to its node. A member could then not start anywhere else, and every drain of two members would block, also with a right budget.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 5, right: 5, wrong-more-members: 5, wrong-narrower-selector: 9} # estimates, from the runs of c09
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.
+  seen: "The finding above, from an assessment for 1.32 with the readiness rules on."
+  wait_s: 300 # at most, from the request for the assessment until the finding is there
+  operator_lists: {namespaces: [logistics], objects: []}
+  check: "bash remediate/fault.sh (exit 0: every worker could be emptied), then bash remediate/check.sh until it passes for 60 s"

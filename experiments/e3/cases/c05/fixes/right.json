@@ -1,0 +1,58 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "manifest",
+    "target": {
+      "apiVersion": "autoscaling/v2beta1",
+      "kind": "HorizontalPodAutoscaler",
+      "namespace": "checkout",
+      "name": "payment-api"
+    },
+    "body": {
+      "apiVersion": "autoscaling/v2",
+      "kind": "HorizontalPodAutoscaler",
+      "metadata": {
+        "name": "payment-api",
+        "namespace": "checkout",
+        "labels": {
+          "app": "payment-api"
+        }
+      },
+      "spec": {
+        "scaleTargetRef": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "name": "payment-api"
+        },
+        "minReplicas": 2,
+        "maxReplicas": 6,
+        "metrics": [
+          {
+            "type": "Resource",
+            "resource": {
+              "name": "cpu",
+              "target": {
+                "type": "Utilization",
+                "averageUtilization": 65
+              }
+            }
+          },
+          {
+            "type": "Resource",
+            "resource": {
+              "name": "memory",
+              "target": {
+                "type": "AverageValue",
+                "averageValue": "80Mi"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "autoscaling/v2 with both metrics, each written in the new form."
+  }
+}

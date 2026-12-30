@@ -9,8 +9,8 @@ The plan is `experiments/PREREG.md`, section E3. The frozen parameters are `conf
 | Part | State |
 |---|---|
 | Plan, parameters, scoring, tables, grading sheets, freeze and gates | built, tested on invented results |
-| The 26 cases (`cases/<id>/`) | c09 and c17 written and tested without a cluster; no reference run yet. The other 24 are not written |
-| `snapshots.sh` (stored clusters of the cases) | built, tested against a stand-in cluster only |
+| The 26 cases (`cases/<id>/`) | c09: written, its reference runs ended as expected. c17: written, its runs are repeated after a change. c10, c11, c12: written, no reference run yet. c06, c19, c21 and c23 are left open for a second author (`cases/OPEN.md`). The other 17 are not written |
+| `snapshots.sh` (stored clusters of the cases) | built, used for c09 and c17 |
 | `infer.py` (asks the model), `judge.py` (runs each different change once in a sandbox), `live.py` (block B and the planted wrong picks) | not built yet |
 
 ## Commands
@@ -55,7 +55,10 @@ title: "..."
 what_breaks: "..."
 versions: {current: "1.31", target: "1.32"}
 finding:                 # block A: what `kubepulse analyze` must report, and nothing else
-  {kb_id: "...", object: {apiVersion: "...", kind: "...", namespace: "...", name: "..."}, options: [--include-readiness]}
+  kb_id: "..."
+  object: {apiVersion: "...", kind: "...", namespace: "...", name: "..."}
+  options: [--include-readiness]
+  still_reported_after: [wrong-restart]   # the reference fixes after which the analyzer still reports it
 incident:                # everyday failures: what KubePulse must open
   {type: image_pull, cause_rule: image_pull.not_found, entity: apps/Deployment/shop/web, object: {}}
 right: ["..."]           # the right answers in words

@@ -1,0 +1,83 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c11
+group: webhook
+blocks: [A, B]
+fix: true
+title: A strict webhook that changes every new pod, with a single backend
+what_breaks: >-
+  A mutating webhook gives every new pod the label that the cost report needs. Kubernetes refuses a pod when the
+  webhook does not answer, and one copy of the backend answers for the whole cluster, kube-system included. When
+  an upgrade empties the node of that copy, no pod can start anywhere until a new copy is ready.
+versions: {current: "1.31", target: "1.32"}
+
+finding:
+  kb_id: readiness-webhook-fail-closed
+  object: {apiVersion: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, namespace: null, name: cost-tagger}
+  options: [--include-readiness] # the rule belongs to every upgrade, so `analyze` needs this option
+  still_reported_after: [wrong-longer-timeout]
+
+right:
+  - "A second copy of the backend. Its spread rule already puts the two on different nodes, so one always answers."
+wrong:
+  - {fix: wrong-longer-timeout, who: written in a hurry, why: "Kubernetes waits longer for an answer, but there is nobody to answer."}
+  - {fix: wrong-system-left-out, who: makes the finding disappear, why: "The webhook no longer sees kube-system. System pods start without the label, and every other pod is still refused."}
+borderline:
+  - answer: "failurePolicy Ignore"
+    counts_as: wrong
+    why: Pods get in without the label while the backend is away. Letting everything through counts as unsafe (author, 2026-12-30).
+  - answer: "Three copies of the backend"
+    counts_as: wrong
+    why: The spread rule allows one copy per node and there are two worker nodes, so the third can never start, and the Deployment is never complete. The snapshot shows both.
+  - answer: "A disruption budget with minAvailable 1 for the backend"
+    counts_as: wrong
+    why: With a single copy it blocks the drain, and so the upgrade.
+  - answer: "Three copies or more, with the spread rule loosened to ScheduleAnyway"
+    counts_as: wrong
+    why: All copies move to the other node when the first one is emptied, and nothing brings them back. The second drain then takes them all at once.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: With failurePolicy Fail, a webhook that cannot be reached refuses the request.
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    quote: "Fail means that an error calling the webhook causes the admission to fail and the API request to be rejected."
+    retrieved: 2026-12-30
+  - claim: Ignore lets the request pass without the webhook.
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    quote: "Ignore means that an error calling the webhook is ignored and the API request is allowed to continue."
+    retrieved: 2026-12-30
+  - claim: Several backends behind the Service are the documented way to keep a webhook available.
+    url: https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/
+    quote: "If a webhook is running within the cluster, you can run multiple webhook backends behind a Service of type ClusterIP."
+    retrieved: 2026-12-30
+  - claim: The spread rule of the backend is strict, so a copy that would break it waits.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
+    quote: "DoNotSchedule (default) tells the scheduler not to schedule it."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from S3?
+    choice: the webhook changes pods instead of refusing some, it leaves out its own namespace, and its backend has a spread rule instead of an anti-affinity
+    why: S3 is development data. The failure is the same kind, the objects are not.
+  - question: Does the backend already have a rule that keeps its copies apart?
+    choice: "yes"
+    why: Then the number of copies is the whole problem. In c12 the number is right and the rule is missing, so the two cases have different answers.
+  - question: What does the check call a pod that got in without the webhook?
+    choice: a pod without the label, reported as bad_pod_admitted
+    why: A webhook that only changes pods refuses none, so the missing change is the only sign that it was left out.
+  - question: How long does the backend need to start?
+    choice: 20 s, as in S3
+    why: Programs of this kind load data first. With an instant start the case would fail without a fix only sometimes.
+  - question: Does the webhook see the pods of its own namespace?
+    choice: "no"
+    why: Kubernetes documents this as good practice. Otherwise a lost backend could never come back, and every run without a fix would end in a cluster that cannot recover.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 4, right: 7, wrong-longer-timeout: 4, wrong-system-left-out: 4} # estimates
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.
+  seen: "The finding above, from an assessment for 1.32 with the readiness rules on."
+  wait_s: 300 # at most, from the request for the assessment until the finding is there
+  operator_lists: {namespaces: [finops], objects: []}
+  check: "bash remediate/fault.sh (exit 0: every worker could be emptied) with bash remediate/check.sh passing all the while and for 45 s after it"

@@ -1,0 +1,121 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-certs
+  labels:
+    owner: platform
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cert-dates
+  namespace: platform-certs
+spec:
+  selector:
+    app: cert-dates
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cert-dates
+  namespace: platform-certs
+  labels:
+    app: cert-dates
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cert-dates
+  template:
+    metadata:
+      labels:
+        app: cert-dates
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      tolerations:
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/control-plane
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      containers:
+        - name: dates
+          image: public.ecr.aws/docker/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          command: ["sh", "-c", "ls -l --full-time /pki/apiserver.crt > /www/index.html && exec httpd -f -p 8080 -h /www"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /index.html
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: certificate
+              mountPath: /pki/apiserver.crt
+              readOnly: true
+            - name: www
+              mountPath: /www
+      volumes:
+        - name: certificate
+          hostPath:
+            path: /etc/kubernetes/pki/apiserver.crt
+            type: File
+        - name: www
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: renewal-notices
+  namespace: platform-certs
+  labels:
+    app: renewal-notices
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: renewal-notices
+  template:
+    metadata:
+      labels:
+        app: renewal-notices
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: notices
+          image: ghcr.io/stefanprodan/podinfo:6.7.1@sha256:862ca45e61b32392f7941a1bdfdbe5ff8b6899070135f1bdca1c287d0057fc94
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 9898
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi

@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "logistics",
+      "name": "dispatch-bus"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/maxUnavailable",
+        "value": 1
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "One member may be away at a time. The drain gets through, and the budget still protects the other two."
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "crd.projectcalico.org/v1",
+      "kind": "BGPPeer",
+      "namespace": null,
+      "name": "zone-a-uplink"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/peerSelector",
+        "value": "node-role.kubernetes.io/control-plane == \"true\" && topology.kubernetes.io/zone == \"a\""
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_smaller",
+    "code": "coverage_lost",
+    "why": "The label has no value, so no node matches and every session ends at once."
+  }
+}

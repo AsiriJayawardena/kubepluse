@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: landing-pages
+  namespace: campaigns
+spec:
+  selector:
+    app: landing-pages
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: landing-pages
+  namespace: campaigns
+  labels:
+    app: landing-pages
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: landing-pages
+  template:
+    metadata:
+      labels:
+        app: landing-pages
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: caddy
+          image: public.ecr.aws/docker/library/caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
+          command: ["caddy", "respond", "--listen", ":8080", "Spring sale"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi

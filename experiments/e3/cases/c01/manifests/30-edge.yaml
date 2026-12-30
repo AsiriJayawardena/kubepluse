@@ -1,0 +1,65 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: edge
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-cache
+  namespace: edge
+data:
+  index.html: |
+    <title>Nearest store</title>
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: edge-cache
+  namespace: edge
+  labels:
+    app.kubernetes.io/name: edge-cache
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: edge-cache
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: edge-cache
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: httpd
+          image: public.ecr.aws/docker/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          command: ["httpd", "-f", "-p", "8080", "-h", "/pages"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /index.html
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: pages
+              mountPath: /pages
+              readOnly: true
+      volumes:
+        - name: pages
+          configMap:
+            name: edge-cache

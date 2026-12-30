@@ -99,6 +99,7 @@ while IFS= read -r dir; do
   ! wanted no-fix || PLAN="$PLAN
 $dir	-"
   for f in "$dir"/fixes/*.json; do
+    [ -f "$f" ] || continue # a problem that no change repairs may have no reference fix
     ! wanted "$(basename "$f" .json)" || PLAN="$PLAN
 $dir	$f"
   done

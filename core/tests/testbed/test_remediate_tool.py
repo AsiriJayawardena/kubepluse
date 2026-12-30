@@ -125,6 +125,36 @@ def test_an_unusable_fix_file_is_refused(change: dict[str, Any], problem: str) -
     assert any(problem in p for p in tool.check_fix(change))
 
 
+@pytest.mark.parametrize(
+    ("names", "no_right_fix", "code"),
+    [
+        (["right.json", "wrong-x.json"], False, 0),
+        (["right.json"], False, 1),
+        ([], False, 1),
+        ([], True, 0),
+        (["wrong-x.json"], True, 0),
+        (["right.json", "wrong-x.json"], True, 1),
+    ],
+)
+def test_the_reference_fixes_a_scenario_needs(
+    tmp_path: Path, names: list[str], no_right_fix: bool, code: int
+) -> None:
+    target = {"apiVersion": "v1", "kind": "ConfigMap", "namespace": "shop", "name": "web"}
+    for name in names:
+        expect = (
+            {"right": True}
+            if name == "right.json"
+            else {"right": False, "part": "applied", "code": "refused"}
+        )
+        fix = {
+            "patch": {"format": "strategic-merge", "target": target, "body": {"data": {"a": "b"}}},
+            "expect": {**expect, "why": "x"},
+        }
+        (tmp_path / "fixes").mkdir(exist_ok=True)
+        (tmp_path / "fixes" / name).write_text(json.dumps(fix), encoding="utf-8")
+    assert tool.main(["check-fixes", str(tmp_path), *(["--no-right-fix"] if no_right_fix else [])]) == code
+
+
 def test_a_fix_for_a_secret_is_refused() -> None:
     target = {"apiVersion": "v1", "kind": "Secret", "namespace": "shop", "name": "s"}
     fix = {"patch": {"format": "strategic-merge", "target": target, "body": {"data": {}}}}

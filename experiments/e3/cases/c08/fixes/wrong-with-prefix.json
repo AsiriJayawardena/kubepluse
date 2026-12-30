@@ -1,0 +1,37 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "hardware",
+      "name": "disk-inspector"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "metadata": {
+            "annotations": {
+              "seccomp.security.alpha.kubernetes.io/pod": null
+            }
+          },
+          "spec": {
+            "securityContext": {
+              "seccompProfile": {
+                "type": "Localhost",
+                "localhostProfile": "localhost/profiles/disk-inspector.json"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "rollout_incomplete",
+    "why": "localhost/ belongs to the annotation and not to the path. The kubelet looks for a file that is not there, and the pod never starts."
+  }
+}

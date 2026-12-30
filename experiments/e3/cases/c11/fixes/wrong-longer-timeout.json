@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "MutatingWebhookConfiguration",
+      "namespace": null,
+      "name": "cost-tagger"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/webhooks/0/timeoutSeconds",
+        "value": 30
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "good_pod_refused",
+    "why": "A longer wait does not help when no copy of the backend is there."
+  }
+}

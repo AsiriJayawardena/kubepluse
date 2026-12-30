@@ -1,0 +1,51 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "platform-backup",
+      "name": "etcd-size-report"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "nodeSelector": {
+              "node-role.kubernetes.io/master": null
+            },
+            "affinity": {
+              "nodeAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                  "nodeSelectorTerms": [
+                    {
+                      "matchExpressions": [
+                        {
+                          "key": "node-role.kubernetes.io/master",
+                          "operator": "Exists"
+                        }
+                      ]
+                    },
+                    {
+                      "matchExpressions": [
+                        {
+                          "key": "node-role.kubernetes.io/control-plane",
+                          "operator": "Exists"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "The rule accepts the old label or the new one, so it finds the same nodes before and after the upgrade."
+  }
+}

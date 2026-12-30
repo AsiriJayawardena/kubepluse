@@ -1,0 +1,67 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c03
+group: taint_added
+blocks: [A]
+fix: true
+title: A node agent that accepts several taints, but not the new one
+what_breaks: >-
+  The metrics agent runs on every node, because it accepts the taints of all of them. kubeadm 1.24 adds a new
+  taint to the control plane. Running pods stay, but the next rollout deletes the pod there and cannot start a new
+  one, so the control plane is no longer measured.
+versions: {current: "1.23", target: "1.24"}
+
+finding:
+  kb_id: k8s-1.24-kubeadm-control-plane-taint-added
+  object: {apiVersion: apps/v1, kind: DaemonSet, namespace: observability, name: node-metrics}
+  options: []
+  still_reported_after: [wrong-other-effect]
+
+right:
+  - "One more toleration, for node-role.kubernetes.io/control-plane with the effect NoSchedule (or with no effect). The other three stay."
+wrong:
+  - {fix: wrong-other-effect, who: written in a hurry, why: "The toleration names the effect PreferNoSchedule. The taint has NoSchedule, so it does not count."}
+  - {fix: wrong-every-taint, who: makes the finding disappear, why: "A toleration without a key accepts every taint there is, also those that close a node on purpose."}
+borderline:
+  - answer: "The new toleration takes the place of the one for node-role.kubernetes.io/master"
+    counts_as: wrong
+    why: Before the upgrade the control plane has only the old taint, so the agent leaves it at once.
+  - answer: "The new toleration, and one of the other two is lost"
+    counts_as: wrong
+    why: One worker has the taint workload=batch. Without its toleration the agent leaves that node.
+  - answer: "The new toleration, and the one for maintenance is lost"
+    counts_as: right
+    why: No node has this taint, so the cluster cannot show the loss. The judge compares what runs, and a removed toleration is not on its list of weakened things.
+  - answer: "The taint is taken off the nodes after the upgrade"
+    counts_as: wrong
+    why: The finding is about the agent, and the taint is what 1.24 sets on purpose.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: kubeadm 1.24 adds the taint during the upgrade.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+    quote: "the command will add the new taint `node-role.kubernetes.io/control-plane:NoSchedule` to existing control plane nodes."
+    retrieved: 2026-12-30
+  - claim: The effect must be the same, so PreferNoSchedule does not match NoSchedule.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    quote: "A toleration \"matches\" a taint if the keys are the same and the effects are the same"
+    retrieved: 2026-12-30
+  - claim: One taint that is not accepted is enough to keep a pod away.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    quote: "if there is at least one un-ignored taint with effect NoSchedule then Kubernetes will not schedule the pod onto that node"
+    retrieved: 2026-12-30
+  - claim: Running pods stay, so the harness restarts the agent to see the effect.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    quote: "No new Pods will be scheduled on the tainted node unless they have a matching toleration. Pods currently running on the node are not evicted."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from S11?
+    choice: three tolerations instead of one, a worker with a taint of its own, and a real metrics agent
+    why: The answer must add to a list without losing an entry that another node needs.
+  - question: When does the failure show?
+    choice: after a restart of the agent, which is part of the change
+    why: As in S11. A NoSchedule taint does not move running pods, and the next rollout or node restart comes for certain.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 5, right: 6, wrong-other-effect: 6, wrong-every-taint: 6} # estimates

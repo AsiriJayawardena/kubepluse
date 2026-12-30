@@ -642,7 +642,23 @@ All of this comes from the development problems, which built the assistant. None
 | Right, 5 problems with a right fix | 6 of 10 | 2 of 10 |
 | Right refusal, 1 problem without one | 0 of 2 | 0 of 2 |
 
-- **These are not the modes G and U.** "With the evidence" included our hint, as in H. "Without it" still had details that U no longer has. G and U as defined in E3.4 have not been tried yet. **AUTHOR: confirm** after the check of E3.4, with its result here.
+- **These are not the modes G and U.** "With the evidence" included our hint, as in H. "Without it" still had details that U no longer has. So the check of E3.4 followed.
+
+**The check of E3.4: modes G and U as defined** (2026-12-30, 7B, the same 6 problems, seeds 1 and 2, `kubepulse remediate`; every different change tried once in the sandbox):
+
+| Problem | G, with the evidence | U, without it |
+|---|---|---|
+| A selector uses a removed label (S1) | 2 of 2 right | 0 of 2 |
+| A new taint (S11) | 0 of 2: the list of tolerations was replaced, so the old one was lost | 1 of 2: the model knew the new key by heart |
+| A removed API version (S2, CronJob) | 2 of 2 | 2 of 2 |
+| A strict webhook with one backend (S3) | 0 of 2: refused by the API server | 0 of 2: refused |
+| A budget that blocks the drain (S6) | 0 of 2: a value that cannot be read; nothing changed | 0 of 2: nothing changed |
+| **Right, of 10** | **4** | **3** |
+| A removed kind (S2, PodSecurityPolicy): refusal is right | 0 of 2 | 0 of 2 |
+
+- G gave working changes, so the rule of E3.4 keeps the main comparison on written changes.
+- **The difference is small here: 0.1.** With a difference like that, E3 would most likely end with "no difference shown" (E3.10).
+- KubePulse's own checks stopped all 6 wrong answers of G to problems with a right fix, each for the true reason (the patch does not apply; a value that cannot be read; nothing changes; the app would lose a node). The model never learned of it.
 - Right or wrong was the same for both answers to a problem every time. The model refused in none of the 24 answers.
 - Several wrong changes passed all checks of that day. One made a disruption budget stricter instead of looser. The check "would this work?" was added after that.
 - The 1.5B model wrote no right change in 19 tries.

@@ -1,0 +1,32 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "manifest",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "supply-chain",
+      "name": "image-policy"
+    },
+    "body": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "metadata": {
+        "name": "image-policy",
+        "namespace": "supply-chain"
+      },
+      "spec": {
+        "minAvailable": 1,
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "image-policy"
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "One copy must always be available, so the drain takes the second copy only when the first has a replacement elsewhere."
+  }
+}

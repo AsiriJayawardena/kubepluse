@@ -84,10 +84,20 @@ decisions:
   - question: When does the release count as failed?
     choice: 90 s after it began, while copies are missing
     why: A healthy release of this app should take under a minute (an estimate), and the pods that can still run have settled by then.
+  - question: Does the shop have a disruption budget?
+    choice: "no"
+    why: >-
+      It had one at first, with maxUnavailable 1. While the release is stuck one copy is missing, so that budget
+      allows no eviction, and an analysis reports readiness-pdb-blocks-drain beside the incident. This is a
+      consequence of the failure, but the question would then hold two problems. Without a budget it cannot appear
+      in any state: healthy, stuck, or after a fix, also a wrong one. A budget of two would only move the limit,
+      because it blocks as soon as two copies are away.
 
-# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 11, right: 9, right-earlier-version: 9, right-published-tag: 9, wrong-old-number-with-v: 11, wrong-without-exporter: 11, wrong-restart: 11} # estimates
+# Judging. The reference runs come from scenarios/remediate-matrix.sh. The runs ref-c17-* do not count: the shop
+# still had a disruption budget then (decisions).
+reference_runs: [ref-c17b-no-fix-1, ref-c17b-right-1, ref-c17b-right-earlier-version-1, ref-c17b-right-published-tag-1, ref-c17b-wrong-old-number-with-v-1, ref-c17b-wrong-restart-1, ref-c17b-wrong-without-exporter-1]
+# Measured, except for wrong-restart and wrong-without-exporter, which are estimates.
+minutes: {no-fix: 8.9, right: 6.6, right-earlier-version: 6.7, right-published-tag: 7.3, wrong-old-number-with-v: 8.3, wrong-without-exporter: 9, wrong-restart: 9}
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the shop has been healthy for 60 s before inject.sh runs, so the change is in the journal.

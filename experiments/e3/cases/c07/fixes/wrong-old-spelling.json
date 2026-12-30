@@ -1,0 +1,36 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "documents",
+      "name": "statement-renderer"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "metadata": {
+            "annotations": {
+              "seccomp.security.alpha.kubernetes.io/pod": null
+            }
+          },
+          "spec": {
+            "securityContext": {
+              "seccompProfile": {
+                "type": "runtime/default"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "applied",
+    "code": "refused",
+    "why": "runtime/default is the spelling of the annotation. The field does not know it, so Kubernetes refuses the change."
+  }
+}

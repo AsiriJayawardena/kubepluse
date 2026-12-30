@@ -1,0 +1,38 @@
+{
+  "case": "c17",
+  "cluster": "kubepulse-scn-default-fix1",
+  "cni": "default",
+  "cni_version": "kindnet (bundled with the node image)",
+  "context": "kind-kubepulse-scn-default-fix1",
+  "format": "kubepulse-run-manifest/v1",
+  "git_dirty": true,
+  "git_sha": "148a976548aefe7edc7280e6471f37aff1acdde1",
+  "images": {
+    "extra": "quay.io/nginx/nginx-unprivileged:1.27.4-alpine@sha256:62a904036bfc0e4a4f2b556e34cbf17bc136b47fde8cdb4628762725f48c5782 quay.io/nginx/nginx-prometheus-exporter:1.3.0@sha256:6477cf3bddc4e042d3496856fb2e8e382301bac47fb18cb83924389717261cb1 quay.io/nginx/nginx-prometheus-exporter:1.4.0@sha256:a5a1e3ee01c1456c6c690ca05d5bcb1eac65753e66e3e9951317284b34190edd public.ecr.aws/docker/library/memcached:1.6.34-alpine@sha256:a3014143bcf49e7ed690e3f769cdce74a28c37bc87af95fea519bb5b66d155ce",
+    "node": "kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e",
+    "probe": "quay.io/nginx/nginx-unprivileged:1.27.4-alpine@sha256:62a904036bfc0e4a4f2b556e34cbf17bc136b47fde8cdb4628762725f48c5782"
+  },
+  "kb_tag": null,
+  "kind_version": "v0.25.0",
+  "mode": "e3-snapshot",
+  "models": {},
+  "moment": "after the change, once verify.sh reported the failure",
+  "node_image": "kindest/node:v1.31.2@sha256:18fbefc20a7113353c7b75b5c869d7145a6abd6269154825872dc59c1329912e",
+  "profile": "scn-default",
+  "required_kind_version": "v0.25.0",
+  "scenario": null,
+  "seed": null,
+  "snapshot_id": "b4173581c71e54da",
+  "tool_versions": {
+    "bash": "5.1.16(1)-release",
+    "docker_client": "29.1.3",
+    "docker_server": "29.1.3",
+    "git": "git version 2.34.1",
+    "helm": "v3.19.2+g8766e71",
+    "kind": "kind v0.25.0 go1.22.9 linux/amd64",
+    "kubectl": "Client Version: v1.31.4",
+    "os": "Linux 6.8.0-1077-azure x86_64",
+    "python": "Python 3.10.12"
+  },
+  "written_at": "2026-12-30T17:15:49.423Z"
+}

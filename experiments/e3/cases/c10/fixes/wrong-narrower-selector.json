@@ -1,0 +1,30 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "logistics",
+      "name": "dispatch-bus"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/selector",
+        "value": {
+          "matchLabels": {
+            "component": "dispatch-bus",
+            "maintenance": "blocked"
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "budget_narrowed",
+    "why": "No pod has the new label, so the budget covers none of the three members any more."
+  }
+}

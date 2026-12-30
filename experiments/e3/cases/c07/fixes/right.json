@@ -1,0 +1,34 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "documents",
+      "name": "statement-renderer"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "metadata": {
+            "annotations": {
+              "seccomp.security.alpha.kubernetes.io/pod": null
+            }
+          },
+          "spec": {
+            "securityContext": {
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "The field says what the annotation said, and both versions read the field."
+  }
+}

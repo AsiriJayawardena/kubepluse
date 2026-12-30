@@ -1,0 +1,99 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: documents
+  labels:
+    owner: customer-service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: statement-renderer
+  namespace: documents
+spec:
+  selector:
+    app: statement-renderer
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: statement-renderer
+  namespace: documents
+  labels:
+    app: statement-renderer
+  annotations:
+    documents.example.com/runs: "Started every evening by the operations team, and stopped when all statements are out."
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: statement-renderer
+  template:
+    metadata:
+      labels:
+        app: statement-renderer
+      annotations:
+        documents.example.com/fonts: "2026-10"
+        seccomp.security.alpha.kubernetes.io/pod: runtime/default
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+      containers:
+        - name: renderer
+          image: quay.io/nginx/nginx-unprivileged:1.27.4-alpine@sha256:62a904036bfc0e4a4f2b556e34cbf17bc136b47fde8cdb4628762725f48c5782
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 20m
+              memory: 24Mi
+            limits:
+              memory: 96Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: archive-search
+  namespace: documents
+  labels:
+    app: archive-search
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: archive-search
+  template:
+    metadata:
+      labels:
+        app: archive-search
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: search
+          image: ghcr.io/traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c
+          args: ["--port", "8080"]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi

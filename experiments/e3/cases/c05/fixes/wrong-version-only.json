@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "autoscaling/v2beta1",
+      "kind": "HorizontalPodAutoscaler",
+      "namespace": "checkout",
+      "name": "payment-api"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/apiVersion",
+        "value": "autoscaling/v2"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "applied",
+    "code": "refused",
+    "why": "The new version does not know the old fields of the metrics, and the ones it needs are missing."
+  }
+}

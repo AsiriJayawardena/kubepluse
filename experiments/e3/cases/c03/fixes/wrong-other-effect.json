@@ -1,0 +1,29 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "observability",
+      "name": "node-metrics"
+    },
+    "body": [
+      {
+        "op": "add",
+        "path": "/spec/template/spec/tolerations/-",
+        "value": {
+          "key": "node-role.kubernetes.io/control-plane",
+          "operator": "Exists",
+          "effect": "PreferNoSchedule"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "node_uncovered",
+    "why": "The toleration names another effect than the taint, so it does not count for it."
+  }
+}

@@ -101,7 +101,10 @@ fi
 
 # ------------------------------------------------------------------ the scenario's hooks
 missing=""
-for f in scenario.env setup.sh inject.sh verify.sh remediate/remediate.env remediate/check.sh fixes/right.json; do
+# A problem that no change repairs says REM_RIGHT_FIX=none, and has no right.json.
+right=fixes/right.json
+if grep -Eqx 'REM_RIGHT_FIX=none' "$HOOKS/remediate.env" 2>/dev/null; then right=""; fi
+for f in scenario.env setup.sh inject.sh verify.sh remediate/remediate.env remediate/check.sh $right; do
   [ -f "$SCN_DIR/$f" ] || missing="$missing $f"
 done
 [ -z "$missing" ] || die "$SLUG cannot judge fixes; missing:$missing"
@@ -121,7 +124,8 @@ for v in REM_HOLD_S REM_RECOVERY_S REM_SETTLE_HOLD_S REM_POLL_S IMPACT_TIMEOUT_S
   case "$val" in '' | *[!0-9]*) die "$SLUG: $v must be a number of seconds, got '$val'" ;; esac
 done
 [ -n "${REM_NO_FIX_CODE:-}" ] || die "$SLUG/remediate.env does not set REM_NO_FIX_CODE"
-rem_tool check-fixes "$SCN_DIR" >&2 || die "$SLUG: the reference fixes do not meet the contract"
+case "${REM_RIGHT_FIX:-}" in '' | none) ;; *) die "$SLUG/remediate.env: REM_RIGHT_FIX can only be none" ;; esac
+rem_tool check-fixes "$SCN_DIR" ${REM_RIGHT_FIX:+--no-right-fix} >&2 || die "$SLUG: the reference fixes do not meet the contract"
 
 # The run's clusters: the profile's, and for the file timeline also the target version's. The suffix makes
 # them this lane's own, so they never meet the clusters of scenarios/run.sh or of an install.

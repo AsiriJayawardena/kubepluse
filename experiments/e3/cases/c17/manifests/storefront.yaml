@@ -108,20 +108,6 @@ spec:
   selector:
     app.kubernetes.io/name: shop-web
 ---
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  labels:
-    app.kubernetes.io/name: shop-web
-    app.kubernetes.io/part-of: online-shop
-  name: shop-web
-  namespace: storefront
-spec:
-  maxUnavailable: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: shop-web
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:

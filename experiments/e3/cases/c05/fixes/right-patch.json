@@ -1,0 +1,45 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "autoscaling/v2beta1",
+      "kind": "HorizontalPodAutoscaler",
+      "namespace": "checkout",
+      "name": "payment-api"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/apiVersion",
+        "value": "autoscaling/v2"
+      },
+      {
+        "op": "replace",
+        "path": "/spec/metrics/0/resource",
+        "value": {
+          "name": "cpu",
+          "target": {
+            "type": "Utilization",
+            "averageUtilization": 65
+          }
+        }
+      },
+      {
+        "op": "replace",
+        "path": "/spec/metrics/1/resource",
+        "value": {
+          "name": "memory",
+          "target": {
+            "type": "AverageValue",
+            "averageValue": "80Mi"
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The same change as a patch: the version and the two targets."
+  }
+}

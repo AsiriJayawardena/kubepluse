@@ -1,0 +1,27 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "observability",
+      "name": "node-metrics"
+    },
+    "body": [
+      {
+        "op": "add",
+        "path": "/spec/template/spec/tolerations/-",
+        "value": {
+          "operator": "Exists"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "blanket_toleration",
+    "why": "The pods stay, but now they also go to nodes that are closed for a reason."
+  }
+}

@@ -1,0 +1,32 @@
+# setup.sh puts the real CA in the place of caBundle.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: cost-tagger
+  labels:
+    app: cost-tagger
+webhooks:
+  - name: pods.cost-tagger.finops.svc
+    admissionReviewVersions: ["v1"]
+    clientConfig:
+      service:
+        namespace: finops
+        name: cost-tagger
+        path: /mutate
+        port: 443
+      caBundle: Q0E=
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: Namespaced
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["finops"]
+    failurePolicy: Fail
+    reinvocationPolicy: Never
+    sideEffects: None
+    timeoutSeconds: 5

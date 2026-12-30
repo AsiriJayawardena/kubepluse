@@ -1,0 +1,38 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "supply-chain",
+      "name": "image-policy"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "affinity": {
+              "podAntiAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "topologyKey": "kubernetes.io/hostname",
+                    "labelSelector": {
+                      "matchLabels": {
+                        "app.kubernetes.io/name": "image-policy"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "The two copies must stand on different nodes. One answers while the other's node is emptied."
+  }
+}

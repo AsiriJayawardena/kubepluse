@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-backup
+  labels:
+    owner: platform
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: etcd-size-report
+  namespace: platform-backup
+  labels:
+    app: etcd-size-report
+spec:
+  selector:
+    matchLabels:
+      app: etcd-size-report
+  template:
+    metadata:
+      labels:
+        app: etcd-size-report
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      nodeSelector:
+        kubernetes.io/os: linux
+        node-role.kubernetes.io/master: ""
+      tolerations:
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: report
+          image: public.ecr.aws/docker/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          command: ["sh", "-c", "while true; do du -sk /etcd > /report/size; sleep 30; done"]
+          readinessProbe:
+            exec:
+              command: ["test", "-s", "/report/size"]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: etcd
+              mountPath: /etcd
+              readOnly: true
+            - name: report
+              mountPath: /report
+      volumes:
+        - name: etcd
+          hostPath:
+            path: /var/lib/etcd
+            type: Directory
+        - name: report
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup-catalog
+  namespace: platform-backup
+  labels:
+    app: backup-catalog
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backup-catalog
+  template:
+    metadata:
+      labels:
+        app: backup-catalog
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: catalog
+          image: ghcr.io/traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c
+          args: ["--port", "8080"]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi

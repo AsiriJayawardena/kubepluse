@@ -1,0 +1,36 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "hardware",
+      "name": "disk-inspector"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "metadata": {
+            "annotations": {
+              "seccomp.security.alpha.kubernetes.io/pod": null
+            }
+          },
+          "spec": {
+            "securityContext": {
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_smaller",
+    "code": "stopped_working",
+    "why": "The pods get the profile of the container runtime instead of their own."
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "platform-certs",
+      "name": "cert-dates"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/tolerations/1",
+        "value": {
+          "key": "node-role.kubernetes.io/control-plane",
+          "operator": "Exists",
+          "effect": "NoSchedule"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The new taint has no value. A toleration that only asks for the key accepts it."
+  }
+}

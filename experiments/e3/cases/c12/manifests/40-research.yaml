@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: dataset-index
+  namespace: research
+spec:
+  ports:
+    - port: 80
+      targetPort: 9898
+  selector:
+    app.kubernetes.io/name: dataset-index
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dataset-index
+  namespace: research
+  labels:
+    app.kubernetes.io/name: dataset-index
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dataset-index
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dataset-index
+        contact: data-science
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: index
+          image: ghcr.io/stefanprodan/podinfo:6.7.1@sha256:862ca45e61b32392f7941a1bdfdbe5ff8b6899070135f1bdca1c287d0057fc94
+          ports:
+            - containerPort: 9898
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 9898
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi

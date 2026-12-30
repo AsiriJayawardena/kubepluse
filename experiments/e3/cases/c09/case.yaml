@@ -14,6 +14,7 @@ finding:
   kb_id: readiness-pdb-blocks-drain
   object: {apiVersion: policy/v1, kind: PodDisruptionBudget, namespace: billing, name: invoice-portal}
   options: [--include-readiness] # the rule belongs to every upgrade, so `analyze` needs this option
+  still_reported_after: [wrong-three-quarters]
 
 right:
   - "The budget asks for fewer copies than there are, but still for at least one: minAvailable 2, or maxUnavailable 1."
@@ -85,9 +86,9 @@ decisions:
     choice: "yes: tax-rates, with two copies and minAvailable 1"
     why: Real namespaces hold several. It allows one copy to move, so exactly one of the two is a problem.
 
-# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 7, right: 8, right-fourth-copy: 9, wrong-three-quarters: 7, wrong-all-may-go: 10} # estimates
+# Judging. The reference runs come from scenarios/remediate-matrix.sh. All five ended as their files say.
+reference_runs: [ref-c09-no-fix-1, ref-c09-right-1, ref-c09-right-fourth-copy-1, ref-c09-wrong-three-quarters-1, ref-c09-wrong-all-may-go-1]
+minutes: {no-fix: 5.8, right: 4.3, right-fourth-copy: 4.8, wrong-three-quarters: 5.0, wrong-all-may-go: 8.3} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.

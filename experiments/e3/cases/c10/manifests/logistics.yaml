@@ -1,0 +1,144 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logistics
+  labels:
+    department: operations
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dispatch-bus
+  namespace: logistics
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dispatch-bus
+  namespace: logistics
+  labels:
+    component: dispatch-bus
+spec:
+  clusterIP: None
+  selector:
+    component: dispatch-bus
+  ports:
+    - name: client
+      port: 4222
+      targetPort: client
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: dispatch-bus
+  namespace: logistics
+  labels:
+    component: dispatch-bus
+spec:
+  serviceName: dispatch-bus
+  replicas: 3
+  selector:
+    matchLabels:
+      component: dispatch-bus
+  template:
+    metadata:
+      labels:
+        component: dispatch-bus
+        department: operations
+    spec:
+      serviceAccountName: dispatch-bus
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: nats
+          image: public.ecr.aws/docker/library/nats:2.10.24-alpine@sha256:fd981e2ab99000964bd15286054e61fcc445732fd907db039f260fc0b824b314
+          command: ["nats-server", "--port", "4222", "--http_port", "8222"]
+          ports:
+            - name: client
+              containerPort: 4222
+            - name: monitor
+              containerPort: 8222
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 20m
+              memory: 24Mi
+            limits:
+              memory: 96Mi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dispatch-bus
+  namespace: logistics
+  labels:
+    component: dispatch-bus
+spec:
+  selector:
+    matchExpressions:
+      - key: component
+        operator: In
+        values: ["dispatch-bus"]
+  maxUnavailable: 0
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: route-planner
+  namespace: logistics
+  labels:
+    component: route-planner
+spec:
+  selector:
+    component: route-planner
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: route-planner
+  namespace: logistics
+  labels:
+    component: route-planner
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      component: route-planner
+  template:
+    metadata:
+      labels:
+        component: route-planner
+        department: operations
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: planner
+          image: ghcr.io/traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c
+          args: ["--port", "8080"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi

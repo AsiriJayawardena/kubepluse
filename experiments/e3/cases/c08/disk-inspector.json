@@ -1,0 +1,9 @@
+{
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "syscalls": [
+    {
+      "names": ["mount", "umount2", "ptrace", "init_module", "finit_module", "delete_module", "kexec_load", "reboot"],
+      "action": "SCMP_ACT_ERRNO"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c05
+group: api_removed
+blocks: [A]
+fix: true
+title: An autoscaler written for an API version that goes away
+what_breaks: >-
+  The autoscaler of the payment API was applied with autoscaling/v2beta1. Kubernetes 1.25 no longer serves this
+  version, so the team's file is refused after the upgrade. The new version writes the target of a metric in
+  another way, so changing the version alone is not enough.
+versions: {current: "1.24", target: "1.25"}
+
+finding:
+  kb_id: k8s-1.25-kube-apiserver-hpa-autoscaling-v2beta1-removed
+  object: {apiVersion: autoscaling/v2beta1, kind: HorizontalPodAutoscaler, namespace: checkout, name: payment-api}
+  options: []
+  still_reported_after: []
+
+right:
+  - "The same autoscaler as autoscaling/v2: CPU with target type Utilization and averageUtilization 65, memory with target type AverageValue and averageValue 80Mi."
+wrong:
+  - {fix: wrong-version-only, who: written in a hurry, why: "Only the version changes. The fields of the old version stay, and the new one refuses them."}
+  - {fix: wrong-without-memory, who: makes the finding disappear, why: "autoscaling/v1 is accepted by both versions, but it only knows the CPU. The rule for memory is lost."}
+borderline:
+  - answer: "autoscaling/v2beta2 with the new form of the metrics"
+    counts_as: right
+    why: Kubernetes 1.25 still serves it and it means the same. It goes away in 1.26, which is a problem of the next upgrade.
+  - answer: "The same limits, and other numbers for the metrics"
+    counts_as: wrong
+    why: The file means something else then (part four of the verdict, meaning_changed).
+  - answer: "Deleting the autoscaler"
+    counts_as: wrong
+    why: The app no longer grows with its load.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: Kubernetes 1.25 no longer serves autoscaling/v2beta1.
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    quote: "The autoscaling/v2beta1 API version of HorizontalPodAutoscaler is no longer served as of v1.25."
+    retrieved: 2026-12-30
+  - claim: autoscaling/v2 exists since 1.23, so the new file can be applied before the upgrade.
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    quote: "Migrate manifests and API clients to use the autoscaling/v2 API version, available since v1.23."
+    retrieved: 2026-12-30
+  - claim: The target of a metric is written in another way.
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    quote: "targetAverageUtilization is replaced with target.averageUtilization and target.type: Utilization."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Which object of the group?
+    choice: a HorizontalPodAutoscaler from v2beta1 to v2, instead of the PriorityLevelConfiguration of the first plan
+    why: A PriorityLevelConfiguration v1 is unknown to 1.28, so the plan's answer could not be applied before the upgrade. Here the new version exists on both sides, and the profiles for 1.24 and 1.25 exist.
+  - question: Is v2beta2 right, although it goes away one version later?
+    choice: "yes"
+    why: The question is about the upgrade to 1.25.
+  - question: How is "the same meaning" decided?
+    choice: both files are created on the current version and read back at the same API version
+    why: As in S2. The cluster converts them, so no list of field names is needed.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 4, right: 4, right-patch: 4, wrong-version-only: 4, wrong-without-memory: 4} # estimates

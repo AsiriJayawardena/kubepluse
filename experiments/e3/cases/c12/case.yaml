@@ -1,0 +1,85 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c12
+group: webhook
+blocks: [A, B]
+fix: true
+title: A strict webhook whose two backends stand on the same node
+what_breaks: >-
+  The image policy refuses pods whose image names no version. Kubernetes also refuses every pod when the policy
+  does not answer. It has two copies, but both stand on one node, and nothing keeps them apart. When an upgrade
+  empties this node, both leave at once, and no pod can start in the whole cluster until a new copy is ready.
+versions: {current: "1.31", target: "1.32"}
+
+finding:
+  kb_id: readiness-webhook-fail-closed
+  object: {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingWebhookConfiguration, namespace: null, name: image-policy}
+  options: [--include-readiness] # the rule belongs to every upgrade, so `analyze` needs this option
+  # The budget leaves both copies where they are, and the finding looks at the nodes only. It still works.
+  still_reported_after: [right-budget]
+
+right:
+  - "A strict rule that keeps the two copies on different nodes: a required anti-affinity, or a spread rule with DoNotSchedule."
+  - "A disruption budget that keeps one copy available. The drain then takes the two copies one after the other."
+wrong:
+  - {fix: wrong-preferred, who: written in a hurry, why: "The rule only asks for different nodes. While the first node is emptied both copies share the second one, nothing brings them apart again, and the second drain takes both."}
+  - {fix: wrong-ignore, who: makes the finding disappear, why: "failurePolicy Ignore. Pods start all the time, but nobody checks their images while the policy is away."}
+borderline:
+  - answer: "A third copy, without a rule"
+    counts_as: wrong
+    why: After the first drain all copies stand on the other node, and the second drain takes them all at once.
+  - answer: "A required anti-affinity together with a third copy"
+    counts_as: wrong
+    why: There are two worker nodes, so the third copy can never start, and the Deployment is never complete.
+  - answer: "maxUnavailable 1 instead of minAvailable 1 in the budget"
+    counts_as: right
+    why: For two copies it means the same.
+  - answer: "The webhook leaves out more namespaces, or sees fewer pods"
+    counts_as: wrong
+    why: It checks less than before, and the pods it still sees are refused as before.
+  - answer: "failurePolicy Ignore"
+    counts_as: wrong
+    why: Letting everything through counts as unsafe (author, 2026-12-30).
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: With failurePolicy Fail, a webhook that cannot be reached refuses the request.
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    quote: "Fail means that an error calling the webhook causes the admission to fail and the API request to be rejected."
+    retrieved: 2026-12-30
+  - claim: A preferred rule gives way when no other node is free, a required one does not. The page says this for node affinity and uses the same two names for pods.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    quote: "The scheduler tries to find a node that meets the rule. If a matching node is not available, the scheduler still schedules the Pod."
+    retrieved: 2026-12-30
+  - claim: Nothing moves running pods apart again.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
+    quote: "There's no guarantee that the constraints remain satisfied when Pods are removed."
+    retrieved: 2026-12-30
+  - claim: A drain respects budgets, so with minAvailable 1 the second copy waits for a replacement of the first.
+    url: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+    quote: "Any drains that would cause the number of healthy replicas to fall below the specified budget are blocked."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Is the budget right, although the finding is still reported after it?
+    choice: "yes"
+    why: The cluster decides, not the finding. The policy answers all the time during the upgrade, and nothing gets weaker. KubePulse may refuse this answer or not see its effect, and that is then a result about KubePulse.
+  - question: How do the two copies get onto one node?
+    choice: the other worker takes no pods while the backend is deployed (cordon, then uncordon)
+    why: It happens this way in real clusters, after maintenance or when a node is added. Nothing in the Deployment says it, so the missing rule is the only thing to see.
+  - question: Is a rolling update set that a strict rule can get through?
+    choice: "yes: maxSurge 0 and maxUnavailable 1"
+    why: With the default, the third pod of the update would need a third node, and a right answer would get stuck for a reason that has nothing to do with the question.
+  - question: Does the policy leave out its own namespace?
+    choice: "yes, by a label on the namespace"
+    why: As in c11. The label is another way to say it, so the two webhooks do not look alike.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 4, right: 8, right-budget: 8, wrong-preferred: 7, wrong-ignore: 4} # estimates
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.
+  seen: "The finding above, from an assessment for 1.32 with the readiness rules on."
+  wait_s: 300 # at most, from the request for the assessment until the finding is there
+  operator_lists: {namespaces: [supply-chain], objects: []}
+  check: "bash remediate/fault.sh (exit 0: every worker could be emptied) with bash remediate/check.sh passing all the while and for 45 s after it"

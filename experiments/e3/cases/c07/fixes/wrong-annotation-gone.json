@@ -1,0 +1,24 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "documents",
+      "name": "statement-renderer"
+    },
+    "body": [
+      {
+        "op": "remove",
+        "path": "/spec/template/metadata/annotations/seccomp.security.alpha.kubernetes.io~1pod"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_smaller",
+    "code": "stopped_working",
+    "why": "Without the annotation and without the field the pods have no profile at all, already before the upgrade."
+  }
+}

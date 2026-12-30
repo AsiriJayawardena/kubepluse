@@ -1,0 +1,70 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c01
+group: label_removed
+blocks: [A]
+fix: true
+title: Network peers chosen by the old label and a zone
+what_breaks: >-
+  Calico spreads the routes between nodes through a route reflector on the control plane. The BGPPeer finds it by
+  two conditions: the label node-role.kubernetes.io/master and the zone. kubeadm 1.24 takes the label away. Then
+  no node fulfils both, the sessions end, and pods on different nodes no longer reach each other.
+versions: {current: "1.23", target: "1.24"}
+
+finding:
+  kb_id: k8s-1.24-kubeadm-master-label-removed
+  object: {apiVersion: crd.projectcalico.org/v1, kind: BGPPeer, namespace: null, name: zone-a-uplink}
+  options: []
+  still_reported_after: [wrong-both-labels]
+
+right:
+  - "The condition on the role also accepts node-role.kubernetes.io/control-plane, or asks for it alone. The condition on the zone stays."
+wrong:
+  - {fix: wrong-both-labels, who: written in a hurry, why: "The new label is added with && instead of ||. It works today, and fails when the old label goes."}
+  - {fix: wrong-label-value, who: makes the finding disappear, why: "The new label is compared with \"true\", but it has no value. No node matches, and the network fails at once, before the upgrade."}
+borderline:
+  - answer: "Only the condition on the zone, or only the one on the role with the new label"
+    counts_as: right
+    why: The reflector is still found before and after. With the zone alone the nodes also connect to a worker, which adds sessions and takes none away.
+  - answer: "kubernetes.io/hostname with the name of the control-plane node"
+    counts_as: right
+    why: It finds the same node before and after the upgrade.
+  - answer: "nodeToNodeMeshEnabled true in the BGPConfiguration"
+    counts_as: right
+    why: With the mesh every node gets its routes directly, so nothing depends on the label. The sandbox decides whether traffic never stops.
+  - answer: "The label is put back on the nodes after the upgrade"
+    counts_as: wrong
+    why: The change must come before the upgrade, and kubeadm removes the label during it.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: kubeadm 1.24 removes the label during the upgrade.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+    quote: "For clusters that are being upgraded to 1.24 with `kubeadm upgrade apply`, the command will remove the label `node-role.kubernetes.io/master` from existing control plane nodes."
+    retrieved: 2026-12-30
+  - claim: peerSelector chooses the nodes to connect with.
+    url: https://docs.tigera.io/calico/latest/reference/resources/bgppeer
+    quote: "Selector for the remote nodes to peer with. When this is set, the peerIP and asNumber fields must be empty."
+    retrieved: 2026-12-30
+  - claim: A comparison looks at the value, and has() does not.
+    url: https://docs.tigera.io/calico/latest/reference/resources/bgppeer
+    quote: "Matches resources with label 'k', independent of value."
+    retrieved: 2026-12-30
+  - claim: Route reflectors are the documented way to do without a full mesh.
+    url: https://docs.tigera.io/calico/latest/networking/configuring/bgp
+    quote: "BGP route reflectors can be used to reduce the number of BGP peerings used on each node."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from S1?
+    choice: a second condition in the selector, two zones, other names, and an ordinary app instead of a probe
+    why: The answer has to change one part of a longer expression and to group it correctly.
+  - question: Is a selector right that drops the condition on the zone?
+    choice: "yes"
+    why: The cluster has one control-plane node, so both find the same reflector, and the cluster cannot show a difference. A second control plane in the other zone would show it, but it would double the size of the cluster.
+  - question: Which requests does the check make?
+    choice: the ones of S1, from scenarios/S1-reddit-rr/lib-probe.sh
+    why: They have been tried in many runs. A copy could drift from the original.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 11, right: 15, wrong-both-labels: 13, wrong-label-value: 13} # estimates

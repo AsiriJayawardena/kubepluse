@@ -1,0 +1,28 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "platform-backup",
+      "name": "etcd-size-report"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "nodeSelector": {
+              "node-role.kubernetes.io/master": null,
+              "node-role.kubernetes.io/control-plane": ""
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "The control-plane nodes have the new label already, so the report runs there before and after the upgrade."
+  }
+}

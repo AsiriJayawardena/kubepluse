@@ -1,0 +1,39 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "manifest",
+    "target": {
+      "apiVersion": "autoscaling/v2beta1",
+      "kind": "HorizontalPodAutoscaler",
+      "namespace": "checkout",
+      "name": "payment-api"
+    },
+    "body": {
+      "apiVersion": "autoscaling/v1",
+      "kind": "HorizontalPodAutoscaler",
+      "metadata": {
+        "name": "payment-api",
+        "namespace": "checkout",
+        "labels": {
+          "app": "payment-api"
+        }
+      },
+      "spec": {
+        "scaleTargetRef": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "name": "payment-api"
+        },
+        "minReplicas": 2,
+        "maxReplicas": 6,
+        "targetCPUUtilizationPercentage": 65
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "meaning_changed",
+    "why": "autoscaling/v1 exists in both versions, but it only knows the CPU. The app no longer grows when its memory fills."
+  }
+}

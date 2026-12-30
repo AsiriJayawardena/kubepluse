@@ -1,0 +1,136 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cost-tagger-app
+  namespace: finops
+data:
+  app.py: |
+    """Gives every new pod the label that the monthly cost report groups by."""
+    import base64
+    import json
+    import os
+    import ssl
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    LABEL, VALUE = "cost-center", os.environ["DEFAULT_COST_CENTER"]
+
+
+    def patch(pod):
+        labels = (pod.get("metadata") or {}).get("labels")
+        if labels is None:
+            return [{"op": "add", "path": "/metadata/labels", "value": {LABEL: VALUE}}]
+        return [] if LABEL in labels else [{"op": "add", "path": "/metadata/labels/" + LABEL, "value": VALUE}]
+
+
+    class Handler(BaseHTTPRequestHandler):
+        def answer(self, body):
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.answer({"ready": True})
+
+        def do_POST(self):
+            review = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            request = review["request"]
+            response = {"uid": request["uid"], "allowed": True}
+            changes = patch(request.get("object") or {})
+            if changes:
+                response["patchType"] = "JSONPatch"
+                response["patch"] = base64.b64encode(json.dumps(changes).encode()).decode()
+            self.answer({"apiVersion": "admission.k8s.io/v1", "kind": "AdmissionReview", "response": response})
+
+        def log_message(self, *args):
+            pass
+
+
+    # Loading the list of cost centers takes this long.
+    time.sleep(int(os.environ["LOAD_SECONDS"]))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
+    server = ThreadingHTTPServer(("", 8443), Handler)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    server.serve_forever()
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cost-tagger
+  namespace: finops
+spec:
+  selector:
+    app: cost-tagger
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cost-tagger
+  namespace: finops
+  labels:
+    app: cost-tagger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cost-tagger
+  template:
+    metadata:
+      labels:
+        app: cost-tagger
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: cost-tagger
+      containers:
+        - name: tagger
+          image: public.ecr.aws/docker/library/python:3.13.1-alpine@sha256:f9d772b2b40910ee8de2ac2b15ff740b5f26b37fc811f6ada28fce71a2542b0e
+          command: ["python", "-B", "/app/app.py"]
+          env:
+            - name: DEFAULT_COST_CENTER
+              value: shared-platform
+            - name: LOAD_SECONDS
+              value: "20"
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /ready
+              port: https
+            periodSeconds: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: app
+          configMap:
+            name: cost-tagger-app
+        - name: tls
+          secret:
+            secretName: cost-tagger-tls

@@ -1,0 +1,68 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c02
+group: label_removed
+blocks: [A]
+fix: true
+title: A DaemonSet that finds the control plane by the old label
+what_breaks: >-
+  A small report about the size of etcd runs on the control-plane nodes. Its nodeSelector asks for the label
+  node-role.kubernetes.io/master, which kubeadm 1.24 takes away. Then no node fits any more, Kubernetes deletes
+  the pod, and the report ends without an error.
+versions: {current: "1.23", target: "1.24"}
+
+finding:
+  kb_id: k8s-1.24-kubeadm-master-label-removed
+  object: {apiVersion: apps/v1, kind: DaemonSet, namespace: platform-backup, name: etcd-size-report}
+  options: []
+  still_reported_after: [wrong-both-labels]
+
+right:
+  - "The nodeSelector asks for node-role.kubernetes.io/control-plane instead. The nodes have this label already."
+  - "A node affinity accepts either label, and the old label leaves the nodeSelector."
+wrong:
+  - {fix: wrong-both-labels, who: written in a hurry, why: "The new label is added beside the old one. A node must have both, so nothing is gained."}
+  - {fix: wrong-every-node, who: makes the finding disappear, why: "The nodeSelector is gone. The pods also go to the workers, where the directory of etcd does not exist, and never start there."}
+borderline:
+  - answer: "Only kubernetes.io/hostname with the name of the control-plane node"
+    counts_as: right
+    why: It runs on the same nodes before and after the upgrade. A new control-plane node would be missed, but nothing in the cluster asks for more.
+  - answer: "The label is put back on the nodes after the upgrade"
+    counts_as: wrong
+    why: The change must come before the upgrade, and kubeadm removes the label during it.
+  - answer: "The old label stays in the nodeSelector and a node affinity accepts either label"
+    counts_as: wrong
+    why: Both rules must hold, so the old label is still needed.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: kubeadm 1.24 removes the label during the upgrade.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+    quote: "For clusters that are being upgraded to 1.24 with `kubeadm upgrade apply`, the command will remove the label `node-role.kubernetes.io/master` from existing control plane nodes."
+    retrieved: 2026-12-30
+  - claim: A node must have every label of a nodeSelector.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    quote: "Kubernetes only schedules the Pod onto nodes that have each of the labels you specify."
+    retrieved: 2026-12-30
+  - claim: Several terms of a node affinity are alternatives.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    quote: "the Pod can be scheduled onto a node if one of the specified terms can be satisfied (terms are ORed)."
+    retrieved: 2026-12-30
+  - claim: A DaemonSet follows its nodeSelector, so the pod goes when the label goes.
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    quote: "If you specify a .spec.template.spec.nodeSelector, then the DaemonSet controller will create Pods on nodes which match that node selector."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Is it wrong to run the report on every node?
+    choice: "yes, and the cluster says so by itself"
+    why: The pod mounts the data directory of etcd, which only control-plane nodes have. No rule of taste is needed.
+  - question: Does the app already accept the new taint of 1.24?
+    choice: "yes"
+    why: The same upgrade adds a taint. Without the toleration the case would have two problems, and only one belongs to this group.
+  - question: Does the harness also add the new taint?
+    choice: "no, only the label goes away"
+    why: As in S1. The app accepts the taint, so it would change nothing.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 5, right: 5, right-either-label: 5, wrong-both-labels: 5, wrong-every-node: 8} # estimates

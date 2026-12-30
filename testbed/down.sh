@@ -19,7 +19,12 @@ docker_daemon_up || die "the Docker daemon is not reachable"
 
 if kind_cluster_exists; then
   log "deleting kind cluster $CLUSTER_NAME (context $KCTX)"
-  kind_cmd delete cluster --name "$CLUSTER_NAME"
+  # A busy Docker may not confirm in time that a node has stopped. The same command then works a moment later.
+  kind_cmd delete cluster --name "$CLUSTER_NAME" || {
+    warn "the first try failed; trying once more in 15 s"
+    sleep 15
+    kind_cmd delete cluster --name "$CLUSTER_NAME"
+  }
 else
   log "no kind cluster named $CLUSTER_NAME; nothing to delete"
 fi

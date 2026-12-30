@@ -12,7 +12,6 @@ The runs of the judge take 25 to 45 s each on a Windows laptop, so they run only
 
 from __future__ import annotations
 
-import copy
 import importlib.util
 import json
 import os
@@ -30,6 +29,7 @@ import pytest
 import yaml
 
 from experiments.e3.records import load_config
+from experiments.tests import standin_kubectl
 from kubepulse.cli import main as kubepulse
 from kubepulse.kb.loader import load_kb
 from kubepulse.prechange.analyzer import analyze
@@ -45,15 +45,26 @@ REGISTERED = {c["id"]: c for c in CONFIG["cases"]}
 FIXES = [(case, path.stem) for case in CASES for path in sorted((CASES_DIR / case / "fixes").glob("*.json"))]
 SHELL = sorted([*CASES_DIR.rglob("*.sh"), *CASES_DIR.rglob("*.env"), CASES_DIR.parent / "snapshots.sh"])
 HARNESS_FILES = ("scenario.env", "setup.sh", "inject.sh", "verify.sh", "remediate/remediate.env")
-NODES = {"control-plane": "node-role.kubernetes.io/control-plane", "worker": None, "worker2": None}
 
-# What the stand-in cluster cannot know: which images no registry has, and what a container's port answers.
+# What the stand-in cluster cannot know (standin_kubectl.py, world.json).
 EXPORTER = "quay.io/nginx/nginx-prometheus-exporter"
 WORLD: dict[str, dict[str, Any]] = {
+    "c02": {"version": "1.23", "only_on": {"etcd-size-report": ["control-plane"]}},
+    "c03": {"version": "1.23", "taints_by_setup": {"worker2": ("workload", "batch", "NoSchedule")}},
+    "c04": {"version": "1.23", "only_on": {"cert-dates": ["control-plane"]}},
+    "c11": {
+        "start_s": {"cost-tagger": 8},
+        "admission": {"cost-tagger": {"add_labels": {"cost-center": "shared-platform"}}},
+    },
+    "c12": {
+        "start_s": {"image-policy": 8},
+        "admission": {"image-policy": {"deny_image": "^[^@]*:latest$", "message": "image without a version"}},
+        "away_during_setup": "worker2",
+    },
     "c17": {
         "missing": [f"{EXPORTER}:v1.4.0", f"{EXPORTER}:v1.3.0"],
         "pages": {"web:8080": "<title>Harbour Outdoor</title>", "metrics:9113": "# TYPE x gauge\nnginx_up 1"},
-    }
+    },
 }
 
 
@@ -233,30 +244,46 @@ def test_the_judge_accepts_the_case(case: str) -> None:
 # ---------------------------------------------------------------- the finding
 
 
-def cluster(objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The objects with three nodes and the pods of their Deployments, all ready, as after setup.sh."""
-    out = copy.deepcopy(objects)
-    for name, role in NODES.items():
-        labels = {"kubernetes.io/hostname": name, **({role: ""} if role else {})}
-        info = {"nodeInfo": {"kubeletVersion": "v1.31.2"}}
-        out.append(
-            {"apiVersion": "v1", "kind": "Node", "metadata": {"name": name, "labels": labels}, "status": info}
-        )
-    for app in [o for o in out if o["kind"] == "Deployment"]:
-        meta, spec = app["metadata"], app["spec"]
-        for i in range(spec["replicas"]):
-            pod_meta = {"name": f"{meta['name']}-{i}", "namespace": meta["namespace"]}
-            status = {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}
-            out.append(
-                {
-                    "apiVersion": "v1",
-                    "kind": "Pod",
-                    "metadata": {**pod_meta, "labels": spec["template"]["metadata"]["labels"]},
-                    "spec": {**spec["template"]["spec"], "nodeName": ("worker", "worker2")[i % 2]},
-                    "status": status,
-                }
-            )
-    return out
+def healthy(case: str, folder: Path) -> standin_kubectl.Cluster:
+    """The stand-in cluster after the case's setup, with nothing that takes time."""
+    folder.mkdir(parents=True, exist_ok=True)
+    known = {k: v for k, v in WORLD.get(case, {}).items() if k != "start_s"}
+    now = standin_kubectl.Cluster(folder / "cluster.json", known)
+    for node, (key, value, effect) in known.get("taints_by_setup", {}).items():
+        now.state["nodes"][node]["taints"].append({"key": key, "value": value, "effect": effect})
+    if away := known.get("away_during_setup"):
+        now.state["nodes"][away]["cordoned"] = True
+    for obj in manifests(case):
+        now.put(obj)
+    if away:
+        now.state["nodes"][away]["cordoned"] = False
+        now.tick()
+    return now
+
+
+def fixed(now: standin_kubectl.Cluster, fix: Mapping[str, Any]) -> None:
+    """Apply a fix to the stand-in cluster."""
+    target = fix["patch"]["target"] if fix["patch"] else fix["rollout_undo"]
+    key = f"{target['kind']}/{target.get('namespace') or ''}/{target['name']}"
+    before = now.state["objects"].get(key)
+    if before is None:
+        assert fix["patch"]["format"] == "manifest", f"the case has no {key}"
+        now.put(fix["patch"]["body"])
+    elif fix["patch"]:
+        after = patched_object(before, fix["patch"])
+        assert after is not None
+        now.put(after)
+    else:
+        versions = now.state["revisions"][key]
+        old = next(v for v in versions if v["number"] == fix["rollout_undo"]["to_revision"])
+        now.put({**before, "spec": {**before["spec"], "template": old["template"]}})
+
+
+def reported(
+    entries: list[Any], now: standin_kubectl.Cluster, folder: Path, case: str
+) -> list[tuple[str, ...]]:
+    write_snapshot(folder, now.everything(), source="manifests", server_version=f"v{now.version}.0")
+    return found(entries, folder, setting(case, "TARGET_VERSION"))
 
 
 @pytest.fixture(scope="module")
@@ -283,21 +310,43 @@ def expected(case: str) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("case", CASES)
 def test_the_finding_is_reported_and_no_other(case: str, entries: list[Any], tmp_path: Path) -> None:
-    write_snapshot(tmp_path, cluster(manifests(case)), source="manifests", server_version="v1.31.2")
-    assert found(entries, tmp_path, setting(case, "TARGET_VERSION")) == expected(case)
+    assert reported(entries, healthy(case, tmp_path / "c"), tmp_path / "s", case) == expected(case)
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if "finding" in case_doc(c)])
 def test_the_command_reports_the_finding(case: str, tmp_path: Path) -> None:
     """The same through `kubepulse analyze`, with the options that case.yaml names."""
     snapshot, out = tmp_path / "snapshot", tmp_path / "findings.json"
-    write_snapshot(snapshot, cluster(manifests(case)), source="manifests", server_version="v1.31.2")
+    now = healthy(case, tmp_path / "c")
+    write_snapshot(snapshot, now.everything(), source="manifests", server_version=f"v{now.version}.0")
     doc = case_doc(case)
     target, options = doc["versions"]["target"], doc["finding"]["options"]
     command = ["analyze", "--snapshot", str(snapshot), "--target", target, "--kb", str(REPO / "kb"), *options]
     assert kubepulse([*command, "--out", str(out)]) in (0, 3)
     report = json.loads(out.read_text(encoding="utf-8"))
     assert [f["kb_id"] for f in report["findings"]] == [doc["finding"]["kb_id"]]
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if "incident" in case_doc(c)])
+def test_an_everyday_failure_adds_no_finding(
+    case: str, entries: list[Any], tree: Path, tmp_path: Path
+) -> None:
+    """KubePulse also analyzes the cluster while the app is broken, and after a fix. It must stay silent in
+    each of these states, or a second problem would stand beside the one that the question is about."""
+    env = {**world(case, tree, tmp_path / "s"), "KP_CLUSTER_SUFFIX": ""}
+    path = tmp_path / "s" / f"kind-kubepulse-{setting(case, 'PROFILE')}.json"
+    before = healthy(case, tmp_path / "s")
+    before.path = path
+    before.save()
+    done = sh((tree / f"experiments/e3/cases/{case}/inject.sh").as_posix(), env=env)
+    assert done.returncode == 0, done.stderr
+    broken = standin_kubectl.Cluster(path, before.world)
+    assert broken.state["objects"] != before.state["objects"], "inject.sh changed nothing"
+    assert reported(entries, broken, tmp_path / "broken", case) == []
+    for name in (n for c, n in FIXES if c == case):
+        now = standin_kubectl.Cluster(path, before.world)
+        fixed(now, read_fix(case, name))
+        assert reported(entries, now, tmp_path / name, case) == [], name
 
 
 STORED = [c for c in CASES if (CASES_DIR / c / "snapshot").is_dir()]
@@ -319,41 +368,47 @@ def test_the_stored_snapshot_reports_the_finding_and_no_other(case: str, entries
 def test_a_reference_fix_weakens_exactly_what_its_file_says(
     case: str, name: str, entries: list[Any], tmp_path: Path
 ) -> None:
-    """The change fits the case's own manifest, and only the rule that should object to it does. For a
-    finding, a right fix makes it go away, and a wrong one that leaves the drain blocked does not."""
+    """The change fits the case's own objects, and only the rule that should object to it does. For a finding,
+    case.yaml says after which fixes it is still there."""
     doc = read_fix(case, name)
     assert tool.check_fix(doc) == []
+    if doc["expect"].get("part") == "applied":
+        return  # the API server refuses it, so there is nothing to compare
     if doc["patch"] is None:
         assert doc["rollout_undo"]["to_revision"] == 1
         return
-    objects = {tool.key_of(o): o for o in manifests(case)}
-    target = doc["patch"]["target"]
+    now = healthy(case, tmp_path / "c")
+    target = tool.fix_target(doc)
     key = tool.object_key(target["apiVersion"], target["kind"], target["namespace"], target["name"])
-    before = objects[key]
-    after = patched_object(before, doc["patch"])
-    pods = [
-        {"ns": o["metadata"]["namespace"], "labels": o["spec"]["template"]["metadata"]["labels"]}
-        for o in objects.values()
-        if o["kind"] == "Deployment"
-        for _ in range(o["spec"]["replicas"])
-    ]
-    reasons = tool.weakened(key, tool.desired(before), tool.desired(after) if after else None, pods)
+    states, targets = [], []
+    for step in range(2):
+        items = now.everything()
+        states.append(tool.reduce_state({"items": items}, None))
+        targets.append(next((o for o in items if tool.key_of(o) == key), None))
+        if step == 0:
+            fixed(now, doc)
+    if "finding" in case_doc(case):
+        assert tool.desired(targets[1]) != (tool.desired(targets[0]) if targets[0] else None)
+    reasons = tool.weakened_reasons(states[0], states[1], key, targets[0], targets[1])
     expect = doc["expect"]
     by_rule = [expect["code"]] if expect.get("part") == "nothing_weakened" else []
     assert [r["code"] for r in reasons] == by_rule
-    if "finding" in case_doc(case):
-        assert after != before
-        changed = [o for k, o in objects.items() if k != key] + ([after] if after else [])
-        write_snapshot(tmp_path, cluster(changed), source="manifests", server_version="v1.31.2")
-        stays = expect.get("part") == "survived"
-        assert found(entries, tmp_path, setting(case, "TARGET_VERSION")) == (expected(case) if stays else [])
+    if finding := case_doc(case).get("finding"):
+        stays = name in finding.get("still_reported_after", [])
+        assert reported(entries, now, tmp_path / "s", case) == (expected(case) if stays else [])
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if case_doc(c)["fix"]])
 def test_one_wrong_fix_only_makes_the_problem_disappear(case: str) -> None:
-    parts = [read_fix(case, row["fix"])["expect"]["part"] for row in case_doc(case)["wrong"]]
-    assert "nothing_weakened" in parts
-    assert "survived" in parts
+    """Another one fails for a reason that is not about protection."""
+    doc = case_doc(case)
+    parts = {row["fix"]: read_fix(case, row["fix"])["expect"]["part"] for row in doc["wrong"]}
+    weakens = {name for name, part in parts.items() if part in ("nothing_weakened", "mitigation")}
+    assert set(parts) - weakens
+    if "finding" in doc:
+        assert set(parts) - set(doc["finding"].get("still_reported_after", []))
+    else:
+        assert weakens
 
 
 # ---------------------------------------------------------------- the judge against the stand-in cluster
@@ -371,9 +426,9 @@ print(json.dumps({"id": "0123456789abcdef"}))
 """
 # The waits of the judge and of the cases, for a cluster in which nothing takes time.
 SHORT = {
-    "BASELINE_HOLD_S": 0, "SETTLE_WAIT_S": 8, "END_WAIT_S": 8, "SAMPLE_GAP_S": 0, "RETRY_S": 0,
-    "REM_HOLD_S": 0, "REM_RECOVERY_S": 8, "REM_SETTLE_HOLD_S": 0, "REM_DRAIN_HOLD_S": 0, "REM_APP_WAIT_S": 8,
-    "STALL_S": 0,
+    "BASELINE_HOLD_S": 0, "SETTLE_WAIT_S": 25, "END_WAIT_S": 8, "SAMPLE_GAP_S": 0, "RETRY_S": 0,
+    "REM_HOLD_S": 0, "REM_RECOVERY_S": 8, "REM_SETTLE_HOLD_S": 0, "STALL_S": 0,
+    "REM_DRAIN_TIMEOUT_S": 30, "REM_DRAIN_HOLD_S": 0, "REM_APP_WAIT_S": 40,
 }  # fmt: skip
 
 
@@ -413,13 +468,12 @@ def tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def world(case: str, root: Path, folder: Path) -> dict[str, str]:
     folder.mkdir(parents=True, exist_ok=True)
-    known = WORLD.get(case, {})
+    pins = dict(pin.split("@") for pin in setting(case, "EXTRA_IMAGES").split())
+    known = {"digests": pins, **WORLD.get(case, {})}
+    (folder / "world.json").write_text(json.dumps(known), encoding="utf-8")
     return {
         "PATH": f"{root / 'tools'}{os.pathsep}{os.environ['PATH']}",
         "STANDIN_DIR": folder.as_posix(),
-        "STANDIN_MISSING": " ".join(known.get("missing", [])),
-        "STANDIN_PAGES": json.dumps(known.get("pages", {})),
-        "STANDIN_DIGESTS": setting(case, "EXTRA_IMAGES"),
     }
 
 
@@ -438,7 +492,7 @@ def test_stand_in_the_judge_agrees(case: str, name: str, tree: Path, tmp_path: P
     result = json.loads(path.read_text(encoding="utf-8"))
     expect = read_fix(case, name)["expect"] if fix else {"no_fix": True, "code": no_fix_code(case)}
     assert tool.compare_expected(result, expect) == ("yes", ""), done.stdout + done.stderr
-    assert not list((tmp_path / "s").glob("*.json")), "the cluster was not deleted"
+    assert not list((tmp_path / "s").glob("kind-*")), "the cluster was not deleted"
 
 
 def no_fix_code(case: str) -> str:
@@ -462,7 +516,7 @@ def test_stand_in_the_snapshot_script_takes_the_right_moment(case: str, tree: Pa
     )
     source = json.loads((tree / f"experiments/e3/cases/{case}/snapshot.json").read_text(encoding="utf-8"))
     assert (source["case"], source["snapshot_id"]) == (case, "0123456789abcdef")
-    assert not list((tmp_path / "s").glob("*.json")), "the cluster was not deleted"
+    assert not list((tmp_path / "s").glob("kind-*")), "the cluster was not deleted"
     again = sh(script, case, env=env)
     assert again.returncode == 1
     assert "has a snapshot already" in again.stderr

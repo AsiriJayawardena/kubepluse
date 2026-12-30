@@ -1,0 +1,21 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "finops",
+      "name": "cost-tagger"
+    },
+    "body": {
+      "spec": {
+        "replicas": 2
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "Two copies, and the spread rule puts them on two nodes. One answers while the other's node is emptied."
+  }
+}

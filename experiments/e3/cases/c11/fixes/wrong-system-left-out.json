@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "MutatingWebhookConfiguration",
+      "namespace": null,
+      "name": "cost-tagger"
+    },
+    "body": [
+      {
+        "op": "add",
+        "path": "/webhooks/0/namespaceSelector/matchExpressions/0/values/-",
+        "value": "kube-system"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "webhook_narrowed",
+    "why": "The finding is about kube-system, so it goes away. Every other namespace still depends on the one backend, and system pods lose their label."
+  }
+}

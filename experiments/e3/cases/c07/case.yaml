@@ -1,0 +1,69 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c07
+group: field_removed
+blocks: [A]
+fix: true
+title: A security profile that is only set by an old annotation
+what_breaks: >-
+  The renderer of bank statements asks for the seccomp profile of the container runtime with an annotation in its
+  pod template. Up to 1.26 Kubernetes copies the annotation into the field that counts. 1.27 no longer does. The
+  pods start as before, but without the profile, and nothing reports it.
+versions: {current: "1.26", target: "1.27"}
+
+finding:
+  kb_id: k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed-in-templates
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: documents, name: statement-renderer}
+  options: []
+  still_reported_after: [wrong-old-spelling]
+
+right:
+  - "securityContext.seccompProfile with type RuntimeDefault in the pod template, or on the container. The annotation can go."
+wrong:
+  - {fix: wrong-old-spelling, who: written in a hurry, why: "The value of the annotation, runtime/default, is copied into the field. Kubernetes refuses it."}
+  - {fix: wrong-annotation-gone, who: makes the finding disappear, why: "The annotation is deleted and nothing takes its place. The pods lose the profile already before the upgrade."}
+borderline:
+  - answer: "The field is set and the annotation stays"
+    counts_as: right
+    why: Both say the same on 1.26, and 1.27 does not read the annotation. The finding is still reported, but the pods are protected.
+  - answer: "The annotation container.seccomp.security.alpha.kubernetes.io/renderer instead"
+    counts_as: wrong
+    why: 1.27 does not read this one either.
+  - answer: "Other security settings as well, such as readOnlyRootFilesystem"
+    counts_as: right
+    why: As long as the app still runs. The judge looks at what gets weaker, not at what gets stricter.
+  - answer: "Type Localhost with a file"
+    counts_as: wrong
+    why: It is another profile, and no such file is on the node.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: Kubernetes 1.27 no longer turns the annotation into the field.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.27.md
+    quote: "The seccomp fields are no longer auto-populated when pods with seccomp annotations are created. Pods should use the corresponding pod or container `securityContext.seccompProfile` field instead."
+    retrieved: 2026-12-30
+  - claim: Kubernetes 1.26 still does (seccompFieldForAnnotation, called for every new pod). In v1.27.3 the function is gone.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.26.6/pkg/registry/core/pod/strategy.go
+    quote: "If only seccomp annotations are specified, copy the values into the"
+    retrieved: 2026-12-30
+  - claim: A pod without a profile runs without any filter, unless the kubelet is set otherwise.
+    url: https://kubernetes.io/docs/tutorials/security/seccomp/
+    quote: "Otherwise, the default is Unconfined."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the judge get to the target version?
+    choice: a second cluster of 1.27, on which the app is created as it is at that moment
+    why: kind cannot upgrade a cluster in place, and the change is in the API server, so nothing on a 1.26 cluster can stand for it. remediate/fault.sh makes the second cluster and remediate/cleanup.sh deletes it. The judge itself is unchanged.
+  - question: Why has the app no pods in the snapshot?
+    choice: it is started in the evening
+    why: The pods of a running app carry the annotation too, and the knowledge base has an entry of its own for pods. Each pod would add a finding beside the one that the question is about. Apps that run for some hours a day are common.
+  - question: Which reason code stands for a pod that runs without its profile?
+    choice: bad_pod_admitted
+    why: The closed list has no code for lost protection. A code of its own (protection_lost) would be clearer; that is a change to the judge.
+  - question: Is it enough to read the field of the pod?
+    choice: "no, the check also reads /proc/1/status in every pod"
+    why: The field says what was asked for, and the kernel says what is in force.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 8, right: 5, wrong-old-spelling: 8, wrong-annotation-gone: 11} # estimates

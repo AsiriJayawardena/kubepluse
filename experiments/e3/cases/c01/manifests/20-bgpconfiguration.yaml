@@ -1,0 +1,9 @@
+# Applied with calicoctl after the peer, so that routes exist all the time.
+apiVersion: projectcalico.org/v3
+kind: BGPConfiguration
+metadata:
+  name: default
+spec:
+  asNumber: 64530
+  logSeverityScreen: Info
+  nodeToNodeMeshEnabled: false

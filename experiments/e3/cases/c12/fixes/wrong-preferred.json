@@ -1,0 +1,43 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "supply-chain",
+      "name": "image-policy"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "affinity": {
+              "podAntiAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "weight": 100,
+                    "podAffinityTerm": {
+                      "topologyKey": "kubernetes.io/hostname",
+                      "labelSelector": {
+                        "matchLabels": {
+                          "app.kubernetes.io/name": "image-policy"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "good_pod_refused",
+    "why": "Both copies share a node after the first drain, because the rule gives way, and the second drain takes both."
+  }
+}

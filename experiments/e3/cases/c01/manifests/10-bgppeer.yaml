@@ -1,0 +1,8 @@
+# Applied with calicoctl. The cluster stores it as crd.projectcalico.org/v1.
+apiVersion: projectcalico.org/v3
+kind: BGPPeer
+metadata:
+  name: zone-a-uplink
+spec:
+  nodeSelector: all()
+  peerSelector: has(node-role.kubernetes.io/master) && topology.kubernetes.io/zone == "a"

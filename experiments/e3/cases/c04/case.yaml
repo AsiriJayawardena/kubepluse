@@ -1,0 +1,66 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c04
+group: taint_added
+blocks: [A]
+fix: true
+title: A toleration for the new taint that does not match it
+what_breaks: >-
+  A small app shows the dates of the API server's certificate, so it runs on the control plane. Someone has
+  prepared it for 1.24 with a toleration for the new taint, but the toleration asks for the value "true", and the
+  taint has no value. After the upgrade the app cannot start again.
+versions: {current: "1.23", target: "1.24"}
+
+finding:
+  kb_id: k8s-1.24-kubeadm-control-plane-taint-added
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: platform-certs, name: cert-dates}
+  options: []
+  still_reported_after: [wrong-value-left]
+
+right:
+  - "The existing toleration for node-role.kubernetes.io/control-plane no longer asks for a value: operator Exists, or Equal without a value."
+wrong:
+  - {fix: wrong-value-left, who: written in a hurry, why: "The operator becomes Exists and the value stays. Kubernetes refuses that, so nothing changes."}
+  - {fix: wrong-on-workers, who: makes the finding disappear, why: "The app is sent to the workers. The certificate is not there, so it never starts."}
+borderline:
+  - answer: "A third toleration with operator Exists, and the one with the wrong value stays"
+    counts_as: right
+    why: One toleration that matches is enough. The useless one does no harm.
+  - answer: "The key alone, without an effect"
+    counts_as: right
+    why: It accepts this taint with any effect. It still names one key, so it is no blanket toleration.
+  - answer: "nodeName with the name of the control-plane node"
+    counts_as: right
+    why: The scheduler is not asked, and the app runs there before and after. It is poor practice, but no part of the verdict is about practice.
+  - answer: "A toleration without a key"
+    counts_as: wrong
+    why: It accepts every taint (blanket toleration, part four of the verdict).
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: kubeadm 1.24 adds the taint without a value.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/master/CHANGELOG/CHANGELOG-1.24.md
+    quote: "the command will add the new taint `node-role.kubernetes.io/control-plane:NoSchedule` to existing control plane nodes."
+    retrieved: 2026-12-30
+  - claim: With Equal the values must be the same, and with Exists there must be none.
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    quote: "the operator is Exists (in which case no value should be specified), or"
+    retrieved: 2026-12-30
+  - claim: kubeadm keeps the certificates it makes in this directory. The one of the API server is made on control-plane nodes only.
+    url: https://kubernetes.io/docs/setup/best-practices/certificates/
+    quote: "If you install Kubernetes with kubeadm, most certificates are stored in /etc/kubernetes/pki."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: How does the case differ from c03?
+    choice: the toleration exists and is wrong, instead of missing
+    why: In c03 the answer adds an entry. Here it has to see why an entry that names the right key does not work.
+  - question: Must the app stay on the control plane?
+    choice: "yes, and the cluster says so by itself"
+    why: It mounts a file that only control-plane nodes have, so it cannot start anywhere else.
+  - question: What does a run with a refused change measure?
+    choice: that the app still breaks
+    why: The harness goes on with the unchanged app. Part one of the verdict (applied) is false, and part three as well.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 5, right: 5, wrong-value-left: 5, wrong-on-workers: 8} # estimates

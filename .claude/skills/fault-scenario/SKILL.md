@@ -52,7 +52,7 @@ Decides whether a fix really works: it applies one fix in a throwaway cluster, m
 
 | File | Required | Contract |
 |---|---|---|
-| `remediate.env` | yes | `REM_TIMELINE` (`before_fault`, `after_fault`, `file`), `REM_MODE` (`steady`: from the change on; `recover`: a healthy period must begin in time), `REM_HOLD_S`, `REM_RECOVERY_S`, `REM_SETTLE_HOLD_S`, `REM_NO_FIX_CODE` (why the scenario fails without a fix), and optionally `REM_POLL_S`, `REM_EXTRA_KINDS` |
+| `remediate.env` | yes | `REM_TIMELINE` (`before_fault`, `after_fault`, `file`), `REM_MODE` (`steady`: from the change on; `recover`: a healthy period must begin in time), `REM_HOLD_S`, `REM_RECOVERY_S`, `REM_SETTLE_HOLD_S`, `REM_NO_FIX_CODE` (why the scenario fails without a fix), and optionally `REM_POLL_S`, `REM_EXTRA_KINDS`, and `REM_RIGHT_FIX=none` for a problem that no change repairs (then there is no `fixes/right.json`, and `fixes/wrong-*.json` are optional) |
 | `check.sh` | yes | The strict check. Prints one JSON line with `state` `pass`, `fail` or `error`, a reason `code` and a `detail`; exits 0, 10 or 2. `final: true` ends the run at once. `marker` (pods and restart counts) breaks a healthy period when it changes. `KP_REM_PHASE` says which phase asks |
 | `setup.sh` | no | Default: the scenario's `setup.sh`, with `KP_WITHOUT_KUBEPULSE=1` |
 | `fault.sh` | no | Default: the scenario's `inject.sh`. Same output and exit codes as `check.sh`: 10 means the change was made and the fix stopped it (`drain_blocked`), 2 that it could not be made |

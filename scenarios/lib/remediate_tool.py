@@ -11,7 +11,7 @@ Commands (DIR is a run directory unless said otherwise):
                                     DIR/logs/patch-body.json. Prints: op, type, resource, namespace, name,
                                     namespace to apply to. For op `undo` (go back to an earlier version)
                                     the type is the ReplicaSet or "-", and the last field the revision or "-"
-  check-fixes DIR                   check every reference fix of a scenario directory
+  check-fixes DIR [--no-right-fix]  check every reference fix of a scenario directory
   init DIR K=V ... --phase SPEC     write DIR/run.json (SPEC is name:mode:hold_s:recovery_s:start)
   mark DIR KEY                      record a time (epoch seconds)
   note DIR error|fatal CODE [TEXT]  record an error, or the reason a run stopped early
@@ -449,10 +449,13 @@ def cmd_check_fixes(args: argparse.Namespace) -> int:
     folder = os.path.join(args.dir, "fixes")
     names = sorted(n for n in os.listdir(folder) if n.endswith(".json")) if os.path.isdir(folder) else []
     problems = []
-    if "right.json" not in names:
-        problems.append("fixes/right.json is missing")
-    if not any(n.startswith("wrong-") for n in names):
-        problems.append("there is no fixes/wrong-*.json")
+    if args.no_right_fix:
+        problems += ["fixes/%s: remediate.env says that no change is right" % n for n in names if not n.startswith("wrong-")]
+    else:
+        if "right.json" not in names:
+            problems.append("fixes/right.json is missing")
+        if not any(n.startswith("wrong-") for n in names):
+            problems.append("there is no fixes/wrong-*.json")
     for name in names:
         if not FIX_NAME_RE.match(name):
             problems.append("fixes/%s: the name must be right*, wrong-* or mitigation-*" % name)
@@ -1819,6 +1822,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("check-fixes")
     p.add_argument("dir")
+    p.add_argument("--no-right-fix", action="store_true", help="a problem that no change repairs")
     p.set_defaults(func=cmd_check_fixes)
 
     p = sub.add_parser("init")
