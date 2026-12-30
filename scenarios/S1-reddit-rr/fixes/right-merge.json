@@ -15,9 +15,7 @@
     }
   },
   "expect": {
-    "right": false,
-    "part": "applied",
-    "code": "refused",
-    "why": "The API server does not take a strategic merge patch for a custom resource, so nothing is changed."
+    "right": true,
+    "why": "The same change as a merge. For a custom resource this format means a plain merge patch."
   }
 }

@@ -307,6 +307,38 @@ def check_fix(doc: Any) -> List[str]:
     return problems
 
 
+# The API groups Kubernetes itself serves. Only these understand a strategic merge; for a custom resource
+# the format means a plain merge patch (data-formats section 6, step 3). The same list as in
+# core/kubepulse/remediation/patched.py, which a test compares.
+BUILT_IN_GROUPS = frozenset(
+    (
+        "",
+        "admissionregistration.k8s.io",
+        "apiextensions.k8s.io",
+        "apiregistration.k8s.io",
+        "apps",
+        "authentication.k8s.io",
+        "authorization.k8s.io",
+        "autoscaling",
+        "batch",
+        "certificates.k8s.io",
+        "coordination.k8s.io",
+        "discovery.k8s.io",
+        "events.k8s.io",
+        "extensions",
+        "flowcontrol.apiserver.k8s.io",
+        "networking.k8s.io",
+        "node.k8s.io",
+        "policy",
+        "rbac.authorization.k8s.io",
+        "resource.k8s.io",
+        "scheduling.k8s.io",
+        "storage.k8s.io",
+        "storagemigration.k8s.io",
+    )
+)
+
+
 def fix_operation(patch: Obj) -> Tuple[str, str]:
     """(op, kubectl patch type): how the harness sends the patch. Deleting the whole object is its own op."""
     fmt, body = patch["format"], patch["body"]
@@ -315,7 +347,10 @@ def fix_operation(patch: Obj) -> Tuple[str, str]:
     if fmt == "json-patch":
         whole = any(op.get("op") == "remove" and op.get("path") == "" for op in body)
         return ("delete", "-") if whole else ("patch", "json")
-    return ("delete", "-") if body.get("$patch") == "delete" else ("patch", "strategic")
+    if body.get("$patch") == "delete":
+        return "delete", "-"
+    group = split_api_version(patch["target"]["apiVersion"])[0]
+    return "patch", "strategic" if group in BUILT_IN_GROUPS else "merge"
 
 
 def pointer_tokens(path: str) -> Tuple[str, ...]:
@@ -1304,8 +1339,8 @@ UNREACHABLE = (
 
 def is_unreachable(message: str) -> bool:
     text = message.lower()
-    if "failed calling webhook" in text or "denied the request" in text:
-        return False  # the API server answered: something in the cluster refused the request
+    if any(p in text for p in ("failed calling webhook", "denied the request", "error trying to reach service")):
+        return False  # the API server answered: it was a webhook, or the pod it asked, that did not
     return not text.strip() or any(p in text for p in UNREACHABLE) or bool(re.search(r"(^|[^a-z])eof\s*$", text))
 
 

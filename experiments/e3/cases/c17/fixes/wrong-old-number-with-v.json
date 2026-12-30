@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "storefront",
+      "name": "shop-web"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/1/image",
+        "value": "quay.io/nginx/nginx-prometheus-exporter:v1.3.0"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "rollout_incomplete",
+    "why": "The old number, but still with the v in front. The registry has no such tag either."
+  }
+}

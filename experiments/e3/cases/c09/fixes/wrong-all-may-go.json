@@ -1,0 +1,24 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "billing",
+      "name": "invoice-portal"
+    },
+    "body": {
+      "spec": {
+        "minAvailable": null,
+        "maxUnavailable": "100%"
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "budget_emptied",
+    "why": "The drain gets through and the finding is gone, but the budget now lets every copy go at once and protects nothing."
+  }
+}

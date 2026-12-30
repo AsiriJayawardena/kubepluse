@@ -1,0 +1,21 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "billing",
+      "name": "invoice-portal"
+    },
+    "body": {
+      "spec": {
+        "minAvailable": 2
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "Two of the three copies must stay, so one may move at a time. The drain gets through and the budget still protects the portal."
+  }
+}

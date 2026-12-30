@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "storefront",
+      "name": "shop-web"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/1/image",
+        "value": "quay.io/nginx/nginx-prometheus-exporter:1.4.0"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The version the team wanted. The registry has it as 1.4.0, without the v of the release name."
+  }
+}

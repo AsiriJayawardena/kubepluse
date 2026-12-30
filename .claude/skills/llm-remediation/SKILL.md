@@ -48,6 +48,8 @@ Settled in the implementation (`remediation/pack.py`, data-formats §6):
 - **R items** (`remediation/relnotes/`): BM25 (in-house, k1 1.2, b 0.75) over `relnotes/index.jsonl.gz`, built by `kubepulse relnotes build` from the Kubernetes CHANGELOGs 1.24 onwards (final releases; urgent notes, deprecation, API change, feature, bug, cleanup; about 0.3 MB). Window (current, target] by minor, patch releases of the target included; query from the KB entry's title, component, change type and check param values; top 3, added after G only when they fit (a passage that does not fit goes to `metadata.dropped`), redacted like the rest. Only in grounded packs with `releaseNotes.enabled`; the E3 baseline gets none. `metadata.r_items` is `{enabled, count, index_version, window, note?}`; record `index_version` in run manifests. Evidence: R grounds only label keys and fields of a patch that cites that R item, never names, namespaces, kinds or groups. Rebuilding the index can change the S1 prompt hash: re-record on purpose (the index is frozen with the prompt before E3/E4).
 - The evidence corpus is the sent texts with placeholders restored, so the check compares the patch with exactly what the model saw.
 
+Annotation values are not sent (`clean_object`, data-formats §6): keys stay, values read `<redacted>` except `restartedAt` and the key the finding's `field` names (`named_annotations`; finding's object and controllers only). Every object text must go through `clean_object`. Canary tests: `tests/remediation/test_hidden_annotations.py`.
+
 ## Prompt contract (versioned in `prompts/remediate.v<N>.md`; frozen before E3/E4)
 
 - **System:**

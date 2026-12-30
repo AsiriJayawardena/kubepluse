@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
-from kubepulse.remediation.patched import patched_object
+from kubepulse.remediation.patched import BUILT_IN_GROUPS, patched_object
 
 from conftest import REPO_ROOT
 
@@ -129,6 +129,20 @@ def test_a_fix_for_a_secret_is_refused() -> None:
     target = {"apiVersion": "v1", "kind": "Secret", "namespace": "shop", "name": "s"}
     fix = {"patch": {"format": "strategic-merge", "target": target, "body": {"data": {}}}}
     assert any("never reads Secrets" in p for p in tool.check_fix(fix))
+
+
+def test_a_merge_for_a_custom_resource_is_a_plain_one() -> None:
+    assert tool.BUILT_IN_GROUPS == BUILT_IN_GROUPS
+
+    def sent(api_version: str) -> tuple[str, str]:
+        target = {"apiVersion": api_version, "kind": "X", "namespace": None, "name": "x"}
+        kind: tuple[str, str] = tool.fix_operation(
+            {"format": "strategic-merge", "target": target, "body": {"spec": {}}}
+        )
+        return kind
+
+    assert sent("crd.projectcalico.org/v1") == ("patch", "merge")
+    assert sent("policy/v1") == sent("v1") == ("patch", "strategic")
 
 
 def test_the_fix_line_of_an_earlier_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -635,6 +649,7 @@ def test_a_broken_check_never_makes_a_fix_look_wrong(
         ("", True),
         ('Error from server (NotFound): deployments.apps "web" not found', False),
         ('failed calling webhook "x": Post "https://…": context deadline exceeded', False),
+        ("error trying to reach service: dial tcp 10.1.2.3:80: connect: connection refused", False),
     ],
 )
 def test_a_refusal_is_told_from_no_answer(message: str, unreachable: bool) -> None:

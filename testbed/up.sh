@@ -4,7 +4,8 @@
 #
 # Contract: .claude/skills/kind-testbed/SKILL.md. Sandbox clusters only (kubepulse-*).
 # Environment: KIND_BIN (kind binary), KP_ALLOW_UNPINNED=1 (accept unpinned downloads),
-# UP_TIMEOUT_S (default 900, per wait).
+# UP_TIMEOUT_S (default 900, per wait), KP_IMAGE_CACHE (HOST:PORT of a Docker Hub cache on kind's
+# network, testbed/image-cache.sh).
 set -euo pipefail
 
 # shellcheck source=testbed/lib.sh
@@ -54,7 +55,21 @@ if kind_cluster_exists; then
   fi
 else
   log "creating kind cluster $CLUSTER_NAME (kind $KIND_VERSION, image $KIND_IMAGE)"
-  kind_cmd create cluster --name "$CLUSTER_NAME" --image "$KIND_IMAGE" --config "$KIND_CONFIG"
+  config="$KIND_CONFIG"
+  if [ -n "${KP_IMAGE_CACHE:-}" ]; then
+    printf '%s\n' "$KP_IMAGE_CACHE" | grep -Eqx '[A-Za-z0-9.-]+:[0-9]+' || die "KP_IMAGE_CACHE must be HOST:PORT, got '$KP_IMAGE_CACHE'"
+    ! grep -q '^containerdConfigPatches:' "$KIND_CONFIG" || die "$KIND_CONFIG has containerd patches of its own; unset KP_IMAGE_CACHE"
+    config="$KP_ROOT/.cache/kind/$CLUSTER_NAME/kind-config.yaml"
+    mkdir -p "$(dirname "$config")"
+    {
+      cat "$KIND_CONFIG"
+      printf 'containerdConfigPatches:\n  - |-\n'
+      printf '    [plugins."io.containerd.grpc.v1.cri".registry.mirrors."docker.io"]\n'
+      printf '      endpoint = ["http://%s", "https://registry-1.docker.io"]\n' "$KP_IMAGE_CACHE"
+    } >"$config"
+    log "images of Docker Hub come through the cache $KP_IMAGE_CACHE"
+  fi
+  kind_cmd create cluster --name "$CLUSTER_NAME" --image "$KIND_IMAGE" --config "$config"
   restore_context
 fi
 cluster_kubeconfig --refresh >/dev/null
@@ -127,7 +142,7 @@ trap 'rm -f "$args_file"' EXIT
   printf '%s\n' "required_kind_version=${REQUIRED_KIND_VERSION:-}" "node_image=$KIND_IMAGE" "node_image_pinned:=$image_pinned"
   printf '%s\n' "node_image_id=$node_image_id" "server_version=$server_version"
   printf '%s\n' "kind_config=${KIND_CONFIG#"$KP_ROOT"/}" "kind_config_sha256=$(kp_sha256 "$KIND_CONFIG")"
-  printf '%s\n' "cni=$CNI"
+  printf '%s\n' "cni=$CNI" "image_cache=${KP_IMAGE_CACHE:-}"
   if [ "$CNI" = calico ]; then
     printf '%s\n' "cni_version=$CALICO_VERSION" "calico_installation=${CALICO_INSTALLATION#"$KP_ROOT"/}"
     printf '%s\n' "calico_installation_sha256=$(kp_sha256 "$CALICO_INSTALLATION")" "tigera_operator_manifest_sha256=$operator_manifest_sha"

@@ -22,13 +22,10 @@ if [ "$rc" -ne 0 ]; then
   cat "$TMP/line"
   exit "$rc"
 fi
-for pod in $(kp_py "$KP_JSON_PY" get "$(kp_native_path "$TMP/line")" pods | tr -d '[]",\r'); do
+for pod in $(rem_pods "$TMP/line"); do
   version="$(kc -n "$S8_NAMESPACE" get pod "$pod" -o jsonpath='{.metadata.labels.app\.kubernetes\.io/version}' 2>"$TMP/err" | tr -d '\r')" ||
     rem_result error "" "the label of $pod could not be read: $(rem_first_line "$TMP/err")"
-  if ! rem_pod_page "$S8_NAMESPACE" "$pod" "$S8_PORT" /index.html >"$TMP/page" 2>"$TMP/err"; then
-    [ "$(rem_tool classify "$(kp_native_path "$TMP/err")" | tr -d '\r')" != unreachable ] || rem_result error "" "$pod could not be asked: $(rem_first_line "$TMP/err")"
-    rem_result fail wrong_page "$pod does not serve its page: $(rem_first_line "$TMP/err")"
-  fi
+  rem_page "$S8_NAMESPACE" "$pod" "$S8_PORT" /index.html "$TMP/page"
   page="$(tr -d '\r' <"$TMP/page" | head -n 1 | cut -c1-80)"
   [ -n "$version" ] && [ "$page" = "$version" ] || rem_result fail wrong_page "$pod says it is '$version' and serves '$page'"
 done

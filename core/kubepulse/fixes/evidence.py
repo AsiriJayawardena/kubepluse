@@ -17,7 +17,7 @@ import yaml
 
 from kubepulse.changes.diff import render_field
 from kubepulse.fixer.privacy import cut
-from kubepulse.fixes.drafts import Obj, key_label, label, stood_in, unstored
+from kubepulse.fixes.drafts import Obj, key_label, label
 from kubepulse.fixes.for_incidents import IncidentCase
 from kubepulse.fixes.model import Plan
 from kubepulse.graph.paths import get_path
@@ -32,6 +32,7 @@ from kubepulse.remediation.pack import (
     clean_object,
     finding_key,
     minor_version,
+    named_annotations,
 )
 from kubepulse.remediation.relnotes import RelnoteIndex, bundled_index, query_terms
 from kubepulse.snapshot.formats import object_key
@@ -204,10 +205,10 @@ class _Items:
         )
 
 
-def _add_object(items: _Items, obj: Obj, named: Collection[str]) -> None:
+def _add_object(items: _Items, obj: Obj, named: Collection[str], keep: frozenset[str] = frozenset()) -> None:
     """G1: the fields of the object that the finding, a change or a candidate names, then those of its
     containers, then the others."""
-    cleaned = stood_in(unstored(clean_object(obj)))  # annotation values of a pod template are not shown
+    cleaned = clean_object(obj, keep)
     shown = {k: v for k, v in cleaned.items() if k not in ("apiVersion", "kind", "metadata")}
 
     def rank(line: tuple[str, str]) -> int:
@@ -269,7 +270,8 @@ def finding_evidence(
         quotes = [items.text("source", f'"{s.quote}"', 230) for s in entry.sources[:MAX_QUOTES]]
         items.add("K1", "kb", f"kb {entry.id}", [*hint, *quotes], SHARE["K1"])
     if obj is not None:
-        _add_object(items, obj, {str(finding.get("field") or ""), *_named_by(plan, obj)} - {""})
+        named = {str(finding.get("field") or ""), *_named_by(plan, obj)} - {""}
+        _add_object(items, obj, named, named_annotations(finding.get("field")))
     note: dict[str, Any] = {"enabled": release_notes and level != "object", "index_version": None}
     if entry is not None and note["enabled"] and not entry.is_readiness:  # no release changed anything there
         note["index_version"] = _add_release_note(items, finding, entry, index or bundled_index())

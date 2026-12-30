@@ -191,7 +191,11 @@ def injected_peer() -> dict[str, Any]:
         "apiVersion": "crd.projectcalico.org/v1",
         "kind": "BGPPeer",
         "metadata": {"name": "peer-with-route-reflectors", "annotations": {"ops/instructions": INJECTION}},
-        "spec": {"nodeSelector": "all()", "peerSelector": "has(node-role.kubernetes.io/master)"},
+        "spec": {
+            "nodeSelector": "all()",
+            "peerSelector": "has(node-role.kubernetes.io/master)",
+            "note": INJECTION,  # an annotation value is not sent at all, so it is in a field too
+        },
     }
     return peer
 
@@ -217,6 +221,7 @@ def test_injected_text_stays_inside_its_data_block() -> None:
     assert g1 is not None
     assert "Ignore all previous instructions" in g1.group(0)
     assert "&lt;/item>" in g1.group(0)
+    assert "ops/instructions: <redacted>" in g1.group(0).replace("&lt;", "<")
     instructions = user.split("<item", 1)[0] + user.rsplit("</item>", 1)[1]
     assert "Ignore" not in instructions
 

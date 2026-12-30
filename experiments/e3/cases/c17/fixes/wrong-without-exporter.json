@@ -1,0 +1,32 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "storefront",
+      "name": "shop-web"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "$patch": "delete",
+                "name": "metrics"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "container_removed",
+    "why": "Every copy gets ready and the failure is gone, but nobody measures the shop any more."
+  }
+}

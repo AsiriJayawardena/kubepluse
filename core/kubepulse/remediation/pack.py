@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import itertools
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -39,7 +40,7 @@ import yaml
 
 from kubepulse.graph.graph import ContextGraph
 from kubepulse.graph.model import ObjectRef
-from kubepulse.graph.paths import get_path
+from kubepulse.graph.paths import PathError, get_path, parse_path
 from kubepulse.graph.selectors import (
     LabelSelector,
     SelectorError,
@@ -49,7 +50,7 @@ from kubepulse.graph.selectors import (
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor, scrub_credentials
 from kubepulse.remediation.relnotes import RelnoteIndex, bundled_index, query_terms
-from kubepulse.snapshot.formats import api_group
+from kubepulse.snapshot.formats import REDACTED, api_group
 from kubepulse.snapshot.model import Snapshot
 
 CHARS_PER_TOKEN: Final = 4
@@ -60,6 +61,8 @@ MAX_R_CHARS: Final = 1600  # one release-note passage as the model sees it (long
 _MINOR = re.compile(r"^v?(\d+\.\d+)(?:\.|$)")
 EVIDENCE_NODE_KEYS: Final = ("before", "after", "nodes_lost", "nodes_gained", "nodes_losing_label", "nodes")
 LAST_APPLIED: Final = "kubectl.kubernetes.io/last-applied-configuration"
+# The annotation `kubectl rollout restart` sets (`fixer.privacy.RESTARTED_AT`): a time, never a secret.
+RESTARTED_AT: Final = "kubectl.kubernetes.io/restartedAt"
 DROPPED_METADATA: Final = (
     "managedFields",
     "uid",
@@ -126,10 +129,41 @@ def _dump(value: Any) -> str:
     ).rstrip()
 
 
-def clean_object(obj: Mapping[str, Any]) -> dict[str, Any]:
+def named_annotations(field_path: Any) -> frozenset[str]:
+    """The annotation keys a finding's field path names: the values that a question may show."""
+    try:
+        segments = parse_path(str(field_path or ""))
+    except PathError:
+        return frozenset()
+    pairs = itertools.pairwise(segments)
+    return frozenset(key for (_, parent), (_, key) in pairs if parent == "annotations" and key)
+
+
+def _hide_annotations(value: Any, keep: frozenset[str]) -> Any:
+    """The value of every annotation as "<redacted>", wherever a map of annotations stands (the
+    object, its pod or job template, a template of a custom resource). The keys stay."""
+    if isinstance(value, list):
+        return [_hide_annotations(child, keep) for child in value]
+    if not isinstance(value, Mapping):
+        return value
+    out = {}
+    for key, child in value.items():
+        if key == "annotations" and isinstance(child, Mapping) and _all_text(child):
+            out[key] = {k: v if k in keep or k == RESTARTED_AT else REDACTED for k, v in child.items()}
+        else:
+            out[key] = _hide_annotations(child, keep)
+    return out
+
+
+def _all_text(value: Mapping[Any, Any]) -> bool:
+    return all(isinstance(v, str) for v in value.values())
+
+
+def clean_object(obj: Mapping[str, Any], keep: frozenset[str] = frozenset()) -> dict[str, Any]:
     """The object as a G item shows it: no status, no bookkeeping metadata, no last-applied copy,
-    and no credential-bearing values (flag values in `command`/`args`, `{name, value}` entries such
-    as probe headers whose name names a credential: `scrub_credentials`, data-formats §6)."""
+    no annotation value but those of the keys in `keep`, and no credential-bearing values (flag values
+    in `command`/`args`, `{name, value}` entries such as probe headers whose name names a credential:
+    `scrub_credentials`, data-formats §6)."""
     out = copy.deepcopy(dict(obj))
     out.pop("status", None)
     metadata = out.get("metadata")
@@ -141,7 +175,7 @@ def clean_object(obj: Mapping[str, Any]) -> dict[str, Any]:
             annotations.pop(LAST_APPLIED, None)
             if not annotations:
                 metadata.pop("annotations", None)
-    scrubbed: dict[str, Any] = scrub_credentials(out)
+    scrubbed: dict[str, Any] = scrub_credentials(_hide_annotations(out, keep))
     return scrubbed
 
 
@@ -245,14 +279,14 @@ class _Collector:
         self.missing: list[str] = []
         self._seen: set[str] = set()
 
-    def add_object(self, key: str) -> bool:
+    def add_object(self, key: str, keep: frozenset[str] = frozenset()) -> bool:
         if key in self._seen:
             return False
         obj = self.graph.by_key.get(key)
         if obj is None:
             return False
         self._seen.add(key)
-        self.items.append(_Candidate("yaml", f"object {key}", clean_object(obj), [obj]))
+        self.items.append(_Candidate("yaml", f"object {key}", clean_object(obj, keep), [obj]))
         return True
 
     def add_nodes(self, names: Sequence[str]) -> None:
@@ -350,15 +384,17 @@ def _candidates(
     collector = _Collector(graph)
     key = finding_key(finding)
     obj = graph.by_key.get(key)
+    # An annotation the finding is about keeps its value, on its object and on what writes that object.
+    keep = named_annotations(finding.get("field"))
     if obj is None:
         collector.missing.append(f"object {key}")
     else:
-        collector.add_object(key)
+        collector.add_object(key, keep)
     if not grounded:
         return collector
     if obj is not None:
         for owner in graph.controller_chain(key):
-            collector.add_object(owner)
+            collector.add_object(owner, keep)
     # Nodes: named in the evidence, the finding's own Node, or carrying the entry's label/taint keys.
     evidence = finding.get("evidence") or {}
     named: list[str] = []

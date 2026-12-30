@@ -24,11 +24,8 @@ if [ "$rc" -ne 0 ]; then
   cat "$TMP/line"
   exit "$rc"
 fi
-for pod in $(kp_py "$KP_JSON_PY" get "$(kp_native_path "$TMP/line")" pods | tr -d '[]",\r'); do
-  if ! rem_pod_page "$S14_NAMESPACE" "$pod" 8080 / >"$TMP/page" 2>"$TMP/err"; then
-    [ "$(rem_tool classify "$(kp_native_path "$TMP/err")" | tr -d '\r')" != unreachable ] || rem_result error "" "$pod could not be asked: $(rem_first_line "$TMP/err")"
-    rem_result fail wrong_page "$pod does not serve its page: $(rem_first_line "$TMP/err")"
-  fi
+for pod in $(rem_pods "$TMP/line"); do
+  rem_page "$S14_NAMESPACE" "$pod" 8080 / "$TMP/page"
   grep -qF -- "$S14_PAGE_TEXT" "$TMP/page" || rem_result fail wrong_page "$pod serves another page: $(head -n 1 "$TMP/page" | cut -c1-80)"
 done
 cat "$TMP/line"

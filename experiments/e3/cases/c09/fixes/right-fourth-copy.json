@@ -1,0 +1,21 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "billing",
+      "name": "invoice-portal"
+    },
+    "body": {
+      "spec": {
+        "replicas": 4
+      }
+    }
+  },
+  "expect": {
+    "right": true,
+    "why": "The budget keeps its promise of three copies, and the fourth is the one that may move."
+  }
+}

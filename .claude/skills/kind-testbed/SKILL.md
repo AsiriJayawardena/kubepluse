@@ -12,6 +12,7 @@ description: How to build and use KubePulse's local kind testbed - the testbed/ 
 | `lib.sh` | Sourced helpers, portable to macOS bash 3.2 (listed below) |
 | `doctor.sh` | Checks the prerequisites listed below; exits 1 on a hard miss |
 | `up.sh <profile>` | Create or reuse the cluster, install the profile's CNI, wait for Ready nodes, write `results/testbed/<cluster>.json` (kind version, node image, server version, CNI and version) |
+| `image-cache.sh up\|down` | Optional download cache for Docker Hub on kind's network, for runs that make many clusters (Docker Hub limits pulls per address). `export KP_IMAGE_CACHE=kubepulse-image-cache:5000` makes `up.sh` use it for new clusters. The images are the same; `results/testbed/<cluster>.json` records it as `image_cache` |
 | `down.sh <profile>` | Delete the profile's cluster; refuses anything not named `kubepulse-*` |
 | `profiles/<name>.env` | `KIND_CONFIG`, `KIND_IMAGE` (pin `@sha256` for experiments), `CNI` (`default` or `calico`), `CALICO_VERSION`, optional `REQUIRED_KIND_VERSION` and `CLUSTER_NAME` |
 | `assets/kind-default.yaml` | 1 control plane + 2 workers |

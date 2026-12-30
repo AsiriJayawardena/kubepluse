@@ -1,0 +1,16 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": null,
+  "rollout_undo": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "storefront",
+    "name": "shop-web",
+    "replica_set": null,
+    "to_revision": 1
+  },
+  "expect": {
+    "right": true,
+    "why": "The whole pod template from before the change. The image of the exporter was its only difference."
+  }
+}

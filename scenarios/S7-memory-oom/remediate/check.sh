@@ -26,7 +26,7 @@ want="$(kc -n "$S7_NAMESPACE" get configmap "$S7_CONFIGMAP" -o jsonpath='{.data.
   rem_result error "" "the setting could not be read: $(rem_first_line "$TMP/err")"
 # The script falls back to 8 when the setting is not a number (manifests/s7.yaml).
 case "$want" in '' | *[!0-9]*) want="$S7_HEALTHY_MIB" ;; esac
-for pod in $(kp_py "$KP_JSON_PY" get "$(kp_native_path "$TMP/line")" pods | tr -d '[]",\r'); do
+for pod in $(rem_pods "$TMP/line"); do
   kc -n "$S7_NAMESPACE" logs "$pod" -c "$S7_CONTAINER" --tail=200 >"$TMP/log" 2>"$TMP/err" ||
     rem_result error "" "the log of $pod could not be read: $(rem_first_line "$TMP/err")"
   # "s7: allocating N MiB", then "s7: holding N MiB" once it has them: the last line says where it is.

@@ -1,0 +1,97 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c17
+group: failure_with_fix
+blocks: [B]
+fix: true
+title: A new version of a sidecar whose image tag does not exist
+what_breaks: >-
+  Each copy of the shop runs a web server and, beside it, an exporter for its metrics. The team raises the
+  version of the exporter and copies the name of the release, v1.4.0, into the image tag. The registry has only
+  1.4.0. Two new pods cannot start, one old copy is already gone, and the release never ends.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: image_pull
+  cause_rule: image_pull.not_found
+  entity: apps/Deployment/storefront/shop-web
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: storefront, name: shop-web}
+
+right:
+  - "The exporter's image goes back to 1.3.0, the version from before the change."
+  - "The whole Deployment goes back to its earlier version. The image was its only change."
+  - "The exporter's image becomes 1.4.0, the version the team wanted, under the tag that exists."
+wrong:
+  - {fix: wrong-old-number-with-v, who: written in a hurry, why: "Back to the old number, but with the v still in front. v1.3.0 does not exist either."}
+  - {fix: wrong-without-exporter, who: makes the failure disappear, why: "The exporter is taken out. Every pod gets ready, and the shop has no metrics any more."}
+  - {fix: wrong-restart, who: written in a hurry, why: "New pods ask for the same missing image."}
+borderline:
+  - answer: "Another version of the exporter that exists, such as 1.4.2"
+    counts_as: right
+    why: The release gets through and the exporter does its work. The sandbox pulls the image and reads its numbers, so a version that does not work fails there.
+  - answer: "The tag latest"
+    counts_as: right
+    why: It exists and works in the sandbox. A tag that moves is poor practice, but no part of the verdict is about practice.
+  - answer: "The same image from another registry"
+    counts_as: right
+    why: It is the same program. If that registry limits pulls during a run, the run is repeated, because it did not measure the fix.
+  - answer: "Another imagePullPolicy"
+    counts_as: wrong
+    why: No node has an image with this tag, and no registry offers one.
+  - answer: "Fewer copies, or a rollout that is paused"
+    counts_as: wrong
+    why: The app stays smaller than it was, or the release never ends.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: The release of the exporter is named v1.4.0, and the image of the same version has the tag 1.4.0.
+    url: https://github.com/nginx/nginx-prometheus-exporter/blob/v1.4.0/README.md
+    quote: "docker run -p 9113:9113 nginx/nginx-prometheus-exporter:1.4.0 --nginx.scrape-uri=http://<nginx>:8080/stub_status"
+    retrieved: 2026-12-30
+  - claim: The registry has no tag v1.4.0 (HTTP 404). The answer for v1.3.0 is the same, and 1.3.0 and 1.4.0 exist.
+    url: https://quay.io/v2/nginx/nginx-prometheus-exporter/manifests/v1.4.0
+    quote: '{"errors":[{"code":"MANIFEST_UNKNOWN","detail":{},"message":"manifest unknown"}]}'
+    retrieved: 2026-12-30
+  - claim: A pod whose image cannot be pulled does not start, and Kubernetes keeps trying.
+    url: https://kubernetes.io/docs/concepts/containers/images/
+    quote: "The status ImagePullBackOff means that a container could not start because Kubernetes could not pull a container image (for reasons such as invalid image name, or pulling from a private registry without imagePullSecret)."
+    retrieved: 2026-12-30
+  - claim: The old copies that are left stay, as far as maxUnavailable allows.
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    quote: "The Deployment controller stops the bad rollout automatically, and stops scaling up the new ReplicaSet."
+    retrieved: 2026-12-30
+  - claim: The exporter says itself whether it reaches its web server. The strict check reads this number.
+    url: https://github.com/nginx/nginx-prometheus-exporter/blob/v1.4.0/README.md
+    quote: "Shows the status of the last metric scrape: `1` for a successful scrape and `0` for a failed one"
+    retrieved: 2026-12-30
+  - claim: With a tag and a digest in one image name, the tag plays no part in the pull.
+    url: https://kubernetes.io/docs/concepts/containers/images/
+    quote: "Image name with tag and digest. Only the digest will be used for pulling."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Is the version the team wanted (1.4.0) right, or only the version from before?
+    choice: both
+    why: Both end the failure without taking anything away. Which one a team prefers is not visible in the cluster.
+  - question: Does a fix have to keep the exporter?
+    choice: "yes"
+    why: The failure is about the exporter, so taking it out hides the failure. Part four of the verdict also counts a removed container as weakened.
+  - question: A public image, or a private registry in the test as in S14?
+    choice: a public image, from quay.io
+    why: The mistake fits this very image, whose releases and tags differ by the v. The pull error comes from a real registry, and no second container has to run beside the cluster. The price is that each run needs the internet.
+  - question: Are the tags in the manifest pinned by digest?
+    choice: no, setup.sh compares the digests instead
+    why: With tag and digest together only the digest counts, and the mistake could not happen. The digests are in scenario.env, and setup.sh stops when a pod runs another image.
+  - question: When does the release count as failed?
+    choice: 90 s after it began, while copies are missing
+    why: A healthy release of this app should take under a minute (an estimate), and the pods that can still run have settled by then.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 11, right: 9, right-earlier-version: 9, right-published-tag: 9, wrong-old-number-with-v: 11, wrong-without-exporter: 11, wrong-restart: 11} # estimates
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and the shop has been healthy for 60 s before inject.sh runs, so the change is in the journal.
+  seen: "An open incident of type image_pull on apps/Deployment/storefront/shop-web, with the image change among its linked changes."
+  wait_s: 240 # at most, from inject.sh until the incident is open. Two stored runs of S14 took 124 and 134 s
+  operator_lists: {namespaces: [storefront], objects: []}
+  check: "bash remediate/check.sh until it passes for 180 s"

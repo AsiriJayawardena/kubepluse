@@ -56,9 +56,23 @@ rem_workload() {
   rem_tool workload --name "$name" "$@" <"$tmp/workload.json"
 }
 
+# rem_pods FILE: the names of the ready pods in a line that rem_workload printed, one per line.
+rem_pods() { kp_py -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1], encoding="utf-8")).get("pods") or []))' "$(kp_native_path "$1")" | tr -d '\r'; }
+
 # rem_pod_page NAMESPACE POD PORT PATH: a page of one pod, read through the API server's pod proxy, so the
 # answer does not depend on the Service, on DNS or on the pod network of a test pod.
 rem_pod_page() { kc get --raw "/api/v1/namespaces/$1/pods/http:$2:$3/proxy$4"; }
+
+# rem_page NAMESPACE POD PORT PATH OUT: read a page of one ready pod into OUT, or end the hook: `fail` when the
+# pod does not answer, `error` when the API server does not either. The API server reports a closed port of a
+# pod with the words it uses for itself being away, so the message alone cannot tell the two apart.
+rem_page() {
+  if rem_pod_page "$1" "$2" "$3" "$4" >"$5" 2>"$5.err"; then return 0; fi
+  if kc get --raw /readyz >/dev/null 2>&1; then
+    rem_result fail wrong_page "$2 does not serve its page: $(rem_first_line "$5.err")"
+  fi
+  rem_result error "" "$2 could not be asked: $(rem_first_line "$5.err")"
+}
 
 # rem_worker_nodes: the worker nodes, one per line, by name.
 rem_worker_nodes() {

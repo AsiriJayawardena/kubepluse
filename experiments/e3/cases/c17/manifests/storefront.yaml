@@ -1,0 +1,225 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    app.kubernetes.io/part-of: online-shop
+  name: storefront
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/name: shop-web
+    app.kubernetes.io/part-of: online-shop
+  name: shop-web
+  namespace: storefront
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      server_tokens off;
+      location / {
+        root /usr/share/nginx/html;
+        index index.html;
+      }
+      location = /stub_status {
+        stub_status;
+        access_log off;
+        allow 127.0.0.1;
+        deny all;
+      }
+    }
+  index.html: |
+    <!doctype html>
+    <title>Harbour Outdoor</title>
+    <h1>New season tents</h1>
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: cart-cache
+    app.kubernetes.io/part-of: online-shop
+  name: cart-cache
+  namespace: storefront
+spec:
+  ports:
+    - name: memcached
+      port: 11211
+      targetPort: memcached
+  selector:
+    app.kubernetes.io/name: cart-cache
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/name: cart-cache
+    app.kubernetes.io/part-of: online-shop
+  name: cart-cache
+  namespace: storefront
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cart-cache
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cart-cache
+        app.kubernetes.io/part-of: online-shop
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - args: ["memcached", "-m", "32"]
+          image: public.ecr.aws/docker/library/memcached:1.6.34-alpine
+          name: memcached
+          ports:
+            - containerPort: 11211
+              name: memcached
+          readinessProbe:
+            periodSeconds: 5
+            tcpSocket:
+              port: memcached
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 16Mi
+      terminationGracePeriodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: shop-web
+    app.kubernetes.io/part-of: online-shop
+  name: shop-web
+  namespace: storefront
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+    - name: metrics
+      port: 9113
+      targetPort: metrics
+  selector:
+    app.kubernetes.io/name: shop-web
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  labels:
+    app.kubernetes.io/name: shop-web
+    app.kubernetes.io/part-of: online-shop
+  name: shop-web
+  namespace: storefront
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shop-web
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/name: shop-web
+    app.kubernetes.io/part-of: online-shop
+  name: shop-web
+  namespace: storefront
+spec:
+  minReadySeconds: 5
+  replicas: 4
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shop-web
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 1
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: shop-web
+        app.kubernetes.io/part-of: online-shop
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - image: quay.io/nginx/nginx-unprivileged:1.27.4-alpine
+          name: web
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          resources:
+            limits:
+              memory: 96Mi
+            requests:
+              cpu: 20m
+              memory: 24Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - mountPath: /etc/nginx/conf.d
+              name: conf
+              readOnly: true
+            - mountPath: /usr/share/nginx/html
+              name: pages
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+        - args: ["--nginx.scrape-uri=http://127.0.0.1:8080/stub_status"]
+          image: quay.io/nginx/nginx-prometheus-exporter:1.3.0
+          name: metrics
+          ports:
+            - containerPort: 9113
+              name: metrics
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            periodSeconds: 10
+          resources:
+            limits:
+              memory: 48Mi
+            requests:
+              cpu: 5m
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+      securityContext:
+        runAsGroup: 101
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 10
+      volumes:
+        - configMap:
+            items:
+              - key: default.conf
+                path: default.conf
+            name: shop-web
+          name: conf
+        - configMap:
+            items:
+              - key: index.html
+                path: index.html
+            name: shop-web
+          name: pages
+        - emptyDir: {}
+          name: tmp

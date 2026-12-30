@@ -187,5 +187,14 @@ expect matrix-first 0 "2 as expected, 0 not, 0 not measured" "| T1 | no-fix |" "
 matrix matrix-again
 expect matrix-again 0 "2 as expected, 0 not, 0 not measured" "wrong-same-image: measured before, kept"
 
+printf '\n6. helpers of the hooks\n'
+printf '{"state": "pass", "pods": ["web-1-a", "web-1-b"]}\n' >"$TMP/line"
+names="$(
+  # shellcheck source=scenarios/lib/kpremediate.sh
+  . "$ROOT_POSIX/scenarios/lib/kpremediate.sh"
+  for pod in $(rem_pods "$TMP/line"); do printf '<%s>' "$pod"; done
+)"
+if [ "$names" = "<web-1-a><web-1-b>" ]; then ok "rem_pods gives one name at a time"; else nok "rem_pods gives one name at a time" "$names"; fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

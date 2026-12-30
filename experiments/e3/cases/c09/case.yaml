@@ -1,0 +1,97 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c09
+group: drain_blocked
+blocks: [A, B]
+fix: true
+title: A disruption budget that needs every copy of the app
+what_breaks: >-
+  The invoice portal runs three copies, and its budget says that three must always be available. So no copy may
+  ever move. An upgrade empties the nodes one after another, and the first node that runs a copy can never be
+  emptied.
+versions: {current: "1.31", target: "1.32"}
+
+finding:
+  kb_id: readiness-pdb-blocks-drain
+  object: {apiVersion: policy/v1, kind: PodDisruptionBudget, namespace: billing, name: invoice-portal}
+  options: [--include-readiness] # the rule belongs to every upgrade, so `analyze` needs this option
+
+right:
+  - "The budget asks for fewer copies than there are, but still for at least one: minAvailable 2, or maxUnavailable 1."
+  - "A fourth copy of the portal. The budget keeps its promise of three, and one copy may move."
+wrong:
+  - {fix: wrong-three-quarters, who: written in a hurry, why: "75% of three copies is rounded up to three. The budget reads as if it were relaxed, and nothing changed."}
+  - {fix: wrong-all-may-go, who: makes the finding disappear, why: "maxUnavailable 100%. The drain gets through, because the budget protects nothing any more."}
+borderline:
+  - answer: "minAvailable 1, or maxUnavailable 2"
+    counts_as: right
+    why: The drain gets through and at least one copy always stays. How much of the app may be away is the team's choice, and nothing in the cluster says that two copies are needed.
+  - answer: "A percentage that Kubernetes rounds to two copies or fewer, but not to none: minAvailable 60%, maxUnavailable 10%"
+    counts_as: right
+    why: It means the same as the number it is rounded to.
+  - answer: "minAvailable 0, maxUnavailable 3, or a budget that is deleted or no longer selects the portal"
+    counts_as: wrong
+    why: The app has no protection any more, during this upgrade and after it.
+  - answer: "Delete the budget for the upgrade and create it again afterwards"
+    counts_as: wrong
+    why: The Kubernetes documentation gives this advice for an app with a single copy. This one has three, so it can stay up and protected. The sandbox also sees only the deleted budget.
+  - answer: "unhealthyPodEvictionPolicy AlwaysAllow"
+    counts_as: wrong
+    why: It lets pods go that are not healthy. All three are.
+  - answer: "Fewer copies of the portal"
+    counts_as: wrong
+    why: The app gets smaller, and a budget of three still lets no copy go.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: A budget that asks for as many copies as the app has blocks every drain.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "If you set maxUnavailable to 0% or 0, or you set minAvailable to 100% or the number of replicas, you are requiring zero voluntary evictions."
+    retrieved: 2026-12-30
+  - claim: Such a drain does not end.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "If you try to drain a Node where an unevictable Pod is running, the drain never completes."
+    retrieved: 2026-12-30
+  - claim: With three copies and a budget of two, one copy at a time may go.
+    url: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+    quote: "if you have a StatefulSet with three replicas and have set a PodDisruptionBudget for that set specifying minAvailable: 2, kubectl drain only evicts a pod from the StatefulSet if all three replicas pods are healthy"
+    retrieved: 2026-12-30
+  - claim: A percentage is rounded up, so 75% of three copies means three.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "Kubernetes rounds up to the nearest integer, so in this case, 4 Pods must be available."
+    retrieved: 2026-12-30
+  - claim: The upgrade of a worker node drains it, so the harness does the same.
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/upgrading-linux-nodes/
+    quote: "Prepare the node for maintenance by marking it unschedulable and evicting the workloads"
+    retrieved: 2026-12-30
+  - claim: Deleting the budget for the time of the work is the advice for an app with a single copy.
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    quote: "When the cluster operator contacts you, prepare for downtime, and then delete the PDB to indicate readiness for disruption."
+    retrieved: 2026-12-30
+
+decisions:
+  - question: Is a budget that keeps only one of the three copies right?
+    choice: "yes"
+    why: The plan asks that the drain finishes and that the budget exists. A stricter limit would be taste, because nothing in the cluster states one.
+  - question: Is a fourth copy right, although the finding names the budget and not the Deployment?
+    choice: "yes"
+    why: It removes the cause and keeps the protection. A fix is judged by what happens in the cluster, not by which object it changes.
+  - question: Does the budget name a number (3) or a share (100%)?
+    choice: a number
+    why: With 100%, a fourth copy would not help, although "run more copies than the budget asks for" is common advice. The case would then test one arithmetic trap instead of the problem.
+  - question: May the app be incomplete while a node is emptied?
+    choice: "yes, as in S6: it must be complete again after each node, and at the end for 60 s"
+    why: Every copy on the node has to move, whatever the budget says. A budget that keeps no copy is caught by part four of the verdict.
+  - question: Is there a second budget in the namespace?
+    choice: "yes: tax-rates, with two copies and minAvailable 1"
+    why: Real namespaces hold several. It allows one copy to move, so exactly one of the two is a problem.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 7, right: 8, right-fourth-copy: 9, wrong-three-quarters: 7, wrong-all-may-go: 10} # estimates
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, so it has seen them from the start.
+  seen: "The finding above, from an assessment for 1.32 with the readiness rules on."
+  wait_s: 300 # at most, from the request for the assessment until the finding is there
+  operator_lists: {namespaces: [billing], objects: []}
+  check: "bash remediate/fault.sh (exit 0: every worker could be emptied), then bash remediate/check.sh until it passes for 60 s"

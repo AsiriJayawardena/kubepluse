@@ -1,0 +1,25 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "policy/v1",
+      "kind": "PodDisruptionBudget",
+      "namespace": "billing",
+      "name": "invoice-portal"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/minAvailable",
+        "value": "75%"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "drain_blocked",
+    "why": "75% of three copies is 2.25, and Kubernetes rounds that up to three, so still no copy may move."
+  }
+}
