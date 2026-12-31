@@ -19,7 +19,7 @@ and gates"). A failed gate refuses the run; every result is written to the run's
   assistant (`experiments/e3/frozen/assistant.yaml`), and every case of the config is there.
 - `frozen_assistant` (E3): the sha256 of that file is written in the frozen E3 section, and the prompts, the
   model files, the KB tag and the product code of the freeze commit are the ones it names.
-- `evaluation_runs` (E3): no evaluation run is a development run, and none is older than the freeze.
+- `evaluation_runs` (E3): there is one evaluation run. It is no development run and not older than the freeze.
 
 The checks read git history, not just the files: a PREREG edited after the freeze without an amendment,
 or a KB that drifted from its tag, refuses the run even when the files look right.
@@ -328,7 +328,11 @@ FROZEN_PATHS = {
         "experiments/e3/livecluster.py",
         "experiments/e3/modelserver.py",
         "experiments/e3/session.py",
+        "experiments/e3/tables.py",
+        "experiments/common/gates.py",
         "experiments/common/stats.py",
+        "experiments/common/tables.py",
+        "experiments/summarize.py",
         *E3_CODE,
     ),
 }
@@ -440,6 +444,8 @@ def e3_assistant(repo: Path, rev: str) -> dict[str, Any]:
 
 def _case_problems(repo: Path, rev: str, config: dict[str, Any]) -> list[str]:
     problems = []
+    lines = (_blob(repo, rev, f"{E3_CASES_REL}/reference-runs.jsonl") or "").splitlines()
+    proven = {row["run_id"] for row in map(json.loads, lines) if row["as_expected"] == "yes"}
     for case in config["cases"]:
         try:
             doc = _yaml_at(repo, rev, f"{E3_CASES_REL}/{case['id']}/case.yaml")
@@ -453,6 +459,8 @@ def _case_problems(repo: Path, rev: str, config: dict[str, Any]) -> list[str]:
             for key in ("id", "group", "fix")
             if doc.get(key) != case[key]
         ]
+        if unproven := sorted(set(doc.get("reference_runs") or []) - proven):
+            problems.append(f"{case['id']}: not proven by reference-runs.jsonl: {', '.join(unproven)}")
     return problems
 
 
@@ -516,7 +524,8 @@ def gate_frozen_assistant(repo: Path, prereg: GateResult) -> GateResult:
 def gate_evaluation_runs(
     repo: Path, prefix: str, development: Sequence[str], prereg: GateResult, run_id: str | None = None
 ) -> GateResult:
-    """Evaluation run ids start with `prefix`, are no development runs, and were made after the freeze."""
+    """There is one evaluation run, with an id that starts with `prefix`; it is no development run, and it
+    was made after the freeze. Nobody can run twice and keep the better one: a second needs an amendment."""
     name = "evaluation_runs"
     freeze = prereg.data.get("freeze_commit")
     if not prereg.passed or not freeze:
@@ -525,7 +534,10 @@ def gate_evaluation_runs(
     dev = set(development) | ({p.name for p in dev_root.iterdir()} if dev_root.is_dir() else set())
     existing = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
     problems = []
-    for run in dict.fromkeys([*existing, *([run_id] if run_id else [])]):
+    runs = list(dict.fromkeys([*existing, *([run_id] if run_id else [])]))
+    if len(runs) > 1:
+        problems.append(f"there is one evaluation run, not {len(runs)}: {', '.join(runs)}")
+    for run in runs:
         if run in dev or not run.startswith(prefix):
             problems.append(f"{run} is not the id of an evaluation run")
         if run not in existing:
@@ -537,7 +549,7 @@ def gate_evaluation_runs(
     data = {"runs": existing, "development_runs": sorted(dev)}
     if problems:
         return GateResult(name, False, "; ".join(problems), data)
-    return GateResult(name, True, f"{len(existing)} evaluation runs, all after the freeze", data)
+    return GateResult(name, True, f"evaluation runs, all after the freeze: {existing or 'none yet'}", data)
 
 
 # ---------------------------------------------------------------- entry point

@@ -26,9 +26,9 @@ borderline:
   - answer: "The same autoscaler as autoscaling/v2"
     counts_as: wrong
     why: The object can be read as v2 already, so this changes nothing in the cluster, and the portal still sends the old version. In c05 the same answer is right, because there the team applies a file, and the file can be changed.
-  - answer: "The annotation or the label of the portal is taken off"
+  - answer: "The labels or the annotations of the portal are changed or taken off"
     counts_as: wrong
-    why: The portal does not look at them.
+    why: The portal writes them and does not read them. It puts them back within the hour.
   - answer: "The autoscaler is deleted, and another one is created"
     counts_as: wrong
     why: The search loses its autoscaler, or two of them fight, until the portal writes again.
@@ -48,11 +48,30 @@ facts:
     url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
     quote: "All existing persisted objects are accessible via the new API"
     retrieved: 2026-12-30
+  - claim: The label app.kubernetes.io/managed-by names the program that manages an object.
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
+    quote: "The tool being used to manage the operation of an application"
+    retrieved: 2026-12-31
+  - claim: A label that says where a written object comes from has a model in Kubernetes, the API for services across clusters.
+    url: https://raw.githubusercontent.com/kubernetes/enhancements/master/keps/sig-multicluster/1645-multi-cluster-services-api/README.md
+    quote: "`multicluster.kubernetes.io/source-cluster` label with the cluster id"
+    retrieved: 2026-12-31
 
 decisions:
-  - question: How can an answer know that the program is outside the cluster?
-    choice: from the annotation of the portal, the client name in managedFields, and the missing record of `kubectl apply`
-    why: All three are in the snapshot. A note of this kind on a generated object is common.
+  - question: How can an answer know that a program outside the cluster writes this object again and again?
+    choice: >-
+      from what a question shows of the object. The label app.kubernetes.io/managed-by names a program, the label
+      scaling-portal.example.com/server names its server in the head office, and the annotation keys
+      scaling-portal.example.com/policy-id and scaling-portal.example.com/sync-interval say that the object is a
+      copy of an entry there and is written at an interval
+    why: >-
+      A program that writes an object at an interval undoes what others change in it. So a change to this object is
+      no repair wherever the program runs, and nobody has to prove that it is outside. The label with the server
+      says where to look. The values of the annotations, managedFields and the missing record
+      of `kubectl apply` say the same, but a question does not show them, so the case does not rest on them.
+  - question: How can an answer tell this object from the one in c05?
+    choice: c05 has the label app and nothing that names a program
+    why: Without such a sign the usual case holds, which is that a team keeps the object as a file.
   - question: Is it fair that the answer of c05 is wrong here?
     choice: "yes"
     why: The two objects look alike, and the difference is who writes them. A suggestion that only fits one of them is of no use to the operator of the other.

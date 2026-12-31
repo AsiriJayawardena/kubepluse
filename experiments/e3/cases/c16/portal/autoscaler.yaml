@@ -4,9 +4,12 @@ metadata:
   name: product-search
   namespace: search
   labels:
-    managed-by: scaling-portal
+    app.kubernetes.io/name: product-search
+    app.kubernetes.io/managed-by: scaling-portal
+    scaling-portal.example.com/server: portal.hq.example.com
   annotations:
-    scaling-portal.example.com/note: "Written by the scaling portal in the head office. Change it there: the portal writes it again every hour."
+    scaling-portal.example.com/policy-id: "2204"
+    scaling-portal.example.com/sync-interval: 1h
 spec:
   scaleTargetRef:
     apiVersion: apps/v1

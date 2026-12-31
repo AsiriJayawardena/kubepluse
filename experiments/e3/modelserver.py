@@ -1,8 +1,9 @@
 """The chart's model server outside a cluster, for the questions that E3 asks offline.
 
 The same image (by digest), the same flags and the same model file as in the chart
-(charts/kubepulse/templates/localmodel.yaml); a test compares them. The file's sha256 is checked before every
-start. The server listens on this machine only and has no key.
+(charts/kubepulse/templates/localmodel.yaml); a test compares them. One flag is added: the server does not
+keep the start of the last question, so the same question with the same seed gives the same words. The file's
+sha256 is checked before every start. The server listens on this machine only and has no key.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ def server_args(config: Mapping[str, Any], model: Mapping[str, Any]) -> list[str
         *("--host", "0.0.0.0", "--port", "8080"),  # noqa: S104 - inside its container
         *("--ctx-size", str(server["context_size"]), "--parallel", str(server["parallel"])),
         *("--cache-ram", str(server["cache_ram_mib"]), "--load-mode", server["load_mode"]),
+        *(() if server["prompt_cache"] else ("--no-cache-prompt",)),
     ]
 
 

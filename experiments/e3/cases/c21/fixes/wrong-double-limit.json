@@ -1,0 +1,36 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "delivery",
+      "name": "route-index"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "index",
+                "resources": {
+                  "limits": {
+                    "memory": "96Mi"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "oom_killed",
+    "why": "Twice the limit is still less than the index needs, so it is killed again."
+  }
+}

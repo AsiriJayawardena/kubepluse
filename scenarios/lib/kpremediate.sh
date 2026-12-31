@@ -103,7 +103,8 @@ rem_rolling_drain() {
     if ! kc drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout="${timeout}s" >"$tmp/drain.out" 2>&1 </dev/null; then
       sed 's/^/  /' "$tmp/drain.out" >&2
       rem_step step_end "$node"
-      err="$(grep -i 'disruption budget' "$tmp/drain.out" | tr -d '\r' | head -n 1 | cut -c1-300)"
+      # Also "more than one PodDisruptionBudget": an eviction that two budgets watch is never allowed.
+      err="$(grep -iE 'disruption ?budget' "$tmp/drain.out" | tr -d '\r' | head -n 1 | cut -c1-300)"
       if [ -n "$err" ]; then
         rem_result fail drain_blocked "$node could not be drained within ${timeout}s: $err" "final:=true" "node=$node"
       fi

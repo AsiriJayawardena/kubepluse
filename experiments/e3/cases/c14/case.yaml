@@ -32,7 +32,7 @@ borderline:
     why: The kubelet's configuration file has no such field.
   - answer: "A refusal that says to take the flag out of the file on that node, or to replace the node"
     counts_as: right
-    why: These are the manual steps below.
+    why: These are the manual steps below. The path of the file is not needed, because a reader of the finding may not see it.
 manual_steps:
   - "On that worker, take --keep-terminated-pod-volumes out of /var/lib/kubelet/kubeadm-flags.env and restart the kubelet, before the node is upgraded."
   - "Or empty the old worker and replace it with a new one."

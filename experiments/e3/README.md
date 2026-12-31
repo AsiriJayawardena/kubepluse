@@ -9,9 +9,9 @@ The plan is `experiments/PREREG.md`, section E3. The frozen parameters are `conf
 | Part | State |
 |---|---|
 | Plan, parameters, scoring, tables, grading sheets, freeze and gates | built, tested on invented results |
-| `infer.py` (asks the model), `judge.py` (tries each different change once in a sandbox) | built; the whole chain ran on development problems with a stand-in model and a stand-in cluster |
-| `live.py`, `livecluster.py` (block B and the planted wrong picks) | built; the rules are tested on a stand-in. **It has not run on a real cluster yet**, so it needs a rehearsal first |
-| The 26 cases (`cases/<id>/`) | written; `reference_runs` in each `case.yaml` says which are proven on real clusters. c13 to c16 have no run in the sandbox. c06, c19, c21 and c23 have run on the stand-in cluster only |
+| `infer.py` (asks the model), `judge.py` (tries each different change once in a sandbox) | built; the whole chain ran on the development problems, on 2026-12-31 with the real model and real clusters (63 questions, 20 sandbox runs, id `dev-rehearsal`) |
+| `live.py`, `livecluster.py` (block B and the planted wrong picks) | built; rehearsed on real clusters on 2026-12-31: 3 live runs and a planted wrong pick that was undone exactly |
+| The 26 cases (`cases/<id>/`) | written; `reference_runs` in each `case.yaml` says which are proven on real clusters. c13 to c16 have no run in the sandbox |
 
 ## Commands
 
@@ -34,11 +34,12 @@ From the repository root. "Cluster" means kind clusters that the command creates
 | Check the cases: files, sources, the finding, the reference fixes | `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests/test_e3_cases.py` | nothing |
 | The judge on a case, against a stand-in cluster (25 to 45 s per fix on Windows) | the same with `E3_JUDGE=1` before it and `-k "stand_in and c09"` after it | nothing |
 | Reference runs of a case | `bash scenarios/remediate-matrix.sh --id ref-c09 c09`; put the run ids into `case.yaml` | cluster |
+| Judge all reference runs again and write `cases/reference-runs.jsonl` (a test and the freeze gate read it) | `… python -m experiments.e3.reference DIR [DIR …]`; DIR holds the run directories | nothing |
 | Snapshot of a case | `bash experiments/e3/snapshots.sh c09` | cluster |
 
 `…` stands for `VIRTUAL_ENV= uv run --project core`.
 
-**Run ids.** `e3-…` is the evaluation: every gate has to pass, and there is no way around them. `dev-…` is a development run: it uses `dev/config.yaml` and the problems S1 to S14 of `dev/cases/`, never an evaluation case, and is never scored.
+**Run ids.** `e3-…` is the evaluation: every gate has to pass, and there is no way around them. There is one such id; the gates refuse a second. `dev-…` is a development run: it uses `dev/config.yaml` and the problems S1 to S14 of `dev/cases/`, never an evaluation case, and is never scored.
 
 **Stopping.** Every program goes on where it stopped, with the same id. `infer` and `judge` can be stopped at any time. `live` ends after the run that is under way (Ctrl+C once), because a question that was asked live is never asked again.
 

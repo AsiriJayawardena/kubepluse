@@ -55,7 +55,7 @@ def change_key(fix: Mapping[str, Any] | None) -> str | None:
         target = patch.get("target") or {}
         named = {
             "format": patch.get("format"),
-            "target": {k: target.get(k) for k in NAMED},
+            "target": {k: target.get(k) for k in NAMED} | {"namespace": target.get("namespace") or None},
             "body": patch.get("body"),
         }
     elif undo:
@@ -231,12 +231,13 @@ class LiveRun:
     seed: int
     planted: Mapping[str, Any] | None
     outcome: Outcome
-    asked: bool  # the model was asked: code had something to offer
+    asked: bool  # a question was sent, and code did not answer it alone ("nothing to offer")
     answered: bool  # the model gave a usable answer in time
     change: str | None  # what was approved, as `change_key`
     fix: Mapping[str, Any] | None  # the same as a fix file
     action: str | None
     shown: str  # what the approval page showed about the change
+    said: str  # the model's reason for its pick, or for picking nothing
     state: str
     verdict: str | None  # KubePulse's own
     restored: bool | None  # after an undo: exactly as before?
@@ -274,14 +275,15 @@ def parse_live(doc: Mapping[str, Any]) -> LiveRun:
     if record.get("format") != FIX:
         raise ValueError(f"not a fix record: {record.get('format')!r}")
     state, choice, undo = record["state"], record.get("choice"), record.get("undo") or {}
-    asked = bool(record.get("candidates")) and choice is not None
-    answered = asked and choice["by"] == "model"
+    # A question that never came back is asked and not answered (H3e), whatever its record looks like.
+    asked = not doc.get("not_seen") and (bool(record.get("candidates")) or state != "no_action")
+    answered = asked and choice is not None and choice["by"] == "model"
     outcome: Outcome
     if doc.get("not_seen"):
         outcome = "not_seen"
-    elif not asked:  # nothing to offer, or nothing that may be done here
-        outcome = "refused" if state == "no_action" else "other"
-    elif not answered:
+    elif not asked:  # code had nothing to offer
+        outcome = "refused"
+    elif choice is None or not answered:
         outcome = "no_answer"
     elif choice["candidate_id"] is None:
         outcome = "refused"
@@ -310,6 +312,7 @@ def parse_live(doc: Mapping[str, Any]) -> LiveRun:
         fix=doc.get("change"),
         action=chosen["action"] if chosen else None,
         shown=_shown(chosen),
+        said=str((choice or {}).get("explanation") or "") if answered else "",
         state=state,
         verdict=(record.get("verification") or {}).get("verdict"),
         restored=(doc.get("restored") or {}).get("exact") if undo.get("result") == "restored" else None,
@@ -421,7 +424,8 @@ def load_run(run_dir: Path, config: Mapping[str, Any]) -> Run:
         if sandbox.change is not None:
             found.setdefault((path.parent.name, sandbox.change), []).append(sandbox)
     run.verdicts = {key: Verdict(tuple(runs)) for key, runs in found.items()}
-    run.planted = [parse_live(read_json(p)) for p in sorted((run_dir / "planted").glob("*.json"))]
+    planted = sorted(p for p in (run_dir / "planted").glob("*.json") if ".failed-" not in p.name)
+    run.planted = [parse_live(read_json(p)) for p in planted]
     checks = run_dir / "adr13-checks.jsonl"
     if checks.is_file():
         rows = [json.loads(line) for line in checks.read_text(encoding="utf-8").splitlines() if line.strip()]

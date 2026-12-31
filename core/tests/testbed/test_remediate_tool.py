@@ -49,6 +49,87 @@ def codes(reasons: Sequence[Mapping[str, str]]) -> list[str]:
     return [r["code"] for r in reasons]
 
 
+# ---------------------------------------------------------------- objects without a namespace
+
+ROUTER = {
+    "apiVersion": "crd.projectcalico.org/v1",
+    "kind": "BGPPeer",
+    "metadata": {"name": "uplink"},
+    "spec": {"peerSelector": "has(new)"},
+}
+
+
+def applied(tmp_path: Path, patch: Mapping[str, Any], before: Any, after: Any) -> dict[str, Any]:
+    """What `log-apply` says of a change that the API server took."""
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "fix-in.json").write_text(json.dumps({"patch": patch}), encoding="utf-8")
+    assert tool.main(["fix", str(tmp_path / "fix-in.json"), "--run-dir", str(tmp_path)]) == 0
+    for name, doc in (("target-before", before), ("target-after", after)):
+        (tmp_path / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
+    (tmp_path / "err").write_text("", encoding="utf-8")
+    assert (
+        tool.main(["log-apply", str(tmp_path), "--op", "patch", "--rc", "0", "--err", str(tmp_path / "err")])
+        == 0
+    )
+    return dict(read(tmp_path / "apply.json"))
+
+
+@pytest.mark.parametrize("target_ns", [None, ""])
+@pytest.mark.parametrize("form", ["strategic-merge", "manifest"])
+def test_a_namespace_on_an_object_that_has_none_is_no_mistake(
+    tmp_path: Path, form: str, target_ns: str | None
+) -> None:
+    """The API server clears it. The 7B model writes `"namespace": "default"` for a BGPPeer now and then."""
+    before = {**ROUTER, "spec": {"peerSelector": "has(old)"}}
+    body = {"metadata": {"namespace": "default"}, "spec": ROUTER["spec"]}
+    if form == "manifest":
+        body = {**ROUTER, "metadata": {"name": "uplink", "namespace": "default"}}
+    target = {"apiVersion": ROUTER["apiVersion"], "kind": "BGPPeer", "namespace": target_ns, "name": "uplink"}
+    record = applied(tmp_path, {"format": form, "target": target, "body": body}, before, ROUTER)
+    assert (record["state"], record["changed"]) == ("pass", True)
+    assert read(tmp_path / "fix.json")["patch"]["target"]["namespace"] is None
+
+
+def test_a_field_that_the_server_dropped_still_counts(tmp_path: Path) -> None:
+    target = {"apiVersion": ROUTER["apiVersion"], "kind": "BGPPeer", "namespace": None, "name": "uplink"}
+    body = {"spec": {"peerSelector": "has(new)", "nodeSelecter": "x"}}
+    record = applied(tmp_path, {"format": "strategic-merge", "target": target, "body": body}, ROUTER, ROUTER)
+    assert codes(record["reasons"]) == ["field_dropped"]
+    label = {"format": "strategic-merge", "body": {"metadata": {"namespace": "x", "labels": {"a": "b"}}}}
+    assert tool.dropped_fields(label, ROUTER) == ["metadata.labels.a"]
+
+
+SCALER = {
+    "kind": "HorizontalPodAutoscaler",
+    "metadata": {"name": "api", "namespace": "pay"},
+    "spec": {"m": 1},
+}
+RUNTIME = {"kind": "RuntimeClass", "metadata": {"name": "isolated"}, "handler": "kata"}
+
+
+@pytest.mark.parametrize(
+    ("old", "meta", "same"),
+    [
+        (SCALER, {"name": "api", "namespace": "pay"}, True),
+        (SCALER, {"name": "api"}, True),  # as with `kubectl -n pay apply`
+        (SCALER, {"name": "api", "namespace": "other"}, False),
+        (SCALER, {"name": "other"}, False),
+        (RUNTIME, {"name": "isolated"}, True),
+        (RUNTIME, {"name": "isolated", "namespace": "default"}, True),  # the API server clears it
+        (RUNTIME, {"name": "other", "namespace": "default"}, False),
+    ],
+)
+def test_what_a_changed_file_describes(tmp_path: Path, old: Any, meta: Any, same: bool) -> None:
+    new = {**old, "metadata": meta}
+    target = {"apiVersion": "a/v1", "kind": old["kind"], **{"namespace": None}, **old["metadata"]}
+    fix = {"patch": {"format": "manifest", "target": target, "body": new}}
+    for name, doc in (("old", old), ("new", new), ("fix", fix)):
+        (tmp_path / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
+    files = ["--old-file", str(tmp_path / "old.json"), "--new-file", str(tmp_path / "new.json")]
+    assert tool.main(["meaning", str(tmp_path), *files, "--unchanged"]) == 0
+    assert read(tmp_path / "meaning.json")["same_identity"] is same
+
+
 # ---------------------------------------------------------------- the reference fixes
 
 

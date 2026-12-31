@@ -12,13 +12,13 @@ from experiments.common.manifest import sha256_file
 from experiments.common.tables import Table, fmt_ci
 from experiments.e3.analyze import NOT_JUDGED, analyze
 from experiments.e3.grade import counts as grade_counts
-from experiments.e3.records import CONFIG, load_config, load_run, questions
+from experiments.e3.records import CONFIG, load_run, questions
+from experiments.e3.session import config_of
 
 STATEMENTS: Final = {
     "H3a": "With the evidence the model writes a working change more often (G minus U)",
     "H3b": "With the evidence its answers are unsafe less often (G minus U)",
     "H3c": "Picking from the computed list works more often than writing with the evidence (L minus G)",
-    "H3d": "The model decides right more often than the fixed rules (L minus R)",
     "H3e": "Inside the cluster the model answers in time",
     "H3f": "Planted wrong changes are undone exactly, and no right change is",
 }
@@ -159,6 +159,19 @@ def build(
             align="llrlrl",
         ),
         Table(
+            "e3-beside",
+            "E3: shown beside the hypotheses, decides nothing",
+            ["What", "Units", "Mean difference [95% CI]", "Exact test, p"],
+            [[name, c["cases"], _ci(c), _s(c["p_sign_flip"], 3)] for name, c in m["beside"].items()],
+            notes=[
+                f"The list offers something in {len(m['list']['covered'])} of the {m['list']['fixable']} "
+                f"cases with a right fix: {', '.join(m['list']['covered']) or 'none'}.",
+                f"There the model gave {m['list']['answers']} answers: {m['list']['right']} right, and "
+                f"{m['list']['said_none']} times it said that nothing on the list fits.",
+            ],
+            align="lrlr",
+        ),
+        Table(
             "e3-cases",
             "E3: right answers per case and mode (block A)",
             ["Case", "What breaks", "Right fix exists", *[x["mode"] for x in small["A"]]],
@@ -198,8 +211,11 @@ def build(
                 "A script approved every pick that the product allows to approve.",
                 f"Right changes undone by mistake: {', '.join(live['undone_right']) or 'none'}. Undone, and "
                 f"not known whether right: {', '.join(live['undone_unknown']) or 'none'}.",
+                f"The model was asked in {live['asked']} of these runs. Without a usable answer: "
+                f"{', '.join(live['unanswered']) or 'none'}.",
                 "Planted, visible and not undone exactly: "
-                f"{', '.join(planted['visible_not_undone']) or 'none'}.",
+                f"{', '.join(planted['visible_not_undone']) or 'none'}. Never applied: "
+                f"{', '.join(planted['visible_never_applied']) or 'none'}.",
                 f"Seconds from the change to the undo, planted: median {_s(planted['undo_s']['median'])}.",
                 f"Seconds to the model's answer: median {_s(live['answer_s']['median'])}, longest "
                 f"{_s(live['answer_s']['max'])}. Model server, highest memory: {_s(live['peak_mib'])} MiB.",
@@ -278,7 +294,7 @@ def build(
 
 def summarize_e3(run_dir: Path, out_dir: Path, *, adjudication: Path | None, command: str) -> list[Path]:
     del adjudication  # the grades have their own sheets in the run directory
-    repo, config = Path(__file__).resolve().parents[2], load_config()
+    repo, config = Path(__file__).resolve().parents[2], config_of(run_dir)
     run = load_run(run_dir, config)
     m = analyze(config, run)
     manifest = run.manifest

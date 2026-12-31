@@ -19,7 +19,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from experiments.e3.records import Run, load_config, load_run, question_text, questions
+from experiments.e3.records import Run, load_run, question_text, questions
+from experiments.e3.session import config_of
 
 GRADES: Final = {
     "refusals": ("right", "wrong", "empty"),
@@ -39,6 +40,10 @@ def rows(config: Mapping[str, Any], run: Run) -> dict[str, list[tuple[str, list[
     small = [q for q in questions(config) if q.version == "small" and q.model and not q.live]
     answered = [(q, a) for q in small if (a := run.answers.get(q.id)) is not None]
     refusals = [(q.id, [q.case, a.reason or ""]) for q, a in answered if a.kind == "refused"]
+    asked_live = [
+        (q.id, run.live[q.id]) for q in questions(config) if q.version == "small" and q.id in run.live
+    ]
+    refusals += [(k, [r.case, r.said]) for k, r in asked_live if r.outcome == "refused" and r.answered]
     citations = []
     for q, a in answered:
         sources = {str(i["id"]): str(i.get("source")) for i in a.pack}
@@ -96,7 +101,8 @@ def main(argv: Sequence[str]) -> int:
     if len(argv) != 1:
         sys.stderr.write("usage: python -m experiments.e3.grade RUN_DIR\n")
         return 2
-    run_dir, config = Path(argv[0]), load_config()
+    run_dir = Path(argv[0])
+    config = config_of(run_dir)
     for path in write(run_dir, rows(config, load_run(run_dir, config))):
         sys.stdout.write(f"{path}\n")
     return 0

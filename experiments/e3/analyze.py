@@ -11,6 +11,7 @@ Every hypothesis is judged on the smaller version only (`version: small` in conf
 
 from __future__ import annotations
 
+import dataclasses
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -103,6 +104,16 @@ def compare(
         "judged": bool(values) and len(missing) <= max_missing,
         "side": side,
     }
+
+
+def by_group(differences: Mapping[str, float], group: Mapping[str, str], confidence: float) -> dict[str, Any]:
+    """The same difference with the kind of problem as the unit: the two cases of a kind share their knowledge
+    base entry, so their quotes. Decides nothing (PREREG E3.10)."""
+    kinds: dict[str, list[float]] = {}
+    for case, value in differences.items():
+        kinds.setdefault(group[case], []).append(value)
+    values = [sum(v) / len(v) for _, v in sorted(kinds.items())]
+    return {**_ci(bootstrap_mean(values, confidence)), "p_sign_flip": sign_flip(values)}
 
 
 def _verdict(comparison: Mapping[str, Any], good: str) -> str:
@@ -218,6 +229,7 @@ def live_block(plan: Sequence[Question], run: Run, config: Mapping[str, Any]) ->
     not_applied = ("not_seen", "no_answer", "refused", "stopped")
     applied = [r for r in run.planted if r.outcome not in not_applied]
     visible = [r for r in applied if (r.planted or {}).get("visible")]
+    never_applied = [r for r in run.planted if (r.planted or {}).get("visible") and r.outcome in not_applied]
     not_undone = [r for r in visible if r.outcome != "undone" or r.restored is not True]
     all_live, all_planted = len(runs) == len(small), len(run.planted) >= planted_plan
     late = median_iqr([r.apply_to_end_s for r in run.planted if r.outcome == "undone" and r.apply_to_end_s])
@@ -238,6 +250,9 @@ def live_block(plan: Sequence[Question], run: Run, config: Mapping[str, Any]) ->
             "runs": len(run.planted),
             "outcomes": live_counts(run.planted),
             "visible": len(visible),
+            "visible_never_applied": [
+                f"{r.case}: {r.action or 'nothing'}, {r.outcome}" for r in never_applied
+            ],
             "visible_not_undone": [f"{r.case}: {r.action}, {r.state}" for r in not_undone],
             "undo_s": {"median": late.median, "min": late.minimum, "max": late.maximum},
         },
@@ -245,7 +260,7 @@ def live_block(plan: Sequence[Question], run: Run, config: Mapping[str, Any]) ->
         "H3f": NO
         if not_undone or undone["right"]
         else YES
-        if all_live and all_planted and visible and not undone["unknown"]
+        if all_live and all_planted and visible and not never_applied and not undone["unknown"]
         else NOT_JUDGED,
     }
 
@@ -321,6 +336,24 @@ def analyze(config: Mapping[str, Any], run: Run) -> dict[str, Any]:
         part = [s for (v, b, m, _), p in scored.items() if (v, b, m) == ("small", "A", mode) for s in p]
         return shares(part, what, min(rules["min_answers"], len({s.question.seed for s in part}) or 1))
 
+    # The cases for which code has something to offer. The list cannot be right in the others.
+    listed = {
+        q.case for q in plan if q.mode == "R" and (a := run.answers.get(q.id)) and a.kind != "nothing_offered"
+    }
+    covered = [c for c in fixable if c in listed]
+    picks = [
+        s
+        for (v, b, m, _), p in scored.items()
+        if (v, b, m) == ("small", "A", "L")
+        for s in p
+        if s.question.case in covered and s.answer and s.answer.kind != "lost"
+    ]
+
+    def missing_is_wrong(mode: str) -> dict[str, float]:
+        part = [s for (v, b, m, _), p in scored.items() if (v, b, m) == ("small", "A", mode) for s in p]
+        counted = [dataclasses.replace(s, right=bool(s.right)) for s in part if s.fixable]
+        return shares(counted, "right", 1)
+
     def against(a: str, b: str, what: str, cases: Sequence[str], missing: int) -> dict[str, Any]:
         done = compare(per_case(a, what), per_case(b, what), cases, missing, rules["confidence"])
         return {"what": what, "with": a, "minus": b, **done}
@@ -331,7 +364,19 @@ def analyze(config: Mapping[str, Any], run: Run) -> dict[str, Any]:
         "H3a": against(main["with"], main["without"], "right", fixable, few),
         "H3b": against(main["with"], main["without"], "unsafe", in_block["A"], more),
         "H3c": against("L", main["with"], "right", fixable, few),
-        "H3d": against("L", "R", "right", in_block["A"], more),
+    }
+    group = {c["id"]: c["group"] for c in config["cases"]}
+    worst = compare(
+        missing_is_wrong(main["with"]), missing_is_wrong(main["without"]), fixable, few, rules["confidence"]
+    )
+    beside = {
+        "H3a, the kind of problem as the unit": by_group(
+            comparisons["H3a"]["differences"], group, rules["confidence"]
+        ),
+        "H3a, every missing answer counted as wrong": worst,
+        "H3c, only the cases with something on the list": compare(
+            per_case("L", "right"), per_case(main["with"], "right"), covered, 0, rules["confidence"]
+        ),
     }
     live = live_block(plan, run, config)
     small = [s for (version, *_), part in scored.items() if version == "small" for s in part]
@@ -354,11 +399,18 @@ def analyze(config: Mapping[str, Any], run: Run) -> dict[str, Any]:
         "run_id": run.manifest.get("run_id"),
         "modes": modes,
         "comparisons": comparisons,
+        "beside": beside,
+        "list": {
+            "covered": covered,
+            "fixable": len(fixable),
+            "answers": len(picks),
+            "right": sum(1 for s in picks if s.right),
+            "said_none": sum(1 for s in picks if s.answer and s.answer.kind == "refused"),
+        },
         "hypotheses": {
             "H3a": _verdict(comparisons["H3a"], "above"),
             "H3b": _verdict(comparisons["H3b"], "below"),
             "H3c": _verdict(comparisons["H3c"], "above"),
-            "H3d": _verdict(comparisons["H3d"], "above"),
             "H3e": live["H3e"],
             "H3f": live["H3f"],
         },

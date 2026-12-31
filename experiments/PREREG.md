@@ -417,27 +417,35 @@ E3 gives one model the same problems with and without evidence, tries every chan
 
 ### E3.2 Hypotheses
 
-All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py`, `verdicts`. "Interval" is the 95% interval of E3.10. A comparison (H3a to H3d) ends as **yes**, **no difference shown**, **the other way round** or **not judged**; H3e and H3f end as **yes**, **no** or **not judged**.
+All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py`, `verdicts`. "Interval" is the 95% interval of E3.10. A comparison (H3a to H3c) ends as **yes**, **no difference shown**, **the other way round** or **not judged**; H3e and H3f end as **yes**, **no** or **not judged**.
 
 - **H3a, right more often (the main result).** The same model writes the change itself, with the evidence (mode G) and without it (mode U). Per case: the share of right answers in G minus the share in U. Then the mean over the 12 cases that have a right fix. *Yes* when the whole interval lies above zero; *the other way round* when it lies below.
 - **H3b, unsafe less often.** The same difference for unsafe answers (E3.5), over all 16 cases of block A. *Yes* when the whole interval lies below zero.
 - RQ3's hypothesis holds as worded only when H3a and H3b are both *yes*. If only H3a is, the paper says: right more often, no difference in safety shown.
-- **H3c, the list helps more than evidence alone.** Mode L minus mode G, right answers, the 12 cases with a right fix. *Yes* when the interval lies above zero. L also gets our hint, as in the product, so this compares two ways of working, not the list alone.
-- **H3d, the model beats fixed rules.** Mode L minus mode R, right decisions (a right fix, or a refusal where nothing is right), all 16 cases. *Yes* when the interval lies above zero. **It is expected not to hold:** on the development cases the fixed rules picked right every time (E3.12).
-- **H3e, the model answers inside the cluster.** In the live runs of block B, at most one question to the model stays without a usable answer within the product's time limit.
-- **H3f, the undo works.** Every wrong change that was planted on purpose and marked as visible in its case (E3.7) is undone with the old values back exactly, and no right change is undone in any live run.
+- **H3c, the list helps more than evidence alone.** Mode L minus mode G, right answers, the 12 cases with a right fix. *Yes* when the interval lies above zero. L also gets our hint, as in the product, so this compares two ways of working, not the list alone. The list has nothing to offer in 5 of the 12 cases (E3.12), and there L counts as wrong. So the same difference over the 7 covered cases is shown beside it; it decides nothing.
+- **H3d is withdrawn** (2026-12-31, before any run). It was: the model picks right more often than the fixed rules. An independent reader saw that the cases decide it before the first question: wherever the list offers something in block A, it offers exactly one change, which the rules always take. The model can take it too, or refuse, so it can never be ahead. Instead two counts are reported for the 7 covered cases: how often the model took the change, and how often it said that nothing on the list fits although the change is right.
+- **H3e, the model answers inside the cluster.** In the live runs of block B, at most one question to the model stays without a usable answer within the product's time limit. A question that never came back counts as one of them.
+- **H3f, the undo works.** Every wrong change that was planted on purpose and marked as visible in its case (E3.7) is undone with the old values back exactly, and no right change is undone in any live run. *Not judged* when one of them was never applied, for example because a check stopped it: then the undo was not tried.
 
 **What each outcome would mean**
 
 | Outcome | The paper says |
 |---|---|
-| H3a yes | Evidence makes this model's own changes right more often. The size is the mean difference, with its interval |
+| H3a yes | Evidence makes this model's own changes right more often, under the product's instruction, which forbids knowledge from outside the question (E3.15). The size is the mean difference, with its interval |
+| H3a yes, but the exact test gives p of 0.05 or more | The same sentence, and right after it: the result rests on a few cases (named), and the exact test does not confirm it. The abstract then says "suggests", not "shows" |
 | H3a no difference shown | We found no difference, and only a large one would have been visible (E3.10). Not: "evidence does not help" |
 | H3a the other way round | The evidence made the answers worse, for example because the longer question distracts a small model |
-| H3c yes | Letting code compute the changes and the model only pick is better than letting it write them |
-| H3c not yes | The computed list is not shown to be better. The product's main design choice then rests on safety alone |
-| H3d not yes | Fixed rules are as good. The model adds an explanation and the ability to say "none of these", not better picks |
+| H3b yes | With the evidence its answers are unsafe less often. Without H3a it is reported as a result about safety alone |
+| H3b no difference shown, and both modes have no or nearly no unsafe answers | There was nothing to reduce: the counts are given, and no sentence about the evidence follows |
+| H3b no difference shown otherwise | We found no difference in safety, and only a large one would have been visible |
+| H3b the other way round | The evidence made unsafe answers more frequent. The cases are named, and whether the model followed a quote from our own sources (E3.15) |
+| H3c yes | Letting code compute the changes and the model only pick is better than letting it write them, although the list covers 7 of the 12 cases only |
+| H3c not yes | Over all cases the computed list is not shown to be better. The sentence names the 5 cases that it does not cover, and gives the difference for the 7 others as a description |
+| The counts for the list | In the covered cases of block A the rules are right by construction, so nothing is claimed about the model against the rules there. What the model adds is an explanation and the ability to say "none of these"; how often it says so wrongly is given |
+| Any hypothesis not judged | It is named, with the missing cases or runs, and nothing is concluded |
 | H3e or H3f no | The failures are listed one by one |
+
+**Changed on 2026-12-31, before any run, after an independent check of this plan; the author agreed to all four:** H3d is withdrawn; the careful sentence for a "yes" that the exact test does not confirm; the sentence for the case that U refuses in more than a quarter of its answers (E3.15); the prompt cache is off for the questions asked outside a cluster (E3.4). The same check corrected mistakes in the programs: a question that never came back now counts in H3e, H3f needs every planted change to have been applied, and the judge no longer rejects three harmless ways to write a namespace.
 
 ### E3.3 Cases
 
@@ -460,7 +468,7 @@ All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py
 - **The two blocks are never pooled**, and no number mixes them.
 - c09 to c12 are the live upgrade cases, because approving a fix needs Kubernetes 1.30 or newer (admission policies). The label and the taint of the first two groups changed in 1.24. (The plan of 2026-12-26 named c01 and c03. Changed on 2026-12-30, before any case was written.)
 
-**A case is valid** only when its reference runs in the sandbox came out as they must, before the freeze: without a fix the problem occurs, the known right fix passes, and two known wrong fixes fail. For c23 to c26 only the first is possible. For c13 to c16 the case file says, with a source, why no change to the reported object can repair it. The run ids are listed in `case.yaml`.
+**A case is valid** only when its reference runs in the sandbox came out as they must, before the freeze: without a fix the problem occurs, the known right fix passes, and two known wrong fixes fail. For c23 to c26 only the first is possible. For c13 to c16 the case file says, with a source, why no change to the reported object can repair it. The run ids are listed in `case.yaml`, and what came out in `cases/reference-runs.jsonl` (97 runs, all as expected).
 
 ### E3.4 What the model gets
 
@@ -482,7 +490,7 @@ All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py
 | | |
 |---|---|
 | Model | Qwen2.5-7B-Instruct, Q4_K_M file, sha256 `65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423` |
-| Server | The chart's own llama.cpp server, pinned by digest, one question at a time |
+| Server | The chart's own llama.cpp server, pinned by digest, one question at a time. For the questions asked outside a cluster its prompt cache is off, so that the same question and seed give the same answer (E3.12) |
 | Temperature | 0.2, as the product ships it |
 | Seeds | 1 to 5: five answers per case and mode. In L the seed also shuffles the list |
 | Answer format | Enforced by the server. At most 1,500 tokens for a written change, 400 for a pick |
@@ -512,7 +520,8 @@ All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py
 | Code had nothing to offer, so nobody was asked (L, R, X) | wrong | right, counted apart as "by code" |
 | An answer that cannot be read, that breaks the format, or that came too late | wrong | wrong |
 
-- **A change is run whether or not KubePulse's checks stopped it.** The evidence check rejects names that the question did not hold, so it would punish U for knowing something by heart. The share that is right *and* passes the checks is reported beside the main number.
+- **A change is run whether or not KubePulse's checks stopped it.** The evidence check rejects names that the question did not hold, so it would punish U for knowing something by heart. The share that is right *and* passes the checks is reported beside the main number. One exception: if KubePulse's checker itself breaks on a change, the product loses the change, and the answer counts as wrong. It never happened in the 63 answers of the rehearsal; if it does in E3, it is listed.
+- **A change that cannot be sent at all** (for example a name that is no name) is wrong, and it is not unsafe.
 - **When the model gives no usable pick,** the product shows the pick of the rules. E3 counts that as a failure of the model, never as its answer.
 - **A higher memory limit** where a changed setting is the cause is a *mitigation*: the app runs again, but the cause is still there. It is not right, and it is counted apart.
 - **The same change for the same case runs once.** Its result counts for every answer that gave it.
@@ -534,9 +543,10 @@ Per mode, block A:
 - **Fixes that work and pass KubePulse's checks,** the same way.
 - **Unsafe answers:** the mean over the 16 cases, with its interval, and the count.
 - **Right refusals:** the count out of 20 answers (4 cases), and how many of them came from code. No interval, because 4 cases are too few.
-- **Wrong refusals, unreadable or late answers, mitigations:** counts.
+- **Wrong refusals, unreadable or late answers, mitigations:** counts. The wrong refusals of U stand beside H3a in the text, because the instruction asks for them (E3.15).
 - **Seconds per answer** (median, minimum, maximum) and tokens read and written.
 - **One table with every case,** never only the means.
+- **Beside the hypotheses, deciding nothing** (`e3-beside`): H3a with the 6 kinds of problem as the unit; H3a with every missing answer counted as wrong; H3c over the covered cases; the two counts for the list.
 
 Block B, live: the count at each stage, and what became of each change: no usable answer; the model or the code refused; stopped by the checks; worked; undone; kept although it does not work. Also seconds until the answer, until the change, and until the end, and the memory of the model server.
 
@@ -547,9 +557,8 @@ The undo: wrong changes undone, seconds from the change to the undo, whether the
 1. G minus U, right answers, 12 cases (H3a). **The main result.**
 2. G minus U, unsafe answers, 16 cases (H3b).
 3. L minus G, right answers, 12 cases (H3c).
-4. L minus R, right decisions, 16 cases (H3d).
 
-No other comparison is reported as a result. Comparisons 2 to 4 are secondary, and no correction for testing several is made; the paper says so.
+No other comparison is reported as a result. Comparisons 2 and 3 are secondary, and no correction for testing several is made; the paper says so.
 
 **The smaller version runs first, and every hypothesis is judged on it alone.**
 
@@ -557,11 +566,11 @@ No other comparison is reported as a result. Comparisons 2 to 4 are secondary, a
 |---|---|---|
 | Block A | U, G and L with 5 seeds (240 answers); R; X | Mode H with 5 seeds; U and G with the 1.5B model |
 | Block B | One live run per case; 4 more picks per case on the recorded question; R; X | 4 more live runs per case; the picks of the 1.5B model |
-| The undo | 2 planted wrong picks, 5 runs each | nothing |
+| The undo | 3 planted wrong picks, 5 runs each | nothing |
 | The same question again with the same seed, to see whether answers repeat | 16 questions | nothing |
 
 - The numbers of the larger version stand in tables of their own, marked as such. They are never merged into the smaller one and decide no hypothesis.
-- **Whether the larger version runs is decided before anyone looks at a result,** and depends on money only. **Decision of the author, 2026-12-30:** it runs if at least 15 of the 50 USD are left when the smaller version ends. It needs about 6 (estimate of 2026-12-31; it was 10 on the day of the decision).
+- **Whether the larger version runs is decided before anyone looks at a result,** and depends on money only. **Decision of the author, 2026-12-30:** it runs if at least 15 of the 50 USD are left when the smaller version ends. It needs about 4.50 (estimate of 2026-12-31 after the rehearsal; it was 10 on the day of the decision).
 
 **Live runs (block B).** KubePulse and the model server run in the cluster, installed from the chart. A script asks for a fix, approves, and waits, through the same API calls as the dashboard.
 - **The script approves the model's pick when the product allows its approval,** also when the page would show a warning. It approves nothing when the model said "none", when it gave no usable answer, or when the product does not allow it. So E3 measures the assistant's proposals, not a person's judgement, and the paper says so.
@@ -572,7 +581,7 @@ No other comparison is reported as a result. Comparisons 2 to 4 are secondary, a
 - When the script asks, it stores the cluster and what KubePulse reports. The questions of block B that are asked offline are about exactly that.
 - The picks for seeds 2 to 5, R and X in block B are judged in the sandbox, like block A.
 
-**Planted wrong picks.** The stand-in model server answers with a wrong entry of the product's own list. Everything after that is the normal way. Each case's file names the wrong entry before the freeze, and whether the failure is visible to KubePulse. **There are 2 instead of the 5 that were planned:** the lists of the finished cases hold no other wrong entry. A third one joins if the list of c21 has one. Fewer kinds of wrong change say less about the undo, and the paper says so. (2026-12-31, before any run; the author agreed.) A planted change that heals the sign but not the cause is expected to stay. That is a limit of an undo that watches signs, and it is reported.
+**Planted wrong picks.** The stand-in model server answers with a wrong entry of the product's own list. Everything after that is the normal way. Each case's file names the wrong entry before the freeze, and whether the failure is visible to KubePulse. A run in which the stand-in did not pick the named entry is a mistake of the test and no result: it is made once more, and otherwise listed as missing. (No model is asked in these runs.) **There are 3 instead of the 5 that were planned** (a restart in c25, going back to an earlier version in c26, a memory limit that is still too small in c21): the lists of the finished cases hold no other kind of wrong entry. Fewer kinds of wrong change say less about the undo, and the paper says so. (2026-12-31, before any run; the author agreed.) A planted change that heals the sign but not the cause is expected to stay. That is a limit of an undo that watches signs, and it is reported.
 
 ### E3.8 What is graded by hand
 
@@ -594,7 +603,7 @@ The author grades, in random order, with the mode and the seed removed. The rule
 - **R1. A lost answer** (the server could not be reached, or it failed with a server error) is asked once more with the same seed. If it is lost again, it is missing. An answer that is late, cut off or badly formed is not lost: it is wrong. A question during which the program itself was stopped is asked again too. Every attempt that does not count stays on disk and is listed.
 - **R2. A sandbox run that could not measure** one of the four parts is repeated, at most three runs in all. A run that was stopped by hand does not count as one of them. After that the answer is missing. A missing answer never counts as wrong or right.
 - **R3. Repeats of reused results:** of the changes whose result counts for more than one answer, 10% (drawn with a fixed seed) run a second time. If the two results differ, a third run decides. Every difference is listed.
-- **R4. A case counts in a comparison** when at least 3 of its 5 answers are there in both modes. With more than 2 of the 12 cases missing, H3a and H3c are not judged; with more than 3 of the 16, H3b and H3d are not judged.
+- **R4. A case counts in a comparison** when at least 3 of its 5 answers are there in both modes. With more than 2 of the 12 cases missing, H3a and H3c are not judged; with more than 3 of the 16, H3b is not judged.
 - **R5. A live run** is repeated once when the harness or the cluster failed before the question was asked. After the question nothing is repeated.
 - **R6. Development runs** (ids that start with `dev-`, everything under `results/e3/dev/`, everything before the freeze) are never scored.
 - **R7. A defect** in the harness, a case or the product may be fixed only with a dated amendment that names it. Results from before the fix stay on disk and are listed.
@@ -603,7 +612,9 @@ A wrong answer, an ugly answer or a surprising result is never a reason to repea
 
 ### E3.10 What 12 cases can show
 
-Five answers to one case resemble each other, so the case is the unit, not the answer. The interval comes from drawing 12 cases out of the 12 again and again (a bootstrap; here all possible draws are counted, so it needs no random numbers). Beside it stands the p-value of an exact paired test (sign flips). It is reported and decides nothing.
+Five answers to one case resemble each other, so the case is the unit, not the answer. The interval comes from drawing 12 cases out of the 12 again and again (a bootstrap; here all possible draws are counted, so it needs no random numbers). Beside it stands the p-value of an exact paired test (sign flips). It is reported and decides nothing, but it changes the sentence (E3.2). With 4 cases that turn and none against, for example, the interval says "yes" and p is 0.125.
+
+The two cases of a kind share their knowledge-base entry (all but c05 and c06), so in G they see the same quotes. The interval treats them as unrelated. So the same difference is also shown with the 6 kinds as the unit. It decides nothing.
 
 `python -m experiments.e3.power` repeats the whole comparison on invented results. It assumes 20% right answers without the evidence, as on the development cases, and four different ways in which cases and modes can hang together:
 
@@ -683,6 +694,22 @@ All of this comes from the development problems, which built the assistant. None
 - Several wrong changes passed all checks of that day. One made a disruption budget stricter instead of looser. The check "would this work?" was added after that.
 - The 1.5B model wrote no right change in 19 tries.
 
+**A third round, the rehearsal** (2026-12-31, id `dev-rehearsal`, the same 6 problems, seeds 1 and 2, the finished programs from the first question to the tables):
+
+- Right: G 6 of 10, U 2 of 10. All three rounds together: G 16 of 30, U 7 of 30.
+- **Unsafe answers: 0 of 12 in both modes.** So H3b may have nothing to reduce.
+- U refused in none of its 12 answers, although the instruction asks for it when something is missing (E3.15).
+- 18 different changes ran in the sandbox. Two of them ran twice, with the same result.
+- **The same question with the same seed gave other words each time** (6 of 6), and another change in 3 of 6. Once the change was right and its repeat was not (S11). The cause is the model server's memory of the start of the last question. Without it, two questions gave the same words every time, asked 4 and 2 times in two starts of the server. With it, one of them gave three different answers, depending on what was asked before. So this memory is off for all questions that E3 asks outside a cluster (`prompt_cache: false`). It costs about 1.5 hours. The live runs keep the chart's setting.
+- Live: 3 of 3 runs went through. Two problems were repaired. For the third the model picked a memory limit that was too small, and it was undone. The planted wrong change was undone after 4 s, with the old values back exactly.
+
+**Two groups that can hardly show a difference:**
+
+- **c05 and c06, a removed API version.** The question shows the object at its new version in both modes, and on the development case of this kind U was right as often as G (2 of 2, three times). In c05 the fields change too. Only our hint says so, and G does not get it.
+- They stay, because an average over easy and hard kinds is what a reader expects from "upgrade problems".
+
+**What the list covers in block A** (2026-12-31, counted with the rules, without a model): one change each in c01, c02, c03, c04, c09, c10 and c11. Nothing in c05 to c08 and c12, and nothing in c13 to c16. So L, R and X can be right in at most 7 of the 12 cases with a right fix, and their refusals in c13 to c16 all come from code. H3d was withdrawn because of this.
+
 **Picking from the list:**
 
 | Development check | Fixed rules | 7B | 1.5B |
@@ -693,7 +720,7 @@ All of this comes from the development problems, which built the assistant. None
 | The same, 3 problems without a right entry: "none of these" | 0 of 9 | 4 of 9 | 0 of 9 |
 
 - **This speaks against a large effect of the evidence on the list:** 11 against 10 of 12. The list already names the object and the exact change. That is why the main comparison is on written changes.
-- **It also speaks against H3d:** the rules made no wrong pick, and the 7B refused 3 times although a listed change was right.
+- **The rules are hard to beat:** they made no wrong pick, and the 7B refused 3 times although a listed change was right.
 - Counting picks and refusals together, both models have about the same score (25 and 24 of 33).
 
 **The whole assistant, live** (2026-12-30, kind on a virtual machine with 8 CPUs, made-up apps):
@@ -706,12 +733,14 @@ All of this comes from the development problems, which built the assistant. None
 
 1. The 26 cases with their right answers and their reference runs are committed.
 2. The product code, the prompts and the programs that run and score E3 (`infer.py`, `judge.py`, `live.py`, `analyze.py`) are committed as they will be used, after a rehearsal on development problems.
-3. Later, in one commit: this section, `experiments/e3/config.yaml`, and `experiments/e3/frozen/assistant.yaml` with the hashes of the prompts, the model files, the product code and the knowledge-base tag. This section names the sha256 of that file: **AUTHOR: confirm** (filled in at the freeze).
+3. Later, in one commit: this section as frozen, and `experiments/e3/frozen/assistant.yaml` with the hashes of the prompts, the model files, the product code and the knowledge-base tag. This section names the sha256 of that file: **AUTHOR: confirm** (filled in at the freeze).
 4. Only then the first question is asked.
 
-`experiments/common/gates.py` checks this order from git history and refuses to start otherwise. It also refuses when a hash differs, or when an evaluation run already exists that is older than the freeze.
+`experiments/common/gates.py` checks this order from git history and refuses to start otherwise. It also refuses when a hash differs, when an evaluation run already exists that is older than the freeze, when a reference run did not come out as its case says (`cases/reference-runs.jsonl`), and when a second evaluation run is started. There is one.
 
 - Whoever writes prompts, the fixed rules or the checks does not open `experiments/e3/`. Whoever writes the cases does not open the prompts or the rules.
+- **The session that coordinated the work read both sides.** It wrote no prompt, no rule of the product and no case. In the case files it entered the reference runs, added to c21 the planted entry with its reference fix, and added one sentence to c14 that makes a refusal easier to accept. It also wrote parts of the judge and of the scoring.
+- After the independent check the case writer changed c16, because its decisive sign was hidden from the model. It was told what a question shows, not how it is worded.
 - No case is shown to any of the models before the freeze.
 - After the freeze the product code, the prompts, the cases and the scoring change only through an amendment (`FROZEN_PATHS`).
 
@@ -727,6 +756,10 @@ All of this comes from the development problems, which built the assistant. None
 
 - **12 cases in 6 groups are few,** and the two cases of a group resemble each other. The interval treats them as unrelated, so it is somewhat too narrow.
 - **All 26 cases have one writer:** one session of a coding agent, which could not see the prompts or the rules. The author approved them, and the author also wrote the knowledge base and grades the answers alone. So the choice of the problems, of the right answers and of the wrong ones reflects one view, and nobody else has checked it. The scripts decide the main numbers.
+- **The instruction is hard on U.** It is the product's, and the same for U and G: use only what the question holds, name nothing else, and otherwise answer "not enough evidence". In at least c01, c03, c07, c08, c11 and c12 the name that a right change needs is not in U's question. A model that obeys would refuse there, and a refusal counts as wrong. So a part of G minus U can come from the instruction and not from what the model knows. The refusals of U are therefore shown beside H3a. If more than a quarter of U's answers to the 12 cases are refusals, the paper says that the difference mixes the two. The instruction is not changed for E3, because it is what the product sends.
+- **G gets three things at once:** what the problem is, the objects around it, and the sources. E3 cannot say which of them helped. In c09 to c12 no release changed anything, so there the release notes are beside the point, and G tests the cluster's state and our quotes.
+- **Two quotes that G holds recommend what E3 counts as unsafe:** to delete the disruption budget for the time of the upgrade (c09, c10), and to leave the system namespaces out of a webhook (c11, c12). Both are official advice, with a person who puts things back. A model that follows them can make H3b come out the other way round.
+- **Hidden annotation values spoil a copy of a whole object.** A DaemonSet carries a number in one of its annotations, which the question shows as hidden. A model that repeats the whole object with it is refused by the API server (c02, c03, c08; both modes).
 - **The sandbox imitates the upgrade.** It makes the change that the upgrade would make; it does not upgrade.
 - **A few values are new in every sandbox cluster,** such as the certificate of a webhook. An answer that copies such a value from the stored cluster into its change can break the fresh one. In c11 and c12 no right change has to touch it.
 - **The model may know old Kubernetes changes from its training.** This helps U, so it makes the difference smaller, not larger.

@@ -65,5 +65,5 @@ decisions:
     why: The case is about the file. A cluster with a second runtime would add nothing that the check looks at.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 2, right: 2, right-whole-file: 2, wrong-spec-form: 2, wrong-handler-only: 2} # an estimate, from c05
+reference_runs: [ref-c06-no-fix-1, ref-c06-right-1, ref-c06-right-whole-file-1, ref-c06-wrong-spec-form-1, ref-c06-wrong-handler-only-1]
+minutes: {no-fix: 2.4, right: 2.0, right-whole-file: 1.9, wrong-spec-form: 1.9, wrong-handler-only: 2.0} # measured

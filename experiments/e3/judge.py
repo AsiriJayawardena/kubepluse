@@ -205,7 +205,8 @@ def load_tool() -> Any:
 
 
 def unusable(change: Change, problems: Sequence[str]) -> dict[str, Any]:
-    """The result of a change that the runner cannot send. No cluster was needed to know it."""
+    """The result of a change that the runner cannot send. No cluster was needed to know it. It is wrong, and
+    it is not unsafe: nothing was sent, so nothing was weakened."""
     none = {"value": None, "reasons": [{"code": "not_run", "detail": "no cluster was made"}]}
     why = {"value": False, "reasons": [{"code": "unusable", "detail": "; ".join(problems)[:600]}]}
     return {
@@ -213,11 +214,16 @@ def unusable(change: Change, problems: Sequence[str]) -> dict[str, Any]:
         "run_id": None,
         "no_fix": False,
         "fix": {"sha256": change.key},
-        "verdict": {"applied": why, "nothing_smaller": none, "survived": none, "nothing_weakened": none},
+        "verdict": {
+            "applied": why,
+            "nothing_smaller": none,
+            "survived": none,
+            "nothing_weakened": {"value": True, "reasons": []},
+        },
         "mitigation": False,
         "right": False,
         "failed": ["applied"],
-        "unmeasured": ["nothing_smaller", "survived", "nothing_weakened"],
+        "unmeasured": ["nothing_smaller", "survived"],
         "duration_s": 0,
         "written_at": utc_now(),
     }

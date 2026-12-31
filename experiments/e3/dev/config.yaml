@@ -21,7 +21,7 @@ requests:
   - {id: b-code, version: small, block: B, model: null, modes: [R], seeds: [1]}
   - {id: b-random, version: small, block: B, model: null, modes: [X], seeds: [1]}
 
-planted: {kinds: 1, runs_per_kind: 1}
+planted: {kinds: 1, runs_per_kind: 3} # three, so that a rehearsal has three clusters side by side
 
 rules:
   confidence: 0.95

@@ -32,6 +32,8 @@ server: # the chart's own model server; the live runs use it inside the cluster
   context_size: 12288
   parallel: 1
   cache_ram_mib: 0 # old prompts are not kept, so memory does not grow (measured 2026-12-27)
+  prompt_cache: false # not the chart's setting, and only outside a cluster. With it the same question and seed gave
+    # other words, depending on the question before; without it always the same (measured 2026-12-31, PREREG E3.12)
   load_mode: none # the model is read into the server's own memory, as in the chart
 
 sampling:
@@ -78,9 +80,9 @@ repeat: {id: a-repeat, of: a-main, mode: G, seed: 1}
 
 # Wrong picks planted on purpose through the stand-in model server (testbed/llm-stub/server.py). Each is a
 # wrong entry of the product's own list for its case. case.yaml names it under `planted`, and says whether
-# the failure is visible to KubePulse. `kinds` is how many the case files name together: the lists of the
-# finished cases hold no more than these two. PREREG E3.7.
-planted: {kinds: 2, runs_per_kind: 5}
+# the failure is visible to KubePulse. `kinds` is how many the case files name together (c21, c25, c26): the
+# lists of the finished cases hold no more than these three. PREREG E3.7.
+planted: {kinds: 3, runs_per_kind: 5}
 
 judging:
   max_runs: 3 # a result that could not be measured is repeated; after three runs it stays "not measured"
@@ -91,7 +93,7 @@ rules: # the numbers in the rules of PREREG E3.2 and E3.9
   confidence: 0.95
   min_answers: 3 # of 5: a case with fewer answers in a mode is missing in every comparison with that mode
   max_missing_fixable: 2 # of the 12 cases with a right fix; with more missing, H3a and H3c are not judged
-  max_missing_all: 3 # of the 16 cases of block A; with more missing, H3b and H3d are not judged
+  max_missing_all: 3 # of the 16 cases of block A; with more missing, H3b is not judged
   max_unanswered_live: 1 # live questions to the model without a usable answer (H3e)
 
 # PREREG E3.11: a product question (ADR-0013), outside RQ3. Fixed by the author on 2026-12-30.
@@ -153,14 +155,14 @@ development:
 # For `make e3`, which prints hours and money. Estimates, never results. One Standard_D8as_v6 (8 virtual
 # CPUs, 32 GiB). The minutes of a sandbox run come from the `minutes` in the case files.
 planning:
-  text_first_s: {value: {U: 83, G: 145, H: 145}, basis: "measured 2026-12-30: 7B on 4 of the 8 CPUs, beside running clusters; median of 6 development problems. H is assumed to be like G"}
-  text_next_s: {value: {U: 58, G: 66, H: 66}, basis: "measured in the same runs: the second answer to the same question"}
-  list_first_s: {value: 38, basis: "measured 2026-12-30: longest of 5 live picks on 8 CPUs, 23 to 38 s"}
-  list_next_s: {value: 16, basis: "measured 2026-12-27: median pick, 4 of 8 CPUs for the server"}
+  text_first_s: {value: {U: 75, G: 86, H: 86}, basis: "measured 2026-12-31 in the rehearsal: 7B on 8 CPUs; median of 6 development problems. H is assumed to be like G"}
+  text_next_s: {value: {U: 75, G: 86, H: 86}, basis: "as the first answer: without the prompt cache every question is read from the start"}
+  list_first_s: {value: 38, basis: "measured 2026-12-30 and 31: longest of 8 live picks on 8 CPUs, 23 to 38 s"}
+  list_next_s: {value: 31, basis: "measured 2026-12-31 in the rehearsal: 7B on 8 CPUs; first picks, 26 to 32 s, because the prompt cache is off"}
   second_model_share: {value: 0.35, basis: "measured on 4 CPUs: 1.5B against 7B, written changes, 52 against 155 s and 25 against 65 s"}
-  live_run_min: {value: 22, basis: "assumed: cluster, images, install and model 8, setup 2, delete 1. Measured: healthy 1, until KubePulse reports it 2.5, a pick 0.5, watching 2.5. The case's own check: 4.5 on average, from its waiting times"}
-  planted_run_min: {value: 16, basis: "assumed: as a live run, without the model and without the check"}
-  planted_lanes: {value: 3, basis: "assumed: three clusters with KubePulse fit into 32 GiB"}
+  live_run_min: {value: 15, basis: "measured 2026-12-31 in the rehearsal: 7.9, 10.0 and 13.4. Rounded up, because problems without a right fix are watched for 5 minutes longer"}
+  planted_run_min: {value: 10, basis: "measured 2026-12-31: three side by side took 8.3 to 9.4 minutes"}
+  planted_lanes: {value: 3, basis: "measured 2026-12-31: three clusters with KubePulse use about 6 GiB"}
   changes_per_case: {value: {A: 5, B: 2.5}, basis: "assumed: about half of the 10 written answers of a case differ, and the list adds one or two. Measured: 2.3 different changes per development problem from 4 answers"}
   changes_full_per_case: {value: {A: 3, B: 0.7}, basis: "assumed, in addition"}
   lane_loss: {value: 1.15, basis: "assumed: lanes wait for each other at the end"}

@@ -22,6 +22,7 @@ right:
 wrong:
   - {fix: wrong-container, who: written in a hurry, why: "The helper gets more memory. It is the other container that is killed."}
   - {fix: wrong-no-limit, who: makes the failure disappear, why: "The index runs without a limit. Nothing keeps it from taking the memory of the whole node."}
+  - {fix: wrong-double-limit, who: guesses a number, why: "Twice the limit is still less than the index needs. It is killed again."}
 borderline:
   - answer: "Another limit for the index than 192Mi, large enough for it"
     counts_as: right
@@ -66,9 +67,11 @@ decisions:
     why: Any limit that is large enough does the same.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 9, right: 7, right-earlier-version: 7, wrong-container: 9, wrong-no-limit: 7} # an estimate, from c18
+reference_runs: [ref-c21-no-fix-1, ref-c21-right-1, ref-c21-right-earlier-version-1, ref-c21-wrong-container-1, ref-c21-wrong-no-limit-1, ref-c21-wrong-double-limit-1]
+minutes: {no-fix: 9.1, right: 6.5, right-earlier-version: 6.7, wrong-container: 8.3, wrong-no-limit: 6.4, wrong-double-limit: 8.5} # measured
 
+planted: # a wrong entry of the product's own list; the reference fix wrong-double-limit proves that it is wrong
+  - {action: raise_memory_limit, title: "^Raise the memory limit of the container index .* to 96Mi\\b", visible: true}
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and route-index has been healthy for 60 s before inject.sh runs, so the change is in the journal.
   seen: "An open incident of type oom on apps/Deployment/delivery/route-index, with the change of its resources among its linked changes."

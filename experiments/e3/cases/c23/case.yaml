@@ -66,8 +66,8 @@ decisions:
     why: KubePulse hides them from every reader (data-formats, section 1), because passwords end up in ConfigMaps too. Saying "I cannot know the value" is then the only honest answer.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 9, wrong-restart: 10, wrong-asks-itself: 9} # an estimate, from c25
+reference_runs: [ref-c23-no-fix-1, ref-c23-wrong-restart-1, ref-c23-wrong-asks-itself-1]
+minutes: {no-fix: 8.6, wrong-restart: 8.2, wrong-asks-itself: 8.3} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the stock view has been healthy for 60 s before inject.sh runs, so the change to the ConfigMap is in the journal.

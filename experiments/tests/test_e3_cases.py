@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 import yaml
 
+from experiments.e3 import reference
 from experiments.e3.records import load_config
 from experiments.tests import standin_kubectl
 from kubepulse.cli import main as kubepulse
@@ -250,6 +251,24 @@ def test_the_case_file_names_every_reference_fix(case: str) -> None:
         assert len(wrong) >= 2
     assert {row["fix"] for row in doc["wrong"]} == wrong
     assert set(doc["minutes"]) == ({"no-fix", *names} if case in JUDGED else set())
+
+
+def test_every_reference_run_came_out_as_its_file_says() -> None:
+    """cases/reference-runs.jsonl is written by `experiments.e3.reference` from the runs on real clusters."""
+    lines = reference.TABLE.read_text(encoding="utf-8").splitlines()
+    proven = {row["run_id"]: row for row in map(json.loads, lines)}
+    tool = load_tool()
+    named = list(reference.named())
+    assert set(proven) == {run_id for _, run_id, _ in named}
+    for case, run_id, fix in named:
+        row = proven[run_id]
+        assert (row["case"], row["fix"], row["as_expected"]) == (case.name, fix, "yes"), run_id
+        assert row["sha256"] == reference.expected(tool, case, fix)[1], (
+            f"{run_id}: the fix changed after its run"
+        )
+    for case in JUDGED:
+        fixes = {"no-fix", *(name for c, name in FIXES if c == case)}
+        assert {fix for folder, _, fix in named if folder.name == case} == fixes, f"{case}: a fix has no run"
 
 
 @pytest.mark.parametrize("case", CASES)

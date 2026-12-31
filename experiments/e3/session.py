@@ -141,6 +141,11 @@ def dev_config() -> dict[str, Any]:
     return {**load_config(CONFIG), **overlay}
 
 
+def config_of(run_dir: Path) -> dict[str, Any]:
+    """The settings that a run was made with: a development run has its own problems."""
+    return dev_config() if run_dir.name.startswith(DEV_PREFIX) else load_config(CONFIG)
+
+
 def open_session(run_id: str, program: str, *, contexts: tuple[str, ...] = (), **note: Any) -> Session:
     """The run `run_id`, new or continued. `contexts` are the clusters that the program will change: each has
     to be a sandbox (AGENTS.md rule 1; the scripts check it again)."""

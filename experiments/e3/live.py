@@ -99,6 +99,11 @@ def tasks(session: Session, version: str, *, planted: bool) -> list[Task]:
 # ---------------------------------------------------------------- one run
 
 
+class NotPlanted(Exception):
+    """The stand-in did not pick the planted entry. That says nothing about KubePulse, so it is no result. No
+    model was asked, so the run may be repeated."""
+
+
 def may_approve(fix: Mapping[str, Any]) -> tuple[str | None, str]:
     """(the entry to approve, why). The rule of PREREG E3.7."""
     choice = fix.get("choice")
@@ -112,6 +117,15 @@ def may_approve(fix: Mapping[str, Any]) -> tuple[str | None, str]:
     if not picked["approvable"]:
         return None, f"the product does not allow it: {picked['not_approvable_reason']}"
     return str(picked["id"]), "the model's pick"
+
+
+def planted_is_picked(fix: Mapping[str, Any], action: str) -> None:
+    choice = fix.get("choice") or {}
+    picked = choice.get("candidate_id") if choice.get("by") == "model" else None
+    actions = [c["action"] for c in fix["candidates"] if c["id"] == picked]
+    if actions != [action]:
+        listed = sorted({c["action"] for c in fix["candidates"]})
+        raise NotPlanted(f"{actions or 'nothing'} was picked, not the planted {action}; listed: {listed}")
 
 
 def as_fix_file(candidate: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
@@ -153,7 +167,8 @@ def poll(cluster: Any, ident: str, while_in: Sequence[str], seconds: float) -> d
 
 def play(cluster: Any, task: Task, asked: Path, limit_s: float) -> dict[str, Any]:
     """One live run from the empty machine to its record. Raises `Wrong` (or what a script raises) only
-    before the question is asked; what happens later becomes part of the record."""
+    before the question is asked; what happens later becomes part of the record. The one exception is
+    `NotPlanted`."""
     result: dict[str, Any] = {
         "case": task.case.id,
         "seed": task.seed,
@@ -187,14 +202,14 @@ def play(cluster: Any, task: Task, asked: Path, limit_s: float) -> dict[str, Any
         chosen, why = may_approve(fix)
         result["approved_because"] = why
         say(f"{task.name}: {fix['state']}; {why}")
+        if task.planted:
+            planted_is_picked(fix, task.planted["action"])
         if chosen is None:
             if fix["state"] in ("awaiting_approval", *WAITING):
                 cluster.api.request("POST", f"/fixes/{ident}/reject", {"reason": why[:500]})
             result["fix"] = cluster.api.get(f"/fixes/{ident}")
         else:
             candidate = next(c for c in fix["candidates"] if c["id"] == chosen)
-            if task.planted and candidate["action"] != task.planted["action"]:
-                raise Wrong(f"{candidate['action']} was picked, not the planted {task.planted['action']}")
             result["change"] = as_fix_file(candidate, {"to_revision": revision_of(cluster, candidate)})
             before = cluster.state()
             body = {"plan_hash": fix["plan_hash"], "candidate_id": chosen, "stated_name": NAME}
@@ -208,6 +223,8 @@ def play(cluster: Any, task: Task, asked: Path, limit_s: float) -> dict[str, Any
         result["model_server_peak_mib"] = cluster.peak_mib()
         if result["fix"]["state"] == "fixed" or task.case.doc.get("fix") is False:
             result["check"] = cluster.survives()
+    except NotPlanted:
+        raise
     except Exception as error:  # noqa: BLE001 - whatever breaks now must not lead to a second question
         result["note"] = f"after the question: {error.__class__.__name__}: {error}"
         say(f"{task.name}: {result['note']}")
@@ -220,7 +237,7 @@ def perform(session: Session, task: Task, make: Callable[[Task, Path], Any]) -> 
     while True:
         failed = len(list(task.file.parent.glob(f"{task.name}.failed-*.json")))
         if failed >= TRIES:
-            say(f"{task.name}: failed {failed} times before the question; it stays missing")
+            say(f"{task.name}: failed {failed} times before a model was asked; it stays missing")
             return False
         folder = session.dir / "live-logs" / f"{task.file.parent.name}-{task.name}-{failed + 1}"
         shutil.rmtree(folder, ignore_errors=True)
@@ -235,7 +252,7 @@ def perform(session: Session, task: Task, make: Callable[[Task, Path], Any]) -> 
         try:
             result = play(cluster, task, asked, float(session.config["sampling"]["timeout_s"]))
         except Exception as error:  # noqa: BLE001 - whatever went wrong before the question: once more
-            say(f"{task.name}: failed before the question: {error}")
+            say(f"{task.name}: failed, and no model was asked: {error}")
             note = {"error": f"{error.__class__.__name__}: {error}", "logs": folder.name}
             write_json(task.file.with_name(f"{task.name}.failed-{failed + 1}.json"), note)
             continue

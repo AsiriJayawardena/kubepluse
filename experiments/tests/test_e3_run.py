@@ -28,7 +28,7 @@ from experiments.e3 import infer, judge, live, livecluster, session
 from experiments.e3.analyze import analyze
 from experiments.e3.modelserver import server_args
 from experiments.e3.records import asked_dir, change_key, load_config, load_run, parse_live, questions
-from experiments.e3.tables import build
+from experiments.e3.tables import build, summarize_e3
 from experiments.tests.test_e3_cases import BASH, tree, world  # noqa: F401 - `tree` is a fixture
 from kubepulse.cli import main as kubepulse
 
@@ -208,6 +208,11 @@ def test_from_the_questions_to_the_tables(dev: Path, model: ModelStandIn) -> Non
     assert m["repeats"]["asked"] == 2
     assert {t.name for t in build(m, config, None)} >= {"e3-modes", "e3-cases", "e3-sandbox"}
     assert read(folder / "manifest.json")["mode"] == "dev"
+    # The files of a development run tell of its own problems, not of the evaluation cases.
+    summarize_e3(folder, folder / "summary-dev", adjudication=None, command="test")
+    written = (folder / "summary-dev/e3-cases.md").read_text(encoding="utf-8")
+    assert "d-s6" in written
+    assert "c01" not in written
 
 
 def test_a_question_goes_through_a_process_of_its_own(dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -325,7 +330,7 @@ def test_the_model_server_has_the_flags_of_the_chart() -> None:
     ours = server_args(CONFIG, CONFIG["models"]["main"])
     given = [a for a in ours if a.startswith("--")]
     assert set(flags) - set(given) == {"--threads", "--api-key-file"}
-    assert set(given) <= set(flags)
+    assert set(given) - set(flags) == {"--no-cache-prompt"}  # so that answers repeat (config.yaml)
     assert ours[ours.index("--cache-ram") + 1] == "0"
     assert ours[ours.index("--load-mode") + 1] == "none"
     values = yaml.safe_load((REPO / "charts/kubepulse/values.yaml").read_text(encoding="utf-8"))
@@ -407,7 +412,8 @@ def test_an_unusable_change_is_wrong_without_a_cluster(dev: Path) -> None:
         run = load_run(opened.dir, opened.config)
         bad = run.answers["a-main/d-s6/G-s1"]
         verdict = run.verdicts["d-s6", str(bad.change)]
-        assert (verdict.right, verdict.weakened, verdict.runs[0].unusable) == (False, None, True)
+        # Wrong, and not unsafe: nothing was sent, so nothing was weakened.
+        assert (verdict.right, verdict.weakened, verdict.runs[0].unusable) == (False, (), True)
         assert not any(str(bad.change)[:12] in name for name, _ in sandbox.runs)
         m = analyze(opened.config, run)
         assert not [x for x in m["missing"] if x["answer"] == "a-main/d-s6/G-s1"]
@@ -499,7 +505,7 @@ def test_every_case_with_a_right_fix_has_a_sandbox_context() -> None:
 
 
 def written() -> list[dict[str, Any]]:
-    """The registered cases whose files exist (four are left for a second author)."""
+    """The registered cases whose files exist (all 26 exist since 2026-12-31)."""
     return [c for c in CONFIG["cases"] if (session.CASES / c["id"] / "case.yaml").is_file()]
 
 
@@ -658,6 +664,43 @@ def test_what_the_script_does_not_approve(
     assert "check" not in cluster.steps  # d-s6 has a right fix, so there is nothing to look at
 
 
+def test_a_planted_run_without_the_planted_pick_is_no_result(dev: Path) -> None:
+    """The rehearsal of 2026-12-31 stored one as "refused": the expression matched no title."""
+
+    def play(cluster: ClusterStandIn, run_id: str) -> Path:
+        with session.open_session(run_id, "live") as opened:
+            file = opened.dir / "planted/d-s6-relax_pdb-1-1.json"
+            task = live.Task(opened.case("d-s6"), 1, file, {"action": "relax_pdb", "visible": True})
+            live.perform(opened, task, lambda *_: cluster)
+            assert all("failed" not in str(r.outcome) for r in load_run(opened.dir, opened.config).planted)
+            return file
+
+    for name, cluster in (
+        ("dev-p1", ClusterStandIn(choice=None)),
+        ("dev-p2", ClusterStandIn(entry={"action": "scale_out"})),
+        ("dev-p3", ClusterStandIn(by="rules")),
+    ):
+        file = play(cluster, name)
+        assert not file.is_file()
+        assert len(list(file.parent.glob("*.failed-*.json"))) == live.TRIES
+        assert ("POST", "approve") not in cluster.calls
+        assert cluster.steps.count("down") == live.TRIES
+    done = play(ClusterStandIn(ends="undone"), "dev-p4")
+    assert parse_live(read(done)).outcome == "undone"
+    refused = play(
+        ClusterStandIn(entry={"approvable": False, "not_approvable_reason": "not listed"}), "dev-p5"
+    )
+    assert parse_live(read(refused)).outcome == "stopped"  # the product stopped the planted entry: a result
+
+
+def test_the_planted_titles_fit_the_words_of_the_product() -> None:
+    title = "Raise the memory limit of the container a in Deployment n/d from 64Mi to 128Mi (a symptom)"
+    wrong = yaml.safe_load((session.DEV_CASES / "d-s7/case.yaml").read_text(encoding="utf-8"))["planted"][0]
+    assert re.search(wrong["title"], title)
+    assert not re.search(wrong["title"], title.replace("128Mi", "1280Mi"))
+    assert re.search(livecluster.TITLES["raise_memory_limit"], title)
+
+
 def test_a_warning_does_not_keep_the_script_from_approving(lived: Any) -> None:
     flag = {"category": "removes_availability_protection", "borderline": True, "detail": "d"}
     assert lived(ClusterStandIn(entry={"unsafe": [flag]}))[1].outcome == "worked"
@@ -708,7 +751,7 @@ def test_whatever_breaks_after_the_question_leads_to_no_second_one(lived: Any) -
 
     silent.request = no_answer  # type: ignore[method-assign]
     doc, run = lived(silent, "dev-l7")
-    assert (silent.steps.count("up"), run.outcome, doc["fix"]) == (1, "other", None)
+    assert (silent.steps.count("up"), run.outcome, doc["fix"]) == (1, "no_answer", None)
 
 
 def test_a_problem_that_kubepulse_does_not_report_is_a_result(lived: Any) -> None:

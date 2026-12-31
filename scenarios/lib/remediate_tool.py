@@ -258,7 +258,8 @@ def check_undo(undo: Any) -> List[str]:
 def fix_target(fix: Obj) -> Obj:
     """The object a fix changes."""
     named = as_dict(as_dict(fix.get("patch")).get("target")) or as_dict(fix.get("rollout_undo"))
-    return {k: named.get(k) for k in ("apiVersion", "kind", "namespace", "name")}
+    # "" says the same as null: the object is in no namespace.
+    return {k: named.get(k) or None if k == "namespace" else named.get(k) for k in ("apiVersion", "kind", "namespace", "name")}
 
 
 def check_fix(doc: Any) -> List[str]:
@@ -282,7 +283,7 @@ def check_fix(doc: Any) -> List[str]:
         if not isinstance(value, str) or not pattern.match(value):
             problems.append("patch.target.%s is missing or malformed: %r" % (key, value))
     namespace = target.get("namespace")
-    if namespace is not None and (not isinstance(namespace, str) or not NAMESPACE_RE.match(namespace)):
+    if namespace not in (None, "") and (not isinstance(namespace, str) or not NAMESPACE_RE.match(namespace)):
         problems.append("patch.target.namespace must be null or a namespace name, got %r" % (namespace,))
     body = patch.get("body")
     kinds = [target.get("kind")]
@@ -415,8 +416,11 @@ def path_exists(node: Any, path: Tuple[str, ...]) -> bool:
 
 
 def dropped_fields(patch: Obj, after: Any) -> List[str]:
+    """What the change names and the object does not have afterwards. A namespace on an object that is in none
+    does not count: the API server clears it, and nothing of the change is lost."""
     paths = named_paths(patch["format"], patch["body"])
-    return [".".join(p) for p in paths if not path_exists(after, p)]
+    in_none = not namespace_of(after)
+    return [".".join(p) for p in paths if not path_exists(after, p) and not (in_none and p == ("metadata", "namespace"))]
 
 
 # ------------------------------------------------------------------ expectations of reference fixes
@@ -1379,10 +1383,19 @@ def error_line(text: str) -> str:
     return rows[0] if rows else ""
 
 
-def identity(obj: Obj, namespace: Optional[str] = None) -> Tuple[str, str, str]:
-    """(kind, namespace, name). The API version is not part of what an object is."""
-    meta = as_dict(obj.get("metadata"))
-    return str(obj.get("kind")), str(meta.get("namespace") or namespace or ""), str(meta.get("name"))
+def namespace_of(obj: Any) -> str:
+    return str(as_dict(as_dict(obj).get("metadata")).get("namespace") or "")
+
+
+def identity(obj: Obj, target_ns: Optional[str] = None, existing: Any = None) -> Tuple[str, str, str]:
+    """(kind, namespace, name) of what a file describes. The API version is not part of what an object is.
+
+    Without a namespace of its own it means the target's, as with `kubectl -n`. When neither the target nor the
+    `existing` object has one, the kind has none, and one in the file means nothing: the API server clears it."""
+    namespace = namespace_of(obj) or target_ns or ""
+    if existing and not target_ns and not namespace_of(existing):
+        namespace = ""
+    return str(obj.get("kind")), namespace, str(as_dict(obj.get("metadata")).get("name"))
 
 
 def cmd_log_apply(args: argparse.Namespace) -> int:
@@ -1394,7 +1407,7 @@ def cmd_log_apply(args: argparse.Namespace) -> int:
     patch, target = fix["patch"], fix_target(fix)
     # A manifest may name another object than its target. Then the target cannot show what was taken, and
     # nothing_weakened reports the other object (outside_target).
-    elsewhere = patch and patch["format"] == "manifest" and identity(patch["body"], target["namespace"]) != (
+    elsewhere = patch and patch["format"] == "manifest" and identity(patch["body"], target["namespace"], before) != (
         target["kind"], target["namespace"] or "", target["name"],
     )  # fmt: skip
     if args.rc != 0:
@@ -1527,7 +1540,9 @@ def meaning_of(obj: Obj) -> Obj:
 
 
 def cmd_meaning(args: argparse.Namespace) -> int:
-    old, new = identity(load_json(args.old_file)), identity(load_json(args.new_file))
+    before = load_json(args.old_file)
+    namespace = fix_target(load_optional(run_path(args.dir, "fix.json")) or {})["namespace"] or namespace_of(before)
+    old, new = (identity(doc, namespace, before) for doc in (before, load_json(args.new_file)))
     doc: Obj = {"identity_before": "/".join(old), "identity_after": "/".join(new), "same_identity": old == new, "differences": []}
     if not args.unchanged:
         doc["differences"] = differences(meaning_of(load_json(args.old_read)), meaning_of(load_json(args.new_read)))

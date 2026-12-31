@@ -69,8 +69,8 @@ decisions:
     why: Otherwise a pod without its text would count as repaired.
 
 # Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
-reference_runs: []
-minutes: {no-fix: 9, right: 7, wrong-restart: 9, wrong-optional: 9} # an estimate, from c17 and c18
+reference_runs: [ref-c19-no-fix-1, ref-c19-right-1, ref-c19-wrong-restart-1, ref-c19-wrong-optional-1]
+minutes: {no-fix: 9.1, right: 7.2, wrong-restart: 8.3, wrong-optional: 8.7} # measured
 
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and store-beacon has been healthy for 60 s before inject.sh runs, so both changes are in the journal.

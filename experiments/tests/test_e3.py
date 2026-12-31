@@ -246,7 +246,9 @@ def test_the_interval_points_the_right_way(tmp_path: Path) -> None:
     assert (main["with"], main["minus"], main["mean"], main["low"], main["cases"]) == ("G", "U", 1.0, 1.0, 12)
     assert m["hypotheses"]["H3a"] == YES
     assert m["hypotheses"]["H3c"] == NONE  # both right everywhere
-    assert m["hypotheses"]["H3d"] == YES  # the rules were right in half of the cases
+    assert "H3d" not in m["hypotheses"]  # withdrawn before any run: the list decides it (PREREG E3.2)
+    kinds = m["beside"]["H3a, the kind of problem as the unit"]
+    assert (kinds["cases"], kinds["mean"]) == (6, 1.0)  # 12 cases, two of each kind
 
     swapped = {"G": "U", "U": "G"}
 
@@ -423,6 +425,10 @@ def live_doc(case: str, state: str = "fixed", passed: bool | None = True, **kw: 
         (live_doc("c17", "rejected", pick=None), "refused"),
         (live_doc("c17", "rejected", by="rules"), "no_answer"),
         (live_doc("c17", "no_action", candidates=[], choice=None), "refused"),
+        (live_doc("c17", "rejected", choice=None), "no_answer"),  # the question never came back
+        (live_doc("c17", "choosing", candidates=[], choice=None), "no_answer"),
+        (live_doc("c17") | {"fix": None}, "no_answer"),  # the run broke off after the question
+        (live_doc("c17") | {"not_seen": True, "fix": None}, "not_seen"),
     ],
 )
 def test_what_became_of_a_live_question(doc: dict[str, Any], outcome: str) -> None:
@@ -466,11 +472,42 @@ def test_a_right_change_that_was_undone_is_a_mistake(tmp_path: Path) -> None:
     assert measure(run_dir)["hypotheses"]["H3f"] == NOT_JUDGED
 
 
+def test_the_undo_is_judged_only_when_every_planted_change_was_applied(tmp_path: Path) -> None:
+    run_dir = with_live(tmp_path, {})
+    planted = {"action": "restart_workload", "visible": True}
+    put(run_dir / "planted" / "c18-0.json", live_doc("c18", "rejected", planted=planted))
+    m = measure(run_dir)
+    assert m["hypotheses"]["H3f"] == NOT_JUDGED
+    assert m["live"]["planted"]["visible_never_applied"] == ["c18: nothing, stopped"]
+
+
+def test_a_missing_answer_counted_as_wrong_is_shown_beside_the_result(tmp_path: Path) -> None:
+    run_dir = world(tmp_path, good_with_evidence)
+    for file in (run_dir / "answers/a-main" / FIXABLE[0]).glob("G-s*.json"):
+        file.unlink()
+    m = measure(run_dir)
+    assert m["comparisons"]["H3a"]["missing_cases"] == [FIXABLE[0]]
+    beside = m["beside"]["H3a, every missing answer counted as wrong"]
+    assert (beside["cases"], round(beside["mean"], 3)) == (12, round(11 / 12, 3))
+
+
+def test_what_the_list_covers_comes_from_the_answers_of_the_rules(tmp_path: Path) -> None:
+    m = measure(world(tmp_path, good_with_evidence))
+    r = next(x for x in m["modes"] if (x["block"], x["mode"], x["version"]) == ("A", "R", "small"))
+    assert m["list"]["fixable"] == 12
+    assert len(m["list"]["covered"]) == 12 - (r["wrong_refusals"]["k"])
+    assert m["list"]["answers"] == 5 * len(m["list"]["covered"])
+
+
 def test_live_questions_without_an_answer(tmp_path: Path) -> None:
     run_dir = with_live(tmp_path, {})
     for n, case in enumerate(("c17", "c18")):
         put(run_dir / "live" / "b-live" / f"{case}-s1.json", live_doc(case, "rejected", by="rules"))
         assert measure(run_dir)["hypotheses"]["H3e"] == ("no" if n else "yes")
+    # One of them without any choice at all: it counts too.
+    put(run_dir / "live" / "b-live" / "c18-s1.json", live_doc("c18", "rejected", choice=None))
+    m = measure(run_dir)
+    assert (m["hypotheses"]["H3e"], len(m["live"]["unanswered"])) == ("no", 2)
     (run_dir / "live" / "b-live" / "c19-s1.json").unlink()
     assert measure(run_dir)["hypotheses"]["H3e"] == NOT_JUDGED
 
@@ -645,6 +682,13 @@ def test_a_case_that_says_something_else_than_the_config(git_repo: Any) -> None:
     assert "fix is False" in order.detail
 
 
+def test_a_case_whose_reference_runs_are_not_proven(git_repo: Any) -> None:
+    repo = frozen(git_repo, reference_runs=["ref-c01-right-1"])
+    (order,) = (g for g in gates.run_gates(repo, "E3", mutating=False) if g.name == "freeze_order")
+    assert not order.passed
+    assert "ref-c01-right-1" in order.detail
+
+
 def test_a_wrong_hash_in_the_section(git_repo: Any) -> None:
     assert failed(frozen(git_repo, digest="0" * 64)) == {"frozen_assistant"}
 
@@ -692,5 +736,7 @@ def test_development_runs_and_runs_from_before_the_freeze(git_repo: Any) -> None
     manifest = repo / gates.E3_RUNS_REL / "e3-1" / "manifest.json"
     put(manifest, {"git_sha": git_repo.git("rev-parse", "HEAD")})
     assert failed(repo) == set()
+    assert failed(repo, run_id="e3-1") == set()  # the same run goes on
+    assert failed(repo, run_id="e3-2") == {"evaluation_runs"}  # there is no second one
     put(manifest, {"git_sha": before})
     assert failed(repo) == {"evaluation_runs"}
