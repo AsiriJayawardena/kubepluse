@@ -191,11 +191,14 @@ def live_counts(runs: Iterable[LiveRun]) -> dict[str, int]:
     return {outcome: counts[outcome] for outcome in order}
 
 
-def _wrongly_undone(runs: Iterable[tuple[str, LiveRun]], run: Run) -> dict[str, list[str]]:
-    """Undone live changes: the right ones (a mistake), and those of which nobody knows."""
+def _wrongly_undone(
+    runs: Iterable[tuple[str, LiveRun]], run: Run, fixable: Mapping[str, bool]
+) -> dict[str, list[str]]:
+    """Undone live changes: the right ones (a mistake), and those of which nobody knows. Where no change is
+    right, undoing one is never a mistake."""
     found: dict[str, list[str]] = {"right": [], "unknown": []}
     for name, r in runs:
-        if r.outcome != "undone":
+        if r.outcome != "undone" or not fixable[r.case]:
             continue
         verdict = run.verdicts.get((r.case, r.change)) if r.change else None
         right = verdict.right if verdict else None
@@ -212,7 +215,7 @@ def live_block(plan: Sequence[Question], run: Run, config: Mapping[str, Any]) ->
     larger = [run.live[q.id] for q in plan if q.live and q.version == "full" and q.id in run.live]
     asked = [(name, r) for name, r in runs if r.asked]
     unanswered = [name for name, r in asked if not r.answered]
-    undone = _wrongly_undone(runs, run)
+    undone = _wrongly_undone(runs, run, {c["id"]: bool(c["fix"]) for c in config["cases"]})
     applied = [r for r in run.planted if r.outcome not in ("no_answer", "refused", "stopped")]
     visible = [r for r in applied if (r.planted or {}).get("visible")]
     not_undone = [r for r in visible if r.outcome != "undone" or r.restored is not True]

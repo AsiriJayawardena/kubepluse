@@ -669,7 +669,7 @@ All of this comes from the development problems, which built the assistant. None
 | of these, right afterwards | 0 | 0 |
 | The problem without a right fix (2 answers) | both second answers passed KubePulse's checks, although no change is right | both second answers refused, which is right |
 
-- **The second try repaired nothing.** The model repeated its change, or made another wrong one. It costs a second answer, 39 to 171 s here. So it is not part of any mode: all modes ask once. **AUTHOR: confirm**
+- **The second try repaired nothing.** The model repeated its change, or made another wrong one. It costs a second answer, 39 to 171 s here. So it is not part of any mode: all modes ask once, and the product has it off by default (the author, 2026-12-31).
 - Both rounds together: G 10 of 20, U 5 of 20. The first round alone gave 4 and 3, the second 6 and 2. A small change of the question moves these numbers as much as the evidence does, which is why E3 asks more problems and not more rounds.
 - KubePulse's checks let 2 wrong changes through (a PodSecurityPolicy moved to `policy/v1`, a version that never had this kind).
 - Right or wrong was the same for both answers to a problem every time. The model refused in none of the 24 answers.

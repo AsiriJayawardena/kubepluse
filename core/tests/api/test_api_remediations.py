@@ -313,6 +313,9 @@ SAME = s1_answer(  # a check stops it: the selector already reads like this
 )
 
 
+ASK_TWICE = {"remediation": {"suggest": {"secondTry": "reason"}}}
+
+
 @pytest.mark.parametrize(
     ("second", "valid", "result"),
     [(s1_answer(), True, "valid"), (ProviderError("timeout", "too slow"), False, "no_answer")],
@@ -321,7 +324,7 @@ def test_a_second_try_is_stored_and_audited(tmp_path: Path, second: Any, valid: 
     count = SECOND_TRIES.labels(result=result)
     before = count._value.get()
     provider = Answers(SAME, second)
-    env = Env(tmp_path, provider)
+    env = Env(tmp_path, provider, config=ASK_TWICE)
     with TestClient(env.app) as client:
         ready(client)
         job = env.finished(client, env.post(client).json()["id"])
@@ -345,9 +348,9 @@ def test_a_second_try_is_stored_and_audited(tmp_path: Path, second: Any, valid: 
     env.store.close()
 
 
-def test_the_second_try_can_be_switched_off(tmp_path: Path) -> None:
+def test_the_second_try_is_off_by_default(tmp_path: Path) -> None:
     provider = Answers(SAME, s1_answer())
-    env = Env(tmp_path, provider, config={"remediation": {"suggest": {"secondTry": "off"}}})
+    env = Env(tmp_path, provider)
     with TestClient(env.app) as client:
         ready(client)
         job = env.finished(client, env.post(client).json()["id"])
@@ -361,7 +364,7 @@ def test_the_time_limit_of_the_job_covers_both_answers(
     """The job may take 60 s, and one answer up to 120 s (`provider.timeoutSeconds`)."""
     monkeypatch.setattr(RemediationJobs, "deadline_seconds", lambda _: 60.0)
     provider = Answers(SAME, s1_answer())
-    env = Env(tmp_path, provider)
+    env = Env(tmp_path, provider, config=ASK_TWICE)
     with TestClient(env.app) as client:
         ready(client)
         job = env.finished(client, env.post(client).json()["id"])
@@ -376,7 +379,7 @@ def test_the_first_answer_is_stored_before_the_second_question_is_sent(tmp_path:
                 await asyncio.Event().wait()
             return await super().complete(*args, **kwargs)
 
-    env = Env(tmp_path, Stuck(SAME))
+    env = Env(tmp_path, Stuck(SAME), config=ASK_TWICE)
     with TestClient(env.app) as client:
         ready(client)
         job_id = env.post(client).json()["id"]

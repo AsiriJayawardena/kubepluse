@@ -1,0 +1,9 @@
+id: d-s6
+group: drain_blocked
+fix: true
+scenario: scenarios/S6-pdb-blocks-drain
+versions: {current: "1.31", target: "1.32"}
+finding:
+  kb_id: readiness-pdb-blocks-drain
+  object: {apiVersion: policy/v1, kind: PodDisruptionBudget, namespace: s6, name: s6-critical}
+live: {wait_s: 300, operator_lists: {namespaces: [s6], objects: []}}

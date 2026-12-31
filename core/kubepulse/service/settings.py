@@ -451,9 +451,10 @@ class GroundingConfig(_Model):
 
 class SuggestConfig(_Model):
     """What happens when a check stops the patch that a model wrote (data-formats section 6, "Second try").
-    `plain` exists for `kubepulse remediate` only."""
+    `plain` exists for `kubepulse remediate` only. Off by default: with the in-cluster model a second try
+    repaired nothing (config.md, "The second try")."""
 
-    second_try: Literal["reason", "off"] = "reason"
+    second_try: Literal["reason", "off"] = "off"
 
 
 class PolicyConfig(_Model):

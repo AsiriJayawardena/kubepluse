@@ -462,9 +462,10 @@ remediation:
       source: bundled
     maxContextTokens: 6000
   suggest:
-    # reason | off. When a check stops a patch that the model wrote, ask it once more and say why. On CPUs a
-    # suggestion then takes about twice as long (chart README, In-cluster model; docs/specs/config.md).
-    secondTry: reason
+    # "off" | reason. reason: when a check stops a patch that the model wrote, ask it once more and say why. Off by
+    # default: with the in-cluster model it repaired no patch and took twice as long (docs/specs/config.md). Keep
+    # the quotes: YAML reads a bare off as false.
+    secondTry: "off"
   validation:
     kubeconform: true
     # Opt-in in-cluster server-side dry-run. Needs admissionregistration.k8s.io/v1

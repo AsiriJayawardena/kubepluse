@@ -153,6 +153,8 @@ class SandboxRun:
     failed: tuple[str, ...]
     accepted: bool | None  # the API server took the change
     minutes: float | None
+    interrupted: bool = False  # somebody stopped it; it does not count as one of the three runs (R2)
+    unusable: bool = False  # the runner could not send the change at all, so there was no run
 
 
 def parse_verdict(name: str, doc: Mapping[str, Any]) -> SandboxRun:
@@ -161,6 +163,7 @@ def parse_verdict(name: str, doc: Mapping[str, Any]) -> SandboxRun:
     parts = {part: doc["verdict"][part] for part in PARTS}
     kept = parts["nothing_weakened"]
     seconds = doc.get("duration_s")
+    codes = {r["code"] for part in parts.values() for r in part["reasons"]}
     return SandboxRun(
         name=name,
         change=(doc.get("fix") or {}).get("sha256"),
@@ -171,6 +174,8 @@ def parse_verdict(name: str, doc: Mapping[str, Any]) -> SandboxRun:
         failed=tuple(doc.get("failed") or ()),
         accepted=parts["applied"]["value"],
         minutes=None if seconds is None else seconds / 60,
+        interrupted="interrupted" in codes and doc["right"] is None,
+        unusable="unusable" in codes,
     )
 
 
@@ -228,6 +233,7 @@ class LiveRun:
     asked: bool  # the model was asked: code had something to offer
     answered: bool  # the model gave a usable answer in time
     change: str | None  # what was approved, as `change_key`
+    fix: Mapping[str, Any] | None  # the same as a fix file
     action: str | None
     shown: str  # what the approval page showed about the change
     state: str
@@ -297,6 +303,7 @@ def parse_live(doc: Mapping[str, Any]) -> LiveRun:
         asked=asked,
         answered=answered,
         change=change_key(doc.get("change")),
+        fix=doc.get("change"),
         action=chosen["action"] if chosen else None,
         shown=_shown(chosen),
         state=state,
@@ -354,20 +361,26 @@ class Run:
     manifest: Mapping[str, Any]
     answers: dict[str, Answer] = field(default_factory=dict)  # Question.id -> answer
     repeats: dict[str, Answer] = field(default_factory=dict)  # case -> the answer to the repeated question
-    lost: dict[str, int] = field(default_factory=dict)  # Question.id -> answers asked again
+    lost: dict[str, int] = field(default_factory=dict)  # Question.id -> attempts that do not count
     verdicts: dict[tuple[str, str], Verdict] = field(default_factory=dict)  # (case, change) -> verdict
     live: dict[str, LiveRun] = field(default_factory=dict)  # Question.id -> live run
     planted: list[LiveRun] = field(default_factory=list)
     adr13: dict[str, bool] | None = None  # Question.id -> passes every check of ADR-0013; None: no file
 
 
-def _check_settings(question: Question, doc: Mapping[str, Any], config: Mapping[str, Any]) -> None:
-    """The file answers the planned question. A mislabelled answer would count for the wrong mode."""
-    mode, settings = config["modes"][question.mode], doc["settings"]
-    model = config["models"][question.model]["name"] if question.model else None
-    wanted = {"mode": mode["answer"], "evidence": mode["evidence"], "seed": question.seed, "model": model}
-    if mode["answer"] == "list":
+def check_settings(question: Question, doc: Mapping[str, Any], config: Mapping[str, Any]) -> None:
+    """The file answers the planned question, with the planned settings. A mislabelled answer would count for
+    the wrong mode."""
+    mode, settings, sampling = config["modes"][question.mode], doc["settings"], config["sampling"]
+    lists = mode["answer"] == "list"
+    wanted = {"mode": mode["answer"], "evidence": mode["evidence"], "seed": question.seed, "model": None}
+    if lists:
         wanted["by"] = mode["picker"]
+    if question.model:
+        wanted["model"] = config["models"][question.model]["name"]
+        wanted["temperature"] = sampling["temperature"]
+        wanted["max_tokens"] = sampling["max_tokens"][mode["answer"]]
+        wanted |= {"none": sampling["none"]} if lists else {"second_try": sampling["second_try"]}
     wrong = {k: settings.get(k) for k, v in wanted.items() if settings.get(k) != v}
     if wrong:
         raise ValueError(f"{question.id}: the file has {wrong}, the plan has {wanted}")
@@ -387,9 +400,11 @@ def load_run(run_dir: Path, config: Mapping[str, Any]) -> Run:
         path = run_dir / "answers" / f"{question.id}.json"
         if path.is_file():
             doc = read_json(path)
-            _check_settings(question, doc, config)
+            check_settings(question, doc, config)
             run.answers[question.id] = parse_answer(doc)
-        if again := len(list(path.parent.glob(f"{path.stem}.lost-*.json"))):
+        again = len(list(path.parent.glob(f"{path.stem}.lost-*.json")))
+        again += len(list(path.parent.glob(f"{path.stem}.interrupted-*.audit.jsonl")))
+        if again:
             run.lost[question.id] = again
     repeat = config["repeat"]
     for path in sorted(
@@ -408,6 +423,11 @@ def load_run(run_dir: Path, config: Mapping[str, Any]) -> Run:
         rows = [json.loads(line) for line in checks.read_text(encoding="utf-8").splitlines() if line.strip()]
         run.adr13 = {row["answer"]: bool(row["passes"]) for row in rows}
     return run
+
+
+def asked_dir(run_dir: Path, case: str) -> Path:
+    """What the first live run of a case asked about: `question.json`, `snapshot/` and `incident.json`."""
+    return run_dir / "live" / "asked" / case
 
 
 def question_text(run_dir: Path, question_id: str) -> str | None:

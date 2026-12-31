@@ -1,0 +1,6 @@
+id: d-s2-job
+group: api_removed
+fix: true
+scenario: scenarios/S2-removed-apis
+versions: {current: "1.24", target: "1.25"}
+finding: {kb_id: k8s-1.25-kube-apiserver-cronjob-batch-v1beta1-removed}

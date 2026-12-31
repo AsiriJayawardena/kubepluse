@@ -30,6 +30,7 @@ server: # the chart's own model server; the live runs use it inside the cluster
   context_size: 12288
   parallel: 1
   cache_ram_mib: 0 # old prompts are not kept, so memory does not grow (measured 2026-12-27)
+  load_mode: none # the model is read into the server's own memory, as in the chart
 
 sampling:
   temperature: 0.2 # as the product ships it
@@ -37,6 +38,8 @@ sampling:
   max_tokens: {text: 1500, list: 400} # as the product
   evidence_tokens: 6000 # the product's limit for the evidence (remediation.grounding.maxContextTokens)
   ask_again: 1 # only for a lost answer (no connection, or a server error); never for a late or a bad one
+  second_try: "off" # a written change that a check stopped is not asked for again (PREREG E3.12)
+  none: word # how the model says "none of these" when it picks, the product's default since 2026-12-30
   timeout_s: 900 # offline and live (chart: remediation.localModel.timeoutSeconds)
 
 # What each mode is. `answer` and `evidence` are the options --mode and --evidence of `kubepulse remediate`

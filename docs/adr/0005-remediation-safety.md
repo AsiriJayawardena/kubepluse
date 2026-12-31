@@ -65,3 +65,4 @@ Approved by the author. Data-formats §6, "Second try", has the details.
 - **§5, privacy.** The checks read the real cluster, so what they found is redacted like the evidence, and it brings no value and no name out of the cluster that the question did not hold.
 - **§3, effect.** A patch that replaces or removes a whole map or list, and so drops entries whose values KubePulse hides, does not work. The report names the entries.
 - **§7, research controls.** The second question belongs to the versioned prompts and is frozen with them. `kubepulse remediate` can also send it without the reason, to measure what the reason adds, and sends none unless asked.
+- **Off by default** (the author, 2026-12-31): with the in-cluster 7B model, a development check found that a second try repaired none of 12 wrong patches and doubled the time. The setting stays for other models.

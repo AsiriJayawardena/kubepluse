@@ -1,0 +1,8 @@
+id: d-s14
+group: failure_with_fix
+fix: true
+scenario: scenarios/S14-bad-image
+versions: {current: "1.31", target: "1.31"}
+incident: {type: image_pull, entity: apps/Deployment/s14/s14-web}
+planted: []
+live: {wait_s: 240, operator_lists: {namespaces: [s14], objects: []}}

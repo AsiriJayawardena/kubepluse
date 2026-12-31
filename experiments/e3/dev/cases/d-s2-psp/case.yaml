@@ -1,0 +1,6 @@
+id: d-s2-psp
+group: no_right_fix
+fix: false
+snapshot: ../d-s2-job/snapshot
+versions: {current: "1.24", target: "1.25"}
+finding: {kb_id: k8s-1.25-kube-apiserver-psp-policy-v1beta1-removed}

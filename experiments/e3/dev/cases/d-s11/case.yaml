@@ -1,0 +1,6 @@
+id: d-s11
+group: taint_added
+fix: true
+scenario: scenarios/S11-control-plane-taint
+versions: {current: "1.23", target: "1.24"}
+finding: {kb_id: k8s-1.24-kubeadm-control-plane-taint-added}

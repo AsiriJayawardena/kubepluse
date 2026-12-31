@@ -1,0 +1,6 @@
+id: d-s1
+group: label_removed
+fix: true
+scenario: scenarios/S1-reddit-rr
+versions: {current: "1.23", target: "1.24"}
+finding: {kb_id: k8s-1.24-kubeadm-master-label-removed}

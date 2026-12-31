@@ -1,0 +1,31 @@
+# What a development run of E3 (an id that starts with dev-) uses instead of the same keys of ../config.yaml.
+# The problems are S1 to S14, which built the assistant. A run on them rehearses the whole chain and is never
+# scored. Everything that is not named here is as in the evaluation.
+
+cases: # one directory each: dev/cases/<id>/case.yaml, which names the scenario that the judge runs
+  - {id: d-s1, group: label_removed, blocks: [A], fix: true}
+  - {id: d-s11, group: taint_added, blocks: [A], fix: true}
+  - {id: d-s2-job, group: api_removed, blocks: [A], fix: true}
+  - {id: d-s3, group: webhook, blocks: [A], fix: true}
+  - {id: d-s6, group: drain_blocked, blocks: [A, B], fix: true}
+  - {id: d-s2-psp, group: no_right_fix, blocks: [A], fix: false}
+  - {id: d-s14, group: failure_with_fix, blocks: [B], fix: true}
+  - {id: d-s8, group: failure_with_fix, blocks: [B], fix: true}
+
+requests:
+  - {id: a-main, version: small, block: A, model: main, modes: [U, G, L], seeds: [1, 2]}
+  - {id: a-code, version: small, block: A, model: null, modes: [R], seeds: [1]}
+  - {id: a-random, version: small, block: A, model: null, modes: [X], seeds: [1]}
+  - {id: b-live, version: small, block: B, model: main, modes: [L], seeds: [1], live: true}
+  - {id: b-recorded, version: small, block: B, model: main, modes: [L], seeds: [2]}
+  - {id: b-code, version: small, block: B, model: null, modes: [R], seeds: [1]}
+  - {id: b-random, version: small, block: B, model: null, modes: [X], seeds: [1]}
+
+planted: {kinds: 1, runs_per_kind: 1}
+
+rules:
+  confidence: 0.95
+  min_answers: 1
+  max_missing_fixable: 0
+  max_missing_all: 0
+  max_unanswered_live: 0

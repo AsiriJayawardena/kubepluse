@@ -1,0 +1,6 @@
+id: d-s3
+group: webhook
+fix: true
+scenario: scenarios/S3-webhook-fail-closed
+versions: {current: "1.31", target: "1.32"}
+finding: {kb_id: readiness-webhook-fail-closed}

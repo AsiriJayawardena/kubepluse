@@ -155,7 +155,7 @@ remediation:
     releaseNotes: {enabled: true, source: bundled}   # R items: top 3 passages of the bundled Kubernetes CHANGELOG index (1.24 onwards) for the releases in (current, target]; grounded packs only, never the E3 baseline; `bundled` is the only source (data-formats §6)
     maxContextTokens: 6000        # budget for the pack's item texts, at 4 characters per token
   suggest:
-    secondTry: reason             # reason | off. When a check stops a patch that the model wrote: ask it once more and say why ("The second try" below; data-formats §6)
+    secondTry: "off"              # "off" | reason. reason: when a check stops a patch that the model wrote, ask it once more and say why ("The second try" below; data-formats §6). Keep the quotes: YAML reads a bare off as false
   validation:
     kubeconform: true             # in-cluster: reported as skipped until core bundles offline schemas
     dryRun: false                 # opt-in in-cluster server-side dry-run; adds create/patch RBAC on enumerated kinds plus a dry-run-only admission guard (security-privacy skill). Reported as skipped until the chart ships that RBAC and guard
@@ -298,8 +298,9 @@ Core reaches a model server inside the cluster the way it reaches the metrics st
 
 ## The second try (`remediation.suggest.secondTry`)
 
-"Suggest a fix" lets the model write a patch, and code checks it. When a check stops the patch, core asks the same model once more, with its first answer and what the check found (data-formats §6, "Second try"). The second answer counts, whether it is better or worse. `off` keeps it at one request. The setting is for suggestions only: the pick of a fix (`remediation.fix`) and "Explain with AI" ask once.
+"Suggest a fix" lets the model write a patch, and code checks it. With `reason`, core asks the same model once more when a check stops the patch, with its first answer and what the check found (data-formats §6, "Second try"). The second answer counts, whether it is better or worse. `"off"` keeps it at one request. The setting is for suggestions only: the pick of a fix (`remediation.fix`) and "Explain with AI" ask once.
 
+- **Why it is off.** A development check with the in-cluster 7B model (2026-12-30, 6 old upgrade problems, 24 questions) repaired none of 12 wrong patches to problems with a right fix, 4 of them with the reason and 8 without. A larger model may do better; nobody has measured one yet.
 - **What is sent.** The second request holds the first one again, plus the answer and a few sentences, and goes through the same redaction and audit. For a hosted provider it costs about as much again.
 - **Time.** One job covers both answers, and its limit does not change: `provider.timeoutSeconds` times 4, plus 120 s (600 s with the default 120 s; 1,320 s with the in-cluster model's 300 s; 3,720 s with 900 s, as advised for the preset `large`). The second question is sent only while at least `timeoutSeconds` of that is left, so that a full answer still fits, and it is cut off at the limit. Only a provider that first made core wait and retry (429, 5xx) uses that much. When the time does not allow a second try, or it brings no answer, the first answer stays.
 - **On CPUs** one answer takes about 1 to 3 minutes, and up to 5 with the preset `large`. A suggestion with a second try therefore takes about twice as long. For that time the job counts toward `limits.concurrentJobs`, and the in-cluster server, which answers one question at a time, keeps other questions waiting. Choose `off` when that matters more than a better patch.
