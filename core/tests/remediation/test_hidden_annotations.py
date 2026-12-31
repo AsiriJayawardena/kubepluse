@@ -8,60 +8,20 @@ import json
 from typing import Any
 
 import pytest
-import yaml
 
-from incidentfixtures import deployment, record, ts
-from kubepulse.fixer.privacy import RESTARTED_AT
+from hiddenfixtures import CANARY, KEPT, SECCOMP, seccomp_case, shop
+from incidentfixtures import record, ts
 from kubepulse.fixes.evidence import finding_evidence
 from kubepulse.fixes.model import Plan
 from kubepulse.incidents.model import Incident
 from kubepulse.incidents.pack import build_incident_pack
-from kubepulse.kb.model import KBEntry
-from kubepulse.prechange.analyzer import analyze
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.effect import check_finding
 from kubepulse.remediation.pack import build_pack, clean_object
-from upgradefixtures import Case
 
-from conftest import REPO_ROOT, snapshot_of
+from conftest import snapshot_of
 
-SECCOMP = "seccomp.security.alpha.kubernetes.io/pod"
-KEPT = "runtime/default"
-CANARY = "canary-9f3a-do-not-send"
 ON_TEMPLATE = {"spec": {"template": {"metadata": {"annotations": {}}}}}
-
-
-def shop() -> list[dict[str, Any]]:
-    """A Deployment that sets the alpha seccomp annotation, and a Service in front of it. Both carry an
-    annotation with a canary value, and the Service also carries the finding's key."""
-    app = deployment("web", "shop")
-    app["metadata"]["annotations"] = {"vendor.example/key": f"{CANARY}-object"}
-    app["spec"]["template"]["metadata"]["annotations"] = {
-        SECCOMP: KEPT,
-        "vendor.example/key": f"{CANARY}-template",
-        RESTARTED_AT: ts(0),
-    }
-    service = {
-        "apiVersion": "v1",
-        "kind": "Service",
-        "metadata": {
-            "name": "web",
-            "namespace": "shop",
-            "annotations": {"vendor.example/key": f"{CANARY}-related", SECCOMP: f"{CANARY}-other-object"},
-        },
-        "spec": {"selector": app["spec"]["template"]["metadata"]["labels"], "ports": [{"port": 80}]},
-    }
-    return [app, service]
-
-
-def seccomp_case() -> Case:
-    name = "k8s-1.27-kubelet-seccomp-alpha-pod-annotation-removed-in-templates.yaml"
-    path = next((REPO_ROOT / "kb").rglob(name))
-    entry = KBEntry.from_dict(yaml.safe_load(path.read_text(encoding="utf-8")))
-    snapshot = snapshot_of(shop(), current="1.26")
-    found = analyze(snapshot, [entry], target="1.27").to_dict()["findings"]
-    (finding,) = found
-    return Case(snapshot, entry, finding)
 
 
 def sent(level: str) -> str:

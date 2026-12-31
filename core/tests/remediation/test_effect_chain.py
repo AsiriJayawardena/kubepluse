@@ -83,7 +83,7 @@ def step(result: ChainResult, name: str) -> tuple[str, str]:
     [
         pytest.param(s6, S6_TARGET, {"spec": {"minAvailable": 2}}, None, "minAvailable 2 of 1", id="harder"),
         pytest.param(s6, S6_TARGET, {"spec": {"minAvailable": 1}}, None, "changes nothing", id="same-budget"),
-        pytest.param(s2_psp, S2_PSP, policy_manifest(), "manifest", "policy/v1beta1", id="same-policy"),
+        pytest.param(s2_psp, S2_PSP, policy_manifest(), "manifest", "serves no version", id="same-policy"),
         pytest.param(
             s11,
             S11_TARGET,

@@ -50,7 +50,7 @@ from kubepulse.prechange.checks.webhook_blocks_on_failure import (
 from kubepulse.prechange.findings import Finding
 from kubepulse.remediation.gitops.jsonpatch import PatchError, json_equal
 from kubepulse.remediation.hidden import dropped
-from kubepulse.remediation.kinds import type_problem
+from kubepulse.remediation.kinds import never_served, type_problem
 from kubepulse.remediation.pack import named_annotations
 from kubepulse.remediation.patched import (
     SCALED_KINDS,
@@ -72,6 +72,13 @@ Result = Literal["pass", "fail", "unknown"]
 CANNOT_TELL: Final = "cannot tell: "
 STILL: Final = "the risk would still be there: "
 AUTOSCALER: Final = ("autoscaling", "HorizontalPodAutoscaler")
+# The API versions of a built-in kind: `v1`, `v2beta1`.
+_API_VERSION: Final = re.compile(r"^v\d+(?:(?:alpha|beta)\d+)?$")
+# An API group, or nothing for the core group. Only such a text is repeated in a detail.
+_API_GROUP: Final = re.compile(r"^[a-z0-9.-]*$")
+_PRERELEASE: Final = re.compile(r"(?:alpha|beta)\d+$")
+# (kind, the groups that serve its objects): a patch may name either.
+TWO_GROUPS: Final = {"Event": frozenset({"", "events.k8s.io"})}
 # Kinds that never outlive their controller's next decision.
 CONTROLLED_KINDS: Final = frozenset({"Pod", "ReplicaSet", "Job"})
 # Core gathers all of these for an incident (service/incidents.py), so a missing one does not exist.
@@ -456,8 +463,11 @@ def _finding_effect(
     about = target_key(snapshot.by_key, subject)
     target = patch.get("target") or {}
     removed = entry is not None and entry.check_kind == "api_removed"
-    if removed and about is not None and all(subject.get(k) == target.get(k) for k in ("kind", "name")):
-        return _removed_version(finding, snapshot.by_key, about, patch)
+    if removed and entry is not None and about is not None:
+        if all(subject.get(k) == target.get(k) for k in ("kind", "name")):
+            return _removed_version(finding, entry, snapshot.by_key, about, patch)
+        if _is_of_gone_kind(entry, target) and not _deletes(patch):
+            return _gone(entry, finding)
     keep = named_annotations(finding.get("field"))
     change = _change(patch, snapshot.by_key, whole_cluster=True, keep=keep)
     if isinstance(change, Effect):
@@ -979,8 +989,77 @@ def _stated_version(patch: Mapping[str, Any]) -> str | None:
     return str(stated) if stated else None
 
 
+def _successor(entry: KBEntry) -> tuple[str, str]:
+    """(apiVersion, kind) that replaces the removed one; empty texts when the entry names none. The entry
+    writes `group/version`, or `group/version Kind` when the successor is another kind."""
+    words = str(entry.params.get("replacement") or "").split()
+    if not words:
+        return "", ""
+    kind = words[1] if len(words) > 1 and words[1][:1].isupper() else str(entry.params["kind"])
+    return words[0], kind
+
+
+def _is_gone(entry: KBEntry) -> bool:
+    """Whether no version of the kind is left: only another kind, or nothing, takes its place."""
+    return _successor(entry)[1] != str(entry.params["kind"])
+
+
+def _is_of_gone_kind(entry: KBEntry, target: Mapping[str, Any]) -> bool:
+    group = api_group(str(target.get("apiVersion") or ""))
+    return _is_gone(entry) and target.get("kind") == entry.params["kind"] and group == entry.params["group"]
+
+
+def _deletes(patch: Mapping[str, Any]) -> bool:
+    body = patch.get("body")
+    if isinstance(body, Mapping):
+        return body.get("$patch") == "delete"
+    ops = body if isinstance(body, list) else []
+    return any(op.get("op") == "remove" and op.get("path") == "" for op in ops)
+
+
+def _release(finding: Mapping[str, Any]) -> str:
+    return str(finding.get("target_version") or "the new release")
+
+
+def _gone(entry: KBEntry, finding: Mapping[str, Any]) -> Effect:
+    kind = str(entry.params["kind"])
+    api_version, successor = _successor(entry)
+    instead = f" (the knowledge base names {api_version} {successor}, another kind)" if successor else ""
+    return _fail(
+        f"Kubernetes {_release(finding)} serves no version of {kind}; "
+        f"it has to be removed or replaced by something else{instead}"
+    )
+
+
+def _unserved(entry: KBEntry, finding: Mapping[str, Any], stated: str) -> Effect | None:
+    """For a kind that stays: `fail` when no release serves it at `stated`, None when one may."""
+    kind, group = str(entry.params["kind"]), str(entry.params["group"])
+    replacement = _successor(entry)[0]
+    if stated == replacement:
+        return None
+    named_group, _, version = stated.rpartition("/")
+    release = _release(finding)
+    names = f"the knowledge base names {replacement} as the replacement"
+    if not _API_VERSION.match(version) or not _API_GROUP.match(named_group):
+        return _fail(f"the patch gives the {kind} an apiVersion that is no group/version; {names}")
+    groups = {group, api_group(replacement)} | TWO_GROUPS.get(kind, frozenset())
+    if named_group not in groups or never_served(group, kind, version, release):
+        return _fail(f"Kubernetes {release} serves no {stated} {kind}; {names}")
+    return None
+
+
+def _outlives(entry: KBEntry, release: str) -> bool:
+    """Whether the entry's replacement is sure to be served by `release`: a stable version stays, an
+    alpha or beta one is known only for the release the entry is about."""
+    if not _PRERELEASE.search(_successor(entry)[0]):
+        return True
+    minor, known = release.rpartition(".")[2], str(entry.version or "").rpartition(".")[2]
+    return minor.isdigit() and known.isdigit() and int(minor) <= int(known)
+
+
 def _removed_version(
     finding: Mapping[str, Any],
+    entry: KBEntry,
     objects: Mapping[str, Mapping[str, Any]],
     about: str,
     patch: Mapping[str, Any],
@@ -993,11 +1072,13 @@ def _removed_version(
     """
     evidence, target = finding.get("evidence") or {}, patch.get("target") or {}
     before = objects[about]
-    removed, replacement = str(evidence.get("api_version") or ""), evidence.get("replacement")
-    release = str(finding.get("target_version") or "the new release")
+    removed, replacement = str(evidence.get("api_version") or ""), _successor(entry)[0]
+    release = _release(finding)
     kind = str(before.get("kind") or "")
     if str(target.get("namespace") or "") != _namespace_of(before):
         return _missing(patch, objects, whole_cluster=True)
+    if _is_gone(entry) and not _deletes(patch):
+        return _gone(entry, finding)
     hidden = hidden_write(patch)
     if hidden is not None:
         return _fail(
@@ -1015,11 +1096,18 @@ def _removed_version(
         return _fail(f"the patch does not apply: {wrong}")
     stated = _stated_version(patch)
     if stated is None or stated == removed:
-        return _fail(f"{STILL}the {kind} stays at {removed}, which {release} no longer serves")
-    if not replacement:
-        return _unknown(f"the knowledge base names no version that replaces {removed} {kind}")
+        fate = "deprecates" if entry.change_type == "deprecation_warning" else "no longer serves"
+        return _fail(f"{STILL}the {kind} stays at {removed}, which {release} {fate}")
+    unserved = _unserved(entry, finding, stated)
+    if unserved is not None:
+        return unserved
     if stated != replacement:
         return _unknown(f"the knowledge base names {replacement} as the replacement, not {stated}")
+    if not _outlives(entry, release):
+        return _unknown(
+            f"the knowledge base names {stated} for Kubernetes {entry.version}, "
+            f"and nothing says that {release} still serves it"
+        )
     other = _changed_fields(comparable(before), comparable(after))
     if other:
         return _unknown(f"it moves to {stated}, but it also changes {_names(other)}")

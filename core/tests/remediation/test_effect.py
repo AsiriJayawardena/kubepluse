@@ -203,7 +203,7 @@ def test_live_7b_the_right_selector_and_tolerations_pass() -> None:
 def test_live_7b_a_removed_policy_repeated_unchanged() -> None:
     got = ask(s2_psp(), S2_PSP, s2_psp_object(), "manifest")
     assert got.result == "fail"
-    assert "policy/v1beta1" in got.detail
+    assert "serves no version of PodSecurityPolicy" in got.detail
     assert "1.25" in got.detail
 
 
@@ -763,7 +763,7 @@ def test_a_manifest_that_changes_something_else_too() -> None:
         ({"spec": {"suspend": False}}, "strategic-merge", "fail"),
         ([{"op": "remove", "path": "/metadata/annotations"}], "json-patch", "fail"),
         (cronjob_manifest(spec={"schedule": "0 3 * * *", "suspend": "yes"}), "manifest", "fail"),
-        ({"apiVersion": "batch/v2"}, "strategic-merge", "unknown"),
+        ({"apiVersion": "batch/v2"}, "strategic-merge", "fail"),
         ({"apiVersion": "batch/v1", "spec": {"suspend": False}}, "strategic-merge", "unknown"),
         ([{"op": "remove", "path": ""}], "json-patch", "unknown"),
     ],
@@ -777,8 +777,8 @@ def test_other_changes_of_an_object_with_a_removed_version(body: Any, fmt: str, 
 def test_a_kind_without_a_successor() -> None:
     manifest = {**s2_psp_object(), "apiVersion": "policy/v1"}
     got = ask(s2_psp(), {**S2_PSP, "apiVersion": "policy/v1"}, manifest, "manifest")
-    assert got.result == "unknown"
-    assert "names no version" in got.detail
+    assert got.result == "fail"
+    assert "serves no version of PodSecurityPolicy" in got.detail
     namespace = {
         "apiVersion": "v1",
         "kind": "Namespace",

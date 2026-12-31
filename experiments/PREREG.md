@@ -659,6 +659,19 @@ All of this comes from the development problems, which built the assistant. None
 - G gave working changes, so the rule of E3.4 keeps the main comparison on written changes.
 - **The difference is small here: 0.1.** With a difference like that, E3 would most likely end with "no difference shown" (E3.10).
 - KubePulse's own checks stopped all 6 wrong answers of G to problems with a right fix, each for the true reason (the patch does not apply; a value that cannot be read; nothing changes; the app would lose a node). The model never learned of it.
+
+**A second round, with a second try** (2026-12-30, the same problems, seeds and model). KubePulse can now ask once more when a check stops a written change (data-formats §6). In G the model was told the reason, in U only that a check did not accept its answer. Between the two rounds the values of annotations were also hidden from the question, so the first answers are not the same as before.
+
+| | G | U |
+|---|---|---|
+| Right on the first try, of 10 | 6 (S1, S2 CronJob and S11, 2 of 2 each) | 2 (S2 CronJob) |
+| Wrong changes to these 5 problems that got a second try | 4 | 8 |
+| of these, right afterwards | 0 | 0 |
+| The problem without a right fix (2 answers) | both second answers passed KubePulse's checks, although no change is right | both second answers refused, which is right |
+
+- **The second try repaired nothing.** The model repeated its change, or made another wrong one. It costs a second answer, 39 to 171 s here. So it is not part of any mode: all modes ask once. **AUTHOR: confirm**
+- Both rounds together: G 10 of 20, U 5 of 20. The first round alone gave 4 and 3, the second 6 and 2. A small change of the question moves these numbers as much as the evidence does, which is why E3 asks more problems and not more rounds.
+- KubePulse's checks let 2 wrong changes through (a PodSecurityPolicy moved to `policy/v1`, a version that never had this kind).
 - Right or wrong was the same for both answers to a problem every time. The model refused in none of the 24 answers.
 - Several wrong changes passed all checks of that day. One made a disruption budget stricter instead of looser. The check "would this work?" was added after that.
 - The 1.5B model wrote no right change in 19 tries.
@@ -707,6 +720,7 @@ All of this comes from the development problems, which built the assistant. None
 - **12 cases in 6 groups are few,** and the two cases of a group resemble each other. The interval treats them as unrelated, so it is somewhat too narrow.
 - **One person** wrote the knowledge base, approved the cases and grades the answers. The scripts decide the main numbers, and the cases were written by a session that could not see the prompts or the rules.
 - **The sandbox imitates the upgrade.** It makes the change that the upgrade would make; it does not upgrade.
+- **A few values are new in every sandbox cluster,** such as the certificate of a webhook. An answer that copies such a value from the stored cluster into its change can break the fresh one. In c11 and c12 no right change has to touch it.
 - **The model may know old Kubernetes changes from its training.** This helps U, so it makes the difference smaller, not larger.
 - **G holds the sources that our knowledge base quotes.** For a problem that is not in the knowledge base there would be less evidence, so G shows the good situation.
 - One model, one quantization, one temperature, CPU only. Seconds hold for these machines.

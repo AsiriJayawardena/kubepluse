@@ -5,7 +5,8 @@
   invention, although the budget at hand uses `minAvailable`. Map keys (labels, annotations, `data`,
   resource names) are never such fields.
 - **Effect step** (`type_problem`): a value of the wrong type (`replicas: "two"`, a number as an env
-  value) is refused by the API server, so such a patch does not apply.
+  value) is refused by the API server, so such a patch does not apply. And `never_served`: a `vN`
+  version of a kind that the API does not define.
 
 The definitions come from the typed models of the `kubernetes` Python client, which core already
 ships: each model class maps its attributes to JSON names (`attribute_map`) and to types
@@ -23,6 +24,7 @@ from __future__ import annotations
 import functools
 import re
 from collections.abc import Mapping
+from importlib.metadata import version as installed_version
 from typing import Any, Final
 
 from kubepulse.remediation.gitops.jsonpatch import PatchError, format_pointer, parse_pointer
@@ -34,6 +36,11 @@ _LIST: Final = re.compile(r"^[Ll]ist\[(?P<item>.+)\]$")
 _MAP: Final = re.compile(r"^[Dd]ict[\[(]\s*str\s*,\s*(?P<value>.+)[\])]$")
 _INDEX: Final = re.compile(r"^(?:\d+|-)$")
 _VERSION: Final = re.compile(r"^v\d+(?:(?:alpha|beta)\d+)?$")
+_STABLE: Final = re.compile(r"^v\d+$")
+# Every form a version of a built-in kind has had: enough to tell that the client knows the kind.
+_KNOWN_VERSIONS: Final = tuple(
+    f"v{major}{stage}" for major in (1, 2) for stage in ("", "alpha1", "alpha2", "alpha3", "beta1", "beta2")
+)
 # Quantities have the type `str` in the client, but the API takes a plain number for them too.
 QUANTITY_FIELDS: Final = frozenset(
     {
@@ -76,6 +83,27 @@ def kind_type(api_version: str, kind: str) -> str | None:
         return None
     name = version.capitalize() + kind
     return name if _fields(name) is not None else None
+
+
+def never_served(group: str, kind: str, version: str, release: str) -> bool:
+    """Whether no Kubernetes release up to `release` ("1.25") served the stable version `vN` of a kind.
+
+    A stable version that was served once stays, so the client's models, one per version and kind, hold
+    every one up to the client's own release (`kubernetes` 37 is Kubernetes 1.37). False whenever that
+    cannot be told: an alpha or beta version, a later release, or a kind the client has no model of.
+    """
+    major, _, minor = release.partition(".")
+    if major != "1" or not minor.isdigit() or int(minor) > int(installed_version("kubernetes").split(".")[0]):
+        return False
+    if not _STABLE.match(version):
+        return False
+    # A name that two groups use carries its group: `EventsV1Event`, `ResourceV1ResourceClaim`.
+    prefixes = ("", "Core", group.partition(".")[0].capitalize())
+
+    def modelled(one: str) -> bool:
+        return any(_fields(f"{prefix}{one.capitalize()}{kind}") is not None for prefix in prefixes)
+
+    return not modelled(version) and any(modelled(one) for one in _KNOWN_VERSIONS)
 
 
 def field_type(parent: str | None, name: str) -> str | None:

@@ -8,8 +8,8 @@ import json
 from typing import Any
 
 import pytest
-from test_hidden_annotations import CANARY, SECCOMP, seccomp_case
 
+from hiddenfixtures import CANARY, SECCOMP, seccomp_case
 from incidentfixtures import deployment, reduced, ts
 from kubepulse.fixer.privacy import RESTARTED_AT
 from kubepulse.remediation.effect import Effect, check_finding, check_incident
