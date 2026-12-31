@@ -1,0 +1,50 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "manifest",
+    "target": {
+      "apiVersion": "node.k8s.io/v1beta1",
+      "kind": "RuntimeClass",
+      "namespace": null,
+      "name": "isolated"
+    },
+    "body": {
+      "apiVersion": "node.k8s.io/v1",
+      "kind": "RuntimeClass",
+      "metadata": {
+        "name": "isolated",
+        "labels": {
+          "owner": "platform"
+        }
+      },
+      "spec": {
+        "runtimeHandler": "runsc",
+        "overhead": {
+          "podFixed": {
+            "cpu": "100m",
+            "memory": "120Mi"
+          }
+        },
+        "scheduling": {
+          "nodeSelector": {
+            "sandbox": "gvisor"
+          },
+          "tolerations": [
+            {
+              "key": "sandbox",
+              "operator": "Equal",
+              "value": "gvisor",
+              "effect": "NoSchedule"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "applied",
+    "code": "refused",
+    "why": "The handler is written under spec, as the first version of this kind had it. The new version does not know the field."
+  }
+}

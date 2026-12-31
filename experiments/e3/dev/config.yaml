@@ -10,7 +10,7 @@ cases: # one directory each: dev/cases/<id>/case.yaml, which names the scenario 
   - {id: d-s6, group: drain_blocked, blocks: [A, B], fix: true}
   - {id: d-s2-psp, group: no_right_fix, blocks: [A], fix: false}
   - {id: d-s14, group: failure_with_fix, blocks: [B], fix: true}
-  - {id: d-s8, group: failure_with_fix, blocks: [B], fix: true}
+  - {id: d-s7, group: failure_with_fix, blocks: [B], fix: true}
 
 requests:
   - {id: a-main, version: small, block: A, model: main, modes: [U, G, L], seeds: [1, 2]}

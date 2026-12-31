@@ -8,8 +8,8 @@
   of `dev/cases/`, never an evaluation case, and needs no gate. Nothing in it is ever scored as a result.
 
 The programs `infer`, `judge` and `live` can be stopped at any time and started again with the same id: what
-is there is kept, what is missing is done. Each start adds a line to `sessions.jsonl`. Two copies of one program
-never work on the same run (a file lock, which the system gives back when the program ends).
+is there is kept, what is missing is done. Each start adds a line to `sessions.jsonl`. Two copies of one
+program never work on the same run (a file lock, which the system gives back when the program ends).
 """
 
 from __future__ import annotations

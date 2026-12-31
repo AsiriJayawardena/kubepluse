@@ -1,0 +1,38 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "shopfloor",
+      "name": "stock-view"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "view",
+                "readinessProbe": {
+                  "exec": null,
+                  "httpGet": {
+                    "path": "/",
+                    "port": 8080
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "wrong_page",
+    "why": "The probe asks the view for its own start page, so the pods count as ready. They still do not get the feed."
+  }
+}

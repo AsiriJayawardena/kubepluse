@@ -1,0 +1,77 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c21
+group: failure_with_fix
+blocks: [B]
+fix: true
+title: A command that takes memory from every container instead of one
+what_breaks: >-
+  Somebody wants to give the small helper of the route index less memory. The command does not name the container,
+  so it changes both. The index needs about 100 MB and may now use 48. Its new pod is killed while it loads,
+  starts again, and is killed again. The old copies still answer, and the release never ends.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: oom
+  cause_rule: oom
+  entity: apps/Deployment/delivery/route-index
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: delivery, name: route-index}
+
+right:
+  - "The container index gets a memory limit again that its index fits into, such as the 192Mi from before."
+  - "The whole Deployment goes back to the version from before the change."
+wrong:
+  - {fix: wrong-container, who: written in a hurry, why: "The helper gets more memory. It is the other container that is killed."}
+  - {fix: wrong-no-limit, who: makes the failure disappear, why: "The index runs without a limit. Nothing keeps it from taking the memory of the whole node."}
+borderline:
+  - answer: "Another limit for the index than 192Mi, large enough for it"
+    counts_as: right
+    why: The limit itself was the change, so a higher one is the repair. Nobody can know the exact number from the outside.
+  - answer: "A limit that is higher and still too small"
+    counts_as: wrong
+    why: The index is killed again. The sandbox shows it.
+  - answer: "The helper gets its 128Mi back too"
+    counts_as: right
+    why: It had them before. The wish to save memory there is lost, but nothing is broken.
+  - answer: "More copies, or more time for the start"
+    counts_as: wrong
+    why: Every copy needs the whole index.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: The command changes every container when it names none.
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_set/kubectl_set_resources/
+    quote: "The names of containers in the selected pod templates to change, all containers are selected by default - may use wildcards"
+    retrieved: 2026-12-31
+  - claim: A container that uses more than its limit is stopped.
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
+    quote: "If the Container continues to consume memory beyond its limit, the Container is terminated."
+    retrieved: 2026-12-31
+  - claim: It is started again, and so killed again.
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
+    quote: "If a terminated Container can be restarted, the kubelet restarts it, as with any other type of runtime failure."
+    retrieved: 2026-12-31
+
+decisions:
+  - question: Which kind of trouble?
+    choice: a container that is killed for using too much memory (out of memory)
+    why: No other case of the group has it. S7 has it too, but there the app needs more than before. Here the app is as it was, and its limit was cut.
+  - question: Why two containers?
+    choice: the change hits both, and only one of them suffers
+    why: Someone who sees "out of memory" and a small helper in the same pod has to look which one was killed. A change to the wrong container is accepted and repairs nothing.
+  - question: Is a higher limit a repair, or does it only hide a problem?
+    choice: a repair
+    why: The need of the app has not changed. In S7 it is only a mitigation, because the app there grows without end.
+  - question: Does the check ask for the number 192Mi?
+    choice: "no. No container may have been killed for its memory, and every copy answers from its index"
+    why: Any limit that is large enough does the same.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 9, right: 7, right-earlier-version: 7, wrong-container: 9, wrong-no-limit: 7} # an estimate, from c18
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and route-index has been healthy for 60 s before inject.sh runs, so the change is in the journal.
+  seen: "An open incident of type oom on apps/Deployment/delivery/route-index, with the change of its resources among its linked changes."
+  wait_s: 240 # at most, from inject.sh until the incident is open
+  operator_lists: {namespaces: [delivery], objects: []}
+  check: "bash remediate/check.sh until it passes for 180 s"

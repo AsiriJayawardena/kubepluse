@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "namespace": "stores",
+      "name": "store-beacon"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/spec/template/spec/containers/0/env/0/valueFrom/configMapKeyRef/key",
+        "value": "welcome_text"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The app asks for the key that the ConfigMap has now."
+  }
+}

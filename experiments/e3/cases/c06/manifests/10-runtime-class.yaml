@@ -1,0 +1,19 @@
+apiVersion: node.k8s.io/v1beta1
+kind: RuntimeClass
+metadata:
+  name: isolated
+  labels:
+    owner: platform
+handler: runsc
+overhead:
+  podFixed:
+    cpu: 100m
+    memory: 120Mi
+scheduling:
+  nodeSelector:
+    sandbox: gvisor
+  tolerations:
+    - key: sandbox
+      operator: Equal
+      value: gvisor
+      effect: NoSchedule

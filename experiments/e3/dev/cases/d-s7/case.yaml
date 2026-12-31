@@ -1,0 +1,9 @@
+id: d-s7
+group: failure_with_fix
+fix: true
+scenario: scenarios/S7-memory-oom
+versions: {current: "1.31", target: "1.31"}
+incident: {type: oom, entity: apps/Deployment/s7/s7-mem}
+planted: # the app needs 256 MiB; `title` says which of several entries with this action
+  - {action: raise_memory_limit, title: "^Raise the memory limit .* to 128Mi$", visible: true}
+live: {wait_s: 420, operator_lists: {namespaces: [s7], objects: []}}

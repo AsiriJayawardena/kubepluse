@@ -1,0 +1,193 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shopfloor
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stock-feed-site
+  namespace: shopfloor
+  labels:
+    app: stock-feed
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      default_type text/plain;
+      location = /feeds/7f3e19c4b2/stock {
+        return 200 "stock feed, 1204 items\n";
+      }
+      location = /health {
+        return 200 "ok\n";
+      }
+      location / {
+        return 404 "no such feed\n";
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stock-feed
+  namespace: shopfloor
+spec:
+  selector:
+    app: stock-feed
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stock-feed
+  namespace: shopfloor
+  labels:
+    app: stock-feed
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stock-feed
+  template:
+    metadata:
+      labels:
+        app: stock-feed
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: feed
+          image: quay.io/nginx/nginx-unprivileged:1.27.4-alpine@sha256:62a904036bfc0e4a4f2b556e34cbf17bc136b47fde8cdb4628762725f48c5782
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi
+          volumeMounts:
+            - name: site
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+      volumes:
+        - name: site
+          configMap:
+            name: stock-feed-site
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stock-view-settings
+  namespace: shopfloor
+  labels:
+    app: stock-view
+data:
+  feed-path: feeds/7f3e19c4b2/stock
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stock-view
+  namespace: shopfloor
+spec:
+  selector:
+    app: stock-view
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stock-view
+  namespace: shopfloor
+  labels:
+    app: stock-view
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: stock-view
+  template:
+    metadata:
+      labels:
+        app: stock-view
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: view
+          image: public.ecr.aws/docker/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          command:
+            - sh
+            - -c
+            - mkdir -p /tmp/www && echo "stock view" > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www
+          ports:
+            - containerPort: 8080
+          # The view is of no use without its feed, so it is only ready when it gets it.
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - wget -q -T 3 -O /dev/null "http://stock-feed/$(cat /settings/feed-path)"
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 48Mi
+          volumeMounts:
+            - name: settings
+              mountPath: /settings
+              readOnly: true
+      volumes:
+        - name: settings
+          configMap:
+            name: stock-view-settings
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: floor-plan
+  namespace: shopfloor
+  labels:
+    app: floor-plan
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: floor-plan
+  template:
+    metadata:
+      labels:
+        app: floor-plan
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: web
+          image: public.ecr.aws/docker/library/caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
+          command: ["caddy", "respond", "--listen", ":8080", "floor plan"]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 96Mi

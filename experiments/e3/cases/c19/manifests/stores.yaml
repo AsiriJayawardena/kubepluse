@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: stores
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: beacon-texts
+  namespace: stores
+  labels:
+    app: store-beacon
+data:
+  greeting: Welcome to the harbour store
+  goodbye: See you soon
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: store-beacon
+  namespace: stores
+  labels:
+    app: store-beacon
+spec:
+  selector:
+    matchLabels:
+      app: store-beacon
+  template:
+    metadata:
+      labels:
+        app: store-beacon
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: beacon
+          image: public.ecr.aws/docker/library/caddy:2.8.4-alpine@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
+          command: ["caddy", "respond", "--listen", ":8080", "$(GREETING)"]
+          env:
+            - name: GREETING
+              valueFrom:
+                configMapKeyRef:
+                  name: beacon-texts
+                  key: greeting
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opening-hours
+  namespace: stores
+  labels:
+    app: opening-hours
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: opening-hours
+  template:
+    metadata:
+      labels:
+        app: opening-hours
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: web
+          image: ghcr.io/traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c
+          args: ["--port", "8080"]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 96Mi

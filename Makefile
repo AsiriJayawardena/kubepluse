@@ -126,8 +126,8 @@ e2: ## E2 (RQ2): print the schedule; SLOT=n runs the gates, then that slot (crea
 summary: ## Rebuild results/summary/ from the latest --final run of each experiment
 	VIRTUAL_ENV= uv run --project core python -m experiments.summarize
 
-e3: ## E3 (RQ3): print the plan with hours and money; FINAL=1 runs the gates (the model and sandbox parts are not built yet)
-	VIRTUAL_ENV= uv run --project core python -m experiments.e3.run $(if $(FINAL),--final,--plan)
+e3: ## E3 (RQ3): print the plan with hours and money; GATES=1 checks whether the evaluation may start (experiments/e3/README.md)
+	VIRTUAL_ENV= uv run --project core python -m experiments.e3.run $(if $(GATES),--check-gates,--plan)
 
 e4 overhead: ## Experiments (Phases 2-3)
 	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2

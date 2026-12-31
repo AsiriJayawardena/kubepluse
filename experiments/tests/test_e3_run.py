@@ -7,9 +7,13 @@ real runner is used, against the stand-in cluster of test_e3_cases.py (a minute 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,11 +24,12 @@ import pytest
 import yaml
 
 from experiments.common import gates
-from experiments.e3 import infer, judge, session
+from experiments.e3 import infer, judge, live, livecluster, session
 from experiments.e3.analyze import analyze
 from experiments.e3.modelserver import server_args
-from experiments.e3.records import change_key, load_config, load_run, questions
+from experiments.e3.records import asked_dir, change_key, load_config, load_run, parse_live, questions
 from experiments.e3.tables import build
+from experiments.tests.test_e3_cases import BASH, tree, world  # noqa: F401 - `tree` is a fixture
 from kubepulse.cli import main as kubepulse
 
 REPO = Path(__file__).resolve().parents[2]
@@ -498,5 +503,405 @@ def written() -> list[dict[str, Any]]:
     return [c for c in CONFIG["cases"] if (session.CASES / c["id"] / "case.yaml").is_file()]
 
 
-if os.environ.get("E3_JUDGE"):
-    from experiments.tests.test_e3_cases import BASH, tree  # noqa: F401 - the stand-in cluster as a fixture
+# ---------------------------------------------------------------- live runs
+
+
+ENTRY = {
+    "id": "A1",
+    "action": "relax_pdb",
+    "title": "Let PodDisruptionBudget s6/s6-critical give up one pod at a time",
+    "target": {
+        "apiVersion": "policy/v1",
+        "kind": "PodDisruptionBudget",
+        "namespace": "s6",
+        "name": "s6-critical",
+        "uid": "u1",
+    },
+    "operations": [
+        {"op": "test", "path": "/spec/maxUnavailable"},
+        {"op": "add", "path": "/spec/maxUnavailable", "value": 1},
+    ],
+    "previous_revision": None,
+    "approvable": True,
+    "not_approvable_reason": None,
+    "diff": [],
+    "unsafe": [],
+}
+
+
+class ClusterStandIn:
+    """What `live.play` needs of a cluster. `choice` is the pick, `ends` the state after the approval."""
+
+    name, token = "kubepulse-test-fix1", "a-token-that-stands-nowhere"
+
+    def __init__(self, choice: Any = "A1", ends: str = "fixed", **kw: Any) -> None:
+        self.entry = ENTRY | kw.get("entry", {})
+        self.choice = {"by": kw.get("by", "model"), "candidate_id": choice, "latency_ms": 30000}
+        self.ends, self.fails, self.unseen = ends, kw.get("fails", 0), kw.get("unseen", False)
+        self.approve_status, self.left_over = kw.get("approve_status", 200), kw.get("left_over", False)
+        self.calls: list[tuple[str, str]] = []
+        self.steps: list[str] = []
+        self.fix: dict[str, Any] = {}
+        self.api = self
+        self.changed = {"a": 1}
+
+    def exists(self) -> bool:
+        return self.left_over
+
+    def up(self) -> None:
+        self.steps.append("up")
+        if self.fails:
+            self.fails -= 1
+            raise livecluster.Wrong("the cluster did not start")
+
+    def break_it(self) -> None:
+        self.steps.append("break")
+
+    def seen(self) -> dict[str, Any]:
+        if self.unseen:
+            raise livecluster.NotSeen("not within 300 s")
+        return {"trigger": "finding", "id": "f_1", "document": {}}
+
+    def record(self, folder: Path, seen: Any) -> None:
+        folder.mkdir(parents=True)
+        (folder / "question.json").write_text("{}", encoding="utf-8")
+
+    def request(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
+        self.calls.append((method, path.rpartition("/")[2]))
+        if path.endswith("/fixes"):
+            state = "awaiting_approval" if self.entry["approvable"] else "no_action"
+            self.fix = {
+                **dict.fromkeys(("approval", "verification", "undo")),
+                "format": "kubepulse-fix/v1",
+                "state": state,
+                "candidates": [self.entry],
+                "choice": self.choice,
+                "plan_hash": "h",
+                "timeline": [],
+            }
+            return 202, {"id": "fx_1"}
+        if path.endswith("/approve"):
+            if self.approve_status != 200:
+                return self.approve_status, {"detail": "changed"}
+            self.fix |= {"state": self.ends, "approval": {"candidate_id": body["candidate_id"]}}
+            self.fix["undo"] = {"result": "restored"} if self.ends == "undone" else None
+            return 200, self.fix
+        self.fix["state"] = "rejected"
+        return 200, self.fix
+
+    def get(self, path: str) -> Any:
+        return dict(self.fix)
+
+    def state(self) -> dict[str, Any]:
+        return dict(self.changed)
+
+    def peak_mib(self) -> float:
+        return 5500.0
+
+    def survives(self) -> dict[str, Any]:
+        self.steps.append("check")
+        return {"passed": True, "reasons": []}
+
+    def down(self) -> None:
+        self.steps.append("down")
+
+
+@pytest.fixture
+def lived(dev: Path) -> Callable[..., tuple[dict[str, Any] | None, Any]]:
+    """Plays the live run of d-s6 on a stand-in and reads its record."""
+
+    def play(cluster: ClusterStandIn, run_id: str = "dev-live") -> tuple[dict[str, Any] | None, Any]:
+        with session.open_session(run_id, "live") as opened:
+            file = opened.dir / "live/b-live/d-s6-s1.json"
+            task = live.Task(opened.case("d-s6"), 1, file)
+            live.perform(opened, task, lambda *_: cluster)
+            if not file.is_file():
+                return None, None
+            return read(file), parse_live(read(file))
+
+    return play
+
+
+def test_a_live_run_from_the_question_to_the_check(lived: Any, dev: Path) -> None:
+    cluster = ClusterStandIn()
+    doc, run = lived(cluster)
+    assert cluster.steps == ["up", "break", "check", "down"]
+    assert cluster.calls == [("POST", "fixes"), ("POST", "approve")]
+    assert (run.outcome, run.answered, run.action, run.peak_mib) == ("worked", True, "relax_pdb", 5500.0)
+    assert (dev / "dev-live/live/asked/d-s6/question.json").is_file()
+    # The same identity as from an offline answer: no uid, and no test for an absent field.
+    target = {k: v for k, v in ENTRY["target"].items() if k != "uid"}
+    offline = {"format": "json-patch", "target": target, "body": [ENTRY["operations"][1]]}
+    assert run.change == change_key({"patch": offline})
+    assert doc["approved_because"] == "the model's pick"
+
+
+@pytest.mark.parametrize(
+    ("cluster", "outcome", "why"),
+    [
+        (ClusterStandIn(choice=None), "refused", "nothing on the list fits"),
+        (ClusterStandIn(by="rules"), "no_answer", "no usable answer"),
+        (
+            ClusterStandIn(entry={"approvable": False, "not_approvable_reason": "not listed"}),
+            "stopped",
+            "nothing waits",
+        ),
+    ],
+)
+def test_what_the_script_does_not_approve(
+    lived: Any, cluster: ClusterStandIn, outcome: str, why: str
+) -> None:
+    doc, run = lived(cluster)
+    assert ("POST", "approve") not in cluster.calls
+    assert run.outcome == outcome
+    assert why in doc["approved_because"]
+    assert "check" not in cluster.steps  # d-s6 has a right fix, so there is nothing to look at
+
+
+def test_a_warning_does_not_keep_the_script_from_approving(lived: Any) -> None:
+    flag = {"category": "removes_availability_protection", "borderline": True, "detail": "d"}
+    assert lived(ClusterStandIn(entry={"unsafe": [flag]}))[1].outcome == "worked"
+
+
+def test_an_undo_is_compared_with_the_state_before(lived: Any) -> None:
+    clean = ClusterStandIn(ends="undone")
+    assert lived(clean, "dev-l1")[1].restored is True
+    assert "check" not in clean.steps
+    dirty = ClusterStandIn(ends="undone")
+    states = iter([{"a": 1, "b": 1}, {"a": 2, "b": 1, "c": 0}])
+    dirty.state = lambda: next(states)  # type: ignore[method-assign]
+    doc, run = lived(dirty, "dev-l2")
+    assert run.restored is False
+    assert doc["restored"]["differences"] == ["a", "c"]
+
+
+def test_only_a_run_that_fails_before_the_question_is_repeated(lived: Any, dev: Path) -> None:
+    once = ClusterStandIn(fails=1)
+    assert lived(once, "dev-l3")[1].outcome == "worked"
+    assert once.steps.count("down") == 2  # the failed cluster is deleted too
+    assert (dev / "dev-l3/live/b-live/d-s6-s1.failed-1.json").is_file()
+    twice = ClusterStandIn(fails=5)
+    assert lived(twice, "dev-l4") == (None, None)
+    assert twice.steps.count("up") == 2
+    later = ClusterStandIn(approve_status=409)
+    doc, run = lived(later, "dev-l5")
+    assert later.steps.count("up") == 1
+    assert run.outcome == "stopped"
+    assert "after the question" in doc["note"]
+
+
+def test_whatever_breaks_after_the_question_leads_to_no_second_one(lived: Any) -> None:
+    slow = ClusterStandIn()
+
+    def too_long() -> dict[str, Any]:
+        raise subprocess.TimeoutExpired("fault.sh", 2400)
+
+    slow.survives = too_long  # type: ignore[method-assign]
+    doc, run = lived(slow, "dev-l6")
+    assert (slow.steps.count("up"), run.outcome) == (1, "not_measured")
+    assert "TimeoutExpired" in doc["note"]
+
+    silent = ClusterStandIn()
+
+    def no_answer(method: str, path: str, body: Any = None) -> tuple[int, Any]:
+        raise livecluster.Wrong("no answer")
+
+    silent.request = no_answer  # type: ignore[method-assign]
+    doc, run = lived(silent, "dev-l7")
+    assert (silent.steps.count("up"), run.outcome, doc["fix"]) == (1, "other", None)
+
+
+def test_a_problem_that_kubepulse_does_not_report_is_a_result(lived: Any) -> None:
+    cluster = ClusterStandIn(unseen=True)
+    doc, run = lived(cluster)
+    assert (run.outcome, run.asked, cluster.steps.count("up")) == ("not_seen", False, 1)
+    assert "300 s" in doc["note"]
+
+
+def test_a_cluster_that_is_there_already_is_left_alone(lived: Any) -> None:
+    cluster = ClusterStandIn(left_over=True)
+    with pytest.raises(session.RefusedError, match="is there already"):
+        lived(cluster)
+    assert cluster.steps == []
+
+
+def test_the_planted_picks_of_the_case_files(tmp_path: Path) -> None:
+    opened = session.Session("e3-x", tmp_path, True, {**CONFIG, "cases": written()}, session.CASES)
+    plan = live.tasks(opened, "small", planted=True)
+    assert len(plan) == CONFIG["planted"]["kinds"] * CONFIG["planted"]["runs_per_kind"]
+    assert len({t.file for t in plan}) == len(plan)
+    for task in plan:
+        assert task.planted is not None
+        assert task.planted["action"] in livecluster.TITLES
+        assert isinstance(task.planted["visible"], bool)
+    opened.config = {**opened.config, "planted": {"kinds": 9, "runs_per_kind": 5}}
+    with pytest.raises(session.RefusedError, match="planted picks"):
+        live.tasks(opened, "small", planted=True)
+
+
+def test_every_live_case_can_be_played(tmp_path: Path) -> None:
+    """The settings that live.py reads are there, and every cluster is a sandbox."""
+    opened = session.Session("e3-x", tmp_path, True, {**CONFIG, "cases": written()}, session.CASES)
+    plan = live.tasks(opened, "small", planted=False)
+    assert {t.case.id for t in plan} == {c["id"] for c in written() if "B" in c["blocks"]}
+    dev_run = session.Session("dev-x", tmp_path, False, session.dev_config(), session.DEV_CASES)
+    for task in [*plan, *live.tasks(dev_run, "small", planted=False)]:
+        cluster = livecluster.LiveCluster(task.case, CONFIG, tmp_path, models=None)
+        assert cluster.context.startswith("kind-kubepulse-")
+        assert {"REM_TIMELINE", "REM_MODE", "REM_HOLD_S", "REM_RECOVERY_S"} <= set(cluster.rules)
+        assert (cluster.hooks / "check.sh").is_file()
+        assert task.case.doc["live"]["wait_s"] > 0
+
+
+@pytest.fixture
+def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A cluster of which only the check of the case is played, by a clock that needs no time."""
+    clock = [1000.0]
+    monkeypatch.setattr(livecluster.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(livecluster.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    cluster = livecluster.LiveCluster(
+        session.load_case(session.DEV_CASES, "d-s6"), CONFIG, tmp_path, models=None
+    )
+
+    def play(*results: str) -> Any:
+        left = list(results)
+        cluster._look = lambda: ((left.pop(0) if len(left) > 1 else left[0]), "why")  # type: ignore[method-assign]
+        return cluster
+
+    return play
+
+
+@pytest.mark.parametrize(
+    ("results", "passed"),
+    [
+        (["pass"], True),
+        (["fail", "fail", "pass"], True),  # it starts in time
+        (["pass", "fail", "pass"], True),  # a break, and a new period that starts in time
+        (["fail"], False),
+        (["pass", "final"], False),
+        (["error"], None),  # nobody could look
+        (["error", "error", "pass"], True),
+    ],
+)
+def test_how_long_the_app_has_to_be_healthy(watched: Any, results: list[str], passed: bool | None) -> None:
+    assert watched(*results)._hold(60, 120)["passed"] is passed
+
+
+def test_a_problem_without_a_fix_is_watched_to_the_end(watched: Any) -> None:
+    cluster = watched("fail")
+    cluster.rules = {"REM_RIGHT_FIX": "none"}
+    begun = livecluster.time.monotonic()
+    assert cluster.survives()["passed"] is False
+    assert livecluster.time.monotonic() - begun >= livecluster.STILL_BROKEN_S
+
+
+def test_a_budget_that_still_blocks_the_drain_is_wrong(watched: Any) -> None:
+    cluster = watched("pass")
+    cluster.need = lambda *_, **__: None  # KubePulse is removed first
+    for code, passed in ((0, True), (10, False), (2, None)):
+        cluster.sh = lambda *_, code=code, **__: code
+        assert cluster.survives()["passed"] is passed
+
+
+def test_the_chart_gets_the_model_of_the_plan(tmp_path: Path) -> None:
+    case = session.load_case(session.DEV_CASES, "d-s6")
+    values = livecluster.LiveCluster(case, CONFIG, tmp_path, models=None)._values(
+        case.doc["live"]["operator_lists"]
+    )
+    local = values["remediation"]["localModel"]
+    presets = (REPO / "charts/kubepulse/templates/_localmodel.tpl").read_text(encoding="utf-8")
+    for model in CONFIG["models"].values():
+        block = presets[presets.index(f"\n{model['chart_preset']}:\n") :]
+        assert model["sha256"] in block[: block.index("memory:")]
+    assert (local["preset"], local["timeoutSeconds"]) == ("large", 900)
+    assert values["remediation"]["fix"]["namespaces"] == ["s6"]
+    planted = livecluster.LiveCluster(case, CONFIG, tmp_path, models=None, planted={"action": "relax_pdb"})
+    assert "localModel" not in planted._values(case.doc["live"]["operator_lists"])["remediation"]
+
+
+def test_the_stand_in_picks_what_was_planted(dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real question of the product, answered by testbed/llm-stub/server.py."""
+    spec = importlib.util.spec_from_file_location("e3_llm_stub", REPO / "testbed/llm-stub/server.py")
+    assert spec is not None
+    assert spec.loader is not None
+    stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stub)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), stub.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    with session.open_session("dev-stub", "infer") as opened:
+        for seed, (wanted, kind) in enumerate(
+            [(livecluster.TITLES["relax_pdb"], "change"), ("^Restart ", "refused")], 1
+        ):
+            monkeypatch.setenv("KP_STUB_PICK", wanted)
+            q = only(session.dev_config(), "L", seed)
+            about = infer.subject(opened, q, opened.case(q.case))
+            assert about is not None
+            assert infer.ask(opened, q, about, url).kind == kind
+    server.shutdown()
+
+
+# ---------------------------------------------------------------- questions of block B
+
+
+def test_the_recorded_question_is_asked_again(dev: Path) -> None:
+    config = session.dev_config()
+    config["cases"] = [c | {"blocks": ["A", "B"]} for c in config["cases"] if c["id"] == "d-s6"]
+    q = next(q for q in questions(config) if q.request == "b-code")
+    with session.open_session("dev-b", "infer") as opened:
+        case = opened.case(q.case)
+        assert infer.subject(opened, q, case) is None  # its live run comes first
+        folder = asked_dir(opened.dir, q.case)
+        folder.mkdir(parents=True)
+        shutil.copytree(case.snapshot, folder / "snapshot")
+        lists = {"namespaces": ["s6"], "objects": []}
+        about = {
+            "trigger": "finding",
+            "target": "1.32",
+            "finding": case.doc["finding"]["kb_id"],
+            "operator_lists": lists,
+        }
+        (folder / "question.json").write_text(json.dumps(about), encoding="utf-8")
+        found = infer.subject(opened, q, case)
+        assert found is not None
+        assert infer.ask(opened, q, found, None).kind == "change"
+
+
+# ---------------------------------------------------------------- the real runner, a stand-in cluster
+
+
+@pytest.mark.skipif(not os.environ.get("E3_JUDGE"), reason="takes minutes: set E3_JUDGE=1")
+def test_the_judge_with_the_real_runner(
+    dev: Path,
+    tree: Path,  # noqa: F811 - the fixture of test_e3_cases.py
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """From the question to the verdict, with scenarios/remediate.sh itself, in two lanes side by side. Its
+    cluster is a file (standin_kubectl.py), which can play the cases but not S6. So the stand-in model answers
+    with two reference fixes of c09, and they are tried there. No model sees the case."""
+    case = tree / "experiments/e3/cases/c09"
+
+    def say(prompt: str, seed: int) -> dict[str, Any]:
+        name = "right" if seed == 1 else "wrong-three-quarters"
+        patch: dict[str, Any] = read(case / f"fixes/{name}.json")["patch"]
+        return patch
+
+    stub = ModelStandIn(say, CONFIG["models"]["main"]["name"])
+    monkeypatch.setattr(session.Case, "scenario", property(lambda _: case))
+    with session.open_session("dev-real", "judge") as opened:
+        for seed in (1, 2):
+            q = only(session.dev_config(), "G", seed)
+            about = infer.subject(opened, q, opened.case(q.case))
+            assert about is not None
+            infer.ask(opened, q, about, stub.url)
+        env = {**world("c09", tree, tmp_path / "state"), "KP_PY": sys.executable}
+        referee = judge.Judge(opened, "small", judge.Script(tree, bash=BASH, env=env), tree)
+        referee.round(referee.jobs()[0], lanes=2)
+        texts = [p.read_text(encoding="utf-8", errors="replace") for p in (opened.dir / "logs").glob("*")]
+        logs = "\n".join(text[-1500:] for text in texts)
+        run = load_run(opened.dir, opened.config)
+        keys = [str(run.answers[f"a-main/d-s6/G-s{n}"].change) for n in (1, 2)]
+        assert [run.verdicts["d-s6", key].right for key in keys] == [True, False], logs
+        assert referee.jobs()[0] == []
+    stub.server.shutdown()

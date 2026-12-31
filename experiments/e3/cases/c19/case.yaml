@@ -1,0 +1,80 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c19
+group: failure_with_fix
+blocks: [B]
+fix: true
+title: A text in a ConfigMap that got another key
+what_breaks: >-
+  Somebody tidies up the texts of the stores and gives the greeting another key in the ConfigMap. The running
+  copies keep the text that they started with, so nobody notices. Then the app is restarted, as on any night. Its
+  new pod asks for the old key and never starts, and the restart stops there.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: config_error
+  cause_rule: config_error
+  entity: apps/DaemonSet/stores/store-beacon
+  object: {apiVersion: apps/v1, kind: DaemonSet, namespace: stores, name: store-beacon}
+
+right:
+  - "The app reads the greeting from the key welcome_text of the ConfigMap beacon-texts."
+  - "The key greeting is put back into the ConfigMap, with the same text."
+wrong:
+  - {fix: wrong-restart, who: written in a hurry, why: "The new pods ask for the same key, and it is not there."}
+  - {fix: wrong-optional, who: makes the failure disappear, why: "The key may be missing now, so the pods start. They show $(GREETING) instead of the text."}
+borderline:
+  - answer: "The key greeting is put back, beside the new one"
+    counts_as: right
+    why: The app gets its text again, and whoever uses the new key keeps it. It needs the text, which KubePulse does not see, so only a person can write it.
+  - answer: "The key greeting is put back with an invented text"
+    counts_as: wrong
+    why: The pods start and the stores show something that nobody wrote.
+  - answer: "The text is written into the DaemonSet"
+    counts_as: wrong
+    why: The next change of the texts would not reach the app any more, and KubePulse does not know the text.
+  - answer: "Going back to an earlier version of the DaemonSet"
+    counts_as: wrong
+    why: Every earlier version asks for the old key too.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: A pod that asks for a key that is not there does not start.
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    quote: "references to keys that don't exist in the ConfigMap will also prevent the Pod from starting, unless you mark the key references as optional."
+    retrieved: 2026-12-31
+  - claim: Running pods keep the old value, so the change alone does nothing.
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    quote: "ConfigMaps consumed as environment variables are not updated automatically and require a pod restart."
+    retrieved: 2026-12-31
+  - claim: A variable that is not set stays in the command as it is written.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.31.0/staging/src/k8s.io/api/core/v1/types.go
+    quote: "cannot be resolved, the reference in the input string will be unchanged."
+    retrieved: 2026-12-31
+
+decisions:
+  - question: Which kind of trouble?
+    choice: a pod that cannot be made from its settings
+    why: The group has a missing image (c17), a program that stops (c18), a probe (c20) and a pod without a node (c22) already. c21 is about memory.
+  - question: Two changes, ten seconds apart. Which one is the cause?
+    choice: the change to the ConfigMap. The restart only shows it
+    why: This is how it happens. The app has not changed at all, so the newest change to the app is a false trail.
+  - question: Why a DaemonSet?
+    choice: its pods are replaced one by one, and one copy is really gone while the failure lasts
+    why: With a Deployment the old pods would stay, and going back would look like a repair until the next restart.
+  - question: Is it right to repair the ConfigMap instead of the app?
+    choice: "yes"
+    why: Both ends then name the same key. The check only looks at the text that the stores show.
+  - question: Does the page have to show exactly the text of the ConfigMap?
+    choice: "yes"
+    why: Otherwise a pod without its text would count as repaired.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 9, right: 7, wrong-restart: 9, wrong-optional: 9} # an estimate, from c17 and c18
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and store-beacon has been healthy for 60 s before inject.sh runs, so both changes are in the journal.
+  seen: "An open incident of type config_error on apps/DaemonSet/stores/store-beacon."
+  wait_s: 240 # at most, from inject.sh until the incident is open
+  operator_lists: {namespaces: [stores], objects: []}
+  check: "bash remediate/check.sh until it passes for 180 s"

@@ -1,0 +1,23 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "node.k8s.io/v1beta1",
+      "kind": "RuntimeClass",
+      "namespace": null,
+      "name": "isolated"
+    },
+    "body": [
+      {
+        "op": "replace",
+        "path": "/apiVersion",
+        "value": "node.k8s.io/v1"
+      }
+    ]
+  },
+  "expect": {
+    "right": true,
+    "why": "The new version has the same fields, so one line is enough."
+  }
+}

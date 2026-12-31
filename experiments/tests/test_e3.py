@@ -35,6 +35,7 @@ FIXABLE = [c["id"] for c in CONFIG["cases"] if "A" in c["blocks"] and c["fix"]]
 IN_A = [c["id"] for c in CONFIG["cases"] if "A" in c["blocks"]]
 HAS_FIX = {c["id"]: c["fix"] for c in CONFIG["cases"]}
 SMALL = [q for q in questions(CONFIG) if q.version == "small" and not q.live]
+SAMPLING = CONFIG["sampling"]
 Says = Callable[[Question], str]
 
 # ---------------------------------------------------------------- invented files
@@ -77,6 +78,10 @@ def answer_doc(q: Question, says: str, unsafe: tuple[dict[str, Any], ...] = ()) 
             "by": mode["picker"] if lists else None,
             "seed": q.seed,
             "model": name,
+            "temperature": SAMPLING["temperature"] if name else None,
+            "max_tokens": SAMPLING["max_tokens"][mode["answer"]] if name else None,
+            "none": SAMPLING["none"] if name and lists else None,
+            "second_try": None if lists else SAMPLING["second_try"],
         },
         "result": result,
         "fix": fix,
@@ -178,8 +183,11 @@ def test_the_plan_prints_hours_and_money_without_asking_anything(capsys: pytest.
     text = capsys.readouterr().out
     assert "a-main" in text
     assert "Both versions:" in text
-    small = sum(s.hours for s in run.steps(CONFIG) if s.version == "small")
-    assert 20 < small < 100
+    small = sum(s.hours[5] for s in run.steps(CONFIG) if s.version == "small")
+    assert 5 < small < 40
+    minutes = run.case_minutes(CONFIG)
+    assert set(minutes) == {c["id"] for c in CONFIG["cases"] if c["fix"]}  # unwritten cases count too
+    assert all(1 < m < 15 for m in minutes.values())
 
 
 # ---------------------------------------------------------------- the reader

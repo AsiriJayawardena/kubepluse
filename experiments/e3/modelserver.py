@@ -61,7 +61,9 @@ class ModelServer:
         self.running: str | None = None  # the key of the model
         self._checked: set[str] = set()
 
-    def _file(self, model: Mapping[str, Any]) -> None:
+    def check(self, key: str) -> None:
+        """The model file is there and has the sha256 of the plan."""
+        model = self.config["models"][key]
         path = self.models / model["file"]
         if model["file"] in self._checked:
             return
@@ -86,7 +88,7 @@ class ModelServer:
 
     def start(self, key: str) -> None:
         """A fresh server with this model. An older one of ours is replaced."""
-        self._file(self.config["models"][key])
+        self.check(key)
         self.stop()
         done = subprocess.run(  # noqa: S603 - our own command
             self.command(key), capture_output=True, text=True, check=False
@@ -102,5 +104,5 @@ class ModelServer:
             time.sleep(2)
 
     def stop(self) -> None:
-        subprocess.run(["docker", "rm", "-f", NAME], capture_output=True, check=False)  # noqa: S607
+        subprocess.run(["docker", "rm", "-f", NAME], capture_output=True, check=False)  # noqa: S603, S607
         self.running = None

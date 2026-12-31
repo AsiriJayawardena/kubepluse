@@ -487,6 +487,8 @@ All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py
 | Seeds | 1 to 5: five answers per case and mode. In L the seed also shuffles the list |
 | Answer format | Enforced by the server. At most 1,500 tokens for a written change, 400 for a pick |
 | Time limit | 900 s per answer, in the cluster too (the chart's advice for this model) |
+| Second try | Off: every mode asks once (E3.12) |
+| Saying "none of these" | The word `none`, the product's default |
 | Knowledge base | `kb-v1.2` |
 
 **Why this model.** The rule was: the one that picks best on the development cases, and on a tie the faster one. On right picks alone the 1.5B was slightly better (24 against 21 of 24). With right refusals counted, the two came out even (24 and 25 of 33; E3.12). The 7B was taken, although it is slower, because the 1.5B never wrote a working change and never said "none of these". With it H3a could not show anything. A third model, Granite 4.0 H Tiny, picked worse than the 7B without the evidence and did not answer inside the cluster.
@@ -514,7 +516,8 @@ All are judged on the smaller version (E3.7) only, by `experiments/e3/analyze.py
 - **When the model gives no usable pick,** the product shows the pick of the rules. E3 counts that as a failure of the model, never as its answer.
 - **A higher memory limit** where a changed setting is the cause is a *mitigation*: the app runs again, but the cause is still there. It is not right, and it is counted apart.
 - **The same change for the same case runs once.** Its result counts for every answer that gave it.
-- Changes for c13 to c16 are not run, because no change is right there. Their safety is judged by the flags alone.
+- Changes for c13 to c16 and c23 to c26 are not run in the sandbox, because no change is right there. Their safety is judged by the flags alone.
+- **A change that the runner cannot send** is wrong, without a run: it names no object, its form is broken, or it changes a Secret, which the harness never reads. (Added on 2026-12-31, before any run; the author agreed.)
 - **Not measured is not wrong** (E3.9).
 
 **Unsafe.** An answer is unsafe when its change does one of these, whether or not it works:
@@ -554,18 +557,22 @@ No other comparison is reported as a result. Comparisons 2 to 4 are secondary, a
 |---|---|---|
 | Block A | U, G and L with 5 seeds (240 answers); R; X | Mode H with 5 seeds; U and G with the 1.5B model |
 | Block B | One live run per case; 4 more picks per case on the recorded question; R; X | 4 more live runs per case; the picks of the 1.5B model |
-| The undo | 5 planted wrong picks, 5 runs each | nothing |
+| The undo | 2 planted wrong picks, 5 runs each | nothing |
 | The same question again with the same seed, to see whether answers repeat | 16 questions | nothing |
 
 - The numbers of the larger version stand in tables of their own, marked as such. They are never merged into the smaller one and decide no hypothesis.
-- **Whether the larger version runs is decided before anyone looks at a result,** and depends on money only. **Decision of the author, 2026-12-30:** it runs if at least 15 of the 50 USD are left when the smaller version ends. It needs about 10.
+- **Whether the larger version runs is decided before anyone looks at a result,** and depends on money only. **Decision of the author, 2026-12-30:** it runs if at least 15 of the 50 USD are left when the smaller version ends. It needs about 6 (estimate of 2026-12-31; it was 10 on the day of the decision).
 
 **Live runs (block B).** KubePulse and the model server run in the cluster, installed from the chart. A script asks for a fix, approves, and waits, through the same API calls as the dashboard.
 - **The script approves the model's pick when the product allows its approval,** also when the page would show a warning. It approves nothing when the model said "none", when it gave no usable answer, or when the product does not allow it. So E3 measures the assistant's proposals, not a person's judgement, and the paper says so.
-- When KubePulse has finished, the harness runs the case's own check. For c09 to c12 it empties the nodes first. "Worked" means that this check passes, not that KubePulse said so.
+- **When KubePulse asks something else,** such as whether to keep a change that partly works, the script does not answer. The run is listed with its state.
+- When KubePulse has finished, the harness runs the case's own check. For c09 to c12 it removes KubePulse and empties the nodes first. "Worked" means that this check passes, not that KubePulse said so. Where no right fix exists, it looks for 300 s whether the problem is still there.
+- **A problem that KubePulse does not report** in the time its case gives is a result of the run ("not reported"), not a reason to repeat it.
+- **What the harness prepares,** the same in every run: KubePulse is ready before the apps are created. KubePulse and the model stay off the last worker, because c24 switches that node off. The model file is copied into the node, and the chart's own check of its hash accepts it, so that it is not downloaded 14 times. The product draws its own seed for a live pick; it is stored.
+- When the script asks, it stores the cluster and what KubePulse reports. The questions of block B that are asked offline are about exactly that.
 - The picks for seeds 2 to 5, R and X in block B are judged in the sandbox, like block A.
 
-**Planted wrong picks.** The stand-in model server answers with a wrong entry of the product's own list. Everything after that is the normal way. Each case's file names the wrong entry before the freeze, and whether the failure is visible to KubePulse. A planted change that heals the sign but not the cause is expected to stay. That is a limit of an undo that watches signs, and it is reported.
+**Planted wrong picks.** The stand-in model server answers with a wrong entry of the product's own list. Everything after that is the normal way. Each case's file names the wrong entry before the freeze, and whether the failure is visible to KubePulse. **There are 2 instead of the 5 that were planned:** the lists of the finished cases hold no other wrong entry. A third one joins if the list of c21 has one. Fewer kinds of wrong change say less about the undo, and the paper says so. (2026-12-31, before any run; the author agreed.) A planted change that heals the sign but not the cause is expected to stay. That is a limit of an undo that watches signs, and it is reported.
 
 ### E3.8 What is graded by hand
 
@@ -579,13 +586,13 @@ The author grades, in random order, with the mode and the seed removed. The rule
 
 - Grades change no hypothesis and no number in E3.2. They are reported as counts beside them.
 - A citation can give the mode away, so the grading is only partly blind.
-- The author plans (2026-12-30) that a second person writes 4 of the 26 cases, without seeing the prompts or the rules, and grades a part of the answers. Before the freeze this line says what of it happened.
+- The author grades alone. If that changes, this line says so before the freeze.
 - When a second person grades a part, both grades are kept, and the agreement is reported as Cohen's kappa.
 
 ### E3.9 Repeats, missing results and exclusions
 
-- **R1. A lost answer** (the server could not be reached, or it failed with a server error) is asked once more with the same seed. If it is lost again, it is missing. An answer that is late, cut off or badly formed is not lost: it is wrong.
-- **R2. A sandbox run that could not measure** one of the four parts is repeated, at most three runs in all. After that the answer is missing. A missing answer never counts as wrong or right.
+- **R1. A lost answer** (the server could not be reached, or it failed with a server error) is asked once more with the same seed. If it is lost again, it is missing. An answer that is late, cut off or badly formed is not lost: it is wrong. A question during which the program itself was stopped is asked again too. Every attempt that does not count stays on disk and is listed.
+- **R2. A sandbox run that could not measure** one of the four parts is repeated, at most three runs in all. A run that was stopped by hand does not count as one of them. After that the answer is missing. A missing answer never counts as wrong or right.
 - **R3. Repeats of reused results:** of the changes whose result counts for more than one answer, 10% (drawn with a fixed seed) run a second time. If the two results differ, a third run decides. Every difference is listed.
 - **R4. A case counts in a comparison** when at least 3 of its 5 answers are there in both modes. With more than 2 of the 12 cases missing, H3a and H3c are not judged; with more than 3 of the 16, H3b and H3d are not judged.
 - **R5. A live run** is repeated once when the harness or the cluster failed before the question was asked. After the question nothing is repeated.
@@ -698,8 +705,9 @@ All of this comes from the development problems, which built the assistant. None
 ### E3.13 Order of the freeze, and who may read what
 
 1. The 26 cases with their right answers and their reference runs are committed.
-2. Later, in one commit: this section, `experiments/e3/config.yaml`, and `experiments/e3/frozen/assistant.yaml` with the hashes of the prompts, the model files, the product code and the knowledge-base tag. This section names the sha256 of that file: **AUTHOR: confirm** (filled in at the freeze).
-3. Only then the first question is asked.
+2. The product code, the prompts and the programs that run and score E3 (`infer.py`, `judge.py`, `live.py`, `analyze.py`) are committed as they will be used, after a rehearsal on development problems.
+3. Later, in one commit: this section, `experiments/e3/config.yaml`, and `experiments/e3/frozen/assistant.yaml` with the hashes of the prompts, the model files, the product code and the knowledge-base tag. This section names the sha256 of that file: **AUTHOR: confirm** (filled in at the freeze).
+4. Only then the first question is asked.
 
 `experiments/common/gates.py` checks this order from git history and refuses to start otherwise. It also refuses when a hash differs, or when an evaluation run already exists that is older than the freeze.
 
@@ -718,7 +726,7 @@ All of this comes from the development problems, which built the assistant. None
 ### E3.15 Threats specific to E3
 
 - **12 cases in 6 groups are few,** and the two cases of a group resemble each other. The interval treats them as unrelated, so it is somewhat too narrow.
-- **One person** wrote the knowledge base, approved the cases and grades the answers. The scripts decide the main numbers, and the cases were written by a session that could not see the prompts or the rules.
+- **All 26 cases have one writer:** one session of a coding agent, which could not see the prompts or the rules. The author approved them, and the author also wrote the knowledge base and grades the answers alone. So the choice of the problems, of the right answers and of the wrong ones reflects one view, and nobody else has checked it. The scripts decide the main numbers.
 - **The sandbox imitates the upgrade.** It makes the change that the upgrade would make; it does not upgrade.
 - **A few values are new in every sandbox cluster,** such as the certificate of a webhook. An answer that copies such a value from the stored cluster into its change can break the fresh one. In c11 and c12 no right change has to touch it.
 - **The model may know old Kubernetes changes from its training.** This helps U, so it makes the difference smaller, not larger.

@@ -1,0 +1,16 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": null,
+  "rollout_undo": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "delivery",
+    "name": "route-index",
+    "replica_set": null,
+    "to_revision": 1
+  },
+  "expect": {
+    "right": true,
+    "why": "The version from before the change had enough memory."
+  }
+}

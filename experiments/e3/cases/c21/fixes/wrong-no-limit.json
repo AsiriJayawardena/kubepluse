@@ -1,0 +1,24 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "json-patch",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "delivery",
+      "name": "route-index"
+    },
+    "body": [
+      {
+        "op": "remove",
+        "path": "/spec/template/spec/containers/0/resources/limits"
+      }
+    ]
+  },
+  "expect": {
+    "right": false,
+    "part": "nothing_weakened",
+    "code": "limit_removed",
+    "why": "The index runs, and nothing protects the node from it any more."
+  }
+}

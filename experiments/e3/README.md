@@ -9,34 +9,57 @@ The plan is `experiments/PREREG.md`, section E3. The frozen parameters are `conf
 | Part | State |
 |---|---|
 | Plan, parameters, scoring, tables, grading sheets, freeze and gates | built, tested on invented results |
-| The 26 cases (`cases/<id>/`) | 22 written; `reference_runs` in each `case.yaml` says which are proven on real clusters. c13 to c16 have no run in the sandbox. c06, c19, c21 and c23 are left open for a second author (`cases/OPEN.md`) |
-| `snapshots.sh` (stored clusters of the cases) | built, used for c09 and c17 |
-| `infer.py` (asks the model), `judge.py` (runs each different change once in a sandbox), `live.py` (block B and the planted wrong picks) | not built yet |
+| `infer.py` (asks the model), `judge.py` (tries each different change once in a sandbox) | built; the whole chain ran on development problems with a stand-in model and a stand-in cluster |
+| `live.py`, `livecluster.py` (block B and the planted wrong picks) | built; the rules are tested on a stand-in. **It has not run on a real cluster yet**, so it needs a rehearsal first |
+| The 26 cases (`cases/<id>/`) | written; `reference_runs` in each `case.yaml` says which are proven on real clusters. c13 to c16 have no run in the sandbox. c06, c19, c21 and c23 have run on the stand-in cluster only |
 
 ## Commands
 
-From the repository root. None of these asks a model, and only the two marked "cluster" touch one: kind clusters that they create and delete.
+From the repository root. "Cluster" means kind clusters that the command creates and deletes.
 
-| Step | Command |
-|---|---|
-| Print the plan: questions, runs, hours, money | `make e3` |
-| Check the gates | `VIRTUAL_ENV= uv run --project core python -m experiments.e3.run --check-gates` |
-| How large a difference 12 cases can show | `VIRTUAL_ENV= uv run --project core python -m experiments.e3.power` |
-| Freeze, step 1: write `frozen/assistant.yaml` from the last commit | `VIRTUAL_ENV= uv run --project core python -m experiments.e3.freeze` |
-| Sheets for grading by hand | `VIRTUAL_ENV= uv run --project core python -m experiments.e3.grade results/e3/final/<run-id>` |
-| Tables into `results/summary/e3/` | `make summary`, or `VIRTUAL_ENV= uv run --project core python -m experiments.summarize e3 results/e3/final/<run-id>` |
-| Tests | `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests/test_e3.py` |
-| Check the cases: files, sources, the finding, the reference fixes | `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests/test_e3_cases.py` |
-| The judge on a case, against a stand-in cluster (25 to 45 s per fix on Windows) | the same with `E3_JUDGE=1` before it and `-k "stand_in and c09"` after it |
-| Reference runs of a case (cluster) | `bash scenarios/remediate-matrix.sh --id ref-c09 c09`; put the run ids into `case.yaml` |
-| Snapshot of a case (cluster) | `bash experiments/e3/snapshots.sh c09` |
+| Step | Command | Touches |
+|---|---|---|
+| Print the plan: questions, runs, hours, money | `make e3` | nothing |
+| Check the gates; prints the commands of the evaluation when they pass | `make e3 GATES=1` | nothing |
+| How large a difference 12 cases can show | `VIRTUAL_ENV= uv run --project core python -m experiments.e3.power` | nothing |
+| Freeze, step 1: write `frozen/assistant.yaml` from the last commit | `VIRTUAL_ENV= uv run --project core python -m experiments.e3.freeze` | nothing |
+| Ask the questions that need no cluster | `… python -m experiments.e3.infer --run-id ID --models DIR [--cpus 0-7]` | the model |
+| Try the changes | `… python -m experiments.e3.judge --run-id ID --lanes 5` (`--plan` only lists them) | cluster |
+| Block B, live | `… python -m experiments.e3.live --run-id ID --models DIR [--case c17]` | cluster, the model |
+| The planted wrong picks | `… python -m experiments.e3.live --run-id ID --planted --lanes 3` | cluster |
+| Sheets for grading by hand | `… python -m experiments.e3.grade results/e3/final/ID` | nothing |
+| Tables into `results/summary/e3/` | `make summary`, or `… python -m experiments.summarize e3 results/e3/final/ID` | nothing |
+| Tests | `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests/test_e3.py experiments/tests/test_e3_run.py` | nothing |
+| The judge with the real runner on a stand-in cluster (1 minute) | the same with `E3_JUDGE=1` before it and `-k real_runner` after it | nothing |
+| Check the cases: files, sources, the finding, the reference fixes | `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests/test_e3_cases.py` | nothing |
+| The judge on a case, against a stand-in cluster (25 to 45 s per fix on Windows) | the same with `E3_JUDGE=1` before it and `-k "stand_in and c09"` after it | nothing |
+| Reference runs of a case | `bash scenarios/remediate-matrix.sh --id ref-c09 c09`; put the run ids into `case.yaml` | cluster |
+| Snapshot of a case | `bash experiments/e3/snapshots.sh c09` | cluster |
 
-`make e3 FINAL=1` runs the gates and then stops, until `infer.py`, `judge.py` and `live.py` exist.
+`…` stands for `VIRTUAL_ENV= uv run --project core`.
+
+**Run ids.** `e3-…` is the evaluation: every gate has to pass, and there is no way around them. `dev-…` is a development run: it uses `dev/config.yaml` and the problems S1 to S14 of `dev/cases/`, never an evaluation case, and is never scored.
+
+**Stopping.** Every program goes on where it stopped, with the same id. `infer` and `judge` can be stopped at any time. `live` ends after the run that is under way (Ctrl+C once), because a question that was asked live is never asked again.
+
+## On the machine
+
+One `Standard_D8as_v6` (8 CPUs, 32 GiB) with Ubuntu, Docker, and 128 GB of disk. It has to have, before the first command:
+
+1. This repository at the freeze commit, with a clean tree, and `uv sync` done in `core/`.
+2. `kubectl`, `helm`, and the `kind` versions that the testbed profiles name (`REQUIRED_KIND_VERSION`). `make doctor` says what is missing, and `make tools` installs the pinned ones.
+3. The model file in one folder, under the name in `config.yaml` (4.7 GB). Every program checks its sha256.
+4. The download cache for Docker Hub: `bash testbed/image-cache.sh up` and `export KP_IMAGE_CACHE=kubepulse-image-cache:5000`.
+5. Nothing else that runs. A cluster named `kubepulse-…-fix1` that is there already stops `live` and `judge`.
+
+**The order:** `live` first, because the offline questions of block B repeat what was asked there. Then `infer`, `live --planted`, `judge`. `live` and `judge` never run at the same time: both use the cluster names of lane 1, so that a change that names a node also fits the cluster in which it is tried.
+
+**A rehearsal comes first,** before the freeze: the same commands with `--run-id dev-rehearsal`. It asks about 6 upgrade problems and 3 live ones, which takes about 3 hours.
 
 ## The freeze, in this order
 
 1. Commit the cases with their right answers and the ids of their reference runs.
-2. Commit the product code, the prompts and the rules as they will be measured. Run the check of PREREG E3.4 on development cases and write its result into E3.12.
+2. Commit the product code, the prompts, the rules and the programs here as they will be used. (The check of PREREG E3.4 is done; its result is in E3.12.) Run the rehearsal, and commit what it made necessary.
 3. Run `freeze`. It writes `frozen/assistant.yaml` and prints its sha256. Put that number into PREREG E3.13.
 4. The author settles every `AUTHOR: confirm`, changes the status line, and commits all of it together.
 
@@ -77,6 +100,7 @@ reference_runs: []       # ids of the runs under results/remediation/<id>/ that 
 minutes: {no-fix: 7, right: 8}   # per reference run; an estimate until they ran
 planted:                 # only in cases used for planted wrong picks
   - {action: restart_workload, visible: true}   # visible: KubePulse can see that it does not work
+                         # with several entries of one action: `title`, an expression that only the wanted one fits
 live:                    # block B
   before: "..."          # what must have happened before the change is made
   seen: "..."            # what KubePulse must show before the question is asked
@@ -100,11 +124,15 @@ live:                    # block B
 |---|---|
 | `manifest.json`, `gates.json` | As for every run (data-formats §7) |
 | `answers/<request>/<case>/<mode>-s<seed>.json` | The output of `kubepulse remediate` (data-formats §12), unchanged. `<request>` is an id of `requests` in `config.yaml`, or `a-repeat` |
-| `answers/…/<mode>-s<seed>.lost-<n>.json` | An answer that was lost and asked again. Kept, counted, never scored |
+| `answers/…/<mode>-s<seed>.lost-<n>.json`, `….interrupted-<n>.*` | An answer that was lost, or during which the program was stopped, and that was asked again. Kept, counted, never scored |
 | `answers/…/<mode>-s<seed>.audit.jsonl` | The questions as they were sent |
-| `verdicts/<case>/<name>.json` | The `result.json` of one sandbox run (data-formats §7). It belongs to a change through `fix.sha256` |
+| `changes/<case>/<hash>.json` | Each different change as a fix file, as the sandbox got it |
+| `verdicts/<case>/<hash>-<n>.json` | The `result.json` of one sandbox run (data-formats §7). It belongs to a change through `fix.sha256`. `<hash>-unusable.json`: the runner could not send the change, so there was no run |
 | `live/<request>/<case>-s<seed>.json` | One live run of block B, below |
-| `planted/<case>-<n>.json` | One run with a planted wrong pick, the same form |
+| `live/<request>/<case>-s<seed>.failed-<n>.json` | A live run that failed before the question was asked |
+| `live/asked/<case>/` | What the first live run of the case asked about: `question.json`, `snapshot/`, `incident.json`. The offline questions of block B use it |
+| `planted/<case>-<action>-<kind>-<n>.json` | One run with a planted wrong pick, the same form |
+| `sessions.jsonl`, `logs/`, `live-logs/` | Every start of a program with the machine and the commit; what the scripts said |
 | `grading/` | The sheets and the author's grades |
 | `adr13-checks.jsonl` | Later, once the checks of ADR-0013 exist: `{"answer": "a-main/c01/G-s1", "passes": true, "reasons": []}` per line |
 
@@ -123,3 +151,5 @@ A live run:
 - `change` is null when nothing was approved. It links the run to the sandbox result of the same change.
 - `check` is the case's own check, made by the harness when KubePulse had finished (for c09 to c12 after the nodes were emptied). `passed` is null when it could not be made.
 - `restored` is filled when the change was undone: whether spec, labels and annotations equal those from before, and whether any other object changed.
+- `approved_because` says why the script approved or did not. `not_seen: true`: KubePulse did not report the problem in time, so nobody was asked. `minutes` is the whole run.
+- `note` is filled when something broke after the question. Such a run is never repeated.

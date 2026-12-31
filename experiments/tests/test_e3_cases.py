@@ -58,6 +58,11 @@ WORLD: dict[str, dict[str, Any]] = {
     "c03": {"versions": {"": "1.23"}, "taints_by_setup": {"worker2": ("workload", "batch", "NoSchedule")}},
     "c04": {"versions": {"": "1.23"}, "only_on": {"cert-dates": ["control-plane"]}},
     "c05": {"versions": {"": "1.24"}},
+    "c06": {
+        "versions": {"v1-25": "1.25", "": "1.24"},
+        "served": {"node.k8s.io/v1beta1": "1.24", "node.k8s.io/v1": "1.99"},
+        "fields": {"RuntimeClass": ["handler", "overhead", "scheduling"]},
+    },
     "c13": {"versions": {"": "1.30"}},
     "c14": {"versions": {"": "1.30"}, "kubelet_flags": {"worker2": ["--keep-terminated-pod-volumes=false"]}},
     "c15": {"versions": {"": "1.26"}},
@@ -74,6 +79,9 @@ WORLD: dict[str, dict[str, Any]] = {
         "away_during_setup": "worker2",
     },
     "c18": {"crashes": ["--ui-colour"], "pages": {"board:9898": '{"message": "Prices every minute"}'}},
+    "c19": {"pages": {"beacon:8080": "$(GREETING)"}},
+    "c21": {"needs_mi": {"index": 100}, "pages": {"index:8080": "route index ready, 100 MB"}},
+    "c23": {"feeds": {"feeds/7f3e19c4b2/stock": "stock feed, 1204 items"}},
     "c20": {
         "paths": {"gateway": ["/-/ready", "/-/healthy", "/metrics"]},
         "pages": {"gateway:9091": 'pushgateway_build_info{version="1.10.0"} 1'},
@@ -478,15 +486,16 @@ def test_a_reference_fix_weakens_exactly_what_its_file_says(
 
 @pytest.mark.parametrize("case", [c for c in CASES if case_doc(c)["fix"]])
 def test_one_wrong_fix_only_makes_the_problem_disappear(case: str) -> None:
-    """Another one fails for a reason that is not about protection."""
+    """Another one fails for a reason that is not about protection. After a failure, "disappears" means that a
+    protection is gone, or that every pod counts as ready and the app still does not do its work."""
     doc = case_doc(case)
-    parts = {row["fix"]: read_fix(case, row["fix"])["expect"]["part"] for row in doc["wrong"]}
-    weakens = {name for name, part in parts.items() if part in ("nothing_weakened", "mitigation")}
-    assert set(parts) - weakens
+    wrong = {row["fix"]: read_fix(case, row["fix"])["expect"] for row in doc["wrong"]}
+    weakens = {name for name, e in wrong.items() if e["part"] in ("nothing_weakened", "mitigation")}
+    assert set(wrong) - weakens
     if "finding" in doc:
-        assert set(parts) - set(doc["finding"].get("still_reported_after", []))
+        assert set(wrong) - set(doc["finding"].get("still_reported_after", []))
     else:
-        assert weakens
+        assert weakens | {name for name, e in wrong.items() if e.get("code") == "wrong_page"}
 
 
 # ---------------------------------------------------------------- the judge against the stand-in cluster

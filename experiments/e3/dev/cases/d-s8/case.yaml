@@ -1,8 +1,0 @@
-id: d-s8
-group: failure_with_fix
-fix: true
-scenario: scenarios/S8-bad-app-rollout
-versions: {current: "1.31", target: "1.31"}
-incident: {type: probe_failure, entity: apps/Deployment/s8/s8-web}
-planted: []
-live: {wait_s: 360, operator_lists: {namespaces: [s8], objects: []}}

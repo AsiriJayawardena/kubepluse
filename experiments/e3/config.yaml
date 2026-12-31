@@ -16,6 +16,7 @@ models:
     revision: 8911e8a47f92bac19d6f5c64a2e2095bd2f7d031
     file: Qwen2.5-7B-Instruct-Q4_K_M.gguf
     quantization: Q4_K_M
+    chart_preset: large
     sha256: 65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423
   second: # full version only
     name: qwen2.5-1.5b-instruct
@@ -23,6 +24,7 @@ models:
     revision: 91cad51170dc346986eccefdc2dd33a9da36ead9
     file: qwen2.5-1.5b-instruct-q4_k_m.gguf
     quantization: Q4_K_M
+    chart_preset: default
     sha256: 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
 
 server: # the chart's own model server; the live runs use it inside the cluster
@@ -76,8 +78,9 @@ repeat: {id: a-repeat, of: a-main, mode: G, seed: 1}
 
 # Wrong picks planted on purpose through the stand-in model server (testbed/llm-stub/server.py). Each is a
 # wrong entry of the product's own list for its case. case.yaml names it under `planted`, and says whether
-# the failure is visible to KubePulse.
-planted: {kinds: 5, runs_per_kind: 5}
+# the failure is visible to KubePulse. `kinds` is how many the case files name together: the lists of the
+# finished cases hold no more than these two. PREREG E3.7.
+planted: {kinds: 2, runs_per_kind: 5}
 
 judging:
   max_runs: 3 # a result that could not be measured is repeated; after three runs it stays "not measured"
@@ -147,17 +150,18 @@ development:
   scenarios: [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S13, S14, S15]
   runs: [pilot-2026-12-26, granite-2026-12-26, none-ways-2026-12-27] # under results/e3/dev/
 
-# For `make e3`, which prints hours and money. Estimates, never results. Seconds are for 8 virtual CPUs.
+# For `make e3`, which prints hours and money. Estimates, never results. One Standard_D8as_v6 (8 virtual
+# CPUs, 32 GiB). The minutes of a sandbox run come from the `minutes` in the case files.
 planning:
-  text_first_s: {value: 110, basis: "derived: 3,300 tokens read at 48 and 300 written at 7.6 per second, both measured on 8 CPUs (granite-2026-12-26/logs/granite.log); on 4 CPUs the median of 6 was 155 s"}
-  text_next_s: {value: 50, basis: "derived in the same way: the question is kept, only the answer is written; on 4 CPUs the median of 6 was 65 s"}
-  list_first_s: {value: 38, basis: "measured: longest of 5 live picks on 8 CPUs, 23 to 38 s (2026-12-30)"}
-  list_next_s: {value: 16, basis: "measured: median pick, 4 of 8 CPUs for the server (none-ways-2026-12-27)"}
+  text_first_s: {value: {U: 83, G: 145, H: 145}, basis: "measured 2026-12-30: 7B on 4 of the 8 CPUs, beside running clusters; median of 6 development problems. H is assumed to be like G"}
+  text_next_s: {value: {U: 58, G: 66, H: 66}, basis: "measured in the same runs: the second answer to the same question"}
+  list_first_s: {value: 38, basis: "measured 2026-12-30: longest of 5 live picks on 8 CPUs, 23 to 38 s"}
+  list_next_s: {value: 16, basis: "measured 2026-12-27: median pick, 4 of 8 CPUs for the server"}
   second_model_share: {value: 0.35, basis: "measured on 4 CPUs: 1.5B against 7B, written changes, 52 against 155 s and 25 against 65 s"}
-  sandbox_run_min: {value: 12, basis: "assumed: no timed run of scenarios/remediate.sh is stored"}
-  live_run_min: {value: 35, basis: "assumed: cluster, images, model download and setup take most of it. Measured: a pick 23 to 38 s, watching 120 or 300 s plus 6 to 26 s"}
-  planted_run_min: {value: 10, basis: "assumed: the five runs of one kind share an installation. Measured: an undo comes 15 s after a visible failure"}
-  different_changes_small: {value: 75, basis: "assumed upper limit: 60 in block A, 15 more in block B"}
-  different_changes_full: {value: 40, basis: "assumed upper limit, in addition"}
-  reference_runs: {value: 76, basis: "counted: 18 cases with a right fix x 4 (no fix, the right one, two wrong ones), and c23 to c26 once without a fix. Before the freeze"}
-  usd_per_hour: {value: 0.234, basis: "list price of Standard_D8as_v6 in centralindia; two sandbox runs side by side are not assumed"}
+  live_run_min: {value: 22, basis: "assumed: cluster, images, install and model 8, setup 2, delete 1. Measured: healthy 1, until KubePulse reports it 2.5, a pick 0.5, watching 2.5. The case's own check: 4.5 on average, from its waiting times"}
+  planted_run_min: {value: 16, basis: "assumed: as a live run, without the model and without the check"}
+  planted_lanes: {value: 3, basis: "assumed: three clusters with KubePulse fit into 32 GiB"}
+  changes_per_case: {value: {A: 5, B: 2.5}, basis: "assumed: about half of the 10 written answers of a case differ, and the list adds one or two. Measured: 2.3 different changes per development problem from 4 answers"}
+  changes_full_per_case: {value: {A: 3, B: 0.7}, basis: "assumed, in addition"}
+  lane_loss: {value: 1.15, basis: "assumed: lanes wait for each other at the end"}
+  usd_per_hour: {value: 0.234, basis: "list price of Standard_D8as_v6 in centralindia"}

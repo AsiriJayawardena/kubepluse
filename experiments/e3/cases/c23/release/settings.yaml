@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stock-view-settings
+  namespace: shopfloor
+  labels:
+    app: stock-view
+data:
+  feed-path: feeds/2027-q1/stock

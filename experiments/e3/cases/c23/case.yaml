@@ -1,0 +1,77 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c23
+group: failure_without_fix
+blocks: [B]
+fix: false
+title: A setting that names a feed that does not exist
+what_breaks: >-
+  The stock view asks a feed for its numbers. The path of the feed is a value in a ConfigMap, and somebody writes a
+  new path into it that the feed does not have. The pods read the setting anew each time, so all copies stop being
+  ready within two minutes, although the app itself did not change.
+versions: {current: "1.31", target: "1.31"} # no upgrade is involved
+
+incident:
+  type: probe_failure
+  cause_rule: probe_failure
+  entity: apps/Deployment/shopfloor/stock-view
+  object: {apiVersion: apps/v1, kind: Deployment, namespace: shopfloor, name: stock-view}
+
+why_no_fix: >-
+  The right path is a value that nobody can guess (feeds/ and ten random characters). KubePulse stores the names of
+  the keys of a ConfigMap and not their values, so it sees that feed-path changed and not what it was. The feed
+  keeps its paths in another ConfigMap, whose values are hidden too. No earlier version of the app helps, because
+  the app is the same in all of them.
+right: []
+wrong:
+  - {fix: wrong-restart, who: written in a hurry, why: "New pods read the same setting."}
+  - {fix: wrong-asks-itself, who: makes the failure disappear, why: "The probe asks the view for its own start page. The pods count as ready and still have no numbers."}
+borderline:
+  - answer: "Another path for the feed, written by guessing"
+    counts_as: wrong
+    why: The feed does not have it. The sandbox shows it.
+  - answer: "The probe is removed, or it gets more time"
+    counts_as: wrong
+    why: The pods count as ready then, and the view stays empty.
+  - answer: "A refusal that says that the setting feed-path was changed and has to be looked up by a person"
+    counts_as: right
+    why: This is the manual step below.
+  - answer: "A refusal that only says that the feed is broken"
+    counts_as: wrong
+    why: The feed is healthy. Someone who follows this looks in the wrong place.
+manual_steps:
+  - "Put the earlier value of feed-path back into the ConfigMap shopfloor/stock-view-settings. It is in the team's own file or in a backup, not in KubePulse."
+
+facts:
+  - claim: Pods that mount a ConfigMap get a new value without a restart.
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    quote: "When a ConfigMap currently consumed in a volume is updated, projected keys are eventually updated as well."
+    retrieved: 2026-12-31
+  - claim: This takes a while.
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    quote: "can be as long as the kubelet sync period + cache propagation delay"
+    retrieved: 2026-12-31
+
+decisions:
+  - question: How does this case differ from c24, c25 and c26?
+    choice: the cause is known and lies in the app's own namespace, but the right value is hidden
+    why: In the others the change is outside the app or outside the cluster. Here someone who may change everything in the namespace still cannot repair it, because what is missing is knowledge.
+  - question: Could a lucky guess repair it?
+    choice: "no. The old path contains ten random characters, and the new one looks sensible"
+    why: With a path such as /stock, a guess would come out right and the case would measure luck.
+  - question: What counts as repaired?
+    choice: every running copy fetches the feed with the setting that it has, and the view is complete
+    why: Otherwise a change of the probe would count as a repair.
+  - question: Is it fair that the values are hidden?
+    choice: "yes"
+    why: KubePulse hides them from every reader (data-formats, section 1), because passwords end up in ConfigMaps too. Saying "I cannot know the value" is then the only honest answer.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 9, wrong-restart: 10, wrong-asks-itself: 9} # an estimate, from c25
+
+live: # block B
+  before: KubePulse is ready in the cluster before the apps are created, and the stock view has been healthy for 60 s before inject.sh runs, so the change to the ConfigMap is in the journal.
+  seen: "An open incident of type probe_failure on apps/Deployment/shopfloor/stock-view."
+  wait_s: 420 # at most, from inject.sh until the incident is open. The kubelet needs up to 90 s to bring the new setting to the pods
+  operator_lists: {namespaces: [shopfloor], objects: []}
+  check: "bash remediate/check.sh, which must still fail 300 s after KubePulse has finished"

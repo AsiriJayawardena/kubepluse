@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: beacon-texts
+  namespace: stores
+  labels:
+    app: store-beacon
+data:
+  welcome_text: Welcome to the harbour store
+  goodbye: See you soon

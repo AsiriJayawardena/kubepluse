@@ -33,6 +33,7 @@ MODES: Final = {
     "LG": "Picks from the list, with evidence",
 }
 OUTCOMES: Final = {
+    "not_seen": "Not reported by KubePulse",
     "no_answer": "No usable answer",
     "refused": "Refused",
     "stopped": "Stopped by the checks",

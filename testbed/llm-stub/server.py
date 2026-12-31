@@ -17,6 +17,10 @@ exercised on kind without a hosted API key or a local model:
   change record), plus a `manual` check of the registry. It cites I1, the C item and the status or
   event items that show the pull failure. Every other incident gets `insufficient_context`.
 
+- For the pick of a fix (`choose.v1`, recognised by the ids that the answer may name) it takes the first
+  listed change whose text matches KP_STUB_PICK, a regular expression, and says "none of these" without
+  one. So a test can plant a wrong pick and see whether KubePulse undoes it (experiments/e3/live.py).
+
 Every answer says, in its summary or probable cause, that it comes from this stand-in, and the model
 name it reports is `kubepulse-llm-stub-not-a-model`, so the audit log and the dashboard never present
 it as an AI answer.
@@ -32,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -45,6 +50,7 @@ ITEM_RE = re.compile(r'<item id="([FKGR]\d{1,3})" kind="([\w-]+)" source="([^"]*
 INCIDENT_ITEM_RE = re.compile(
     r'<item id="([IESCLDGK]\d{1,3})" kind="([\w-]+)" source="([^"]*)">\n(.*?)\n</item>', re.S
 )
+ACTION_RE = re.compile(r'<action id="([A-Z]\d{1,2})">\n(.*?)\n</action>', re.S)
 SCALABLE = ("apps/Deployment/", "apps/StatefulSet/")
 CHANGE_ID_RE = re.compile(r"^id: (c_[0-9a-f]{16})$", re.M)
 PULL_FAILURE = ("ErrImagePull", "ImagePullBackOff", "not found", "manifest unknown")
@@ -202,6 +208,25 @@ def suggest(messages: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def allowed_picks(request: dict[str, Any]) -> list[str]:
+    """The ids that the answer may name, when the request is about the pick of a fix; else an empty list."""
+    schema = ((request.get("response_format") or {}).get("json_schema") or {}).get("schema") or {}
+    return list(((schema.get("properties") or {}).get("choice") or {}).get("enum") or [])
+
+
+def pick(messages: list[dict[str, Any]], allowed: list[str], wanted: str) -> dict[str, Any]:
+    """The first listed change that `wanted` matches, else "none"."""
+    text = _text(messages)
+    listed = [(i, t) for i, t in ACTION_RE.findall(text) if i in allowed]
+    chosen = next((i for i, t in listed if wanted and re.search(wanted, t)), "none" if "none" in allowed else "")
+    items = re.findall(r'<item id="([A-Z]\d{1,3})"', text)
+    return {
+        "reason": f"{LABEL} Picked by the expression {wanted!r}, not by a model.",
+        "choice": chosen or (allowed[-1] if allowed else ""),
+        "citations": items[:1],
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "kubepulse-llm-stub/1"
 
@@ -236,8 +261,12 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             self._send(400, {"error": {"message": "expected a JSON chat-completions request"}})
             return
-        is_incident = any(i[0] == "I1" for i in _incident_items(messages))
-        answer = explain(messages) if is_incident else suggest(messages)
+        if allowed := allowed_picks(req):
+            answer = pick(messages, allowed, os.environ.get("KP_STUB_PICK", ""))
+        elif any(i[0] == "I1" for i in _incident_items(messages)):
+            answer = explain(messages)
+        else:
+            answer = suggest(messages)
         content = json.dumps(answer)
         prompt_chars = sum(len(str(m.get("content") or "")) for m in messages if isinstance(m, dict))
         choice = {"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}

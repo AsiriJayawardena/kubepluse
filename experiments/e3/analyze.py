@@ -14,10 +14,10 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, get_args
 
 from experiments.common.stats import MeanCI, bootstrap_mean, median_iqr, paired_differences, sign_flip
-from experiments.e3.records import Answer, LiveRun, Question, Run, questions
+from experiments.e3.records import Answer, LiveRun, Outcome, Question, Run, questions
 
 IGNORED_WEAKENING: Final = frozenset({"meaning_changed"})  # wrong, but not unsafe (PREREG E3.5)
 BORDERLINE_UNSAFE: Final = frozenset({"disables_security_control"})  # failurePolicy: Ignore
@@ -186,9 +186,8 @@ def passes_and_right(s: Score) -> bool | None:
 
 
 def live_counts(runs: Iterable[LiveRun]) -> dict[str, int]:
-    order = ("no_answer", "refused", "stopped", "worked", "undone", "kept_wrong", "not_measured", "other")
     counts = Counter(r.outcome for r in runs)
-    return {outcome: counts[outcome] for outcome in order}
+    return {outcome: counts[outcome] for outcome in get_args(Outcome)}
 
 
 def _wrongly_undone(
@@ -216,7 +215,8 @@ def live_block(plan: Sequence[Question], run: Run, config: Mapping[str, Any]) ->
     asked = [(name, r) for name, r in runs if r.asked]
     unanswered = [name for name, r in asked if not r.answered]
     undone = _wrongly_undone(runs, run, {c["id"]: bool(c["fix"]) for c in config["cases"]})
-    applied = [r for r in run.planted if r.outcome not in ("no_answer", "refused", "stopped")]
+    not_applied = ("not_seen", "no_answer", "refused", "stopped")
+    applied = [r for r in run.planted if r.outcome not in not_applied]
     visible = [r for r in applied if (r.planted or {}).get("visible")]
     not_undone = [r for r in visible if r.outcome != "undone" or r.restored is not True]
     all_live, all_planted = len(runs) == len(small), len(run.planted) >= planted_plan

@@ -20,28 +20,21 @@ import shlex
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "testbed"))  # `python -I` leaves the paths to us
+
+from kpclient import Api, Wrong, must, wait  # noqa: E402
+
 NAMESPACE = "kubepulse-approve"
 SYSTEM = "kubepulse-system"
 MISSING = "kubepulse.local/no-such-app:v2"
 MODEL = os.environ.get("KP_MODEL") == "1"
 CONTEXT = ""
 CORE_IMAGE = ""
-
-
-class Wrong(Exception):
-    """A check that did not hold."""
-
-
-def must(right: bool, text: str) -> None:
-    if not right:
-        raise Wrong(text)
 
 
 def say(text: str) -> None:
@@ -58,43 +51,12 @@ def kubectl(*args: str, stdin: str | None = None) -> str:
 
 
 def api(method: str, path: str, body: Any = None) -> tuple[int, Any]:
-    """One request. Core can be away for a moment (a restart is part of the test), so a lost connection is
-    tried again for a minute; a POST only when the connection was refused, so nothing is sent twice."""
-    request = urllib.request.Request(  # noqa: S310 - the address of the port-forward
-        os.environ["KP_URL"] + "/api/v1" + path,
-        method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {os.environ['KUBEPULSE_DASHBOARD_TOKEN']}",
-            "Content-Type": "application/json",
-        },
-    )
-    until = time.monotonic() + 60
-    while True:
-        try:
-            with urllib.request.urlopen(request, timeout=30) as answer:  # noqa: S310
-                return answer.status, json.load(answer)
-        except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read() or b"null")
-        except (OSError, json.JSONDecodeError) as error:
-            refused = isinstance(getattr(error, "reason", error), ConnectionRefusedError)
-            if time.monotonic() > until or (method != "GET" and not refused):
-                raise Wrong(f"{method} {path}: no answer ({error.__class__.__name__})") from None
-            time.sleep(1)
+    client = Api(os.environ["KP_URL"], os.environ["KUBEPULSE_DASHBOARD_TOKEN"])
+    return client.request(method, path, body)
 
 
 def get(path: str) -> Any:
-    status, found = api("GET", path)
-    must(status == 200, f"GET {path}: {status} {found}")
-    return found
-
-
-def wait(what: str, done: Callable[[], Any], seconds: float, every: float = 2) -> Any:
-    until = time.monotonic() + seconds
-    while not (found := done()):
-        must(time.monotonic() < until, f"not within {seconds:.0f} s: {what}")
-        time.sleep(every)
-    return found
+    return Api(os.environ["KP_URL"], os.environ["KUBEPULSE_DASHBOARD_TOKEN"]).get(path)
 
 
 # ---------------------------------------------------------------- workloads

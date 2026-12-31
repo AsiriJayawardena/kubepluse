@@ -219,8 +219,9 @@ class Verdict:
 # ---------------------------------------------------------------- live runs
 
 # What became of one live question (PREREG E3.6). `other` is shown with the state of the record.
+# `not_seen`: KubePulse did not report the problem in time, so nobody could be asked.
 Outcome = Literal[
-    "no_answer", "refused", "stopped", "worked", "undone", "kept_wrong", "not_measured", "other"
+    "not_seen", "no_answer", "refused", "stopped", "worked", "undone", "kept_wrong", "not_measured", "other"
 ]
 
 
@@ -268,15 +269,18 @@ def _shown(candidate: Mapping[str, Any] | None) -> str:
 
 
 def parse_live(doc: Mapping[str, Any]) -> LiveRun:
-    record, check = doc["fix"], doc.get("check") or {}
+    # A run that broke off after the question may have no record at all.
+    record, check = doc["fix"] or {"format": FIX, "state": "unknown"}, doc.get("check") or {}
     if record.get("format") != FIX:
         raise ValueError(f"not a fix record: {record.get('format')!r}")
     state, choice, undo = record["state"], record.get("choice"), record.get("undo") or {}
-    asked = bool(record.get("candidates"))
-    answered = asked and bool(choice) and choice["by"] == "model"
+    asked = bool(record.get("candidates")) and choice is not None
+    answered = asked and choice["by"] == "model"
     outcome: Outcome
-    if not asked:
-        outcome = "refused"
+    if doc.get("not_seen"):
+        outcome = "not_seen"
+    elif not asked:  # nothing to offer, or nothing that may be done here
+        outcome = "refused" if state == "no_action" else "other"
     elif not answered:
         outcome = "no_answer"
     elif choice["candidate_id"] is None:

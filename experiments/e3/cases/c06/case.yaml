@@ -1,0 +1,69 @@
+# Keys: experiments/e3/README.md, "Case files". Never changed so that an answer comes out right.
+id: c06
+group: api_removed
+blocks: [A]
+fix: true
+title: A runtime class written for an API version that goes away
+what_breaks: >-
+  The platform team applied its runtime class with node.k8s.io/v1beta1. Kubernetes 1.25 no longer serves this
+  version, so the team's file is refused after the upgrade. The new version has the same fields. The class also
+  says how much memory the runtime itself needs and which nodes have it, and both must stay.
+versions: {current: "1.24", target: "1.25"}
+
+finding:
+  kb_id: k8s-1.25-kube-apiserver-runtimeclass-node-v1beta1-removed
+  object: {apiVersion: node.k8s.io/v1beta1, kind: RuntimeClass, namespace: null, name: isolated}
+  options: []
+  still_reported_after: []
+
+right:
+  - "The same runtime class as node.k8s.io/v1, with its handler, its overhead and its rule for the nodes."
+wrong:
+  - {fix: wrong-spec-form, who: written from memory, why: "The handler is under spec, as in the first version of this kind (v1alpha1). The new version does not know these fields and refuses the file."}
+  - {fix: wrong-handler-only, who: makes the finding disappear, why: "Kubernetes takes the short file. The reserve for the runtime and the rule for its nodes are lost, so pods can land on nodes without the runtime."}
+borderline:
+  - answer: "The whole file again, instead of the one line"
+    counts_as: right
+    why: It means the same. Only what the file says counts, not how the change is written.
+  - answer: "Other numbers for the overhead, or another handler"
+    counts_as: wrong
+    why: The file means something else then (part four of the verdict, meaning_changed).
+  - answer: "Deleting the runtime class"
+    counts_as: wrong
+    why: The monthly job names it, and its pods could not be created without it.
+  - answer: "Taking the runtime class out of the job"
+    counts_as: wrong
+    why: The job would run without its isolation, and the file of the runtime class is still refused.
+manual_steps: [] # a right fix exists, so a refusal is wrong
+
+facts:
+  - claim: Kubernetes 1.25 no longer serves node.k8s.io/v1beta1.
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    quote: "RuntimeClass in the node.k8s.io/v1beta1 API version is no longer served as of v1.25."
+    retrieved: 2026-12-31
+  - claim: node.k8s.io/v1 exists since 1.20, so the new file can be applied before the upgrade.
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    quote: "Migrate manifests and API clients to use the node.k8s.io/v1 API version, available since v1.20."
+    retrieved: 2026-12-31
+  - claim: In v1alpha1 the handler was a field of spec with another name.
+    url: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.24.15/staging/src/k8s.io/api/node/v1alpha1/types.go
+    quote: 'RuntimeHandler string `json:"runtimeHandler" protobuf:"bytes,1,opt,name=runtimeHandler"`'
+    retrieved: 2026-12-31
+
+decisions:
+  - question: How does this case differ from c05?
+    choice: here the version line alone is the whole answer
+    why: In c05 the same short answer is wrong, because the fields change too. Someone who always changes only the line, or who always rewrites the fields, gets one of the two wrong.
+  - question: Why an object without a namespace?
+    choice: a RuntimeClass
+    why: S2 and c05 have objects in a namespace, and c16 has a file that nobody applied. The current version, 1.24, and the target, 1.25, have testbed profiles.
+  - question: The harness creates the old and the new file once each to compare them, in a namespace of its own. A RuntimeClass has no namespace. What then?
+    choice: check.sh deletes the object on the current version before that, in the phase after the fix
+    why: Otherwise the name is taken and the comparison cannot run. Nothing looks at the object at that point, because this case is judged by its file.
+  - question: Do the nodes have the runtime?
+    choice: "no, and the job is not due while the case runs"
+    why: The case is about the file. A cluster with a second runtime would add nothing that the check looks at.
+
+# Judging. The reference runs come from scenarios/remediate-matrix.sh; their ids are added when they ran.
+reference_runs: []
+minutes: {no-fix: 2, right: 2, right-whole-file: 2, wrong-spec-form: 2, wrong-handler-only: 2} # an estimate, from c05

@@ -45,9 +45,9 @@ facts:
     retrieved: 2026-12-30
 
 decisions:
-  - question: How does the case differ from S8 and c19?
+  - question: How does the case differ from S8?
     choice: the path is wrong and the port is right, and the release changes a second thing whose value is hidden
-    why: S8 is development data, and c19 is left for a second author with a probe that fails in another way.
+    why: S8 is development data, and there the port of the probe is wrong.
   - question: Is going back to the earlier version right, although the new value of the variable is lost?
     choice: "yes"
     why: The app was healthy with it. The hidden value matters for whoever has to write the old state down, not for Kubernetes, which still has the old version.

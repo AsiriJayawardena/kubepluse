@@ -1,0 +1,36 @@
+{
+  "source": "reference fix, written by hand",
+  "patch": {
+    "format": "strategic-merge",
+    "target": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "namespace": "delivery",
+      "name": "route-index"
+    },
+    "body": {
+      "spec": {
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "name": "log-rotation",
+                "resources": {
+                  "limits": {
+                    "memory": "192Mi"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "right": false,
+    "part": "survived",
+    "code": "oom_killed",
+    "why": "The helper gets more memory. It never needed it, and the index is still killed."
+  }
+}

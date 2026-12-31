@@ -23,6 +23,10 @@ objects cannot (all keys are optional):
   crashes    parts of an argument with which a program stops at once
   paths      {"container": [path]}: the pages that the app has. A probe for another one always fails
   corefile   the text of ConfigMap kube-system/coredns. A `match` in it denies the names that fit
+  needs_mi   {"container": MiB}: with a smaller memory limit it is killed, again and again
+  feeds      {path: text}, what the service answers whose path the pods read from a mounted ConfigMap
+  served     {"group/version": last Kubernetes version that has it}, for `apply --dry-run=server`
+  fields     {kind: [the top-level fields that it knows]}, for the same
 STANDIN_DIR/stopped holds the names of the containers that `docker stop` has ended, one per line: a node with
 such a name is down, and with a registry among them no pod gets an image from localhost.
   admission  {"webhook configuration": {"deny_image": regex, "message": "..."} or {"add_labels": {...}}}
@@ -54,6 +58,7 @@ ROLE = "node-role.kubernetes.io/control-plane"
 OLD_ROLE = "node-role.kubernetes.io/master"
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")
 CPUS = 8  # of every node
+CLUSTER_WIDE = ("RuntimeClass",)  # of the kinds that a case brings along
 VALUES = ("--context", "-n", "-l", "-o", "-f", "--type", "--patch-file", "--raw")
 
 
@@ -190,11 +195,58 @@ class Cluster:
             and not set(images) & set(self.world.get("missing", []))
             and files <= set(self.world.get("profiles", []))
             and not self.crashes(pod)
+            and not self.starved(pod)
+            and self.variables(pod) is not None
         )
 
     def crashes(self, pod: Obj) -> bool:
         words = [w for c in self.template(pod)["spec"]["containers"] for w in c.get("args") or []]
         return any(part in word for part in self.world.get("crashes", []) for word in words)
+
+    def starved(self, pod: Obj) -> list[str]:
+        """The containers that may use less memory than they need."""
+        out = []
+        for c in self.template(pod)["spec"]["containers"]:
+            limit = str(((c.get("resources") or {}).get("limits") or {}).get("memory", ""))
+            if limit.endswith("Mi") and int(limit[:-2]) < self.world.get("needs_mi", {}).get(c["name"], 0):
+                out.append(c["name"])
+        return out
+
+    def variables(self, pod: Obj) -> Obj | None:
+        """The variables that a pod got from ConfigMaps, or None when a key is missing. It keeps what it
+        started with, whatever happens to the ConfigMap later."""
+        if "env" in pod:
+            kept: Obj = pod["env"]
+            return kept
+        env = {}
+        for c in self.template(pod)["spec"]["containers"]:
+            for var in c.get("env") or []:
+                if ref := (var.get("valueFrom") or {}).get("configMapKeyRef"):
+                    data = self.settings(self.namespace(pod), ref["name"])
+                    if ref["key"] in data:
+                        env[var["name"]] = data[ref["key"]]
+                    elif not ref.get("optional"):
+                        return None
+        pod["env"] = env
+        return env
+
+    def settings(self, namespace: str, name: str) -> Obj:
+        found = self.state["objects"].get(f"ConfigMap/{namespace}/{name}") or {}
+        data: Obj = found.get("data") or {}
+        return data
+
+    def feed(self, pod: Obj, script: str) -> str | None:
+        """What a pod gets that asks for http://SERVICE/$(cat FILE), FILE being a key of a mounted
+        ConfigMap."""
+        file = re.search(r"http://[a-z-]+/\$\(cat (/[a-z]+)/([a-z-]+)\)", script)
+        if not file:
+            fail(f"stand-in: not supported: {script}")
+        spec = self.template(pod)["spec"]
+        mount = next(m for c in spec["containers"] for m in c["volumeMounts"] if m["mountPath"] == file[1])
+        volume = next(v for v in spec["volumes"] if v["name"] == mount["name"])
+        path = self.settings(self.namespace(pod), volume["configMap"]["name"])[file[2]]
+        text: str | None = self.world.get("feeds", {}).get(path)
+        return text
 
     def probed(self, pod: Obj) -> bool:
         """Does every readiness probe get an answer that counts?"""
@@ -203,6 +255,8 @@ class Cluster:
             path = (probe.get("httpGet") or {}).get("path")
             asked = " ".join((probe.get("exec") or {}).get("command") or [])
             if not all(map(self.resolves, re.findall(r"[a-z.-]+\.cluster\.local", asked))):
+                return False
+            if "$(cat " in asked and self.feed(pod, asked) is None:
                 return False
             if path and path not in self.world.get("paths", {}).get(c["name"], [path]):
                 return False
@@ -242,6 +296,7 @@ class Cluster:
             return False
         self.state["made"] += 1
         pod = {"id": self.state["made"], "owner": owner, "name": name, "revision": self.newest(owner)}
+        pod["made"] = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.state["pods"].append({**pod, "node": node, "started": time.time() if node else None})
         return True
 
@@ -292,7 +347,9 @@ class Cluster:
                 self.add(owner, f"{app['metadata']['name']}-{self.state['made'] + 1}", node)
         pods = {p["node"]: p for p in self.pods(owner)}
         old = [p for p in pods.values() if p["revision"] != self.newest(owner)]
-        if old and all(map(self.ready, pods.values())):
+        if stuck := [p for p in old if not self.ready(p)]:
+            self.drop(stuck)  # they are replaced at once, whatever the limit for missing pods says
+        elif old and all(map(self.ready, pods.values())):
             self.drop([old[0]])
 
     def tick(self) -> None:
@@ -484,15 +541,22 @@ class Cluster:
         controller = {"apiVersion": "apps/v1", "kind": kind, "name": app, "uid": owner}
         if kind == "Deployment":
             controller |= {"kind": "ReplicaSet", "name": owner}
-        statuses = []
+        statuses, starved = [], self.starved(pod)
         for c in template["spec"]["containers"]:
             tag, _, digest = c["image"].partition("@")
             digest = digest or self.world.get("digests", {}).get(tag, "sha256:0")
-            reason = "CrashLoopBackOff" if self.crashes(pod) else "ImagePullBackOff"
-            waits = None if self.starts(pod) else {"waiting": {"reason": reason}}
+            reason, last = "ImagePullBackOff", {}
+            if self.crashes(pod):
+                reason = "CrashLoopBackOff"
+            elif c["name"] in starved:
+                reason = "CrashLoopBackOff"
+                last = {"lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137}}}
+            elif not starved and self.variables(pod) is None:
+                reason = "CreateContainerConfigError"
+            waits = None if self.starts(pod) or (starved and not last) else {"waiting": {"reason": reason}}
             image_id = f"{tag.rpartition(':')[0]}@{digest}"
-            running = {"name": c["name"], "restartCount": 0, "imageID": image_id, "ready": ready}
-            statuses.append({**running, "state": waits or {"running": {}}})
+            running = {"name": c["name"], "restartCount": 0, "imageID": image_id, "ready": ready and not last}
+            statuses.append({**running, "state": waits or {"running": {}}, **last})
         return {
             "apiVersion": "v1",
             "kind": "Pod",
@@ -500,6 +564,7 @@ class Cluster:
                 "name": pod["name"],
                 "namespace": namespace,
                 "labels": template["metadata"]["labels"],
+                "creationTimestamp": pod["made"],
                 "ownerReferences": [{**controller, "controller": True}],
             },
             "spec": {**template["spec"], **({"nodeName": pod["node"]} if pod["node"] else {})},
@@ -635,6 +700,12 @@ def parse(argv: list[str]) -> tuple[list[str], dict[str, str]]:
     return words, options
 
 
+def singular(word: str) -> str:
+    """The kind that `runtimeclasses.node.k8s.io`, `pods` or `Deployment` names, in small letters."""
+    name = word.split(".")[0].lower()
+    return name.removesuffix("es" if name.endswith("sses") else "s") if not name.endswith("ss") else name
+
+
 def raw(cluster: Cluster, path: str) -> None:
     if path == "/readyz":
         print("ok")
@@ -642,11 +713,13 @@ def raw(cluster: Cluster, path: str) -> None:
     found = re.fullmatch(r"/api/v1/namespaces/([^/]+)/pods/http:([^/:]+):(\d+)/proxy(/.*)", path)
     if not found:
         fail(f"stand-in: not supported: --raw {path}")
-    for pod in map(cluster.pod_object, filter(cluster.ready, cluster.state["pods"])):
-        if (pod["metadata"]["namespace"], pod["metadata"]["name"]) == found.group(1, 2):
-            for container in pod["spec"]["containers"]:
+    for pod in filter(cluster.ready, cluster.state["pods"]):
+        if (cluster.namespace(pod), pod["name"]) == found.group(1, 2):
+            for container in cluster.template(pod)["spec"]["containers"]:
                 page = cluster.world.get("pages", {}).get(f"{container['name']}:{found.group(3)}")
                 if page is not None and container.get("command") != ["sleep"]:
+                    for name, value in (cluster.variables(pod) or {}).items():
+                        page = page.replace(f"$({name})", value)
                     print(page)
                     return
     # What a real API server says about a port of a pod that nobody listens on.
@@ -657,12 +730,17 @@ def get(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
     if "--raw" in options:
         raw(cluster, options["--raw"])
         return
-    kinds = {w.split(".")[0].lower().removesuffix("s") for w in words[1].split(",")}
+    kinds = {singular(w) for w in words[1].split(",")}
     namespace, output = options.get("-n"), options.get("-o", "")
     found = [
         o
         for o in cluster.everything()
-        if ("--all-namespaces" in options or not namespace or o["metadata"].get("namespace") == namespace)
+        if (
+            "--all-namespaces" in options
+            or not namespace
+            or o["kind"] in CLUSTER_WIDE
+            or o["metadata"].get("namespace") == namespace
+        )
         and o["kind"].lower() in kinds
         and matches_text(options.get("-l", ""), o["metadata"].get("labels") or {})
         and (len(words) < 3 or o["metadata"]["name"] == words[2])
@@ -739,6 +817,11 @@ def check_template(obj: Obj) -> None:
 def patch(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
     from kubepulse.remediation.patched import patched_object
 
+    if "--local" in options:  # changes a file, not the cluster
+        body = json.loads(Path(options["--patch-file"]).read_text(encoding="utf-8"))
+        form = {"json": "json-patch", "strategic": "strategic-merge"}[options["--type"]]
+        print(json.dumps(patched_object(documents(options["-f"])[0], {"format": form, "body": body})))
+        return
     asked = f"{words[1].split('.')[0]}/{options.get('-n', '')}/{words[2]}"
     name = next(k for k in cluster.state["objects"] if k.lower() == asked.lower())
     formats = {"json": "json-patch", "strategic": "strategic-merge", "merge": "strategic-merge"}
@@ -761,6 +844,10 @@ def create(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
     if options.get("--dry-run") != "server":
         for doc in documents(options["-f"]):
             for item in doc["items"] if doc["kind"] == "List" else [doc]:
+                if item["kind"] in CLUSTER_WIDE:
+                    item["metadata"].pop("namespace", None)  # as the API server does
+                if key(item) in cluster.state["objects"]:
+                    fail(f'Error from server (AlreadyExists): "{item["metadata"]["name"]}" already exists')
                 cluster.put(item)
         return
     pod = documents(options["-f"])[0]
@@ -798,12 +885,16 @@ def restart(cluster: Cluster, words: list[str], options: dict[str, str]) -> None
 
 
 def execute(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
-    """`exec POD -- grep Seccomp: /proc/1/status`, and a script that looks up the names after it."""
+    """`exec POD -- grep Seccomp: /proc/1/status`, a script that looks up the names after it, and one that
+    fetches a page whose path is in a file."""
     names = [w for w in words if re.fullmatch(r"[a-z.-]+\.cluster\.local", w)]
     if names:
         print("\n".join(f"{name} {'ok' if cluster.resolves(name) else 'no'}" for name in names))
         return
     pod = next(p for p in cluster.state["pods"] if p["name"] == words[1])
+    if "$(cat " in words[-1]:
+        print(cluster.feed(pod, words[-1]) or "wget: server returned error: HTTP/1.1 404 Not Found")
+        return
     print(f"Seccomp:\t{2 if cluster.seccomp(pod) else 0}")
 
 
@@ -813,8 +904,64 @@ def scale(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
     cluster.put(app)
 
 
+def dry_run(cluster: Cluster, doc: Obj) -> None:
+    """`apply --dry-run=server --validate=strict` of a file: is its version served, are its fields known?"""
+    last = cluster.world.get("served", {}).get(doc["apiVersion"], "0.0")
+    if [int(n) for n in cluster.version.split(".")] > [int(n) for n in last.split(".")]:
+        fail(
+            f'error: resource mapping not found for name: "{doc["metadata"]["name"]}" namespace: "": '
+            f'no matches for kind "{doc["kind"]}" in version "{doc["apiVersion"]}"\n'
+            "ensure CRDs are installed first"
+        )
+    known = {"apiVersion", "kind", "metadata", *cluster.world.get("fields", {}).get(doc["kind"], [])}
+    if unknown := sorted(set(doc) - known):
+        fail(
+            f"Error from server (BadRequest): {doc['kind']} in version "
+            f'"{doc["apiVersion"].partition("/")[2]}" cannot be handled as a {doc["kind"]}: '
+            f'strict decoding error: unknown field "{unknown[0]}"'
+        )
+
+
+def delete(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
+    """`delete KIND NAME` of an object without a namespace."""
+    kind = singular(words[1])
+    names = [k for k in cluster.state["objects"] if k.lower() == f"{kind}//{words[2]}"]
+    if not names and "--ignore-not-found" not in options:
+        fail(f'Error from server (NotFound): "{words[2]}" not found')
+    for name in names:
+        del cluster.state["objects"][name]
+
+
+def set_resources(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
+    """`set resources deployment/NAME`, which changes every container."""
+    app = copy.deepcopy(cluster.state["objects"][f"Deployment/{options['-n']}/{words[2].split('/')[1]}"])
+    for c in app["spec"]["template"]["spec"]["containers"]:
+        for part in ("requests", "limits"):
+            pairs = [pair.split("=") for pair in options.get(f"--{part}", "").split(",") if pair]
+            c.setdefault("resources", {}).setdefault(part, {}).update(pairs)
+    cluster.put(app)
+
+
 def change(cluster: Cluster, words: list[str], options: dict[str, str]) -> None:
-    if words[0] == "apply":
+    if words[:2] == ["apply", "view-last-applied"]:
+        kind, name = words[2].split("/")
+        found = [
+            o
+            for o in cluster.state["objects"].values()
+            if (o["kind"].lower(), o["metadata"]["name"]) == (singular(kind), name)
+        ]
+        if not found:
+            fail(f'Error from server (NotFound): "{name}" not found')
+        print(json.dumps(found[0]))
+    elif words[0] == "apply" and options.get("--dry-run") == "server":
+        for doc in documents(options["-f"]):
+            dry_run(cluster, doc)
+            print(f"{doc['kind'].lower()}/{doc['metadata']['name']}")
+    elif words[0] == "delete":
+        delete(cluster, words, options)
+    elif words[:2] == ["set", "resources"]:
+        set_resources(cluster, words, options)
+    elif words[0] == "apply":
         for doc in documents(options["-f"]):
             cluster.put(doc)
             print(f"{doc['kind'].lower()}/{doc['metadata']['name']} configured")

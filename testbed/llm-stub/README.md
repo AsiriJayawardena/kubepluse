@@ -13,10 +13,14 @@ or a local model. **It is not a model.** It answers with a fixed rule:
   validates it), plus a `manual` registry check, citing I1, the C item and the failing status or event
   items. Any other incident gets `insufficient_context`.
 
+- **The pick of a fix** ("Find a fix", ADR-0011): the first listed change whose text matches the regular
+  expression `KP_STUB_PICK` (set it for `up.sh`), else "none of these".
+
 Every summary (and every incident probable cause and action description) starts with
 `[Stand-in provider, not an AI model]`. The reported model name is
 `kubepulse-llm-stub-not-a-model`, so the audit log and the dashboard show where the answer came from.
-Never use it for E3 or E4 results.
+Its answers are never results of E3 or E4. E3 only uses it to plant wrong picks on purpose, to see
+whether KubePulse undoes them (`experiments/PREREG.md`, E3.7).
 
 ## Use it
 
