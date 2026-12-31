@@ -1,0 +1,26 @@
+# What E3 measures, by hash. Written by experiments/e3/freeze.py from commit 14b5231ca3d45a12da965f11480596145e55160d, never by hand.
+# prompts: sha256 of the text with LF line ends. code: git object ids.
+code:
+  agent: 4425af58477cc0ff9abd1e84f1c9c3db303410d4
+  charts/kubepulse: 8d967da6be0201204f9cf0d859fc3326a928b92b
+  core/Dockerfile: a72141fea72ed88e687ddcbe7ceeb29a85483e3b
+  core/kubepulse: 641ec7ccc43d4d097decc7063a3eb1518a24c6a7
+  core/pyproject.toml: 9233ff58b4d2b4fcbe488d2911768a982aaa18eb
+  core/uv.lock: f9354f4b38d522eda0b28e68664b00c231934c5c
+  hack/images.sh: 110483c63107bc7ceff0f2968dde2aedc1d5d45e
+  hack/install.sh: 3fe6e13ff44fae847f97de9510911c3476f442d5
+  scenarios/S1-reddit-rr/lib-probe.sh: 110b3925eb4c121092d272ac3bba78db04f54b4e
+  scenarios/lib: 6f66c00cff4c126341b83e1d2bbea3e812a641e1
+  scenarios/remediate.sh: c94b793852480d10b500fb9b7cdb07b0910a5d26
+  testbed: 36fd0e3f0e71525ab55350dd0dba1d3f4719d50f
+kb_tag: kb-v1.2
+models:
+  qwen2.5-1.5b-instruct: 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+  qwen2.5-7b-instruct: 65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423
+prompts:
+  again.v1.md: bea5eee85467ff0eb8bd7bff691e7b84e1ed66a841ebd771830bae15ea14a526
+  choose.v1.md: fe2912c254739b0b60ce38cbe4a14a707277adf25ded41e326edaa546b2f2e56
+  incident.v1.md: 13a32505bad1ba46027af9375aef16da686141f5a1ea467cb36a20fc0fc161dd
+  incident.v1.schema.json: 614d8b0fa582ca683f3c1e454a3c919fa3b010979e12afe6321c73da43de0b96
+  remediate.v1.md: c79358b8cb0120469c80124102443e19e78945f9b1303940b7f613315d845991
+  remediate.v1.schema.json: 0c5d12040d0c48cd5ad873b49422232fda8afb776af123b9669ce46b56b2eb8b

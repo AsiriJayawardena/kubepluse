@@ -397,7 +397,7 @@ The project's own protocol (`.claude/skills/experiment-run`) asks for more. E2 d
 
 ## E3: does evidence help the model to repair an upgrade problem? (RQ3)
 
-**Status:** DRAFT, not frozen.
+**Status:** frozen 2026-12-31 by the author.
 
 ### E3.1 Question
 
@@ -733,7 +733,7 @@ All of this comes from the development problems, which built the assistant. None
 
 1. The 26 cases with their right answers and their reference runs are committed.
 2. The product code, the prompts and the programs that run and score E3 (`infer.py`, `judge.py`, `live.py`, `analyze.py`) are committed as they will be used, after a rehearsal on development problems.
-3. Later, in one commit: this section as frozen, and `experiments/e3/frozen/assistant.yaml` with the hashes of the prompts, the model files, the product code and the knowledge-base tag. This section names the sha256 of that file: **AUTHOR: confirm** (filled in at the freeze).
+3. Later, in one commit: this section as frozen, and `experiments/e3/frozen/assistant.yaml` with the hashes of the prompts, the model files, the product code and the knowledge-base tag. This section names the sha256 of that file: `f35fa6245579f535a6ce22b2b1edb42955a54a810277e4510d944a18726d469f`.
 4. Only then the first question is asked.
 
 `experiments/common/gates.py` checks this order from git history and refuses to start otherwise. It also refuses when a hash differs, when an evaluation run already exists that is older than the freeze, when a reference run did not come out as its case says (`cases/reference-runs.jsonl`), and when a second evaluation run is started. There is one.
