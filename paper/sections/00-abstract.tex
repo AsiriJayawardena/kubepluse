@@ -10,8 +10,8 @@ against a graph of the cluster; label and taint changes are applied to a copy of
 objects whose behaviour would change are reported. During the rollout, it compares upgraded with
 pending nodes, looks for shifts at each step, and is fed by node agents that keep reporting when the
 pod network fails. Afterwards, it groups the signals of a failure into one incident with a likely
-cause, and a language model can suggest a fix whose names and citations are checked; nothing is
-applied automatically. In a pre-registered evaluation on injected faults, the analysis found every
+cause, and a language model inside the cluster picks a fix from a list that code has computed; a person
+approves it, and it is undone if it does not work. In a pre-registered evaluation on injected faults, the analysis found every
 planted risk, including label, taint and readiness risks that three API scanners do not cover,
 without false positives. Real kubeadm upgrades exposed \EoneRealFalsePositives false positives, and
 the analysis detected \IncidentDetected of \IncidentCount held-out public outages:

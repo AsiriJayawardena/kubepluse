@@ -32,11 +32,12 @@ def fit(label: str, w: float, pad: float = 6, kind: str = "step", extra: str = "
 # ====================================================================== architecture
 def architecture() -> Diagram:
     """Top to bottom: collect (nodes, API server, metrics store), analyse (one column per question),
-    advise (store, dashboard, pull request). Every arrow follows the data. Plain words on purpose:
-    the paper's Table of abbreviations explains what is left."""
-    d = Diagram("architecture", 516, 298)
+    decide and fix (the operator, the fixer). The language model is inside the cluster boundary,
+    because running it there is a main point of the paper. Every arrow follows the data. Plain words
+    on purpose: the paper's table of abbreviations explains what is left."""
+    d = Diagram("architecture", 516, 319)
     b, e = d.box, d.edge
-    b("cluster", "boundary", 0, 0, 440, 297, "**Kubernetes cluster**")
+    b("cluster", "boundary", 0, 0, 516, 292, "**Kubernetes cluster**")
 
     # ---- collect: nodes
     b("node1", "node", 6, 13, 298, 59, "**Every node**", parent="cluster")
@@ -45,21 +46,22 @@ def architecture() -> Diagram:
       parent="agentpod")
     b("agent", "kp", 127, 35, 89, 23, "**Agent**\nheartbeat, node facts", parent="agentpod")
     b("canary", "kp", 234, 35, 64, 23, "**Canary**\n(pod network)", parent="node1")
-    b("node2", "node", 330, 13, 104, 59, "**Other nodes**", parent="cluster")
-    b("canary2", "kp", 350, 35, 64, 23, "**Canary**\n(pod network)", parent="node2")
+    b("node2", "node", 412, 13, 98, 59, "**Other nodes**", parent="cluster")
+    b("canary2", "kp", 430, 35, 64, 23, "**Canary**\n(pod network)", parent="node2")
 
-    # ---- collect: API server and metrics store
-    b("ksm", "pod", 6, 93, 66, 28, "**Object metrics**\nkube-state-metrics", parent="cluster")
-    b("store", "store", 82, 93, 114, 28, "**Metrics store**\nVictoriaMetrics or Prometheus",
+    # ---- collect: API server and metrics store; the fixer beside the API server, all it talks to
+    b("ksm", "pod", 6, 92, 66, 28, "**Object metrics**\nkube-state-metrics", parent="cluster")
+    b("store", "store", 82, 92, 114, 28, "**Metrics store**\nVictoriaMetrics or Prometheus",
       parent="cluster")
-    b("api", "k8s", 204, 93, 230, 28,
-      "**Kubernetes API server**\nobjects, events, node reports, upgrade and rollout status",
-      parent="cluster")
+    b("api", "k8s", 204, 92, 184, 28,
+      "**Kubernetes API server**\nobjects, events, node reports, fixes", parent="cluster")
+    b("fixer", "kp", 412, 91, 98, 30, "**Fixer** (off by default)\nmakes one approved fix,\nor undoes it",
+      parent="cluster", extra="spacing=0;")
 
     # ---- analyse: core
-    b("core", "kpgroup", 6, 136, 428, 156, "**KubePulse core** (one active replica)",
-      parent="cluster")
-    b("live", "kp", 11, 147, 418, 14,
+    b("core", "kpgroup", 6, 134, 428, 154, "**KubePulse core** (one active replica; cannot change "
+      "workloads)", parent="cluster")
+    b("live", "kp", 11, 145, 418, 14,
       "**Live view:** objects (never Secrets); change journal (what, when, which tool); metrics in "
       "60 s windows", parent="core")
     columns = [
@@ -76,76 +78,72 @@ def architecture() -> Diagram:
             ("rules", "**Fixed rules**\ntype, cause, likely trigger"),
             ("incident", "**Incident**\none for each failure")]),
         ("fix", 333, "**Fix:** what could help?", [
-            ("pack", "**Evidence pack**\nnumbered items to cite"),
-            ("redaction", "**Redaction**\nhides sensitive values"),
-            ("checks", "**Answer checks**\nno invented names")]),
+            ("options", "**Possible fixes**\ncomputed by code"),
+            ("pack", "**Evidence pack**\nnumbered and redacted"),
+            ("answer", "**Suggested fix**\nanswer checked by code")]),
     ]
-    cw, top, bh, gap = 96, 170, 22, 8
+    cw, top, bh, gap = 96, 168, 22, 8
     for gid, x, title, boxes in columns:
         b(gid, "kpgroup", x, top, cw, 97, title, parent="core", extra="fillColor=#FFFFFF;spacingLeft=1;")
         for k, (cid, label) in enumerate(boxes):
-            fill = "fillColor=#DCE8F7;" if k == 2 and gid != "fix" else ""
+            fill = "fillColor=#DCE8F7;" if k == 2 else ""
             b(cid, "kp", x + 1.5, top + 12 + k * (bh + gap), cw - 3, bh, label, parent=gid,
               extra="spacing=0;strokeWidth=0.75;" + fill)
-    b("results", "kp", 11, 275, 418, 13,
-      "**Results store and API:** findings, recommendations, incidents, suggested fixes. "
-      "Nothing is applied automatically", parent="core")
+    b("results", "kp", 11, 272, 418, 13,
+      "**Results store and API:** findings, recommendations, incidents, fixes. "
+      "Nothing changes without approval", parent="core")
+    b("llm", "pod", 446, 196, 64, 72, "**Language model**\npicks a fix, or says that none fits\n"
+      "(llama.cpp on CPUs; or hosted)", parent="cluster", extra="spacing=1;")
 
-    # ---- advise: outside the cluster, right of the fix column
-    b("llm", "extbox", 454, 194, 62, 56, "**Language model**\nhosted or local; gets redacted text only")
-    b("git", "extbox", 454, 253, 62, 21, "**Git host**\npull request")
-    b("ui", "extbox", 454, 277, 62, 21, "**Dashboard**\noperator decides")
+    # ---- decide: outside the cluster, below core
+    b("ui", "extbox", 219, 297, 96, 21, "**Operator** (dashboard)\napproves or declines")
+    b("git", "extbox", 333, 297, 96, 21, "**Git host**\nor a pull request")
 
-    # ---- key, in the free corner
-    b("key_t", "text", 454, 0, 62, 10, "**Key**")
-    b("k1", "kp", 454, 14, 12, 8, "")
-    b("k1t", "text", 470, 13, 46, 10, "KubePulse")
-    b("k2", "kp", 454, 28, 12, 8, "", extra="strokeWidth=0.75;fillColor=#DCE8F7;")
-    b("k2t", "text", 470, 27, 46, 10, "its results")
-    b("k3", "k8s", 454, 42, 12, 8, "")
-    b("k3t", "text", 470, 41, 46, 10, "Kubernetes")
-    b("k4", "pod", 454, 56, 12, 8, "")
-    b("k4t", "text", 470, 55, 46, 10, "reused tool")
-    b("k5", "extbox", 454, 70, 12, 8, "")
-    b("k5t", "text", 470, 69, 46, 10, "external")
-    b("k6t", "text", 454, 84, 62, 20, "Arrows show where data flows.")
-    b("k7", "badge", 454, 111, 9, 9, "1", size=7)
-    b("k7t", "text", 467, 109, 49, 30, "test calls over the pod network", valign="top")
-    b("k8", "badge", 454, 144, 9, 9, "2", size=7)
-    b("k8t", "text", 467, 142, 49, 30, "test calls over node routes", valign="top")
+    # ---- key, in the free corner below the cluster
+    for cid, kind, x, y, text, extra in (
+        ("k1", "kp", 1, 298, "KubePulse", ""),
+        ("k2", "kp", 58, 298, "its results", "strokeWidth=0.75;fillColor=#DCE8F7;"),
+        ("k3", "k8s", 114, 298, "Kubernetes", ""),
+        ("k4", "pod", 1, 309, "reused tool", ""),
+        ("k5", "extbox", 58, 309, "external", ""),
+    ):
+        b(cid, kind, x, y, 12, 8, "", extra=extra)
+        b(cid + "t", "text", x + 15, y - 1, _w(text) + 2, 10, text)
+    b("k6t", "text", 114, 308, 90, 10, "Arrows: data flow")
 
     # ---- edges: collect
     e("e_canary_agent", "canary", "agent", s="l", t="r", sp=46, tp=46)
     e("e_agent_coll", "agent", "collector", s="l", t="r", sp=46, tp=46)
-    e("e_probe_pod", "canary", "canary2", s="r", t="l", sp=46, tp=46, arrow="both")
-    e("e_probe_host", "agent", "canary2", s="b", t="b", sp=213, tp=382, pts=((213, 67), (382, 67)))
+    e("e_probe_pod", "canary", "canary2", "test calls over the pod network", s="r", t="l", sp=46, tp=46,
+      arrow="both", lpos=-0.09)
+    e("e_probe_host", "agent", "canary2", "test calls over node routes", s="b", t="b", sp=213, tp=462,
+      pts=((213, 67), (462, 67)), lpos=0.12)
     lab = "metrics (data channel)"
     e("e_metrics", "collector", "store", lab, s="b", t="t", sp=96, tp=96, lpos=0.42, loff=right_of(lab))
     lab = "heartbeat, facts, probe results (control channel)"
     e("e_control", "agent", "api", lab, s="b", t="t", sp=208, tp=208, lpos=0.42, loff=right_of(lab))
-    e("e_ksm", "ksm", "store", s="r", t="l", sp=109, tp=109)
+    e("e_ksm", "ksm", "store", s="r", t="l", sp=108, tp=108)
+    e("e_fixer", "fixer", "api", s="l", t="r", sp=106, tp=106, arrow="both")
     lab = "queries"
     e("e_query", "store", "core", lab, s="b", t="t", sp=137, tp=137, loff=right_of(lab))
-    lab = "live updates; status written back"
+    lab = "live updates; status and planned fixes written back"
     e("e_watch", "api", "core", lab, s="b", t="t", sp=230, tp=230, arrow="both", loff=right_of(lab))
     # ---- edges: analyse
-    for gid, x in (("before", 59), ("during", 163), ("after", 267)):
+    for gid, x in (("before", 59), ("during", 163), ("after", 267), ("fix", 381)):
         e(f"e_live_{gid}", "live", gid, s="b", t="t", sp=x, tp=x)
     for x, ids in ((59, ("graph", "kb", "findings")), (163, ("rollout", "detectors", "rec")),
-                   (267, ("signals", "rules", "incident")), (381, ("pack", "redaction"))):
+                   (267, ("signals", "rules", "incident")), (381, ("options", "pack"))):
         for one, two in zip(ids, ids[1:]):
             e(f"e_{one}_{two}", one, two, s="b", t="t", sp=x, tp=x)
-    e("e_det_sig", "detectors", "signals", s="r", t="l", sp=223, tp=193)
+    e("e_det_sig", "detectors", "signals", s="r", t="l", sp=221, tp=191)
     for cid, x in (("before", 59), ("during", 163), ("after", 267), ("fix", 381)):
         e(f"e_{cid}_results", cid, "results", s="b", t="t", sp=x, tp=x)
-    e("e_results_pack", "results", "pack", s="t", t="l", sp=324, tp=193, pts=((324, 193),))
-    # ---- edges: advise
-    e("e_red_llm", "redaction", "llm", s="r", t="l", sp=223, tp=223)
-    e("e_llm_checks", "llm", "checks", s="l", t="r", sp=247, tp=247)
-    e("e_checks_git", "checks", "git", s="r", t="l", sp=259, tp=259)
-    e("e_results_ui", "results", "ui", s="r", t="l", sp=282, tp=282, arrow="both")
-    b("n1", "badge", 312.5, 41.5, 9, 9, "1", size=7)
-    b("n2", "badge", 312.5, 62.5, 9, 9, "2", size=7)
+    e("e_results_options", "results", "options", s="t", t="l", sp=324, tp=191, pts=((324, 191),))
+    e("e_pack_llm", "pack", "llm", s="r", t="l", sp=221, tp=221)
+    e("e_llm_answer", "llm", "answer", s="l", t="r", sp=251, tp=251)
+    # ---- edges: decide
+    e("e_results_ui", "results", "ui", s="b", t="t", sp=267, tp=267, arrow="both")
+    e("e_results_git", "results", "git", s="b", t="t", sp=381, tp=381)
     return d
 
 

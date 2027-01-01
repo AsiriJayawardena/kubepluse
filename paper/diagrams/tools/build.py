@@ -27,7 +27,8 @@ import system2  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent
 REPO = OUT.parent.parent
-PAPER_FIGURES = {"architecture": REPO / "paper/figures/architecture.pdf"}
+PAPER_FIGURES = {"architecture": REPO / "paper/figures/architecture.pdf",
+                 "approved-fix": REPO / "paper/figures/approved-fix.pdf"}
 README_IMAGES = {"architecture": REPO / "docs/diagrams/architecture.drawio.svg"}
 
 

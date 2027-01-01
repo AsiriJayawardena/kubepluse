@@ -8,12 +8,16 @@
 %   kb/k8s/1.24/k8s-1.24-kubeadm-master-label-removed.yaml. Table II: tables/check-kinds.tex
 %   (python paper/tools/e1_numbers.py).
 % - Fig. 3: the evaluation as an algorithm (core/kubepulse/prechange/analyzer.py).
+% - Fig. 4: one approved fix (ADR-0011; approved_fix() in paper/diagrams/tools/system2.py).
 % Draft status: AI-drafted and checked on 2026-12-26 against the code, not only the specs. Sources:
 % graph/graph.py, prechange/ (analyzer, severity, checks), snapshot/reduce.py, runtime/ (features,
 % masking, rollout, detectors/mean_shift, detectors/did, risk, recommend), incidents/ (engine,
 % rules, links, rollback), remediation/ (pack, evidence, validate, unsafe, pullrequests),
-% docs/specs/agent-protocol.md, charts/kubepulse/values.yaml (defaults) and ADR-0010. Only two of the
-% six validation steps run; do not write that the others do until they are built.
+% docs/specs/agent-protocol.md, charts/kubepulse/values.yaml (defaults) and ADR-0010.
+% Section III-H was redrafted on 2027-01-01 against ADR-0011, docs/specs/data-formats.md section 11,
+% core/kubepulse/fixes and core/kubepulse/fixer. Of the checks on a patch the model writes, three run
+% (schema, evidence, effect); kubeconform, server dry run, policy and sandbox do not run in the cluster.
+% A fix from the list does get a server-side dry run, by the fixer.
 \section{Methodology: How \sysname Works}
 \label{sec:design}
 
@@ -21,11 +25,11 @@
 \centering
 \IfFileExists{figures/architecture.pdf}%
   {\includegraphics[width=\textwidth]{figures/architecture}}%
-  {\fbox{\parbox[c][296bp][c]{0.97\textwidth}{\centering\authorwrites{Run python
+  {\fbox{\parbox[c][319bp][c]{0.97\textwidth}{\centering\authorwrites{Run python
    paper/diagrams/tools/build.py --pdf to write figures/architecture.pdf (this box has its size)}}}}
 \caption{\aidraft{How \sysname works. Agents and the API server supply data (top), the core answers one
-question before, during and after a change, and suggests a fix on request (middle), and the operator
-decides (bottom right).}}
+question before, during and after a change and suggests a fix on request (middle), and the operator
+decides (bottom). Only the fixer (right) can change a workload.}}
 \label{fig:architecture}
 \end{figure*}
 
@@ -38,8 +42,8 @@ decides (bottom right).}}
 \emph{analyzer} combines the two. \emph{During} a change, \emph{node agents} measure the cluster and
 \emph{detectors} decide whether the change is failing. \emph{Afterwards}, an \emph{incident engine} explains
 what broke, and an \emph{AI assistant}, whose model can run inside the cluster, suggests a fix. Three rules
-hold throughout: \sysname never reads Secrets, everything that leaves the cluster is redacted first, and no
-code path applies a fix to the cluster.}
+hold throughout: \sysname never reads Secrets, everything that leaves the cluster is redacted first, and
+no workload is changed without a person's approval of that exact change.}
 
 \subsection{Snapshot and Context Graph}
 \label{sec:design-graph}
@@ -148,6 +152,12 @@ removed APIs, a live object no longer shows how it was written, because the API 
 \sysname therefore reads the version each client used from the object's managed fields and
 last-applied annotation.}
 
+\aidraft{\emph{Readiness rules} apply to every upgrade. One simulates draining each node in turn and reports a
+disruption budget that would not let a pod go; pods that a drain never asks the budget about, such as those of a
+DaemonSet, do not count. The other looks for admission webhooks that reject requests when their backend
+does not answer. It reports a webhook that covers core objects in the system namespace and has fewer than two
+ready backends, or all of them on one node, because draining that node could then block the cluster's own pods.}
+
 \aidraft{A finding names the object, the field, the node sets before and after, and the entry with its
 quotes, so an operator can check it. Severity comes from the entry and is adjusted by fixed rules: a selection
 that becomes empty on an object of the network control plane, for example, is raised to critical. A fact that
@@ -229,37 +239,62 @@ that came before the first signal as the likely trigger. No model is involved.}
 \subsection{In-Cluster AI Assistant}
 \label{sec:design-remediation}
 
-\aidraft{The components above say what is wrong; the assistant proposes what to do about it. On request, a
-language model suggests a fix for a finding or explains an incident. We treat the model as an untrusted
-component: code selects what it sees, restricts how it may answer, and checks the answer before anyone sees
-it.}
+\begin{figure*}[!t]
+\centering
+\IfFileExists{figures/approved-fix.pdf}%
+  {\includegraphics[width=\textwidth]{figures/approved-fix}}%
+  {\fbox{\parbox[c][170bp][c]{0.97\textwidth}{\centering\authorwrites{Run python
+   paper/diagrams/tools/build.py --pdf to write figures/approved-fix.pdf (this box has its size)}}}}
+\caption{\aidraft{One approved fix, from left to right. The part that reads the model's answer cannot change
+a workload, and the part that can change one never asks the model.}}
+\label{fig:approved-fix}
+\end{figure*}
+
+\aidraft{The components above say what is wrong; the assistant proposes what to do about it, when an operator
+asks. We treat its language model as an untrusted component: code decides what it sees, how it may answer and
+what happens with the answer.}
 
 \aidraft{\emph{Model server.} Cluster configuration is sensitive, and some clusters have no internet access,
 so the model can run inside the cluster. The chart then deploys a llama.cpp server on ordinary CPUs with an
-openly licensed Qwen2.5 instruction model of 1.5 billion parameters, quantized to 4 bits (1.1~GB). The weights
-are downloaded once and checked against a pinned hash. The server runs without privileges and accepts requests
-only from the core service, with a generated key, so no prompt leaves the cluster. The same interface also accepts any
-other OpenAI-compatible endpoint, such as a larger hosted model.}
+openly licensed Qwen2.5 instruction model of 1.5 or 7 billion parameters, quantized to 4 bits. The weights
+are downloaded once and checked against a pinned hash. The server holds no cluster credentials and accepts
+requests only from the core service, so no prompt leaves the cluster. Any other OpenAI-compatible endpoint can
+take its place.}
 
-\aidraft{\emph{Grounding pack.} A small model knows little about a given cluster and may invent names. It
-therefore receives a pack of numbered evidence items: the finding (F), its KB entry with the quoted source
-(K), the affected object and its neighbours in the context graph (G), and up to three release-note passages for
-the versions being crossed (R), retrieved with BM25~\cite{robertson2009bm25}. For an incident, the pack holds
-its signals, recent changes and log patterns instead. Credentials, addresses and host names are replaced by
-placeholders, and the pack is cut to 6,000 tokens, release notes first. The prompt marks all item text as data, because object
-names and annotations could carry instructions.}
+\aidraft{\emph{Evidence.} A small model knows little about a given cluster and may invent names. It therefore
+receives numbered evidence items: the finding, its KB entry with the quoted source, fields of the affected
+object and its neighbours in the context graph, and release-note passages for the versions being crossed,
+retrieved with BM25~\cite{robertson2009bm25}. For an incident, the items are its signals, its likely cause and
+the linked changes. Credentials, addresses and host names are replaced by placeholders. The prompt marks all
+item text as data, because object names and annotations could carry instructions.}
 
-\aidraft{\emph{Constrained answer.} The request carries a JSON schema that the server enforces while it
-generates. The answer holds one patch, the reason, a rollback, the risk of applying it and the numbers of the
-items that support it. The model may also answer that the evidence is insufficient.}
+\aidraft{\emph{Choosing a fix} (Fig.~\ref{fig:approved-fix}). Code, not the model, computes the possible fixes:
+at most six typed actions, such as undoing the linked change, raising a memory limit or adding a toleration,
+each with its exact patch. Each is first applied to a copy of the snapshot and analysed again, and one that
+would leave the risk in place is dropped. The rest are shuffled with a recorded seed and shown without the order
+that fixed rules would give them, so neither place nor wording hints at an answer. The whole question stays
+below 1,500 tokens, because a model on CPUs reads slowly. The model names one fix, or ``none'', with a reason and the
+items it rests on. A JSON schema built for each request allows only these answers, and code treats anything
+else as no answer. If no usable answer comes in time, a fixed order takes its place.}
 
-\aidraft{\emph{Checks.} Code then decides whether the answer is shown as valid. The \emph{schema} check rejects malformed patches
-and deletions of other objects. The \emph{evidence} check rejects a patch that uses a label, field, object,
-namespace or kind that no item contains, which blocks invented names. A separate list flags unsafe patches, such as
-wider permissions or a removed disruption budget. Four further steps are designed but \emph{not built yet}:
-offline schema validation, a server-side dry run, a policy check, and a sandbox test that applies the patch and
-injects the fault again. Passing thus means that a patch is well formed and grounded, not that it works.}
+\aidraft{\emph{Approving and undoing it.} Carrying out fixes is off by default. When it is on, a separate
+program, the \emph{fixer}, holds the only permission to change workloads, limited to the namespaces and
+objects that the operator lists, and it talks to the API server alone. It tries each fix in a server-side dry run. An operator then
+approves one exact change; the approval lapses if the object changes meanwhile. The fixer stores the old values
+before it writes. Core then watches object status, node reports and the analyzer with fixed rules, never the
+metrics store, which may be part of the outage. A change that is not confirmed in time is undone, by the fixer
+itself if core is down. Two cases are left to people: a later change by someone else is never
+overwritten, and a fix that helped only part of the pods stays until the operator decides.}
 
-\aidraft{\emph{Delivery.} A checked patch is shown to the operator or proposed as a pull request. Rollbacks
-of a recorded change are computed from the change journal, never written by the model. Every model call is stored
-with its redacted prompt and its response.}
+\aidraft{\emph{Deciding whether it worked.} Each action has its own conditions, and all of them must hold for a
+set time. After a rollback, the rollout has to be complete and the workload free of failure signals for two
+minutes; after a higher memory limit, for five, and no new pod may run out of memory. After a label fix, the
+finding must be gone, the same nodes must be selected as before, and at least 90\% of the calls between
+nodes must succeed on every node for three minutes. A new pod that fails ends the wait at once, and the change is
+undone. While core cannot see the cluster, a condition counts as missing, never as met.}
+
+\aidraft{\emph{Writing a fix.} For a finding, the model can also write a patch of its own, which is advice only. Code
+rejects one that is malformed, that uses a name no evidence item contains, or that leaves the risk in place when
+it is applied to a copy of the snapshot, and it flags unsafe ones, such as wider permissions or a removed
+disruption budget. A patch that passes is shown to the operator or proposed as a pull request. Passing
+does not prove that it works. Every model call is stored with its redacted prompt and its response.}

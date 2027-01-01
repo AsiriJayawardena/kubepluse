@@ -6,18 +6,32 @@
 \section{Discussion and Threats to Validity}
 \label{sec:discussion}
 
-\aidraft{\emph{Coverage decides.} The analysis found the faults that its KB describes, even in a
-selector inside a custom resource, and none of the outages that it does not. Closing that gap is mostly
-writing, since \IncidentKbGaps of the \IncidentCount outages fit an existing check kind. Until then an
-operator should read an empty report as ``no known risk'', not as ``safe''.}
+\aidraft{\emph{The KB has to be kept up to date.} The analyzer knows only what someone has written down. Every
+release of Kubernetes or an add-on needs new entries, each with a source and a check by hand, and an outdated KB
+fails silently: its report is just shorter. Our incident study shows the cost: \IncidentDetected of the
+\IncidentCount outages was detected, although \IncidentKbGaps fit an existing check kind and lacked only an entry. The
+other \IncidentModelGaps need a new kind of check, and a change that no document mentions stays invisible. An
+operator should therefore read an empty report as ``no known risk'', not as ``safe''. A language model could draft
+entries from release notes for a person to verify; we have not evaluated that.}
+
+\aidraft{\emph{Detection needs a symptom.} The detectors compare measurements, so they can limit how far a failing
+rollout spreads but cannot prevent its first failure. Cohort mode also needs upgraded and pending nodes side by
+side, which very small clusters hardly offer, and the thresholds are not calibrated. On managed services the
+control-plane nodes are hidden, so checks on them report ``unknown''.}
+
+\aidraft{\emph{Causes come from simple rules.} The incident engine links only changes of the preceding 30
+minutes. A slow failure, such as a memory leak, is not linked to the change that caused it, and an application that
+fails soon after its creation may be blamed on that creation.}
+
+\aidraft{\emph{Fixes are few, and an undo is partial.} The list knows eight kinds of action, so many failures end
+with advice only, and a small model can pick a wrong one. An undo restores the changed fields, not every
+effect: pods have restarted meanwhile. Permission to change a workload also amounts to running code as that
+workload, so the fixer has to be trusted in the namespaces it is given. The agents' overhead is not
+measured, and the quality of the fixes is not evaluated yet.}
 
 \aidraft{\emph{A monitor must not share the dependencies of what it monitors.} Besides cluster DNS, the
 metrics store failed this rule: bound to one node's volume, it could not run while that node was
 drained.}
-
-\aidraft{\emph{Limits of the artifact.} Detection thresholds are not calibrated, the agents' overhead
-is not measured, four of the six planned checks on a suggested fix are not built, and the quality of
-the suggestions is not evaluated.}
 
 \aidraft{\emph{Construct validity.} Tier~1 injects the state change that an upgrade causes instead of
 running the upgrade. Only S9, S10 and S13 ran on real upgrades; for the others, S1 included, the
