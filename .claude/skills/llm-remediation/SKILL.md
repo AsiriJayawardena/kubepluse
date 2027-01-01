@@ -170,10 +170,15 @@ Settled in the implementation (Phase 2 track I4; data-formats §9 "IncidentAnaly
 - **Answer checks reject** (`outcome: rejected`, `analysis: null`): schema (also an empty probable cause or no citation when `insufficient_context` is false) and citations (a top-level id that is not a pack item). **Flags** keep the answer: ids named in the text that the pack does not hold; actions on an `insufficient_context` answer (dropped).
 - **Actions are dropped with a reason** when uncited, citing an unknown item, a rollback of a change that is not a C item or that `compute_rollback` refuses (`rollback not offered: …`), or a patch/scale without a patch. A rollback's patch is always computed (a model patch is discarded with a note); `manual` is text only, not validated.
 - **Per-action validation** is `validate.validate_patch` (the refactored chain: `schema_check`, `body_problem`, `patch_steps`): any whole-object delete fails schema; a computed rollback's evidence step is its provenance; sandbox is skipped ("no scenario harness for arbitrary incidents"); unsafe runs with the incident entity as the subject.
+- **Log patterns** (ADR-0014; data-formats §9 "Log patterns in a question"; `remediation.grounding.logPatterns`, off by default): `last_logs` as L items of this pack and as `L1` of the pick.
+  - `Settings.log_patterns` is the switch and the agents' `logTemplates` together; read that, never the key alone.
+  - Every log text goes through `incidents.logs.for_model` and the redactor. `LOG_KIND` items may be cited and ground nothing: a new check that reads item texts must leave them out.
+  - `incident.v2` and `choose.v2` are version 1 and one rule, used only when the question holds a log. The version to record is `PreparedAnalysis.pack.prompt_version` or `Prepared.config.prompt_version`.
+  - `core/tests/logfixtures.py` hashes every question of the development cases as it was before logs; `tests/fixes/test_fix_logs.py` compares.
 - **Same evidence, one analysis:** I1 leaves out `last_signal_at`, so the prompt hash (`pack_sha256`) is stable; `Store.start_analysis` returns an earlier queued, running or ok/insufficient analysis with the same hash, provider and model (200 `reused`). The job's `model` stays the requested one (the reuse key); `analysis.model` is the server's.
 - **Store:** revision 0007 (`analyses`, `provider_calls.analysis_id`). The analysis id is linked to the incident in the start transaction; `save_incidents` never drops analysis links. Limits share the remediation start lock and `concurrentJobs`. Retention: `audit.retentionDays`.
 - **Recorded fixture:** `tests/data/remediation/s14-incident-replay.json` under `analysisfixtures.S14_PROMPT_SHA256`; re-record on purpose when the template, the incident pack or redaction changes. The kind demo uses `testbed/llm-stub` (`explain`), labelled as a stand-in.
-- **Not built:** PR mode for incident actions, S14 B and S15 recordings, an `analysis` timeline type, and Events (E items) and log templates (L items) in core's live packs (their stores have not landed).
+- **Not built:** PR mode for incident actions, S14 B and S15 recordings, and an `analysis` timeline type.
 
 ## Prompt injection
 

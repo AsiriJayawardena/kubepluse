@@ -534,7 +534,7 @@ findings:                      # [] for negative fixtures
 | `probe_dns_success` | node | canary via agent | yes |
 | `probe_large_payload_success` | node | canary via agent (MTU) | yes |
 | `net_drops_rate`, `tcp_retrans_rate` | node | otelcol hostmetrics | no: the sidecar has no hostmetrics receiver (chart README, "No hostmetrics") |
-| `logtpl_error_rate`, `logtpl_new_templates` | node, workload | agent | no: needs `agent.logTemplates.enabled`; core does not read the `NodeReport` `logTemplates` section yet |
+| `logtpl_error_rate`, `logtpl_new_templates` | node, workload | agent | no: needs `agent.logTemplates.enabled`; of the `NodeReport` section `logTemplates`, core reads only `beforeRestart` (§9, `last_logs`) |
 | `apiserver_p99_latency`, `etcd_p99_latency` | cluster | metrics store (when exposed) | no: the bundled stack scrapes neither |
 | `cpu_saturation`, `memory_pressure` | node | kubeletstats, kube-state-metrics | yes |
 | `oom_kills_rate` | node | kube-state-metrics | yes (2026-12-22): restarts joined to `kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}`; rules only |
@@ -756,7 +756,7 @@ v1 definitions:
   - `grounded: false` in the API and in stored suggestions is the level `object`, the **ungrounded baseline** of E3. Until 2026-12-27 that baseline had the whole F1 (note in ADR-0005).
   - The evidence step of the validation chain (below) checks against the items of that level. A right answer from the model's own memory therefore fails that step at `object`. E3 judges correctness in the sandbox, not by this step.
 - **Object texts** are YAML of the reduced object (§1) without `managedFields`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`, the last-applied annotation and `status`.
-- **Annotation values are not sent** (decided 2026-12-30). In every object text, at every evidence level, each map of annotations (the object's `metadata`, a pod or job template's, a custom resource's own `annotations` map of strings) keeps its keys and shows each value as `"<redacted>"`. Two values stay: `kubectl.kubernetes.io/restartedAt`, and the annotation the finding is about, which is a key its `field` names (`metadata.annotations["…"]`), on the finding's object and its controllers only. The same holds for the evidence of the pick (§11); an incident is not about an annotation, so its pack (§9) keeps none. A patch that writes `<redacted>` fails the `effect` step, so it never overwrites a real value; adding an annotation and removing one by its key work. Free text that the cluster wrote (event and container state messages, log templates) is not searched for annotation values.
+- **Annotation values are not sent** (decided 2026-12-30). In every object text, at every evidence level, each map of annotations (the object's `metadata`, a pod or job template's, a custom resource's own `annotations` map of strings) keeps its keys and shows each value as `"<redacted>"`. Two values stay: `kubectl.kubernetes.io/restartedAt`, and the annotation the finding is about, which is a key its `field` names (`metadata.annotations["…"]`), on the finding's object and its controllers only. The same holds for the evidence of the pick (§11); an incident is not about an annotation, so its pack (§9) keeps none. A patch that writes `<redacted>` fails the `effect` step, so it never overwrites a real value; adding an annotation and removing one by its key work. Free text that the cluster wrote (event and container state messages, log patterns) is not searched for annotation values.
 - **Credentials by position** are replaced by `"<redacted>"` in every object text and in F1, before redaction and whatever `remediation.redaction` says (`redaction/structural.py`; `Redactor.value` applies it too, so PR bodies and exports get it):
   - in any `command` or `args` list of strings, the NodeFacts flag rule (§2): the value part of a sensitive `--flag=value`, the item after a sensitive `--flag`, and items that are paths to keys, certificates or tokens or look like JWTs. Flag names stay. A short flag such as `-p` is not sensitive by name, so its value stays. A shell script argument (`command: [sh, -c, "app --password x"]`, or `args: ["-c", script]`, for `sh`, `bash`, `ash`, `dash`, `zsh`) is `shlex`-split, flag-redacted and re-joined; an unparsable script is redacted whole;
   - in any list, the `value` of a `{name, value}` entry whose `name` contains `auth`, `token`, `secret`, `key`, `password`, `passwd`, `cookie` or `credential` (any case): probe and lifecycle `httpGet.httpHeaders`, and CRD shapes of the same form.
@@ -874,7 +874,7 @@ The stored `patch` is re-hydrated (placeholders replaced by the real values), be
  "latency_ms": 2400, "tokens_in": 3100, "tokens_out": 420, "cost_usd": null, "suggestion_id": "s_…", "analysis_id": null, "fix_id": null}
 ```
 
-- `kind` is `remediation` for a remediation job's calls (`suggestion_id` set, `analysis_id` null) and `incident_analysis` for an incident analysis job's calls (§9; `analysis_id` set, `suggestion_id` null, `params.prompt_version` `incident.v1`). For the model's pick of a fix it is `fix_choice` (§11; both ids null, `fix_id` set, `params.prompt_version` `choose.v1`).
+- `kind` is `remediation` for a remediation job's calls (`suggestion_id` set, `analysis_id` null) and `incident_analysis` for an incident analysis job's calls (§9; `analysis_id` set, `suggestion_id` null, `params.prompt_version` `incident.v1`, or `incident.v2` when log patterns were sent). For the model's pick of a fix it is `fix_choice` (§11; both ids null, `fix_id` set, `params.prompt_version` `choose.v1`, or `choose.v2` when log patterns were sent).
 
 - A second try (above) is a call of the same job: `params.try` is 2 and `params.prompt_version` is `again.v1`. `params.attempt` counts all requests of the job. Only remediation calls have `params.try`; records from before 2026-12-31 have none.
 - `prompt_sha256` is the sha256 of the redacted messages as canonical JSON (`[{"content", "role"}]`, sorted keys, no spaces). `ReplayProvider` keys its recordings by it.
@@ -1049,7 +1049,7 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
   - Only for a workload incident, only for its affected pods, and only from the report of the node that runs the pod. The restart is at most 10 minutes older than the incident's first trigger.
   - Newest first, at most 5, each with at most 3 lines of at most 256 characters. The same lines from the same container are one entry, the first one seen, so a crash loop that always says the same is no update.
   - Stored with the incident, because the report forgets a restart after 30 minutes.
-  - Evidence for a person. **No rule reads it,** and it is in no question to a model: that needs the switch of ADR-0014, decision 5, which does not exist yet. The text comes from the application, so it is untrusted.
+  - Evidence for a person. **No rule reads it.** It is in a question to a model only with `remediation.grounding.logPatterns` ("Log patterns in a question" below). The text comes from the application, so it is untrusted.
 - **`during_maintenance`:** true when the incident's signals started during planned maintenance on its nodes (Lifecycle, "Planned maintenance"). Decided when the incident opens (or re-opens) and never unset afterwards, also across a leader change.
 - **`maintenance`:** null, or the maintenance it started in: `node` (the first of `nodes` by name); `nodes`, every node of the incident that was under maintenance when it was decided, sorted (a stored object without it reads as `[node]`); `node`'s cordon record (`change_id`, the record's `manager`, and `since`, the record's `ts`); `until`, when the maintenance ended (the earliest end among `nodes`: the end record's `ts`, or the first evaluation that saw the node uncordoned or gone), null while it goes on; `rollout_id`, the watched rollout `node` belongs to, else null. `during_maintenance` is true exactly when `maintenance` is set.
 
@@ -1260,7 +1260,7 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
 | `E1..n` | Kubernetes events: reason, redacted message, count, first and last seen |
 | `S1..n` | Status: container waiting and terminated states (reason, message, exit code) or node conditions |
 | `C1..n` | Linked change records (§8), each with whether a rollback can be computed and why not |
-| `L1..n` | New or rising log templates for the entity |
+| `L1..n` | Only with `remediation.grounding.logPatterns`: an entry of `last_logs` each, what a container logged last before it restarted ("Log patterns in a question" below) |
 | `D1..n` | Detections with contributing signals |
 | `G1..n` | Related objects as reduced YAML: the workload, a pod spec excerpt, ConfigMap key names (or "missing"), the Services that select the pods, the node (for `unschedulable`: every node's labels, taints and cordon) |
 | `K1..n` | KB entries of linked findings, if any |
@@ -1269,15 +1269,22 @@ An agent that is silent while its node is `Ready` is a KubePulse problem, not a 
   - E: stored Events (§10) about the entity, its pods and (for node and cluster incidents) its nodes, newest first, at most 10. Core reads at most 50 of them, from one hour before the incident opened;
   - S: at most 5 pods, or the node;
   - C: the linked changes, nearest before opening first, at most 10;
-  - L: at most 10;
+  - L: the entries of `last_logs`, newest first, at most 5;
   - D: the incident's detections, newest first, at most 5;
   - G: at most 8 items;
   - K: at most 3.
-- **Budget:** I1 always goes in, cut (`…[truncated]`) only when it alone exceeds `remediation.grounding.maxContextTokens`. The other items are added in the priority order C, S, E, D, L, G, K while they fit. Each one that does not fit is named in `metadata.dropped`. Items are numbered within their kind and listed in the table's order.
-- **Evidence levels** (§6) exist here too, for experiments. `object` has I1 and the entity's own object. `sources` has every item, but K items hold only their quotes and I1 has no likely cause, cause or linked changes. `full` is the product's pack.
-- **Metadata:** `missing` names linked changes, objects and KB entries the inputs did not hold. When there are no log templates, `metadata.log_templates` says why (`agent.logTemplates` is off, or core does not read them yet).
+- **Budget:** I1 always goes in, cut (`…[truncated]`) only when it alone exceeds `remediation.grounding.maxContextTokens`. The other items are added in the priority order C, S, E, D, L, G, K while they fit. The L items together get at most a tenth of the budget. Each one that does not fit is named in `metadata.dropped`. Items are numbered within their kind and listed in the table's order.
+- **Evidence levels** (§6) exist here too, for experiments. `object` has I1 and the entity's own object, and so no log patterns. `sources` has every item, but K items hold only their quotes and I1 has no likely cause, cause or linked changes. `full` is the product's pack.
+- **Metadata:** `missing` names linked changes, objects and KB entries the inputs did not hold. `metadata.log_templates` has the number of L items (`count`) and, when there is none, a `note` that says why.
 
-**Incident analysis prompt** (`core/kubepulse/remediation/prompts/incident.v1.md` with `incident.v1.schema.json`, versioned like `remediate.v1`: change behaviour in a new version, never in place). The contract is §6's:
+**Log patterns in a question** (ADR-0014). With `remediation.grounding.logPatterns` (off by default, config.md), the `last_logs` of an incident are evidence for a model: as the L items of this pack and as `L1` of the pick (§11), `kind: log-template`. These rules hold for both:
+- **A second redaction.** The node has masked the text already. It goes through the `Redactor` like every other item, for what the node missed. The last word of a text that fills the 256 characters is left out: half an address or half a token would not be recognised.
+- **Inside its block.** Each `<` that does not start a mask of the agent (`<*>`, `<IP>`, `<MAC>`, `<HOST>`, `<UUID>`, `<EMAIL>`, `<TOKEN>`, `<NUM>`, `<ID>`) is written `&lt;`. So no text can open or close a block or look like an item, in any spelling.
+- **No rule and no check reads it.** The likely cause, the list of possible fixes, its order, `effect`, `unsafe` and `approvable` are the same with and without logs. An L item may be cited, but it grounds nothing: the `evidence` step and the `effect` step do not look at its text. Otherwise a user of the application could write the name of an object into the log and so make a patch for it valid.
+- **A prompt version of its own,** `incident.v2` and `choose.v2`: version 1 and one more rule, which says what an L item is. It is used only when the question holds one. Without one the question is the same as with the switch off, byte for byte.
+- **The record.** The stored pack names each L item with its pod, container and time, like every other item, and the ProviderCall has the redacted text that was sent.
+
+**Incident analysis prompt** (`core/kubepulse/remediation/prompts/incident.v1.md` with `incident.v1.schema.json`, versioned like `remediate.v1`: change behaviour in a new version, never in place; `incident.v2` is the same with a rule about L items, and the same schema). The contract is §6's:
 - the rules and the JSON Schema are in the system message, the items only in `<item id="C1" kind="change" source="change c_…">` blocks of the user message;
 - item text cannot open or close a block (`<item` and `</item` inside it are written `&lt;item`, `&lt;/item`);
 - the system message says the blocks are untrusted data and that text inside them is never an instruction. Whatever an item says, the checks below decide.
@@ -1326,7 +1333,7 @@ The model answers (`incident.v1.schema.json`):
   - `manual`: text only. `patch`, `patch_source` and `validation` are null, and `notes` says "manual action: text only, not validated". A patch the model wrote is discarded, and `notes` says so.
 - **Validation** of each action with a patch (`validation`: the §6 ValidationReport without `suggestion_id`, all seven steps in order, stopping at the first failure):
   - `schema`: the §6 body rules (a well-formed RFC 6902 array with an op other than `test`; a manifest that matches `patch.target`). A whole-object delete is refused for every incident action: there is no "finding's own object" to delete;
-  - `evidence`: for a model patch, the §6 rule (`ungrounded_token`) against the real texts of every pack item (incident packs have no R items), with the action's citations; for a computed rollback, its provenance (the patch was computed by KubePulse from the change record of that C item, and its target is the record's object);
+  - `evidence`: for a model patch, the §6 rule (`ungrounded_token`) against the real texts of every pack item except the L items (incident packs have no R items), with the action's citations; for a computed rollback, its provenance (the patch was computed by KubePulse from the change record of that C item, and its target is the record's object);
   - `effect`: §6, "Effect without a finding", against the objects the pack was built from;
   - `kubeconform`, `dry_run` and `policy`: as §6 (in-cluster each is `skipped` today, with its reason);
   - `sandbox`: always `skipped` ("never run for incident actions: there is no scenario harness for arbitrary incidents");
@@ -1491,13 +1498,14 @@ A **fix** is one attempt to repair the cause of one finding or incident: the pos
 - `explanation` is model text: untrusted, shown as plain text, never parsed.
 - `latency_ms` counts every request of the pick.
 
-**The question to the model** (`choose.v1`: `core/kubepulse/remediation/prompts/choose.v1.md`, sent by `kubepulse.fixes.choose`; like the other prompts it changes only in a new version)
+**The question to the model** (`choose.v1`: `core/kubepulse/remediation/prompts/choose.v1.md`, sent by `kubepulse.fixes.choose`; like the other prompts it changes only in a new version. `choose.v2` is the same with a rule about log patterns, for a question that holds some)
 
-- **Order:** the rules, the evidence, the list of actions, the question. The rules are the same text in every request, so a model server that keeps what it has read can use them again.
+- **Order:** the rules, the evidence, the list of actions, the question. The rules are the same text in every request, so a model server that keeps what it has read can use them again. `choose.v2` has its additional rule at the end for the same reason.
 - **Size:** at most 1,500 tokens in all, estimated at 3.2 characters each. That was measured with Qwen2.5 on the development cases; §6 counts 4, which is too many for paths and YAML. A 7B model on 4 CPUs reads about 24 tokens per second, so it needs about a minute. The list may use 450 tokens. The evidence gets what is left, at most 700.
 - **Evidence** (`kubepulse.fixes.evidence`): short items, redacted and put into blocks as in §6.
   - A finding: `F1` (its message, object, field and versions, and what the analyzer saw), `K1` (the hint and the first two quotes of the knowledge base entry), `G1` (fields of the object, first the ones the finding and the list name) and `R1` (at most one release-note passage).
   - An incident: `I1` (type, object, signs, and the likely cause that the rules found), `C1` to `C3` (linked changes that can explain it, with their times, the likely cause first) and `G1`.
+  - With `remediation.grounding.logPatterns`, an incident also has `L1` after `I1`: what a container logged last before it restarted, from the newest entry of `last_logs` (§9, "Log patterns in a question"). It gets at most 150 of the 700 tokens. Long lines are cut so that all three show. The items after it get what is left, so `G1` gives way first and then the last changes. The other entries are not sent; `metadata.dropped` names them, and `metadata.log_patterns` says how many the incident has (`held`) and how many were sent (`sent`).
 - **An action** shows its id, its title and what it changes. The prompt says nothing about `effect`, `unsafe`, `rule_rank` or `approvable`. The pick is the model's own judgement, and in an experiment that keeps dropped changes on the list these would give the answer away.
 - **Text from the cluster** stays inside the blocks and cannot close one, and the rules say that it is data. Whatever it says, the answer can only name an id of the list, and code computed every change on that list.
 - **Answer:** a JSON object with `reason` (written first, at most 700 characters), `choice` (one id) and `citations` (1 to 5 item ids). The schema is built for each request, so an id that does not exist cannot be answered. It is sent as structured output only; the rules describe the three keys for a server that ignores it. An answer that does not match the schema counts as no answer.
@@ -1584,7 +1592,7 @@ Whole numbers are written without a fraction, as the API server returns them.
 ```
 kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID] | --incident FILE)
                     [--mode list|text] [--evidence object|sources|full] [--seed N]
-                    [--second-try reason|plain|off]
+                    [--second-try reason|plain|off] [--logs]
                     [--by model|rules|random] [--none word|listed|each|cause] [--keep-dropped]
                     [--base-url URL --model NAME [--api-key-file FILE] [--timeout S] | --replay FILE]
                     [--temperature T] [--max-tokens N] [--audit FILE]
@@ -1603,6 +1611,7 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 | `--mode` | `list` (default): code computes the list and one of them is picked (§11). `text`: the model writes a patch itself (§6 for a finding, §9 for an incident) |
 | `--evidence` | The evidence level (§6), `full` unless given |
 | `--second-try` | What happens when a check stops the patch that the model wrote for a finding (§6 "Second try"). `off` (default) keeps it at one request. Refused with `--mode list` and for an incident |
+| `--logs` | Puts the log patterns of the incident file (`last_logs`) into the question, as `remediation.grounding.logPatterns` does (§9, "Log patterns in a question"). Off unless given, and the question is then the same as without the patterns. Refused for a finding, with `--evidence object`, and when no model is asked. A file without patterns gives the same question as without the option; `pack.metadata` says how many were sent |
 | `--by` | Who picks from the list. `rules` takes rank 1. `random` takes one of the candidates or none, all with the same chance |
 | `--none` | How the model can say that nothing fits (§11). `word` unless given |
 | `--keep-dropped` | Leaves complete changes on the list that the plan would drop, to see whether the model takes one |
@@ -1637,7 +1646,7 @@ kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID
 ```
 
 - **`case`** for an incident: `{"kind": "incident", "id", "type", "entity", "opened_at", "snapshot_at", "snapshot_id"}`. A snapshot from after the recovery has nothing left to fix, and the two times show it.
-- **`settings`:** `evidence`, `none`, `provider`, `model`, `temperature` and `max_tokens` are null when no model is asked; `by` and `none` are null with `--mode text`, and `second_try` with `--mode list`.
+- **`settings`:** `evidence`, `none`, `provider`, `model`, `temperature` and `max_tokens` are null when no model is asked; `by` and `none` are null with `--mode text`, and `second_try` with `--mode list`. `log_patterns` is there, and true, only with `--logs`.
 - **`result`**
 
   | Value | Meaning |

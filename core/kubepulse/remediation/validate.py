@@ -47,7 +47,7 @@ from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.effect import Effect, check_finding, current_object
 from kubepulse.remediation.evidence import check_evidence
-from kubepulse.remediation.pack import GroundingPack, PackItem
+from kubepulse.remediation.pack import LOG_KIND, GroundingPack, PackItem
 from kubepulse.remediation.unsafe import check_unsafe, deletes_object, same_object
 from kubepulse.snapshot.model import Snapshot
 
@@ -309,8 +309,9 @@ def _skipped(name: str, config: ChainConfig, sandbox_detail: str = SANDBOX_HARNE
 
 def evidence_corpus(items: Sequence[PackItem]) -> tuple[str, dict[str, str]]:
     """(the real text of every item that grounds names, R items by id), as the evidence step reads
-    them: release-note passages ground less (data-formats §6, "R items")."""
-    corpus = "\n".join(item.text for item in items if item.kind != "release-note")
+    them: release-note passages ground less (data-formats §6, "R items"), and log patterns nothing, because
+    the users of an application can write them (§9, "Log patterns in a question")."""
+    corpus = "\n".join(item.text for item in items if item.kind not in ("release-note", LOG_KIND))
     notes = {item.id: item.text for item in items if item.kind == "release-note"}
     return corpus, notes
 

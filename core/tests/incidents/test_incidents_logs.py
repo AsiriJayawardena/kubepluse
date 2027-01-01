@@ -168,7 +168,7 @@ def test_an_incident_stored_before_the_field_reads_as_empty() -> None:
     assert Incident.from_dict(old).last_logs == ()
 
 
-def test_no_log_text_reaches_the_evidence_for_a_model() -> None:
+def test_no_log_text_reaches_the_evidence_for_a_model_unless_asked_for() -> None:
     engine = IncidentEngine()
     updates = [u for t in range(15, 200, 15) for u in evaluate(engine, t, logs(restart(t=10)))]
     incident = updates[0].incident

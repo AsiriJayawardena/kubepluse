@@ -11,6 +11,7 @@ import pytest
 from fixfixtures import World, s7, s14
 from kubepulse.cli import main
 from kubepulse.snapshot.writer import write_snapshot
+from logfixtures import REASON, crash, crash_log
 
 from conftest import S1_POSITIVE, SCHEMA_PATH, TEST_KB
 from openaistub import StubProvider, completion, error
@@ -211,6 +212,7 @@ def test_what_could_be_approved(tmp_path: Path, capsys: pytest.CaptureFixture[st
         (["--by", "rules", "--fix", str(TEST_KB)], "exists already"),
         (["--replay", str(SCHEMA_PATH)], "neither"),
         (["--replay", "missing.jsonl"], "missing.jsonl"),
+        (["--replay", str(SCHEMA_PATH), "--logs"], "--logs needs --incident"),
     ],
 )
 def test_options_that_make_no_sense_are_refused(
@@ -220,6 +222,32 @@ def test_options_that_make_no_sense_are_refused(
     captured = capsys.readouterr()
     assert why in captured.err
     assert captured.out == ""
+
+
+@pytest.mark.parametrize("option", [["--logs"], []])
+def test_the_log_patterns_of_the_file_go_to_the_model_only_when_asked(
+    option: list[str], tmp_path: Path
+) -> None:
+    command = incident(tmp_path, crash(crash_log()))
+    with StubProvider([pick("A1")]) as stub:
+        model = ["--base-url", stub.base_url, "--model", "stub"]
+        files = ["--audit", str(tmp_path / "audit.jsonl"), "--out", str(tmp_path / "result.json")]
+        assert main([*command, *model, *files, *option]) == 0
+    (request,) = stub.requests
+    assert (REASON in json.dumps(request.body)) is bool(option)
+    document = read(tmp_path / "result.json")
+    assert document["settings"].get("log_patterns", False) is bool(option)
+    assert document["calls"][0]["prompt_version"] == ("choose.v2" if option else "choose.v1")
+
+
+def test_log_patterns_need_a_model_and_more_than_the_lowest_evidence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = incident(tmp_path, crash(crash_log()))
+    assert main([*command, "--by", "rules", "--logs"]) == 2
+    assert "asks no model" in capsys.readouterr().err
+    assert main([*command, "--replay", "x", "--evidence", "object", "--logs"]) == 2
+    assert "an evidence level above object" in capsys.readouterr().err
 
 
 def test_an_incident_has_no_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

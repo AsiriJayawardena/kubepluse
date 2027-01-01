@@ -154,6 +154,7 @@ remediation:
   grounding:
     releaseNotes: {enabled: true, source: bundled}   # R items: top 3 passages of the bundled Kubernetes CHANGELOG index (1.24 onwards) for the releases in (current, target]; grounded packs only, never the E3 baseline; `bundled` is the only source (data-formats §6)
     maxContextTokens: 6000        # budget for the pack's item texts, at 4 characters per token
+    logPatterns: false            # true: what a container logged last before it restarted, as masked patterns, goes into the questions about an incident ("Log patterns in the questions" below; ADR-0014). Needs agent.logTemplates.enabled. With a hosted model the patterns leave the cluster
   suggest:
     secondTry: "off"              # "off" | reason. reason: when a check stops a patch that the model wrote, ask it once more and say why ("The second try" below; data-formats §6). Keep the quotes: YAML reads a bare off as false
   validation:
@@ -307,6 +308,16 @@ Core reaches a model server inside the cluster the way it reaches the metrics st
 - **Context.** The second prompt holds the first answer, so the model's context has to hold `grounding.maxContextTokens`, the instructions and `provider.maxTokens` twice. A server that refuses a prompt as too long costs the second try, not the suggestion.
 - **Self-metric:** `kubepulse_core_remediation_second_tries_total{result}` (`valid`, `invalid`, `insufficient_context`, `no_answer`, `no_time`).
 
+## Log patterns in the questions (`remediation.grounding.logPatterns`)
+
+When an application crashes, the reason is often only in its log. With this switch, "Explain with AI" and the pick of a fix (`remediation.fix`) tell the model what a container of the incident logged last before it restarted: at most three masked patterns each, for example `password authentication failed for user <*>` (data-formats §9, "Log patterns in a question"; ADR-0014). Suggestions for findings never have them.
+
+- **Off by default.** Masking is not perfect: the name of a customer that looks like an ordinary word stays readable. With a hosted model the patterns leave the cluster, and the operator has to choose that. Nobody has measured yet whether they help.
+- **It needs `agent.logTemplates.enabled`** (and `agent.enabled`), because the agent reads the logs. Without it the switch has no effect: no pattern is sent, not even one that an incident kept from before. The chart's notes and core's log warn about it, and nothing is refused. The combination is safe, and somebody who has to stop the reading of logs in a hurry should not have to find a second switch first.
+- **Chart only.** It cannot be changed at run time ("Runtime overrides" below), because it decides what leaves the cluster.
+- **What does not change:** the possible fixes, their order, what may be approved, and every check. No rule and no check reads the text.
+- **Cost:** a pick gets at most about 240 tokens longer, the rule about the patterns included, which is about 10 s on 4 CPUs (data-formats §11). In an analysis the patterns get at most a tenth of `maxContextTokens`. The limits stay what they are, so other evidence gives way when space is short.
+
 ## Pull-request mode (`remediation.gitops`)
 
 `remediation.mode: pull-request` lets people turn an eligible suggestion into a pull request (GitHub) or merge request (GitLab) in one repository (api.md, "Pull requests"). It never applies anything to the cluster and never merges.
@@ -444,7 +455,7 @@ A few keys can be changed while core runs, without a new Helm release (api.md, "
 
 - **`live`:** the replica that accepts the PUT applies the key at once; other replicas re-read the overrides every 10 s. New remediation and incident-analysis jobs use it; a running job keeps the provider it started with.
 - **`restart`:** stored at once, applied when each replica next starts, because the detectors, the risk thresholds and hysteresis of the evaluation loop and rollout recommender, and the incident engine are built at start-up (and the API's thresholds must match what the loop scores with). Until then the key shows `pending_restart`.
-- **Never writable:** credentials and where data goes (`remediation.provider.type`, `baseUrl`, `address`, `apiKeySecret`, `remediation.gitops.*`, `dashboard.*`, `canary.peersTokenSecret`), `remediation.redaction.enabled`, `remediation.validation.*`, every key of `remediation.fix` except `paused`, the `collection.*` URLs, `core.*` (storage, watch exclusions, the change journal), `security.*`, the agent and canary (the chart renders them into their own pods), `global.*`, `audit.*`, retention days, and everything else not in the table.
+- **Never writable:** credentials and where data goes (`remediation.provider.type`, `baseUrl`, `address`, `apiKeySecret`, `remediation.gitops.*`, `dashboard.*`, `canary.peersTokenSecret`), `remediation.grounding.logPatterns` (what leaves the cluster), `remediation.redaction.enabled`, `remediation.validation.*`, every key of `remediation.fix` except `paused`, the `collection.*` URLs, `core.*` (storage, watch exclusions, the change journal), `security.*`, the agent and canary (the chart renders them into their own pods), `global.*`, `audit.*`, retention days, and everything else not in the table.
 - **Validation:** the file with every stored override applied must load as the file itself does (types, bounds, enums, `extra="forbid"`, the cross-field rules above), and a detector list must pass the detector registry, or the PUT answers 422 and nothing is stored.
 - **Start-up:** core loads this file, reads the stored overrides, and applies those that are writable and valid against the current file one at a time in key order (each together with the ones accepted before it). An override that fails is skipped, logged with its key and the error class, and reported in `GET /settings` `rejected`, so an override a chart upgrade made invalid never stops core. The start-up checks that guard mounted files (the API key file, the dashboard token file) use this file's values, so an override can never make core refuse to start.
 - **Experiments:** overridden thresholds and detectors change what core scores. A run on a live cluster records the effective settings from `GET /settings` in its manifest (AGENTS.md rule 10).

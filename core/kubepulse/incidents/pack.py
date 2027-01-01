@@ -2,14 +2,15 @@
 incident analysis may cite.
 
 `build_incident_pack` is pure: it reads the incident and the inputs core gathers for it (Events,
-pod and node states, change records, detections, reduced objects, log templates, findings and KB
-entries) and never touches the cluster. It reuses the §6 pack parts (`remediation.pack`: object
-cleaning with credential scrubbing, the token estimate, `PackItem`) and the job's `Redactor`:
+pod and node states, change records, detections, reduced objects, findings and KB entries) and never
+touches the cluster. It reuses the §6 pack parts (`remediation.pack`: object cleaning with credential
+scrubbing, the token estimate, `PackItem`) and the job's `Redactor`:
 
 - every item is masked with the redactor before its size is counted, after the redactor has
   learned every object the pack may show (consistent placeholders across items);
 - ConfigMaps appear as key names only, never values, whatever the allowlist;
-- each C item says whether a rollback can be computed from it (`rollback.compute_rollback`).
+- each C item says whether a rollback can be computed from it (`rollback.compute_rollback`);
+- L items, the incident's `last_logs`, are there only when asked for (`log_patterns`, ADR-0014).
 
 Budget: I1 always goes in (cut only when it alone exceeds the budget). The other items are added in
 the priority order C, S, E, D, L, G, K while they fit; each that does not fit is named in
@@ -32,12 +33,12 @@ import yaml
 
 from kubepulse.graph.selectors import SelectorError, label_selector_from_map
 from kubepulse.incidents.links import change_document
+from kubepulse.incidents.logs import MAX_LOGS, describe, for_model
 from kubepulse.incidents.model import Incident, key_kind, node_key, node_name
 from kubepulse.incidents.rollback import compute_rollback
 from kubepulse.incidents.signals import (
     DetectionRecord,
     EventRecord,
-    LogTemplate,
     NodeState,
     PodState,
     WorkloadState,
@@ -46,6 +47,7 @@ from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.pack import (
     CHARS_PER_TOKEN,
+    LOG_KIND,
     TRUNCATED,
     EvidenceLevel,
     PackItem,
@@ -57,9 +59,14 @@ from kubepulse.remediation.pack import (
 PROMPT_VERSION: Final = "incident.v1"
 ORDER: Final = ("I", "E", "S", "C", "L", "D", "G", "K")
 PRIORITY: Final = ("C", "S", "E", "D", "L", "G", "K")
-CAPS: Final[Mapping[str, int]] = {"E": 10, "S": 5, "C": 10, "L": 10, "D": 5, "G": 8, "K": 3}
+CAPS: Final[Mapping[str, int]] = {"E": 10, "S": 5, "C": 10, "L": MAX_LOGS, "D": 5, "G": 8, "K": 3}
+LOG_SHARE: Final = 0.1  # of the budget, for all L items together
 MAX_NODE_LABELS: Final = 20
+# Why a pack has no L item.
 LOG_TEMPLATES_ABSENT: Final = "no log templates: agent.logTemplates is off, or core does not read them yet"
+LOGS_OFF: Final = "log patterns not sent: remediation.grounding.logPatterns is off"
+LOGS_NONE: Final = "no log patterns: the incident has no log from before a restart"
+LOGS_TOO_LONG: Final = "log patterns not sent: they did not fit"
 
 
 @dataclass
@@ -117,7 +124,7 @@ def incident_view(incident: Incident, workload: WorkloadState | None) -> dict[st
     view.pop("analyses", None)
     view.pop("triggers", None)
     view.pop("last_signal_at", None)
-    # Log text goes to a model only behind a switch of its own (ADR-0014, decision 5). There is none yet.
+    # Log text goes to a model only behind a switch of its own, as L items (ADR-0014, decision 5).
     view.pop("last_logs", None)
     # Planned maintenance (§9): `maintenance` (the cordon record, the node, when it ended) is evidence
     # for a tagged incident only; the flag repeats it. An untagged incident's I1, and so its prompt
@@ -289,10 +296,21 @@ def _detection_candidates(incident: Incident, detections: Iterable[DetectionReco
     return [_Candidate("D", "detection", f"detection {d.id}", d.to_dict()) for d in chosen[: CAPS["D"]]]
 
 
-def _log_candidates(templates: Sequence[LogTemplate]) -> list[_Candidate]:
-    chosen = sorted(templates, key=lambda t: (not t.new, -t.count, t.template))
+def _log_candidates(incident: Incident) -> list[_Candidate]:
+    """What containers logged last before a restart, newest first (`last_logs`)."""
     return [
-        _Candidate("L", "log-template", f"log template {t.entity}", t.to_dict()) for t in chosen[: CAPS["L"]]
+        _Candidate(
+            "L",
+            LOG_KIND,
+            describe(entry),
+            {
+                "pod": entry.pod,
+                "container": entry.container,
+                "restarted_at": entry.at,
+                "last_lines": [{"level": x.level, "text": for_model(x.text)} for x in entry.lines],
+            },
+        )
+        for entry in incident.last_logs[: CAPS["L"]]
     ]
 
 
@@ -388,6 +406,17 @@ def _kb_candidates(
     return out[: CAPS["K"]]
 
 
+def _about_logs(incident: Incident, switched_on: bool, sent: int) -> dict[str, Any]:
+    """How many log patterns the pack has and, without any, why."""
+    if sent:
+        return {"count": sent}
+    if switched_on:
+        note = LOGS_TOO_LONG if incident.last_logs else LOGS_NONE
+    else:
+        note = LOGS_OFF if incident.last_logs else LOG_TEMPLATES_ABSENT
+    return {"count": 0, "note": note}
+
+
 # ---------------------------------------------------------------- the builder
 
 
@@ -404,7 +433,7 @@ def build_incident_pack(
     detections: Sequence[DetectionRecord] = (),
     objects: Mapping[str, Mapping[str, Any]] | None = None,
     workload: WorkloadState | None = None,
-    log_templates: Sequence[LogTemplate] | None = None,
+    log_patterns: bool = False,
     findings: Sequence[Mapping[str, Any]] = (),
     kb_entries: Mapping[str, KBEntry] | None = None,
     level: EvidenceLevel = "full",
@@ -413,7 +442,8 @@ def build_incident_pack(
 
     `objects` maps object keys to reduced objects from the cache: the workload, its pods, the
     ConfigMaps they reference, the Services of the namespace and every Node. `changes` must hold the
-    incident's linked change records; `findings` its linked findings (with `kb_id`).
+    incident's linked change records; `findings` its linked findings (with `kb_id`). `log_patterns` adds the
+    incident's `last_logs` (ADR-0014).
     """
     objects = objects or {}
     missing: list[str] = []
@@ -422,7 +452,7 @@ def build_incident_pack(
         "S": _status_candidates(incident, pods, nodes),
         "E": _event_candidates(incident, events),
         "D": _detection_candidates(incident, detections),
-        "L": _log_candidates(log_templates or ()),
+        "L": _log_candidates(incident) if log_patterns else [],
         "K": _kb_candidates(incident, findings, kb_entries or {}, missing, level),
     }
     groups["G"], shown = _object_candidates(incident, pods, objects, missing)
@@ -443,10 +473,13 @@ def build_incident_pack(
     accepted: dict[str, list[tuple[_Candidate, str]]] = {letter: [] for letter in ORDER}
     dropped: list[str] = []
     for letter in PRIORITY:
+        most = max_context_tokens
+        if letter == "L":
+            most = min(most, used + int(max_context_tokens * LOG_SHARE))
         for candidate in groups[letter]:
             masked = _dump(redactor.value(candidate.value))
             cost = tokens(masked)
-            if used + cost > max_context_tokens:
+            if used + cost > most:
                 dropped.append(candidate.source)
                 continue
             used += cost
@@ -470,9 +503,7 @@ def build_incident_pack(
         "token_estimate": used,
         "dropped": dropped,
         "missing": missing,
-        "log_templates": {"count": len(accepted["L"])}
-        if log_templates
-        else {"count": 0, "note": LOG_TEMPLATES_ABSENT},
+        "log_templates": _about_logs(incident, log_patterns, len(accepted["L"])),
         "redaction": {
             "enabled": redactor.enabled,
             "mask": sorted(redactor.mask),

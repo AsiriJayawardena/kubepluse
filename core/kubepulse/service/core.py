@@ -466,6 +466,10 @@ class CoreService:
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
+        if self.settings.log_patterns_without_logs:
+            log.warning(
+                "remediation.grounding.logPatterns has no effect: it needs agent.logTemplates.enabled"
+            )
         # Blocking work runs through `asyncio.to_thread`; the default pool (cpu + 4 threads, and a
         # CPU-limited pod sees the node's CPUs) is too small for calls that mostly wait.
         self._loop.set_default_executor(

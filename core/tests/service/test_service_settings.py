@@ -9,7 +9,9 @@ import yaml
 
 from kubepulse.fixer.allow import MAX_PER_HOUR, AllowList
 from kubepulse.fixes.model import ACTIONS
+from kubepulse.fixes.policy import choose_config
 from kubepulse.incidents.engine import HUMAN_MANAGERS, MAINTENANCE_MAX_AGE_HOURS, IncidentConfig
+from kubepulse.remediation.analysis_jobs import analysis_config
 from kubepulse.service.settings import ConfigError, Settings, load_settings, parse_settings
 
 from conftest import CORE_DIR, REPO_ROOT
@@ -81,6 +83,29 @@ def test_the_second_try_is_off_and_plain_is_not_a_setting() -> None:
     assert asked.remediation.suggest.second_try == "reason"
     with pytest.raises(ConfigError):
         parse_settings({"remediation": {"suggest": {"secondTry": "plain"}}})
+
+
+@pytest.mark.parametrize(
+    ("switch", "agent", "sent", "warned"),
+    [
+        (False, {"logTemplates": {"enabled": True}}, False, False),
+        (True, {"logTemplates": {"enabled": True}}, True, False),
+        (True, {}, False, True),
+        (True, {"enabled": False, "logTemplates": {"enabled": True}}, False, True),
+    ],
+)
+def test_log_patterns_need_their_own_switch_and_an_agent_that_reads_logs(
+    switch: bool, agent: dict[str, object], sent: bool, warned: bool
+) -> None:
+    """A switch without an agent that reads logs has no effect, and it does not stop core."""
+    settings = parse_settings({"agent": agent, "remediation": {"grounding": {"logPatterns": switch}}})
+    assert (settings.log_patterns, settings.log_patterns_without_logs) == (sent, warned)
+    assert choose_config(settings).log_patterns is analysis_config(settings).log_patterns is sent
+
+
+def test_log_patterns_are_off_by_default() -> None:
+    assert Settings().remediation.grounding.log_patterns is False
+    assert Settings().log_patterns is False
 
 
 def test_the_listed_objects_read_like_the_flags_of_the_fixer() -> None:

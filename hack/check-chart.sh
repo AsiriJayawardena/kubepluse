@@ -195,6 +195,9 @@ render_and_validate "networkPolicies off" "$TMP/no-netpol.yaml" --set security.n
 render_and_validate "agent.otelcol.enabled and agent.logTemplates.enabled" "$TMP/mining.yaml" \
   --set agent.otelcol.enabled=true --set agent.logTemplates.enabled=true \
   --set-json 'platform.nodeCidrs=["10.0.0.0/8"]'
+render_and_validate "agent.logTemplates.enabled and remediation.grounding.logPatterns" "$TMP/patterns.yaml" \
+  --set agent.otelcol.enabled=true --set agent.logTemplates.enabled=true \
+  --set remediation.grounding.logPatterns=true --set-json 'platform.nodeCidrs=["10.0.0.0/8"]'
 render_and_validate "bundled VictoriaMetrics basic auth (defaults: metricsAuth on, otelcol on, no nodeCidrs)" "$TMP/vm-auth.yaml"
 render_and_validate "metricsAuth off with nodeCidrs" "$TMP/vm-noauth.yaml" \
   --set platform.metricsAuth.enabled=false --set-json 'platform.nodeCidrs=["10.0.0.0/8"]'
@@ -377,6 +380,10 @@ expect_present "defaults: agent gets nodes/stats (otelcol on)" "$TMP/defaults.ya
 expect_present "agent.otelcol.enabled grants nodes/stats" "$TMP/mining.yaml" 'nodes/stats'
 expect_absent "defaults: no /var/log/pods mount (log mining off)" "$TMP/defaults.yaml" 'path: /var/log/pods'
 expect_present "agent.logTemplates.enabled mounts /var/log/pods" "$TMP/mining.yaml" 'path: /var/log/pods'
+expect_present "defaults: no log patterns in the questions to a model" "$TMP/defaults.yaml" '^        logPatterns: false$'
+expect_present "remediation.grounding.logPatterns reaches core" "$TMP/patterns.yaml" '^        logPatterns: true$'
+py_check "remediation.grounding.logPatterns changes core's configuration only" \
+  hack/chart_checks.py same-but-config "$(native "$TMP/mining.yaml")" "$(native "$TMP/patterns.yaml")"
 expect_present "defaults render the core NetworkPolicy" "$TMP/defaults.yaml" '^kind: NetworkPolicy$'
 expect_absent "security.networkPolicies=false renders no NetworkPolicy" "$TMP/no-netpol.yaml" '^kind: NetworkPolicy$'
 expect_absent "approved fixes with networkPolicies=false: no NetworkPolicy for the fixer either" "$TMP/fixes-namespace.yaml" '^kind: NetworkPolicy$'

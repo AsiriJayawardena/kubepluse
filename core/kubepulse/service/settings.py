@@ -447,6 +447,7 @@ class ReleaseNotesConfig(_Model):
 class GroundingConfig(_Model):
     release_notes: ReleaseNotesConfig = Field(default_factory=ReleaseNotesConfig)
     max_context_tokens: int = Field(default=6000, ge=1)
+    log_patterns: bool = False  # read it as `Settings.log_patterns`
 
 
 class SuggestConfig(_Model):
@@ -648,6 +649,21 @@ class Settings(_Model):
     dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
     audit: AuditConfig = Field(default_factory=AuditConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
+
+    @property
+    def log_patterns(self) -> bool:
+        """Whether log patterns go into the questions to a model (ADR-0014): the switch is on and the agents
+        read logs. Whoever turns the agents' part off also stops the sending of what was stored before."""
+        return self.remediation.grounding.log_patterns and self._agents_read_logs
+
+    @property
+    def log_patterns_without_logs(self) -> bool:
+        """The switch is on and has no effect. Core says so when it starts."""
+        return self.remediation.grounding.log_patterns and not self._agents_read_logs
+
+    @property
+    def _agents_read_logs(self) -> bool:
+        return self.agent.enabled and self.agent.log_templates.enabled
 
     def excluded_resources(self) -> frozenset[str]:
         """`core.watch.excludeResources` plus the plurals that are excluded in code whatever the config."""

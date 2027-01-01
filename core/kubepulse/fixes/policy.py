@@ -15,7 +15,7 @@ from kubepulse.fixes.choose import ChooseConfig
 from kubepulse.fixes.follow import Paused
 from kubepulse.fixes.model import ACTIONS, Policy
 from kubepulse.service.address import service_of
-from kubepulse.service.settings import RemediationConfig
+from kubepulse.service.settings import RemediationConfig, Settings
 from kubepulse.store.fixes import Pause
 
 READY_S: Final = 30.0  # the fixer renews its Lease every few seconds
@@ -51,7 +51,8 @@ def why_no_model(config: RemediationConfig) -> str:
     return "off: the request asked for the fixed order"
 
 
-def choose_config(config: RemediationConfig) -> ChooseConfig:
+def choose_config(settings: Settings) -> ChooseConfig:
+    config = settings.remediation
     provider = config.provider
     return ChooseConfig(
         temperature=provider.temperature,
@@ -60,6 +61,7 @@ def choose_config(config: RemediationConfig) -> ChooseConfig:
         redaction_enabled=config.redaction.enabled,
         mask=tuple(config.redaction.mask),
         release_notes=config.grounding.release_notes.enabled,
+        log_patterns=settings.log_patterns,
     )
 
 

@@ -35,8 +35,8 @@ from kubepulse.fixes.for_incidents import IncidentCase
 from kubepulse.fixes.model import Candidate, DiffEntry, Plan
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
-from kubepulse.remediation.pack import EvidenceLevel, finding_key
-from kubepulse.remediation.prompt import CHOOSE, escape_block, load_sections
+from kubepulse.remediation.pack import LOG_KIND, EvidenceLevel, finding_key
+from kubepulse.remediation.prompt import CHOOSE, CHOOSE_LOGS, escape_block, load_sections
 from kubepulse.remediation.provider import (
     Attempt,
     LLMProvider,
@@ -75,7 +75,8 @@ class ChooseConfig:
     release_notes: bool = True
     level: EvidenceLevel = "full"
     none: NoneWay = "word"
-    prompt_version: str = CHOOSE
+    log_patterns: bool = False  # the last log of an incident as L1 (ADR-0014)
+    prompt_version: str = CHOOSE  # `Prepared.config` has the one that fits its evidence
 
     def params(self, *, structured_output: bool, attempt: int) -> dict[str, Any]:
         """ProviderCall `params` (data-formats §6)."""
@@ -161,7 +162,10 @@ class Prepared:
         """Which action? `ids` narrows the list down, and `after` is what was said before."""
         listed = {k: v for k, v in self.actions.items() if ids is None or k in ids}
         word = self.config.none == "word"
-        asked = [_fill("actions", actions=_blocks(listed)), _fill("pick_or_none" if word else "pick")]
+        asked = [
+            self._fill("actions", actions=_blocks(listed)),
+            self._fill("pick_or_none" if word else "pick"),
+        ]
         schema = _answer(
             {"reason": _text(MAX_REASON), "choice": _one_of([*listed, *([NONE] if word else [])])},
             self.evidence.ids,
@@ -173,30 +177,34 @@ class Prepared:
     def judge(self, candidate_id: str) -> Question:
         """Would this one action fix it?"""
         asked = [
-            _fill("actions", actions=_blocks({candidate_id: self.actions[candidate_id]})),
-            _fill("judge"),
+            self._fill("actions", actions=_blocks({candidate_id: self.actions[candidate_id]})),
+            self._fill("judge"),
         ]
         answer = {"reason": _text(SHORT_ANSWER), "answer": _one_of(["yes", "no"])}
         return self._question(asked, _answer(answer, self.evidence.ids))
 
     def cause(self) -> Question:
-        return self._question([_fill("cause")], _answer({"cause": _text(SHORT_ANSWER)}, self.evidence.ids))
+        asked = [self._fill("cause")]
+        return self._question(asked, _answer({"cause": _text(SHORT_ANSWER)}, self.evidence.ids))
 
     def _question(self, asked: Sequence[str], schema: Mapping[str, Any]) -> Question:
         items = "\n\n".join(
             f'<item id="{item.id}" kind="{item.kind}">\n{escape_block(item.text, actions=True)}\n</item>'
             for item in self.evidence.sent
         )
-        messages = (_said("system", _fill("system")), _said("user", _fill("evidence", items=items), *asked))
-        return Question(messages, schema)
+        rules, evidence = self._fill("system"), self._fill("evidence", items=items)
+        return Question((_said("system", rules), _said("user", evidence, *asked)), schema)
+
+    def _fill(self, section: str, **values: str) -> str:
+        return _fill(section, self.config.prompt_version, **values)
 
 
 def _said(role: Literal["system", "user", "assistant"], *parts: str) -> Message:
     return {"role": role, "content": "\n\n".join(parts)}
 
 
-def _fill(section: str, **values: str) -> str:
-    text = load_sections(CHOOSE)[section]
+def _fill(section: str, version: str, **values: str) -> str:
+    text = load_sections(version)[section]
     for name, value in values.items():
         text = text.replace("{{" + name + "}}", value)
     return text
@@ -264,7 +272,9 @@ def _prepare(
     config: ChooseConfig,
     evidence: Callable[[Redactor, int], Evidence],
     *about: Mapping[str, Any] | None,
+    logs: bool = False,
 ) -> Prepared:
+    """`logs` says that the evidence may hold a log, so there must be room for the rule about it."""
     if not plan.candidates:
         raise ValueError("there is nothing to choose from")
     # Every name the prompt may show is learned before anything is masked, so it gets one placeholder.
@@ -286,13 +296,18 @@ def _prepare(
         none_id = f"A{len(actions) + 1}"
         place = random.Random(f"none {plan.order_seed}").randint(0, len(actions))  # noqa: S311 - an order
         rows = [*actions.items()]
-        actions = dict([*rows[:place], (none_id, _fill("none")), *rows[place:]])
+        actions = dict([*rows[:place], (none_id, _fill("none", CHOOSE)), *rows[place:]])
 
-    fixed = "".join(_fill(name) for name in ("system", "evidence", "actions", "pick_or_none"))
+    version = CHOOSE_LOGS if logs else CHOOSE
+    fixed = "".join(_fill(name, version) for name in ("system", "evidence", "actions", "pick_or_none"))
     if config.none == "cause":
-        fixed += _fill("cause") + SHORT_ANSWER * "x"
+        fixed += _fill("cause", version) + SHORT_ANSWER * "x"
     left = PROMPT_TOKENS - estimate_tokens(fixed + _blocks(actions))
-    return Prepared(plan, config, evidence(redactor, min(MAX_TOKENS, left)), redactor, actions, none_id)
+    found = evidence(redactor, min(MAX_TOKENS, left))
+    if not any(item.kind == LOG_KIND for item in found.sent):
+        version = CHOOSE  # nothing in the question is a log
+    config = dataclasses.replace(config, prompt_version=version)
+    return Prepared(plan, config, found, redactor, actions, none_id)
 
 
 def prepare_finding(
@@ -323,10 +338,13 @@ def prepare_incident(plan: Plan, case: IncidentCase, config: ChooseConfig) -> Pr
     """The prompt for an incident's plan. Blocking (CPU): call it in a thread."""
 
     def evidence(redactor: Redactor, budget: int) -> Evidence:
-        return incident_evidence(case, plan, redactor, budget=budget, level=config.level)
+        return incident_evidence(
+            case, plan, redactor, budget=budget, level=config.level, log_patterns=config.log_patterns
+        )
 
     changed = (case.snapshot.get(change.object) for change in case.changes)
-    return _prepare(plan, case.snapshot, config, evidence, case.workload, *changed)
+    logs = config.log_patterns and config.level != "object" and bool(case.incident.last_logs)
+    return _prepare(plan, case.snapshot, config, evidence, case.workload, *changed, logs=logs)
 
 
 # ---------------------------------------------------------------- the pick

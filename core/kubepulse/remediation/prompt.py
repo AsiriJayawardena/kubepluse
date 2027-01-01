@@ -5,7 +5,8 @@ pack, data-formats §9) render the same way: a system section with the rules and
 `<name>.v<N>.schema.json`, and a user section with the items. `choose.v1` (the pick of a fix, data-formats
 §11) has sections of its own and a schema per request: `kubepulse.fixes.choose` puts it together.
 `again.v1` holds the second question of a suggestion, which follows the first one and its answer
-(`kubepulse.remediation.again`).
+(`kubepulse.remediation.again`). `incident.v2` and `choose.v2` are version 1 and a rule about log patterns
+(ADR-0014): only a question that holds log patterns uses them.
 
 Pack items go into delimited data blocks only:
 
@@ -36,6 +37,9 @@ PROMPTS_DIR: Final = Path(__file__).resolve().parent / "prompts"
 REMEDIATE: Final = "remediate.v1"
 INCIDENT: Final = "incident.v1"
 CHOOSE: Final = "choose.v1"
+# The same and a rule about log patterns, for a question that holds some (ADR-0014).
+INCIDENT_LOGS: Final = "incident.v2"
+CHOOSE_LOGS: Final = "choose.v2"
 AGAIN: Final = "again.v1"
 
 

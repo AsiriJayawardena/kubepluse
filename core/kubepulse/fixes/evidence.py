@@ -4,12 +4,15 @@ A small model on CPUs spends most of its time reading, so the pick gets a few sh
 whole objects of a §6 pack. `finding_evidence` and `incident_evidence` are pure. Every text is redacted
 before its size is counted, and what does not fit is cut or left out, the least important item first. The
 redactor they get must have learned the objects already (`kubepulse.fixes.choose` does that).
+
+`L1`, what a container logged last before it restarted, is there only when asked for (ADR-0014). It comes
+after the problem and before the changes, so what follows gives way when space is short.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -22,11 +25,13 @@ from kubepulse.fixes.for_incidents import IncidentCase
 from kubepulse.fixes.model import Plan
 from kubepulse.graph.paths import get_path
 from kubepulse.incidents.links import ChangeView
-from kubepulse.incidents.model import CLUSTER, Incident, parse_time
+from kubepulse.incidents.logs import describe, for_model
+from kubepulse.incidents.model import CLUSTER, Incident, LastLog, parse_time
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.gitops.jsonpatch import parse_pointer
 from kubepulse.remediation.pack import (
+    LOG_KIND,
     EvidenceLevel,
     PackItem,
     clean_object,
@@ -41,13 +46,23 @@ from kubepulse.snapshot.model import Snapshot
 CHARS_PER_TOKEN: Final = 3.2  # Qwen2.5 on the prompts of the development cases
 MAX_TOKENS: Final = 700
 # What one item may use of that. Items come in this order, so the last ones get what is left.
-SHARE: Final[Mapping[str, int]] = {"F1": 260, "K1": 230, "I1": 260, "C1": 90, "C2": 90, "C3": 90, "G1": 170}
+SHARE: Final[Mapping[str, int]] = {
+    "F1": 260,
+    "K1": 230,
+    "I1": 260,
+    "L1": 150,
+    "C1": 90,
+    "C2": 90,
+    "C3": 90,
+    "G1": 170,
+}
 RELEASE_NOTE: Final = 110
 LEAST: Final = 30  # an item cut shorter than this says nothing
 TAGS: Final = 14  # the block around an item
 MAX_CHANGES: Final = 3
 MAX_QUOTES: Final = 2
 LONG: Final = 200  # characters of one value
+LOG_LINES: Final = (LONG, 150, 120, 90, 60)  # characters of one log line: the first that lets all of them fit
 WIDE: Final = 100  # a value shorter than this is one line; a longer one gets a line per field
 # Fields of a workload that say nothing about why it fails.
 NOISE: Final = frozenset(
@@ -312,9 +327,11 @@ def incident_evidence(
     *,
     budget: int = MAX_TOKENS,
     level: EvidenceLevel = "full",
+    log_patterns: bool = False,
 ) -> Evidence:
     """What the model reads about an incident. Level `object` has the object and its signs, `sources` adds
-    the linked changes and what the pod says, and `full` the likely cause that the rules found."""
+    the linked changes, what the pod says and, with `log_patterns`, what a container logged last, and `full`
+    the likely cause that the rules found."""
     incident, workload = case.incident, case.workload
     changes = case.suspects[:MAX_CHANGES] if level != "object" else ()
     items = _Items(redactor, budget)
@@ -330,13 +347,42 @@ def incident_evidence(
             cause = cause.replace(change.id, f"C{number}")
         lines.insert(1, items.text("likely cause, by fixed rules", cause, 2 * LONG))
     items.add("I1", "incident", f"incident {incident.id}", lines, SHARE["I1"])
+    about_logs = {}
+    if log_patterns and level != "object":
+        about_logs = {
+            "log_patterns": {"held": len(incident.last_logs), "sent": _add_log(items, incident.last_logs)}
+        }
     for number, change in enumerate(changes, start=1):
         text = items.redactor.text(_told(change, first))
         items.add(f"C{number}", "change", f"change {change.id}", [text], SHARE[f"C{number}"])
     if workload is not None:
         changed = {f for c in changes if c.object == incident.entity_key for f in c.fields}
         _add_object(items, workload, changed | _named_by(plan, workload))
-    return items.done(level)
+    return items.done(level, **about_logs)
+
+
+def _add_log(items: _Items, logs: Sequence[LastLog]) -> int:
+    """L1: the newest log, as quoted lines. Long ones are cut, so that each of them shows. Returns how many
+    logs were sent; the record names the others as dropped."""
+    if not logs:
+        return 0
+    newest, *older = logs
+    container = items.redactor.text(in_line(for_model(newest.container), 63))
+    said = [
+        (line.level, items.redactor.text(for_model(line.text)).replace('"', "'")) for line in newest.lines
+    ]
+    room, lines = min(SHARE["L1"], items.left - TAGS), [""]
+    for most in LOG_LINES:
+        lines = [f"{container} logged this last before it restarted at {newest.at}:"]
+        lines += [
+            f'- {"" if level == "unknown" else f"{level}: "}"{cut(text, most)}"' for level, text in said
+        ]
+        if estimate_tokens("\n".join([*lines, ""])) < room:
+            break
+    before = len(items.sent)
+    items.add("L1", LOG_KIND, describe(newest), lines, SHARE["L1"])
+    items.dropped += [describe(entry) for entry in older]
+    return len(items.sent) - before
 
 
 def _first_sign(incident: Incident) -> str:

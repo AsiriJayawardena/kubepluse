@@ -32,7 +32,6 @@ from kubepulse.incidents import (
     Incident,
     IncidentEngine,
     Inputs,
-    LogTemplate,
     Maintenance,
     WorkloadState,
     build_incident_pack,
@@ -279,9 +278,6 @@ def test_node_incident_pack_has_node_status_events_and_detections() -> None:
     result = engine.evaluate(at(60), Inputs(nodes=nodes, detections=[det], events=events(node_event)))
     (update,) = result.updates
     incident: Incident = update.incident
-    templates = [
-        LogTemplate("/Node//worker-2", "kubelet: <*> PLEG is not healthy", 4, ts(40), ts(55), True),
-    ]
     pack = build_incident_pack(
         incident,
         redactor=Redactor(),
@@ -290,14 +286,12 @@ def test_node_incident_pack_has_node_status_events_and_detections() -> None:
         detections=[det],
         events=events(node_event),
         objects={"/Node//worker-2": reduced(down)},
-        log_templates=templates,
     )
-    assert pack.ids == ["I1", "E1", "S1", "L1", "D1", "G1"]
+    assert pack.ids == ["I1", "E1", "S1", "D1", "G1"]
     status = yaml.safe_load(pack.items[2].text)
     assert status["agent"] == "silent"
     assert {c["type"]: c["status"] for c in status["conditions"]}["Ready"] == "Unknown"
-    assert pack.items[4].source == "detection d_3f2a9c1b7e6d5a40"
-    assert pack.metadata["log_templates"] == {"count": 1}
+    assert pack.items[3].source == "detection d_3f2a9c1b7e6d5a40"
     assert "worker-2" not in all_texts(pack.sent)
 
 

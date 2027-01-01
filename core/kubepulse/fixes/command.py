@@ -82,6 +82,7 @@ class Options:
     seed: int = 0  # for the order of the list, the random pick and the model
     keep_dropped: bool = False
     second_try: SecondTry = "off"  # a written patch that a check stopped: `off` keeps it at one request
+    log_patterns: bool = False  # the `last_logs` of the incident go into the question (ADR-0014)
     policy: Policy = ADVICE_ONLY
     temperature: float = 0.2
     max_tokens: int | None = None  # None: LIST_TOKENS or TEXT_TOKENS
@@ -102,6 +103,7 @@ class Options:
             seed=self.seed,
             level=self.level,
             none=self.none,
+            log_patterns=self.log_patterns,
         )
 
 
@@ -295,15 +297,19 @@ class StoredIncident:
             max_tokens=options.answer_tokens,
             seed=options.seed,
             level=options.level,
+            log_patterns=options.log_patterns,
         )
         prepared = prepare(self.pack_inputs(), config)
+        version = prepared.pack.prompt_version
 
         async def audit(attempt: Attempt, number: int) -> None:
             record = call_record(
                 attempt,
                 provider,
                 kind="incident_analysis",
-                params=config.params(structured_output=attempt.structured_output, attempt=number),
+                params=config.params(
+                    structured_output=attempt.structured_output, attempt=number, prompt_version=version
+                ),
                 prompt_sha256=prepared.prompt_sha256,
                 prompt_redacted=prepared.prompt_redacted,
                 analysis_id=analysis_id,
@@ -322,7 +328,7 @@ class StoredIncident:
             incident_id=self.case.incident.id,
             provider=provider.name,
             model=outcome.model or provider.model,
-            prompt_version=config.prompt_version,
+            prompt_version=version,
             body=checked.body,
             created_at=utc_now(),
         )
@@ -399,6 +405,8 @@ async def remediate(
         raise InputError("a model has to answer, and none is given")
     if options.second_try != "off" and not (options.mode == "text" and isinstance(case, StoredFinding)):
         raise InputError("a second try is for a patch that a model writes for a finding")
+    if options.log_patterns and not isinstance(case, StoredIncident):
+        raise InputError("only an incident has log patterns")
     empty = ("result", "plan", "pack", "choice", "suggestion", "analysis", "validation", "tries", "fix")
     document: dict[str, Any] = {
         "format": FORMAT,
@@ -435,7 +443,7 @@ async def _pick(case: Case, options: Options, provider: LLMProvider | None, call
         listed["pack"] = prepared.evidence.stored()
 
         async def audit(question: Question, attempt: Attempt, number: int) -> None:
-            record = pick_call(question, attempt, number, provider=provider, config=options.choose)
+            record = pick_call(question, attempt, number, provider=provider, config=prepared.config)
             calls.add(record, question.messages)
 
         choice = await ask(prepared, provider, on_attempt=audit)
@@ -493,4 +501,6 @@ def _settings(options: Options, provider: LLMProvider | None) -> dict[str, Any]:
         "model": provider.model if provider else None,
         "temperature": options.temperature if provider else None,
         "max_tokens": options.answer_tokens if provider else None,
+        # Only when it is on, so that the output of every other run stays what it was.
+        **({"log_patterns": True} if options.log_patterns else {}),
     }

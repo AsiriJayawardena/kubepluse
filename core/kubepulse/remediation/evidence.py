@@ -13,6 +13,9 @@ Release-note items (R) are public text, not the cluster, so they ground less tha
 names, namespaces, kinds and API groups must appear in F, K or G, so a passage cannot retarget a
 patch at an object the cluster evidence never showed. The detail names such tokens.
 
+Log patterns (L items of an incident) ground nothing: the users of an application can write them
+(`validate.evidence_corpus` leaves them out).
+
 A field that the Kubernetes API defines at that path for the target's built-in kind is not an
 invented name, so it needs no evidence (`kinds.py`). Map keys (labels, `data`, resource names),
 object names, namespaces, kinds and API groups always do.

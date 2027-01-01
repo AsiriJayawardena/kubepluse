@@ -461,6 +461,10 @@ remediation:
       enabled: true
       source: bundled
     maxContextTokens: 6000
+    # true: the last masked log patterns of a container before it restarted go into the questions about an
+    # incident ("Explain with AI" and the pick of a fix). Needs agent.logTemplates.enabled; without it this has
+    # no effect. With a hosted model the patterns leave the cluster (README, Log patterns in the questions).
+    logPatterns: false
   suggest:
     # "off" | reason. reason: when a check stops a patch that the model wrote, ask it once more and say why. Off by
     # default: with the in-cluster model it repaired no patch and took twice as long (docs/specs/config.md). Keep

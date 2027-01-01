@@ -702,7 +702,7 @@ class FixController:
         why = why_no_model(config)
         if fix.ask_model and asks_model(config) and case.prepare is not None:
             try:
-                prepared = await asyncio.to_thread(case.prepare, choose_config(config))
+                prepared = await asyncio.to_thread(case.prepare, choose_config(self.settings))
             except Exception as exc:  # noqa: BLE001 - the list is worth more than the pick
                 log.warning("fix %s: no question to the model (%s)", fix_id, exc.__class__.__name__)
                 why = f"internal error ({exc.__class__.__name__})"

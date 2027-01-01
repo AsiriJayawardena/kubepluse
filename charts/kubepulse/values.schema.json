@@ -524,7 +524,8 @@
                 "source": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "bundled = CHANGELOG index shipped in the image."}
               }
             },
-            "maxContextTokens": {"type": "integer", "minimum": 1}
+            "maxContextTokens": {"type": "integer", "minimum": 1},
+            "logPatterns": {"type": "boolean", "description": "Masked log patterns from before a restart in the questions about an incident (ADR-0014). Needs agent.logTemplates.enabled."}
           }
         },
         "suggest": {

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from fixcore import APPLIED, V1, V2, Bench, NotPossible, image, made, new_pods, refused, web
+from fixcore import APPLIED, V1, V2, Bench, NotPossible, bench, image, made, new_pods, refused, web
 from fixfixtures import s4, s14
 from kubepulse.fixes.refusals import Approval
 from kubepulse.remediation.jobs import JobRefused
@@ -19,6 +19,7 @@ from kubepulse.remediation.provider import ProviderError
 from kubepulse.service.crds import REMEDIATION_FIXES
 from kubepulse.service.kube import KubeApiError
 from kubepulse.store.fixes import IN_HAND, Change, Step
+from logfixtures import REASON, crash, crash_log
 
 PAUSED = "remediation.fix.paused"
 
@@ -65,6 +66,22 @@ def test_the_model_picks(tmp_path: Path) -> None:
     assert fix["pack"]["items"]
     [call] = b.store.list_provider_calls(fix_id=b.fix_id)
     assert (call["kind"], call["fix_id"]) == ("fix_choice", b.fix_id)
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_the_model_reads_the_last_log_only_with_the_switch(tmp_path: Path, switch: bool) -> None:
+    answer = {"reason": "v2 cannot log in.", "choice": "A1", "citations": ["L1" if switch else "I1"]}
+    b = bench(tmp_path, crash(crash_log()), "shop", answers=[answer])
+    b.config["agent"] = {"logTemplates": {"enabled": True}}
+    b.config["remediation"]["grounding"] = {"logPatterns": switch}
+    b.restart_core()
+    fix = b.plan()
+    version = "choose.v2" if switch else "choose.v1"
+    assert (fix["choice"]["by"], fix["choice"]["prompt_version"]) == ("model", version)
+    assert ("L1" in [i["id"] for i in fix["pack"]["items"]]) is switch
+    [call] = b.store.list_provider_calls(fix_id=b.fix_id)
+    assert call["params"]["prompt_version"] == version
+    assert (REASON in call["prompt_redacted"]) is switch
 
 
 @pytest.mark.parametrize(

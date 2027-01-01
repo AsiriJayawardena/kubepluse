@@ -367,6 +367,34 @@ fails, which helps only when core used the provider within that time. `mode: dns
 `Host` header, the TLS server name and the certificate check stay the URL's host (`docs/specs/config.md`,
 "Reaching the model provider").
 
+### Log patterns in the questions
+
+When an application crashes, the reason is often only in its log. The model does not see logs unless you turn
+on both of these:
+
+```yaml
+agent:
+  logTemplates:
+    enabled: true      # the agents read container logs on the node and mask them
+remediation:
+  grounding:
+    logPatterns: true  # the last patterns before a restart go into the questions
+```
+
+A question about an incident ("Explain with AI" and the pick of a fix) then has what a container of it logged
+last before it restarted: at most three patterns each, such as `password authentication failed for user <*>`.
+Raw log lines stay on the node. The patterns pass the redaction layer a second time, and the audit log keeps
+what was sent.
+
+- **Both are off by default.** Masking is not perfect: the name of a customer that looks like an ordinary word
+  stays readable. With a hosted model the patterns leave the cluster. With the in-cluster model they do not.
+- **`logPatterns` without `agent.logTemplates.enabled` has no effect.** The chart renders, and the notes after the
+  install and core's log say so. It is harmless, and somebody who has to stop the reading of logs in a hurry can
+  do that with one value.
+- **Only here.** The dashboard cannot turn it on (`docs/specs/config.md`, "Runtime overrides").
+- **It changes only what the model reads.** Code still works out the possible fixes, no rule and no check reads
+  a log, and a person approves each change.
+
 ## In-cluster model
 
 `remediation.localModel.enabled=true` runs a small language model inside the cluster, so "Suggest a
@@ -823,7 +851,7 @@ under `/host`, and single files use hostPath type `File`, directories `Directory
 | `/var/lib/kubelet/kubeadm-flags.env` | read-only | agent | kubelet flags on kubeadm (`hostPaths.kubeadmFlagsEnv`; set `false` where the file does not exist) |
 | `/etc/default/kubelet` | read-only | agent | `KUBELET_EXTRA_ARGS` on Debian-family nodes (`hostPaths.etcDefaultKubelet`; set `false` where absent) |
 | `/etc/kubernetes/manifests` | read-only | agent | static-pod images and flags (key, cert and token values are redacted) (`agent.facts.readStaticPods`) |
-| `/var/log/pods` | read-only | agent | log-template mining; raw lines never leave the node. Mounted only when `agent.logTemplates.enabled` (default `false`; one read-only mount per entry of `agent.logTemplates.paths`, which must be under `/var/log`). The agent never follows symlinks out of the mounted paths |
+| `/var/log/pods` | read-only | agent | log-template mining; raw lines never leave the node. Mounted only when `agent.logTemplates.enabled` (default `false`; one read-only mount per entry of `agent.logTemplates.paths`, which must be under `/var/log`). The agent never follows symlinks out of the mounted paths. Masked patterns reach a model only with `remediation.grounding.logPatterns` ([Log patterns in the questions](#log-patterns-in-the-questions)) |
 | `/etc/cni/net.d` | read-only | agent | CNI configuration file names and MTU |
 | `/proc/sys/kernel/random/boot_id` | read-only | agent | reboot detection (upgrade window) |
 | `/var/lib/kubepulse` | read-write | agent, otelcol | upgrade-window state (`window.json`), Drain state, and the otelcol write-ahead log under `agent.otelcol.queueDir`; `DirectoryOrCreate` |

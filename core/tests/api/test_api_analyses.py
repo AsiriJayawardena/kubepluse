@@ -31,6 +31,7 @@ from kubepulse.service.core import CoreService, RuntimeOptions
 from kubepulse.service.settings import parse_settings
 from kubepulse.store.db import sqlite_engine, upgrade
 from kubepulse.store.repo import Store
+from logfixtures import POD, REASON, crash_log
 
 from conftest import KEEP_ALL, SCHEMA_PATH, TEST_KB
 from kubefake import FakeKubeClient
@@ -158,6 +159,51 @@ def ready(client: TestClient) -> None:
 def replay_env(tmp_path: Path) -> Iterator[Env]:
     env = Env(tmp_path, ReplayProvider())
     yield env
+    env.store.close()
+
+
+# ---------------------------------------------------------------- log patterns (ADR-0014)
+
+
+@pytest.mark.parametrize(("switch", "version"), [(True, "incident.v2"), (False, "incident.v1")])
+def test_log_patterns_reach_the_model_only_with_the_switch(
+    tmp_path: Path, switch: bool, version: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """From the store to the audit, as core runs: the agents read logs, and the switch decides the rest."""
+    config = {
+        "agent": {"enabled": True, "logTemplates": {"enabled": True}},
+        "remediation": {"grounding": {"logPatterns": switch}},
+    }
+    env = Env(tmp_path, ReplayProvider(), config=config)
+    env.store.save_incidents([{**env.incident, "last_logs": [crash_log()]}])
+    with TestClient(env.app) as client:
+        ready(client)
+        env.record(api_answer(citations=["I1", "L1"] if switch else ["I1"]))
+        job = env.finished(client, env.post(client).json()["id"])
+        assert (job["state"], job["outcome"], job["prompt_version"]) == ("completed", "ok", version), job
+        assert job["analysis"]["prompt_version"] == version
+        sent = [i for i in job["pack"]["items"] if i["id"] == "L1"]
+        assert [i["source"] for i in sent] == (
+            [f"last log of web in {POD} at {crash_log()['at']}"] if switch else []
+        )
+        [item] = client.get("/api/v1/audit", params={"type": "provider_call"}, headers=AUTH).json()["items"]
+        record = item["provider_call"]
+        assert record["params"]["prompt_version"] == version
+        assert (REASON in record["prompt_redacted"]) is switch
+    assert "logPatterns has no effect" not in caplog.text
+    env.store.close()
+
+
+def test_core_says_when_the_switch_has_no_effect(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    config = {"remediation": {"grounding": {"logPatterns": True}}}
+    env = Env(tmp_path, ReplayProvider(), config=config)
+    env.store.save_incidents([{**env.incident, "last_logs": [crash_log()]}])
+    with TestClient(env.app) as client:
+        ready(client)
+        prepared = env.core.analyses.prepare(env.incident_id)
+    assert prepared is not None
+    assert prepared.pack.prompt_version == "incident.v1"
+    assert "remediation.grounding.logPatterns has no effect" in caplog.text
     env.store.close()
 
 

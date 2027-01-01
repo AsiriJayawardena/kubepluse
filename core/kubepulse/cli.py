@@ -7,7 +7,7 @@ kubepulse analyze (--snapshot DIR | --from-manifests DIR [--nodes-from DIR]) --t
 kubepulse diff A B [--format json|md] [--include-status]
 kubepulse remediate --snapshot DIR (--target 1.NN [--current 1.NN] [--finding ID] | --incident FILE)
                     [--mode list|text] [--by model|rules|random] [--second-try reason|plain|off] [--seed N]
-                    [--out FILE] [--fix FILE]
+                    [--logs] [--out FILE] [--fix FILE]
                     [--base-url URL --model NAME [--api-key-file FILE] --audit FILE | --replay FILE]
                     (every option: `kubepulse remediate --help` and data-formats §12)
 kubepulse kb validate DIR [--schema FILE] [--output text|json]
@@ -272,7 +272,11 @@ def _remediate_misuse(args: argparse.Namespace) -> str | None:
         return (
             "--second-try needs --mode text and --target: it is for a patch that a model writes for a finding"
         )
-    if not asks and (given or args.none or args.audit or args.evidence):
+    if args.logs and not (args.incident and args.evidence != "object"):
+        return (
+            "--logs needs --incident, and an evidence level above object: only an incident has log patterns"
+        )
+    if not asks and (given or args.none or args.audit or args.evidence or args.logs):
         return f"--by {args.by} asks no model: leave out the options for one"
     if asks and not given:
         return (
@@ -365,6 +369,7 @@ def _cmd_remediate(args: argparse.Namespace) -> int:
         seed=args.seed,
         keep_dropped=args.keep_dropped,
         second_try=args.second_try or "off",
+        log_patterns=args.logs,
         policy=policy,
         temperature=args.temperature,
         max_tokens=args.max_tokens,
@@ -436,6 +441,11 @@ def _add_remediate_parser(commands: Any) -> None:
         choices=SECOND_TRIES,
         help="--mode text: when a check stops the patch, ask once more and say why (reason), or only that "
         "it was not accepted (plain), or keep it at one request (off, the default)",
+    )
+    p.add_argument(
+        "--logs",
+        action="store_true",
+        help="Put the log patterns of the incident file into the question (off unless given)",
     )
     p.add_argument(
         "--seed",

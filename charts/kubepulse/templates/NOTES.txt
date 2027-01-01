@@ -51,6 +51,17 @@ instead, with no buffering; add a scrape job for it to your Prometheus.
 The LLM provider key comes from Secret {{ .Values.remediation.provider.apiKeySecret }} (key apiKey) in
 {{ include "kubepulse.systemNamespace" . }}; core does not start without it.
 {{- end }}
+{{- if .Values.remediation.grounding.logPatterns }}
+{{- if and .Values.agent.enabled .Values.agent.logTemplates.enabled }}
+
+remediation.grounding.logPatterns=true: the last masked log patterns of a container that restarted are sent to
+the model with a question about its incident{{ if not .Values.remediation.localModel.enabled }}. With a hosted model they leave the cluster{{ end }}.
+{{- else }}
+
+WARNING: remediation.grounding.logPatterns=true has no effect, because no agent reads container logs. Set
+agent.logTemplates.enabled=true{{ if not .Values.agent.enabled }} and agent.enabled=true{{ end }}, or turn logPatterns off.
+{{- end }}
+{{- end }}
 {{- if .Values.remediation.localModel.enabled }}
 {{- $lm := include "kubepulse.localModel" . | fromYaml }}
 

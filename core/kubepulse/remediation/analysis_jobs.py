@@ -87,6 +87,7 @@ def analysis_config(settings: Settings) -> AnalysisConfig:
         max_context_tokens=cfg.grounding.max_context_tokens,
         redaction_enabled=cfg.redaction.enabled,
         mask=tuple(cfg.redaction.mask),
+        log_patterns=settings.log_patterns,
         chain=ChainConfig(
             kubeconform=cfg.validation.kubeconform,
             dry_run=cfg.validation.dry_run,
@@ -247,7 +248,7 @@ class AnalysisJobs:
                 incident_id=incident_id,
                 provider=chosen.name,
                 model=chosen.model,
-                prompt_version=self.config.prompt_version,
+                prompt_version=prepared.pack.prompt_version,
                 prompt_sha256=prepared.prompt_sha256,
                 trigger=trigger,
                 requested_by=actor,
@@ -322,7 +323,11 @@ class AnalysisJobs:
             attempt,
             provider,
             kind="incident_analysis",
-            params=self.config.params(structured_output=attempt.structured_output, attempt=number),
+            params=self.config.params(
+                structured_output=attempt.structured_output,
+                attempt=number,
+                prompt_version=prepared.pack.prompt_version,
+            ),
             prompt_sha256=prepared.prompt_sha256,
             prompt_redacted=prepared.prompt_redacted,
             analysis_id=job_id,
@@ -368,7 +373,7 @@ class AnalysisJobs:
                     incident_id=incident_id,
                     provider=provider.name,
                     model=model,
-                    prompt_version=self.config.prompt_version,
+                    prompt_version=prepared.pack.prompt_version,
                     body=checked.body,
                     created_at=utc_now(),
                 )

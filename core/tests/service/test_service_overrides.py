@@ -155,6 +155,8 @@ def test_keys_outside_the_table_are_not_writable(config: Settings) -> None:
     assert caught.value.keys == ["core.replicas", "remediation.provider.baseUrl"]
     with pytest.raises(NotWritableError):  # where core connects is as chart-only as the endpoint itself
         check_change(config, {}, {"remediation.provider.address.mode": "dns"}, [])
+    with pytest.raises(NotWritableError):  # what leaves the cluster is decided in the chart (ADR-0014)
+        check_change(config, {}, {"remediation.grounding.logPatterns": True}, [])
     with pytest.raises(NotWritableError):
         check_change(config, {}, {}, ["dashboard.auth.mode"])
     # A stored key that is no longer writable can still be reset (cleaning up after a chart change).

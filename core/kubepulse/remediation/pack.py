@@ -57,6 +57,7 @@ CHARS_PER_TOKEN: Final = 4
 MAX_NODES: Final = 20
 MAX_SAME_LABEL: Final = 5
 TRUNCATED: Final = "\n…[truncated]"
+LOG_KIND: Final = "log-template"  # what a container logged last: may be cited, grounds nothing (§9)
 MAX_R_CHARS: Final = 1600  # one release-note passage as the model sees it (longer ones are cut)
 _MINOR = re.compile(r"^v?(\d+\.\d+)(?:\.|$)")
 EVIDENCE_NODE_KEYS: Final = ("before", "after", "nodes_lost", "nodes_gained", "nodes_losing_label", "nodes")

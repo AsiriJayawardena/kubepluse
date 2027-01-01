@@ -4,8 +4,9 @@ runs it (`analysis_jobs.py`), can apply anything to a cluster.
 
 - `prepare(inputs, config)` builds the redacted evidence pack (`incidents.pack.build_incident_pack`:
   I/E/S/C/L/D/G/K items, credential scrubbing, one `Redactor` per pack, the token budget), renders the
-  `incident.v1` prompt and hashes it. The hash (`pack_sha256`, the §6 `prompt_sha256`) is what lets
-  a repeated request for the same evidence reuse the earlier analysis. Blocking: call it in a thread.
+  prompt (`incident.v1`, or `incident.v2` when it holds log patterns) and hashes it. The hash
+  (`pack_sha256`, the §6 `prompt_sha256`) is what lets a repeated request for the same evidence reuse the
+  earlier analysis. Blocking: call it in a thread.
 - `analyze_incident(prepared, provider, config=)` sends the redacted messages and hands every
   provider attempt to `on_attempt` as soon as it is recorded, before the provider sends anything
   else (the job writes the ProviderCall audit record there, AGENTS.md rule 16). It then checks the
@@ -46,7 +47,6 @@ from kubepulse.incidents.rollback import compute_rollback
 from kubepulse.incidents.signals import (
     DetectionRecord,
     EventRecord,
-    LogTemplate,
     NodeState,
     PodState,
     WorkloadState,
@@ -54,8 +54,8 @@ from kubepulse.incidents.signals import (
 from kubepulse.kb.model import KBEntry
 from kubepulse.redaction import Redactor
 from kubepulse.remediation.effect import check_incident, current_object
-from kubepulse.remediation.pack import EvidenceLevel
-from kubepulse.remediation.prompt import INCIDENT, load_prompt, render
+from kubepulse.remediation.pack import LOG_KIND, EvidenceLevel
+from kubepulse.remediation.prompt import INCIDENT, INCIDENT_LOGS, load_prompt, render
 from kubepulse.remediation.provider import (
     Attempt,
     LLMProvider,
@@ -107,7 +107,6 @@ class IncidentPackInputs:
     detections: Sequence[DetectionRecord] = ()
     objects: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     workload: WorkloadState | None = None
-    log_templates: Sequence[LogTemplate] | None = None
     findings: Sequence[Mapping[str, Any]] = ()
     kb_entries: Mapping[str, KBEntry] = field(default_factory=dict)
 
@@ -123,17 +122,17 @@ class AnalysisConfig:
     redaction_enabled: bool = True
     mask: tuple[str, ...] = ("ips", "hostnames", "tokens")
     chain: ChainConfig = field(default_factory=ChainConfig)
-    prompt_version: str = INCIDENT
     level: EvidenceLevel = "full"  # another one only in experiments
+    log_patterns: bool = False  # the incident's `last_logs` as L items (ADR-0014)
 
-    def params(self, *, structured_output: bool, attempt: int) -> dict[str, Any]:
-        """ProviderCall `params` (data-formats §6)."""
+    def params(self, *, structured_output: bool, attempt: int, prompt_version: str) -> dict[str, Any]:
+        """ProviderCall `params` (data-formats §6). The prompt version is the one of the pack."""
         return {
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "seed": self.seed,
             "structured_output": structured_output,
-            "prompt_version": self.prompt_version,
+            "prompt_version": prompt_version,
             "attempt": attempt,
         }
 
@@ -200,7 +199,7 @@ def prepare(inputs: IncidentPackInputs, config: AnalysisConfig) -> PreparedAnaly
         inputs.incident,
         redactor=redactor,
         max_context_tokens=config.max_context_tokens,
-        prompt_version=config.prompt_version,
+        prompt_version=INCIDENT,
         events=inputs.events,
         pods=inputs.pods,
         nodes=inputs.nodes,
@@ -208,12 +207,14 @@ def prepare(inputs: IncidentPackInputs, config: AnalysisConfig) -> PreparedAnaly
         detections=inputs.detections,
         objects=inputs.objects,
         workload=inputs.workload,
-        log_templates=inputs.log_templates,
+        log_patterns=config.log_patterns,
         findings=inputs.findings,
         kb_entries=inputs.kb_entries,
         level=config.level,
     )
-    messages = render(load_prompt(config.prompt_version), pack)
+    if any(item.kind == LOG_KIND for item in pack.sent):
+        pack.prompt_version = INCIDENT_LOGS
+    messages = render(load_prompt(pack.prompt_version), pack)
     return PreparedAnalysis(
         inputs=inputs,
         pack=pack,
@@ -326,7 +327,10 @@ def _check_action(
         subject=subject,
         config=config,
         effect=lambda: check_incident(
-            model_patch, objects=objects, pods=prepared.inputs.pods, evidence=[i.text for i in items]
+            model_patch,
+            objects=objects,
+            pods=prepared.inputs.pods,
+            evidence=[i.text for i in items if i.kind != LOG_KIND],
         ),
         delete_rule=DELETE_RULE,
         sandbox_detail=INCIDENT_SANDBOX,

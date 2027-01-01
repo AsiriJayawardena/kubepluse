@@ -6,7 +6,7 @@ the heartbeat tracker and the detection store without this package touching any 
 - `PodState` (`pod_from_object`), `NodeState` (`node_from_object`), `EventRecord`
   (`event_from_object`: an `events.k8s.io/v1` or `v1` Event, or an Events-store row),
   `DetectionRecord` (`detection_from_dict`: a §5 Detection), `WorkloadState`
-  (`workload_from_object`), `ActiveRollout` and `LogTemplate`.
+  (`workload_from_object`) and `ActiveRollout`.
 
 An `Observation` is one active signal on one object at one evaluation. `pod_observations`,
 `node_observations`, `event_observation` and `detection_observation` make them; the engine groups
@@ -249,28 +249,6 @@ class ActiveRollout:
             members | frozenset(str(n) for n in pending),
             action if isinstance(action, str) and action else None,
         )
-
-
-@dataclass(frozen=True)
-class LogTemplate:
-    """A new or rising log template for an entity (agent `NodeReport` `logTemplates`)."""
-
-    entity: str
-    template: str
-    count: int
-    first_seen: str | None = None
-    last_seen: str | None = None
-    new: bool = True
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "entity": self.entity,
-            "template": self.template,
-            "count": self.count,
-            "first_seen": self.first_seen,
-            "last_seen": self.last_seen,
-            "new": self.new,
-        }
 
 
 # ---------------------------------------------------------------- object helpers
