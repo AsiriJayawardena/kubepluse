@@ -750,6 +750,20 @@ class IncidentTrigger(_Out):
     ts: str = Field(description="When the signal started.")
 
 
+class IncidentLogLine(_Out):
+    level: Literal["error", "warn", "info", "unknown"]
+    text: str = Field(description="A masked log pattern, never a raw line. Untrusted text.")
+
+
+class IncidentLastLog(_Out):
+    """What a container logged last before it restarted (data-formats §9, `last_logs`)."""
+
+    pod: str = Field(description="The pod's object key.")
+    container: str
+    at: str = Field(description="When the node agent saw the restart after which these words were new.")
+    lines: list[IncidentLogLine] = Field(description="At most 3, in the order of the log.")
+
+
 class IncidentMaintenance(_Out):
     """The planned maintenance an incident's signals started in (data-formats §9, "Planned maintenance")."""
 
@@ -850,6 +864,11 @@ class IncidentTimelineItem(_Out):
 class IncidentDetail(_IncidentBase):
     """`GET /incidents/{id}`: the incident with its triggers, linked changes and own timeline."""
 
+    last_logs: list[IncidentLastLog] = Field(
+        default_factory=list,
+        description="The last log patterns of its containers before a restart, newest first, at most 5. "
+        "Empty unless agent.logTemplates.enabled.",
+    )
     triggers: list[IncidentTrigger]
     changes: list[IncidentChange]
     missing_changes: list[str] = Field(description="Linked change ids the store no longer holds.")

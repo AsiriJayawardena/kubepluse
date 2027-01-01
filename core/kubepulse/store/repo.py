@@ -597,6 +597,7 @@ def incident_document(
     if triggers is None:
         doc["trigger_count"] = row.trigger_count
     else:
+        doc["last_logs"] = list(row.last_logs or ())
         doc["triggers"] = triggers
     for kind, name in INCIDENT_LINKS:
         doc[name] = list(links.get(kind, ()))
@@ -635,6 +636,7 @@ def _incident_values(doc: Mapping[str, Any], trigger_count: int) -> dict[str, An
         "during_rollout": doc.get("during_rollout"),
         "during_maintenance": maintenance is not None,
         "maintenance": maintenance,
+        "last_logs": list(doc.get("last_logs") or ()),
         "trigger_count": trigger_count,
     }
 

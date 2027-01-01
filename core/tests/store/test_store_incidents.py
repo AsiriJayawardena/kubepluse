@@ -67,6 +67,7 @@ def incident(
         "during_rollout": None,
         "during_maintenance": maintenance is not None,
         "maintenance": maintenance,
+        "last_logs": [],
         "triggers": triggers
         if triggers is not None
         else [{"kind": "reason", "ref": "/Pod/shop/web-abc#web:ImagePullBackOff", "ts": at(opened - 2)}],
@@ -225,6 +226,15 @@ MAINTENANCE = {
 }
 # Written before `nodes` existed (review 2026-12-22 m1): it reads back as [node].
 READ = {**MAINTENANCE, "nodes": ["worker-2"]}
+
+
+def test_last_logs_round_trip_and_stay_out_of_the_list(store: Store) -> None:
+    """Revision 0016. An incident stored without the field reads as an empty list."""
+    lines = [{"level": "error", "text": "disk full"}]
+    logs = [{"pod": "/Pod/shop/web-1", "container": "web", "at": at(1), "lines": lines}]
+    store.save_incidents([incident(1), {**incident(2, opened=1), "last_logs": logs}])
+    assert [store.get_incident(f"i_000000000000000{n}")["last_logs"] for n in (1, 2)] == [[], logs]  # type: ignore[index]
+    assert all("last_logs" not in i for i in store.list_incidents(IncidentFilter(), limit=10).items)
 
 
 def test_planned_maintenance_round_trips_and_filters(store: Store) -> None:

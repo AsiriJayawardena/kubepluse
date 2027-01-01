@@ -1015,6 +1015,7 @@ An incident groups everything about one failing node or workload: detections, Ku
  "during_rollout": null,
  "during_maintenance": false,
  "maintenance": null,
+ "last_logs": [{"pod": "/Pod/shop/web-7d9f8-abcde", "container": "web", "at": "…", "lines": [{"level": "error", "text": "password authentication failed for user <*>"}]}],
  "triggers": [{"kind": "reason | event | detection | rule", "ref": "…", "ts": "…"}],
  "linked_changes": ["c_…"], "linked_findings": [], "analyses": ["a_…"]}
 ```
@@ -1044,6 +1045,11 @@ The library is pure (`core/kubepulse/incidents/`: `signals.py`, `rules.py`, `lin
   - `detection`: the first detection id of each episode (detector, entity, top signal)
   - `rule`: `agent_silent:<node key>` or `network:cluster`
 - **`linked_changes`:** nearest before opening first, at most 50. **`linked_findings`:** sorted ids.
+- **`last_logs`** (`logs.py`, ADR-0014): what containers logged last before they restarted, from the NodeReports (crds.md, `logTemplates.beforeRestart`): masked patterns, never raw lines. Empty unless `agent.logTemplates.enabled`.
+  - Only for a workload incident, only for its affected pods, and only from the report of the node that runs the pod. The restart is at most 10 minutes older than the incident's first trigger.
+  - Newest first, at most 5, each with at most 3 lines of at most 256 characters. The same lines from the same container are one entry, the first one seen, so a crash loop that always says the same is no update.
+  - Stored with the incident, because the report forgets a restart after 30 minutes.
+  - Evidence for a person. **No rule reads it,** and it is in no question to a model: that needs the switch of ADR-0014, decision 5, which does not exist yet. The text comes from the application, so it is untrusted.
 - **`during_maintenance`:** true when the incident's signals started during planned maintenance on its nodes (Lifecycle, "Planned maintenance"). Decided when the incident opens (or re-opens) and never unset afterwards, also across a leader change.
 - **`maintenance`:** null, or the maintenance it started in: `node` (the first of `nodes` by name); `nodes`, every node of the incident that was under maintenance when it was decided, sorted (a stored object without it reads as `[node]`); `node`'s cordon record (`change_id`, the record's `manager`, and `since`, the record's `ts`); `until`, when the maintenance ended (the earliest end among `nodes`: the end record's `ts`, or the first evaluation that saw the node uncordoned or gone), null while it goes on; `rollout_id`, the watched rollout `node` belongs to, else null. `during_maintenance` is true exactly when `maintenance` is set.
 

@@ -511,6 +511,8 @@ class IncidentRecord(Base):
     # §9 `maintenance` object; the flag is true exactly when the object is set.
     during_maintenance: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     maintenance: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # Masked log patterns from before a restart (data-formats §9 `last_logs`; revision 0016).
+    last_logs: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     trigger_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[str] = mapped_column(TS)
     updated_at: Mapped[str] = mapped_column(TS)

@@ -29,7 +29,7 @@ from typing import Any
 
 import pytest
 
-from incidentcore import Replica, sample
+from incidentcore import LW, Replica, sample
 from incidentfixtures import (
     BACKOFF_PULL,
     NOT_FOUND,
@@ -43,6 +43,8 @@ from incidentfixtures import (
     ts,
 )
 from kubepulse.incidents import Inputs
+from kubepulse.service.crds import GROUP, NODE_REPORTS
+from kubepulse.service.discovery import ApiResource
 from kubepulse.service.incidents import agent_state
 from kubepulse.store.repo import ChangeFilter, FindingFilter, IncidentFilter
 
@@ -564,3 +566,37 @@ def test_late_detections_open_an_incident_whose_signal_starts_at_the_window(repl
     assert [(t["ref"], t["ts"]) for t in stored["triggers"] if t["kind"] == "detection"] == [
         (f"d_{0x300:016x}", ts(300))
     ]
+
+
+def test_the_last_log_of_a_crashing_pod_is_stored_and_shown_but_not_listed(replica: Replica) -> None:
+    """ADR-0014: NodeReport -> incident -> store -> `GET /incidents/{id}`."""
+    name = "s14-web-5d4f8c7b96-a1aaa"
+    line = {"level": "error", "text": "password authentication failed for user <*>"}
+    entry = {"container": "web", "at": ts(10), "lines": [line]}
+    cache = replica.core.cache
+    cache.register(ApiResource(GROUP, "v1alpha1", "nodereports", "NodeReport", False, LW))
+    report = {
+        "apiVersion": f"{GROUP}/v1alpha1",
+        "kind": "NodeReport",
+        "metadata": {"name": "worker-1"},
+        "status": {"logTemplates": {"beforeRestart": [{**entry, "namespace": "s14", "pod": name}]}},
+    }
+    cache.replace(NODE_REPORTS.name, [report])
+    replica.start_term()
+    for t in range(15, 200, 15):
+        crashing = pod(
+            name,
+            template_hash="5d4f8c7b96",
+            ready=False,
+            waiting=("CrashLoopBackOff", "back-off 40s restarting failed container=web"),
+            last=("Error", 1, ts(t - 5)),
+            restarts=3,
+        )
+        replica.objects(crashing, node("worker-1"))
+        replica.round(t)
+    client = replica.client()
+    (listed,) = client.get("/api/v1/incidents").json()["items"]
+    assert "last_logs" not in listed
+    shown = client.get(f"/api/v1/incidents/{listed['id']}").json()
+    assert shown["last_logs"] == [{**entry, "pod": f"/Pod/s14/{name}"}]
+    assert "password" not in str(replica.events)  # announcements carry no evidence

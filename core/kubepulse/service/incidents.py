@@ -74,11 +74,13 @@ from kubepulse.incidents import (
     pod_from_object,
     workload_from_object,
 )
+from kubepulse.incidents.logs import last_logs_from_report
 from kubepulse.incidents.model import CLUSTER, TYPES, AgentState, format_time, node_key, parse_time
 from kubepulse.kb.loader import KnowledgeBase
 from kubepulse.prechange.findings import finding_id
 from kubepulse.remediation.incident import IncidentPackInputs
 from kubepulse.service.cache import ClusterCache
+from kubepulse.service.crds import NODE_REPORTS
 from kubepulse.service.heartbeats import HeartbeatTracker
 from kubepulse.service.linkchanges import LinkChanges
 from kubepulse.service.settings import Settings
@@ -193,8 +195,8 @@ class IncidentStore(Protocol):
 
 
 def incident_summary(doc: Mapping[str, Any]) -> dict[str, Any]:
-    """The API's IncidentSummary: the §9 document without `triggers`, plus `trigger_count`."""
-    out = {k: v for k, v in doc.items() if k != "triggers"}
+    """The API's IncidentSummary: the §9 document without `triggers` and `last_logs`, plus `trigger_count`."""
+    out = {k: v for k, v in doc.items() if k not in ("triggers", "last_logs")}
     out.setdefault("trigger_count", len(doc.get("triggers") or ()))
     return out
 
@@ -955,6 +957,11 @@ class IncidentController:
             findings=self.store.open_finding_refs(),
             rollout=self._rollout(),
             node_changes=node_changes,
+            last_logs=[
+                entry
+                for report in self.cache.list_objects(NODE_REPORTS.name)
+                for entry in last_logs_from_report(report)
+            ],
         )
 
     def _persist(self, term: _Term, result: EvaluationResult) -> None:

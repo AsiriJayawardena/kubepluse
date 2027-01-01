@@ -52,6 +52,9 @@ TYPES: Final = (
 SEVERITIES: Final = ("low", "medium", "high", "critical")  # ascending
 TRIGGER_KINDS: Final = ("reason", "event", "detection", "rule")
 CLUSTER: Final = "cluster"
+LOG_LEVELS: Final = ("error", "warn", "info", "unknown")
+MAX_LOG_LINES: Final = 3  # of one restart (crds.md, "Before a restart")
+MAX_LOG_TEXT: Final = 256  # characters of one pattern
 MAX_TRIGGERS: Final = 500
 MAX_POD_KEYS: Final = 50
 MAX_LINKED_CHANGES: Final = 50
@@ -155,6 +158,55 @@ class Affected:
 
 
 @dataclass(frozen=True)
+class LogLine:
+    level: str
+    text: str
+
+
+@dataclass(frozen=True)
+class LastLog:
+    """The last patterns of one container, in the order of its log. `node` is where the report came from
+    and is not stored."""
+
+    pod: str  # object key
+    container: str
+    at: str
+    lines: tuple[LogLine, ...]
+    node: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pod": self.pod,
+            "container": self.container,
+            "at": self.at,
+            "lines": [{"level": line.level, "text": line.text} for line in self.lines],
+        }
+
+    @classmethod
+    def from_dict(cls, data: object, *, pod: str | None = None, node: str | None = None) -> LastLog | None:
+        """One entry of a stored incident, or of a report (`pod` given). None when it is unusable."""
+        if not isinstance(data, Mapping):
+            return None
+        key, container, at = pod or data.get("pod"), data.get("container"), data.get("at")
+        if not (isinstance(key, str) and key and isinstance(container, str) and container):
+            return None
+        raw = data.get("lines")
+        if not isinstance(at, str) or parse_time(at) is None or not isinstance(raw, list):
+            return None
+        lines = tuple(line for line in map(_line, raw[:MAX_LOG_LINES]) if line is not None)
+        return cls(key, container, at, lines, node) if lines else None
+
+
+def _line(raw: object) -> LogLine | None:
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("text"), str):
+        return None
+    # A log can hold escape sequences. What cannot be printed becomes a space.
+    text = " ".join("".join(c if c.isprintable() else " " for c in raw["text"]).split())[:MAX_LOG_TEXT]
+    level = raw.get("level")
+    return LogLine(level if level in LOG_LEVELS else "unknown", text) if text else None
+
+
+@dataclass(frozen=True)
 class Maintenance:
     """The planned maintenance an incident's signals started in (§9, Lifecycle "Planned maintenance"):
     the node (the first of `nodes`), every node of the incident under maintenance when it was decided
@@ -232,6 +284,7 @@ class Incident:
     linked_findings: tuple[str, ...] = ()
     analyses: tuple[str, ...] = ()
     maintenance: Maintenance | None = None
+    last_logs: tuple[LastLog, ...] = ()
 
     @property
     def during_maintenance(self) -> bool:
@@ -256,6 +309,7 @@ class Incident:
             "during_rollout": self.during_rollout,
             "during_maintenance": self.during_maintenance,
             "maintenance": self.maintenance.to_dict() if self.maintenance is not None else None,
+            "last_logs": [entry.to_dict() for entry in self.last_logs],
             "triggers": [t.to_dict() for t in self.triggers],
             "linked_changes": list(self.linked_changes),
             "linked_findings": list(self.linked_findings),
@@ -312,6 +366,9 @@ class Incident:
             linked_findings=tuple(str(f) for f in data.get("linked_findings") or ()),
             analyses=tuple(str(a) for a in data.get("analyses") or ()),
             maintenance=Maintenance.from_dict(data.get("maintenance")),
+            last_logs=tuple(
+                entry for raw in data.get("last_logs") or () if (entry := LastLog.from_dict(raw)) is not None
+            ),
         )
 
 

@@ -117,6 +117,8 @@ def incident_view(incident: Incident, workload: WorkloadState | None) -> dict[st
     view.pop("analyses", None)
     view.pop("triggers", None)
     view.pop("last_signal_at", None)
+    # Log text goes to a model only behind a switch of its own (ADR-0014, decision 5). There is none yet.
+    view.pop("last_logs", None)
     # Planned maintenance (§9): `maintenance` (the cordon record, the node, when it ended) is evidence
     # for a tagged incident only; the flag repeats it. An untagged incident's I1, and so its prompt
     # hash, is the same as before the tag existed.

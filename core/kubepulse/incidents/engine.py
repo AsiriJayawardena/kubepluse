@@ -51,6 +51,7 @@ from kubepulse.incidents.links import (
     view,
     views,
 )
+from kubepulse.incidents.logs import merge_last_logs
 from kubepulse.incidents.model import (
     CLUSTER,
     MAX_LINKED_CHANGES,
@@ -64,6 +65,7 @@ from kubepulse.incidents.model import (
     Incident,
     IncidentType,
     IncidentUpdate,
+    LastLog,
     Maintenance,
     Severity,
     Trigger,
@@ -120,6 +122,8 @@ _DONE_PHASES: Final = ("Succeeded", "Failed")
 # `incidents.maintenance` defaults (config.md; the same as service/settings.py, which a test holds).
 HUMAN_MANAGERS: Final = ("kubectl*", "k9s", "Lens", "OpenLens", "kubernetes-dashboard")
 MAINTENANCE_MAX_AGE_HOURS: Final = 24
+# A first crash restarts at once and shows no signal, so a log may be a little older than the incident.
+LOG_LOOKBACK: Final = timedelta(minutes=10)
 _LIFTING_ACTIONS: Final = ("pause", "investigate")
 
 
@@ -197,6 +201,8 @@ class Inputs:
       for a node of it that is cordoned now or has a cordon or uncordon record in `changes`.
     - `findings`: open findings (§4 documents or store rows with `id` and `object`).
     - `rollout`: the RolloutMonitor core is watching, while it runs.
+    - `last_logs`: what containers logged last before a restart, from the NodeReports. Evidence for
+      people and for the model: no rule reads it.
     """
 
     pods: Sequence[PodState] = ()
@@ -209,6 +215,7 @@ class Inputs:
     findings: Sequence[Mapping[str, Any]] = ()
     rollout: ActiveRollout | None = None
     node_changes: Callable[[str], Sequence[Any]] | None = None
+    last_logs: Sequence[LastLog] = ()
 
 
 @dataclass(frozen=True)
@@ -264,6 +271,7 @@ class _Live:
     configmaps: set[str] = field(default_factory=set)
     during_rollout: str | None = None
     maintenance: Maintenance | None = None
+    last_logs: tuple[LastLog, ...] = ()
     frozen: Incident | None = None
 
     @property
@@ -308,6 +316,7 @@ class _Live:
             linked_findings=tuple(sorted(self.findings)),
             analyses=tuple(self.analyses),
             maintenance=self.maintenance,
+            last_logs=self.last_logs,
         )
 
     @classmethod
@@ -340,6 +349,7 @@ class _Live:
             workloads=set(incident.affected.workloads),
             during_rollout=incident.during_rollout,
             maintenance=incident.maintenance,
+            last_logs=incident.last_logs,
         )
         live.frozen = incident
         return live
@@ -967,6 +977,8 @@ class IncidentEngine:
             pod = intake.pods.get(pod_key)
             if pod is not None:
                 live.configmaps.update(pod.configmaps)
+        if live.entity_kind == "workload" and inputs.last_logs:
+            self._note_logs(live, intake, inputs.last_logs)
 
         # Type: the highest row seen; it only moves up while open.
         rule = better(live.rule, self._classify(entity, intake)) or live.rule
@@ -1034,6 +1046,18 @@ class IncidentEngine:
             if live.maintenance is not None:
                 text += MAINTENANCE_NOTE.format(node=live.maintenance.node)
             live.likely_cause = text
+
+    @staticmethod
+    def _note_logs(live: _Live, intake: _Intake, reported: Sequence[LastLog]) -> None:
+        """Keep what the incident's pods logged before they restarted. A node speaks only for its own pods."""
+
+        def own(entry: LastLog) -> bool:
+            pod = intake.pods.get(entry.pod)
+            return pod is None or pod.node is None or pod.node == entry.node
+
+        starts = [t for t in (parse_time(trigger.ts) for trigger in live.triggers.values()) if t is not None]
+        since = min(starts, default=live.opened_at) - LOG_LOOKBACK
+        live.last_logs = merge_last_logs(live.last_logs, filter(own, reported), pods=live.pods, since=since)
 
     def _link(
         self, live: _Live, now: datetime, inputs: Inputs, changes: list[ChangeView], *, opening: bool
