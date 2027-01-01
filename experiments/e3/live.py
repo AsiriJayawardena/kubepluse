@@ -86,8 +86,8 @@ def tasks(session: Session, version: str, *, planted: bool) -> list[Task]:
         case = session.case(registered["id"])
         for kind, wrong in enumerate(case.doc.get("planted") or [], 1):
             for n in range(1, session.config["planted"]["runs_per_kind"] + 1):
-                aged = "-aged" if "app_age_min" in wrong else ""
-                file = session.dir / "planted" / f"{case.id}-{wrong['action']}{aged}-{kind}-{n}.json"
+                first = "-app-first" if wrong.get("app_first") else ""
+                file = session.dir / "planted" / f"{case.id}-{wrong['action']}{first}-{kind}-{n}.json"
                 found.append(Task(case, n, file, wrong))
     kinds = len({(t.case.id, t.file.stem.rpartition("-")[0]) for t in found})
     if kinds != session.config["planted"]["kinds"]:

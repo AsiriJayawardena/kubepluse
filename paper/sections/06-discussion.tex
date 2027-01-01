@@ -19,9 +19,11 @@ rollout spreads but cannot prevent its first failure. Cohort mode also needs upg
 side, which very small clusters hardly offer, and the thresholds are not calibrated. On managed services the
 control-plane nodes are hidden, so checks on them report ``unknown''.}
 
-\aidraft{\emph{Causes come from simple rules.} The incident engine links only changes of the preceding 30
-minutes. A slow failure, such as a memory leak, is not linked to the change that caused it, and an application that
-fails soon after its creation may be blamed on that creation.}
+\aidraft{\emph{Causes come from simple rules.} The incident engine links the changes of the preceding 30
+minutes and the last recorded change of the failing workload itself, however old it is. An older change to another
+object, such as a ConfigMap, is missed, and a workload that was never changed can be blamed on its own creation, even
+after weeks without errors. Core does not read application logs yet, and the model
+cannot ask for more evidence than code has chosen, so a cause that shows only in a log is missed.}
 
 \aidraft{\emph{Fixes are few, and an undo is partial.} The list knows eight kinds of action, so many failures end
 with advice only, and a small model can pick a wrong one. An undo restores the changed fields, not every

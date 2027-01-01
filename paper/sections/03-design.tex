@@ -233,7 +233,8 @@ engine assigns pod states, Events and detections to one workload, node or the cl
 that is down count towards the node. A signal that holds for two minutes, or a detection at
 \emph{investigate}, opens an incident. An ordered table of fixed rules names its type and likely
 cause: an image that cannot be pulled, an OOM kill, a lost node and similar. The engine
-then links the changes of the preceding 30 minutes and marks the nearest one of a matching kind
+then links the changes of the preceding 30 minutes, and the last recorded change of the failing object
+however old it is, and marks the nearest one of a matching kind
 that came before the first signal as the likely trigger. No model is involved.}
 
 \subsection{In-Cluster AI Assistant}

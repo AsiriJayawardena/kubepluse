@@ -105,6 +105,7 @@ class LiveCluster:
         self.api = Api(f"http://127.0.0.1:{self.port}", self.token)
         self._forward: subprocess.Popen[bytes] | None = None
         self._forwarding = threading.Event()
+        self._app_first = bool((planted or {}).get("app_first"))
         self._tool = load_tool()
         self._assessment, self._assess_again = "", 0.0
         self.env = {
@@ -183,12 +184,15 @@ class LiveCluster:
         self.own.mkdir(parents=True, mode=0o700)
         (self.folder / "artifacts").mkdir(parents=True, exist_ok=True)
         self.need(REPO / "testbed/up.sh", self.profile, log="up")
+        if self._app_first:
+            self.need(self._hook("setup.sh", "setup.sh"), log="setup")
         workers = self._workers()
         self.kubectl("cordon", workers[-1])
         self.need(REPO / "hack/images.sh", self.context, log="images")
         lists = self.case.doc["live"]["operator_lists"]
-        for namespace in lists["namespaces"]:  # the chart puts a Role into each
-            self.kubectl("create", "namespace", namespace)
+        if not self._app_first:  # its setup has made them
+            for namespace in lists["namespaces"]:  # the chart puts a Role into each
+                self.kubectl("create", "namespace", namespace)
         values = self._values(lists)
         if self.planted is None:
             self._bring_model(workers[0])
@@ -298,16 +302,17 @@ class LiveCluster:
 
     def break_it(self) -> None:
         """The apps of the case, healthy, and then the change of an everyday failure. A planted pick can ask for
-        an older app: KubePulse blames a creation in its last 30 minutes, and then it offers no restart."""
-        self.need(self._hook("setup.sh", "setup.sh"), log="setup")
+        an app that is older than KubePulse: when KubePulse has seen the creation, it blames it, however old it
+        is, and then it offers no restart."""
+        if not self._app_first:
+            self.need(self._hook("setup.sh", "setup.sh"), log="setup")
         if "incident" not in self.case.doc:
             return
-        healthy_s = max(HEALTHY_S, 60 * (self.planted or {}).get("app_age_min", 0))
         for moment in ("before", "after"):
             code = self.sh(self.hooks / "check.sh", log="check", limit=90, KP_REM_PHASE="baseline")
-            must(code == 0, f"the app is not healthy {moment} the {healthy_s} s (logs/check.log)")
+            must(code == 0, f"the app is not healthy {moment} the {HEALTHY_S} s (logs/check.log)")
             if moment == "before":
-                time.sleep(healthy_s)
+                time.sleep(HEALTHY_S)
         self.need(self._hook("fault.sh", "inject.sh"), log="fault")
 
     def seen(self) -> dict[str, Any]:

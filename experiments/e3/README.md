@@ -102,7 +102,7 @@ minutes: {no-fix: 7, right: 8}   # per reference run; an estimate until they ran
 planted:                 # only in cases used for planted wrong picks
   - {action: restart_workload, visible: true}   # visible: KubePulse can see that it does not work
                          # with several entries of one action: `title`, an expression that only the wanted one fits
-                         # `app_age_min`: so long the app runs before it breaks, instead of 60 s (amendment of 2027-01-01)
+                         # `app_first: true`: the app is there before KubePulse is installed (amendment of 2027-01-02)
 live:                    # block B
   before: "..."          # what must have happened before the change is made
   seen: "..."            # what KubePulse must show before the question is asked
