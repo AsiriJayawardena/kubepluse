@@ -146,6 +146,39 @@ spec:
                             type: integer
                             format: int64
                             minimum: 0
+                    beforeRestart:
+                      description: What containers logged last before a restart of the last 30 minutes, newest first. Masked patterns only, in the order of the log; raw log lines never appear.
+                      type: array
+                      maxItems: 20
+                      items:
+                        type: object
+                        required: [namespace, pod, container, at, lines]
+                        properties:
+                          namespace:
+                            type: string
+                            maxLength: 63
+                          pod:
+                            type: string
+                            maxLength: 253
+                          container:
+                            type: string
+                            maxLength: 63
+                          at:
+                            type: string
+                            format: date-time
+                          lines:
+                            type: array
+                            maxItems: 3
+                            items:
+                              type: object
+                              required: [level, text]
+                              properties:
+                                level:
+                                  type: string
+                                  enum: [error, warn, info, unknown]
+                                text:
+                                  type: string
+                                  maxLength: 256
                 dataChannel:
                   type: object
                   properties:

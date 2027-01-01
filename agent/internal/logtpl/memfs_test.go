@@ -36,7 +36,6 @@ func (m *memFS) create(path, data string) {
 	m.files[path] = &memInode{id: m.next, data: []byte(data)}
 }
 
-//nolint:unparam // the tests share one log file path, but the helper is generic
 func (m *memFS) appendTo(path, data string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

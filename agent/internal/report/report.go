@@ -70,11 +70,36 @@ const MaxLogTemplates = 50
 // MaxLogTemplateText is the longest template text, in characters (the CRD's maxLength).
 const MaxLogTemplateText = 512
 
+// MaxLogRestarts, MaxLogRestartLines and MaxLogRestartText bound the list of restarts (the CRD's maxItems
+// and maxLength).
+const (
+	MaxLogRestarts     = 20
+	MaxLogRestartLines = 3
+	MaxLogRestartText  = 256
+)
+
 // LogTemplates summarizes log-template mining over the last 5 minutes.
 type LogTemplates struct {
 	NewTemplates5m int64         `json:"newTemplates5m"`
 	ErrorRate5m    float64       `json:"errorRate5m"`
 	Templates      []LogTemplate `json:"templates"`
+	// BeforeRestart is what containers logged last before a restart of the last 30 minutes, newest first.
+	BeforeRestart []LogRestart `json:"beforeRestart,omitempty"`
+}
+
+// LogRestart is the last masked patterns of one container before it restarted, in the order of the log.
+type LogRestart struct {
+	Namespace string    `json:"namespace"`
+	Pod       string    `json:"pod"`
+	Container string    `json:"container"`
+	At        string    `json:"at"`
+	Lines     []LogLine `json:"lines"`
+}
+
+// LogLine is one masked pattern.
+type LogLine struct {
+	Level string `json:"level"`
+	Text  string `json:"text"`
 }
 
 // LogTemplate is one masked template created in the last 5 minutes.
@@ -308,11 +333,25 @@ func capLogTemplates(in *LogTemplates) *LogTemplates {
 	out.Templates = make([]LogTemplate, n)
 	copy(out.Templates, in.Templates[:n])
 	for i := range out.Templates {
-		if r := []rune(out.Templates[i].Text); len(r) > MaxLogTemplateText {
-			out.Templates[i].Text = string(r[:MaxLogTemplateText])
+		out.Templates[i].Text = cutRunes(out.Templates[i].Text, MaxLogTemplateText)
+	}
+	out.BeforeRestart = slices.Clone(in.BeforeRestart[:min(len(in.BeforeRestart), MaxLogRestarts)])
+	for i := range out.BeforeRestart {
+		lines := out.BeforeRestart[i].Lines
+		lines = slices.Clone(lines[:min(len(lines), MaxLogRestartLines)])
+		for k := range lines {
+			lines[k].Text = cutRunes(lines[k].Text, MaxLogRestartText)
 		}
+		out.BeforeRestart[i].Lines = lines
 	}
 	return &out
+}
+
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 func (r *Reporter) condition(typ string) *Condition {

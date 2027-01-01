@@ -296,12 +296,26 @@ func (a *agent) reportLogTemplates() *report.LogTemplates {
 	if s == nil {
 		return nil
 	}
+	return logTemplatesSection(s)
+}
+
+// logTemplatesSection writes the miner's summary in the form of the report.
+func logTemplatesSection(s *logtpl.Summary) *report.LogTemplates {
 	out := &report.LogTemplates{NewTemplates5m: s.NewTemplates5m, ErrorRate5m: s.ErrorRate5m, Templates: make([]report.LogTemplate, len(s.Templates))}
 	for i, t := range s.Templates {
 		out.Templates[i] = report.LogTemplate{
 			ID: t.ID, Namespace: t.Namespace, Container: t.Container, Level: t.Level, Text: t.Text,
 			FirstSeen: t.FirstSeen.UTC().Format(time.RFC3339), Count: int64(min(t.Count, math.MaxInt64)), //nolint:gosec // G115: clamped
 		}
+	}
+	for _, r := range s.BeforeRestart {
+		lines := make([]report.LogLine, len(r.Lines))
+		for i, l := range r.Lines {
+			lines[i] = report.LogLine{Level: l.Level, Text: l.Text}
+		}
+		out.BeforeRestart = append(out.BeforeRestart, report.LogRestart{
+			Namespace: r.Namespace, Pod: r.Pod, Container: r.Container, At: r.At.UTC().Format(time.RFC3339), Lines: lines,
+		})
 	}
 	return out
 }

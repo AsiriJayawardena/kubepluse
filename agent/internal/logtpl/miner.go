@@ -101,12 +101,13 @@ type Miner struct {
 	started      atomic.Bool
 
 	// mu guards the fields below, which Families and Summary read from other goroutines.
-	mu      sync.Mutex
-	trees   map[treeKey]*tree
-	budget  budget
-	recent  []*cluster // templates created in the last 5 minutes, oldest first
-	buckets []rateBucket
-	removed []string // state files of dropped trees, deleted at the next save
+	mu       sync.Mutex
+	trees    map[treeKey]*tree
+	budget   budget
+	recent   []*cluster // templates created in the last 5 minutes, oldest first
+	buckets  []rateBucket
+	removed  []string  // state files of dropped trees, deleted at the next save
+	restarts []Restart // the newest restart of each container, oldest first
 
 	// Only the Run goroutine touches these.
 	tailers      map[string]*tailer
@@ -226,6 +227,7 @@ type tailer struct {
 	partial                   []byte // the joined message of CRI "P" lines
 	skipToNL                  bool   // discard bytes up to the next newline
 	more                      bool   // the last read filled the buffer
+	words                     lastWords
 }
 
 func (t *tailer) path() string { return t.dir + "/" + t.name }
@@ -371,6 +373,9 @@ func (m *Miner) track(dir, name, ns, pod, container string, now time.Time) bool 
 	case t.name != name: // the container restarted: finish the old file, then read the new one
 		m.drain(t, now)
 		m.closeTailer(t)
+		if laterLog(t.name, name) {
+			m.restarted(t, now)
+		}
 		t.name, t.pod = name, pod
 		m.openFrom(t)
 	case t.f == nil: // the file vanished and came back
@@ -633,7 +638,7 @@ func (m *Miner) ingest(t *tailer, msg []byte, now time.Time) {
 	if len(tokens) == 0 {
 		return
 	}
-	m.record(t.namespace, t.container, tokens, lvl, now)
+	t.words.add(indented(msg), m.record(t.namespace, t.container, tokens, lvl, now), lvl)
 }
 
 // Mine adds one raw message of a container, as if it had been read from its log. It masks
@@ -647,7 +652,8 @@ func (m *Miner) Mine(namespace, container, msg string, now time.Time) {
 	}
 }
 
-func (m *Miner) record(namespace, container string, tokens []string, lvl level, now time.Time) {
+// record mines one masked line and returns the text of its template.
+func (m *Miner) record(namespace, container string, tokens []string, lvl level, now time.Time) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tr := m.treeLocked(namespace, container, now)
@@ -660,6 +666,7 @@ func (m *Miner) record(namespace, container string, tokens []string, lvl level, 
 		}
 	}
 	m.bump(now, lvl)
+	return c.text
 }
 
 // treeLocked returns the tree of a container, creating it and dropping the least recently

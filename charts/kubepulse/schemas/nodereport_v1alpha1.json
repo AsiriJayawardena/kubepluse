@@ -99,6 +99,67 @@
         "logTemplates": {
           "additionalProperties": false,
           "properties": {
+            "beforeRestart": {
+              "description": "What containers logged last before a restart of the last 30 minutes, newest first. Masked patterns only, in the order of the log; raw log lines never appear.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "container": {
+                    "maxLength": 63,
+                    "type": "string"
+                  },
+                  "lines": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "level": {
+                          "enum": [
+                            "error",
+                            "warn",
+                            "info",
+                            "unknown"
+                          ],
+                          "type": "string"
+                        },
+                        "text": {
+                          "maxLength": 256,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "level",
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 3,
+                    "type": "array"
+                  },
+                  "namespace": {
+                    "maxLength": 63,
+                    "type": "string"
+                  },
+                  "pod": {
+                    "maxLength": 253,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "namespace",
+                  "pod",
+                  "container",
+                  "at",
+                  "lines"
+                ],
+                "type": "object"
+              },
+              "maxItems": 20,
+              "type": "array"
+            },
             "errorRate5m": {
               "maximum": 1,
               "minimum": 0,

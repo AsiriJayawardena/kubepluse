@@ -37,6 +37,9 @@ type Summary struct {
 	// Templates are the templates created in the last 5 minutes, newest first, at most
 	// MaxReportTemplates.
 	Templates []Template
+	// BeforeRestart is what containers logged last before they restarted, newest first, at most
+	// MaxReportRestarts.
+	BeforeRestart []Restart
 }
 
 // Summary returns the report section, or nil until the first scan has finished.
@@ -49,7 +52,10 @@ func (m *Miner) Summary() *Summary {
 	defer m.mu.Unlock()
 	m.pruneRecentLocked(now)
 
-	s := &Summary{NewTemplates5m: int64(len(m.recent)), Templates: []Template{}}
+	s := &Summary{
+		NewTemplates5m: int64(len(m.recent)), Templates: []Template{},
+		BeforeRestart: m.beforeRestartLocked(now),
+	}
 	for i := len(m.recent) - 1; i >= 0 && len(s.Templates) < MaxReportTemplates; i-- {
 		c := m.recent[i]
 		s.Templates = append(s.Templates, Template{

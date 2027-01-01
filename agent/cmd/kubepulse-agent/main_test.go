@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,9 @@ import (
 	"kubepulse.example.io/agent/internal/health"
 	"kubepulse.example.io/agent/internal/kube"
 	"kubepulse.example.io/agent/internal/kube/kubetest"
+	"kubepulse.example.io/agent/internal/logtpl"
 	"kubepulse.example.io/agent/internal/metrics"
+	"kubepulse.example.io/agent/internal/report"
 	"kubepulse.example.io/agent/internal/version"
 )
 
@@ -404,5 +407,23 @@ func TestLogMinerWiring(t *testing.T) {
 	}
 	if a.reportLogTemplates() != nil {
 		t.Error("the report section must wait for the first scan")
+	}
+}
+
+func TestLogTemplatesSectionCarriesTheRestarts(t *testing.T) {
+	at := time.Date(2027, 1, 1, 12, 0, 0, 0, time.FixedZone("somewhere", 5*3600))
+	got := logTemplatesSection(&logtpl.Summary{BeforeRestart: []logtpl.Restart{{
+		Namespace: "shop", Pod: "web-1", Container: "web", At: at,
+		Lines: []logtpl.Line{{Level: "unknown", Text: "connecting"}, {Level: "error", Text: "password missing"}},
+	}}})
+	want := report.LogRestart{
+		Namespace: "shop", Pod: "web-1", Container: "web", At: "2027-01-01T07:00:00Z",
+		Lines: []report.LogLine{{Level: "unknown", Text: "connecting"}, {Level: "error", Text: "password missing"}},
+	}
+	if len(got.BeforeRestart) != 1 || !reflect.DeepEqual(got.BeforeRestart[0], want) {
+		t.Errorf("restarts = %+v, want %+v", got.BeforeRestart, want)
+	}
+	if empty := logTemplatesSection(&logtpl.Summary{}); empty.BeforeRestart != nil {
+		t.Errorf("no restart must leave the field out, got %+v", empty.BeforeRestart)
 	}
 }

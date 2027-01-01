@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -443,6 +444,24 @@ func TestLogTemplatesSectionIsCapped(t *testing.T) {
 	}
 	if capLogTemplates(nil) != nil {
 		t.Error("nil must stay nil")
+	}
+}
+
+func TestLogRestartsAreCapped(t *testing.T) {
+	line := LogLine{Level: "error", Text: strings.Repeat("ö", 400)}
+	in := &LogTemplates{BeforeRestart: make([]LogRestart, 30)}
+	for i := range in.BeforeRestart {
+		in.BeforeRestart[i] = LogRestart{Namespace: "ns", Pod: "p", Container: "c", Lines: []LogLine{line, line, line, line, line}}
+	}
+	got := capLogTemplates(in)
+	if len(got.BeforeRestart) != MaxLogRestarts || len(got.BeforeRestart[0].Lines) != MaxLogRestartLines {
+		t.Fatalf("%d restarts with %d lines", len(got.BeforeRestart), len(got.BeforeRestart[0].Lines))
+	}
+	if n := len([]rune(got.BeforeRestart[0].Lines[0].Text)); n != MaxLogRestartText {
+		t.Errorf("text is %d characters, want %d", n, MaxLogRestartText)
+	}
+	if len([]rune(in.BeforeRestart[0].Lines[0].Text)) != 400 || len(in.BeforeRestart[0].Lines) != 5 {
+		t.Error("the source was changed")
 	}
 }
 
