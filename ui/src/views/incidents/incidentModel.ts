@@ -5,6 +5,7 @@
 import type {
   Change,
   IncidentEntity,
+  IncidentLogLine,
   IncidentSeverity,
   IncidentState,
   IncidentSummary,
@@ -54,6 +55,14 @@ export function severitiesAtOrAbove(min: IncidentSeverity | 'all'): IncidentSeve
   if (min === 'all') return undefined;
   return INCIDENT_SEVERITIES.slice(0, INCIDENT_SEVERITIES.indexOf(min) + 1);
 }
+
+/** How a container's own log calls a line; the words of an app, not a severity of KubePulse. */
+export const LOG_LEVEL_LABEL: Readonly<Record<IncidentLogLine['level'], string>> = {
+  error: 'Error',
+  warn: 'Warning',
+  info: 'Info',
+  unknown: 'No level',
+};
 
 export function isIncidentType(value: unknown): value is IncidentType {
   return typeof value === 'string' && value in INCIDENT_TYPE_LABEL;

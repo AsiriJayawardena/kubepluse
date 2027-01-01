@@ -320,6 +320,20 @@ export function buildIncidents(
       ],
       linked_changes: [envChange.id],
       linked_findings: [],
+      last_logs: [
+        {
+          pod: crashPods[0]!,
+          container: 'api',
+          at: iso(6 * MIN),
+          lines: [
+            { level: 'info', text: 'connecting to the database at <*>' },
+            { level: 'error', text: 'password authentication failed for user <*>' },
+            { level: 'unknown', text: 'giving up after <*> attempts' },
+          ],
+        },
+        // An application can write anything into its log: it is shown as the text that it is.
+        { pod: crashPods[1]!, container: 'api', at: iso(31 * MIN), lines: [{ level: 'warn', text: '<b>see</b> https://example.test/fix <*>' }] },
+      ],
       analyses: [CRASH_ANALYSIS_ID],
       changes: [
         {

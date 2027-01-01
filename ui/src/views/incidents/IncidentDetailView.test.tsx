@@ -139,6 +139,38 @@ describe('Incident detail: a crash loop after an env change', () => {
     expectNoApplyControl();
   });
 
+  it('shows what the containers logged last, each pattern with its level, right after the likely cause', async () => {
+    renderRoute(`/incidents/${CRASH_INCIDENT_ID}`);
+    const logs = await section('Last words before the restart');
+    const sections = Array.from(document.querySelectorAll('section.kp-section')).map((s) => s.id);
+    expect(sections.indexOf('logs')).toBe(sections.indexOf('cause') + 1);
+    expect(within(logs).getByText(/the lines themselves never leave the node/)).toBeInTheDocument();
+
+    const restarts = within(within(logs).getByRole('list', { name: 'Last log patterns' })).getAllByText(/restart seen/);
+    expect(restarts).toHaveLength(2);
+    expect(restarts[0]).toHaveTextContent('Container api in Pod payments/api-84f7d9c6b-q2w3e');
+    const lines = within(restarts[0]!.closest('li')!).getAllByRole('listitem');
+    expect(lines.map((line) => line.textContent)).toEqual([
+      'Infoconnecting to the database at <*>',
+      'Errorpassword authentication failed for user <*>',
+      'No levelgiving up after <*> attempts',
+    ]);
+  });
+
+  it("shows an application's own words as plain text, never as markup or a link", async () => {
+    renderRoute(`/incidents/${CRASH_INCIDENT_ID}`);
+    const logs = await section('Last words before the restart');
+    expect(within(logs).getByText('<b>see</b> https://example.test/fix <*>')).toBeInTheDocument();
+    expect(logs.querySelector('b')).toBeNull();
+    expect(within(logs).queryAllByRole('link')).toHaveLength(0);
+  });
+
+  it('has no such section when no log was kept', async () => {
+    renderRoute(`/incidents/${S14_INCIDENT_ID}`);
+    await section('Likely cause');
+    expect(screen.queryByRole('region', { name: 'Last words before the restart' })).toBeNull();
+  });
+
   it('shows it was re-opened, and links the rollout it happened during', async () => {
     renderRoute(`/incidents/${CRASH_INCIDENT_ID}`);
     const summary = await section('Summary');

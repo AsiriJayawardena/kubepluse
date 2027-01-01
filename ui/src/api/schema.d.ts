@@ -2855,6 +2855,11 @@ export interface components {
             entity: components["schemas"]["IncidentEntity"];
             /** Id */
             id: string;
+            /**
+             * Last Logs
+             * @description The last log patterns of its containers before a restart, newest first, at most 5. Empty unless agent.logTemplates.enabled.
+             */
+            last_logs?: components["schemas"]["IncidentLastLog"][];
             /** Last Signal At */
             last_signal_at?: string | null;
             /** Likely Cause */
@@ -2915,12 +2920,48 @@ export interface components {
              */
             kind: "workload" | "node" | "cluster";
         };
+        /**
+         * IncidentLastLog
+         * @description What a container logged last before it restarted (data-formats §9, `last_logs`).
+         */
+        IncidentLastLog: {
+            /**
+             * At
+             * @description When the node agent saw the restart after which these words were new.
+             */
+            at: string;
+            /** Container */
+            container: string;
+            /**
+             * Lines
+             * @description At most 3, in the order of the log.
+             */
+            lines: components["schemas"]["IncidentLogLine"][];
+            /**
+             * Pod
+             * @description The pod's object key.
+             */
+            pod: string;
+        };
         /** IncidentList */
         IncidentList: {
             /** Items */
             items: components["schemas"]["IncidentSummary"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** IncidentLogLine */
+        IncidentLogLine: {
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "error" | "warn" | "info" | "unknown";
+            /**
+             * Text
+             * @description A masked log pattern, never a raw line. Untrusted text.
+             */
+            text: string;
         };
         /**
          * IncidentMaintenance

@@ -34,6 +34,7 @@ import {
   incidentTitle,
   INCIDENT_TYPE_LABEL,
 } from './incidentModel';
+import { LastLogs } from './LastLogs';
 import { LinkedChanges } from './LinkedChanges';
 
 const CRUMBS = [{ label: 'Incidents', to: '/incidents' }] as const;
@@ -291,6 +292,7 @@ function Affected({ incident }: { incident: IncidentDetail }) {
 
 function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number }) {
   const linked = useMemo(() => new Set(incident.changes.map((c) => c.id)), [incident.changes]);
+  const logs = incident.last_logs ?? [];
   return (
     <>
       <Section id="summary" title="Summary">
@@ -300,6 +302,17 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
       <Section id="cause" title="Likely cause" description="Named by fixed rules from the incident's signals and the changes made just before.">
         <LikelyCause incident={incident} />
       </Section>
+
+      {/* Only when there is something: the node agents read logs only with agent.logTemplates.enabled. */}
+      {logs.length > 0 ? (
+        <Section
+          id="logs"
+          title="Last words before the restart"
+          description="What the containers logged last, as patterns from the node agents: values that change or may be private are masked, and the lines themselves never leave the node. The text comes from the application; no rule reads it."
+        >
+          <LastLogs logs={logs} now={now} />
+        </Section>
+      ) : null}
 
       <FindAFix type="incident" id={incident.id} open={incident.state === 'open'} />
 
@@ -349,7 +362,8 @@ function IncidentBody({ incident, now }: { incident: IncidentDetail; now: number
 
 /**
  * Route `/incidents/:id` (docs/specs/ui-design.md, "Incident detail"): the summary, the likely cause
- * from the rules, Explain with AI (an optional LLM analysis, advice only), the incident's timeline,
+ * from the rules, what the containers logged last before a restart (when the agents report it),
+ * Explain with AI (an optional LLM analysis, advice only), the incident's timeline,
  * the linked changes with their rollback proposals (never applied: there is no apply control), the
  * affected pods, nodes and workloads, and linked findings. Updates live from SSE `incident.*` and
  * `analysis.updated`, and polls while open.

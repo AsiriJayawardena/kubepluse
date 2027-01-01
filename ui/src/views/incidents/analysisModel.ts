@@ -66,7 +66,7 @@ export const PACK_KIND_LABEL: Readonly<Record<IncidentPackItemRef['kind'], strin
   event: 'Kubernetes event',
   status: 'Status',
   change: 'Change record',
-  'log-template': 'Log template',
+  'log-template': 'Log patterns',
   detection: 'Detection',
   yaml: 'Object',
   'configmap-keys': 'ConfigMap keys',

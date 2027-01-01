@@ -51,6 +51,54 @@
   overflow-wrap: anywhere;
 }
 
+// What a container logged last before it restarted: one card per restart, the level beside the words.
+.kp-incident-logs {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+}
+
+.kp-incident-log {
+  min-inline-size: 0;
+  padding: $spacing-05;
+  background-color: $layer-01;
+  color: $text-primary;
+}
+
+.kp-incident-log__meta {
+  @include type.type-style('body-compact-01');
+
+  margin-block-end: $spacing-04;
+  color: $text-secondary;
+  overflow-wrap: anywhere;
+}
+
+.kp-incident-log__lines {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+}
+
+.kp-incident-log__line {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: $spacing-03;
+  align-items: baseline;
+}
+
+.kp-incident-log__level {
+  @include type.type-style('label-01');
+
+  color: $text-secondary;
+}
+
+.kp-incident-log__text {
+  @include type.type-style('code-02');
+
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 // Linked changes: separated by space, each on $layer-01.
 .kp-incident-changes {
   display: flex;
