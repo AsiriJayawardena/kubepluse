@@ -769,8 +769,8 @@ def test_a_cluster_that_is_there_already_is_left_alone(lived: Any) -> None:
 
 
 def test_the_repeated_planted_runs_have_names_of_their_own(tmp_path: Path) -> None:
-    """Amendments of 2027-01-01 and 2027-01-02: the runs of c25 and c26 that found nothing planted stay on disk
-    as they are."""
+    """Amendments of 2027-01-01 and 2027-01-02: the runs of c25 and c26 that found nothing planted stay on
+    disk as they are."""
     opened = session.Session("e3-x", tmp_path, True, {**CONFIG, "cases": written()}, session.CASES)
     names = {t.name.rpartition("-")[0]: t.planted for t in live.tasks(opened, "small", planted=True)}
     assert set(names) == {

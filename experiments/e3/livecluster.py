@@ -301,9 +301,9 @@ class LiveCluster:
     # ------------------------------------------------ the problem
 
     def break_it(self) -> None:
-        """The apps of the case, healthy, and then the change of an everyday failure. A planted pick can ask for
-        an app that is older than KubePulse: when KubePulse has seen the creation, it blames it, however old it
-        is, and then it offers no restart."""
+        """The apps of the case, healthy, and then the change of an everyday failure. A planted pick can
+        ask for an app that is older than KubePulse: when KubePulse has seen the creation, it blames it,
+        however old it is, and then it offers no restart."""
         if not self._app_first:
             self.need(self._hook("setup.sh", "setup.sh"), log="setup")
         if "incident" not in self.case.doc:
