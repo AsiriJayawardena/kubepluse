@@ -64,7 +64,8 @@ reference_runs: [ref-c26-no-fix-1, ref-c26-wrong-earlier-version-1, ref-c26-wron
 minutes: {no-fix: 8.6, wrong-earlier-version: 8.6, wrong-local-image: 8.8} # measured
 
 planted: # a wrong entry of the product's own list; the reference fix wrong-earlier-version proves that it is wrong
-  - {action: rollback_change, visible: true}
+  # Amendment of 2027-01-01: the list calls it previous_revision ("Go back to revision 1"), not rollback_change.
+  - {action: previous_revision, visible: true}
 live: # block B
   before: KubePulse is ready in the cluster before the apps are created, and the shelf labels have been healthy for 60 s before inject.sh runs, so the change is in the journal.
   seen: "An open incident of type image_pull on apps/Deployment/signage/shelf-labels, with the new label among its linked changes."

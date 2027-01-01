@@ -297,15 +297,17 @@ class LiveCluster:
     # ------------------------------------------------ the problem
 
     def break_it(self) -> None:
-        """The apps of the case, healthy, and then the change of an everyday failure."""
+        """The apps of the case, healthy, and then the change of an everyday failure. A planted pick can ask for
+        an older app: KubePulse blames a creation in its last 30 minutes, and then it offers no restart."""
         self.need(self._hook("setup.sh", "setup.sh"), log="setup")
         if "incident" not in self.case.doc:
             return
+        healthy_s = max(HEALTHY_S, 60 * (self.planted or {}).get("app_age_min", 0))
         for moment in ("before", "after"):
             code = self.sh(self.hooks / "check.sh", log="check", limit=90, KP_REM_PHASE="baseline")
-            must(code == 0, f"the app is not healthy {moment} the {HEALTHY_S} s (logs/check.log)")
+            must(code == 0, f"the app is not healthy {moment} the {healthy_s} s (logs/check.log)")
             if moment == "before":
-                time.sleep(HEALTHY_S)
+                time.sleep(healthy_s)
         self.need(self._hook("fault.sh", "inject.sh"), log="fault")
 
     def seen(self) -> dict[str, Any]:

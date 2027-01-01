@@ -768,6 +768,44 @@ def test_a_cluster_that_is_there_already_is_left_alone(lived: Any) -> None:
     assert cluster.steps == []
 
 
+def test_the_repeated_planted_runs_have_names_of_their_own(tmp_path: Path) -> None:
+    """Amendment of 2027-01-01: the runs of c25 and c26 that found nothing planted stay on disk as they are."""
+    opened = session.Session("e3-x", tmp_path, True, {**CONFIG, "cases": written()}, session.CASES)
+    names = {t.name.rpartition("-")[0]: t.planted for t in live.tasks(opened, "small", planted=True)}
+    assert set(names) == {
+        "c21-raise_memory_limit-1",  # as before, so its five results count as they are
+        "c25-restart_workload-aged-1",
+        "c26-previous_revision-1",
+    }
+    lookback = yaml.safe_load((REPO / "charts/kubepulse/values.yaml").read_text(encoding="utf-8"))[
+        "incidents"
+    ]["changeLookbackMinutes"]
+    aged = names["c25-restart_workload-aged-1"]
+    assert aged is not None
+    assert aged["app_age_min"] >= lookback + 5
+
+
+@pytest.mark.parametrize(
+    ("planted", "seconds"),
+    [
+        (None, livecluster.HEALTHY_S),
+        ({"action": "raise_memory_limit"}, livecluster.HEALTHY_S),
+        ({"action": "restart_workload", "app_age_min": 35}, 35 * 60),
+    ],
+)
+def test_an_app_can_be_older_before_it_breaks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planted: dict[str, Any] | None, seconds: int
+) -> None:
+    done: list[Any] = []
+    case = session.load_case(session.CASES, "c25")
+    cluster = livecluster.LiveCluster(case, CONFIG, tmp_path, models=None, planted=planted)
+    monkeypatch.setattr(livecluster.time, "sleep", done.append)
+    monkeypatch.setattr(cluster, "need", lambda *_, log, **__: done.append(log))
+    monkeypatch.setattr(cluster, "sh", lambda *_, log, **__: done.append(log) or 0)
+    cluster.break_it()
+    assert done == ["setup", "check", seconds, "check", "fault"]
+
+
 def test_the_planted_picks_of_the_case_files(tmp_path: Path) -> None:
     opened = session.Session("e3-x", tmp_path, True, {**CONFIG, "cases": written()}, session.CASES)
     plan = live.tasks(opened, "small", planted=True)
