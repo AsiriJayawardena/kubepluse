@@ -95,3 +95,14 @@ See PREREG E1.5 and `views.py`. A snapshot is written out as three views: `store
 - The harness was built and tested on synthetic inputs only: `synth.py` snapshots, and `experiments/tests/data/samples/manifests/` for the recorded tool outputs.
 - `normalize.py` follows each tool's documented JSON and the outputs recorded on those inputs (`experiments/tests/data/samples/outputs/`, with machine paths replaced by `.`).
 - No evaluation snapshot or scenario run output was opened.
+
+## The comparison that was added later
+
+PREREG E1, amendment of 2027-01-02: kube-upgrade-check and KubePreflight on live clusters, and the rule lists in both directions. The two tools are third-party programs with few users: `tools.sh` installs them on linux/amd64 only, and they are run on a throwaway machine against throwaway kind clusters.
+
+| Step | Command | Touches |
+|---|---|---|
+| The two tools into `bin/`, checksums verified | `bash experiments/e1/added/tools.sh` | `bin/` |
+| Scan 23 fresh clusters (about 1.5 h in 4 lanes) | `python -m experiments.e1.added.live --run-id added-DATE --lanes 4` | creates and deletes kind clusters |
+| Tables | `python -m experiments.e1.added.score results/e1/added/added-DATE` | `results/summary/e1-added/` |
+| The rule lists, without a cluster | `python -m experiments.e1.added.overlap --sources DIR` | `results/summary/e1-added/` |

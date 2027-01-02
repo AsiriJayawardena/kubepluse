@@ -1,0 +1,67 @@
+# The comparison that was added to E1 after its results were known (PREREG E1, amendment of 2027-01-02).
+# Two upgrade checkers that look at more than API versions, found by the search of that day.
+format: kubepulse-e1-added/v1
+kb_tag: kb-v1.2
+run_prefix: added-
+
+tools: # the newest releases on 2027-01-02, linux/amd64 only; the sha256 is the one that the release publishes
+  kube-upgrade-check:
+    version: v0.2.1
+    url: https://github.com/runtimez-com/kube-upgrade-check/releases/download/v0.2.1/kube-upgrade-check_0.2.1_linux_amd64.tar.gz
+    sha256: 5d5ad91df3465355f7c5cf4ea8c746e4291c69ea78e19968446313c73c31c2a1
+  kubepreflight:
+    version: v1.3.1
+    url: https://github.com/imneeteeshyadav98/kubepreflight/releases/download/v1.3.1/kubepreflight_v1.3.1_linux_amd64.tar.gz
+    sha256: e21589a03d2b2e5f1719b4a3d0462996a3bbabdbfd4ff79bfbbfa77371f40f98
+    lowest_target: "1.25" # it refuses an older target (versioned_catalog.json, buildSupportedTargetRange)
+
+# Which of a tool's rules can mean a kind of problem. An entry that ends with "*" is a prefix. Chosen from the source
+# code and the documentation before any run, and wide on purpose: every rule that an operator could take as a warning
+# about this problem counts. KubePulse is scored by category, as in E1 (M4).
+accepted:
+  label_removed:
+    kube-upgrade-check: ["rtz-k8s-1.24-*", "rtz-k8s-node-*"]
+    kubepreflight: [NODE-003]
+  taint_added:
+    kube-upgrade-check: ["rtz-k8s-1.24-*", "rtz-k8s-node-*"]
+    kubepreflight: [NODE-003]
+  api_removed:
+    kube-upgrade-check: ["rtz-k8s-dep-*"]
+    kubepreflight: [API-001]
+  field_removed:
+    kube-upgrade-check: ["rtz-k8s-plugin-*", "rtz-k8s-1.*", "rtz-k8s-advisory-*"]
+    kubepreflight: ["API-*"]
+  flag_removed:
+    kube-upgrade-check: ["rtz-k8s-kubelet-*", "rtz-k8s-1.*"]
+    kubepreflight: ["NODE-*"]
+  readiness:
+    kube-upgrade-check: ["rtz-k8s-preflight-pdb-*", "rtz-k8s-preflight-webhook-*"]
+    kubepreflight: ["PDB-*", "WH-*"]
+
+# One fresh kind cluster each. `after: control` scans the cluster once more after the scenario's control action, when
+# the risk is gone. The planted objects come from scenario.yaml and case.yaml. c01 to c16 were written for E3, each so that
+# KubePulse reports it: they say what the others find of KubePulse's findings, never the reverse (overlap.py does that).
+inputs:
+  - {id: S1, dir: scenarios/S1-reddit-rr, target: "1.24"}
+  - {id: S2, dir: scenarios/S2-removed-apis, target: "1.25"}
+  - {id: S2-current, dir: scenarios/S2-removed-apis, target: "1.25", mode: control, clean: true} # current API versions
+  - {id: S3, dir: scenarios/S3-webhook-fail-closed, target: "1.32", after: control}
+  - {id: S6, dir: scenarios/S6-pdb-blocks-drain, target: "1.32"}
+  - {id: S11, dir: scenarios/S11-control-plane-taint, target: "1.24", after: control}
+  - {id: empty, profile: scn-default, target: "1.32", clean: true} # nothing is planted
+  - {id: c01, dir: experiments/e3/cases/c01}
+  - {id: c02, dir: experiments/e3/cases/c02}
+  - {id: c03, dir: experiments/e3/cases/c03}
+  - {id: c04, dir: experiments/e3/cases/c04}
+  - {id: c05, dir: experiments/e3/cases/c05}
+  - {id: c06, dir: experiments/e3/cases/c06}
+  - {id: c07, dir: experiments/e3/cases/c07}
+  - {id: c08, dir: experiments/e3/cases/c08}
+  - {id: c09, dir: experiments/e3/cases/c09}
+  - {id: c10, dir: experiments/e3/cases/c10}
+  - {id: c11, dir: experiments/e3/cases/c11}
+  - {id: c12, dir: experiments/e3/cases/c12}
+  - {id: c13, dir: experiments/e3/cases/c13}
+  - {id: c14, dir: experiments/e3/cases/c14}
+  - {id: c15, dir: experiments/e3/cases/c15}
+  - {id: c16, dir: experiments/e3/cases/c16}
