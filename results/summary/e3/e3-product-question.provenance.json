@@ -4,6 +4,20 @@
     "read": 856
   },
   "assistant_sha256": "f35fa6245579f535a6ce22b2b1edb42955a54a810277e4510d944a18726d469f",
+  "commits": {
+    "0ff3c0569c4779c4201b32b31249beaeaa29e91f": [
+      "planted"
+    ],
+    "740dc109478304b10732f6eaaa12f984abafd5e6": [
+      "planted"
+    ],
+    "df1fd62c42660e3c195cd5e5504ac215c469077a": [
+      "live",
+      "infer",
+      "planted",
+      "judge"
+    ]
+  },
   "config_sha256": "2d8b7bad694d365364bbb9c800c2b222738e91aaa935851ac216efd96dc43d7a",
   "experiment": "E3",
   "generated_by": "uv run --project core python -m experiments.summarize e3 results/e3/final/e3-2026-12-31",
@@ -18,11 +32,11 @@
   "notes": [
     "Changes nothing in RQ3 (PREREG E3.11). Never quote it as a result about grounding."
   ],
-  "prereg_sha256": "460433fb533393ccdcc48fd5df3c1ff3fd1dc57f83779b99b71a418346c96bb6",
+  "prereg_sha256": "cef72852aeae50bc6e662aa46dc2a8a2769fd63e080f97fdf49da45ccfeab038",
   "run_ids": [
     "e3-2026-12-31"
   ],
-  "summary_git_sha": "740dc109478304b10732f6eaaa12f984abafd5e6",
+  "summary_git_sha": "1c3c5225911ec519def795e4d98238244b767417",
   "table": "e3-product-question",
   "title": "ADR-0013, a product question outside RQ3: today's checks (decides nothing)",
   "tool_versions": {}

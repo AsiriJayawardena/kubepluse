@@ -14,4 +14,4 @@
 | live | no | 0 |
 | live | not graded | 0 |
 
-- The author graded in random order without the mode (PREREG E3.8).
+- Not graded yet.
