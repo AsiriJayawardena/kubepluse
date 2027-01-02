@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from kubepulse.service import scale
 from kubepulse.service.cache import ClusterCache
 from kubepulse.service.scale import fill_cache, markdown, measure_memory, measure_queries, report
 from kubepulse.snapshot.reader import load_snapshot
@@ -66,3 +67,16 @@ def test_the_report_runs_end_to_end_at_a_small_scale() -> None:
     off, on = doc["map"]
     assert (off["level"], off["bytes"], off["gzip_bytes"]) == (on["level"], on["bytes"], on["gzip_bytes"])
     assert "| pods (off) | 20 | 600 |" in markdown(doc)
+
+
+def test_the_map_can_be_measured_with_the_mode_on_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(scale, "MAP_SHAPES", ())
+    size = ["--nodes", "20", "--pods", "600"]
+    assert scale.main(["--map-only", "--large-only", *size]) == 0
+    printed = capsys.readouterr().out
+    assert "| pods (on) | 20 | 600 |" in printed
+    assert "(off)" not in printed
+    with pytest.raises(SystemExit):
+        scale.main(["--large-only", *size])

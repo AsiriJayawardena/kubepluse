@@ -283,7 +283,7 @@ def test_a_plain_call_is_one_request() -> None:
 
 def test_the_spec_has_every_setting_of_the_second_try() -> None:
     spec = (REPO_ROOT / "docs" / "specs" / "data-formats.md").read_text(encoding="utf-8")
-    assert "**Second try.**" in spec
+    assert "**Second try** (optional, off by default" in spec
     assert all(f"| `{how}` |" in spec for how in SECOND_TRIES)
 
 

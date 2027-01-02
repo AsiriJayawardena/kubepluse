@@ -237,6 +237,31 @@ then links the changes of the preceding 30 minutes, and the last recorded change
 however old it is, and marks the nearest one of a matching kind
 that came before the first signal as the likely trigger. No model is involved.}
 
+\subsection{Dashboard and Cluster Map}
+\label{sec:design-map}
+
+\begin{figure*}[!t]
+\centering
+\IfFileExists{figures/cluster-map.png}%
+  {\includegraphics[width=0.8\textwidth]{figures/cluster-map}}%
+  {\fbox{\parbox[c][250bp][c]{0.78\textwidth}{\centering\authorwrites{figures/cluster-map.png is missing}}}}
+\caption{\aidraft{The cluster map during an upgrade of a demonstration cluster with 1,200 nodes: one box per zone and node pool, and
+on the left some of the parts that need attention. The data are made up.}}
+\label{fig:cluster-map}
+\end{figure*}
+
+\aidraft{All results reach the operator through one dashboard. Its central view is a live map of the cluster: nodes,
+applications, services, and the settings that could hold up or break an upgrade. It shows which pods start or fail, which nodes are
+being emptied and how far an upgrade has come, and it is refreshed every 5~s while it is open. Selecting a part shows its state, what it is
+connected to, and the stored incident or finding about it. The map changes nothing and never shows a Secret, not even its name.}
+
+\aidraft{A map that draws every pod becomes unreadable on a large cluster, and slow. Core therefore chooses the level of detail
+(Fig.~\ref{fig:cluster-map}). Up to 60 nodes and 1,500 pods, every pod is drawn. Up to 500 nodes, each node is one square. Above that, each zone
+and node pool is one box with its counts, which opens into its nodes. At every level, the parts that need attention come first, and what was left
+out is stated. Core builds the map only on request, and all viewers share one answer. On synthetic clusters in core's cache, building the map for
+\MapNodes nodes and \MapPods pods took at most \MapSeconds~s, and the compressed answer had \MapKilobytes~kB; real objects differ more
+from each other and compress less. The map has not been used on a real cluster of that size.}
+
 \subsection{In-Cluster AI Assistant}
 \label{sec:design-remediation}
 

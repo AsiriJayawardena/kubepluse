@@ -378,13 +378,21 @@ def main(argv: list[str] | None = None) -> int:
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--no-map", action="store_true", help="skip the cluster map")
     which.add_argument("--map-only", action="store_true", help="measure only the cluster map, not scaled up")
+    parser.add_argument(
+        "--large-only",
+        action="store_true",
+        help="with --map-only: only with large-cluster mode on (the full size needs about 6 GiB with it off)",
+    )
     args = parser.parse_args(argv)
+    if args.large_only and not args.map_only:
+        parser.error("--large-only needs --map-only")
     if not 0 < args.scale <= 1 or math.isnan(args.scale):
         parser.error("--scale must be in (0, 1]")
     shape = replace(ClusterShape(), nodes=args.nodes, pods=args.pods)
     maps = () if args.no_map else (shape.scaled(args.scale), *MAP_SHAPES)
     if args.map_only:
-        doc: dict[str, Any] = {"map": [measure_map(s, large=large) for s in maps for large in (False, True)]}
+        modes = (True,) if args.large_only else (False, True)
+        doc: dict[str, Any] = {"map": [measure_map(s, large=large) for s in maps for large in modes]}
         text = map_markdown(doc["map"])
     else:
         doc = report(

@@ -1,0 +1,13 @@
+{
+  "generator": "paper/tools/map_numbers.py",
+  "inputs": {
+    "results/summary/scale/cluster-map.json": "b23f97af0fff54902228954cd01fbbbf3ae77273daaac08b58a6c44a8466c36a"
+  },
+  "measured_at": "dd739eaad91cfcc2d4453b9754d41e597dc62eeb",
+  "values": {
+    "MapKilobytes": "16",
+    "MapNodes": "5,000",
+    "MapPods": "150,000",
+    "MapSeconds": "3.1"
+  }
+}

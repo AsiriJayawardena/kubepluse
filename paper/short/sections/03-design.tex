@@ -69,11 +69,15 @@ fetches a large payload.}
 limits and with its own history, by Holt-Winters forecasting~\cite{winters1960forecasting} and Isolation
 Forest~\cite{liu2008isolation}. \emph{Step mode} asks whether the cluster changed for the worse when an upgrade step
 began. \emph{Cohort mode} asks, as a difference in differences, whether the upgraded nodes now behave worse than the pending
-ones. The result is advice: continue, investigate or pause. \sysname does not stop the rollout itself.}
+ones. The result is only advice: continue, investigate
+or pause.}
 
 \aidraft{An incident engine groups the signals about one failing workload or node. Fixed rules name the type and the likely
-cause, such as an image that cannot be pulled, and link recent changes from a journal that records each change and its
-tool.}
+cause, such as an image that cannot be pulled, and link recent changes from a journal of every change and its tool.}
+
+\aidraft{A dashboard shows all of this on a live map of the cluster. To stay readable, the map draws every pod of a small cluster, one
+square per node above 60 nodes, and one box per node pool above 500. Core built it in \MapSeconds~s for a synthetic cluster of
+\MapNodes nodes and \MapPods pods; no real cluster of that size was tried.}
 
 \subsection{In-Cluster AI Assistant}
 \label{sec:design-remediation}
@@ -92,8 +96,7 @@ change a workload; the part that can change one never asks the model.}}
 \aidraft{The assistant proposes a repair when an operator asks. Its language model is not trusted: code
 decides what it sees, how it may answer and what happens with the answer (Fig.~\ref{fig:approved-fix}). The chart can deploy a llama.cpp server on ordinary CPUs with an openly licensed Qwen2.5 model
 of 1.5 or 7 billion parameters, quantized to 4 bits. The server holds no cluster credentials, and no prompt leaves the
-cluster. A larger model can take its place through the same interface, and so can a hosted one, which then receives the
-redacted prompts.}
+cluster. A larger or a hosted model can take its place through the same interface; a hosted one receives redacted prompts.}
 
 \aidraft{\emph{Evidence.} A small model knows little about a given cluster and may invent names. It therefore gets numbered
 evidence items: the finding, its KB entry with the quoted source, fields of the affected object and its neighbours in the

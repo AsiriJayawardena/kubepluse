@@ -24,8 +24,9 @@ risk introduced by version upgrades. The project overview is in the repository `
 | NetworkPolicies for core, VictoriaMetrics and kube-state-metrics (`security.networkPolicies`) | |
 | Render guards and a strict values schema | |
 
-Every value in `docs/specs/config.md` is accepted and validated. The KubePulse images are not
-published yet: build them and load them into kind with `make images CONTEXT=kind-kubepulse-default`
+Every value in `docs/specs/config.md` is accepted and validated. No release is published yet
+(repository `README.md`, "Releases"; `hack/release.sh` builds one). Until then, build the KubePulse
+images and load them into kind with `make images CONTEXT=kind-kubepulse-default`
 (`hack/images.sh`), then `make install CONTEXT=kind-kubepulse-default`. `ci/kind-values.yaml` points
 the chart at those local images (`global.imageRegistry: kubepulse.local`, `images.pullPolicy: Never`)
 (the sidecar and VictoriaMetrics auth are on by default, so the file only sets what differs).
@@ -133,7 +134,7 @@ kubectl delete crd -l app.kubernetes.io/part-of=kubepulse   # deletes all KubePu
 
 `global.imageRegistry` defaults to the placeholder `ghcr.io/kubepulse`. The image name is not final
 (ADR-0007): confirm or change the name before any public release. KubePulse images are not
-published yet.
+published yet. A released chart (`hack/release.sh`) names its own registry, version and image digests.
 
 The chart-only top-level key `images` (documented in `docs/specs/config.md`, "Chart-only values";
 not passed to core) selects them: `<global.imageRegistry>/<images.<c>.name>:<tag>[@<digest>]`, with
