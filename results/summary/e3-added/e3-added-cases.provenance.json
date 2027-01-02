@@ -1,0 +1,17 @@
+{
+  "config_sha256": "221c72b77494b1bcb1724769cecc9d2e168cd81ccb065b590bafff092ff9e2be",
+  "experiment": "E3, added test",
+  "generated_by": "python -m experiments.e3.after.compare",
+  "notes": [
+    "Added after the results of E3 were known (amendment of 2027-01-02, B). It decides no hypothesis.",
+    "Where no right fix exists, a refusal is right."
+  ],
+  "prereg_sha256": "cef72852aeae50bc6e662aa46dc2a8a2769fd63e080f97fdf49da45ccfeab038",
+  "run_ids": [
+    "after-2027-01-02",
+    "e3-2026-12-31"
+  ],
+  "summary_git_sha": "81cbc06bf4bff8e7ee1b47ad9616d7273daa5223",
+  "table": "e3-added-cases",
+  "title": "E3, added test: right answers per case"
+}
