@@ -129,6 +129,7 @@ def test_the_rule_lists_are_compared_in_both_directions(tmp_path: Path) -> None:
     ours = overlap.our_lists(REPO / "kb")
     assert "batch/v1beta1 CronJob" in ours["api"]
     assert "kubelet --keep-terminated-pod-volumes" in ours["flag"]
+    assert "kubelet --pod-infra-container-image" in ours["flag"]  # two entries, by who set the flag
     assert "cephfs" in ours["volume"]
     source = tmp_path / "kube-upgrade-check/catalog"
     rule = {"apiVersion": "batch/v1beta1", "kind": "CronJob", "removedIn": "1.25"}

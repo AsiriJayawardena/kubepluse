@@ -55,7 +55,7 @@ def our_lists(kb: Path) -> Lists:
             found["api"].add(f"{group}{params['version']} {params['kind']}")
         elif kind == "flag_removed" and "feature-gates" in str(params.get("flag")):
             found["gate"].add(str(params.get("value_regex")))  # a pattern for the gates of one release
-        elif kind == "flag_removed" and "flag_source" not in params:
+        elif kind == "flag_removed":
             flags = params.get("flags") or [params["flag"]]
             found["flag"] |= {f"{params['component']} {flag}" for flag in flags}
         elif kind == "field_removed":
