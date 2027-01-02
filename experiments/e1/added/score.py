@@ -74,6 +74,18 @@ def outcome(doc: Any, tool: str, unit: Planted, accepted: Mapping[str, Any], kb:
     return "found" if right else "object only" if named else "rule only" if fitting else "missed"
 
 
+def because(doc: Any, tool: str, unit: Planted, accepted: Mapping[str, Any]) -> str:
+    """The rules on which a find rests. The accepted rules are wide, so a reader has to see them."""
+    if tool == "kubepulse" or not isinstance(doc, Mapping):
+        return ""
+    fitting = {
+        str(f["ruleId"])
+        for f in doc.get("findings") or ()
+        if accepts(accepted[unit.category][tool], str(f.get("ruleId"))) and names_object(f, tool, unit)
+    }
+    return ", ".join(sorted(r.removeprefix("rtz-k8s-") for r in fitting))
+
+
 def read(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -102,8 +114,12 @@ def analyze(run_dir: Path, config: Mapping[str, Any], inputs: Sequence[Input]) -
                 said = (folder / f"{tool}-1.err").read_text(encoding="utf-8") if exits[f"{tool}-1"] else ""
                 if not file.is_file() and "is not supported by this KubePreflight build" in said:
                     extra = outcome(read(lowest), tool, unit, accepted, kb)
-                    return f"refused (with its lowest target: {extra})"
-                return outcome(read(file), tool, unit, accepted, kb)
+                    rules = because(read(lowest), tool, unit, accepted)
+                    return f"refused (with its lowest target: {extra}{': ' + rules if rules else ''})"
+                result, rules = outcome(read(file), tool, unit, accepted, kb), ""
+                if result == "found":
+                    rules = because(read(file), tool, unit, accepted)
+                return f"{result}: {rules}" if rules else result
 
             real = moment == "before"
             for unit in item.planted if real else ():
@@ -141,7 +157,7 @@ def build(m: Mapping[str, Any]) -> list[Table]:
             "E1, added comparison: planted risks found",
             ["Where from", "Category", "Planted", *head],
             [
-                [source, category, len(rows), *(sum(r[t] == "found" for r in rows) for t in TOOLS)]
+                [source, category, len(rows), *(sum(r[t].startswith("found") for r in rows) for t in TOOLS)]
                 for (source, category), rows in groups.items()
             ],
             notes=[
@@ -149,6 +165,8 @@ def build(m: Mapping[str, Any]) -> list[Table]:
                 "E3's problems were written so that KubePulse reports each of them: they show what the "
                 "others find of KubePulse's findings, never the reverse.",
                 "KubePreflight refuses targets below 1.25. They count as not found; see e1-added-objects.",
+                "KubePreflight's finds for webhooks rest on WH-004 alone: a certificate that expires soon, "
+                "which is a trait of our test clusters, and not the fragile backend.",
             ],
             align="llrrrr",
         ),
@@ -157,7 +175,7 @@ def build(m: Mapping[str, Any]) -> list[Table]:
             "E1, added comparison: every planted object",
             ["Input", "Category", "Object", "Target", *head],
             [row(*x) for x in m["planted"]],
-            notes=[ADDED],
+            notes=[ADDED, "After 'found': the rules that name the object."],
             align="lllllll",
         ),
         Table(
@@ -173,7 +191,14 @@ def build(m: Mapping[str, Any]) -> list[Table]:
             "E1, added comparison: all findings per cluster, not judged",
             ["Input", "Moment", *head],
             [[i.id, moment, *(said[t] for t in TOOLS)] for i, moment, said in m["others"]],
-            notes=[ADDED, f"Two scans of one cluster gave different rules: {unstable}."],
+            notes=[
+                ADDED,
+                f"Two scans of one cluster gave different rules: {unstable}.",
+                "The reason: KubePreflight reads objects through old API versions, and kube-upgrade-check "
+                "then reports that somebody still asks for them. Only the first scans are scored. They come "
+                "before KubePreflight, but after our own snapshot, which causes one such finding up to 1.24. "
+                "So the numbers of kube-upgrade-check for the moment 'control' are too high.",
+            ],
             align="lllll",
         ),
     ]

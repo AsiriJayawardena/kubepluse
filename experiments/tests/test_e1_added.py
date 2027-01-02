@@ -67,6 +67,10 @@ def test_what_counts_as_found() -> None:
     assert (
         said(finding("PDB-001", resources=[{**resource, "namespace": "x"}]), "kubepreflight") == "rule only"
     )
+    cause = score.because(
+        finding("PDB-001", resources=[resource]), "kubepreflight", BUDGET, CONFIG["accepted"]
+    )
+    assert cause == "PDB-001"
     assert said({"findings": []}, "kubepreflight") == "missed"
     assert said(None, "kubepreflight") == "failed"
     ours = {"object": {"kind": "PodDisruptionBudget", "namespace": "s6", "name": "s6-critical"}}
@@ -113,7 +117,7 @@ def test_the_tables_of_a_small_run(tmp_path: Path) -> None:
                     put(folder / f"kubepreflight-{n}.json", {"findings": []})
     m = score.analyze(tmp_path, CONFIG, chosen)
     (_, _, first), (_, _, second) = m["planted"]
-    assert first["kubepreflight"] == "refused (with its lowest target: found)"
+    assert first["kubepreflight"] == "refused (with its lowest target: found: NODE-003)"
     assert second == dict.fromkeys(TOOLS, "missed")
     assert len(m["absent"]) == 1  # S11 after its control action
     assert ("S11", "before", "kube-upgrade-check") in m["unstable"]
