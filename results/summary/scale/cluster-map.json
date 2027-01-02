@@ -1,7 +1,7 @@
 {
   "command": "python -m kubepulse.service.scale --map-only --large-only --out RUN.json",
   "git_sha": "dd739eaad91cfcc2d4453b9754d41e597dc62eeb",
-  "machine": "Intel Core i5-10300H, 16 GB",
+  "machine": "Intel Core i5-10300H, 16 GB, other work running",
   "note": "synthetic clusters in core's cache, large-cluster mode on; one map build per size and run",
   "python": "3.12.0",
   "runs": [
@@ -32,6 +32,64 @@
         "nodes": 60,
         "pods": 1500,
         "seconds": 0.049803400004748255
+      }
+    ],
+    [
+      {
+        "bytes": 388473,
+        "gzip_bytes": 15922,
+        "large": true,
+        "level": "groups",
+        "nodes": 5000,
+        "pods": 150000,
+        "seconds": 2.403533000033349
+      },
+      {
+        "bytes": 532805,
+        "gzip_bytes": 23238,
+        "large": true,
+        "level": "nodes",
+        "nodes": 500,
+        "pods": 15000,
+        "seconds": 0.22777060000225902
+      },
+      {
+        "bytes": 512456,
+        "gzip_bytes": 32395,
+        "large": true,
+        "level": "pods",
+        "nodes": 60,
+        "pods": 1500,
+        "seconds": 0.03648409998277202
+      }
+    ],
+    [
+      {
+        "bytes": 388473,
+        "gzip_bytes": 15922,
+        "large": true,
+        "level": "groups",
+        "nodes": 5000,
+        "pods": 150000,
+        "seconds": 2.491753400012385
+      },
+      {
+        "bytes": 532805,
+        "gzip_bytes": 23238,
+        "large": true,
+        "level": "nodes",
+        "nodes": 500,
+        "pods": 15000,
+        "seconds": 0.24344819999532774
+      },
+      {
+        "bytes": 512456,
+        "gzip_bytes": 32395,
+        "large": true,
+        "level": "pods",
+        "nodes": 60,
+        "pods": 1500,
+        "seconds": 0.04361540003446862
       }
     ]
   ]

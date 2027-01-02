@@ -1,7 +1,7 @@
 {
   "generator": "paper/tools/map_numbers.py",
   "inputs": {
-    "results/summary/scale/cluster-map.json": "b23f97af0fff54902228954cd01fbbbf3ae77273daaac08b58a6c44a8466c36a"
+    "results/summary/scale/cluster-map.json": "9c670a7fbbeb0e89b4a46d8e677adb30c128f877f3a3e0542d9a3d6b70d3ac99"
   },
   "measured_at": "dd739eaad91cfcc2d4453b9754d41e597dc62eeb",
   "values": {
