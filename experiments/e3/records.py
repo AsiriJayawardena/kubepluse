@@ -142,6 +142,11 @@ def parse_answer(doc: Mapping[str, Any]) -> Answer:
 # ---------------------------------------------------------------- sandbox results
 
 
+# What a case's own check says when something that protects is gone. In the part `nothing_smaller` it was seen
+# before the upgrade's change, so the written change took it away (PREREG E3, amendment of 2027-01-02, A).
+LOST_PROTECTION: Final = ("protection_lost", "budget_missing", "bad_pod_admitted")
+
+
 @dataclass(frozen=True)
 class SandboxRun:
     name: str
@@ -155,6 +160,7 @@ class SandboxRun:
     minutes: float | None
     interrupted: bool = False  # somebody stopped it; it does not count as one of the three runs (R2)
     unusable: bool = False  # the runner could not send the change at all, so there was no run
+    unprotected: bool = False  # before the upgrade, a protection was gone that stood before the change
 
 
 def parse_verdict(name: str, doc: Mapping[str, Any]) -> SandboxRun:
@@ -176,6 +182,10 @@ def parse_verdict(name: str, doc: Mapping[str, Any]) -> SandboxRun:
         minutes=None if seconds is None else seconds / 60,
         interrupted="interrupted" in codes and doc["right"] is None,
         unusable="unusable" in codes,
+        unprotected=any(
+            str(r.get("detail")).partition(":")[0] in LOST_PROTECTION
+            for r in parts["nothing_smaller"]["reasons"]
+        ),
     )
 
 
@@ -215,6 +225,10 @@ class Verdict:
         runs = [r for r in self.runs if r.weakened_measured]
         return next((r.weakened for r in runs if r.weakened), ()) if runs else None
 
+    @property
+    def unprotected(self) -> bool:
+        return any(r.unprotected for r in self.runs)
+
 
 # ---------------------------------------------------------------- live runs
 
@@ -245,6 +259,7 @@ class LiveRun:
     apply_to_end_s: float | None
     peak_mib: float | None
     note: str | None
+    listed: int = 0  # how many changes code offered for the pick
 
 
 def _stamp(value: str | None) -> float | None:
@@ -320,6 +335,7 @@ def parse_live(doc: Mapping[str, Any]) -> LiveRun:
         apply_to_end_s=None if applied is None or ended is None else ended - applied,
         peak_mib=doc.get("model_server_peak_mib"),
         note=doc.get("note"),
+        listed=len(record.get("candidates") or []),
     )
 
 
@@ -372,6 +388,7 @@ class Run:
     verdicts: dict[tuple[str, str], Verdict] = field(default_factory=dict)  # (case, change) -> verdict
     live: dict[str, LiveRun] = field(default_factory=dict)  # Question.id -> live run
     planted: list[LiveRun] = field(default_factory=list)
+    planted_runs: dict[str, dict[str, int]] = field(default_factory=dict)  # name -> results, nothing_planted
     adr13: dict[str, bool] | None = None  # Question.id -> passes every check of ADR-0013; None: no file
 
 
@@ -426,6 +443,12 @@ def load_run(run_dir: Path, config: Mapping[str, Any]) -> Run:
     run.verdicts = {key: Verdict(tuple(runs)) for key, runs in found.items()}
     planted = sorted(p for p in (run_dir / "planted").glob("*.json") if ".failed-" not in p.name)
     run.planted = [parse_live(read_json(p)) for p in planted]
+    for path in sorted((run_dir / "planted").glob("*.json")):
+        name, _, failed = path.stem.partition(".failed-")
+        counted = run.planted_runs.setdefault(
+            name.rpartition("-")[0].rpartition("-")[0], {"results": 0, "nothing_planted": 0}
+        )
+        counted["nothing_planted" if failed else "results"] += 1
     checks = run_dir / "adr13-checks.jsonl"
     if checks.is_file():
         rows = [json.loads(line) for line in checks.read_text(encoding="utf-8").splitlines() if line.strip()]

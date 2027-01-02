@@ -1,0 +1,12 @@
+# The test that was added after E3's results were known (PREREG E3, amendment of 2027-01-02, B). It replaces
+# these parts of config.yaml; the model, the server, the settings and the cases are the same.
+
+modes:
+  # The question of mode U, and one more line: the title of the knowledge base entry, which names the problem.
+  # To the product it is the evidence level `object`; experiments/e3/after/named.py adds the line.
+  T: {answer: text, evidence: object, picker: model, program: experiments.e3.after.named}
+
+requests:
+  - {id: t-named, version: small, block: A, model: main, modes: [T], seeds: [1, 2, 3, 4, 5]}
+
+repeat: {id: t-repeat, of: nothing, mode: T, seed: 1} # E3 has shown that the same question gives the same answer

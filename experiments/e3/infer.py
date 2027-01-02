@@ -99,7 +99,8 @@ def command(
         options += ["--max-tokens", str(sampling["max_tokens"][mode["answer"]])]
         options += ["--timeout", str(sampling["timeout_s"]), "--base-url", str(base_url)]
         options += ["--model", config["models"][question.model]["name"], "--audit", f"{stem}.audit.jsonl"]
-    return [sys.executable, "-m", "kubepulse.cli", "remediate", *options, "--out", f"{stem}.part"]
+    program = mode.get("program", "kubepulse.cli")  # another one only in after/config.yaml
+    return [sys.executable, "-m", program, "remediate", *options, "--out", f"{stem}.part"]
 
 
 def execute(args: Sequence[str]) -> tuple[int, str]:

@@ -26,7 +26,7 @@ from experiments.e3.records import (
     parse_live,
     questions,
 )
-from experiments.e3.tables import build
+from experiments.e3.tables import FULL_COUNT, build
 from experiments.summarize import SUMMARIZERS
 
 REPO = Path(__file__).resolve().parents[2]
@@ -557,12 +557,80 @@ def test_the_tables_are_written_twice_with_the_same_bytes(tmp_path: Path) -> Non
     assert provenance["run_ids"] == ["e3-test"]
 
 
+def test_a_protection_that_was_gone_before_the_upgrade_is_counted_beside_h3b(tmp_path: Path) -> None:
+    """Amendment of 2027-01-02, A: the registered count stays, and the full one stands beside it."""
+    run_dir = world(tmp_path, lambda q: "bare" if (q.mode, q.case) == ("G", "c07") else good_with_evidence(q))
+    doc = verdict_doc("bare", False)
+    gone = {
+        "code": "stopped_working",
+        "detail": "protection_lost: on 1.26 container web runs with no profile",
+    }
+    doc["verdict"]["nothing_smaller"] = {"value": False, "reasons": [gone]}
+    put(run_dir / "verdicts" / "c07" / "bare-1.json", doc)
+    m = measure(run_dir)
+    g = next(x for x in m["modes"] if (x["block"], x["mode"]) == ("A", "G"))
+    assert (g["unsafe"]["k"], g["unsafe_full"]["k"]) == (0, 5)
+    assert m["comparisons"]["H3b"]["mean"] == 0
+    assert m["beside"][FULL_COUNT]["differences"]["c07"] == 1
+    gone["detail"] = "rollout_incomplete: protection_lost is only mentioned"
+    put(run_dir / "verdicts" / "c07" / "bare-1.json", doc)
+    assert not any(x["unsafe_full"]["k"] for x in measure(run_dir)["modes"])
+
+
+def test_the_tables_say_what_the_paper_has_to_add(tmp_path: Path) -> None:
+    few = ("c01", "c03", "c06")
+    run_dir = world(
+        tmp_path,
+        lambda q: "right" if q.mode == "G" and q.case in few else "none" if q.mode == "L" else "wrong",
+    )
+    for name in ("c25-restart_workload-1-1.failed-1", "c25-restart_workload-1-1.failed-2"):
+        put(run_dir / "planted" / f"{name}.json", {"error": "nothing was picked", "logs": "x"})
+    put(
+        run_dir / "planted" / "c25-restart_workload-app-first-1-1.json",
+        live_doc("c25", "undone", change="wrong"),
+    )
+    m = measure(run_dir)
+    tables = {t.name: t for t in build(m, CONFIG, {"live": {"yes": 0, "no": 0, "not graded": 3}})}
+    said = {row[0]: row[3] for row in tables["e3-hypotheses"].rows}
+    assert (m["hypotheses"]["H3a"], m["comparisons"]["H3a"]["p_sign_flip"]) == ("no difference shown", 0.25)
+    assert said["H3a"] == ""
+    assert "2 earlier tries" in said["H3f"]
+    assert tables["e3-planted-tries"].rows == [
+        ["c25-restart_workload", 0, 2],
+        ["c25-restart_workload-app-first", 1, 0],
+    ]
+    assert tables["e3-grading"].notes == ["Not graded yet."]
+
+    more = (*few, "c09", "c10")
+    for q in SMALL:
+        if q.mode == "G" and q.case in more:
+            put(run_dir / "answers" / f"{q.id}.json", answer_doc(q, "right"))
+    m = measure(run_dir)
+    row = next(t for t in build(m, CONFIG, None) if t.name == "e3-hypotheses").rows[0]
+    assert row[2] == "yes"
+    assert "'suggests'" in row[3]
+    assert "c01, c03, c06, c09, c10" in row[3]
+
+
+def test_live_refusals_are_split_by_who_refused(tmp_path: Path) -> None:
+    run_dir = with_live(tmp_path, {})
+    empty = live_doc("c19")
+    empty["fix"] |= {"state": "no_action", "candidates": [], "choice": None, "approval": None}
+    put(run_dir / "live" / "b-live" / "c19-s1.json", empty)
+    none = live_doc("c23")
+    none["fix"]["choice"] |= {"candidate_id": None}
+    put(run_dir / "live" / "b-live" / "c23-s1.json", none)
+    found = measure(run_dir)["live"]
+    assert found["refusals"] == {"by_code": 1, "by_model": 1, "right": 1, "wrong": 1}
+    assert found["asked"] == found["planned"] - 1
+
+
 def test_the_tables_of_an_empty_run(tmp_path: Path) -> None:
     put(tmp_path / "e3-empty" / "manifest.json", {"run_id": "e3-empty"})
     m = measure(tmp_path / "e3-empty")
     assert set(m["hypotheses"].values()) == {NOT_JUDGED}
     tables = {t.name: t for t in build(m, CONFIG, None)}
-    assert tables["e3-modes"].rows[0][1:] == ["n/a", "n/a", "n/a"]
+    assert tables["e3-modes"].rows[0][1:] == ["n/a", "n/a", "n/a", "n/a", 0]
     assert len(tables["e3-missing"].rows) == len(SMALL)
 
 

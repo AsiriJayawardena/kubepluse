@@ -4,6 +4,9 @@
 
 - An id that starts with `e3-` is the evaluation. Every gate has to pass (experiments/common/gates.py),
   and the frozen `config.yaml` and `cases/` are used. There is no way around the gates.
+- An id that starts with `after-` is the test that was added after the results were known (PREREG E3,
+  amendment of 2027-01-02, B). It uses `after/config.yaml` and the evaluation cases, and the same gates
+  have to pass.
 - An id that starts with `dev-` is a development run. It uses `dev/config.yaml` and the development problems
   of `dev/cases/`, never an evaluation case, and needs no gate. Nothing in it is ever scored as a result.
 
@@ -35,6 +38,9 @@ DEV_CONFIG = HERE / "dev" / "config.yaml"
 DEV_CASES = HERE / "dev" / "cases"
 OUT = REPO  # below it are results/e3/final and results/e3/dev; tests use another folder
 DEV_PREFIX: Final = "dev-"
+AFTER_CONFIG = HERE / "after" / "config.yaml"
+AFTER_RUNS_REL: Final = "results/e3/after"
+AFTER_PREFIX: Final = "after-"
 RUN_ID: Final = re.compile(r"[a-z0-9][a-z0-9.-]{2,60}")
 
 
@@ -141,8 +147,17 @@ def dev_config() -> dict[str, Any]:
     return {**load_config(CONFIG), **overlay}
 
 
+def after_config() -> dict[str, Any]:
+    """`config.yaml` with the one question that the added test asks."""
+    added = yaml.safe_load(AFTER_CONFIG.read_text(encoding="utf-8"))
+    plan = load_config(CONFIG)
+    return {**plan, **added, "modes": {**plan["modes"], **added["modes"]}}
+
+
 def config_of(run_dir: Path) -> dict[str, Any]:
     """The settings that a run was made with: a development run has its own problems."""
+    if run_dir.name.startswith(AFTER_PREFIX):
+        return after_config()
     return dev_config() if run_dir.name.startswith(DEV_PREFIX) else load_config(CONFIG)
 
 
@@ -151,8 +166,13 @@ def open_session(run_id: str, program: str, *, contexts: tuple[str, ...] = (), *
     to be a sandbox (AGENTS.md rule 1; the scripts check it again)."""
     if not RUN_ID.fullmatch(run_id):
         raise RefusedError(f"{run_id!r} is no run id: small letters, digits, '.' and '-'")
-    results = []
-    if run_id.startswith(DEV_PREFIX):
+    results, config_path, mode = [], CONFIG, "final"
+    if run_id.startswith(AFTER_PREFIX):
+        final, config, cases, root = True, after_config(), CASES, OUT / AFTER_RUNS_REL
+        config_path, mode = AFTER_CONFIG, "after"
+        results = gates.run_gates(REPO, "E3", mutating=False)  # the one evaluation run stays the only one
+    elif run_id.startswith(DEV_PREFIX):
+        config_path, mode = DEV_CONFIG, "dev"
         final, config, cases, root = False, dev_config(), DEV_CASES, OUT / gates.E3_DEV_RUNS_REL
         known = {c["id"] for c in load_config(CONFIG)["cases"]}
         if mixed := sorted(known & {c["id"] for c in config["cases"]}):
@@ -173,12 +193,12 @@ def open_session(run_id: str, program: str, *, contexts: tuple[str, ...] = (), *
             REPO,
             experiment="E3",
             run_id=run_id,
-            mode="final" if final else "dev",
+            mode=mode,
             kb_tag=config["kb_tag"],
             tool_versions={},  # per start, in sessions.jsonl: the parts can come from several machines
             tool_sha256={},
             seeds={"grading": config["grading"]["seed"], "repeats": config["judging"]["repeat_seed"]},
-            config_path=CONFIG if final else DEV_CONFIG,
+            config_path=config_path,
             extra={"models": {m["name"]: m["sha256"] for m in config["models"].values()}},
         )
         manifest.write_json(path, doc)

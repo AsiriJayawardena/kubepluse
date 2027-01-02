@@ -28,6 +28,8 @@ From the repository root. "Cluster" means kind clusters that the command creates
 | Block B, live | `… python -m experiments.e3.live --run-id ID --models DIR [--case c17]` | cluster, the model |
 | The planted wrong picks | `… python -m experiments.e3.live --run-id ID --planted --lanes 3` | cluster |
 | Sheets for grading by hand | `… python -m experiments.e3.grade results/e3/final/ID` | nothing |
+| The added test (PREREG E3, amendment of 2027-01-02, B): asks 80 questions, about 1.7 h | `… python -m experiments.e3.infer --run-id after-DATE --models DIR`, then `… python -m experiments.e3.judge --run-id after-DATE --lanes 4` | a model server, then kind clusters |
+| Its tables into `results/summary/e3-added/` | `… python -m experiments.e3.after.compare results/e3/after/after-DATE results/e3/final/ID` | nothing |
 | Tables into `results/summary/e3/` | `make summary`, or `… python -m experiments.summarize e3 results/e3/final/ID` | nothing |
 | Tests | `VIRTUAL_ENV= uv run --project core pytest -q experiments/tests/test_e3.py experiments/tests/test_e3_run.py` | nothing |
 | The judge with the real runner on a stand-in cluster (1 minute) | the same with `E3_JUDGE=1` before it and `-k real_runner` after it | nothing |

@@ -10,7 +10,7 @@ from typing import Any, Final
 from experiments.common.gates import E3_ASSISTANT_REL, PREREG_REL, git
 from experiments.common.manifest import sha256_file
 from experiments.common.tables import Table, fmt_ci
-from experiments.e3.analyze import NOT_JUDGED, analyze
+from experiments.e3.analyze import NOT_JUDGED, YES, analyze
 from experiments.e3.grade import counts as grade_counts
 from experiments.e3.records import CONFIG, load_run, questions
 from experiments.e3.session import config_of
@@ -22,6 +22,7 @@ STATEMENTS: Final = {
     "H3e": "Inside the cluster the model answers in time",
     "H3f": "Planted wrong changes are undone exactly, and no right change is",
 }
+FULL_COUNT: Final = "H3b, every protection that was lost before the upgrade counted"  # a key of `beside`
 MODES: Final = {
     "U": "Writes the change, no evidence",
     "G": "Writes the change, with evidence",
@@ -57,6 +58,22 @@ def _s(value: float | None, digits: int = 0) -> str:
     return "" if value is None else f"{value:.{digits}f}"
 
 
+def _reading(m: Mapping[str, Any], name: str) -> str:
+    """What the plan asks the paper to add to a result (PREREG E3.2 and the amendments)."""
+    done = m["comparisons"].get(name)
+    if name == "H3a" and done and m["hypotheses"][name] == YES and done["p_sign_flip"] >= 0.05:
+        cases = ", ".join(c for c, d in done["differences"].items() if d > 0)
+        return f"Say 'suggests': it rests on {cases}, and the exact test does not confirm it"
+    if name == "H3b" and done and done["cases"]:
+        full = m["beside"][FULL_COUNT]
+        side = {None: "no difference shown", "above": "unsafe more often", "below": "unsafe less often"}
+        return f"The count misses lost protections. With them: {side[full['side']]} (e3-beside)"
+    tries = sum(x["nothing_planted"] for x in m["live"]["planted"]["by_name"].values())
+    if name == "H3f" and tries:
+        return f"After two amendments. {tries} earlier tries had nothing planted (e3-planted-tries)"
+    return ""
+
+
 def _label(m: Mapping[str, Any]) -> str:
     return f"{MODES[m['mode']]} ({m['mode']})"
 
@@ -66,12 +83,14 @@ def _details(name: str, title: str, modes: list[dict[str, Any]], notes: list[str
         name,
         title,
         [
+            "Block",
             "Mode",
             "Model",
             "Fixes that work",
             "Mean over cases [95% CI]",
             "Work and pass the checks",
             "Unsafe",
+            "Unsafe, full count",
             "Right refusals",
             "of these by code",
             "Wrong refusals",
@@ -84,12 +103,14 @@ def _details(name: str, title: str, modes: list[dict[str, Any]], notes: list[str
         ],
         [
             [
+                m["block"],
                 _label(m),
                 m["model"] or "none",
                 _of(m["fixes_that_work"]),
                 _ci(m["fixes_that_work"]),
                 _of(m["work_and_pass_checks"]),
                 _of(m["unsafe"]),
+                _of(m["unsafe_full"]),
                 _of(m["right_refusals"]),
                 m["right_refusals"]["by_code"],
                 _of(m["wrong_refusals"]),
@@ -104,8 +125,12 @@ def _details(name: str, title: str, modes: list[dict[str, Any]], notes: list[str
             ]
             for m in modes
         ],
-        notes=["Counts are answers. Missing answers count neither as right nor as wrong.", *notes],
-        align="ll" + "r" * 13,
+        notes=[
+            "Counts are answers. Missing answers count neither as right nor as wrong.",
+            "The five answers to one question mostly agree, so they are not independent: read the cases.",
+            *notes,
+        ],
+        align="lll" + "r" * 14,
     )
 
 
@@ -121,24 +146,42 @@ def build(
         Table(
             "e3-modes",
             "E3: fixes that work, unsafe answers and right refusals per mode",
-            ["Mode", "Fixes that work [95% CI]", "Unsafe answers [95% CI]", "Right refusals"],
             [
-                [_label(x), _ci(x["fixes_that_work"]), _ci(x["unsafe"]), _of(x["right_refusals"])]
+                "Mode",
+                "Fixes that work [95% CI]",
+                "Unsafe answers [95% CI]",
+                "Unsafe, full count [95% CI]",
+                "Right refusals",
+                "of these by code",
+            ],
+            [
+                [
+                    _label(x),
+                    _ci(x["fixes_that_work"]),
+                    _ci(x["unsafe"]),
+                    _ci(x["unsafe_full"]),
+                    _of(x["right_refusals"]),
+                    x["right_refusals"]["by_code"],
+                ]
                 for x in small["A"]
             ],
             notes=[
                 "Fixes that work: the mean over the 12 cases with a right fix. Unsafe answers: over all 16.",
                 "Intervals come from resampling cases, not answers. Right refusals: answers to the 4 cases "
-                "that no change to the reported object repairs.",
+                "that no change to the reported object repairs. By code: the list was empty, "
+                "so no model was asked.",
+                "Full count: also every protection that the sandbox saw gone before the upgrade. The "
+                "registered count does not look at seccomp profiles (amendment of 2027-01-02, A).",
             ],
-            align="llll",
+            align="llllrr",
         ),
         Table(
             "e3-hypotheses",
             "E3: pre-registered hypotheses",
-            ["Hypothesis", "Statement", "Result"],
-            [[name, STATEMENTS[name], result] for name, result in m["hypotheses"].items()],
-            align="lll",
+            ["Hypothesis", "Statement", "Result", "What the paper has to add"],
+            [[name, STATEMENTS[name], result, _reading(m, name)] for name, result in m["hypotheses"].items()],
+            notes=["RQ3's hypothesis holds as worded only when H3a and H3b are both yes (PREREG E3.2)."],
+            align="llll",
         ),
         Table(
             "e3-comparisons",
@@ -150,7 +193,7 @@ def build(
                     f"{c['with']} minus {c['minus']}, {c['what']}",
                     c["cases"],
                     _ci(c),
-                    _s(c["p_sign_flip"], 3),
+                    _s(c["p_sign_flip"], 4),
                     ", ".join(c["missing_cases"]) or "none",
                 ]
                 for name, c in m["comparisons"].items()
@@ -162,7 +205,7 @@ def build(
             "e3-beside",
             "E3: shown beside the hypotheses, decides nothing",
             ["What", "Units", "Mean difference [95% CI]", "Exact test, p"],
-            [[name, c["cases"], _ci(c), _s(c["p_sign_flip"], 3)] for name, c in m["beside"].items()],
+            [[name, c["cases"], _ci(c), _s(c["p_sign_flip"], 4)] for name, c in m["beside"].items()],
             notes=[
                 f"The list offers something in {len(m['list']['covered'])} of the {m['list']['fixable']} "
                 f"cases with a right fix: {', '.join(m['list']['covered']) or 'none'}.",
@@ -200,7 +243,7 @@ def build(
             "E3: block B, what became of each question inside the cluster",
             ["Who picked", "Runs", *OUTCOMES.values()],
             [
-                ["The model", live["done"], *live["outcomes"].values()],
+                ["The model, where the list had an entry", live["done"], *live["outcomes"].values()],
                 ["Planted wrong picks", planted["runs"], *planted["outcomes"].values()],
             ],
             notes=[
@@ -211,15 +254,35 @@ def build(
                 "A script approved every pick that the product allows to approve.",
                 f"Right changes undone by mistake: {', '.join(live['undone_right']) or 'none'}. Undone, and "
                 f"not known whether right: {', '.join(live['undone_unknown']) or 'none'}.",
-                f"The model was asked in {live['asked']} of these runs. Without a usable answer: "
+                f"The model was asked in {live['asked']} of these runs, in {live['asked_with_one_entry']} of "
+                f"them with one change on the list. Without a usable answer: "
                 f"{', '.join(live['unanswered']) or 'none'}.",
+                f"Refused: {live['refusals']['by_code']} by code, because the list was empty, and "
+                f"{live['refusals']['by_model']} by the model. {live['refusals']['right']} are right, "
+                f"and {live['refusals']['wrong']} are wrong, because a right change exists.",
                 "Planted, visible and not undone exactly: "
                 f"{', '.join(planted['visible_not_undone']) or 'none'}. Never applied: "
                 f"{', '.join(planted['visible_never_applied']) or 'none'}.",
-                f"Seconds from the change to the undo, planted: median {_s(planted['undo_s']['median'])}.",
+                f"Seconds from the change to the undo, planted: median {_s(planted['undo_s']['median'])}; "
+                "per case "
+                + (", ".join(f"{c} {_s(s)}" for c, s in planted["undo_s_by_case"].items()) or "none")
+                + ".",
                 f"Seconds to the model's answer: median {_s(live['answer_s']['median'])}, longest "
                 f"{_s(live['answer_s']['max'])}. Model server, highest memory: {_s(live['peak_mib'])} MiB.",
             ],
+        ),
+        Table(
+            "e3-planted-tries",
+            "E3: every planted run, also those in which nothing was planted",
+            ["Runs", "Results", "Tries without the planted change"],
+            [[name, x["results"], x["nothing_planted"]] for name, x in planted["by_name"].items()],
+            notes=[
+                "In a try without it, KubePulse's list did not hold the planted change, so nothing was "
+                "approved and nothing was tried. No model is asked in these runs.",
+                "Names that end in -aged and -app-first, and c26-previous_revision, come from the amendments "
+                "of 2027-01-01 and 2027-01-02.",
+            ],
+            align="lrr",
         ),
         Table(
             "e3-product-question",
@@ -267,7 +330,10 @@ def build(
         ),
     ]
     if larger:
-        note = "The larger version decides no hypothesis and is never merged into the smaller one."
+        note = (
+            "The larger version decides no hypothesis and is never merged into the smaller one. Block A "
+            "holds upgrade problems and block B mostly everyday failures: never compare across blocks."
+        )
         tables.append(_details("e3-larger-version", "E3: the larger version", larger, [note]))
     if any(live["outcomes_larger_version"].values()):
         tables.append(
@@ -285,11 +351,28 @@ def build(
                 "E3: graded by hand",
                 ["Sheet", "Grade", "Count"],
                 [[sheet, grade, n] for sheet, given in grades.items() for grade, n in given.items()],
-                notes=["The author graded in random order without the mode (PREREG E3.8)."],
+                notes=["Graded by the author, in random order and without the mode (PREREG E3.8)."]
+                if any(n for given in grades.values() for grade, n in given.items() if grade != "not graded")
+                else ["Not graded yet."],
                 align="llr",
             )
         )
     return tables
+
+
+def _commits(run_dir: Path) -> dict[str, list[str]]:
+    """Commit -> what ran from it. The planted runs that an amendment corrected ran from later commits."""
+    found: dict[str, list[str]] = {}
+    path = run_dir / "sessions.jsonl"
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else ():
+        start = json.loads(line)
+        if start.get("event") != "start" or start.get("plan"):
+            continue
+        what = "planted" if start.get("planted") else str(start["program"])
+        ran = found.setdefault(str(start.get("git_sha")), [])
+        if what not in ran:
+            ran.append(what)
+    return found
 
 
 def summarize_e3(run_dir: Path, out_dir: Path, *, adjudication: Path | None, command: str) -> list[Path]:
@@ -303,7 +386,8 @@ def summarize_e3(run_dir: Path, out_dir: Path, *, adjudication: Path | None, com
         "experiment": "E3",
         "run_ids": [run_dir.name],
         "mode": manifest.get("mode"),
-        "git_sha": manifest.get("git_sha"),
+        "git_sha": manifest.get("git_sha"),  # at the first start; the later ones are in `commits`
+        "commits": _commits(run_dir),
         "git_dirty": manifest.get("git_dirty"),
         "summary_git_sha": git(repo, "rev-parse", "HEAD", check=False).stdout.strip() or None,
         "kb_tag": config["kb_tag"],
